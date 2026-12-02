@@ -1,6 +1,8 @@
 import { memo } from "preact/compat";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
+import { CheckIcon, CopyIcon } from "./Icons";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 
 interface TurnItemProps {
@@ -10,48 +12,97 @@ interface TurnItemProps {
   onOpenFile?: (filePath: string) => void;
 }
 
-const STATUS_BADGE: Record<Turn["status"], string> = {
-  running: "运行中",
-  waiting_input: "等待输入",
-  completed: "已完成",
-  interrupted: "已中断",
-  error: "出错"
+const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", string> = {
+  command: "扩展命令",
+  compaction: "上下文压缩摘要",
+  branch_summary: "分支摘要"
 };
 
 export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen, onOpenFile }: TurnItemProps) {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const kind = turn.userMessage.kind;
+  const isSystemEntry =
+    kind === "command" || kind === "compaction" || kind === "branch_summary";
+
+  const handleCopyReply = async () => {
+    if (!turn.assistantText) return;
+    try {
+      await navigator.clipboard.writeText(turn.assistantText);
+      setCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission failure
+    }
+  };
+
+  const canShowCopy = Boolean(turn.assistantText) && turn.status !== "running";
+
   return (
     <article class={`turn-card ${deferOffscreen ? "turn-deferred" : ""}`} aria-label="对话轮次">
-      <div class="turn-question">
-        <div class="turn-question-meta">
-          <span>
-            {turn.userMessage.kind === "command"
-              ? "命令"
-              : turn.userMessage.kind === "compaction"
-                ? "上下文摘要"
-                : turn.userMessage.kind === "branch_summary"
-                  ? "分支摘要"
-                  : "提问"}
-          </span>
-          <span>{STATUS_BADGE[turn.status]}</span>
-        </div>
-        <div>{turn.userMessage.text}</div>
-        {turn.userMessage.images?.length ? (
-          <div class="turn-images">
-            {turn.userMessage.images.map((img, idx) => (
-              <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt={`附件图片 ${idx + 1}`} />
-            ))}
+      {isSystemEntry ? (
+        <div class="turn-system-row">
+          <div class="turn-system-chip">
+            <span class="turn-system-kind">{SYSTEM_KIND_LABEL[kind]}</span>
+            <span class="turn-system-text">{turn.userMessage.text}</span>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <div class="turn-user-row">
+          {turn.userMessage.images?.length ? (
+            <div class="turn-user-images">
+              {turn.userMessage.images.map((img, idx) => (
+                <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt={`附件图片 ${idx + 1}`} />
+              ))}
+            </div>
+          ) : null}
+          {turn.userMessage.text ? (
+            <div class="turn-user-bubble">{turn.userMessage.text}</div>
+          ) : null}
+        </div>
+      )}
 
       <TurnProcessPanel sessionKey={sessionKey} turn={turn} onOpenFile={onOpenFile} />
 
       {turn.assistantText ? (
-        <SafeMarkdown text={turn.assistantText} />
-      ) : turn.status === "running" || turn.status === "waiting_input" ? (
-        <div style={{ fontSize: "14px", color: "var(--text-muted)" }}>
-          {turn.liveStatusText || "正在等待模型响应…"}
+        <div class="turn-assistant-wrap">
+          <SafeMarkdown text={turn.assistantText} />
+          {canShowCopy ? (
+            <div class="turn-assistant-actions">
+              <button
+                type="button"
+                class="turn-action-icon-btn"
+                onClick={() => void handleCopyReply()}
+                title={copied ? "已复制回答" : "复制回答内容"}
+                aria-label={copied ? "已复制回答" : "复制回答内容"}
+              >
+                {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>{copied ? "已复制" : "复制"}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
+      ) : turn.status === "running" || turn.status === "waiting_input" ? (
+        turn.thinkingBlocks.length === 0 && turn.toolCalls.length === 0 ? null : (
+          <div class="turn-live-wait">
+            {turn.liveStatusText || "正在生成回复…"}
+          </div>
+        )
       ) : null}
 
       {turn.errorMessage ? (

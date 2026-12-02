@@ -8,17 +8,36 @@ interface TurnProcessPanelProps {
   onOpenFile?: (filePath: string) => void;
 }
 
+function formatDuration(startedAt: number, completedAt?: number): string {
+  if (!completedAt || !startedAt || completedAt <= startedAt) return "";
+  const sec = Math.max(1, Math.round((completedAt - startedAt) / 1000));
+  if (sec < 60) return `用时 ${sec} 秒`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `用时 ${min} 分 ${rem} 秒` : `用时 ${min} 分钟`;
+}
+
 export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPanelProps) {
-  const [expandedOutputs, setExpandedOutputs] = useState<Record<string, { text: string; nextOffset: number; hasMore: boolean; loading: boolean }>>({});
+  const [expandedOutputs, setExpandedOutputs] = useState<
+    Record<string, { text: string; nextOffset: number; hasMore: boolean; loading: boolean }>
+  >({});
 
-  const hasProcessData =
-    turn.thinkingBlocks.length > 0 ||
-    turn.toolCalls.length > 0 ||
-    turn.status === "running" ||
-    turn.status === "waiting_input";
+  const hasProcessDetails = turn.thinkingBlocks.length > 0 || turn.toolCalls.length > 0;
+  const isActive = turn.status === "running" || turn.status === "waiting_input";
 
-  if (!hasProcessData && turn.userMessage.kind === "command") {
+  // Completely omit empty process panels for completed/direct text replies
+  if (!hasProcessDetails && !isActive) {
     return null;
+  }
+
+  // While waiting/thinking before any tool call or thinking summary has arrived, render a clean live pulse line
+  if (!hasProcessDetails && isActive) {
+    return (
+      <div class="process-live-line" role="status">
+        <span class="status-dot running" aria-hidden="true" />
+        <span>{turn.liveStatusText || "正在思考…"}</span>
+      </div>
+    );
   }
 
   const loadMoreOutput = async (toolCallId: string) => {
@@ -60,10 +79,33 @@ export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPa
     }
   };
 
+  const durationText = isActive ? "" : formatDuration(turn.startedAt, turn.completedAt);
+  const summaryParts: string[] = [];
+  if (durationText) summaryParts.push(durationText);
+  if (turn.stats.toolCallCount > 0) {
+    summaryParts.push(
+      `调用 ${turn.stats.toolCallCount} 次工具${
+        turn.stats.toolErrorCount > 0 ? `（${turn.stats.toolErrorCount} 次出错）` : ""
+      }`
+    );
+  }
+  if (turn.thinkingBlocks.length > 0 && turn.stats.toolCallCount === 0) {
+    summaryParts.push("含思考摘要");
+  } else if (turn.thinkingBlocks.length > 0) {
+    summaryParts.push("含思考");
+  }
+  if (isActive && turn.liveStatusText) {
+    summaryParts.unshift(turn.liveStatusText);
+  }
+
+  const summaryText = summaryParts.join(" · ") || turn.summaryLabel || "查看执行过程";
+
   return (
     <details class="process-details">
       <summary class="process-summary">
-        <span>过程 · {turn.summaryLabel}</span>
+        {isActive ? <span class="status-dot running" aria-hidden="true" /> : null}
+        <span class="process-summary-label">{summaryText}</span>
+        <span class="process-summary-chevron" aria-hidden="true">›</span>
       </summary>
 
       <div class="process-body">
@@ -148,14 +190,6 @@ export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPa
                 </div>
               );
             })}
-          </div>
-        ) : null}
-
-        {turn.thinkingBlocks.length === 0 && turn.toolCalls.length === 0 ? (
-          <div style={{ fontSize: "12.5px", color: "var(--text-muted)" }}>
-            {turn.status === "running" || turn.status === "waiting_input"
-              ? turn.liveStatusText || "正在处理当前请求…"
-              : "本轮未调用工具，也未返回思考摘要。"}
           </div>
         ) : null}
       </div>

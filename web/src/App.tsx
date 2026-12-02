@@ -49,6 +49,7 @@ import {
   respondExtensionDialog,
   resumeProjectSession,
   sendPrompt,
+  updateModelContextWindow,
   updateProject
 } from "./lib/api";
 
@@ -122,6 +123,7 @@ export function App() {
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
   const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
+  const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
 
   const shellRef = useRef<HTMLDivElement>(null);
@@ -967,6 +969,7 @@ export function App() {
           enabledModels={snapshot.enabledModels}
           thinkingLevel={snapshot.thinkingLevel}
           availableThinkingLevels={snapshot.availableThinkingLevels}
+          updatingContextWindow={updatingContextWindow}
           stats={snapshot.stats}
           commands={snapshot.commands}
           queue={snapshot.queue}
@@ -986,6 +989,43 @@ export function App() {
             void changeThinkingLevel(snapshot.sessionKey, level).catch((err) =>
               pushToast(err instanceof Error ? err.message : "切换思考档位失败", "error")
             );
+          }}
+          onChangeContextWindow={async (provider, modelId, contextWindow) => {
+            if (updatingContextWindow) return;
+            setUpdatingContextWindow(true);
+            try {
+              const res = await updateModelContextWindow({
+                provider,
+                modelId,
+                contextWindow,
+                sessionKey: snapshot.sessionKey
+              });
+              if (res.snapshot) {
+                setSnapshot(res.snapshot);
+              } else {
+                setSnapshot((prev) =>
+                  prev ? { ...prev, availableModels: res.availableModels } : prev
+                );
+              }
+              const sizeText =
+                contextWindow === null
+                  ? "默认大小"
+                  : contextWindow >= 1_000_000
+                    ? `${(contextWindow / 1_000_000).toFixed(contextWindow % 1_000_000 === 0 ? 0 : 1)}M`
+                    : `${Math.round(contextWindow / 1000)}K`;
+              pushToast(
+                res.deferred > 0
+                  ? `已写入 models.json（${sizeText}），当前任务结束后生效`
+                  : contextWindow === null
+                    ? "已恢复默认上下文窗口并同步到 models.json"
+                    : `已更新上下文窗口为 ${sizeText} 并同步到 models.json`,
+                "info"
+              );
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : "更新上下文窗口失败", "error");
+            } finally {
+              setUpdatingContextWindow(false);
+            }
           }}
           onCompact={async () => {
             try {

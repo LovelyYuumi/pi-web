@@ -10,9 +10,9 @@ import type {
   SessionQueueState,
   ThinkingLevel
 } from "@shared/types";
-import { detectTuiOnlyCommand } from "../lib/commands";
+import { applySlashCommand, detectTuiOnlyCommand, findSlashTrigger } from "../lib/commands";
 import { ContextMeter } from "./ContextMeter";
-import { ModelPicker, ThinkingPicker } from "./Dropdown";
+import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { CloseIcon, ImageIcon, SendIcon, SlashIcon, StopIcon } from "./Icons";
 
@@ -26,6 +26,7 @@ interface ComposerProps {
   enabledModels?: string[];
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
+  updatingContextWindow?: boolean;
   stats?: SafeSessionStats;
   commands: SafeCommandInfo[];
   queue: SessionQueueState;
@@ -42,6 +43,7 @@ interface ComposerProps {
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
+  onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
 }
@@ -55,6 +57,7 @@ export function Composer({
   enabledModels,
   thinkingLevel,
   availableThinkingLevels,
+  updatingContextWindow = false,
   stats,
   commands,
   queue,
@@ -67,10 +70,13 @@ export function Composer({
   onRespondDialog,
   onChangeModel,
   onChangeThinking,
+  onChangeContextWindow,
   onCompact,
   onOpenModelSettings
 }: ComposerProps) {
   const [text, setText] = useState("");
+  const [cursorPos, setCursorPos] = useState(0);
+  const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [images, setImages] = useState<ImageContent[]>([]);
   const [streamingMode, setStreamingMode] = useState<"followUp" | "steer">("followUp");
   const [sending, setSending] = useState(false);
@@ -83,6 +89,8 @@ export function Composer({
   useEffect(() => {
     if (externalDraftInjection) {
       setText(externalDraftInjection.text);
+      setCursorPos(externalDraftInjection.text.length);
+      setDismissedTriggerKey(null);
       textareaRef.current?.focus();
     }
   }, [externalDraftInjection]);
@@ -95,20 +103,80 @@ export function Composer({
     el.style.height = `${Math.min(180, Math.max(46, el.scrollHeight))}px`;
   }, [text]);
 
-  const slashQuery = useMemo(() => {
-    const trimmed = text.trimStart();
-    if (!trimmed.startsWith("/") || trimmed.includes("\n") || trimmed.includes(" ")) {
-      return null;
+  const slashMatch = useMemo(() => findSlashTrigger(text, cursorPos), [text, cursorPos]);
+  const triggerKey = slashMatch ? `${slashMatch.start}:${slashMatch.query}` : null;
+
+  useEffect(() => {
+    if (!triggerKey) {
+      setDismissedTriggerKey(null);
     }
-    return trimmed.slice(1).toLowerCase();
-  }, [text]);
+  }, [triggerKey]);
 
   const filteredCommands = useMemo(() => {
-    if (slashQuery === null) return [];
-    return commands.filter((c) => c.name.toLowerCase().includes(slashQuery)).slice(0, 10);
-  }, [commands, slashQuery]);
+    if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) {
+      return [];
+    }
+    const q = slashMatch.query.toLowerCase();
+    return commands
+      .filter((c) => {
+        if (!q) return true;
+        return (
+          c.name.toLowerCase().includes(q) ||
+          (c.description ? c.description.toLowerCase().includes(q) : false)
+        );
+      })
+      .slice(0, 12);
+  }, [commands, slashMatch, triggerKey, dismissedTriggerKey]);
 
-  const tuiOnlyCmd = useMemo(() => detectTuiOnlyCommand(text), [text]);
+  useEffect(() => {
+    if (selectedCmdIdx >= filteredCommands.length) {
+      setSelectedCmdIdx(0);
+    }
+  }, [filteredCommands.length, selectedCmdIdx]);
+
+  const commandNames = useMemo(() => commands.map((c) => c.name), [commands]);
+  const tuiOnlyCmd = useMemo(() => detectTuiOnlyCommand(text, commandNames), [text, commandNames]);
+
+  const selectSlashCommand = (cmdName: string) => {
+    if (!slashMatch) return;
+    const applied = applySlashCommand(text, slashMatch, cmdName);
+    setText(applied.text);
+    setCursorPos(applied.cursorPos);
+    setDismissedTriggerKey(null);
+    setSelectedCmdIdx(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(applied.cursorPos, applied.cursorPos);
+      }
+    });
+  };
+
+  const insertSlashAtCursor = () => {
+    const el = textareaRef.current;
+    const pos = el ? (el.selectionStart ?? text.length) : text.length;
+    if (findSlashTrigger(text, pos)) {
+      setDismissedTriggerKey(null);
+      setCursorPos(pos);
+      el?.focus();
+      return;
+    }
+    const before = text.slice(0, pos);
+    const after = text.slice(pos);
+    const nextText = `${before}/${after}`;
+    const nextPos = before.length + 1;
+    setText(nextText);
+    setCursorPos(nextPos);
+    setDismissedTriggerKey(null);
+    setSelectedCmdIdx(0);
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
 
   const addImageFiles = async (files: FileList | File[]) => {
     if (!supportsImages) return;
@@ -142,6 +210,8 @@ export function Composer({
     const savedImages = images;
     setSending(true);
     setText("");
+    setCursorPos(0);
+    setDismissedTriggerKey(null);
     setImages([]);
     try {
       await onSend({
@@ -151,6 +221,7 @@ export function Composer({
       });
     } catch (err) {
       setText(savedText);
+      setCursorPos(savedText.length);
       setImages(savedImages);
       throw err;
     } finally {
@@ -166,12 +237,18 @@ export function Composer({
       if (restored.length > 0) {
         setText((prev) => {
           const joined = restored.join("\n");
-          return prev.trim() ? `${prev}\n${joined}` : joined;
+          const next = prev.trim() ? `${prev}\n${joined}` : joined;
+          setCursorPos(next.length);
+          return next;
         });
       }
     } finally {
       setAborting(false);
     }
+  };
+
+  const syncCaret = (target: HTMLTextAreaElement) => {
+    setCursorPos(target.selectionStart ?? target.value.length);
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -190,10 +267,16 @@ export function Composer({
         setSelectedCmdIdx((i) => (i - 1 + filteredCommands.length) % filteredCommands.length);
         return;
       }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (triggerKey) setDismissedTriggerKey(triggerKey);
+        return;
+      }
       if (e.key === "Tab") {
         e.preventDefault();
         const chosen = filteredCommands[selectedCmdIdx];
-        if (chosen) setText(`/${chosen.name} `);
+        if (chosen) selectSlashCommand(chosen.name);
         return;
       }
     }
@@ -202,11 +285,10 @@ export function Composer({
       e.preventDefault();
       if (
         filteredCommands.length > 0 &&
-        slashQuery !== null &&
-        text.trim() === `/${slashQuery}` &&
-        filteredCommands[selectedCmdIdx]?.name !== slashQuery
+        slashMatch &&
+        filteredCommands[selectedCmdIdx]?.name.toLowerCase() !== slashMatch.query.toLowerCase()
       ) {
-        setText(`/${filteredCommands[selectedCmdIdx]!.name} `);
+        selectSlashCommand(filteredCommands[selectedCmdIdx]!.name);
         return;
       }
       void handleSubmit().catch(() => {});
@@ -246,7 +328,7 @@ export function Composer({
         ) : null}
 
         {filteredCommands.length > 0 ? (
-          <div class="command-menu" role="listbox" aria-label="可用斜杠命令">
+          <div class="command-menu" role="listbox" aria-label="可用斜杠命令与技能">
             {filteredCommands.map((cmd, idx) => (
               <button
                 key={cmd.name}
@@ -254,10 +336,7 @@ export function Composer({
                 role="option"
                 aria-selected={idx === selectedCmdIdx}
                 class={`command-option ${idx === selectedCmdIdx ? "selected" : ""}`}
-                onClick={() => {
-                  setText(`/${cmd.name} `);
-                  textareaRef.current?.focus();
-                }}
+                onClick={() => selectSlashCommand(cmd.name)}
               >
                 <span class="command-option-name">/{cmd.name}</span>
                 <span class="command-option-desc">{cmd.description || cmd.source}</span>
@@ -293,20 +372,27 @@ export function Composer({
             disabled={disabled}
             placeholder={
               isStreaming
-                ? "任务执行中：输入追问或插话，也可输入 / 查看扩展命令…"
-                : "输入问题，Enter 发送 · Shift+Enter 换行 · 输入 / 查看扩展命令"
+                ? "任务执行中：输入追问或插话，也可输入 / 插入技能与命令…"
+                : "输入问题，Enter 发送 · Shift+Enter 换行 · 输入 / 调用扩展命令与技能"
             }
             value={text}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
-            onCompositionEnd={() => {
+            onCompositionEnd={(e) => {
               composingRef.current = false;
+              syncCaret(e.target as HTMLTextAreaElement);
             }}
             onInput={(e) => {
-              setText((e.target as HTMLTextAreaElement).value);
+              const target = e.target as HTMLTextAreaElement;
+              setText(target.value);
+              syncCaret(target);
+              setDismissedTriggerKey(null);
               setSelectedCmdIdx(0);
             }}
+            onClick={(e) => syncCaret(e.target as HTMLTextAreaElement)}
+            onKeyUp={(e) => syncCaret(e.target as HTMLTextAreaElement)}
+            onSelect={(e) => syncCaret(e.target as HTMLTextAreaElement)}
             onKeyDown={handleKeyDown}
             onPaste={(e) => {
               const files = e.clipboardData?.files;
@@ -348,11 +434,8 @@ export function Composer({
                 <button
                   type="button"
                   class="composer-pill"
-                  onClick={() => {
-                    setText((prev) => (prev.startsWith("/") ? prev : `/${prev}`));
-                    textareaRef.current?.focus();
-                  }}
-                  title="查看扩展命令与技能"
+                  onClick={insertSlashAtCursor}
+                  title="在光标处插入 / 查看扩展命令与技能"
                 >
                   <SlashIcon />
                   <span>命令</span>
@@ -361,25 +444,20 @@ export function Composer({
 
               <div class="composer-divider" aria-hidden="true" />
 
-              <ModelPicker
+              <ModelControlPicker
                 model={model}
                 availableModels={availableModels}
                 enabledModels={enabledModels}
+                thinkingLevel={thinkingLevel}
+                availableThinkingLevels={availableThinkingLevels}
                 disabled={isStreaming}
+                updatingContextWindow={updatingContextWindow}
                 direction="up"
-                onSelect={onChangeModel}
+                onSelectModel={onChangeModel}
+                onSelectThinking={onChangeThinking}
+                onChangeContextWindow={onChangeContextWindow}
                 onOpenModelSettings={onOpenModelSettings}
               />
-
-              {availableThinkingLevels.length > 1 ? (
-                <ThinkingPicker
-                  level={thinkingLevel}
-                  levels={availableThinkingLevels}
-                  disabled={isStreaming}
-                  direction="up"
-                  onSelect={onChangeThinking}
-                />
-              ) : null}
             </div>
 
             <div class="composer-actions">

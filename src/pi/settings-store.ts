@@ -324,3 +324,120 @@ export function deleteCustomProvider(
   writeAtomicSecure(modelsPath, JSON.stringify(doc, null, 2) + "\n");
   return readCustomProvidersSafe(agentDirOverride);
 }
+
+/**
+ * Sets or clears a contextWindow override for a single model in `<agentDir>/models.json`.
+ * Updates `providers[providerId].models[]` if defined there; otherwise writes
+ * `providers[providerId].modelOverrides[modelId].contextWindow` per Pi 1.7.0 docs.
+ */
+export function setModelContextWindowOverride(
+  providerId: string,
+  modelId: string,
+  contextWindow: number | null,
+  agentDirOverride?: string
+): { providerId: string; modelId: string; contextWindow: number | null } {
+  const cleanId = assertValidProviderId(providerId);
+  const cleanModelId = (modelId || "").trim();
+  if (!cleanModelId) {
+    throw new Error("请提供有效的模型 ID");
+  }
+  if (
+    contextWindow !== null &&
+    (!Number.isFinite(contextWindow) || contextWindow < 4096 || contextWindow > 10_000_000)
+  ) {
+    throw new Error("上下文窗口大小需在 4K ~ 10M token 之间（4096 ~ 10000000）");
+  }
+
+  const normalizedWindow = contextWindow === null ? null : Math.round(contextWindow);
+  const agentDir = resolveAgentDir(agentDirOverride);
+  const modelsPath = join(agentDir, "models.json");
+  const doc = readJsonObject(modelsPath);
+  if (!doc.$schema) {
+    doc.$schema = "https://pi.dev/schemas/models.schema.json";
+  }
+
+  const providers =
+    doc.providers && typeof doc.providers === "object" && !Array.isArray(doc.providers)
+      ? ({ ...(doc.providers as Record<string, unknown>) })
+      : {};
+  const provObj =
+    providers[cleanId] && typeof providers[cleanId] === "object" && !Array.isArray(providers[cleanId])
+      ? ({ ...(providers[cleanId] as Record<string, unknown>) })
+      : {};
+
+  // 1. Check custom provider models[] first
+  let updatedCustomModel = false;
+  if (Array.isArray(provObj.models)) {
+    const nextModels = provObj.models.map((item) => {
+      if (
+        item &&
+        typeof item === "object" &&
+        !Array.isArray(item) &&
+        String((item as Record<string, unknown>).id || "").trim() === cleanModelId
+      ) {
+        updatedCustomModel = true;
+        const copy = { ...(item as Record<string, unknown>) };
+        if (normalizedWindow === null) {
+          delete copy.contextWindow;
+        } else {
+          copy.contextWindow = normalizedWindow;
+        }
+        return copy;
+      }
+      return item;
+    });
+    if (updatedCustomModel) {
+      provObj.models = nextModels;
+    }
+  }
+
+  // 2. Otherwise use Pi's documented `modelOverrides` layer
+  if (!updatedCustomModel) {
+    const overrides =
+      provObj.modelOverrides &&
+      typeof provObj.modelOverrides === "object" &&
+      !Array.isArray(provObj.modelOverrides)
+        ? ({ ...(provObj.modelOverrides as Record<string, unknown>) })
+        : {};
+    const modelOverride =
+      overrides[cleanModelId] &&
+      typeof overrides[cleanModelId] === "object" &&
+      !Array.isArray(overrides[cleanModelId])
+        ? ({ ...(overrides[cleanModelId] as Record<string, unknown>) })
+        : {};
+
+    if (normalizedWindow === null) {
+      delete modelOverride.contextWindow;
+      if (Object.keys(modelOverride).length === 0) {
+        delete overrides[cleanModelId];
+      } else {
+        overrides[cleanModelId] = modelOverride;
+      }
+    } else {
+      modelOverride.contextWindow = normalizedWindow;
+      overrides[cleanModelId] = modelOverride;
+    }
+
+    if (Object.keys(overrides).length > 0) {
+      provObj.modelOverrides = overrides;
+    } else {
+      delete provObj.modelOverrides;
+    }
+  }
+
+  if (Object.keys(provObj).length > 0) {
+    providers[cleanId] = provObj;
+  } else {
+    delete providers[cleanId];
+  }
+
+  if (Object.keys(providers).length > 0) {
+    doc.providers = providers;
+  } else {
+    delete doc.providers;
+  }
+
+  ensureDir(agentDir);
+  writeAtomicSecure(modelsPath, JSON.stringify(doc, null, 2) + "\n");
+  return { providerId: cleanId, modelId: cleanModelId, contextWindow: normalizedWindow };
+}

@@ -1016,7 +1016,27 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return "deferred";
     }
     this.pendingReloadAfterIdle = false;
+    const prevModel = this.model;
+    const prevThinking = this.thinkingLevel;
+    const hadPersistedFile = Boolean(this.sessionFile);
     await this.recover();
+
+    // Preserve active model/thinking selection across hot-reloads on unsaved draft sessions
+    if (!hadPersistedFile && prevModel) {
+      const stillExists = this.availableModels.some(
+        (m) => m.provider === prevModel.provider && m.id === prevModel.id
+      );
+      if (stillExists && (this.model?.provider !== prevModel.provider || this.model?.id !== prevModel.id)) {
+        await this.setModel(prevModel.provider, prevModel.id).catch(() => {});
+      }
+      if (
+        prevThinking &&
+        this.thinkingLevel !== prevThinking &&
+        this.availableThinkingLevels.includes(prevThinking)
+      ) {
+        await this.setThinkingLevel(prevThinking).catch(() => {});
+      }
+    }
     return "reloaded";
   }
 

@@ -231,5 +231,76 @@ describe("Models config sync, Provider auth CLI bridge & Custom endpoints hot-re
     rt.respondExtensionDialog(dialogId, { confirmed: true });
     await new Promise((r) => setTimeout(r, 250));
     expect(rt.getSnapshot().availableModels.some((m) => m.id === "qwen2.5-coder:7b")).toBe(false);
+
+    // 6. Model context window override (models.json modelOverrides) + clear + validation/CSRF
+    const noCsrfCw = await fetch(`${server.url}/api/models/context-window`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: server.url,
+        Cookie: headers.Cookie
+      },
+      body: JSON.stringify({ provider: "fake-anthropic", modelId: "fake-sonnet", contextWindow: 500000 })
+    });
+    expect(noCsrfCw.status).toBe(403);
+
+    const badCw = await fetch(`${server.url}/api/models/context-window`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ provider: "fake-anthropic", modelId: "fake-sonnet", contextWindow: 1024 })
+    });
+    expect(badCw.status).toBe(400);
+
+    const setCwRes = await fetch(`${server.url}/api/models/context-window`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        provider: "fake-anthropic",
+        modelId: "fake-sonnet",
+        contextWindow: 500000,
+        sessionKey: snapshot.sessionKey
+      })
+    });
+    expect(setCwRes.status).toBe(200);
+    const setCwJson = (await setCwRes.json()) as {
+      ok: boolean;
+      contextWindow: number;
+      reloaded: number;
+      availableModels: Array<{ provider: string; id: string; contextWindow: number }>;
+      snapshot?: { model?: { provider: string; id: string; contextWindow: number } };
+    };
+    expect(setCwJson.ok).toBe(true);
+    expect(setCwJson.contextWindow).toBe(500000);
+    expect(setCwJson.reloaded).toBeGreaterThanOrEqual(1);
+    expect(
+      setCwJson.availableModels.find((m) => m.provider === "fake-anthropic" && m.id === "fake-sonnet")?.contextWindow
+    ).toBe(500000);
+    expect(setCwJson.snapshot?.model?.contextWindow).toBe(500000);
+
+    const modelsDoc = JSON.parse(fs.readFileSync(path.join(agentDir, "models.json"), "utf8")) as {
+      providers: Record<string, { modelOverrides?: Record<string, { contextWindow?: number }> }>;
+    };
+    expect(modelsDoc.providers["fake-anthropic"]?.modelOverrides?.["fake-sonnet"]?.contextWindow).toBe(500000);
+
+    // Clear override -> restores default 200000
+    const clearCwRes = await fetch(`${server.url}/api/models/context-window`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        provider: "fake-anthropic",
+        modelId: "fake-sonnet",
+        contextWindow: null,
+        sessionKey: snapshot.sessionKey
+      })
+    });
+    expect(clearCwRes.status).toBe(200);
+    const clearCwJson = (await clearCwRes.json()) as {
+      availableModels: Array<{ provider: string; id: string; contextWindow: number }>;
+      snapshot?: { model?: { contextWindow: number } };
+    };
+    expect(
+      clearCwJson.availableModels.find((m) => m.provider === "fake-anthropic" && m.id === "fake-sonnet")?.contextWindow
+    ).toBe(200000);
+    expect(clearCwJson.snapshot?.model?.contextWindow).toBe(200000);
   });
 });

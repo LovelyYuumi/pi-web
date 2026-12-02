@@ -65,32 +65,62 @@ export function PopoverFrame({
   );
 }
 
-function formatContextWindow(tokens: number): string {
+export function formatContextWindow(tokens: number): string {
   if (!tokens) return "";
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
   return `${Math.round(tokens / 1000)}K`;
 }
 
-export function ModelPicker({
+const THINKING_SHORT: Record<ThinkingLevel, string> = {
+  off: "关",
+  minimal: "极简",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最大"
+};
+
+const CONTEXT_PRESETS: Array<{ label: string; value: number | null }> = [
+  { label: "默认", value: null },
+  { label: "128K", value: 128_000 },
+  { label: "200K", value: 200_000 },
+  { label: "256K", value: 256_000 },
+  { label: "500K", value: 500_000 },
+  { label: "1M", value: 1_000_000 }
+];
+
+export function ModelControlPicker({
   model,
   availableModels,
   enabledModels,
+  thinkingLevel,
+  availableThinkingLevels,
   disabled,
+  updatingContextWindow = false,
   direction = "up",
-  onSelect,
+  onSelectModel,
+  onSelectThinking,
+  onChangeContextWindow,
   onOpenModelSettings
 }: {
   model?: SafeModelInfo;
   availableModels: SafeModelInfo[];
   enabledModels?: string[];
+  thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
   disabled: boolean;
+  updatingContextWindow?: boolean;
   direction?: "up" | "down";
-  onSelect: (provider: string, modelId: string) => void;
+  onSelectModel: (provider: string, modelId: string) => void;
+  onSelectThinking: (level: ThinkingLevel) => void;
+  onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onOpenModelSettings?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [customCtxK, setCustomCtxK] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -100,6 +130,10 @@ export function ModelPicker({
       requestAnimationFrame(() => searchRef.current?.focus());
     }
   }, [open]);
+
+  useEffect(() => {
+    setCustomCtxK("");
+  }, [model?.provider, model?.id]);
 
   const scopedModels = useMemo(
     () => filterModelsByEnabledPatterns(availableModels, enabledModels),
@@ -120,7 +154,6 @@ export function ModelPicker({
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
-    // Search across all models when typing; otherwise show scoped models (unless user toggled showAll)
     const sourcePool =
       q || showAll || !hasActiveScope ? availableModels : scopedModels;
 
@@ -141,7 +174,17 @@ export function ModelPicker({
     return Array.from(map.entries());
   }, [availableModels, scopedModels, hasActiveScope, showAll, query]);
 
-  const label = model ? model.name : "选择模型";
+  const modelLabel = model ? model.name : "选择模型";
+  const showThinking = availableThinkingLevels.length > 1;
+  const ctxText = model?.contextWindow ? formatContextWindow(model.contextWindow) : "";
+
+  const applyCustomCtx = () => {
+    if (!model || updatingContextWindow) return;
+    const raw = Number(customCtxK.trim());
+    if (!Number.isFinite(raw) || raw < 4 || raw > 10_000) return;
+    onChangeContextWindow(model.provider, model.id, Math.round(raw * 1000));
+    setCustomCtxK("");
+  };
 
   return (
     <PopoverFrame
@@ -149,19 +192,38 @@ export function ModelPicker({
       onClose={() => setOpen(false)}
       align="start"
       direction={direction}
-      widthClass="picker-popover-wide"
+      widthClass="picker-popover-unified"
       trigger={
         <button
           type="button"
-          class={`composer-pill picker-trigger ${open ? "is-open" : ""}`}
+          class={`composer-pill picker-trigger picker-trigger-unified ${open ? "is-open" : ""}`}
           disabled={disabled || (availableModels.length === 0 && !model)}
           aria-expanded={open}
-          aria-label="切换模型"
+          aria-label="模型、思考强度与上下文窗口设置"
           onClick={() => setOpen((v) => !v)}
-          title={model ? `${model.provider}/${model.id}` : "切换模型"}
+          title={
+            model
+              ? `${model.provider}/${model.id}${showThinking ? ` · 思考：${THINKING_SHORT[thinkingLevel] || thinkingLevel}` : ""}${ctxText ? ` · 窗口：${ctxText}` : ""}`
+              : "选择模型与参数"
+          }
         >
           <SparklesIcon class="control-icon" />
-          <span class="picker-trigger-label">{label}</span>
+          <span class="picker-trigger-label">{modelLabel}</span>
+          {showThinking ? (
+            <>
+              <span class="picker-trigger-dot" aria-hidden="true">·</span>
+              <span class="picker-trigger-badge">
+                <GaugeIcon size={11} />
+                <span>{THINKING_SHORT[thinkingLevel] || thinkingLevel}</span>
+              </span>
+            </>
+          ) : null}
+          {ctxText ? (
+            <>
+              <span class="picker-trigger-dot" aria-hidden="true">·</span>
+              <span class="picker-trigger-badge mono">{ctxText}</span>
+            </>
+          ) : null}
           <ChevronDownIcon class="picker-chevron" />
         </button>
       }
@@ -177,7 +239,8 @@ export function ModelPicker({
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
         />
       </div>
-      <div class="picker-list">
+
+      <div class="picker-list picker-list-unified">
         {grouped.length === 0 ? (
           <div class="picker-empty">没有匹配的模型</div>
         ) : (
@@ -195,8 +258,8 @@ export function ModelPicker({
                     aria-selected={isSelected}
                     class={`picker-option ${isSelected ? "is-selected" : ""}`}
                     onClick={() => {
+                      onSelectModel(m.provider, m.id);
                       setOpen(false);
-                      onSelect(m.provider, m.id);
                     }}
                   >
                     <div class="picker-option-main">
@@ -216,6 +279,102 @@ export function ModelPicker({
           ))
         )}
       </div>
+
+      {model ? (
+        <div class="picker-config-tray">
+          {showThinking ? (
+            <div class="picker-config-section">
+              <div class="picker-config-head">
+                <span class="picker-config-label">思考强度</span>
+                <span class="picker-config-val">{THINKING_SHORT[thinkingLevel] || thinkingLevel}</span>
+              </div>
+              <div class="picker-seg-row" role="group" aria-label="思考强度">
+                {availableThinkingLevels.map((lvl) => {
+                  const isActive = lvl === thinkingLevel;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      class={`picker-seg-btn ${isActive ? "is-active" : ""}`}
+                      aria-pressed={isActive}
+                      onClick={() => onSelectThinking(lvl)}
+                    >
+                      {THINKING_SHORT[lvl] || lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div class="picker-config-section">
+            <div class="picker-config-head">
+              <span class="picker-config-label">上下文窗口（models.json）</span>
+              <span class="picker-config-val mono">
+                {updatingContextWindow ? "应用中…" : ctxText || "默认"}
+              </span>
+            </div>
+            <div class="picker-seg-row" role="group" aria-label="预设上下文窗口大小">
+              {CONTEXT_PRESETS.map((preset) => {
+                const isActive = preset.value !== null && model.contextWindow === preset.value;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    class={`picker-seg-btn mono ${isActive ? "is-active" : ""}`}
+                    disabled={updatingContextWindow}
+                    aria-pressed={isActive}
+                    onClick={() => onChangeContextWindow(model.provider, model.id, preset.value)}
+                    title={
+                      preset.value === null
+                        ? "清除 modelOverrides，恢复 Pi 默认窗口"
+                        : `设置 ${model.id} 上下文窗口为 ${preset.label}`
+                    }
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div class="picker-custom-ctx-row">
+              <input
+                type="number"
+                min="4"
+                max="10000"
+                step="1"
+                class="clean-input picker-custom-ctx-input"
+                placeholder="自定义 K（如 300 表示 300K）"
+                aria-label="自定义上下文窗口大小（单位 K）"
+                disabled={updatingContextWindow}
+                value={customCtxK}
+                onInput={(e) => setCustomCtxK((e.target as HTMLInputElement).value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    applyCustomCtx();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                class="picker-apply-btn"
+                disabled={
+                  updatingContextWindow ||
+                  !customCtxK.trim() ||
+                  !Number.isFinite(Number(customCtxK.trim())) ||
+                  Number(customCtxK.trim()) < 4 ||
+                  Number(customCtxK.trim()) > 10000
+                }
+                onClick={applyCustomCtx}
+              >
+                应用
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {(hasActiveScope || onOpenModelSettings) ? (
         <div class="picker-footer-bar">
           {hasActiveScope && !query.trim() ? (
@@ -250,98 +409,6 @@ export function ModelPicker({
           ) : null}
         </div>
       ) : null}
-    </PopoverFrame>
-  );
-}
-
-const THINKING_SHORT: Record<ThinkingLevel, string> = {
-  off: "关",
-  minimal: "极简",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "极高",
-  max: "最大"
-};
-
-const THINKING_BARS: Record<ThinkingLevel, number> = {
-  off: 0,
-  minimal: 1,
-  low: 2,
-  medium: 3,
-  high: 4,
-  xhigh: 5,
-  max: 5
-};
-
-export function ThinkingPicker({
-  level,
-  levels,
-  disabled,
-  direction = "up",
-  onSelect
-}: {
-  level: ThinkingLevel;
-  levels: ThinkingLevel[];
-  disabled: boolean;
-  direction?: "up" | "down";
-  onSelect: (level: ThinkingLevel) => void;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <PopoverFrame
-      open={open}
-      onClose={() => setOpen(false)}
-      align="start"
-      direction={direction}
-      widthClass="picker-popover-compact"
-      trigger={
-        <button
-          type="button"
-          class={`composer-pill picker-trigger ${open ? "is-open" : ""}`}
-          disabled={disabled}
-          aria-expanded={open}
-          aria-label="调整思考强度"
-          onClick={() => setOpen((v) => !v)}
-          title="思考强度"
-        >
-          <GaugeIcon class="control-icon" />
-          <span class="picker-trigger-label">思考 · {THINKING_SHORT[level] || level}</span>
-          <ChevronDownIcon class="picker-chevron" />
-        </button>
-      }
-    >
-      <div class="picker-group-label picker-head-pad">思考深度档位</div>
-      <div class="picker-list">
-        {levels.map((lvl) => {
-          const isSelected = lvl === level;
-          const activeBars = THINKING_BARS[lvl] ?? 0;
-          return (
-            <button
-              key={lvl}
-              type="button"
-              role="option"
-              aria-selected={isSelected}
-              class={`picker-option ${isSelected ? "is-selected" : ""}`}
-              onClick={() => {
-                setOpen(false);
-                onSelect(lvl);
-              }}
-            >
-              <div class="picker-option-row">
-                <span class="thinking-bars" aria-hidden="true">
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <span key={n} class={`thinking-bar ${n <= activeBars ? "on" : ""}`} />
-                  ))}
-                </span>
-                <span class="picker-option-title">{THINKING_SHORT[lvl] || lvl}</span>
-              </div>
-              <span class="picker-check">{isSelected ? <CheckIcon /> : null}</span>
-            </button>
-          );
-        })}
-      </div>
     </PopoverFrame>
   );
 }

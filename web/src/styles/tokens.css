@@ -48,6 +48,8 @@
   --danger-soft-dark: #341A1A;
   --code-bg-light: #F4F6F6;
   --code-bg-dark: #12161C;
+  --user-bubble-light: #EEF2F5;
+  --user-bubble-dark: #1E242E;
   --tok-string-light: #1F7A4C;
   --tok-string-dark: #6EE7B7;
   --tok-number-light: #B45309;
@@ -89,6 +91,7 @@
   --danger: var(--danger-light);
   --danger-soft: var(--danger-soft-light);
   --code-bg: var(--code-bg-light);
+  --user-bubble: var(--user-bubble-light);
   --tok-string: var(--tok-string-light);
   --tok-number: var(--tok-number-light);
   --tok-type: var(--tok-type-light);
@@ -120,6 +123,7 @@
     --danger: var(--danger-dark);
     --danger-soft: var(--danger-soft-dark);
     --code-bg: var(--code-bg-dark);
+    --user-bubble: var(--user-bubble-dark);
     --tok-string: var(--tok-string-dark);
     --tok-number: var(--tok-number-dark);
     --tok-type: var(--tok-type-dark);
@@ -153,6 +157,7 @@
     --danger: light-dark(var(--danger-light), var(--danger-dark));
     --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
     --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+    --user-bubble: light-dark(var(--user-bubble-light), var(--user-bubble-dark));
     --tok-string: light-dark(var(--tok-string-light), var(--tok-string-dark));
     --tok-number: light-dark(var(--tok-number-light), var(--tok-number-dark));
     --tok-type: light-dark(var(--tok-type-light), var(--tok-type-dark));
@@ -200,6 +205,7 @@
   --danger: var(--danger-light);
   --danger-soft: var(--danger-soft-light);
   --code-bg: var(--code-bg-light);
+  --user-bubble: var(--user-bubble-light);
   --tok-string: var(--tok-string-light);
   --tok-number: var(--tok-number-light);
   --tok-type: var(--tok-type-light);
@@ -234,6 +240,7 @@
   --danger: var(--danger-dark);
   --danger-soft: var(--danger-soft-dark);
   --code-bg: var(--code-bg-dark);
+  --user-bubble: var(--user-bubble-dark);
   --tok-string: var(--tok-string-dark);
   --tok-number: var(--tok-number-dark);
   --tok-type: var(--tok-type-dark);

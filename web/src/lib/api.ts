@@ -304,6 +304,27 @@ export function saveModelConfig(patch: {
   });
 }
 
+export function updateModelContextWindow(params: {
+  provider: string;
+  modelId: string;
+  contextWindow: number | null;
+  sessionKey?: string;
+}): Promise<{
+  ok: boolean;
+  providerId: string;
+  modelId: string;
+  contextWindow: number | null;
+  reloaded: number;
+  deferred: number;
+  availableModels: SessionSnapshot["availableModels"];
+  snapshot?: SessionSnapshot;
+}> {
+  return apiFetch("/api/models/context-window", {
+    method: "PUT",
+    body: JSON.stringify(params)
+  });
+}
+
 export function fetchProviders(refresh = false): Promise<{
   providers: ProviderStatusInfo[];
   customProviders: SafeCustomProviderConfig[];

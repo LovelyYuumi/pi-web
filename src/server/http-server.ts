@@ -16,6 +16,7 @@ import {
   deleteCustomProvider,
   readCustomProvidersSafe,
   readPiModelSettings,
+  setModelContextWindowOverride,
   upsertCustomProvider,
   writePiModelSettings
 } from "../pi/settings-store.js";
@@ -467,6 +468,39 @@ export class PiWebHttpServer {
       const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
       const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
       sendJson(res, 200, { settings, availableModels, scopedModels });
+      return;
+    }
+
+    if (path === "/api/models/context-window" && method === "PUT") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      const body = await readJsonBody(req);
+      const provider = typeof body.provider === "string" ? body.provider : "";
+      const modelId = typeof body.modelId === "string" ? body.modelId : "";
+      const rawCw = body.contextWindow;
+      const contextWindow = rawCw === null ? null : typeof rawCw === "number" ? rawCw : Number(rawCw);
+      const sessionKey = typeof body.sessionKey === "string" ? body.sessionKey : undefined;
+
+      if (contextWindow !== null && (!Number.isFinite(contextWindow) || contextWindow <= 0)) {
+        sendJson(res, 400, { error: "请提供合法的上下文窗口大小或 null（恢复默认）" });
+        return;
+      }
+
+      try {
+        const result = setModelContextWindowOverride(provider, modelId, contextWindow, agentDir);
+        this.getProviderAuth().invalidateCache();
+        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        const rt = sessionKey ? this.options.runtimes.getRuntime(sessionKey) : undefined;
+        const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+        sendJson(res, 200, {
+          ok: true,
+          ...result,
+          ...reloadStats,
+          availableModels,
+          snapshot: rt?.getSnapshot()
+        });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "设置上下文窗口失败" });
+      }
       return;
     }
 

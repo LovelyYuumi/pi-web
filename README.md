@@ -33,10 +33,9 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 ## 核心特性
 
 ### 1. 静谧工作台界面（Quiet Editorial Workbench）
-- **三栏 AI Agent Harness 布局**：左侧为 Antigravity 风格的可折叠「Projects → 会话」树形导航（支持 Web 端直接新建项目、添加多个本地目录与指定默认主目录）；中间为按轮归组的对话流；右侧为宽屏默认展开、可拖拽调宽的只读工作台（`概览` / `文件` / `变更` + 多标签源码与 Git Diff 预览）。
-- **结果优先、按轮归组**：每轮独立的原生 `<details>` 过程面板；仅当 Pi 返回可展示思考块时显示摘要，不编造隐藏思考；点击工具调用触及的文件路径可直接跳转右侧预览。
-- **输入框一体化底栏与上下文卡片**：将可搜索 `ModelPicker`、5 档 `ThinkingPicker` 移至输入框左下角（向上弹出），右下角放置基于语义 `<progress>` 的环形上下文指示器（悬停/点击向上弹出 Qoder 风格详情卡并一键压缩上下文）；采用柔焦容器光晕替代突兀的输入框外框。
-- **模型管理、Provider 认证与自定义端点（与 Pi 配置双向同步）**：`ModelPicker` 默认按 `~/.pi/agent/settings.json` 中的 `enabledModels` 过滤（支持随时一键切换「显示全部」），并在侧栏底部「设置」中心内置常用模型勾选排序、默认模型/思考档位配置、基于官方 `pi auth` CLI 的 Provider 就绪检查 / API Key / OAuth 账号登录与登出，以及 `~/.pi/agent/models.json` 自定义端点可视化管理。
+- **三栏 AI Agent Harness 布局**：左侧为 Antigravity 风格的可折叠「Projects → 会话」树形导航（支持 Web 端直接新建项目、添加多个本地目录与指定默认主目录）；中间为现代 Agent 对话流（右对齐精简提问气泡、无冗余“提问/完成”标签、有过程时才渲染极简可展开时间线）；右侧为宽屏默认展开、可拖拽调宽的只读工作台（`概览` / `文件` / `变更` + 多标签源码与 Git Diff 预览）。
+- **结果优先、按轮归组**：每轮仅在存在思考摘要或工具调用时展示简洁的原生 `<details>` 过程条（默认收起、带耗时与工具计数，纯文本直出回答不刷屏）；点击工具调用触及的文件路径可直接跳转右侧预览。
+- **底部一体化选择器 & 设置中心**：将**模型选择、思考强度与上下文窗口预设**（支持 `默认 / 128K / 200K / 256K / 500K / 1M` 一键切换与自定义 `K` 值，直接写入 `~/.pi/agent/models.json`）整合进左下角单一弹出选择器；`ModelPicker` 默认按 `~/.pi/agent/settings.json` 的 `enabledModels` 过滤（支持一键切换「显示全部」），并在右下角配备语义化 `<progress>` 环形上下文占用指示器；侧栏底部「设置」中心支持外观排版、常用模型勾选/置顶排序、官方 `pi auth` Provider 认证及 `models.json` 自定义端点管理。
 - **不抢滚动 + 长内容保护**：用户在底部时跟随新 token，向上回看旧历史时原地锁住视口并弹出 `↓ 回到最新`；服务端对单次工具输出封顶 `256 KB`（首屏 `4 KB` 预览 + 按需分页拉取）。
 - **醒目扩展交互与命令发现**：自动从 Pi `get_commands` 发现 `/fast`、Skill 与 Prompt 模板；`confirm` / `select` / `input` / `editor` 请求直接置顶于输入框上方，绝不藏在折叠栏或自动同意；中文输入法选词回车防误触。
 - **双主题切换与多字体排版**：顶栏与侧栏提供一键亮色/暗色即时切换；在「设置中心 → 外观与排版」支持「跟随系统 / 浅色 / 深色」三态选择、**6 种界面与正文字体**（系统默认、人文无衬线、圆体亲和、编辑室衬线、典雅书卷、极客等宽）、**6 种代码等宽字体**（系统等宽、JetBrains Mono、Fira Code、Menlo、PT Mono、Monaco）以及 **3 档阅读字号密度**（紧凑 / 标准 / 舒展），全部基于离线字体栈零外网依赖，并配合 `theme-init.js` 实现首屏无闪烁加载。
@@ -61,7 +60,15 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 
 ### 安装
 
-#### 方式一：从 GitHub Releases 压缩包安装（推荐）
+#### 方式一：一键安装脚本（推荐，一行命令完成）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash
+```
+
+脚本会自动检测 `Node.js >= 20.11.0`，优先拉取最新 GitHub Release 安装包；若当前尚无 Release，则自动下载 `main` 分支源码并在临时目录完成构建与全局安装，用完即清理临时文件。
+
+#### 方式二：从 GitHub Releases 压缩包手动安装
 
 前往 [Releases](https://github.com/LovelyYuumi/pi-web/releases) 下载最新 `pi-web-*.tgz` 后执行：
 
@@ -69,7 +76,7 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 npm install -g ./pi-web-0.1.0.tgz
 ```
 
-#### 方式二：从源码克隆构建
+#### 方式三：从源码克隆构建
 
 ```sh
 git clone https://github.com/LovelyYuumi/pi-web.git

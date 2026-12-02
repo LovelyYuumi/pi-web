@@ -24,8 +24,8 @@
 
 Pi is fast and capable in the terminal, but reading long answers, inspecting large tool outputs, and switching across repositories can quickly turn into scroll fatigue. `pi-web` is **not** a terminal embedded in a web page—it is a quiet, editorial desktop workbench backed by real `pi --mode rpc` subprocesses:
 
-- **Read results calmly; inspect files & diffs on demand**: Three-column AI Agent Workbench on wide screens — Antigravity-style expandable Projects/Sessions tree on the left (supporting multi-folder projects and a designated primary folder), calm per-turn collapsible conversation feed in the center, and a read-only multi-tab Workbench (`Overview`, `Files`, `Changes`) on the right.
-- **Unified composer bar, Theme & Typography & Settings Center**: Searchable upward `ModelPicker` synced bidirectionally with `enabledModels` in `~/.pi/agent/settings.json` (with an instant "Show all" toggle), 5-level `ThinkingPicker`, bottom-right circular `<progress>` context meter with upward token breakdown & compaction, instant Light/Dark header & sidebar toggles plus a full **Settings Center** for Appearance & Typography (System/Light/Dark, 6 offline UI/prose fonts, 6 monospace code fonts, 3 rem-based reading densities with live preview), curated model ordering, default model/thinking level, official `pi auth` provider check/API-key/OAuth login/logout, and `~/.pi/agent/models.json` custom compatible endpoints.
+- **Read results calmly; inspect files & diffs on demand**: Three-column AI Agent Workbench on wide screens — Antigravity-style expandable Projects/Sessions tree on the left (supporting multi-folder projects and a designated primary folder), clean Antigravity/Codex-style conversation feed in the center (compact right-aligned user bubbles with empty process panels omitted, plus understated expandable timelines only when tools or thinking occur), and a read-only multi-tab Workbench (`Overview`, `Files`, `Changes`) on the right.
+- **Unified Model / Thinking / Context Selector & Settings Center**: Searchable upward selector combining model switching (synced bidirectionally with `enabledModels` in `~/.pi/agent/settings.json` plus a "Show all" toggle), thinking depth pills, and quick context window overrides (`Default / 128K / 200K / 256K / 500K / 1M` or custom `K`, written to `~/.pi/agent/models.json`); bottom-right circular `<progress>` context meter with upward token breakdown & compaction; plus a full Settings Center for Appearance & Typography (System/Light/Dark, 6 offline UI/prose fonts, 6 monospace code fonts, 3 rem-based reading densities with live preview), curated model pinning/ordering, default model/thinking level, official `pi auth` provider check/API-key/OAuth login/logout, and `~/.pi/agent/models.json` custom endpoints.
 - **Zero reconfiguration**: Reuses your existing local Pi models, subscriptions, API keys, extensions, and native JSONL sessions. Sibling folders in multi-folder projects are automatically passed to Pi via `--append-system-prompt`.
 - **One daemon across projects**: Running `pi-web` in repo A and later in repo B reuses the same per-user local daemon while keeping each workspace and session list strictly isolated. Closing a browser tab never kills background tasks.
 
@@ -39,13 +39,21 @@ Pi is fast and capable in the terminal, but reading long answers, inspecting lar
 
 ### Install
 
-From a GitHub Release tarball:
+#### One-line installer (recommended)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash
+```
+
+Checks `Node.js >= 20.11.0`, prefers the latest GitHub Release tarball, and automatically falls back to building from `main` in a temporary directory if no Release is published yet.
+
+#### From a GitHub Release tarball
 
 ```sh
 npm install -g ./pi-web-0.1.0.tgz
 ```
 
-Or build from source:
+#### Build from source
 
 ```sh
 git clone https://github.com/LovelyYuumi/pi-web.git

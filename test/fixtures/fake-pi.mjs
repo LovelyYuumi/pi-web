@@ -142,21 +142,46 @@ try {
     const cfg = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
     if (cfg && cfg.providers && typeof cfg.providers === "object") {
       for (const [provId, provCfg] of Object.entries(cfg.providers)) {
-        if (!provCfg || !Array.isArray(provCfg.models)) continue;
+        if (!provCfg || typeof provCfg !== "object") continue;
+        if (provCfg.modelOverrides && typeof provCfg.modelOverrides === "object") {
+          for (const [overrideId, overrideFields] of Object.entries(provCfg.modelOverrides)) {
+            if (!overrideFields || typeof overrideFields !== "object") continue;
+            const target = models.find((x) => x.provider === provId && x.id === overrideId);
+            if (target) {
+              if (typeof overrideFields.name === "string" && overrideFields.name.trim()) {
+                target.name = overrideFields.name.trim();
+              }
+              if (typeof overrideFields.contextWindow === "number") {
+                target.contextWindow = overrideFields.contextWindow;
+              }
+              if (typeof overrideFields.maxTokens === "number") {
+                target.maxTokens = overrideFields.maxTokens;
+              }
+            }
+          }
+        }
+        if (!Array.isArray(provCfg.models)) continue;
         for (const m of provCfg.models) {
           if (!m || !m.id) continue;
-          models.push({
-            id: m.id,
-            name: m.name || m.id,
-            api: m.api || provCfg.api || "openai-completions",
-            provider: provId,
-            baseUrl: provCfg.baseUrl,
-            apiKey: provCfg.apiKey,
-            reasoning: Boolean(m.reasoning),
-            input: Array.isArray(m.input) ? m.input : ["text"],
-            contextWindow: m.contextWindow || 128000,
-            maxTokens: m.maxTokens || 16384
-          });
+          const existing = models.find((x) => x.provider === provId && x.id === m.id);
+          if (existing) {
+            if (typeof m.contextWindow === "number") existing.contextWindow = m.contextWindow;
+            if (typeof m.maxTokens === "number") existing.maxTokens = m.maxTokens;
+            if (m.name) existing.name = m.name;
+          } else {
+            models.push({
+              id: m.id,
+              name: m.name || m.id,
+              api: m.api || provCfg.api || "openai-completions",
+              provider: provId,
+              baseUrl: provCfg.baseUrl,
+              apiKey: provCfg.apiKey,
+              reasoning: Boolean(m.reasoning),
+              input: Array.isArray(m.input) ? m.input : ["text"],
+              contextWindow: m.contextWindow || 128000,
+              maxTokens: m.maxTokens || 16384
+            });
+          }
         }
       }
     }

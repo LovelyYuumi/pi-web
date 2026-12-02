@@ -1,8 +1,8 @@
-<h1 align="center">pi-web</h1>
+<h1 align="center">Pi Studio (pi-web)</h1>
 
 <p align="center">
-  <strong>A calm, result-first desktop browser client for the local Pi CLI</strong><br>
-  <sub>Official Pi RPC Subprocess · Per-Turn Collapsible Process · Multi-Project Single Daemon · Loopback-Only Zero Telemetry</sub>
+  <strong>Local-first AI Coding Agent Web Workbench for Pi CLI</strong><br>
+  <sub>Official Pi RPC · Chat, Files, Git Diff &amp; Dockable PTY Terminal · Live Provider Quotas · Loopback-Only Zero Telemetry</sub>
 </p>
 
 <p align="center">
@@ -14,19 +14,20 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20(Verified)%20%7C%20Linux%20%26%20Win%20(Best--Effort)-0f172a?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Pi%20CLI-1.7.0%20RPC-1a5e57?style=flat-square" alt="Pi 1.7.0 RPC" />
   <img src="https://img.shields.io/badge/Stack-Node.js%20%C2%B7%20TypeScript%20%C2%B7%20Preact-0284c7?style=flat-square" alt="Stack" />
+  <a href="https://github.com/LovelyYuumi/pi-web/releases"><img src="https://img.shields.io/github/v/release/LovelyYuumi/pi-web?style=flat-square&label=Release&color=0d9488" alt="Release" /></a>
   <a href="https://github.com/LovelyYuumi/pi-web/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LovelyYuumi/pi-web/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" alt="License: MIT" /></a>
 </p>
 
 ---
 
-## Why pi-web?
+## Why Pi Studio (pi-web)?
 
-Pi is fast and capable in the terminal, but reading long answers, inspecting large tool outputs, and switching across repositories can quickly turn into scroll fatigue. `pi-web` is **not** a terminal embedded in a web page—it is a quiet, editorial desktop workbench backed by real `pi --mode rpc` subprocesses:
+Pi is fast and capable in the terminal, but real engineering workflows span long architectural answers, multi-folder file & Git diff reviews, live shell runs, and multi-provider subscription tracking. **Pi Studio (`pi-web`)** turns local **Pi `1.7.0` `--mode rpc`** into a cohesive, zero-Electron local-first AI coding agent web workbench:
 
 - **Read results calmly; inspect files & terminals on demand**: Three-column AI Agent Workbench (`Pi Studio` left project/session rail, borderless Codex-style empty hero & clean conversation feed with `Decode TPS` + ChatGPT-style minimap jump rail in the center, and a flattened Workbench with `Overview`, `Files`, `Changes`, plus a persistent dual-mode `Terminal` tab on the right). Overlays gracefully on narrower screens (`<= 1180px`).
 - **Rich AST Markdown & Syntax Highlighting**: Zero-`innerHTML` rendering using `marked.lexer` + `lowlight` HAST VNodes, framed code blocks (language label, soft-wrap toggle, copy button, and inline `Preview / Source` toggle for fenced `markdown` blocks), scrollable responsive GFM tables, GitHub callout alerts, and task lists.
-- **Pi-native Provider Quotas + Local Codex CLI Fallback**: Top-bar quota pill + popover and inline quota bars inside Settings → Provider Auth. Queries Antigravity ACP, OpenAI Codex, Kimi Coding, MiniMax, z.ai/GLM, OpenRouter, and DeepSeek via official Pi auth/extension mechanisms, and automatically picks up local Codex CLI (`~/.codex/auth.json` + `~/.codex/sessions/` `rate_limits` fallback) when Pi lacks `openai-codex`, while aggregating local Pi today / 7-day token usage for other providers.
+- **Pi-native Provider Quotas + Local Codex CLI Unification**: Multi-provider header pill (e.g. `70% · 90%`), quota popover, and inline Settings → Provider Auth bars. Queries Antigravity ACP (prioritizing `Gemini · Weekly` with `Claude & GPT` tucked into a collapsible row), OpenAI / Codex CLI (`~/.codex/auth.json` + `~/.codex/sessions/` `rate_limits` fallback + `/wham/rate-limit-reset-credits` reset cards, automatically unified even when Pi uses `openai` OAuth), Kimi Coding, MiniMax, z.ai/GLM, OpenRouter, and DeepSeek, while aggregating local Pi today / 7-day usage for other providers.
 - **Dual-Mode Workbench Terminal (Dock Pinned ↔ Unpinned)**: Switch seamlessly between a two-way **Session Sync Console** (streams turns/tools/TPS and sends prompts or `/commands` live to the main chat feed) and a real **`@xterm/xterm` Interactive PTY Shell** with one-click **Pi TUI Takeover ↔ Return to Web** (single-writer safe `.jsonl` handoff). Dragging the header or clicking Unpin pops the terminal out into a draggable, resizable, minimizable floating window without dropping the shell or WebSocket.
 - **Keyboard Workflow & Cheatsheet (`⌘/`)**: `⌘B` sidebar, `⌥⌘B` / `⌘\` workbench, `⌘J` / ``Ctrl+` `` terminal, `⌘K` focus filter, `⌥⌘N` new session, `⌘,` settings, `⌥⌘T` theme, and `⌘/` native shortcuts modal (with PTY-safe Ctrl guards).
 - **Unified Model / Thinking / Context Selector & Settings Center**: Searchable upward selector combining model switching (synced bidirectionally with `enabledModels` in `~/.pi/agent/settings.json` plus a "Show all" toggle), thinking depth pills, and quick context window overrides (`Default / 128K / 200K / 256K / 500K / 1M` or custom `K`, written to `~/.pi/agent/models.json`); bottom-right circular `<progress>` context meter with upward token breakdown & compaction; plus a full Settings Center for Appearance & Typography (System/Light/Dark, 6 offline UI/prose fonts, 6 monospace code fonts, 3 rem-based reading densities with live preview), curated model pinning/ordering, default model/thinking level, official `pi auth` provider check/API-key/OAuth login/logout, and `~/.pi/agent/models.json` custom endpoints.
@@ -95,9 +96,9 @@ pi-web update --check
 pi-web update
 ```
 
-### Resuming CLI Sessions
+### Resuming CLI Sessions & Built-in TUI Takeover
 - Select any past session in the left sidebar to resume it; Pi native JSONL remains the single source of truth.
-- **Boundary**: If a session is currently open inside a live terminal `pi` TUI process, exit that TUI session before resuming it in `pi-web` to prevent concurrent writes to the same JSONL file.
+- **Built-in vs. external TUI**: Inside the Workbench `Terminal` tab, click **Pi TUI Takeover** to hand the active session off to an interactive native `pi` TUI and auto-resume in the browser on exit. If the session is already open in an external standalone terminal `pi` process, exit that external TUI first to prevent concurrent writes to the same JSONL file.
 
 ---
 

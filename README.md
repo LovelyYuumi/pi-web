@@ -1,8 +1,8 @@
-<h1 align="center">pi-web</h1>
+<h1 align="center">Pi Studio (pi-web)</h1>
 
 <p align="center">
-  <strong>本地 Pi CLI 的静谧编辑室桌面浏览器客户端</strong><br>
-  <sub>官方 RPC 协议驱动 · 按轮折叠过程 · 跨项目单服务复用 · 仅环回本地零遥测</sub>
+  <strong>本地 Pi CLI 的 AI Coding Agent 桌面工作台（Web Workbench）</strong><br>
+  <sub>官方 RPC 驱动 · 对话 / 文件 / Git Diff / 交互终端一体化 · 多 Provider 实时订阅额度 · 仅环回本地零遥测</sub>
 </p>
 
 <p align="center">
@@ -14,30 +14,32 @@
   <img src="https://img.shields.io/badge/Platform-macOS%20(Verified)%20%7C%20Linux%20%26%20Win%20(Best--Effort)-0f172a?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Pi%20CLI-1.7.0%20RPC-1a5e57?style=flat-square" alt="Pi 1.7.0 RPC" />
   <img src="https://img.shields.io/badge/Stack-Node.js%20%C2%B7%20TypeScript%20%C2%B7%20Preact-0284c7?style=flat-square" alt="Stack" />
+  <a href="https://github.com/LovelyYuumi/pi-web/releases"><img src="https://img.shields.io/github/v/release/LovelyYuumi/pi-web?style=flat-square&label=Release&color=0d9488" alt="Release" /></a>
   <a href="https://github.com/LovelyYuumi/pi-web/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LovelyYuumi/pi-web/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=flat-square" alt="License: MIT" /></a>
 </p>
 
 ---
 
-## 为什么做 pi-web？
+## 为什么做 Pi Studio（pi-web）？
 
-Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命令输出以及跨多个仓库来回切换时，终端卷轴很容易被工具日志淹没。`pi-web` 不是把终端搬进浏览器，而是把 **Pi 1.7.0** 包装成一块安静、克制的桌面工作台：
+Terminal 里的 Pi 非常高效，但真实研发常常同时涉及：**长篇架构方案与富文本代码评审、跨多目录文件与 Git Diff 审查、随时运行构建命令的真实终端，以及多个 Agent/订阅的额度监控**。**Pi Studio（`pi-web`）** 无需 Electron 或外部容器，直接以官方 **Pi `1.7.0` `--mode rpc`** 为核心引擎，将本地 Pi 打造成一站式桌面 Web 工作台：
 
-- **每次提问都能安静地看结果，需要时再展开这一轮的过程**：每轮对话将用户提问和助手回答摆在前景，把工具调用、命令输出与 Pi 实际提供的思考摘要收进该轮独立的折叠条（默认收起），长输出分段加载、绝不抢夺阅读滚动位置。
-- **零重配、零额外依赖**：不修改 Pi 源码、不替换 `pi` 命令、不要求 Electron / Docker / 插件；直接复用你本机 Pi 已配好的模型、订阅、API Key、扩展和原生会话记录。
-- **跨项目单服务常驻**：在项目 A 执行 `pi-web` 后再在项目 B 执行 `pi-web`，自动复用同一后台守护进程，项目目录与会话历史严格隔离；关闭浏览器标签页不会中断正在运行的任务，重新打开即可接回现场。
+- **对话清晰、过程可控、富文本原生排版**：每轮将提问与 AST 语法高亮回答摆在前景，思考摘要与工具调用默认折叠按需展开；支持实时 `Decode TPS`、左侧对话导览条精确定位、以及表格/代码块/Callout 与 fenced Markdown 一键预览。
+- **文件树、Git Diff 与可拖出双模式终端同屏协同**：右侧工作台不仅提供多目录只读文件预览与 Git 变更对比，还内建「会话同步控制台 + `@xterm/xterm` 真实 PTY Shell + 一键 Pi TUI 接管」，并且支持**随时停靠右侧（Pinned）或拖出为独立可缩放悬浮窗（Unpinned）且连接不断**。
+- **多 Provider 订阅额度一目了然**：原生聚合 Antigravity（优先展示 `Gemini · 周额度`，折叠收纳第三方配额）与 OpenAI / 本机 Codex CLI 订阅额度及重置卡到期明细，顶栏胶囊实时汇总剩余比例。
+- **零重配、跨项目单服务常驻**：直接复用你本机 Pi 已配好的模型、OAuth/API Key、扩展与原生 `.jsonl` 会话历史；多个仓库复用同一 `127.0.0.1` 本地守护进程，关闭浏览器标签页不中断运行中任务。
 
 ---
 
 ## 核心特性
 
-### 1. 静谧工作台界面（Quiet Editorial Workbench）
+### 1. 一体化 AI Agent 工作台（Pi Studio Workbench）
 - **三栏 AI Agent Harness 布局 + Codex 极简空会话**：左侧为「Projects → 会话」树形导航（`Pi Studio` 品牌区、低饱和柔和主按钮、快捷键速查入口）；中间为现代 Agent 对话流（右对齐精简提问气泡、高对比浅色边框、有过程时才渲染可展开时间线、Codex 风格无外框居中空会话 Hero）；右侧为宽屏展开、窄屏平滑抽屉叠加的只读工作台（无边框扁平化 `概览` / `文件` / `变更` + 双模式 `终端`）。
 - **富文本 Markdown & 代码块排版**：基于 `marked.lexer` + `lowlight` AST 实现无 `innerHTML` 语法高亮（支持复制、`换行/横向` 切换，以及 Markdown 代码块一键 `预览排版 / 源码` 切换）、带表头吸顶与对齐支持的响应式 GFM 表格（`.md-table-wrap`）、GitHub 风格 `[!NOTE]` / `[!WARNING]` 等提示框及任务列表。
 - **结果优先、按轮归组 & 输出速率（TPS）**：每轮仅在存在思考摘要或工具调用时展示简洁的原生 `<details>` 过程条；点击工具调用触及的文件路径可直接跳转右侧预览；每轮展示 `Decode TPS`（剔除首字 TTFT 与工具耗时），悬停 `(i)` 查看公式。
 - **ChatGPT 风格对话快捷导航条**：多轮对话且宽屏时，对话区左侧自动浮现极简刻度导航条；悬停刻度展示提问与回复摘要浮卡，点击精准平滑跳转并高亮目标轮次。
-- **纯 Pi 原生 Provider 额度看板 + 本机 Codex CLI 订阅联动**：顶栏额度胶囊与「设置 → Provider 认证」卡片统一展示。基于 `pi auth` / `/antigravity-acp quota` / 供应商官方 HTTPS 接口独立查询（Antigravity ACP、OpenAI Codex、Kimi Coding、MiniMax、z.ai / GLM、OpenRouter、DeepSeek 等）；若 Pi 未单独登录 `openai-codex` 但本机已登录 Codex CLI（`~/.codex/auth.json`），自动补全 OpenAI Codex 实时配额并在离线/异常时优雅兜底至 `~/.codex/sessions/` 最新 `rate_limits`；无公开额度接口项自动汇总本机 Pi 今日/7天 Token 用量。
+- **纯 Pi 原生 Provider 额度看板 + 本机 Codex CLI 订阅联动**：顶栏多 Provider 额度胶囊（如 `额度 70% · 90%`）、弹出面板与「设置 → Provider 认证」卡片统一展示。Antigravity 优先突出 `Gemini · 周额度` 与 `5小时` 主配额，并将 `Claude & GPT` 额度折叠收纳；当 Pi 使用 `openai` OAuth 或未单独登录 `openai-codex` 时，自动关联本机 Codex CLI（`~/.codex/auth.json`）同步 ChatGPT 订阅额度、套餐与「重置卡」可用明细（`/wham/rate-limit-reset-credits`），离线/异常时优雅兜底至 `~/.codex/sessions/` 最新 `rate_limits`，消除重复 `OpenAI` 卡片；其余无公开额度接口项自动汇总本机 Pi 今日/7天 Token 用量。
 - **工作台双模式终端 & Dock Pinned / Unpinned**：右侧工作台第 4 个 `终端` 页签支持两种模式无缝切换——**「会话同步控制台」**与左侧对话流双向实时同步消息、`/命令` 与工具日志；**「交互 Shell (PTY)」**基于 `@xterm/xterm` 运行项目真实 Shell 并支持**一键「Pi TUI 接管 ↔ 归还 Web」**（挂起 RPC 移交至原生 `pi`，退出后自动恢复对话）。同时支持点击或拖拽标题栏**随时在「工作台停靠（Pinned）」↔「独立悬浮可缩放窗口 / 最小化（Unpinned）」之间无缝切换且连接不断**。
 - **全局工作流快捷键**：提供全套 `e.code` 跨布局快捷键及原生 `<dialog>` 速查面板：`⌘B` 左侧栏、`⌥⌘B` / `⌘\` 右侧工作台、`⌘J` / ``Ctrl+` `` 终端、`⌘K` 过滤会话、`⌥⌘N` 新建会话、`⌘,` 设置中心、`⌥⌘T` 切明暗主题、`⌘/` 打开快捷键速查。
 - **底部一体化选择器 & 设置中心**：左下角单一弹出选择器整合模型切换、思考强度与上下文窗口预设；右上/右下支持亮暗主题、6 类离线 UI/正文字体、6 类等宽代码字体及 3 档字号密度配置。
@@ -128,6 +130,7 @@ pi-web update
 |---|---|
 | `pi-web [目录]` | 打开指定项目目录（缺省为当前工作目录） |
 | `pi-web status` | 查看本地后台服务、项目与活跃会话状态 |
+| `pi-web restart [--force]` | 平滑重启本地后台服务；存在活跃任务时先提示确认 |
 | `pi-web stop [--force]` | 停止本地服务；存在运行/等待中任务时要求确认 |
 | `pi-web update [--check] [--yes]` | 检查 GitHub 最新 Release 并按安装方式自动更新 |
 | `--no-open` | 不自动打开浏览器，打印访问 URL 与 60s 一次性配对码 |
@@ -144,7 +147,7 @@ pi-web update
 - **实测环境**：macOS · Node `v24.14.1` · npm `11.11.0` · Pi `1.7.0`。Linux 与 Windows 已按跨平台路径兼容编写（`xdg-open` / `cmd /c start`），但尚未实测。
 - **本地开销实测**（使用可重复模拟流将客户端/服务端转发耗时与不可控模型耗时分开测量，300 次流式 `turn_delta` 广播）：`p50 = 0.039ms`、`p95 = 0.094ms`、`max = 0.529ms`。
 - **已知边界**：
-  1. 无法接管仍在运行的外部终端 `pi` TUI 会话；仅支持恢复已退出的 CLI 会话。
+  1. 无法接管外部独立终端里正在运行的 `pi` TUI 会话，需先退出该外部终端会话再在浏览器恢复；但在 Pi Studio 内置工作台「终端」页签中，可通过一键「Pi TUI 接管 ↔ 归还 Web」安全切换同一会话。
   2. `/settings`、`/hotkeys`、`/tree`、`/trust`、`/login` 等仅在 TUI 存在的内置命令无法通过 RPC 执行，输入框输入时会主动提示。
   3. 遵循 Pi `docs/security.md` 项目信任机制，遇到未信任的 `.pi/` 本地资源时不自动 `--approve`，仅做只读提示。
   4. `ctx.ui.custom()` 在 Pi RPC 模式下返回 `undefined`；若遇到不支持的交互请求，`pi-web` 会自动取消并通知用户以防卡死。

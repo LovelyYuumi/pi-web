@@ -1,7 +1,7 @@
 {
   "name": "pi-web",
   "version": "0.1.0",
-  "description": "A calm, result-first desktop browser client for the local Pi coding agent CLI",
+  "description": "Pi Studio — Local-first AI coding agent web workbench for Pi CLI with multi-folder workspace, AST Markdown, live provider quotas, and a dockable PTY terminal",
   "keywords": [
     "pi",
     "pi-coding-agent",

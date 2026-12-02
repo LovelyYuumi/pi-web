@@ -1,0 +1,196 @@
+import crypto from "node:crypto";
+import { realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolvePiBinary } from "./pi/discovery.js";
+import { AuthManager } from "./server/auth.js";
+import { PiWebHttpServer } from "./server/http-server.js";
+import { RuntimeManager } from "./server/runtime-manager.js";
+import {
+  removeDaemonFiles,
+  resolveStateDir,
+  writeControlToken,
+  writeDaemonInfo
+} from "./server/state-files.js";
+
+export interface StartServerOptions {
+  preferredPort?: number;
+  strictPort?: boolean;
+  piBin?: string;
+  idleTimeoutMs?: number;
+  sessionDirOverride?: string;
+  agentDirOverride?: string;
+  offline?: boolean;
+  approveMode?: "approve" | "no-approve";
+  stateDir?: string;
+  writeStateFiles?: boolean;
+  webDistDir?: string;
+}
+
+export interface StartedServer {
+  instanceId: string;
+  port: number;
+  url: string;
+  piBin: string;
+  piVersion: string;
+  auth: AuthManager;
+  runtimes: RuntimeManager;
+  httpServer: PiWebHttpServer;
+  stop: () => Promise<void>;
+}
+
+export async function startPiWebServer(options: StartServerOptions = {}): Promise<StartedServer> {
+  const piInfo = resolvePiBinary(options.piBin);
+  const instanceId = crypto.randomUUID();
+  const startedAt = new Date().toISOString();
+  const idleTimeoutMs = options.idleTimeoutMs ?? 15 * 60 * 1000;
+  const preferredPort = options.preferredPort ?? 4721;
+
+  const auth = new AuthManager();
+  const runtimes = new RuntimeManager({
+    piBin: piInfo.path,
+    idleTimeoutMs,
+    sessionDirOverride: options.sessionDirOverride,
+    agentDirOverride: options.agentDirOverride,
+    offline: options.offline,
+    approveMode: options.approveMode
+  });
+
+  let stopped = false;
+  let httpServer: PiWebHttpServer;
+
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
+    auth.revokeAllSessions();
+    if (options.writeStateFiles !== false) {
+      removeDaemonFiles(instanceId, options.stateDir);
+    }
+    await runtimes.shutdownAll();
+    await httpServer.close();
+  };
+
+  httpServer = new PiWebHttpServer({
+    preferredPort,
+    strictPort: options.strictPort,
+    instanceId,
+    startedAt,
+    piBin: piInfo.path,
+    piVersion: piInfo.version,
+    auth,
+    runtimes,
+    webDistDir: options.webDistDir,
+    onRequestStop: async () => {
+      await stop();
+      if (process.send || options.writeStateFiles !== false) {
+        // Give HTTP response a tick to flush before exiting daemon process
+        setTimeout(() => process.exit(0), 60).unref();
+      }
+    }
+  });
+
+  const port = await httpServer.listen();
+
+  if (options.writeStateFiles !== false) {
+    const stateDir = options.stateDir || resolveStateDir();
+    writeControlToken(auth.controlToken, stateDir);
+    writeDaemonInfo(
+      {
+        pid: process.pid,
+        port,
+        host: "127.0.0.1",
+        instanceId,
+        startedAt,
+        piBin: piInfo.path,
+        piVersion: piInfo.version,
+        idleTimeoutMs
+      },
+      stateDir
+    );
+  }
+
+  return {
+    instanceId,
+    port,
+    url: httpServer.baseUrl,
+    piBin: piInfo.path,
+    piVersion: piInfo.version,
+    auth,
+    runtimes,
+    httpServer,
+    stop
+  };
+}
+
+function parseDaemonArgs(argv: string[]): StartServerOptions {
+  const opts: StartServerOptions = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--port" && argv[i + 1]) {
+      opts.preferredPort = Number(argv[++i]);
+      opts.strictPort = true;
+    } else if (arg === "--preferred-port" && argv[i + 1]) {
+      opts.preferredPort = Number(argv[++i]);
+    } else if (arg === "--pi-bin" && argv[i + 1]) {
+      opts.piBin = argv[++i];
+    } else if (arg === "--idle-timeout-ms" && argv[i + 1]) {
+      opts.idleTimeoutMs = Number(argv[++i]);
+    } else if (arg === "--session-dir" && argv[i + 1]) {
+      opts.sessionDirOverride = argv[++i];
+    } else if (arg === "--agent-dir" && argv[i + 1]) {
+      opts.agentDirOverride = argv[++i];
+    } else if (arg === "--state-dir" && argv[i + 1]) {
+      opts.stateDir = argv[++i];
+    } else if (arg === "--offline") {
+      opts.offline = true;
+    } else if (arg === "--approve") {
+      opts.approveMode = "approve";
+    } else if (arg === "--no-approve") {
+      opts.approveMode = "no-approve";
+    }
+  }
+  return opts;
+}
+
+const isMain = (() => {
+  const arg = process.argv[1];
+  if (!arg) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(arg)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(resolve(arg)).href;
+  }
+})();
+
+if (isMain) {
+  const opts = parseDaemonArgs(process.argv.slice(2));
+  const stateDir = opts.stateDir || resolveStateDir();
+  opts.stateDir = stateDir;
+  opts.writeStateFiles = true;
+
+  startPiWebServer(opts)
+    .then((started) => {
+      if (typeof process.send === "function") {
+        process.send({ type: "ready", port: started.port, instanceId: started.instanceId });
+      }
+      const handleSignal = () => {
+        void started.stop().finally(() => process.exit(0));
+      };
+      process.on("SIGTERM", handleSignal);
+      process.on("SIGINT", handleSignal);
+      process.on("SIGHUP", handleSignal);
+    })
+    .catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (typeof process.send === "function") {
+        process.send({ type: "error", error: msg });
+      }
+      process.stderr.write(`[pi-web daemon] ${msg}\n`);
+      process.exit(1);
+    });
+}
+
+export function getDaemonScriptPath(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  return resolve(here, "daemon.js");
+}

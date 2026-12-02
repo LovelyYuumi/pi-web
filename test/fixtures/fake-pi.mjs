@@ -1,0 +1,598 @@
+#!/usr/bin/env node
+/**
+ * Faithful Pi 1.7.0 RPC fake subprocess for deterministic automated testing.
+ * Implements strict LF-only JSONL framing, Pi v3 session persistence (deferred until
+ * first user message, matching Pi 1.7.0), streaming deltas, tool execution events,
+ * extension UI dialogs, queue modes, /fast handled disposition, retries, and crash triggers.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { StringDecoder } from "node:string_decoder";
+
+const args = process.argv.slice(2);
+if (args.includes("--version")) {
+  process.stdout.write("1.7.0\n");
+  process.exit(0);
+}
+
+const getArg = (flag) => {
+  const idx = args.indexOf(flag);
+  return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
+};
+
+if (getArg("--mode") !== "rpc") {
+  process.stderr.write("fake-pi: only --version and --mode rpc are supported\n");
+  process.exit(1);
+}
+
+const cwd = process.cwd();
+const sessionArg = getArg("--session");
+const agentDir = getArg("--agent-dir") || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+const encodedCwd = `--${path.resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+const sessionDir =
+  getArg("--session-dir") || process.env.PI_CODING_AGENT_SESSION_DIR || path.join(agentDir, "sessions", encodedCwd);
+
+const models = [
+  {
+    id: "fake-sonnet",
+    name: "Fake Sonnet",
+    api: "anthropic-messages",
+    provider: "fake-anthropic",
+    baseUrl: "https://internal.secret.invalid",
+    apiKey: "sk-ant-should-never-leak",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 200000,
+    maxTokens: 16384,
+    cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }
+  },
+  {
+    id: "fake-fast",
+    name: "Fake Fast",
+    api: "openai-completions",
+    provider: "fake-openai",
+    baseUrl: "https://internal.openai.invalid",
+    reasoning: false,
+    input: ["text"],
+    contextWindow: 128000,
+    maxTokens: 8192,
+    cost: { input: 0.5, output: 1.5, cacheRead: 0, cacheWrite: 0 }
+  }
+];
+
+let currentModel = models[0];
+let thinkingLevel = "medium";
+let steeringMode = "one-at-a-time";
+let followUpMode = "one-at-a-time";
+let autoCompactionEnabled = true;
+let autoRetryEnabled = true;
+let sessionId = crypto.randomUUID();
+let sessionFile = undefined;
+let sessionName = undefined;
+let messages = [];
+let leafId = null;
+let persisted = false;
+let isStreaming = false;
+let isCompacting = false;
+let fastMode = false;
+let activeAbort = null;
+let activeLoopPromise = null;
+const steeringQueue = [];
+const followUpQueue = [];
+const pendingUi = new Map();
+
+function loadExistingSession(filePath) {
+  const content = fs.readFileSync(filePath, "utf8");
+  const lines = content.split("\n").filter((l) => l.trim());
+  const loadedMessages = [];
+  for (const line of lines) {
+    const entry = JSON.parse(line);
+    if (entry.type === "session") {
+      sessionId = entry.id;
+    } else if (entry.type === "session_info") {
+      sessionName = entry.name || undefined;
+    } else if (entry.type === "model_change") {
+      const m = models.find((x) => x.provider === entry.provider && x.id === entry.modelId);
+      if (m) currentModel = m;
+    } else if (entry.type === "thinking_level_change") {
+      thinkingLevel = entry.thinkingLevel;
+    } else if (entry.type === "message") {
+      loadedMessages.push(entry.message);
+      leafId = entry.id;
+    }
+  }
+  messages = loadedMessages;
+  sessionFile = filePath;
+  persisted = true;
+}
+
+if (sessionArg && fs.existsSync(sessionArg)) {
+  loadExistingSession(sessionArg);
+}
+
+function ensureSessionFile() {
+  if (persisted && sessionFile) return;
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const ts = new Date().toISOString().replace(/[:.]/g, "-");
+  sessionFile = sessionFile || path.join(sessionDir, `${ts}_${sessionId}.jsonl`);
+  const header = {
+    type: "session",
+    version: 3,
+    id: sessionId,
+    timestamp: new Date().toISOString(),
+    cwd
+  };
+  fs.writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, "utf8");
+  persisted = true;
+}
+
+function appendSessionEntry(entry) {
+  ensureSessionFile();
+  const id = crypto.randomUUID().slice(0, 8);
+  const full = {
+    ...entry,
+    id,
+    parentId: leafId,
+    timestamp: new Date().toISOString()
+  };
+  leafId = id;
+  fs.appendFileSync(sessionFile, `${JSON.stringify(full)}\n`, "utf8");
+  return id;
+}
+
+function out(obj) {
+  process.stdout.write(`${JSON.stringify(obj)}\n`);
+}
+
+function delay(ms, signal) {
+  if (!signal) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+  if (signal.aborted) {
+    return Promise.reject(new Error("ABORTED"));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("ABORTED"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function askUi(request) {
+  const id = crypto.randomUUID();
+  return new Promise((resolve) => {
+    let timer;
+    if (request.timeout) {
+      timer = setTimeout(() => {
+        pendingUi.delete(id);
+        resolve({ cancelled: true });
+      }, request.timeout);
+    }
+    pendingUi.set(id, (resp) => {
+      if (timer) clearTimeout(timer);
+      resolve(resp);
+    });
+    out({ type: "extension_ui_request", id, ...request });
+  });
+}
+
+async function runAgentLoop(initialUserText, images) {
+  isStreaming = true;
+  const controller = new AbortController();
+  activeAbort = controller;
+
+  let currentText = initialUserText;
+  let currentImages = images;
+
+  try {
+    while (currentText !== null) {
+      const userMsg = {
+        role: "user",
+        content: currentImages?.length
+          ? [{ type: "text", text: currentText }, ...currentImages]
+          : currentText,
+        timestamp: Date.now()
+      };
+      messages.push(userMsg);
+      appendSessionEntry({ type: "message", message: userMsg });
+
+      out({ type: "agent_start" });
+      out({ type: "turn_start" });
+      out({ type: "message_start", message: userMsg });
+      out({ type: "message_end", message: userMsg });
+
+      if (currentText.includes("[CRASH]")) {
+        process.stderr.write("fake-pi simulated fatal crash\n");
+        process.exit(42);
+      }
+
+      if (currentText.includes("[RETRY_ONCE]")) {
+        const errMsg = {
+          role: "assistant",
+          content: [],
+          api: currentModel.api,
+          provider: currentModel.provider,
+          model: currentModel.id,
+          usage: { input: 10, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+          stopReason: "error",
+          errorMessage: "529 overloaded",
+          timestamp: Date.now()
+        };
+        out({ type: "message_start", message: { ...errMsg, content: [], stopReason: "pending" } });
+        out({ type: "message_end", message: errMsg });
+        out({ type: "turn_end", message: errMsg, toolResults: [] });
+        out({ type: "agent_end", messages: [userMsg, errMsg], willRetry: true });
+        out({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 40, errorMessage: "529 overloaded" });
+        await delay(40);
+        out({ type: "auto_retry_end", success: true, attempt: 1 });
+        out({ type: "agent_start" });
+        out({ type: "turn_start" });
+      }
+
+      const content = [];
+      const pendingAssistant = {
+        role: "assistant",
+        content: [],
+        api: currentModel.api,
+        provider: currentModel.provider,
+        model: currentModel.id,
+        usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+        stopReason: "pending",
+        timestamp: Date.now()
+      };
+      out({ type: "message_start", message: pendingAssistant });
+
+      let blockIdx = 0;
+
+      if (currentText.includes("[THINK]")) {
+        const thinkingText = "Checking project structure before answering.";
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "thinking_start", contentIndex: blockIdx } });
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "thinking_delta", contentIndex: blockIdx, delta: "Checking project structure " } });
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "thinking_delta", contentIndex: blockIdx, delta: "before answering." } });
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "thinking_end", contentIndex: blockIdx, content: thinkingText } });
+        content.push({ type: "thinking", thinking: thinkingText });
+        blockIdx++;
+      }
+
+      let toolResults = [];
+      if (currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
+        const toolCallId = `call_${crypto.randomUUID().slice(0, 6)}`;
+        const toolName = currentText.includes("[LONG_TOOL]") ? "bash" : "read";
+        const toolArgs = toolName === "bash" ? { command: "seq 1 5000" } : { path: "README.md" };
+
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_start", contentIndex: blockIdx, id: toolCallId, toolName } });
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_delta", contentIndex: blockIdx, delta: JSON.stringify(toolArgs) } });
+        const toolCallObj = { type: "toolCall", id: toolCallId, name: toolName, arguments: toolArgs };
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_end", contentIndex: blockIdx, toolCall: toolCallObj } });
+        content.push(toolCallObj);
+
+        const assistantWithTool = { ...pendingAssistant, content: [...content], stopReason: "toolUse" };
+        messages.push(assistantWithTool);
+        appendSessionEntry({ type: "message", message: assistantWithTool });
+        out({ type: "message_end", message: assistantWithTool });
+
+        out({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
+
+        if (currentText.includes("[CONFIRM]")) {
+          const resp = await askUi({ method: "confirm", title: "确认写入", message: "是否允许修改目标文件？", timeout: 10000 });
+          out({ type: "extension_ui_request", id: crypto.randomUUID(), method: "notify", message: resp.confirmed ? "用户已确认" : "用户已拒绝", notifyType: resp.confirmed ? "info" : "warning" });
+        }
+        if (currentText.includes("[SELECT]")) {
+          const resp = await askUi({ method: "select", title: "选择策略", options: ["方案 A", "方案 B"], timeout: 10000 });
+          out({ type: "extension_ui_request", id: crypto.randomUUID(), method: "notify", message: `选择了：${resp.value ?? "取消"}`, notifyType: "info" });
+        }
+        if (currentText.includes("[INPUT]")) {
+          const resp = await askUi({ method: "input", title: "输入标签", placeholder: "v1.0.0", timeout: 10000 });
+          out({ type: "extension_ui_request", id: crypto.randomUUID(), method: "notify", message: `输入了：${resp.value ?? "取消"}`, notifyType: "info" });
+        }
+        if (currentText.includes("[EDITOR]")) {
+          const resp = await askUi({ method: "editor", title: "编辑摘要", prefill: "初始内容" });
+          out({ type: "extension_ui_request", id: crypto.randomUUID(), method: "notify", message: `编辑结果：${resp.value ?? "取消"}`, notifyType: "info" });
+        }
+        if (currentText.includes("[UNKNOWN_UI]")) {
+          await askUi({ method: "custom_tui_modal", title: "Unsupported", timeout: 2000 });
+        }
+
+        await delay(currentText.includes("[SLOW]") ? 300 : 25, controller.signal);
+        if (controller.signal.aborted) throw new Error("ABORTED");
+
+        const resultText = currentText.includes("[LONG_TOOL]")
+          ? Array.from({ length: 12000 }, (_, i) => `line-${i}: payload-data-for-testing-chunking-and-scroll-discipline`).join("\n")
+          : `Read README.md in ${path.basename(cwd)} ok`;
+
+        out({
+          type: "tool_execution_update",
+          toolCallId,
+          toolName,
+          args: toolArgs,
+          partialResult: { content: [{ type: "text", text: resultText.slice(0, 120) }], details: {} }
+        });
+
+        const toolResultMsg = {
+          role: "toolResult",
+          toolCallId,
+          toolName,
+          content: [{ type: "text", text: resultText }],
+          isError: false,
+          timestamp: Date.now()
+        };
+        messages.push(toolResultMsg);
+        appendSessionEntry({ type: "message", message: toolResultMsg });
+        toolResults.push(toolResultMsg);
+
+        out({
+          type: "tool_execution_end",
+          toolCallId,
+          toolName,
+          result: { content: [{ type: "text", text: resultText }], details: {} },
+          isError: false,
+          durationMs: 25
+        });
+
+        const toolTurnEnd = { ...assistantWithTool };
+        out({ type: "turn_end", message: toolTurnEnd, toolResults });
+
+        // Follow-up assistant turn
+        out({ type: "turn_start" });
+        content.length = 0;
+        blockIdx = 0;
+        out({ type: "message_start", message: { ...pendingAssistant, content: [], stopReason: "pending" } });
+      }
+
+      let finalReply = `已处理：${currentText}（项目：${path.basename(cwd)}，模型：${currentModel.id}${fastMode ? "，fast=on" : ""}）`;
+      if (currentText.includes("[U2028]")) {
+        finalReply += "\u2028第二行内容\u2029第三行内容";
+      }
+      if (currentText.includes("[XSS]")) {
+        finalReply += `\n\n<script>window.__xss=1</script>\n<img src=x onerror="alert(1)">\n[bad](javascript:alert(1))`;
+      }
+
+      const chunks = currentText.includes("[SLOW]")
+        ? Array.from({ length: 12 }, (_, i) => `分段${i + 1} `)
+        : [finalReply.slice(0, Math.ceil(finalReply.length / 2)), finalReply.slice(Math.ceil(finalReply.length / 2))];
+
+      out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_start", contentIndex: blockIdx } });
+      for (const delta of chunks) {
+        if (controller.signal.aborted) throw new Error("ABORTED");
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_delta", contentIndex: blockIdx, delta } });
+        if (currentText.includes("[SLOW]")) await delay(40, controller.signal);
+      }
+      const assembled = chunks.join("");
+      out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_end", contentIndex: blockIdx, content: assembled } });
+      content.push({ type: "text", text: assembled });
+
+      const finalMsg = {
+        ...pendingAssistant,
+        content,
+        stopReason: "stop",
+        timestamp: Date.now()
+      };
+      messages.push(finalMsg);
+      appendSessionEntry({ type: "message", message: finalMsg });
+      out({ type: "message_end", message: finalMsg });
+      out({ type: "turn_end", message: finalMsg, toolResults: [] });
+      out({ type: "agent_end", messages: [finalMsg], willRetry: false });
+
+      if (steeringQueue.length > 0) {
+        currentText = steeringQueue.shift();
+        currentImages = undefined;
+        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      } else if (followUpQueue.length > 0) {
+        currentText = followUpQueue.shift();
+        currentImages = undefined;
+        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      } else {
+        currentText = null;
+      }
+    }
+
+    isStreaming = false;
+    activeAbort = null;
+    activeLoopPromise = null;
+    out({ type: "agent_settled", aborted: false });
+  } catch (err) {
+    isStreaming = false;
+    activeAbort = null;
+    activeLoopPromise = null;
+    const abortedMsg = {
+      role: "assistant",
+      content: [{ type: "text", text: "" }],
+      api: currentModel.api,
+      provider: currentModel.provider,
+      model: currentModel.id,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "aborted",
+      timestamp: Date.now()
+    };
+    out({ type: "message_end", message: abortedMsg });
+    out({ type: "turn_end", message: abortedMsg, toolResults: [] });
+    out({ type: "agent_end", messages: [abortedMsg], willRetry: false });
+    out({ type: "agent_settled", aborted: true });
+  }
+}
+
+async function handleCommand(cmd) {
+  const id = cmd.id;
+  const ok = (data) => out(data === undefined ? { id, type: "response", command: cmd.type, success: true } : { id, type: "response", command: cmd.type, success: true, data });
+  const fail = (error) => out({ id, type: "response", command: cmd.type, success: false, error });
+
+  switch (cmd.type) {
+    case "get_state":
+      return ok({
+        model: currentModel,
+        thinkingLevel,
+        isStreaming,
+        isCompacting,
+        steeringMode,
+        followUpMode,
+        sessionFile,
+        sessionId,
+        sessionName,
+        autoCompactionEnabled,
+        messageCount: messages.length,
+        pendingMessageCount: steeringQueue.length + followUpQueue.length
+      });
+    case "get_available_models":
+      return ok({ models });
+    case "set_model": {
+      const m = models.find((x) => x.provider === cmd.provider && x.id === cmd.modelId);
+      if (!m) return fail(`Model not found: ${cmd.provider}/${cmd.modelId}`);
+      currentModel = m;
+      if (persisted) appendSessionEntry({ type: "model_change", provider: m.provider, modelId: m.id });
+      return ok(m);
+    }
+    case "get_available_thinking_levels":
+      return ok({ levels: currentModel.reasoning ? ["off", "minimal", "low", "medium", "high"] : ["off"] });
+    case "set_thinking_level":
+      thinkingLevel = cmd.level;
+      if (persisted) appendSessionEntry({ type: "thinking_level_change", thinkingLevel });
+      out({ type: "thinking_level_changed", level: thinkingLevel });
+      return ok();
+    case "get_commands":
+      return ok({
+        commands: [
+          {
+            name: "fast",
+            description: "Toggle fast mode",
+            source: "extension",
+            sourceInfo: { path: "/fake/ext/fast.ts", source: "local", scope: "user", origin: "top-level" }
+          }
+        ]
+      });
+    case "get_messages":
+      return ok({ messages });
+    case "get_session_stats":
+      return ok({
+        sessionFile,
+        sessionId,
+        userMessages: messages.filter((m) => m.role === "user").length,
+        assistantMessages: messages.filter((m) => m.role === "assistant").length,
+        toolCalls: 0,
+        toolResults: messages.filter((m) => m.role === "toolResult").length,
+        totalMessages: messages.length,
+        tokens: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, total: 120 },
+        cost: 0.001,
+        contextUsage: { tokens: 120, contextWindow: currentModel.contextWindow, percent: 0.1 }
+      });
+    case "set_session_name": {
+      const name = String(cmd.name || "").trim();
+      if (!name) return fail("Session name cannot be empty");
+      sessionName = name;
+      if (persisted) appendSessionEntry({ type: "session_info", name });
+      out({ type: "session_info_changed", name });
+      return ok();
+    }
+    case "compact": {
+      isCompacting = true;
+      out({ type: "compaction_start", reason: "manual" });
+      await delay(20);
+      isCompacting = false;
+      const result = {
+        summary: "已压缩早期上下文。",
+        firstKeptEntryId: leafId || "root",
+        tokensBefore: 12000,
+        estimatedTokensAfter: 2400
+      };
+      out({ type: "compaction_end", reason: "manual", result, aborted: false, willRetry: false });
+      return ok(result);
+    }
+    case "prompt": {
+      const msg = String(cmd.message || "");
+      if (msg === "/fast" || msg.startsWith("/fast ")) {
+        fastMode = !fastMode;
+        out({
+          type: "extension_ui_request",
+          id: crypto.randomUUID(),
+          method: "notify",
+          message: `Fast mode ${fastMode ? "enabled" : "disabled"}`,
+          notifyType: "info"
+        });
+        out({
+          type: "extension_ui_request",
+          id: crypto.randomUUID(),
+          method: "setStatus",
+          statusKey: "fast",
+          statusText: fastMode ? "Fast: ON" : undefined
+        });
+        return ok({ disposition: "handled" });
+      }
+      if (isStreaming) {
+        if (!cmd.streamingBehavior) {
+          return fail("Agent is streaming; specify streamingBehavior");
+        }
+        if (cmd.streamingBehavior === "steer") {
+          steeringQueue.push(msg);
+        } else {
+          followUpQueue.push(msg);
+        }
+        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+        return ok({ disposition: "queued" });
+      }
+      ok({ disposition: "started" });
+      activeLoopPromise = runAgentLoop(msg, cmd.images);
+      return;
+    }
+    case "steer":
+      steeringQueue.push(String(cmd.message || ""));
+      out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      return ok({ disposition: "queued" });
+    case "follow_up":
+      followUpQueue.push(String(cmd.message || ""));
+      out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      return ok({ disposition: "queued" });
+    case "clear_queue": {
+      const res = { steering: [...steeringQueue], followUp: [...followUpQueue] };
+      steeringQueue.length = 0;
+      followUpQueue.length = 0;
+      out({ type: "queue_update", steering: [], followUp: [] });
+      return ok(res);
+    }
+    case "abort":
+      activeAbort?.abort();
+      if (activeLoopPromise) {
+        await activeLoopPromise;
+      }
+      return ok();
+    default:
+      return fail(`Unknown command: ${cmd.type}`);
+  }
+}
+
+const decoder = new StringDecoder("utf8");
+let buf = "";
+process.stdin.on("data", (chunk) => {
+  buf += typeof chunk === "string" ? chunk : decoder.write(chunk);
+  let idx;
+  while ((idx = buf.indexOf("\n")) !== -1) {
+    const line = buf.slice(0, idx).replace(/\r$/, "");
+    buf = buf.slice(idx + 1);
+    if (!line.trim()) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch (e) {
+      out({ type: "response", command: "parse", success: false, error: `Failed to parse command: ${e.message}` });
+      continue;
+    }
+    if (parsed.type === "extension_ui_response") {
+      const resolver = pendingUi.get(parsed.id);
+      if (resolver) {
+        pendingUi.delete(parsed.id);
+        resolver(parsed);
+      }
+      continue;
+    }
+    void handleCommand(parsed);
+  }
+});
+
+process.stdin.on("end", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));

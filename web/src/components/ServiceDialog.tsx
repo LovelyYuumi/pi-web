@@ -1,0 +1,116 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { DaemonStatusPayload } from "@shared/types";
+import { fetchServiceStatus, stopService } from "../lib/api";
+
+interface ServiceDialogProps {
+  open: boolean;
+  onClose: () => void;
+  onServiceStopped: () => void;
+}
+
+export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [status, setStatus] = useState<DaemonStatusPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (open) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      setLoading(true);
+      setError("");
+      void fetchServiceStatus()
+        .then((data) => setStatus(data))
+        .catch((err) => setError(err instanceof Error ? err.message : "加载状态失败"))
+        .finally(() => setLoading(false));
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const handleClose = () => {
+    const dialog = dialogRef.current;
+    if (dialog) {
+      dialog.returnValue = "";
+    }
+    onClose();
+  };
+
+  const handleStop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    setError("");
+    try {
+      await stopService(true);
+      onServiceStopped();
+      dialogRef.current?.close();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "停止服务失败");
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  const busyCount = status?.busySessions.length ?? 0;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      class="service-dialog"
+      aria-labelledby="service-dialog-title"
+      onClose={handleClose}
+    >
+      <div class="dialog-inner">
+        <h1 id="service-dialog-title" class="dialog-title">
+          本地 pi-web 服务状态
+        </h1>
+
+        <ul class="dialog-desc-list">
+          <li><strong>关闭浏览器标签页</strong>：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。</li>
+          <li><strong>停止生成</strong>：仅中止当前会话正在进行的回复与排队。</li>
+          <li><strong>停止本地服务</strong>：结束本机后台守护进程及所有活跃 Pi 子进程。</li>
+        </ul>
+
+        {loading ? (
+          <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>正在读取服务状态…</div>
+        ) : status ? (
+          <div style={{ fontSize: "13px", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div>监听地址：<code>{status.url}</code>（PID {status.pid}）</div>
+            <div>Pi CLI：<code>{status.piBin}</code>（v{status.piVersion}）</div>
+            <div>已打开项目：{status.projects.length} 个 · 活跃 Pi 会话：{status.activeSessions.length} 个</div>
+
+            {busyCount > 0 ? (
+              <div class="turn-error-box">
+                警告：当前仍有 {busyCount} 个运行中或等待确认的任务，停止服务会中断它们：
+                <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+                  {status.busySessions.map((b) => (
+                    <li key={b.sessionKey}>
+                      [{b.status}] {b.sessionName || b.sessionId}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {error ? <div class="turn-error-box">{error}</div> : null}
+
+        <div class="dialog-footer">
+          <button type="button" class="btn-secondary" autofocus onClick={() => dialogRef.current?.close()}>
+            保持运行
+          </button>
+          <button type="button" class="btn-danger" disabled={stopping || loading} onClick={() => void handleStop()}>
+            {stopping ? "正在停止…" : busyCount > 0 ? "仍要中断任务并停止服务" : "停止本地服务"}
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}

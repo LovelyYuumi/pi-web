@@ -1,0 +1,639 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { existsSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import http from "node:http";
+import { dirname, resolve } from "node:path";
+import readline from "node:readline";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
+import { runUpdateCommand } from "./cli/update.js";
+import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
+import { resolvePiBinary } from "./pi/discovery.js";
+import {
+  getDaemonLogPath,
+  readControlToken,
+  readDaemonInfo,
+  removeDaemonFiles,
+  resolveStateDir,
+  withStartupLock
+} from "./server/state-files.js";
+import type { DaemonInfo, DaemonStatusPayload, RegisteredProject } from "./shared/types.js";
+
+function readPackageVersion(): string {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkgPath = resolve(here, "..", "package.json");
+    const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+    return raw.version || "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+}
+
+interface ParsedCli {
+  command: "open" | "status" | "stop" | "update" | "help" | "version";
+  targetDir: string;
+  noOpen: boolean;
+  port?: number;
+  piBin?: string;
+  idleTimeoutMinutes: number;
+  foreground: boolean;
+  force: boolean;
+  checkOnly: boolean;
+  yes: boolean;
+  approveMode?: "approve" | "no-approve";
+  sessionDirOverride?: string;
+  agentDirOverride?: string;
+  offline: boolean;
+}
+
+function parseCliArgs(argv: string[]): ParsedCli {
+  let command: ParsedCli["command"] = "open";
+  let positionalDir: string | undefined;
+  let noOpen = false;
+  let port: number | undefined;
+  let piBin: string | undefined;
+  let idleTimeoutMinutes = 15;
+  let foreground = false;
+  let force = false;
+  let checkOnly = false;
+  let yes = false;
+  let approveMode: "approve" | "no-approve" | undefined;
+  let sessionDirOverride: string | undefined;
+  let agentDirOverride: string | undefined;
+  let offline = false;
+
+  const args = [...argv];
+  if (args[0] === "status") {
+    command = "status";
+    args.shift();
+  } else if (args[0] === "stop") {
+    command = "stop";
+    args.shift();
+  } else if (args[0] === "update") {
+    command = "update";
+    args.shift();
+  }
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "-h" || a === "--help") {
+      command = "help";
+    } else if (a === "-v" || a === "--version") {
+      command = "version";
+    } else if (a === "--no-open") {
+      noOpen = true;
+    } else if (a === "--foreground") {
+      foreground = true;
+    } else if (a === "--force") {
+      force = true;
+    } else if (a === "--check") {
+      checkOnly = true;
+    } else if (a === "-y" || a === "--yes") {
+      yes = true;
+    } else if (a === "--offline") {
+      offline = true;
+    } else if (a === "--approve") {
+      approveMode = "approve";
+    } else if (a === "--no-approve") {
+      approveMode = "no-approve";
+    } else if (a === "--port") {
+      const val = Number(args[++i]);
+      if (!Number.isInteger(val) || val < 0 || val > 65535) {
+        throw new Error("无效的 --port 端口号（需为 0~65535 的整数）。");
+      }
+      port = val;
+    } else if (a === "--pi-bin") {
+      piBin = args[++i];
+      if (!piBin) throw new Error("--pi-bin 需要提供一个路径参数。");
+    } else if (a === "--idle-timeout") {
+      const val = Number(args[++i]);
+      if (!Number.isFinite(val) || val < 0) {
+        throw new Error("--idle-timeout 需为大于等于 0 的分钟数。");
+      }
+      idleTimeoutMinutes = val;
+    } else if (a === "--session-dir") {
+      sessionDirOverride = args[++i];
+    } else if (a === "--agent-dir") {
+      agentDirOverride = args[++i];
+    } else if (a.startsWith("-")) {
+      throw new Error(`未知参数：${a}（运行 \`pi-web --help\` 查看支持的选项）`);
+    } else if (!positionalDir) {
+      positionalDir = a;
+    } else {
+      throw new Error(`多余的位置参数：${a}（pi-web 一次只接受一个项目目录）`);
+    }
+  }
+
+  return {
+    command,
+    targetDir: resolve(positionalDir || process.cwd()),
+    noOpen,
+    port,
+    piBin,
+    idleTimeoutMinutes,
+    foreground,
+    force,
+    checkOnly,
+    yes,
+    approveMode,
+    sessionDirOverride,
+    agentDirOverride,
+    offline
+  };
+}
+
+function internalRequest<T = unknown>(
+  port: number,
+  token: string,
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown
+): Promise<{ status: number; data: T }> {
+  return new Promise((resolveReq, rejectReq) => {
+    const payload = body !== undefined ? JSON.stringify(body) : undefined;
+    const req = http.request(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path,
+        method,
+        timeout: 4000,
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          "x-pi-web-control": token,
+          ...(payload
+            ? {
+                "Content-Type": "application/json",
+                "Content-Length": Buffer.byteLength(payload)
+              }
+            : {})
+        }
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          try {
+            const parsed = text ? (JSON.parse(text) as T) : ({} as T);
+            resolveReq({ status: res.statusCode || 500, data: parsed });
+          } catch {
+            rejectReq(new Error(`无法解析服务响应 (status=${res.statusCode})`));
+          }
+        });
+      }
+    );
+    req.on("timeout", () => {
+      req.destroy(new Error("连接本地服务超时"));
+    });
+    req.on("error", (err) => rejectReq(err));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+async function probeLiveDaemon(
+  stateDir: string
+): Promise<{ info: DaemonInfo; token: string } | null> {
+  const info = readDaemonInfo(stateDir);
+  const token = readControlToken(stateDir);
+  if (!info || !token) return null;
+  try {
+    const res = await internalRequest<{ ok?: boolean; instanceId?: string }>(
+      info.port,
+      token,
+      "GET",
+      "/internal/health"
+    );
+    if (res.status === 200 && res.data?.ok && res.data.instanceId === info.instanceId) {
+      return { info, token };
+    }
+  } catch {
+    // Stale or unreachable: never kill old PID; clean up stale metadata only.
+  }
+  return null;
+}
+
+async function spawnDetachedDaemon(
+  parsed: ParsedCli,
+  stateDir: string
+): Promise<{ info: DaemonInfo; token: string }> {
+  const daemonScript = getDaemonScriptPath();
+  const logPath = getDaemonLogPath(stateDir);
+  const logFd = openSync(logPath, "a", 0o600);
+
+  const daemonArgs = [
+    daemonScript,
+    "--state-dir",
+    stateDir,
+    "--idle-timeout-ms",
+    String(Math.round(parsed.idleTimeoutMinutes * 60_000))
+  ];
+  if (parsed.port !== undefined) {
+    daemonArgs.push("--port", String(parsed.port));
+  } else {
+    daemonArgs.push("--preferred-port", "4721");
+  }
+  if (parsed.piBin) daemonArgs.push("--pi-bin", parsed.piBin);
+  if (parsed.sessionDirOverride) daemonArgs.push("--session-dir", parsed.sessionDirOverride);
+  if (parsed.agentDirOverride) daemonArgs.push("--agent-dir", parsed.agentDirOverride);
+  if (parsed.offline) daemonArgs.push("--offline");
+  if (parsed.approveMode === "approve") daemonArgs.push("--approve");
+  if (parsed.approveMode === "no-approve") daemonArgs.push("--no-approve");
+
+  await new Promise<void>((resolveReady, rejectReady) => {
+    const child = spawn(process.execPath, daemonArgs, {
+      detached: true,
+      stdio: ["ignore", logFd, logFd, "ipc"],
+      env: process.env
+    });
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      rejectReady(new Error(`后台服务启动超时，请查看日志：${logPath}`));
+    }, 10_000);
+
+    const onMessage = (msg: unknown) => {
+      if (msg && typeof msg === "object") {
+        const rec = msg as Record<string, unknown>;
+        if (rec.type === "ready") {
+          cleanup();
+          child.disconnect();
+          child.unref();
+          resolveReady();
+        } else if (rec.type === "error") {
+          cleanup();
+          rejectReady(new Error(String(rec.error || "后台服务启动失败")));
+        }
+      }
+    };
+
+    const onExit = (code: number | null) => {
+      cleanup();
+      rejectReady(new Error(`后台服务提前退出 (code=${code ?? "null"})，请查看日志：${logPath}`));
+    };
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      child.off("message", onMessage);
+      child.off("exit", onExit);
+    };
+
+    child.on("message", onMessage);
+    child.once("exit", onExit);
+  });
+
+  const live = await probeLiveDaemon(stateDir);
+  if (!live) {
+    throw new Error("后台服务已启动但无法通过健康检查。");
+  }
+  return live;
+}
+
+function openBrowserUrl(url: string): Promise<boolean> {
+  return new Promise((resolveOpen) => {
+    let cmd: string;
+    let args: string[];
+    if (process.platform === "darwin") {
+      cmd = "open";
+      args = [url];
+    } else if (process.platform === "win32") {
+      cmd = "cmd";
+      args = ["/c", "start", "", url];
+    } else {
+      cmd = "xdg-open";
+      args = [url];
+    }
+
+    const child = spawn(cmd, args, {
+      stdio: "ignore",
+      detached: true,
+      shell: false
+    });
+    let settled = false;
+    child.once("error", () => {
+      if (!settled) {
+        settled = true;
+        resolveOpen(false);
+      }
+    });
+    child.once("exit", (code) => {
+      if (!settled) {
+        settled = true;
+        resolveOpen(code === 0);
+      }
+    });
+    setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.unref();
+        resolveOpen(true);
+      }
+    }, 800).unref();
+  });
+}
+
+async function promptConfirm(question: string): Promise<boolean> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await new Promise<string>((resolveAns) => {
+      rl.question(question, (ans) => resolveAns(ans));
+    });
+    return /^(y|yes)$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
+async function handleStatus(stateDir: string): Promise<number> {
+  const version = readPackageVersion();
+  const live = await probeLiveDaemon(stateDir);
+  if (!live) {
+    process.stdout.write(`${renderBanner(version)}\n`);
+    process.stdout.write(
+      renderCard("服务状态", [
+        { label: "状态", value: c.muted("未运行") },
+        { label: "启动命令", value: c.brand("pi-web") }
+      ])
+    );
+    return 0;
+  }
+  const res = await internalRequest<DaemonStatusPayload>(
+    live.info.port,
+    live.token,
+    "GET",
+    "/internal/status"
+  );
+  if (res.status !== 200) {
+    process.stderr.write(`${c.err(`获取服务状态失败 (HTTP ${res.status})`)}\n`);
+    return 1;
+  }
+  const s = res.data;
+  process.stdout.write(`${renderBanner(version)}\n`);
+  process.stdout.write(
+    renderCard("pi-web 本地服务运行中", [
+      { label: "状态", value: c.ok("● 运行中") },
+      { label: "地址", value: c.brand(s.url || "") },
+      { label: "PID", value: String(s.pid || "") },
+      { label: "Pi CLI", value: `${s.piBin} (v${s.piVersion})` },
+      { label: "启动时间", value: s.startedAt || "" },
+      { label: "已打开项目", value: `${s.projects.length} 个` },
+      { label: "活跃会话", value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个）` }
+    ])
+  );
+  if (s.projects.length > 0) {
+    process.stdout.write(`${c.bold("项目列表")}\n`);
+    for (const p of s.projects) {
+      process.stdout.write(`  ${c.brand("•")} ${c.bold(p.name)} ${c.dim(`(${p.cwd})`)}\n`);
+    }
+  }
+  if (s.activeSessions.length > 0) {
+    process.stdout.write(`${c.bold("活跃会话")}\n`);
+    for (const sess of s.activeSessions) {
+      const badge =
+        sess.status === "running"
+          ? c.brand("[运行中]")
+          : sess.status === "waiting_input"
+            ? c.warn("[等待输入]")
+            : sess.status === "crashed"
+              ? c.err("[已中断]")
+              : c.dim("[空闲]");
+      process.stdout.write(`  ${badge} ${sess.sessionName || sess.sessionId} ${c.dim(`(${sess.sessionKey})`)}\n`);
+    }
+  }
+  return 0;
+}
+
+async function handleStop(stateDir: string, force: boolean): Promise<number> {
+  const live = await probeLiveDaemon(stateDir);
+  if (!live) {
+    removeDaemonFiles(undefined, stateDir);
+    process.stdout.write(`${c.muted("pi-web 本地服务当前未运行（已清理残留状态文件）。")}\n`);
+    return 0;
+  }
+
+  const statusRes = await internalRequest<DaemonStatusPayload>(
+    live.info.port,
+    live.token,
+    "GET",
+    "/internal/status"
+  );
+  const busy = statusRes.data?.busySessions || [];
+  let effectiveForce = force;
+
+  if (busy.length > 0 && !effectiveForce) {
+    process.stdout.write(`${c.warn(`警告：当前仍有 ${busy.length} 个运行中或等待确认的会话：`)}\n`);
+    for (const item of busy) {
+      process.stdout.write(`  - [${item.status}] ${item.sessionName || item.sessionId}\n`);
+    }
+    if (!process.stdin.isTTY) {
+      process.stderr.write("停止服务将中断上述任务。非交互终端请使用 `pi-web stop --force` 确认停止。\n");
+      return 1;
+    }
+    const ok = await promptConfirm("停止服务将中断这些 Pi 任务，确定停止吗？[y/N] ");
+    if (!ok) {
+      process.stdout.write("已取消停止操作。\n");
+      return 0;
+    }
+    effectiveForce = true;
+  }
+
+  const stopRes = await internalRequest<{ stopping?: boolean; error?: string }>(
+    live.info.port,
+    live.token,
+    "POST",
+    "/internal/shutdown",
+    { force: effectiveForce }
+  );
+  if (stopRes.status !== 200) {
+    process.stderr.write(`${c.err(`停止服务失败：${stopRes.data?.error || stopRes.status}`)}\n`);
+    return 1;
+  }
+  process.stdout.write(`${c.ok("✓")} pi-web 本地服务已停止。\n`);
+  return 0;
+}
+
+function printOpenReady(
+  version: string,
+  project: RegisteredProject,
+  cleanUrl: string,
+  pairingCode: string,
+  opts: { openedBrowser: boolean; noOpen: boolean; foreground: boolean }
+): void {
+  if (!process.stdout.isTTY) {
+    // Keep clean parseable output in scripts / non-TTY tests
+    if (opts.noOpen) {
+      process.stdout.write(`pi-web 已就绪（项目：${project.name} -> ${project.cwd}）\n`);
+      process.stdout.write(`访问地址：${cleanUrl}\n`);
+      process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
+    } else if (opts.openedBrowser) {
+      process.stdout.write(`已在浏览器打开 pi-web：${cleanUrl}（项目：${project.name}）\n`);
+    } else {
+      process.stdout.write(`未能自动打开浏览器，请手动访问：${cleanUrl}\n`);
+      process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
+    }
+    return;
+  }
+
+  process.stdout.write(`${renderBanner(version)}\n`);
+  if (opts.openedBrowser) {
+    process.stdout.write(
+      renderCard(opts.foreground ? "前台服务已就绪" : "已在浏览器打开项目", [
+        { label: "项目", value: `${c.bold(project.name)} ${c.dim(`(${project.cwd})`)}` },
+        { label: "访问地址", value: c.brand(cleanUrl) },
+        { label: "管理命令", value: c.dim("pi-web status · pi-web stop") }
+      ])
+    );
+  } else {
+    process.stdout.write(
+      renderCard(opts.noOpen ? "服务已就绪（手动访问）" : "未能自动打开浏览器", [
+        { label: "项目", value: `${c.bold(project.name)} ${c.dim(`(${project.cwd})`)}` },
+        { label: "访问地址", value: c.brand(cleanUrl) },
+        { label: "一次性配对码", value: `${c.ok(c.bold(pairingCode))} ${c.dim("（60 秒内有效）")}` }
+      ])
+    );
+  }
+}
+
+async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> {
+  const version = readPackageVersion();
+  if (!existsSync(parsed.targetDir) || !statSync(parsed.targetDir).isDirectory()) {
+    process.stderr.write(
+      `${c.err(`错误：目录不存在或不是文件夹：${parsed.targetDir}`)}\n` +
+        `请切换到有效的项目目录或传入正确的路径：${c.brand("pi-web /path/to/project")}\n`
+    );
+    return 1;
+  }
+
+  const piInfo = resolvePiBinary(parsed.piBin);
+  if (piInfo.warning) {
+    process.stderr.write(`${c.warn(`提示：${piInfo.warning}`)}\n`);
+  }
+
+  if (parsed.foreground) {
+    const started = await startPiWebServer({
+      preferredPort: parsed.port ?? 4721,
+      strictPort: parsed.port !== undefined,
+      piBin: piInfo.path,
+      idleTimeoutMs: Math.round(parsed.idleTimeoutMinutes * 60_000),
+      sessionDirOverride: parsed.sessionDirOverride,
+      agentDirOverride: parsed.agentDirOverride,
+      offline: parsed.offline,
+      approveMode: parsed.approveMode,
+      stateDir,
+      writeStateFiles: true
+    });
+    const project = started.runtimes.registerProject(parsed.targetDir);
+    const handoff = started.auth.mintHandoff(project.projectId);
+    const cleanUrl = `${started.url}/#project=${project.projectId}`;
+    const openUrl = `${started.url}/#code=${encodeURIComponent(handoff.handoffCode)}&project=${project.projectId}`;
+
+    const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
+    printOpenReady(version, project, cleanUrl, handoff.pairingCode, {
+      openedBrowser: opened,
+      noOpen: parsed.noOpen,
+      foreground: true
+    });
+
+    await new Promise<void>((resolveWait) => {
+      const onSig = () => {
+        void started.stop().finally(resolveWait);
+      };
+      process.once("SIGINT", onSig);
+      process.once("SIGTERM", onSig);
+    });
+    return 0;
+  }
+
+  const live = await withStartupLock(stateDir, async () => {
+    const existing = await probeLiveDaemon(stateDir);
+    if (existing) {
+      return existing;
+    }
+    removeDaemonFiles(undefined, stateDir);
+    return spawnDetachedDaemon(parsed, stateDir);
+  });
+
+  const openRes = await internalRequest<{
+    project: RegisteredProject;
+    handoffCode: string;
+    pairingCode: string;
+    url: string;
+    error?: string;
+  }>(live.info.port, live.token, "POST", "/internal/open-project", {
+    cwd: parsed.targetDir
+  });
+
+  if (openRes.status !== 200 || !openRes.data?.project) {
+    process.stderr.write(`${c.err(`打开项目失败：${openRes.data?.error || openRes.status}`)}\n`);
+    return 1;
+  }
+
+  const { project, handoffCode, pairingCode, url } = openRes.data;
+  const cleanUrl = `${url}/#project=${project.projectId}`;
+  const openUrl = `${url}/#code=${encodeURIComponent(handoffCode)}&project=${project.projectId}`;
+
+  if (project.trustNotice?.status === "untrusted_skipped") {
+    process.stdout.write(`${c.warn(`提示：${project.trustNotice.message}`)}\n`);
+  }
+
+  const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
+  printOpenReady(version, project, cleanUrl, pairingCode, {
+    openedBrowser: opened,
+    noOpen: parsed.noOpen,
+    foreground: false
+  });
+  return 0;
+}
+
+export async function main(argv = process.argv.slice(2)): Promise<number> {
+  const version = readPackageVersion();
+  const parsed = parseCliArgs(argv);
+  if (parsed.command === "help") {
+    process.stdout.write(renderHelp(version));
+    return 0;
+  }
+  if (parsed.command === "version") {
+    process.stdout.write(`${version}\n`);
+    return 0;
+  }
+  if (parsed.command === "update") {
+    return runUpdateCommand({
+      currentVersion: version,
+      checkOnly: parsed.checkOnly,
+      yes: parsed.yes,
+      confirmPrompt: promptConfirm
+    });
+  }
+
+  const stateDir = resolveStateDir();
+  if (parsed.command === "status") {
+    return handleStatus(stateDir);
+  }
+  if (parsed.command === "stop") {
+    return handleStop(stateDir, parsed.force);
+  }
+  return handleOpen(parsed, stateDir);
+}
+
+function isEntryModule(): boolean {
+  const arg = process.argv[1];
+  if (!arg) return false;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(arg)).href;
+  } catch {
+    return import.meta.url === pathToFileURL(resolve(arg)).href;
+  }
+}
+
+if (isEntryModule()) {
+  main()
+    .then((code) => {
+      process.exit(code);
+    })
+    .catch((err) => {
+      process.stderr.write(`${c.err(`错误：${err instanceof Error ? err.message : String(err)}`)}\n`);
+      process.exit(1);
+    });
+}

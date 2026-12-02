@@ -1,0 +1,132 @@
+:root {
+  color-scheme: light dark;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
+
+  /* Quiet Editorial Workbench palette */
+  --canvas-light: #F8F9F8;
+  --canvas-dark: #121517;
+  --rail-light: #F1F3F2;
+  --rail-dark: #171B1E;
+  --surface-light: #FFFFFF;
+  --surface-dark: #1D2226;
+  --elevated-light: #FFFFFF;
+  --elevated-dark: #22282D;
+  --surface-subtle-light: #ECEFED;
+  --surface-subtle-dark: #1B2024;
+  --border-light: #DFE4E1;
+  --border-dark: #2A3238;
+  --border-strong-light: #C8D1CC;
+  --border-strong-dark: #38434B;
+  --ink-light: #161A1D;
+  --ink-dark: #E8EEEC;
+  --muted-light: #5E686F;
+  --muted-dark: #93A0A8;
+  --accent-light: #1A5E57;
+  --accent-dark: #4FB3A7;
+  --accent-hover-light: #154E48;
+  --accent-hover-dark: #63C2B6;
+  --accent-ink-light: #FFFFFF;
+  --accent-ink-dark: #0A1D1B;
+  --accent-soft-light: #E5F2F0;
+  --accent-soft-dark: #19312E;
+  --warn-light: #9A4E04;
+  --warn-dark: #E6A44E;
+  --warn-soft-light: #FDF4E8;
+  --warn-soft-dark: #2C2112;
+  --danger-light: #B42318;
+  --danger-dark: #F0756D;
+  --danger-soft-light: #FDECEB;
+  --danger-soft-dark: #341A1A;
+  --code-bg-light: #EEF2F0;
+  --code-bg-dark: #161A1D;
+  --scroll-track-light: #ECEFED;
+  --scroll-track-dark: #171B1E;
+  --scroll-thumb-light: #C1C9C5;
+  --scroll-thumb-dark: #3B444B;
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 28, 0.05);
+  --shadow-popover: 0 12px 32px rgba(12, 18, 22, 0.14), 0 2px 6px rgba(12, 18, 22, 0.06);
+
+  /* Fallback for browsers without light-dark() */
+  --bg-canvas: var(--canvas-light);
+  --bg-rail: var(--rail-light);
+  --bg-surface: var(--surface-light);
+  --bg-elevated: var(--elevated-light);
+  --bg-subtle: var(--surface-subtle-light);
+  --border-color: var(--border-light);
+  --border-strong: var(--border-strong-light);
+  --text-ink: var(--ink-light);
+  --text-muted: var(--muted-light);
+  --accent: var(--accent-light);
+  --accent-hover: var(--accent-hover-light);
+  --accent-ink: var(--accent-ink-light);
+  --accent-soft: var(--accent-soft-light);
+  --warn: var(--warn-light);
+  --warn-soft: var(--warn-soft-light);
+  --danger: var(--danger-light);
+  --danger-soft: var(--danger-soft-light);
+  --code-bg: var(--code-bg-light);
+  --scrollbar-track: var(--scroll-track-light);
+  --scrollbar-thumb: var(--scroll-thumb-light);
+
+  @media (prefers-color-scheme: dark) {
+    --bg-canvas: var(--canvas-dark);
+    --bg-rail: var(--rail-dark);
+    --bg-surface: var(--surface-dark);
+    --bg-elevated: var(--elevated-dark);
+    --bg-subtle: var(--surface-subtle-dark);
+    --border-color: var(--border-dark);
+    --border-strong: var(--border-strong-dark);
+    --text-ink: var(--ink-dark);
+    --text-muted: var(--muted-dark);
+    --accent: var(--accent-dark);
+    --accent-hover: var(--accent-hover-dark);
+    --accent-ink: var(--accent-ink-dark);
+    --accent-soft: var(--accent-soft-dark);
+    --warn: var(--warn-dark);
+    --warn-soft: var(--warn-soft-dark);
+    --danger: var(--danger-dark);
+    --danger-soft: var(--danger-soft-dark);
+    --code-bg: var(--code-bg-dark);
+    --scrollbar-track: var(--scroll-track-dark);
+    --scrollbar-thumb: var(--scroll-thumb-dark);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.25);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --bg-canvas: light-dark(var(--canvas-light), var(--canvas-dark));
+    --bg-rail: light-dark(var(--rail-light), var(--rail-dark));
+    --bg-surface: light-dark(var(--surface-light), var(--surface-dark));
+    --bg-elevated: light-dark(var(--elevated-light), var(--elevated-dark));
+    --bg-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+    --border-color: light-dark(var(--border-light), var(--border-dark));
+    --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
+    --text-ink: light-dark(var(--ink-light), var(--ink-dark));
+    --text-muted: light-dark(var(--muted-light), var(--muted-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
+    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
+    --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+    --warn: light-dark(var(--warn-light), var(--warn-dark));
+    --warn-soft: light-dark(var(--warn-soft-light), var(--warn-soft-dark));
+    --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
+    --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+    --scrollbar-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
+    --scrollbar-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}

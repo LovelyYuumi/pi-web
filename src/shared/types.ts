@@ -1,0 +1,348 @@
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface ImageContent {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+export interface TextContent {
+  type: "text";
+  text: string;
+}
+
+export interface ThinkingContent {
+  type: "thinking";
+  thinking: string;
+  redacted?: boolean;
+}
+
+export interface ToolCallContent {
+  type: "toolCall";
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export interface UsageInfo {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  reasoning?: number;
+  totalTokens: number;
+  cost: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+}
+
+/** Strict browser-safe model projection (excludes baseUrl, headers, apiKey, compat, etc.). */
+export interface SafeModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  reasoning: boolean;
+  input: Array<"text" | "image">;
+  contextWindow: number;
+  maxTokens: number;
+  cost?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
+}
+
+export interface RawPiModel {
+  id: string;
+  name?: string;
+  provider: string;
+  reasoning?: boolean;
+  input?: Array<string>;
+  contextWindow?: number;
+  maxTokens?: number;
+  cost?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
+}
+
+export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeModelInfo | undefined {
+  if (!model || !model.id || !model.provider) return undefined;
+  const inputs: Array<"text" | "image"> = [];
+  if (Array.isArray(model.input)) {
+    if (model.input.includes("text")) inputs.push("text");
+    if (model.input.includes("image")) inputs.push("image");
+  }
+  if (inputs.length === 0) inputs.push("text");
+  return {
+    id: String(model.id),
+    name: String(model.name || model.id),
+    provider: String(model.provider),
+    reasoning: Boolean(model.reasoning),
+    input: inputs,
+    contextWindow: Number(model.contextWindow || 0),
+    maxTokens: Number(model.maxTokens || 0),
+    cost: model.cost
+      ? {
+          input: Number(model.cost.input || 0),
+          output: Number(model.cost.output || 0),
+          cacheRead: Number(model.cost.cacheRead || 0),
+          cacheWrite: Number(model.cost.cacheWrite || 0)
+        }
+      : undefined
+  };
+}
+
+export interface SafeCommandInfo {
+  name: string;
+  description?: string;
+  source: "extension" | "prompt" | "skill";
+  scope?: string;
+}
+
+export interface SafeSessionStats {
+  sessionFile?: string;
+  sessionId: string;
+  userMessages: number;
+  assistantMessages: number;
+  toolCalls: number;
+  toolResults: number;
+  totalMessages: number;
+  tokens: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  };
+  cost: number;
+  contextUsage?: {
+    tokens: number | null;
+    contextWindow: number;
+    percent: number | null;
+  };
+}
+
+export type TurnStatus = "running" | "waiting_input" | "completed" | "interrupted" | "error";
+
+export interface TurnToolCall {
+  toolCallId: string;
+  toolName: string;
+  argsPreview: string;
+  status: "running" | "completed" | "error";
+  previewText: string;
+  totalBytes: number;
+  bufferedBytes: number;
+  truncated: boolean;
+  isError: boolean;
+  durationMs?: number;
+}
+
+export interface TurnThinkingBlock {
+  index: number;
+  text: string;
+}
+
+export interface TurnStats {
+  toolCallCount: number;
+  toolErrorCount: number;
+  thinkingBlockCount: number;
+}
+
+export interface Turn {
+  id: string;
+  userMessage: {
+    text: string;
+    images?: ImageContent[];
+    timestamp: number;
+    kind?: "user" | "command" | "custom" | "compaction" | "branch_summary";
+  };
+  status: TurnStatus;
+  assistantText: string;
+  thinkingBlocks: TurnThinkingBlock[];
+  toolCalls: TurnToolCall[];
+  summaryLabel: string;
+  liveStatusText: string;
+  errorMessage?: string;
+  startedAt: number;
+  completedAt?: number;
+  stats: TurnStats;
+}
+
+export type ExtensionDialogRequest =
+  | {
+      id: string;
+      method: "select";
+      title: string;
+      options: string[];
+      timeout?: number;
+      createdAt: number;
+    }
+  | {
+      id: string;
+      method: "confirm";
+      title: string;
+      message: string;
+      timeout?: number;
+      createdAt: number;
+    }
+  | {
+      id: string;
+      method: "input";
+      title: string;
+      placeholder?: string;
+      timeout?: number;
+      createdAt: number;
+    }
+  | {
+      id: string;
+      method: "editor";
+      title: string;
+      prefill?: string;
+      createdAt: number;
+    };
+
+export type ExtensionDialogResponsePayload =
+  | { value: string }
+  | { confirmed: boolean }
+  | { cancelled: true };
+
+export interface ExtensionWidget {
+  widgetKey: string;
+  widgetLines: string[];
+  widgetPlacement: "aboveEditor" | "belowEditor";
+}
+
+export interface ExtensionNotification {
+  id: string;
+  message: string;
+  notifyType: "info" | "warning" | "error";
+  timestamp: number;
+}
+
+export interface ProjectTrustNotice {
+  hasProtectedResources: boolean;
+  resources: string[];
+  status: "saved_approved" | "saved_denied" | "global_always" | "untrusted_skipped";
+  message?: string;
+}
+
+export interface RegisteredProject {
+  projectId: string;
+  cwd: string;
+  name: string;
+  addedAt: number;
+  lastOpenedAt: number;
+  trustNotice?: ProjectTrustNotice;
+}
+
+export interface HistoricalSessionMeta {
+  sessionId: string;
+  filePath: string;
+  fileName: string;
+  cwd: string;
+  name?: string;
+  firstMessage: string;
+  messageCount: number;
+  createdAt: string;
+  modifiedAt: string;
+  isActiveInWeb: boolean;
+  activeSessionKey?: string;
+  activeStatus?: TurnStatus | "idle";
+}
+
+export interface ActiveSessionSummary {
+  sessionKey: string;
+  projectId: string;
+  sessionId: string;
+  sessionFile?: string;
+  sessionName?: string;
+  isBusy: boolean;
+  waitingInput: boolean;
+  status: "idle" | "running" | "waiting_input" | "crashed";
+  lastActivityAt: number;
+}
+
+export interface SessionQueueState {
+  steering: string[];
+  followUp: string[];
+}
+
+export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
+
+export interface SessionSnapshot {
+  sessionKey: string;
+  projectId: string;
+  cwd: string;
+  projectName: string;
+  sessionId: string;
+  sessionFile?: string;
+  sessionName?: string;
+  processState: SessionProcessState;
+  processError?: string;
+  model?: SafeModelInfo;
+  availableModels: SafeModelInfo[];
+  thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
+  commands: SafeCommandInfo[];
+  isStreaming: boolean;
+  isCompacting: boolean;
+  isRetrying: boolean;
+  statusLabel: "运行中" | "等待输入" | "已完成" | "已中断" | "出错" | "空闲";
+  turns: Turn[];
+  queue: SessionQueueState;
+  pendingDialogs: ExtensionDialogRequest[];
+  extensionStatuses: Record<string, string>;
+  extensionWidgets: ExtensionWidget[];
+  notifications: ExtensionNotification[];
+  stats?: SafeSessionStats;
+  trustNotice?: ProjectTrustNotice;
+  seq: number;
+}
+
+export type WsServerMessage =
+  | { type: "snapshot"; sessionKey: string; snapshot: SessionSnapshot }
+  | { type: "turns_sync"; sessionKey: string; seq: number; turns: Turn[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
+  | { type: "turn_delta"; sessionKey: string; seq: number; turnId: string; field: "assistantText"; delta: string }
+  | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
+  | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats">> }
+  | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
+  | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
+  | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
+  | { type: "process_crashed"; sessionKey: string; seq: number; message: string; canRecover: boolean }
+  | { type: "resync_required"; sessionKey: string; reason: string }
+  | { type: "service_stopping"; reason: string }
+  | { type: "pong" };
+
+export interface DaemonInfo {
+  pid: number;
+  port: number;
+  host: string;
+  instanceId: string;
+  startedAt: string;
+  piBin: string;
+  piVersion: string;
+  idleTimeoutMs: number;
+}
+
+export interface DaemonStatusPayload {
+  running: boolean;
+  pid?: number;
+  port?: number;
+  url?: string;
+  piBin?: string;
+  piVersion?: string;
+  startedAt?: string;
+  idleTimeoutMs?: number;
+  projects: RegisteredProject[];
+  activeSessions: ActiveSessionSummary[];
+  busySessions: ActiveSessionSummary[];
+}

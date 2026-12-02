@@ -1,0 +1,166 @@
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import type { DaemonInfo } from "../shared/types.js";
+
+export function resolveStateDir(): string {
+  const custom = process.env.PI_WEB_STATE_DIR?.trim();
+  const dir = custom ? resolve(custom) : join(homedir(), ".pi-web");
+  if (!existsSync(dir)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  try {
+    chmodSync(dir, 0o700);
+  } catch {
+    // Best-effort on platforms that ignore POSIX modes
+  }
+  return dir;
+}
+
+export function getDaemonInfoPath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "daemon.json");
+}
+
+export function getControlTokenPath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "control.token");
+}
+
+export function getDaemonLockPath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "daemon.lock");
+}
+
+export function getDaemonLogPath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "daemon.log");
+}
+
+function writeAtomicSecure(filePath: string, content: string): void {
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  const fd = openSync(tmpPath, "w", 0o600);
+  try {
+    writeFileSync(fd, content, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    chmodSync(tmpPath, 0o600);
+  } catch {
+    // ignore
+  }
+  renameSync(tmpPath, filePath);
+}
+
+export function writeDaemonInfo(info: DaemonInfo, stateDir = resolveStateDir()): void {
+  writeAtomicSecure(getDaemonInfoPath(stateDir), JSON.stringify(info, null, 2) + "\n");
+}
+
+export function readDaemonInfo(stateDir = resolveStateDir()): DaemonInfo | null {
+  const path = getDaemonInfoPath(stateDir);
+  if (!existsSync(path)) return null;
+  try {
+    const raw = readFileSync(path, "utf8");
+    const parsed = JSON.parse(raw) as DaemonInfo;
+    if (!parsed || typeof parsed.port !== "number" || typeof parsed.instanceId !== "string") {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function removeDaemonFiles(instanceId?: string, stateDir = resolveStateDir()): void {
+  const info = readDaemonInfo(stateDir);
+  if (instanceId && info && info.instanceId !== instanceId) {
+    // Another daemon owns the state files now; do not delete them.
+    return;
+  }
+  try {
+    rmSync(getDaemonInfoPath(stateDir), { force: true });
+  } catch {
+    // ignore
+  }
+  try {
+    rmSync(getControlTokenPath(stateDir), { force: true });
+  } catch {
+    // ignore
+  }
+}
+
+export function writeControlToken(token: string, stateDir = resolveStateDir()): void {
+  writeAtomicSecure(getControlTokenPath(stateDir), `${token}\n`);
+}
+
+export function readControlToken(stateDir = resolveStateDir()): string | null {
+  const path = getControlTokenPath(stateDir);
+  if (!existsSync(path)) return null;
+  try {
+    return readFileSync(path, "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Acquire an exclusive startup lock using atomic O_EXCL file creation.
+ * If an abandoned lock older than staleMs exists, removes only the lock file
+ * (never kills any PID) and retries.
+ */
+export async function withStartupLock<T>(
+  stateDir: string,
+  fn: () => Promise<T>,
+  timeoutMs = 10_000,
+  staleMs = 15_000
+): Promise<T> {
+  const lockPath = getDaemonLockPath(stateDir);
+  const deadline = Date.now() + timeoutMs;
+
+  while (true) {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600);
+      try {
+        writeFileSync(fd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8");
+      } finally {
+        closeSync(fd);
+      }
+      try {
+        return await fn();
+      } finally {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") throw err;
+
+      try {
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error("等待另一个 pi-web 启动锁超时，请稍后重试。");
+      }
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
+}

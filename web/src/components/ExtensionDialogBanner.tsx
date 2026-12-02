@@ -1,0 +1,121 @@
+import { useEffect, useState } from "preact/hooks";
+import type { ExtensionDialogRequest, ExtensionDialogResponsePayload } from "@shared/types";
+
+interface ExtensionDialogBannerProps {
+  dialogs: ExtensionDialogRequest[];
+  onRespond: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
+}
+
+export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBannerProps) {
+  const active = dialogs[0];
+  const [textVal, setTextVal] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!active) return;
+    if (active.method === "editor") {
+      setTextVal(active.prefill || "");
+    } else {
+      setTextVal("");
+    }
+    setBusy(false);
+  }, [active?.id]);
+
+  if (!active) return null;
+
+  const submit = async (payload: ExtensionDialogResponsePayload) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onRespond(active.id, payload);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section class="ext-dialog-banner" role="alertdialog" aria-labelledby="ext-dialog-title">
+      <div class="ext-dialog-head">
+        <span id="ext-dialog-title">扩展交互请求 · {active.title}</span>
+        {dialogs.length > 1 ? <span style={{ fontSize: "12px" }}>队列中还有 {dialogs.length - 1} 项</span> : null}
+      </div>
+
+      {active.method === "confirm" ? (
+        <>
+          {active.message ? <div class="ext-dialog-body">{active.message}</div> : null}
+          <div class="ext-dialog-actions">
+            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>
+              确认同意
+            </button>
+            <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: false })}>
+              拒绝
+            </button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
+              取消
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      {active.method === "select" ? (
+        <div class="ext-dialog-actions">
+          {active.options.map((opt) => (
+            <button key={opt} type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ value: opt })}>
+              {opt}
+            </button>
+          ))}
+          <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
+            取消
+          </button>
+        </div>
+      ) : null}
+
+      {active.method === "input" ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit({ value: textVal });
+          }}
+          style={{ display: "flex", flexDirection: "column", gap: "8px" }}
+        >
+          <input
+            class="ext-dialog-input"
+            type="text"
+            value={textVal}
+            placeholder={active.placeholder || "请输入内容"}
+            onInput={(e) => setTextVal((e.target as HTMLInputElement).value)}
+            autofocus
+          />
+          <div class="ext-dialog-actions">
+            <button type="submit" class="btn-primary" disabled={busy}>
+              提交
+            </button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
+              取消
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {active.method === "editor" ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+          <textarea
+            class="ext-dialog-textarea"
+            rows={5}
+            value={textVal}
+            onInput={(e) => setTextVal((e.target as HTMLTextAreaElement).value)}
+            autofocus
+          />
+          <div class="ext-dialog-actions">
+            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ value: textVal })}>
+              保存并提交
+            </button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

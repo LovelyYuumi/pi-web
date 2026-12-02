@@ -1,3 +1,4 @@
+import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -29,6 +30,7 @@ import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import {
   ForbiddenPathError,
+  recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
   listFolderTree,
@@ -990,7 +992,8 @@ export class PiWebHttpServer {
       const body = await readJsonBody(req);
       const folderId = typeof body.folderId === "string" && body.folderId ? body.folderId : undefined;
       try {
-        const runtime = await this.options.runtimes.createDraftSession(projectId, folderId);
+        const previousDraftKey = typeof body.previousDraftKey === "string" ? body.previousDraftKey : undefined;
+        const runtime = await this.options.runtimes.createDraftSession(projectId, folderId, previousDraftKey);
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : "创建会话失败" });
@@ -1030,6 +1033,24 @@ export class PiWebHttpServer {
       if (action === "snapshot" && method === "GET") {
         await runtime.ensureStarted().catch(() => {});
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "edit-diff" && method === "GET") {
+        const absolute = resolve(runtime.cwd, url.searchParams.get("path") || ".");
+        const project = this.options.runtimes.getProject(runtime.projectId)?.project;
+        const file = project && workspaceFile(project, runtime.cwd, absolute);
+        if (!file) {
+          sendJson(res, 403, { error: "File is outside the project folders" });
+          return;
+        }
+        try {
+          const target = recordedEditTarget(file.folder.path, file.relPath);
+          const edits = target && runtime.getFileEdits(url.searchParams.get("turn") || "", absolute, target);
+          sendJson(res, 200, { edits: edits ?? null });
+        } catch (err) {
+          sendJson(res, err instanceof ForbiddenPathError ? 403 : 400, { error: "File is unavailable for review" });
+        }
         return;
       }
 

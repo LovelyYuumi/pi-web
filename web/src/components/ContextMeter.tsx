@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SafeSessionStats, TurnMetrics } from "@shared/types";
 import { CompressIcon } from "./Icons";
@@ -26,7 +27,8 @@ export function ContextMeter({
   isCompacting,
   onCompact
 }: ContextMeterProps) {
-  const [open, setOpen] = useState(false);
+  const [display, setDisplay] = useState<"closed" | "hover" | "pinned">("closed");
+  const open = display !== "closed";
   const [compactingManual, setCompactingManual] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const progressRef = useRef<HTMLProgressElement>(null);
@@ -53,13 +55,13 @@ export function ContextMeter({
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        setDisplay("closed");
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        setOpen(false);
+        setDisplay("closed");
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
@@ -83,14 +85,15 @@ export function ContextMeter({
     }
   };
 
-  const handleMouseEnter = () => {
+  const handleEnter = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return;
     clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => setOpen(true), 220);
+    setDisplay((current) => current === "pinned" ? current : "hover");
   };
 
-  const handleMouseLeave = () => {
+  const handleLeave = () => {
     clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => setOpen(false), 260);
+    hoverTimerRef.current = window.setTimeout(() => setDisplay((current) => current === "hover" ? "closed" : current), 160);
   };
 
   const handleCompactClick = async () => {
@@ -117,22 +120,22 @@ export function ContextMeter({
     <div
       ref={wrapRef}
       class="ctx-meter-wrap"
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
+      onPointerEnter={handleEnter}
+      onPointerLeave={handleLeave}
     >
       <button
         type="button"
         class={`ctx-trigger ${open ? "is-open" : ""} ${ringTone}`}
         aria-expanded={open}
-        aria-label={`上下文窗口使用 ${displayPercent}%`}
+        aria-label={uiText("上下文窗口使用 {0}%", displayPercent)}
         onClick={() => {
           clearHoverTimer();
-          setOpen((v) => !v);
+          setDisplay((current) => current === "pinned" ? "closed" : "pinned");
         }}
-        title={
+        aria-description={
           ctxWindow > 0 && ctxTokens !== null && ctxTokens !== undefined
-            ? `上下文窗口：${formatTokenCount(ctxTokens)} / ${formatTokenCount(ctxWindow)} (${displayPercent}%)`
-            : "查看上下文窗口详情与压缩"
+            ? uiText("上下文窗口：{0} / {1} ({2}%)", formatTokenCount(ctxTokens), formatTokenCount(ctxWindow), displayPercent)
+            : uiText("查看上下文窗口详情与压缩")
         }
       >
         <span class="progress-ring-wrapper">
@@ -140,13 +143,13 @@ export function ContextMeter({
             ref={progressRef}
             value={clampedPercent}
             max={100}
-            aria-label="上下文窗口占用率"
+            aria-label={uiText("上下文窗口占用率")}
             aria-valuetext={`${displayPercent}%`}
             class={`ctx-progress-ring ${ringTone}`}
           />
         </span>
         <span class="ctx-percent-text">
-          {busyCompact ? "压缩中" : `${displayPercent}%`}
+          {busyCompact ? uiText("压缩中") : `${displayPercent}%`}
         </span>
       </button>
 
@@ -154,22 +157,19 @@ export function ContextMeter({
         <div
           class="ctx-popover"
           role="region"
-          aria-label="上下文窗口详情"
-          onMouseEnter={clearHoverTimer}
-          onMouseLeave={handleMouseLeave}
+          aria-label={uiText("上下文窗口详情")}
         >
           <div class="ctx-pop-head">
-            <span class="ctx-pop-title">上下文窗口</span>
+            <span class="ctx-pop-title">{uiText("上下文窗口")}</span>
             <span class="ctx-pop-pct">{displayPercent}%</span>
           </div>
 
           <p class="ctx-pop-sub">
             {ctxWindow > 0 && ctxTokens !== null && ctxTokens !== undefined ? (
-              <>
-                已用 {formatTokenCount(ctxTokens)} / {formatTokenCount(ctxWindow)} tokens（剩余 {remainingPercent}%）
+              <>{uiText("已用 ")}{formatTokenCount(ctxTokens)} / {formatTokenCount(ctxWindow)}{uiText(" tokens（剩余 ")}{remainingPercent}%）
               </>
             ) : (
-              <>展示当前会话的上下文占用与 Token 消耗；压缩会摘要早期历史以释放窗口。</>
+              <>{uiText("展示当前会话的上下文占用与 Token 消耗；压缩会摘要早期历史以释放窗口。")}</>
             )}
           </p>
 
@@ -180,41 +180,35 @@ export function ContextMeter({
           <div class="ctx-stats-list">
             <div class="ctx-stats-row">
               <span class="ctx-stats-label">
-                <i class="ctx-dot dot-accent" /> 输入 / 输出 Tokens
-              </span>
+                <i class="ctx-dot dot-accent" />{uiText(" 输入 / 输出 Tokens")}</span>
               <span class="ctx-stats-val">
                 {formatTokenCount(stats?.tokens.input)} / {formatTokenCount(stats?.tokens.output)}
               </span>
             </div>
             <div class="ctx-stats-row">
               <span class="ctx-stats-label">
-                <i class="ctx-dot dot-muted" /> 缓存读取 / 写入
-              </span>
+                <i class="ctx-dot dot-muted" />{uiText(" 缓存读取 / 写入")}</span>
               <span class="ctx-stats-val">
                 {formatTokenCount(stats?.tokens.cacheRead)} / {formatTokenCount(stats?.tokens.cacheWrite)}
               </span>
             </div>
             <div class="ctx-stats-row">
               <span class="ctx-stats-label">
-                <i class="ctx-dot dot-soft" /> 消息 / 工具调用
-              </span>
+                <i class="ctx-dot dot-soft" />{uiText(" 消息 / 工具调用")}</span>
               <span class="ctx-stats-val">
-                {stats?.totalMessages ?? 0} 条 · {stats?.toolCalls ?? 0} 次
-              </span>
+                {stats?.totalMessages ?? 0}{uiText(" 条 · ")}{stats?.toolCalls ?? 0}{uiText(" 次")}</span>
             </div>
             {latestTurnMetrics?.decodeTps !== undefined ? (
               <div class="ctx-stats-row">
                 <span class="ctx-stats-label">
-                  <i class="ctx-dot dot-accent" /> 最近输出速度
-                </span>
+                  <i class="ctx-dot dot-accent" />{uiText(" 最近输出速度")}</span>
                 <span class="ctx-stats-val">{latestTurnMetrics.decodeTps.toFixed(1)} tok/s</span>
               </div>
             ) : null}
             {stats && stats.cost > 0 ? (
               <div class="ctx-stats-row">
                 <span class="ctx-stats-label">
-                  <i class="ctx-dot dot-soft" /> 会话累计估算
-                </span>
+                  <i class="ctx-dot dot-soft" />{uiText(" 会话累计估算")}</span>
                 <span class="ctx-stats-val">${stats.cost.toFixed(4)}</span>
               </div>
             ) : null}
@@ -229,10 +223,10 @@ export function ContextMeter({
             <CompressIcon />
             <span>
               {busyCompact
-                ? "正在压缩上下文…"
+                ? uiText("正在压缩上下文…")
                 : isStreaming
-                  ? "生成完成后可压缩上下文"
-                  : "压缩上下文"}
+                  ? uiText("生成完成后可压缩上下文")
+                  : uiText("压缩上下文")}
             </span>
           </button>
         </div>

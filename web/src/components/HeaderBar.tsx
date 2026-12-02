@@ -1,4 +1,5 @@
-import { useEffect, useState } from "preact/hooks";
+import { uiText } from "../lib/i18n";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
 import { formatShortcutHint } from "../lib/shortcuts";
@@ -56,14 +57,15 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(snapshot.sessionName || "");
+  const titleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setDraftName(snapshot.sessionName || "");
   }, [snapshot.sessionName, snapshot.sessionKey]);
 
-  const commitName = async () => {
+  const commitName = async (value: string) => {
     setEditingName(false);
-    const trimmed = draftName.trim();
+    const trimmed = value.trim();
     if (!trimmed || trimmed === (snapshot.sessionName || "")) return;
     await onRenameSession(trimmed);
   };
@@ -97,11 +99,11 @@ export function HeaderBar({
   const sidebarKeyHint = formatShortcutHint("toggle_sidebar");
   const workbenchKeyHint = formatShortcutHint("toggle_workbench");
   const themeKeyHint = formatShortcutHint("toggle_theme");
-  const themeTitle = resolvedTheme === "dark" ? `切换到浅色模式 (${themeKeyHint})` : `切换到深色模式 (${themeKeyHint})`;
-  const displaySessionTitle = snapshot.sessionName || fallbackSessionTitle || "新会话";
+  const themeTitle = resolvedTheme === "dark" ? uiText("切换到浅色模式 ({0})", themeKeyHint) : uiText("切换到深色模式 ({0})", themeKeyHint);
+  const displaySessionTitle = snapshot.sessionName || fallbackSessionTitle || uiText("新会话");
   const sessionTitleTooltip = snapshot.sessionId
-    ? `点击重命名会话（会话 ID：${snapshot.sessionId}）`
-    : "点击重命名当前会话";
+    ? uiText("点击重命名会话（会话 ID：{0}）", snapshot.sessionId)
+    : uiText("点击重命名当前会话");
 
   return (
     <header class="header-bar">
@@ -110,15 +112,16 @@ export function HeaderBar({
           type="button"
           class="control-btn control-icon-only"
           onClick={onToggleSidebar}
-          title={sidebarCollapsed ? `展开项目与会话栏 (${sidebarKeyHint})` : `收起项目与会话栏 (${sidebarKeyHint})`}
+          data-tooltip={sidebarCollapsed ? uiText("展开项目与会话栏 ({0})", sidebarKeyHint) : uiText("收起项目与会话栏 ({0})", sidebarKeyHint)}
+          aria-controls="workspace-navigation"
           aria-expanded={!sidebarCollapsed}
-          aria-label={sidebarCollapsed ? "展开项目与会话栏" : "收起项目与会话栏"}
+          aria-label={sidebarCollapsed ? uiText("展开项目与会话栏") : uiText("收起项目与会话栏")}
         >
           <SidebarIcon />
         </button>
 
         <div class="header-breadcrumb">
-          <span class="header-project-crumb" title={snapshot.cwd}>
+          <span class="header-project-crumb" data-tooltip={snapshot.cwd}>
             {project?.name || snapshot.projectName}
           </span>
           <span class="header-sep" aria-hidden="true">/</span>
@@ -127,15 +130,17 @@ export function HeaderBar({
             <input
               class="session-name-input"
               value={draftName}
-              placeholder="输入会话名称"
-              onInput={(e) => setDraftName((e.target as HTMLInputElement).value)}
-              onBlur={() => void commitName()}
+              placeholder={uiText("输入会话名称")}
+              aria-label={uiText("会话名称")}
+              onInput={(e) => setDraftName(e.currentTarget.value)}
+              onBlur={(e) => void commitName(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void commitName();
-                if (e.key === "Escape") {
-                  setDraftName(snapshot.sessionName || "");
-                  setEditingName(false);
-                }
+                if (e.isComposing || e.keyCode === 229) return;
+                if (e.key !== "Enter" && e.key !== "Escape") return;
+                e.preventDefault();
+                if (e.key === "Escape") e.currentTarget.value = snapshot.sessionName || "";
+                e.currentTarget.blur();
+                requestAnimationFrame(() => titleRef.current?.focus());
               }}
               autofocus
             />
@@ -143,8 +148,12 @@ export function HeaderBar({
             <button
               type="button"
               class="session-title-btn"
-              onClick={() => setEditingName(true)}
-              title={sessionTitleTooltip}
+              ref={titleRef}
+              onClick={() => {
+                setDraftName(snapshot.sessionName || "");
+                setEditingName(true);
+              }}
+              data-tooltip={sessionTitleTooltip}
             >
               <span class="session-title-text">{displaySessionTitle}</span>
               <PencilIcon class="session-title-edit-icon" />
@@ -152,21 +161,21 @@ export function HeaderBar({
           )}
         </div>
 
-        <span class={`status-badge ${badgeVariant}`} title={`连接状态：${connectionState}`}>
+        <span class={`status-badge ${badgeVariant}`} data-tooltip={uiText("连接状态：{0}", connectionState)}>
           <span class={`status-dot ${dotVariant}`} />
           <span>
             {connectionState === "disconnected"
-              ? "重连中"
+              ? uiText("重连中")
               : connectionState === "connecting"
-                ? "连接中"
-                : snapshot.statusLabel}
+                ? uiText("连接中")
+                : uiText(snapshot.statusLabel)}
           </span>
         </span>
       </div>
 
       <div class="header-right">
         {isMultiFolder && activeFolder ? (
-          <span class="header-folder-pill" title={`当前会话工作目录：${activeFolder.path}`}>
+          <span class="header-folder-pill" data-tooltip={uiText("当前会话工作目录：{0}", activeFolder.path)}>
             <FolderIcon size={12} />
             <span>{activeFolder.name}</span>
           </span>
@@ -182,9 +191,9 @@ export function HeaderBar({
 
         <button
           type="button"
-          class="control-btn control-icon-only"
+          class="control-btn control-icon-only header-theme-btn"
           onClick={onToggleTheme}
-          title={themeTitle}
+          data-tooltip={themeTitle}
           aria-label={themeTitle}
         >
           {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
@@ -193,10 +202,10 @@ export function HeaderBar({
         {sidebarCollapsed ? (
           <button
             type="button"
-            class="control-btn control-icon-only"
+            class="control-btn control-icon-only header-service-btn"
             onClick={onOpenServiceDialog}
-            title="查看本地后台服务状态与停止服务"
-            aria-label="查看本地后台服务状态"
+            data-tooltip={uiText("查看本地后台服务状态与停止服务")}
+            aria-label={uiText("查看本地后台服务状态")}
           >
             <ServerIcon />
           </button>
@@ -206,11 +215,13 @@ export function HeaderBar({
           type="button"
           class={`control-btn ${workbenchOpen ? "is-active" : ""}`}
           onClick={onToggleWorkbench}
+          aria-controls="workspace-workbench"
+          aria-label={workbenchOpen ? uiText("收起工作台") : uiText("打开工作台")}
           aria-expanded={workbenchOpen}
-          title={workbenchOpen ? `收起右侧工作台预览 (${workbenchKeyHint})` : `展开右侧工作台预览 (${workbenchKeyHint})`}
+          data-tooltip={workbenchOpen ? uiText("收起右侧工作台预览 ({0})", workbenchKeyHint) : uiText("展开右侧工作台预览 ({0})", workbenchKeyHint)}
         >
           <PanelRightIcon class="control-icon" />
-          <span>工作台</span>
+          <span>{uiText("工作台")}</span>
         </button>
       </div>
     </header>

@@ -36,6 +36,37 @@ async function authenticate(server: StartedServer, projectId: string) {
 }
 
 describe("Multi-folder projects, persistence, FS browser & read-only workbench APIs", () => {
+  it("reopens the tab's unused draft only within its project and working folder", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-drafts-"));
+    const folders = ["web", "cli", "other", "agent"].map((name) => path.join(tmp, name));
+    for (const dir of folders) fs.mkdirSync(dir);
+    const server = await startPiWebServer({
+      piBin: FAKE_PI, agentDirOverride: folders[3], preferredPort: 0, strictPort: true,
+      offline: true, writeStateFiles: false, idleTimeoutMs: 0
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    const project = server.runtimes.createProject({ folders: folders.slice(0, 2) });
+    const other = server.runtimes.registerProject(folders[2]!);
+    const headers = await authenticate(server, project.projectId);
+    const create = async (projectId: string, previousDraftKey?: string, folderId?: string) => {
+      const res = await fetch(`${server.url}/api/projects/${projectId}/sessions/new`, {
+        method: "POST", headers, body: JSON.stringify({ folderId, previousDraftKey })
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { snapshot: { sessionKey: string } }).snapshot.sessionKey;
+    };
+    const first = await create(project.projectId);
+    expect(await create(project.projectId, first)).toBe(first);
+    expect(await create(project.projectId)).not.toBe(first);
+    expect(await create(project.projectId, first, project.folders[1]!.folderId)).not.toBe(first);
+    expect(await create(other.projectId, first)).not.toBe(first);
+    await server.runtimes.getRuntime(first)!.sendPrompt({ message: "first message", clientRequestId: "first" });
+    expect(await create(project.projectId, first)).not.toBe(first);
+  });
+
   it("creates/persists/reloads multi-folder projects, aggregates sessions, inspects files/git diffs, and enforces path confinement", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-wb-"));
     const stateDir = path.join(tmp, "state");

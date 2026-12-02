@@ -1,0 +1,205 @@
+.sidebar-project-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .55em;
+}
+
+.sidebar-project-count > span,
+.sidebar-key-hint {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.sidebar-key-hint {
+  white-space: nowrap;
+  border: 1px solid var(--border-color);
+  padding: 0 4px;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+}
+
+.sidebar .tree-chevron-btn {
+  width: 26px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.tree-chevron-btn:not(:disabled):hover {
+  background: var(--bg-subtle);
+  color: var(--text-ink);
+}
+
+.sidebar .tree-project-main {
+  padding-inline-start: 0;
+}
+
+.workbench-resizer {
+  touch-action: none;
+}
+
+/* Tablet layouts keep the conversation and inspector alongside each other.
+   Navigation can be opened without taking width from either pane. */
+@media (max-width: 1180px) {
+  .app-shell,
+  .app-shell.sidebar-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app-shell.workbench-open,
+  .app-shell.sidebar-collapsed.workbench-open {
+    grid-template-columns: minmax(0, 1fr) 5px minmax(280px, min(40vw, var(--wb-width)));
+  }
+
+  .navigation-drawer {
+    box-sizing: border-box;
+    inset: 0 auto 0 0;
+    margin: 0;
+    width: min(320px, calc(100vw - 40px));
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: 0;
+    border: none;
+    background: var(--bg-rail);
+    color: var(--text-ink);
+    box-shadow: var(--shadow-popover);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .navigation-drawer::backdrop {
+    background: rgb(10 22 26 / 38%);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+
+  .navigation-drawer .sidebar {
+    height: 100%;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .sidebar .mobile-sidebar-close {
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .navigation-drawer .tree-session-item,
+  .navigation-drawer .tree-project-main,
+  .navigation-drawer .tree-chevron-btn {
+    min-height: 38px;
+  }
+
+  .navigation-drawer .tree-action-btn,
+  .navigation-drawer .sidebar-head-actions button {
+    min-width: 32px;
+    min-height: 32px;
+  }
+
+  .workbench-open .header-project-crumb,
+  .workbench-open .header-sep,
+  .workbench-open .header-theme-btn,
+  .workbench-open .header-service-btn,
+  .workbench-open .header-folder-pill {
+    display: none;
+  }
+
+  .workbench-open .header-bar {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+}
+
+@media (pointer: coarse) {
+  .sidebar-key-hint {
+    display: none;
+  }
+}
+
+/* On a phone the workbench is its own view. Hiding only the main pane
+   keeps both the conversation and a running terminal mounted. */
+@media (max-width: 760px) {
+  .app-shell.workbench-open,
+  .app-shell.sidebar-collapsed.workbench-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workbench-open .main-pane,
+  .workbench-resizer,
+  .header-theme-btn,
+  .header-service-btn,
+  .header-folder-pill {
+    display: none;
+  }
+
+  .workbench-pane {
+    grid-column: 1;
+    width: 100%;
+  }
+
+  .header-bar {
+    padding-inline: 8px;
+    gap: 6px;
+  }
+
+  .header-left,
+  .header-right {
+    gap: 4px;
+  }
+
+  .header-left {
+    flex: 1;
+  }
+
+  .header-right {
+    flex-shrink: 0;
+  }
+
+  .header-breadcrumb {
+    flex: 1;
+  }
+
+  .session-title-btn {
+    max-width: 100%;
+    margin-inline-start: 0;
+    padding-inline: 3px;
+  }
+
+  .session-name-input {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .header-quota-val,
+  .session-title-edit-icon {
+    display: none;
+  }
+
+  .quota-popover {
+    position: fixed;
+    inset: 54px 8px auto auto;
+    width: min(368px, calc(100vw - 16px));
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+  }
+
+  .header-bar .control-btn,
+  .header-quota-pill,
+  .wb-pane-close {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
+
+@media (max-width: 380px) {
+  .header-quota-title {
+    display: none;
+  }
+}

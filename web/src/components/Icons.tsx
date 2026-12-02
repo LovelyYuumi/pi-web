@@ -215,11 +215,11 @@ export function PencilIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
-export function SettingsIcon({ size = 14, class: cls }: IconProps) {
+export function FolderTreeIcon({ size = 16, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>
-      <circle cx="8" cy="8" r="2.2" />
-      <path d="M8 2v1.3M8 12.7V14M2 8h1.3M12.7 8H14M3.8 3.8l.9.9M11.3 11.3l.9.9M12.2 3.8l-.9.9M4.7 11.3l-.9.9" />
+      <path d="M2 5V3.5a1 1 0 0 1 1-1h3L7.6 4H13a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5Z" />
+      <path d="M5.5 6.5v4h4m-4-2.5H11" />
     </svg>
   );
 }
@@ -420,11 +420,17 @@ export function MinusIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
-export function HeroEmblemIcon({ size = 38, class: cls }: IconProps) {
+export function ProjectFolderIcon() {
   return (
-    <svg {...svgBase(size, cls)}>
-      <path d="M3.2 5.2a2.2 2.2 0 0 1 2.2-2.2h5.2a2.2 2.2 0 0 1 2.2 2.2v4.6a2.2 2.2 0 0 1-2.2 2.2H7.4l-2.6 2v-2a2.2 2.2 0 0 1-1.6-2.1z" />
-      <path d="M5.6 6.6 7.4 8 5.6 9.4M8.3 9.4h2.1" />
+    <svg class="project-folder-icon" viewBox="0 0 106 84" fill="none" aria-hidden="true">
+      <path d="M9 20a5 5 0 0 1 5-5h23l8 8h37a5 5 0 0 1 5 5v41H14a5 5 0 0 1-5-5Z" fill="var(--folder-back)" />
+      <g transform="rotate(-8 50 39)">
+        <rect x="28" y="8" width="46" height="54" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)" />
+        <path d="M37 18h23M37 23h14" stroke="var(--folder-back)" stroke-width="2" stroke-linecap="round" />
+      </g>
+      <path d="M12 37a5 5 0 0 1 5-4h73a4 4 0 0 1 4 5l-7 28a6 6 0 0 1-6 5H16a6 6 0 0 1-6-7Z" fill="var(--folder-front)" />
+      <path d="m24 45 5 4-6 4m9 0h7" stroke="white" stroke-opacity=".92" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M64 61h13" stroke="white" stroke-opacity=".5" stroke-width="2" stroke-linecap="round" />
     </svg>
   );
 }

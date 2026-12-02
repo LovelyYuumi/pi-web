@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
@@ -174,7 +175,7 @@ export function ModelControlPicker({
     return Array.from(map.entries());
   }, [availableModels, scopedModels, hasActiveScope, showAll, query]);
 
-  const modelLabel = model ? model.name : "选择模型";
+  const modelLabel = model ? model.name : uiText("选择模型");
   const showThinking = availableThinkingLevels.length > 1;
   const ctxText = model?.contextWindow ? formatContextWindow(model.contextWindow) : "";
 
@@ -199,12 +200,12 @@ export function ModelControlPicker({
           class={`composer-pill picker-trigger picker-trigger-unified ${open ? "is-open" : ""}`}
           disabled={disabled || (availableModels.length === 0 && !model)}
           aria-expanded={open}
-          aria-label="模型、思考强度与上下文窗口设置"
+          aria-label={uiText("模型、思考强度与上下文窗口设置")}
           onClick={() => setOpen((v) => !v)}
-          title={
+          data-tooltip={
             model
-              ? `${model.provider}/${model.id}${showThinking ? ` · 思考：${THINKING_SHORT[thinkingLevel] || thinkingLevel}` : ""}${ctxText ? ` · 窗口：${ctxText}` : ""}`
-              : "选择模型与参数"
+              ? `${model.provider}/${model.id}${showThinking ? uiText(" · 思考：{0}", uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)) : ""}${ctxText ? uiText(" · 窗口：{0}", ctxText) : ""}`
+              : uiText("选择模型与参数")
           }
         >
           <SparklesIcon class="control-icon" />
@@ -214,7 +215,7 @@ export function ModelControlPicker({
               <span class="picker-trigger-dot" aria-hidden="true">·</span>
               <span class="picker-trigger-badge">
                 <GaugeIcon size={11} />
-                <span>{THINKING_SHORT[thinkingLevel] || thinkingLevel}</span>
+                <span>{uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)}</span>
               </span>
             </>
           ) : null}
@@ -234,7 +235,7 @@ export function ModelControlPicker({
           ref={searchRef}
           type="text"
           class="picker-search-input clean-input"
-          placeholder={hasActiveScope ? `搜索全部 ${availableModels.length} 个模型或供应商…` : "搜索模型或供应商…"}
+          placeholder={hasActiveScope ? uiText("搜索全部 {0} 个模型或供应商…", availableModels.length) : uiText("搜索模型或供应商…")}
           value={query}
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
         />
@@ -242,7 +243,7 @@ export function ModelControlPicker({
 
       <div class="picker-list picker-list-unified">
         {grouped.length === 0 ? (
-          <div class="picker-empty">没有匹配的模型</div>
+          <div class="picker-empty">{uiText("没有匹配的模型")}</div>
         ) : (
           grouped.map(([provider, list]) => (
             <div key={provider} class="picker-group">
@@ -265,9 +266,9 @@ export function ModelControlPicker({
                     <div class="picker-option-main">
                       <span class="picker-option-title">{m.name}</span>
                       <span class="picker-option-meta">
-                        {isScoped && (showAll || query.trim()) ? <span class="mini-tag is-accent">常用</span> : null}
-                        {m.reasoning ? <span class="mini-tag">思考</span> : null}
-                        {m.input.includes("image") ? <span class="mini-tag">图像</span> : null}
+                        {isScoped && (showAll || query.trim()) ? <span class="mini-tag is-accent">{uiText("常用")}</span> : null}
+                        {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
+                        {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
                         {m.contextWindow ? <span>{formatContextWindow(m.contextWindow)}</span> : null}
                       </span>
                     </div>
@@ -285,10 +286,10 @@ export function ModelControlPicker({
           {showThinking ? (
             <div class="picker-config-section">
               <div class="picker-config-head">
-                <span class="picker-config-label">思考强度</span>
-                <span class="picker-config-val">{THINKING_SHORT[thinkingLevel] || thinkingLevel}</span>
+                <span class="picker-config-label">{uiText("思考强度")}</span>
+                <span class="picker-config-val">{uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)}</span>
               </div>
-              <div class="picker-seg-row" role="group" aria-label="思考强度">
+              <div class="picker-seg-row" role="group" aria-label={uiText("思考强度")}>
                 {availableThinkingLevels.map((lvl) => {
                   const isActive = lvl === thinkingLevel;
                   return (
@@ -299,7 +300,7 @@ export function ModelControlPicker({
                       aria-pressed={isActive}
                       onClick={() => onSelectThinking(lvl)}
                     >
-                      {THINKING_SHORT[lvl] || lvl}
+                      {uiText(THINKING_SHORT[lvl] || lvl)}
                     </button>
                   );
                 })}
@@ -309,29 +310,29 @@ export function ModelControlPicker({
 
           <div class="picker-config-section">
             <div class="picker-config-head">
-              <span class="picker-config-label">上下文窗口（models.json）</span>
+              <span class="picker-config-label">{uiText("上下文窗口（models.json）")}</span>
               <span class="picker-config-val mono">
-                {updatingContextWindow ? "应用中…" : ctxText || "默认"}
+                {updatingContextWindow ? uiText("应用中…") : ctxText || uiText("默认")}
               </span>
             </div>
-            <div class="picker-seg-row" role="group" aria-label="预设上下文窗口大小">
+            <div class="picker-seg-row" role="group" aria-label={uiText("预设上下文窗口大小")}>
               {CONTEXT_PRESETS.map((preset) => {
                 const isActive = preset.value !== null && model.contextWindow === preset.value;
                 return (
                   <button
-                    key={preset.label}
+                    key={uiText(preset.label)}
                     type="button"
                     class={`picker-seg-btn mono ${isActive ? "is-active" : ""}`}
                     disabled={updatingContextWindow}
                     aria-pressed={isActive}
                     onClick={() => onChangeContextWindow(model.provider, model.id, preset.value)}
-                    title={
+                    data-tooltip={
                       preset.value === null
-                        ? "清除 modelOverrides，恢复 Pi 默认窗口"
-                        : `设置 ${model.id} 上下文窗口为 ${preset.label}`
+                        ? uiText("清除 modelOverrides，恢复 Pi 默认窗口")
+                        : uiText("设置 {0} 上下文窗口为 {1}", model.id, preset.label)
                     }
                   >
-                    {preset.label}
+                    {uiText(preset.label)}
                   </button>
                 );
               })}
@@ -343,12 +344,13 @@ export function ModelControlPicker({
                 max="10000"
                 step="1"
                 class="clean-input picker-custom-ctx-input"
-                placeholder="自定义 K（如 300 表示 300K）"
-                aria-label="自定义上下文窗口大小（单位 K）"
+                placeholder={uiText("自定义 K（如 300 表示 300K）")}
+                aria-label={uiText("自定义上下文窗口大小（单位 K）")}
                 disabled={updatingContextWindow}
                 value={customCtxK}
                 onInput={(e) => setCustomCtxK((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter") {
                     e.preventDefault();
                     e.stopPropagation();
@@ -367,9 +369,7 @@ export function ModelControlPicker({
                   Number(customCtxK.trim()) > 10000
                 }
                 onClick={applyCustomCtx}
-              >
-                应用
-              </button>
+              >{uiText("应用")}</button>
             </div>
           </div>
         </div>
@@ -384,14 +384,14 @@ export function ModelControlPicker({
               onClick={() => setShowAll((v) => !v)}
             >
               {showAll
-                ? `仅看已启用 (${scopedModels.length})`
-                : `显示全部 (${availableModels.length})`}
+                ? uiText("仅看已启用 ({0})", scopedModels.length)
+                : uiText("显示全部 ({0})", availableModels.length)}
             </button>
           ) : (
             <span class="picker-footer-count">
               {hasActiveScope
-                ? `已启用 ${scopedModels.length}/${availableModels.length}`
-                : `共 ${availableModels.length} 个模型`}
+                ? uiText("已启用 {0}/{1}", scopedModels.length, availableModels.length)
+                : uiText("共 {0} 个模型", availableModels.length)}
             </span>
           )}
           {onOpenModelSettings ? (
@@ -404,7 +404,7 @@ export function ModelControlPicker({
               }}
             >
               <SlidersIcon size={12} />
-              <span>管理模型与 Provider…</span>
+              <span>{uiText("管理模型与 Provider…")}</span>
             </button>
           ) : null}
         </div>

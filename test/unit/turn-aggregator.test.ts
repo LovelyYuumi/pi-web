@@ -108,6 +108,47 @@ describe("TurnAggregator", () => {
     expect(turns[0]!.summaryLabel).toBe("调用 1 次工具");
   });
 
+  it("attributes confirmed file changes to each turn and restores the original edit diff from history", () => {
+    const diff = "  9 context\n-10 old value\n+10 new value\u2028+10 still part of line 10\n+11 +literal";
+    const calls = [
+      { id: "edit", name: "edit", path: "@src/main.ts" },
+      { id: "write", name: "write", path: "notes.md" },
+      { id: "read", name: "read", path: "input.txt" },
+      { id: "failed", name: "edit", path: "locked.txt" },
+      { id: "pending", name: "edit", path: "future.txt" }
+    ];
+    const target = { path: "/project/src/main.ts", unchangedSince: 90 };
+    const agg = new TurnAggregator({ resolveEditTarget: path => "/project/" + path });
+    const user = { role: "user", content: "change files", timestamp: 100 };
+    const assistant = { role: "assistant", content: calls.map(({ id, name, path }) =>
+      ({ type: "toolCall", id, name, arguments: { path } })), timestamp: 101 };
+    const results = calls.slice(0, 4).map(({ id, name }) => ({
+      role: "toolResult", toolCallId: id, toolName: name, isError: id === "failed",
+      details: id === "write" ? {} : { diff }, content: [], timestamp: 102
+    }));
+    agg.beginOptimisticTurn("change files");
+    for (const call of calls) agg.applyPiEvent({
+      type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: { path: call.path }
+    });
+    for (const r of results) agg.applyPiEvent({
+      type: "tool_execution_end", toolCallId: r.toolCallId, toolName: r.toolName,
+      result: { content: [], details: r.details }, isError: r.isError
+    });
+    const verify = () => {
+      const turn = agg.getTurns()[0]!;
+      expect(turn.toolCalls.map(c => c.fileChange)).toEqual([{ lines: { added: 2, removed: 1 } }, {}, undefined, undefined, undefined]);
+      expect(agg.getFileEdits(turn.id, "/project/src/main.ts", "/project", target)).toEqual({ diff, truncated: false, incomplete: false });
+      expect(agg.getFileEdits(turn.id, "/project/notes.md", "/project", target)).toBeNull();
+      expect(agg.getFileEdits(turn.id, "/project/locked.txt", "/project", target)).toBeNull();
+      expect(agg.getFileEdits("other-turn", "/project/src/main.ts", "/project", target)).toBeNull();
+    };
+    verify();
+    agg.loadFromAgentMessages([user, assistant, ...results, { role: "user", content: "later", timestamp: 200 }]);
+    verify();
+    expect(agg.getFileEdits(agg.getTurns()[0]!.id, target.path, "/project", { ...target, unchangedSince: 200 })).toBeNull();
+    expect(agg.getFileEdits(agg.getTurns()[1]!.id, "/project/src/main.ts", "/project", target)).toBeNull();
+  });
+
   it("binds Pi resized-image dimension note to the existing optimistic turn without duplicating user bubbles", () => {
     const agg = new TurnAggregator();
     agg.beginOptimisticTurn("你能看到这张图片吗？分析下你对他的理解", [
@@ -236,6 +277,14 @@ describe("TurnAggregator", () => {
     expect(turn.metrics!.e2eTps).toBe(71.4);
     expect(turn.metrics!.ttftMs).toBe(500);
     expect(turn.metrics!.llmCallCount).toBe(2);
+  });
+
+  it("keeps a failed reply marked as an error when the provider omits the diagnostic", () => {
+    const agg = new TurnAggregator();
+    agg.beginOptimisticTurn("Check build");
+    agg.applyPiEvent({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error" } });
+    agg.applyPiEvent({ type: "agent_settled", aborted: false });
+    expect(agg.getTurns()[0]!.status).toBe("error");
   });
 
   it("ignores zero-output retry failures, skips sub-50ms duration spikes, and avoids fabricated TPS on JSONL reload", () => {

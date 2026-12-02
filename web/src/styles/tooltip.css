@@ -1,0 +1,20 @@
+.workspace-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  max-height: min(14rem, calc(100dvh - 16px));
+  overflow: auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-elevated);
+  color: var(--text-ink);
+  box-shadow: var(--shadow-popover);
+  font: 500 0.78rem/1.55 var(--font-sans);
+  text-align: start;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

@@ -13,6 +13,7 @@ This file defines mandatory conventions for contributors and coding agents worki
     - **Patch (`0.1.x`)**: Bug fixes, UI/CSS polish, parser/quota fixes, test/doc improvements, non-breaking tweaks.
     - **Minor (`0.x.0`)**: Backward-compatible new features, new Workbench tabs/capabilities, new shortcuts, new provider integrations.
     - **Major (`x.0.0`)**: Breaking CLI flags, HTTP/WebSocket API contract changes, state directory/format changes, or dropped compatibility.
+  - Maintain user-visible additions, changes and fixes under `## 未发布` in `CHANGELOG.md`. At release, move them under `## [X.Y.Z] - YYYY-MM-DD` and leave the unreleased heading for the next iteration. The GitHub Release uses that version’s entry.
   - Update version notes in `README.md` / `README.en.md` when releasing feature updates or milestones.
   - Commit cleanly on `main`, then create an **annotated tag** (`git tag -a vX.Y.Z -m "Release vX.Y.Z"`) and push `git push origin main && git push origin vX.Y.Z`.
   - Pushing `v*` automatically triggers `.github/workflows/release.yml`, which runs `typecheck`, `build`, deterministic Vitest tests, `npm pack`, and publishes the GitHub Release with `pi-web-X.Y.Z.tgz`.

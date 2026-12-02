@@ -460,7 +460,7 @@ export class RuntimeManager {
     return this.createDraftSession(projectId);
   }
 
-  async createDraftSession(projectId: string, folderId?: string): Promise<SessionRuntime> {
+  async createDraftSession(projectId: string, folderId?: string, previousDraftKey?: string): Promise<SessionRuntime> {
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -468,6 +468,15 @@ export class RuntimeManager {
     const targetFolder = this.getProjectFolder(projectId, folderId);
     if (!targetFolder) {
       throw new Error(`指定的目录不在当前项目中：${folderId}`);
+    }
+
+    const previous = previousDraftKey ? this.runtimes.get(previousDraftKey) : undefined;
+    if (previous?.projectId === projectId && previous.cwd === targetFolder.folder.path && previous.isUnusedDraft) {
+      await previous.ensureStarted();
+      if (previous.isUnusedDraft) {
+        previous.touch();
+        return previous;
+      }
     }
 
     const sessionKey = `${projectId}:draft-${Date.now()}-${++this.draftCounter}`;

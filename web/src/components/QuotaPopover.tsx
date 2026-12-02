@@ -1,3 +1,4 @@
+import { uiText, serverText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
   ProviderQuotaEntry,
@@ -19,27 +20,27 @@ export function formatResetCountdown(resetAt?: string): string {
   const ts = Date.parse(resetAt);
   if (!Number.isFinite(ts)) return resetAt;
   const diffMs = ts - Date.now();
-  if (diffMs <= 0) return "即将重置";
+  if (diffMs <= 0) return uiText("即将重置");
   const mins = Math.round(diffMs / 60_000);
-  if (mins < 60) return `${Math.max(1, mins)}分钟后重置`;
+  if (mins < 60) return uiText("{0}分钟后重置", Math.max(1, mins));
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
   if (hours < 24) {
-    return remMins > 0 ? `${hours}小时${remMins}分后重置` : `${hours}小时后重置`;
+    return remMins > 0 ? uiText("{0}小时{1}分后重置", hours, remMins) : uiText("{0}小时后重置", hours);
   }
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
-  return remHours > 0 ? `${days}天${remHours}小时后重置` : `${days}天后重置`;
+  return remHours > 0 ? uiText("{0}天{1}小时后重置", days, remHours) : uiText("{0}天后重置", days);
 }
 
 function formatUpdatedAgo(ts?: number): string {
   if (!ts) return "";
   const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
-  if (sec < 30) return "刚刚更新";
-  if (sec < 60) return `${sec} 秒前`;
+  if (sec < 30) return uiText("刚刚更新");
+  if (sec < 60) return uiText("{0} 秒前", sec);
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min} 分钟前`;
-  return `${Math.floor(min / 60)} 小时前`;
+  if (min < 60) return uiText("{0} 分钟前", min);
+  return uiText("{0} 小时前", Math.floor(min / 60));
 }
 
 function formatLocalMonthDayTime(iso?: string): string {
@@ -59,14 +60,14 @@ function formatShortRemaining(iso?: string): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return "";
   const diffMs = ts - Date.now();
-  if (diffMs <= 0) return "已到期";
+  if (diffMs <= 0) return uiText("已到期");
   const mins = Math.round(diffMs / 60_000);
-  if (mins < 60) return `${Math.max(1, mins)}分钟后`;
+  if (mins < 60) return uiText("{0}分钟后", Math.max(1, mins));
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}小时后`;
+  if (hours < 24) return uiText("{0}小时后", hours);
   const days = Math.floor(hours / 24);
   const remHours = hours % 24;
-  return remHours > 0 ? `${days}天${remHours}小时后` : `${days}天后`;
+  return remHours > 0 ? uiText("{0}天{1}小时后", days, remHours) : uiText("{0}天后", days);
 }
 
 function barToneClass(remaining?: number): string {
@@ -98,7 +99,7 @@ function QuotaWindowItem({ w }: { w: ProviderQuotaWindow }) {
   return (
     <div class="quota-win-item">
       <div class="quota-win-row">
-        <span class="quota-win-label">{w.label}</span>
+        <span class="quota-win-label">{serverText(w.label)}</span>
         <span class="quota-win-right">
           {resetText ? <span class="quota-win-reset">{resetText}</span> : null}
           {w.remainingPercent !== undefined ? (
@@ -106,7 +107,7 @@ function QuotaWindowItem({ w }: { w: ProviderQuotaWindow }) {
               {w.remainingPercent}%
             </span>
           ) : w.detail ? (
-            <span class="quota-win-pct mono">{w.detail}</span>
+            <span class="quota-win-pct mono">{serverText(w.detail)}</span>
           ) : null}
         </span>
       </div>
@@ -132,7 +133,7 @@ function splitQuotaWindows(entry: ProviderQuotaEntry): {
 
 function formatSubWindowsSummary(windows: ProviderQuotaWindow[]): string {
   const parts = windows.map((w) => {
-    const shortWin = /周/.test(w.label) ? "周" : /5小时|5h/i.test(w.label) ? "5h" : w.label;
+    const shortWin = /周/.test(w.label) ? uiText("周") : /5小时|5h/i.test(w.label) ? "5h" : w.label;
     const val = w.remainingPercent !== undefined ? `${w.remainingPercent}%` : w.detail || "";
     return val ? `${shortWin} ${val}` : shortWin;
   });
@@ -154,12 +155,12 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
         class="quota-reset-btn"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        title={nearestText ? `最近一张将于 ${nearestText} 到期` : "查看可用重置卡"}
+        data-tooltip={nearestText ? uiText("最近一张将于 {0} 到期", nearestText) : uiText("查看可用重置卡")}
       >
         <span class="quota-reset-left">
           <RefreshIcon size={12} />
-          <span class="quota-reset-title">重置卡</span>
-          <span class="quota-reset-count mono">{cards.count} 张</span>
+          <span class="quota-reset-title">{uiText("重置卡")}</span>
+          <span class="quota-reset-count mono">{cards.count}{uiText(" 张")}</span>
         </span>
         <span class="quota-reset-right">
           {nearestText ? <span class="quota-reset-exp mono">{nearestText}</span> : null}
@@ -176,7 +177,7 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
               <div key={`${iso}-${idx}`} class="quota-reset-item">
                 <span class="quota-reset-item-left">
                   <span class="quota-reset-idx mono">{idx + 1}</span>
-                  <span>完整重置</span>
+                  <span>{uiText("完整重置")}</span>
                 </span>
                 <span class="quota-reset-exp mono">
                   {formatLocalMonthDayTime(iso)} · {formatShortRemaining(iso)}
@@ -184,7 +185,7 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
               </div>
             ))
           ) : (
-            <div class="quota-local-note">当前共 {cards.count} 张可用完整重置卡</div>
+            <div class="quota-local-note">{uiText("当前共 ")}{cards.count}{uiText(" 张可用完整重置卡")}</div>
           )}
         </div>
       ) : null}
@@ -209,8 +210,8 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
     <div class="provider-inline-quota">
       {entry.balanceText ? (
         <div class="provider-inline-quota-row">
-          <span class="quota-win-label">账户余额</span>
-          <span class="quota-win-pct mono">{entry.balanceText}</span>
+          <span class="quota-win-label">{uiText("账户余额")}</span>
+          <span class="quota-win-pct mono">{serverText(entry.balanceText)}</span>
         </div>
       ) : null}
 
@@ -235,14 +236,13 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
       <ResetCardsRow cards={entry.resetCards} />
 
       {hasUsage ? (
-        <div class="quota-local-meta">
-          本机 Pi 用量：今日 {formatCompactTokens(entry.localUsage!.todayTokens)} · 近7天{" "}
+        <div class="quota-local-meta">{uiText("本机 Pi 用量：今日 ")}{formatCompactTokens(entry.localUsage!.todayTokens)}{uiText(" · 近7天")}{" "}
           {formatCompactTokens(entry.localUsage!.weekTokens)} tokens
         </div>
       ) : null}
 
       {entry.status !== "ok" && entry.note ? (
-        <div class="quota-local-note">{entry.note}</div>
+        <div class="quota-local-note">{serverText(entry.note)}</div>
       ) : null}
     </div>
   );
@@ -307,17 +307,17 @@ export function QuotaPopover({
         : lowest !== undefined
           ? `${lowest}%`
           : quotas && quotas.live.length > 0 && quotas.live[0]?.balanceText
-            ? quotas.live[0].balanceText.replace(/^余额\s*/, "")
+            ? serverText(quotas.live[0].balanceText.replace(/^余额\s*/, ""))
             : quotas && quotas.localOnly.length > 0
-              ? "本机"
+              ? uiText("本机")
               : "--";
 
   const pillTooltip =
     badges.length > 0
-      ? `${badges.map((b) => `${b.label} (${b.windowLabel}) ${b.remainingPercent}%`).join(" ｜ ")}（点击查看全部）`
+      ? uiText("{0}（点击查看全部）", badges.map((b) => `${b.label} (${serverText(b.windowLabel)}) ${b.remainingPercent}%`).join(" ｜ "))
       : lowest !== undefined && quotas?.lowestProviderLabel
-        ? `${quotas.lowestProviderLabel} 最低剩余额度 ${lowest}%（点击查看全部）`
-        : "查看已登录 Provider 额度与本机用量";
+        ? uiText("{0} 最低剩余额度 {1}%（点击查看全部）", quotas.lowestProviderLabel, lowest)
+        : uiText("查看已登录 Provider 额度与本机用量");
 
   const hasAnyProvider = Boolean(quotas && (quotas.live.length > 0 || quotas.localOnly.length > 0));
 
@@ -327,23 +327,23 @@ export function QuotaPopover({
         type="button"
         class={`header-quota-pill ${open ? "is-open" : ""} ${pillTone}`}
         aria-expanded={open}
-        aria-label="查看各 Provider 额度与用量"
+        aria-label={uiText("查看各 Provider 额度与用量")}
         onClick={() => setOpen((v) => !v)}
-        title={pillTooltip}
+        data-tooltip={pillTooltip}
       >
         <ActivityIcon size={13} />
-        <span class="header-quota-title">额度</span>
+        <span class="header-quota-title">{uiText("额度")}</span>
         <span class="header-quota-val mono">{pillBadgeText}</span>
       </button>
 
       {open ? (
-        <div class="quota-popover" role="region" aria-label="Provider 订阅额度详情">
+        <div class="quota-popover" role="region" aria-label={uiText("Provider 订阅额度详情")}>
           <div class="quota-pop-head">
             <div>
-              <div class="quota-pop-title">Provider 额度与用量</div>
+              <div class="quota-pop-title">{uiText("Provider 额度与用量")}</div>
               <div class="quota-pop-sub">
-                {quotas ? formatUpdatedAgo(quotas.fetchedAt) : "正在读取已登录状态…"}
-                {quotas?.offline ? " · 离线模式" : ""}
+                {quotas ? formatUpdatedAgo(quotas.fetchedAt) : uiText("正在读取已登录状态…")}
+                {quotas?.offline ? uiText(" · 离线模式") : ""}
               </div>
             </div>
             <button
@@ -351,33 +351,27 @@ export function QuotaPopover({
               class="btn-ghost-sm"
               disabled={loading}
               onClick={onRefresh}
-              title="强制刷新各 Provider 额度"
-              aria-label="刷新额度"
+              data-tooltip={uiText("强制刷新各 Provider 额度")}
+              aria-label={uiText("刷新额度")}
             >
               <RefreshIcon size={13} class={loading ? "spin-icon" : ""} />
-              <span>{loading ? "刷新中" : "刷新"}</span>
+              <span>{loading ? uiText("刷新中") : uiText("刷新")}</span>
             </button>
           </div>
 
           {quotas?.offline ? (
-            <div class="quota-offline-banner">
-              当前处于离线模式（<code>--offline</code>），跳过联网额度请求，仅展示本机 Pi 用量。
-            </div>
+            <div class="quota-offline-banner">{uiText("当前处于离线模式（")}<code>--offline</code>{uiText("），跳过联网额度请求，仅展示本机 Pi 用量。")}</div>
           ) : null}
 
           {!quotas && loading ? (
-            <div class="wb-empty-note" style={{ padding: "12px 2px" }}>
-              正在查询已登录 Provider 额度…
-            </div>
+            <div class="wb-empty-note" style={{ padding: "12px 2px" }}>{uiText("正在查询已登录 Provider 额度…")}</div>
           ) : !hasAnyProvider ? (
-            <div class="wb-empty-note" style={{ padding: "8px 2px" }}>
-              暂未检测到已登录或启用的 Provider，可在设置中心完成登录或配置 API Key。
-            </div>
+            <div class="wb-empty-note" style={{ padding: "8px 2px" }}>{uiText("暂未检测到已登录或启用的 Provider，可在设置中心完成登录或配置 API Key。")}</div>
           ) : (
             <div class="quota-scroll-body">
               {quotas!.live.length > 0 ? (
                 <div class="quota-group">
-                  <div class="quota-group-label">实时订阅额度 / 余额 ({quotas!.live.length})</div>
+                  <div class="quota-group-label">{uiText("实时订阅额度 / 余额 (")}{quotas!.live.length})</div>
                   {quotas!.live.map((entry) => {
                     const { primary, secondary } = splitQuotaWindows(entry);
                     return (
@@ -386,10 +380,10 @@ export function QuotaPopover({
                           <div class="quota-card-title-wrap">
                             <span class="quota-card-name">{entry.label}</span>
                             {entry.plan ? <span class="mini-tag is-accent">{entry.plan}</span> : null}
-                            {entry.stale ? <span class="mini-tag">缓存</span> : null}
+                            {entry.stale ? <span class="mini-tag">{uiText("缓存")}</span> : null}
                           </div>
                           {entry.balanceText ? (
-                            <span class="quota-card-balance mono">{entry.balanceText}</span>
+                            <span class="quota-card-balance mono">{serverText(entry.balanceText)}</span>
                           ) : null}
                         </div>
 
@@ -413,14 +407,13 @@ export function QuotaPopover({
                             ) : null}
                           </div>
                         ) : entry.status === "unavailable" ? (
-                          <div class="quota-local-note">{entry.note || "暂无法读取实时额度"}</div>
+                          <div class="quota-local-note">{serverText(entry.note) || uiText("暂无法读取实时额度")}</div>
                         ) : null}
 
                         <ResetCardsRow cards={entry.resetCards} />
 
                         {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
-                          <div class="quota-local-meta">
-                            本机 Pi：今日 {formatCompactTokens(entry.localUsage.todayTokens)} · 近7天{" "}
+                          <div class="quota-local-meta">{uiText("本机 Pi：今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
                             {formatCompactTokens(entry.localUsage.weekTokens)} tokens
                           </div>
                         ) : null}
@@ -433,7 +426,7 @@ export function QuotaPopover({
               {quotas!.localOnly.length > 0 ? (
                 <details class="quota-local-details" open={quotas!.live.length === 0}>
                   <summary class="quota-local-summary">
-                    <span>无公开额度接口的已登录项 ({quotas!.localOnly.length})</span>
+                    <span>{uiText("无公开额度接口的已登录项 (")}{quotas!.localOnly.length})</span>
                     <span class="quota-local-chevron" aria-hidden="true">›</span>
                   </summary>
                   <div class="quota-local-list">
@@ -443,11 +436,11 @@ export function QuotaPopover({
                           <span class="quota-local-name">{entry.label}</span>
                           <span class="quota-local-tokens mono">
                             {entry.localUsage && entry.localUsage.weekTokens > 0
-                              ? `今日 ${formatCompactTokens(entry.localUsage.todayTokens)} · 7天 ${formatCompactTokens(entry.localUsage.weekTokens)}`
-                              : "7天无本地记录"}
+                              ? uiText("今日 {0} · 7天 {1}", formatCompactTokens(entry.localUsage.todayTokens), formatCompactTokens(entry.localUsage.weekTokens))
+                              : uiText("7天无本地记录")}
                           </span>
                         </div>
-                        {entry.note ? <div class="quota-local-note">{entry.note}</div> : null}
+                        {entry.note ? <div class="quota-local-note">{serverText(entry.note)}</div> : null}
                       </div>
                     ))}
                   </div>
@@ -464,9 +457,7 @@ export function QuotaPopover({
                 setOpen(false);
                 onOpenProviderSettings();
               }}
-            >
-              管理 Provider 认证与自定义端点 →
-            </button>
+            >{uiText("管理 Provider 认证与自定义端点 →")}</button>
           </div>
         </div>
       ) : null}

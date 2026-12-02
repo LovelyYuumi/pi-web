@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { FsBrowseResponse, RegisteredProject } from "@shared/types";
 import { browseFs, pickNativeDirectory } from "../lib/api";
@@ -93,7 +94,7 @@ export function ProjectModal({
       setBrowserData(res);
       setPathInput(res.currentPath);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取目录失败");
+      setError(err instanceof Error ? err.message : uiText("读取目录失败"));
     } finally {
       setBrowserLoading(false);
     }
@@ -121,7 +122,7 @@ export function ProjectModal({
           return next;
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "无法添加该目录");
+        setError(err instanceof Error ? err.message : uiText("无法添加该目录"));
       }
       return;
     }
@@ -132,7 +133,7 @@ export function ProjectModal({
       await onAddFolder(project.projectId, trimmed, makeDefault);
       setBrowserOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "添加目录失败");
+      setError(err instanceof Error ? err.message : uiText("添加目录失败"));
     } finally {
       setBusy(false);
     }
@@ -155,7 +156,7 @@ export function ProjectModal({
         await handleAddFolderPath(res.path);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "调用系统目录选择框失败");
+      setError(err instanceof Error ? err.message : uiText("调用系统目录选择框失败"));
     } finally {
       setBusy(false);
     }
@@ -163,7 +164,7 @@ export function ProjectModal({
 
   const handleSaveCreate = async () => {
     if (draftFolders.length === 0) {
-      setError("请至少添加一个本地目录。");
+      setError(uiText("请至少添加一个本地目录。"));
       return;
     }
     setBusy(true);
@@ -176,7 +177,7 @@ export function ProjectModal({
       });
       dialogRef.current?.close();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "创建项目失败");
+      setError(err instanceof Error ? err.message : uiText("创建项目失败"));
     } finally {
       setBusy(false);
     }
@@ -186,7 +187,7 @@ export function ProjectModal({
     if (!project) return;
     const trimmed = projectName.trim();
     if (!trimmed) {
-      setError("项目名称不能为空。");
+      setError(uiText("项目名称不能为空。"));
       return;
     }
     if (trimmed === project.name) return;
@@ -195,7 +196,7 @@ export function ProjectModal({
     try {
       await onUpdateProject(project.projectId, { name: trimmed });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存项目名称失败");
+      setError(err instanceof Error ? err.message : uiText("保存项目名称失败"));
     } finally {
       setBusy(false);
     }
@@ -236,31 +237,29 @@ export function ProjectModal({
         <div class="modal-header">
           <div>
             <h1 id="project-modal-title" class="modal-title">
-              {mode === "create" ? "新增项目" : `管理项目 · ${project?.name || ""}`}
+              {mode === "create" ? uiText("新增项目") : uiText("管理项目 · {0}", project?.name || "")}
             </h1>
-            <p class="modal-subtitle">
-              一个项目可包含多个本地目录；默认主目录用作 Pi 启动的 <code>cwd</code>，其余目录会作为协同上下文提供给 Pi 并在工作台预览。
-            </p>
+            <p class="modal-subtitle">{uiText("一个项目可包含多个本地目录；默认主目录用作 Pi 启动的 ")}<code>cwd</code>{uiText("，其余目录会作为协同上下文提供给 Pi 并在工作台预览。")}</p>
           </div>
           <button
             type="button"
             class="btn-ghost btn-icon-xs"
             onClick={() => dialogRef.current?.close()}
-            aria-label="关闭弹窗"
+            aria-label={uiText("关闭弹窗")}
           >
             <CloseIcon />
           </button>
         </div>
 
         <div class="modal-section">
-          <label class="field-label" for="project-name-input">项目名称</label>
+          <label class="field-label" for="project-name-input">{uiText("项目名称")}</label>
           <div class="modal-input-row">
             <div class="modal-field-box">
               <input
                 id="project-name-input"
                 type="text"
                 class="clean-input modal-text-input"
-                placeholder="例如：my-fullstack-app（默认取主目录名称）"
+                placeholder={uiText("例如：my-fullstack-app（默认取主目录名称）")}
                 value={projectName}
                 onInput={(e) => setProjectName((e.target as HTMLInputElement).value)}
               />
@@ -271,17 +270,14 @@ export function ProjectModal({
                 class="btn-secondary"
                 disabled={busy}
                 onClick={() => void handleSaveRename()}
-              >
-                保存名称
-              </button>
+              >{uiText("保存名称")}</button>
             ) : null}
           </div>
         </div>
 
         <div class="modal-section">
           <div class="modal-section-head">
-            <span class="field-label">
-              关联目录 ({mode === "create" ? draftFolders.length : project?.folders.length ?? 0})
+            <span class="field-label">{uiText("关联目录 (")}{mode === "create" ? draftFolders.length : project?.folders.length ?? 0})
             </span>
             <div class="modal-picker-actions">
               {nativeSupported ? (
@@ -292,7 +288,7 @@ export function ProjectModal({
                   onClick={() => void handleNativePick()}
                 >
                   <FolderPlusIcon size={14} />
-                  <span>在访达中选择…</span>
+                  <span>{uiText("在访达中选择…")}</span>
                 </button>
               ) : null}
               <button
@@ -307,7 +303,7 @@ export function ProjectModal({
                 }}
               >
                 <FolderIcon size={14} />
-                <span>{browserOpen ? "收起目录浏览器" : "浏览 / 输入路径"}</span>
+                <span>{browserOpen ? uiText("收起目录浏览器") : uiText("浏览 / 输入路径")}</span>
               </button>
             </div>
           </div>
@@ -315,9 +311,7 @@ export function ProjectModal({
           {mode === "create" ? (
             <div class="modal-folder-list">
               {draftFolders.length === 0 ? (
-                <div class="modal-empty-box">
-                  尚未选择目录，请在下方目录浏览器中点击「加入项目」或粘贴路径。
-                </div>
+                <div class="modal-empty-box">{uiText("尚未选择目录，请在下方目录浏览器中点击「加入项目」或粘贴路径。")}</div>
               ) : (
                 draftFolders.map((f) => {
                   const isDefault = (draftDefaultPath || draftFolders[0]?.path) === f.path;
@@ -326,7 +320,7 @@ export function ProjectModal({
                       <div class="modal-folder-info">
                         <div class="modal-folder-title-line">
                           <span class="modal-folder-name">{f.name}</span>
-                          {isDefault ? <span class="primary-badge">默认主目录</span> : null}
+                          {isDefault ? <span class="primary-badge">{uiText("默认主目录")}</span> : null}
                         </div>
                         <div class="modal-folder-path">{f.path}</div>
                       </div>
@@ -337,8 +331,7 @@ export function ProjectModal({
                             class="btn-ghost-sm"
                             onClick={() => setDraftDefaultPath(f.path)}
                           >
-                            <StarIcon size={12} /> 设为默认
-                          </button>
+                            <StarIcon size={12} />{uiText(" 设为默认")}</button>
                         ) : null}
                         <button
                           type="button"
@@ -352,7 +345,7 @@ export function ProjectModal({
                               return next;
                             });
                           }}
-                          aria-label={`移除 ${f.name}`}
+                          aria-label={uiText("移除 {0}", f.name)}
                         >
                           <TrashIcon size={13} />
                         </button>
@@ -371,9 +364,9 @@ export function ProjectModal({
                     <div class="modal-folder-info">
                       <div class="modal-folder-title-line">
                         <span class="modal-folder-name">{f.name}</span>
-                        {isDefault ? <span class="primary-badge">默认主目录</span> : null}
+                        {isDefault ? <span class="primary-badge">{uiText("默认主目录")}</span> : null}
                         {f.trustNotice?.hasProtectedResources && f.trustNotice.status === "untrusted_skipped" ? (
-                          <span class="warn-mini-badge">未保存项目信任</span>
+                          <span class="warn-mini-badge">{uiText("未保存项目信任")}</span>
                         ) : null}
                       </div>
                       <div class="modal-folder-path">{f.path}</div>
@@ -386,14 +379,14 @@ export function ProjectModal({
                           disabled={busy}
                           onClick={() => void onUpdateProject(project.projectId, { defaultFolderId: f.folderId })}
                         >
-                          <StarIcon size={12} /> 设为默认
-                        </button>
+                          <StarIcon size={12} />{uiText(" 设为默认")}</button>
                       ) : null}
                       <button
                         type="button"
                         class="btn-ghost-sm danger"
                         disabled={busy || project.folders.length <= 1}
-                        title={project.folders.length <= 1 ? "至少保留一个目录" : `从项目中移除 ${f.name}`}
+                        aria-label={uiText("移除 {0}", f.name)}
+                        data-tooltip={project.folders.length <= 1 ? uiText("至少保留一个目录") : uiText("从项目中移除 {0}", f.name)}
                         onClick={() => void onRemoveFolder(project.projectId, f.folderId)}
                       >
                         <TrashIcon size={13} />
@@ -413,10 +406,12 @@ export function ProjectModal({
                 <input
                   type="text"
                   class="clean-input modal-text-input mono"
-                  placeholder="输入本地目录路径（支持 ~/...）后回车"
+                  placeholder={uiText("输入本地目录路径（支持 ~/...）后回车")}
+                  aria-label={uiText("本地目录路径")}
                   value={pathInput}
                   onInput={(e) => setPathInput((e.target as HTMLInputElement).value)}
                   onKeyDown={(e) => {
+                    if (e.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void loadDirectory(pathInput);
@@ -429,18 +424,14 @@ export function ProjectModal({
                 class="btn-secondary"
                 disabled={browserLoading}
                 onClick={() => void loadDirectory(pathInput)}
-              >
-                前往
-              </button>
+              >{uiText("前往")}</button>
               {browserData?.parentPath ? (
                 <button
                   type="button"
                   class="btn-secondary"
                   disabled={browserLoading}
                   onClick={() => void loadDirectory(browserData.parentPath!)}
-                >
-                  上一级
-                </button>
+                >{uiText("上一级")}</button>
               ) : null}
               <button
                 type="button"
@@ -449,7 +440,7 @@ export function ProjectModal({
                 onClick={() => browserData && void handleAddFolderPath(browserData.currentPath)}
               >
                 <PlusIcon size={13} />
-                <span>添加当前目录</span>
+                <span>{uiText("添加当前目录")}</span>
               </button>
             </div>
 
@@ -462,7 +453,7 @@ export function ProjectModal({
                     class={`dir-quick-chip ${browserData.currentPath === q.path ? "active" : ""}`}
                     onClick={() => void loadDirectory(q.path)}
                   >
-                    {q.name}
+                    {uiText(q.name)}
                   </button>
                 ))}
               </div>
@@ -470,9 +461,9 @@ export function ProjectModal({
 
             <div class="dir-list">
               {browserLoading ? (
-                <div class="dir-empty">正在读取目录…</div>
+                <div class="dir-empty">{uiText("正在读取目录…")}</div>
               ) : !browserData || browserData.directories.length === 0 ? (
-                <div class="dir-empty">当前目录下无可见子文件夹，可直接点击上方「添加当前目录」。</div>
+                <div class="dir-empty">{uiText("当前目录下无可见子文件夹，可直接点击上方「添加当前目录」。")}</div>
               ) : (
                 browserData.directories.map((dir) => {
                   const alreadyAdded =
@@ -485,7 +476,7 @@ export function ProjectModal({
                         type="button"
                         class="dir-entry-enter"
                         onClick={() => void loadDirectory(dir.path)}
-                        title={`进入 ${dir.path}`}
+                        data-tooltip={uiText("进入 {0}", dir.path)}
                       >
                         <FolderIcon size={14} />
                         <span class="dir-entry-name">{dir.name}</span>
@@ -503,12 +494,10 @@ export function ProjectModal({
                       >
                         {alreadyAdded ? (
                           <>
-                            <CheckIcon size={12} /> 已添加
-                          </>
+                            <CheckIcon size={12} />{uiText(" 已添加")}</>
                         ) : (
                           <>
-                            <PlusIcon size={12} /> 添加
-                          </>
+                            <PlusIcon size={12} />{uiText(" 添加")}</>
                         )}
                       </button>
                     </div>
@@ -535,23 +524,20 @@ export function ProjectModal({
                       await onDeleteProject(project.projectId);
                       dialogRef.current?.close();
                     } catch (err) {
-                      setError(err instanceof Error ? err.message : "移除项目失败");
+                      setError(err instanceof Error ? err.message : uiText("移除项目失败"));
                       setConfirmDelete(false);
                     } finally {
                       setBusy(false);
                     }
                   }}
-                >
-                  确认从 pi-web 移除（不删本地文件）
-                </button>
+                >{uiText("确认从 pi-web 移除（不删本地文件）")}</button>
               ) : (
                 <button
                   type="button"
                   class="btn-ghost-sm danger"
                   onClick={() => setConfirmDelete(true)}
                 >
-                  <TrashIcon size={13} /> 从列表中移除项目
-                </button>
+                  <TrashIcon size={13} />{uiText(" 从列表中移除项目")}</button>
               )}
             </div>
           ) : (
@@ -560,7 +546,7 @@ export function ProjectModal({
 
           <div class="modal-footer-right">
             <button type="button" class="btn-secondary" onClick={() => dialogRef.current?.close()}>
-              {mode === "create" ? "取消" : "完成"}
+              {mode === "create" ? uiText("取消") : uiText("完成")}
             </button>
             {mode === "create" ? (
               <button
@@ -569,7 +555,7 @@ export function ProjectModal({
                 disabled={busy || draftFolders.length === 0}
                 onClick={() => void handleSaveCreate()}
               >
-                {busy ? "创建中…" : "创建项目"}
+                {busy ? uiText("创建中…") : uiText("创建项目")}
               </button>
             ) : null}
           </div>

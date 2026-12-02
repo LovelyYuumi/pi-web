@@ -1,4 +1,11 @@
 export type ColorSchemePref = "system" | "light" | "dark";
+export const PALETTES = [
+  { id: "jade", label: "青瓷" },
+  { id: "blueprint", label: "蓝晒" },
+  { id: "amber", label: "琥珀" },
+  { id: "iris", label: "鸢尾" }
+] as const;
+export type PaletteId = (typeof PALETTES)[number]["id"];
 export type UiFontId =
   | "system"
   | "humanist"
@@ -17,18 +24,21 @@ export type FontSizeId = "compact" | "default" | "comfortable";
 
 export interface AppearancePrefs {
   theme: ColorSchemePref;
+  palette: PaletteId;
   uiFont: UiFontId;
   monoFont: MonoFontId;
   fontSize: FontSizeId;
 }
 
 export const THEME_STORAGE_KEY = "pi-web-color-scheme";
+export const PALETTE_STORAGE_KEY = "pi-web-palette";
 export const UI_FONT_STORAGE_KEY = "pi-web-ui-font";
 export const MONO_FONT_STORAGE_KEY = "pi-web-mono-font";
 export const FONT_SIZE_STORAGE_KEY = "pi-web-font-size";
 
 export const APPEARANCE_STORAGE_KEYS = [
   THEME_STORAGE_KEY,
+  PALETTE_STORAGE_KEY,
   UI_FONT_STORAGE_KEY,
   MONO_FONT_STORAGE_KEY,
   FONT_SIZE_STORAGE_KEY
@@ -36,6 +46,7 @@ export const APPEARANCE_STORAGE_KEYS = [
 
 export const DEFAULT_APPEARANCE: AppearancePrefs = {
   theme: "system",
+  palette: "jade",
   uiFont: "system",
   monoFont: "system-mono",
   fontSize: "default"
@@ -219,12 +230,15 @@ export function readStoredAppearance(
   if (!storage) return { ...DEFAULT_APPEARANCE };
   try {
     const rawTheme = storage.getItem(THEME_STORAGE_KEY);
+    const rawPalette = storage.getItem(PALETTE_STORAGE_KEY);
+    const palette = PALETTES.find((item) => item.id === rawPalette);
     const rawUiFont = storage.getItem(UI_FONT_STORAGE_KEY);
     const rawMonoFont = storage.getItem(MONO_FONT_STORAGE_KEY);
     const rawFontSize = storage.getItem(FONT_SIZE_STORAGE_KEY);
 
     return {
       theme: rawTheme === "light" || rawTheme === "dark" ? rawTheme : "system",
+      palette: palette?.id ?? DEFAULT_APPEARANCE.palette,
       uiFont: rawUiFont && UI_FONT_SET.has(rawUiFont) ? (rawUiFont as UiFontId) : "system",
       monoFont:
         rawMonoFont && MONO_FONT_SET.has(rawMonoFont) ? (rawMonoFont as MonoFontId) : "system-mono",
@@ -247,6 +261,8 @@ export function writeStoredAppearance(
 ): void {
   if (!storage) return;
   try {
+    if (prefs.palette === DEFAULT_APPEARANCE.palette) storage.removeItem(PALETTE_STORAGE_KEY);
+    else storage.setItem(PALETTE_STORAGE_KEY, prefs.palette);
     if (prefs.theme === "system") {
       storage.removeItem(THEME_STORAGE_KEY);
     } else {
@@ -281,6 +297,8 @@ export function writeStoredAppearance(
 export function applyAppearanceToDocument(prefs: AppearancePrefs): void {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
+  if (prefs.palette === DEFAULT_APPEARANCE.palette) delete root.dataset.palette;
+  else root.dataset.palette = prefs.palette;
 
   if (prefs.theme === "light" || prefs.theme === "dark") {
     root.dataset.theme = prefs.theme;

@@ -1,7 +1,8 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import { ConversationRail } from "./ConversationRail";
-import { HeroEmblemIcon } from "./Icons";
+import { ChevronRightIcon, FileCodeIcon, FolderIcon, GitBranchIcon, ProjectFolderIcon, TerminalIcon } from "./Icons";
 import { TurnItem } from "./TurnItem";
 
 interface TurnListProps {
@@ -10,16 +11,21 @@ interface TurnListProps {
   cwd: string;
   turns: Turn[];
   onPickStarterPrompt: (text: string) => void;
-  onOpenFile?: (filePath: string) => void;
+  onOpenChanges: () => void;
+  onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
 }
 
 const STARTER_PROMPTS = [
-  "梳理这个项目的目录结构与核心入口",
-  "检查 git status 与最近改动，列出潜在风险",
-  "运行项目测试并汇报失败原因"
+  { title: "了解项目", detail: "梳理目录结构与核心入口", prompt: "梳理这个项目的目录结构与核心入口", Icon: FileCodeIcon },
+  { title: "审查改动", detail: "检查 Git 工作区与最近改动", prompt: "检查 git status 与最近改动，列出潜在风险", Icon: GitBranchIcon },
+  { title: "运行测试", detail: "执行项目测试并定位失败原因", prompt: "运行项目测试并汇报失败原因", Icon: TerminalIcon }
 ];
 
 function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    scroller.scrollTop = top;
+    return Promise.resolve();
+  }
   const maybePromise = scroller.scrollTo({ top, behavior: "smooth" }) as unknown;
   if (maybePromise instanceof Promise) {
     return maybePromise;
@@ -42,7 +48,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   });
 }
 
-export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile }: TurnListProps) {
+export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile, onOpenChanges }: TurnListProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -56,25 +62,23 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
 
   const syncActiveTurn = () => {
     const el = scrollRef.current;
-    if (!el || turns.length === 0) return;
+    if (!el || !railAllowed || turns.length < 2) return;
     if (nearBottomRef.current) {
       setActiveTurnId(turns[turns.length - 1]!.id);
       return;
     }
     const anchorY = el.getBoundingClientRect().top + Math.min(180, el.clientHeight * 0.35);
-    const nodes = el.querySelectorAll<HTMLElement>("[data-turn-id]");
-    let bestId = turns[0]!.id;
-    let bestDist = Infinity;
-    for (const node of nodes) {
-      const rect = node.getBoundingClientRect();
-      const dist = rect.top <= anchorY && rect.bottom >= anchorY ? 0 : Math.abs(rect.top - anchorY);
-      if (dist < bestDist) {
-        bestDist = dist;
-        const id = node.getAttribute("data-turn-id");
-        if (id) bestId = id;
-      }
+    const cards = el.firstElementChild?.children;
+    if (!cards?.length) return;
+    // Turn cards follow document order. Find the last card starting above the reading line.
+    let low = 0;
+    let high = cards.length - 1;
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2);
+      if (cards[mid]!.getBoundingClientRect().top <= anchorY) low = mid;
+      else high = mid - 1;
     }
-    setActiveTurnId(bestId);
+    setActiveTurnId(turns[low]!.id);
   };
 
   const checkNearBottom = () => {
@@ -95,7 +99,7 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
     setHighlightedTurnId("");
     const el = scrollRef.current;
     if (el) {
-      el.scrollTop = el.scrollHeight;
+      el.scrollTop = turns.length ? el.scrollHeight : 0;
     }
   }, [sessionKey]);
 
@@ -124,7 +128,7 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!programmaticScrollRef.current && nearBottomRef.current) {
+      if (!programmaticScrollRef.current && nearBottomRef.current && el.querySelector("[data-turn-id]")) {
         el.scrollTop = el.scrollHeight;
       }
     });
@@ -139,33 +143,36 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !lastTurn) return;
     if (!programmaticScrollRef.current && nearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
-      if (lastTurn) setActiveTurnId(lastTurn.id);
-    } else if (!activeTurnId && lastTurn) {
+      setActiveTurnId(lastTurn.id);
+    } else if (!activeTurnId) {
       setActiveTurnId(lastTurn.id);
     }
   }, [turns.length, lastSignature]);
 
-  const scrollToLatest = () => {
+  const scrollToLatest = async () => {
     const el = scrollRef.current;
     if (!el) return;
-    jumpSeqRef.current++;
-    programmaticScrollRef.current = false;
+    const seq = ++jumpSeqRef.current;
+    programmaticScrollRef.current = true;
     nearBottomRef.current = true;
     setShowJumpBtn(false);
     if (lastTurn) setActiveTurnId(lastTurn.id);
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    const targetTop = el.scrollHeight - el.clientHeight;
+    await scrollToAsync(el, targetTop);
+    if (seq !== jumpSeqRef.current) return;
+    // A streamed reply may have grown while the scroll was settling.
+    if (el.scrollTop >= targetTop - 2) el.scrollTop = el.scrollHeight;
+    programmaticScrollRef.current = false;
+    checkNearBottom();
   };
 
   const jumpToTurn = async (turnId: string) => {
     const el = scrollRef.current;
     if (!el) return;
-    const findTarget = () =>
-      Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]")).find(
-        (node) => node.getAttribute("data-turn-id") === turnId
-      );
+    const findTarget = () => el.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
     const target = findTarget();
     if (!target) return;
 
@@ -226,29 +233,34 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
         />
       ) : null}
 
-      <div ref={scrollRef} class="feed-scroll" onScroll={checkNearBottom}>
+      <div ref={scrollRef} class={`feed-scroll ${turns.length ? "" : "is-empty"}`} onScroll={checkNearBottom}>
         <div class="feed-column">
           {turns.length === 0 ? (
-            <section class="empty-hero">
-              <div class="empty-hero-icon" aria-hidden="true">
-                <HeroEmblemIcon size={38} />
+            <section class="empty-hero" aria-labelledby="workspace-title">
+              <div class="workspace-heading">
+                <ProjectFolderIcon />
+                <div class="workspace-identity">
+                  <h1 id="workspace-title">{projectName}</h1>
+                  <p class="workspace-path" data-tooltip={cwd}>
+                    <FolderIcon size={14} />
+                    <span class="sr-only">{uiText("工作目录 ")}</span>
+                    <span class="workspace-path-text" dir="rtl"><bdi dir="ltr">{cwd}</bdi></span>
+                  </p>
+                </div>
               </div>
-              <h1 class="empty-hero-title">
-                你想在{" "}
-                <span class="empty-hero-project" title={`工作目录：${cwd}`}>
-                  {projectName}
-                </span>{" "}
-                中构建什么？
-              </h1>
-              <div class="empty-hero-chips" aria-label="快捷开场提问">
-                {STARTER_PROMPTS.map((prompt) => (
+              <h2 class="starter-heading">{uiText("从哪里开始？")}</h2>
+              <p class="starter-hint" id="starter-hint">{uiText("选择一个任务填入草稿，也可以直接输入问题。")}</p>
+              <div class="starter-actions" role="group" aria-describedby="starter-hint" aria-label={uiText("起草任务")}>
+                {STARTER_PROMPTS.map(({ title, detail, prompt, Icon }) => (
                   <button
-                    key={prompt}
+                    key={title}
                     type="button"
-                    class="empty-hero-chip"
-                    onClick={() => onPickStarterPrompt(prompt)}
+                    class="starter-action"
+                    onClick={() => onPickStarterPrompt(uiText(prompt))}
                   >
-                    {prompt}
+                    <span class="starter-icon"><Icon size={18} /></span>
+                    <span class="starter-copy"><strong>{uiText(title)}</strong><span>{uiText(detail)}</span></span>
+                    <ChevronRightIcon class="starter-chevron" />
                   </button>
                 ))}
               </div>
@@ -256,12 +268,14 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
           ) : (
             turns.map((turn, idx) => (
               <TurnItem
-                key={turn.id}
+                key={sessionKey + ":" + turn.id}
+                cwd={cwd}
                 sessionKey={sessionKey}
                 turn={turn}
                 deferOffscreen={idx < deferCutoff}
                 highlighted={turn.id === highlightedTurnId}
                 onOpenFile={onOpenFile}
+                onOpenChanges={onOpenChanges}
               />
             ))
           )}
@@ -269,9 +283,7 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
       </div>
 
       {showJumpBtn ? (
-        <button type="button" class="scroll-latest-btn" onClick={scrollToLatest}>
-          ↓ 回到最新
-        </button>
+        <button type="button" class="scroll-latest-btn" onClick={scrollToLatest}>{uiText("↓ 回到最新")}</button>
       ) : null}
     </div>
   );

@@ -1,6 +1,11 @@
 (function () {
   try {
     var root = document.documentElement;
+    root.lang = localStorage.getItem("pi-web-language") === "en" ? "en" : "zh-CN";
+    var palette = localStorage.getItem("pi-web-palette");
+    if (palette === "blueprint" || palette === "amber" || palette === "iris") {
+      root.dataset.palette = palette;
+    }
     var theme = localStorage.getItem("pi-web-color-scheme");
     if (theme === "light" || theme === "dark") {
       root.dataset.theme = theme;

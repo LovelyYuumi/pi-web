@@ -1,3 +1,7 @@
+import { join } from "node:path";
+import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import type {
   ImageContent,
   Turn,
@@ -67,8 +71,14 @@ function extractFilePath(args: unknown): string | undefined {
   if (!args || typeof args !== "object") return undefined;
   const p = (args as Record<string, unknown>).path;
   if (typeof p !== "string") return undefined;
-  const trimmed = p.trim();
-  return trimmed || undefined;
+  // Match the file argument syntax accepted by Pi's built-in file tools.
+  const path = p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+  if (path === "~") return homedir();
+  if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\"))) return join(homedir(), path.slice(2));
+  if (path.startsWith("file://")) {
+    try { return fileURLToPath(path); } catch { return undefined; }
+  }
+  return (process.platform === "win32" ? windowsShellPath(path) : path) || undefined;
 }
 
 function formatArgsPreview(args: unknown): string {
@@ -119,6 +129,21 @@ function clipUtf8(str: string, maxBytes: number): { text: string; totalBytes: nu
   return { text: sliced, totalBytes: buf.byteLength, truncated: true };
 }
 
+/** Pi's display diff prefixes changed lines with a sign, a line number and a space. */
+function recordedFileChange(tool: string, diff: string | undefined): TurnToolCall["fileChange"] {
+  if (tool !== "edit" && tool !== "write") return undefined;
+  if (tool === "edit" && diff) {
+    let added = 0;
+    let removed = 0;
+    for (const match of diff.matchAll(/(?:^|\n)([+-])[ \t]*\d+ /g)) {
+      if (match[1] === "+") added++;
+      else removed++;
+    }
+    if (added || removed) return { lines: { added, removed } };
+  }
+  return {};
+}
+
 function computeSummaryLabel(turn: Turn): string {
   const { toolCallCount, toolErrorCount, thinkingBlockCount } = turn.stats;
   if (turn.status === "waiting_input") {
@@ -164,6 +189,11 @@ export class TurnAggregator {
   private readonly nowMs: () => number;
   private turns: Turn[] = [];
   private toolOutputs = new Map<string, { fullBuffered: string; totalBytes: number; truncated: boolean }>();
+  private readonly startedEditTargets = new Map<string, string>();
+  private readonly resolveEditTarget?: (path: string) => string | undefined;
+  private readonly editPreviews = new Map<string, {
+    text: string; truncated: boolean; target?: string; recordedAt?: number
+  }>();
   private turnSeq = 0;
   private activeTurnId: string | null = null;
   private awaitingOptimisticUserMessage = false;
@@ -184,8 +214,13 @@ export class TurnAggregator {
   private completedTextPrefix = "";
   private activeMessageHasFinalized = false;
 
-  constructor(options?: { nowMs?: () => number }) {
+  constructor(options?: { nowMs?: () => number; resolveEditTarget?: (path: string) => string | undefined }) {
+    this.resolveEditTarget = options?.resolveEditTarget;
     this.nowMs = options?.nowMs ?? (() => performance.now());
+  }
+
+  get hasTurns(): boolean {
+    return this.turns.length > 0;
   }
 
   getTurns(): Turn[] {
@@ -230,12 +265,38 @@ export class TurnAggregator {
     };
   }
 
+  getFileEdits(turnId: string, absolutePath: string, cwd: string, target: { path: string; unchangedSince: number }) {
+    const turn = this.turns.find((item) => item.id === turnId);
+    if (!turn) return null;
+    const parts: string[] = [];
+    let incomplete = false;
+    let bytes = 0;
+    let truncated = false;
+    for (const call of turn.toolCalls) {
+      if (!call.fileChange || !call.filePath || workspacePathKey(toolPath(cwd, call.filePath)) !== workspacePathKey(absolutePath)) continue;
+      const preview = this.editPreviews.get(call.toolCallId);
+      const verified = preview?.target ? workspacePathKey(preview.target) === workspacePathKey(target.path)
+        : preview?.recordedAt !== undefined && preview.recordedAt >= target.unchangedSince;
+      if (!preview || !verified) {
+        incomplete = true;
+        continue;
+      }
+      const clipped = clipUtf8(preview.text, Math.max(0, 64 * 1024 - bytes));
+      if (clipped.text) parts.push(clipped.text);
+      bytes += Buffer.byteLength(clipped.text) + 2;
+      truncated ||= preview.truncated || clipped.truncated;
+    }
+    return parts.length ? { diff: parts.join("\n\n"), truncated, incomplete } : null;
+  }
+
   /**
    * Rebuild turns from authoritative Pi `get_messages` array (e.g., on session resume or crash recovery).
    */
   loadFromAgentMessages(messages: Array<Record<string, unknown>>): void {
     this.turns = [];
     this.toolOutputs.clear();
+    this.editPreviews.clear();
+    this.startedEditTargets.clear();
     this.activeTurnId = null;
     this.awaitingOptimisticUserMessage = false;
     this.activeStepTiming = null;
@@ -386,7 +447,7 @@ export class TurnAggregator {
           current.status = "interrupted";
         } else if (stopReason === "error") {
           current.status = "error";
-          current.errorMessage = typeof msg.errorMessage === "string" ? msg.errorMessage : "模型请求失败";
+          current.errorMessage = typeof msg.errorMessage === "string" ? msg.errorMessage : undefined;
         } else {
           current.status = "completed";
         }
@@ -400,7 +461,7 @@ export class TurnAggregator {
         const toolCallId = typeof msg.toolCallId === "string" ? msg.toolCallId : `tool_${ts}`;
         const toolName = typeof msg.toolName === "string" ? msg.toolName : "tool";
         const resultText = extractTextContent(msg.content);
-        this.storeToolResult(current, toolCallId, toolName, undefined, resultText, Boolean(msg.isError));
+        this.storeToolResult(current, toolCallId, toolName, undefined, resultText, Boolean(msg.isError), undefined, msg.details, typeof msg.timestamp === "number" ? msg.timestamp : undefined);
         recomputeStats(current);
       }
     }
@@ -445,7 +506,9 @@ export class TurnAggregator {
     args: unknown,
     rawText: string,
     isError: boolean,
-    durationMs?: number
+    durationMs?: number,
+    details?: unknown,
+    recordedAt?: number
   ): void {
     const buffered = clipUtf8(rawText, MAX_TOOL_BUFFER_BYTES);
     const preview = clipUtf8(buffered.text, PREVIEW_BYTES);
@@ -480,6 +543,15 @@ export class TurnAggregator {
       tc.isError = isError;
       if (durationMs !== undefined) tc.durationMs = durationMs;
     }
+    const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
+      ? details.diff : undefined;
+    tc.fileChange = !isError && tc.filePath ? recordedFileChange(tc.toolName, diff) : undefined;
+    if (tc.fileChange?.lines && diff && tc.filePath) {
+      const initial = this.startedEditTargets.get(toolCallId);
+      const target = initial && this.resolveEditTarget?.(tc.filePath) === initial ? initial : undefined;
+      this.editPreviews.set(toolCallId, { ...clipUtf8(diff, 32 * 1024), target, recordedAt });
+    }
+    this.startedEditTargets.delete(toolCallId);
   }
 
   /**
@@ -753,7 +825,10 @@ export class TurnAggregator {
 
       const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : "stop";
       if (stopReason === "error") {
-        turn.errorMessage = typeof msg.errorMessage === "string" ? msg.errorMessage : "模型调用出错";
+        // An empty provider diagnostic still denotes a failed step. The UI supplies the localized fallback.
+        turn.errorMessage = typeof msg.errorMessage === "string" ? msg.errorMessage : "";
+      } else if (stopReason === "stop") {
+        turn.errorMessage = undefined;
       }
 
       // Accumulate authoritative usage.output + pure decode timing (excluding TTFT and tool execution time)
@@ -815,6 +890,11 @@ export class TurnAggregator {
       const toolCallId = String(event.toolCallId || "");
       const toolName = String(event.toolName || "tool");
       const args = event.args;
+      if (toolName === "edit") {
+        const path = extractFilePath(args);
+        const target = path && this.resolveEditTarget?.(path);
+        if (target) this.startedEditTargets.set(toolCallId, target);
+      }
       if (!turn.toolCalls.some((tc) => tc.toolCallId === toolCallId)) {
         turn.toolCalls.push({
           toolCallId,
@@ -859,7 +939,7 @@ export class TurnAggregator {
       const durationMs = typeof event.durationMs === "number" ? event.durationMs : undefined;
       const resultObj = event.result && typeof event.result === "object" ? (event.result as Record<string, unknown>) : {};
       const resultText = extractTextContent(resultObj.content);
-      this.storeToolResult(turn, toolCallId, toolName, event.args, resultText, isError, durationMs);
+      this.storeToolResult(turn, toolCallId, toolName, event.args, resultText, isError, durationMs, resultObj.details);
       turn.liveStatusText = "正在继续推理";
       recomputeStats(turn);
       return { updatedTurn: turn };
@@ -893,7 +973,7 @@ export class TurnAggregator {
       const aborted = Boolean(event.aborted);
       if (aborted) {
         turn.status = "interrupted";
-      } else if (turn.errorMessage && !turn.assistantText.trim()) {
+      } else if (turn.errorMessage !== undefined) {
         turn.status = "error";
       } else {
         turn.status = "completed";

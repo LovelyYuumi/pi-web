@@ -1,3 +1,5 @@
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
@@ -61,7 +63,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private readonly options: SessionRuntimeOptions;
 
   private rpc: PiRpcProcess | null = null;
-  private aggregator = new TurnAggregator();
+  private readonly aggregator: TurnAggregator;
   private processState: SessionProcessState = "starting";
   private processError: string | undefined;
 
@@ -101,6 +103,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.sessionKey = options.sessionKey;
     this.projectId = options.projectId;
     this.cwd = options.cwd;
+    this.aggregator = new TurnAggregator({
+      resolveEditTarget: (path) => {
+        try { return realpathSync(resolve(this.cwd, path)); } catch { return undefined; }
+      }
+    });
     this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
     this.options = options;
@@ -112,6 +119,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   get waitingInput(): boolean {
     return this.pendingDialogs.size > 0;
+  }
+
+  get isUnusedDraft(): boolean {
+    return !this.options.sessionFile && !this.tuiTerminalId && !this.isBusy &&
+      !this.inFlightRequests.size && !this.aggregator.hasTurns &&
+      (this.processState === "ready" || this.processState === "reclaimed");
   }
 
   get currentSessionId(): string {
@@ -327,6 +340,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       tuiTerminalId: this.tuiTerminalId,
       seq: this.seq
     };
+  }
+
+  getFileEdits(turnId: string, absolutePath: string, target: { path: string; unchangedSince: number }) {
+    return this.aggregator.getFileEdits(turnId, absolutePath, this.cwd, target);
   }
 
   getToolOutputSlice(toolCallId: string, offset = 0, limit = 16 * 1024) {

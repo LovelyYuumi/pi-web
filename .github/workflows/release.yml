@@ -19,6 +19,14 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Read this version's changelog entry
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF_NAME" = "v$version"
+          awk -v version="[$version]" '$1 == "##" { publish = ($2 == version); next } publish' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '^- ' "$RUNNER_TEMP/release-notes.md" || { echo "Missing changelog entry for $version"; exit 1; }
+
       - name: Install dependencies
         run: npm ci
 
@@ -35,4 +43,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: pi-web-*.tgz
-          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body_path: ${{ runner.temp }}/release-notes.md

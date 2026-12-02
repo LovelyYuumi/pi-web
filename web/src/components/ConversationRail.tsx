@@ -1,3 +1,4 @@
+import { uiText, useLanguage, serverText } from "../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 
@@ -10,7 +11,7 @@ interface ConversationRailProps {
 function summarizeSnippet(raw: string, maxLen: number): string {
   if (!raw) return "";
   const cleaned = raw
-    .replace(/```[\s\S]*?```/g, " [代码块] ")
+    .replace(/```[\s\S]*?```/g, uiText(" [代码块] "))
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
@@ -24,15 +25,15 @@ function summarizeSnippet(raw: string, maxLen: number): string {
 
 function describeTurnFallback(turn: Turn): string {
   if (turn.status === "running" || turn.status === "waiting_input") {
-    return turn.liveStatusText || "正在生成回答…";
+    return serverText(turn.liveStatusText) || uiText("正在生成回答…");
   }
   if (turn.errorMessage) {
-    return `出错：${turn.errorMessage}`;
+    return uiText("出错：{0}", turn.errorMessage);
   }
   if (turn.stats.toolCallCount > 0) {
-    return `调用了 ${turn.stats.toolCallCount} 次工具`;
+    return uiText("调用了 {0} 次工具", turn.stats.toolCallCount);
   }
-  return "等待回答";
+  return uiText("等待回答");
 }
 
 export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: ConversationRailProps) {
@@ -41,15 +42,15 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
   const railRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
 
+  const language = useLanguage();
   const items = useMemo(
     () =>
       turns.map((turn, idx) => ({
         turn,
         index: idx,
-        question: summarizeSnippet(turn.userMessage.text, 100) || (turn.userMessage.images?.length ? "（图片提问）" : `第 ${idx + 1} 轮对话`),
-        answer: summarizeSnippet(turn.assistantText, 160) || describeTurnFallback(turn)
+        question: summarizeSnippet(turn.userMessage.text, 100) || (turn.userMessage.images?.length ? uiText("（图片提问）") : uiText("第 {0} 轮对话", idx + 1))
       })),
-    [turns]
+    [turns, language]
   );
 
   useEffect(() => {
@@ -105,11 +106,11 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
     <nav
       ref={railRef}
       class="conv-rail"
-      aria-label="对话快速导航"
+      aria-label={uiText("对话快速导航")}
       onMouseEnter={cancelLeave}
       onMouseLeave={scheduleLeave}
     >
-      <div class="conv-rail-track" role="list">
+      <div class="conv-rail-track">
         {items.map((item) => {
           const isActive = item.turn.id === activeTurnId;
           const isHovered = hoveredIdx === item.index;
@@ -118,11 +119,12 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
             <button
               key={item.turn.id}
               type="button"
-              role="listitem"
+              aria-current={isActive ? "step" : undefined}
               class={`conv-rail-tick ${isActive ? "is-active" : ""} ${isHovered ? "is-hovered" : ""} ${isRunning ? "is-running" : ""}`}
-              aria-label={`跳转到第 ${item.index + 1} 轮：${item.question}`}
+              aria-label={uiText("跳转到第 {0} 轮：{1}", item.index + 1, item.question)}
               onMouseEnter={(e) => focusTick(item.index, e.currentTarget)}
               onFocus={(e) => focusTick(item.index, e.currentTarget)}
+              onBlur={scheduleLeave}
               onClick={() => handleJump(item.turn.id)}
             >
               <span class="conv-rail-bar" aria-hidden="true" />
@@ -136,16 +138,18 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
           type="button"
           class="conv-rail-card"
           style={{ top: `${cardTopPx}px` }}
+          onFocus={cancelLeave}
+          onBlur={scheduleLeave}
           onMouseEnter={cancelLeave}
           onMouseLeave={scheduleLeave}
           onClick={() => handleJump(activeItem.turn.id)}
-          title="点击跳转到该轮对话"
+          data-tooltip={uiText("点击跳转到该轮对话")}
         >
           <div class="conv-rail-card-head">
             <span class="conv-rail-card-idx mono">#{activeItem.index + 1}</span>
             <span class="conv-rail-card-q">{activeItem.question}</span>
           </div>
-          <div class="conv-rail-card-a">{activeItem.answer}</div>
+          <div class="conv-rail-card-a">{summarizeSnippet(activeItem.turn.assistantText, 160) || describeTurnFallback(activeItem.turn)}</div>
         </button>
       ) : null}
     </nav>

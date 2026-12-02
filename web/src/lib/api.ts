@@ -1,3 +1,4 @@
+import { uiText, serverText } from "./i18n";
 import type {
   CustomProviderUpsertInput,
   DaemonStatusPayload,
@@ -77,16 +78,16 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
     if (res.status === 404 && rawErr === "API route not found") {
       apiErrorListeners.onRouteNotFound?.();
       throw new ApiError(
-        "本地后台服务版本过旧（缺少该接口），请在终端运行 pi-web restart 重启服务后刷新页面",
+        uiText("本地后台服务版本过旧（缺少该接口），请在终端运行 pi-web restart 重启服务后刷新页面"),
         404,
         { isRouteNotFound: true }
       );
     }
     if (res.status === 401 && url !== "/api/auth/exchange") {
       apiErrorListeners.onUnauthorized?.();
-      throw new ApiError(rawErr || "访问凭证已失效，请重新连接", 401, { isUnauthorized: true });
+      throw new ApiError(serverText(rawErr) || uiText("访问凭证已失效，请重新连接"), 401, { isUnauthorized: true });
     }
-    throw new ApiError(rawErr || `请求失败 (${res.status})`, res.status);
+    throw new ApiError(serverText(rawErr) || uiText("请求失败 ({0})", res.status), res.status);
   }
   return data as T;
 }
@@ -242,10 +243,10 @@ export function openProjectDefault(projectId: string): Promise<{ snapshot: Sessi
   });
 }
 
-export function createNewSession(projectId: string, folderId?: string): Promise<{ snapshot: SessionSnapshot }> {
+export function createNewSession(projectId: string, folderId?: string, previousDraftKey?: string): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/new`, {
     method: "POST",
-    body: JSON.stringify(folderId ? { folderId } : {})
+    body: JSON.stringify({ folderId, previousDraftKey })
   });
 }
 
@@ -333,6 +334,11 @@ export function fetchToolOutputSlice(
   return apiFetch(
     `/api/sessions/${encodeURIComponent(sessionKey)}/tool-output/${encodeURIComponent(toolCallId)}?offset=${offset}&limit=${limit}`
   );
+}
+
+export function fetchRecordedEdits(session: string, turn: string, path: string): Promise<{ edits: { diff: string; truncated: boolean; incomplete: boolean } | null }> {
+  const query = new URLSearchParams({ turn, path });
+  return apiFetch(`/api/sessions/${encodeURIComponent(session)}/edit-diff?${query}`);
 }
 
 export function fetchServiceStatus(): Promise<DaemonStatusPayload> {

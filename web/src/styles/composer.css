@@ -1,0 +1,122 @@
+.composer-inner {
+  container: composer / inline-size;
+}
+
+.composer-inner .composer-box {
+  gap: 10px;
+  padding: 12px;
+}
+
+.composer-textarea {
+  field-sizing: content;
+}
+
+.composer-textarea::placeholder {
+  opacity: 1;
+}
+
+.composer-file-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  color: var(--text-ink);
+  font-size: 0.8125rem;
+}
+
+.composer-keyboard-hint {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 6px 2px 0;
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+}
+
+.composer-keyboard-hint kbd {
+  font: inherit;
+  font-family: var(--font-mono);
+}
+
+.composer-attachments {
+  max-height: min(110px, 20dvh);
+  overflow-y: auto;
+}
+
+.composer-left-tools .picker-wrap {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-box .composer-circle-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.composer-circle-btn.is-idle {
+  border: 1px solid var(--border-color);
+}
+
+.composer-dock .command-menu {
+  max-height: min(240px, 42dvh);
+  overscroll-behavior: contain;
+}
+
+/* Side-by-side workbench layouts can be as narrow as a phone. */
+@container composer (max-width: 570px) {
+  .composer-left-tools {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+  }
+
+  .composer-left-tools .picker-wrap,
+  .composer-actions .ctx-meter-wrap {
+    position: static;
+  }
+
+  .composer-inner .picker-popover,
+  .composer-inner .ctx-popover {
+    max-height: 55dvh;
+    max-width: 100%;
+    min-width: 0;
+    overflow-y: auto;
+  }
+
+  .composer-inner .picker-popover {
+    width: 100%;
+  }
+
+  .composer-command-trigger span,
+  .picker-trigger-unified .picker-trigger-dot,
+  .picker-trigger-unified .picker-trigger-badge {
+    display: none;
+  }
+
+  .composer-left-tools .picker-trigger-label {
+    max-width: 9em;
+  }
+}
+
+@media (pointer: coarse) {
+  .composer-box .composer-pill,
+  .composer-box .ctx-trigger,
+  .composer-box .composer-circle-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .composer-keyboard-hint {
+    display: none;
+  }
+
+  .composer-textarea {
+    font-size: max(1rem, 16px);
+  }
+
+  .composer-dock {
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}

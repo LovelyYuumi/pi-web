@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useRef } from "preact/hooks";
 import { isMacPlatform, SHORTCUT_ITEMS } from "../lib/shortcuts";
 import { CloseIcon, KeyboardIcon } from "./Icons";
@@ -65,13 +66,13 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
         <div class="shortcuts-head">
           <h1 id="shortcuts-dialog-title" class="shortcuts-title">
             <KeyboardIcon size={16} />
-            <span>键盘快捷键</span>
+            <span>{uiText("键盘快捷键")}</span>
           </h1>
           <button
             type="button"
             class="btn-ghost btn-icon-xs"
             onClick={onClose}
-            aria-label="关闭快捷键面板"
+            aria-label={uiText("关闭快捷键面板")}
           >
             <CloseIcon size={14} />
           </button>
@@ -82,13 +83,13 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
             const list = SHORTCUT_ITEMS.filter((item) => item.group === group);
             return (
               <section key={group} class="shortcuts-group">
-                <h2 class="shortcuts-group-title">{group}</h2>
+                <h2 class="shortcuts-group-title">{uiText(group)}</h2>
                 <div class="shortcuts-rows">
                   {list.map((item, idx) => {
                     const keys = isMac ? item.macKeys : item.otherKeys;
                     return (
                       <div key={`${item.action}-${idx}`} class="shortcut-row">
-                        <span class="shortcut-label">{item.label}</span>
+                        <span class="shortcut-label">{uiText(item.label)}</span>
                         <span class="shortcut-keys">
                           {keys.map((k, ki) => (
                             <kbd key={ki} class="shortcut-kbd">
@@ -101,7 +102,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                   })}
                   {group === "终端与界面" ? (
                     <div class="shortcut-row">
-                      <span class="shortcut-label">终端快速切出/切回（通用）</span>
+                      <span class="shortcut-label">{uiText("终端快速切出/切回（通用）")}</span>
                       <span class="shortcut-keys">
                         <kbd class="shortcut-kbd">Ctrl</kbd>
                         <kbd class="shortcut-kbd">`</kbd>
@@ -114,9 +115,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           })}
         </div>
 
-        <p class="shortcuts-foot-note">
-          在「交互 Shell」光标激活时，仅全局系统组合键生效，不拦截 <code>Ctrl+C</code> / <code>Ctrl+B</code> / <code>Ctrl+K</code> 等终端原生按键；对话内输入始终不触发页面快捷键。
-        </p>
+        <p class="shortcuts-foot-note">{uiText("在「交互 Shell」光标激活时，仅全局系统组合键生效，不拦截 ")}<code>Ctrl+C</code> / <code>Ctrl+B</code> / <code>Ctrl+K</code>{uiText(" 等终端原生按键；对话内输入始终不触发页面快捷键。")}</p>
       </div>
     </dialog>
   );

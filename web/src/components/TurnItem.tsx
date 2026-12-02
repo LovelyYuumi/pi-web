@@ -1,16 +1,20 @@
+import { uiText, useLanguage, serverText } from "../lib/i18n";
+import { TurnFiles } from "./TurnFiles";
 import { memo } from "preact/compat";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
 import { BoltIcon, CheckIcon, CopyIcon, InfoIcon } from "./Icons";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 
 interface TurnItemProps {
+  cwd: string;
   sessionKey: string;
   turn: Turn;
   deferOffscreen: boolean;
   highlighted?: boolean;
-  onOpenFile?: (filePath: string) => void;
+  onOpenChanges: () => void;
+  onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
 }
 
 const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", string> = {
@@ -24,7 +28,8 @@ function formatDurationMs(ms: number): string {
   return `${Math.round(ms)} ms`;
 }
 
-export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile }: TurnItemProps) {
+export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile, onOpenChanges }: TurnItemProps) {
+  const language = useLanguage();
   const [copied, setCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
@@ -89,6 +94,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
   };
 
   const canShowCopy = Boolean(turn.assistantText) && turn.status !== "running";
+  const answer = useMemo(() => <SafeMarkdown text={turn.assistantText} />, [turn.assistantText, language]);
   const metrics = turn.metrics;
   const hasDecodeTps = metrics?.decodeTps !== undefined && turn.status !== "running";
   const shouldDefer = deferOffscreen && !tpsTipOpen && !tpsHover;
@@ -97,13 +103,13 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
     <article
       data-turn-id={turn.id}
       class={`turn-card ${shouldDefer ? "turn-deferred" : ""} ${highlighted ? "is-jump-highlight" : ""}`}
-      aria-label="对话轮次"
+      aria-label={uiText("对话轮次")}
     >
       {isSystemEntry ? (
         <div class="turn-system-row">
           <div class="turn-system-chip">
-            <span class="turn-system-kind">{SYSTEM_KIND_LABEL[kind]}</span>
-            <span class="turn-system-text">{turn.userMessage.text}</span>
+            <span class="turn-system-kind">{uiText(SYSTEM_KIND_LABEL[kind])}</span>
+            <span class="turn-system-text">{kind === "command" ? turn.userMessage.text : uiText(turn.userMessage.text)}</span>
           </div>
         </div>
       ) : (
@@ -111,7 +117,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
           {turn.userMessage.images?.length ? (
             <div class="turn-user-images">
               {turn.userMessage.images.map((img, idx) => (
-                <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt={`附件图片 ${idx + 1}`} />
+                <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt={uiText("附件图片 {0}", idx + 1)} />
               ))}
             </div>
           ) : null}
@@ -125,7 +131,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
 
       {turn.assistantText ? (
         <div class="turn-assistant-wrap">
-          <SafeMarkdown text={turn.assistantText} />
+          {answer}
           {(canShowCopy || hasDecodeTps) ? (
             <div class="turn-assistant-actions">
               {canShowCopy ? (
@@ -133,11 +139,11 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
                   type="button"
                   class="turn-action-icon-btn"
                   onClick={() => void handleCopyReply()}
-                  title={copied ? "已复制回答" : "复制回答内容"}
-                  aria-label={copied ? "已复制回答" : "复制回答内容"}
+                  data-tooltip={copied ? uiText("已复制回答") : uiText("复制回答内容")}
+                  aria-label={copied ? uiText("已复制回答") : uiText("复制回答内容")}
                 >
                   {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                  <span>{copied ? "已复制" : "复制"}</span>
+                  <span>{copied ? uiText("已复制") : uiText("复制")}</span>
                 </button>
               ) : null}
 
@@ -152,7 +158,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
                   onMouseLeave={() => setTpsHover(false)}
                   onFocusIn={updateTpsDirection}
                 >
-                  <span class="turn-tps-pill" aria-label={`输出速度 ${metrics.decodeTps!.toFixed(1)} tokens 每秒`}>
+                  <span class="turn-tps-pill" aria-label={uiText("输出速度 {0} tokens 每秒", metrics.decodeTps!.toFixed(1))}>
                     <BoltIcon size={12} />
                     <span class="mono">{metrics.decodeTps!.toFixed(1)}</span>
                     <span>tok/s</span>
@@ -160,7 +166,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
                   <button
                     type="button"
                     class="turn-tps-info-btn"
-                    aria-label="查看 TPS 计算说明"
+                    aria-label={uiText("查看 TPS 计算说明")}
                     aria-expanded={tpsTipOpen}
                     onClick={() => {
                       updateTpsDirection();
@@ -172,42 +178,40 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
 
                   <div class={`tps-tooltip ${tpsDirDown ? "dir-down" : ""}`} role="tooltip">
                     <div class="tps-tooltip-head">
-                      <span>输出速度（Decode TPS）</span>
+                      <span>{uiText("输出速度（Decode TPS）")}</span>
                       <span class="tps-tooltip-value mono">{metrics.decodeTps!.toFixed(1)} tok/s</span>
                     </div>
-                    <p class="tps-tooltip-desc">
-                      公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 <code>usage.output</code>（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。
-                    </p>
+                    <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。")}</p>
                     <div class="tps-tooltip-grid">
                       <div class="tps-tooltip-row">
-                        <span>输出 Tokens</span>
+                        <span>{uiText("输出 Tokens")}</span>
                         <span class="mono">
-                          {metrics.outputTokens.toLocaleString()}
-                          {metrics.reasoningTokens ? `（含思考 ${metrics.reasoningTokens.toLocaleString()}）` : ""}
+                          {metrics.outputTokens.toLocaleString(language)}
+                          {metrics.reasoningTokens ? uiText("（含思考 {0}）", metrics.reasoningTokens.toLocaleString(language)) : ""}
                         </span>
                       </div>
                       {metrics.decodeDurationMs ? (
                         <div class="tps-tooltip-row">
-                          <span>纯生成耗时</span>
+                          <span>{uiText("纯生成耗时")}</span>
                           <span class="mono">{formatDurationMs(metrics.decodeDurationMs)}</span>
                         </div>
                       ) : null}
                       {metrics.ttftMs !== undefined ? (
                         <div class="tps-tooltip-row">
-                          <span>首字延迟 (TTFT)</span>
+                          <span>{uiText("首字延迟 (TTFT)")}</span>
                           <span class="mono">{formatDurationMs(metrics.ttftMs)}</span>
                         </div>
                       ) : null}
                       {metrics.e2eTps !== undefined ? (
                         <div class="tps-tooltip-row">
-                          <span>含首字均速 (E2E)</span>
+                          <span>{uiText("含首字均速 (E2E)")}</span>
                           <span class="mono">{metrics.e2eTps.toFixed(1)} tok/s</span>
                         </div>
                       ) : null}
                       {metrics.llmCallCount > 1 ? (
                         <div class="tps-tooltip-row">
-                          <span>模型调用步数</span>
-                          <span class="mono">{metrics.llmCallCount} 次</span>
+                          <span>{uiText("模型调用步数")}</span>
+                          <span class="mono">{metrics.llmCallCount}{uiText(" 次")}</span>
                         </div>
                       ) : null}
                     </div>
@@ -220,17 +224,20 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
       ) : turn.status === "running" || turn.status === "waiting_input" ? (
         turn.thinkingBlocks.length === 0 && turn.toolCalls.length === 0 ? null : (
           <div class="turn-live-wait">
-            {turn.liveStatusText || "正在生成回复…"}
+            {serverText(turn.liveStatusText) || uiText("正在生成回复…")}
           </div>
         )
       ) : null}
 
-      {turn.errorMessage ? (
+      {turn.errorMessage || turn.status === "error" ? (
         <div class="turn-error-box">
-          {turn.status === "interrupted" ? "任务已中断：" : "执行出错："}
-          {turn.errorMessage}
+          {turn.status === "interrupted" ? uiText("任务已中断：") : uiText("执行出错：")}
+          {turn.errorMessage || uiText("模型请求失败")}
         </div>
       ) : null}
+      {turn.status !== "running" && turn.status !== "waiting_input" && (
+        <TurnFiles sessionKey={sessionKey} cwd={cwd} turn={turn} onOpenFile={onOpenFile} onOpenChanges={onOpenChanges} />
+      )}
     </article>
   );
 });

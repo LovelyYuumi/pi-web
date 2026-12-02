@@ -3,6 +3,7 @@ import {
   DEFAULT_APPEARANCE,
   FONT_SIZE_STORAGE_KEY,
   MONO_FONT_STORAGE_KEY,
+  PALETTE_STORAGE_KEY,
   THEME_STORAGE_KEY,
   UI_FONT_STORAGE_KEY,
   computeQuickThemeToggle,
@@ -60,6 +61,7 @@ describe("appearance helpers", () => {
     writeStoredAppearance(
       {
         theme: "dark",
+        palette: "amber",
         uiFont: "editorial-serif",
         monoFont: "pt-mono",
         fontSize: "comfortable"
@@ -72,6 +74,7 @@ describe("appearance helpers", () => {
     expect(store.map.get(FONT_SIZE_STORAGE_KEY)).toBe("comfortable");
     expect(readStoredAppearance(store)).toEqual({
       theme: "dark",
+      palette: "amber",
       uiFont: "editorial-serif",
       monoFont: "pt-mono",
       fontSize: "comfortable"
@@ -85,6 +88,7 @@ describe("appearance helpers", () => {
     // Invalid entries gracefully fall back to defaults
     const corrupted = createMemoryStorage({
       [THEME_STORAGE_KEY]: "neon",
+      [PALETTE_STORAGE_KEY]: "invalid",
       [UI_FONT_STORAGE_KEY]: "comic-sans",
       [MONO_FONT_STORAGE_KEY]: "unknown-mono",
       [FONT_SIZE_STORAGE_KEY]: "giant"

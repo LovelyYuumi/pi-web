@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type {
@@ -63,7 +63,7 @@ export class ForbiddenPathError extends Error {
 }
 
 function isInsideRoot(rootReal: string, candidate: string): boolean {
-  return candidate === rootReal || candidate.startsWith(rootReal + sep);
+  return candidate === rootReal || candidate.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
 }
 
 /**
@@ -98,6 +98,25 @@ export function resolveConfinedPath(folderRoot: string, relPath: string): {
 
   const normalizedRel = targetReal === rootReal ? "" : relative(rootReal, targetReal).split(sep).join("/");
   return { rootReal, targetReal, normalizedRel };
+}
+
+/** Historical session records have a path and timestamp but no inode identity. Only
+ * disclose a restored preview if the directory entries still predate the record. */
+export function recordedEditTarget(folder: string, relPath: string) {
+  const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folder, relPath);
+  if (relative(folder, rootReal) !== "") throw new ForbiddenPathError("项目目录已改变");
+  if (!exists) return undefined;
+  const path = join(rootReal, normalizedRel);
+  const lexicalPath = resolve(rootReal, relPath);
+  let unchangedSince = Infinity;
+  if (lexicalPath === path) {
+    unchangedSince = 0;
+    for (let cursor = path; ; cursor = dirname(cursor)) {
+      unchangedSince = Math.max(unchangedSince, lstatSync(cursor).ctimeMs);
+      if (cursor === rootReal) break;
+    }
+  }
+  return { path, unchangedSince };
 }
 
 function resolveConfinedGitRelPath(folderRoot: string, relPath: string): {

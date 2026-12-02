@@ -1,8 +1,9 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import "@xterm/xterm/css/xterm.css";
+import { uiText, serverText } from "../lib/i18n";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { RegisteredProject, SessionSnapshot, TerminalSessionInfo, Turn } from "@shared/types";
+import type { PaletteId } from "../lib/appearance";
 import { connectTerminalWs, createTerminal, deleteTerminal } from "../lib/api";
 import {
   CloseIcon,
@@ -36,6 +37,7 @@ interface TerminalPanelProps {
   minimized: boolean;
   subMode: TerminalSubMode;
   resolvedTheme: "light" | "dark";
+  palette: PaletteId;
   onChangeDockMode: (mode: TerminalDockMode) => void;
   onSetMinimized: (min: boolean) => void;
   onChangeSubMode: (mode: TerminalSubMode) => void;
@@ -113,12 +115,11 @@ function renderConsoleTurn(turn: Turn) {
     <div key={turn.id} class="term-con-turn">
       <div class="term-con-prompt-line">
         <span class="term-con-sigil">❯</span>
-        <span class="term-con-user">{turn.userMessage.text || "（图片输入）"}</span>
+        <span class="term-con-user">{turn.userMessage.text || uiText("（图片输入）")}</span>
       </div>
 
       {latestThinking ? (
-        <div class="term-con-thinking">
-          · 思考摘要：{latestThinking.slice(0, 140)}
+        <div class="term-con-thinking">{uiText("· 思考摘要：")}{latestThinking.slice(0, 140)}
           {latestThinking.length > 140 ? "…" : ""}
         </div>
       ) : null}
@@ -134,7 +135,7 @@ function renderConsoleTurn(turn: Turn) {
               <span class="term-con-tool-badge">{tc.toolName}</span>
               {argPreview ? <span class="term-con-tool-args">{argPreview}</span> : null}
               <span class="term-con-tool-state">
-                {tc.status === "running" ? "运行中…" : tc.isError ? "失败" : "完成"}
+                {tc.status === "running" ? uiText("运行中…") : tc.isError ? uiText("失败") : uiText("完成")}
               </span>
             </div>
             {outPreview ? <pre class="term-con-tool-out">{outPreview}</pre> : null}
@@ -145,12 +146,12 @@ function renderConsoleTurn(turn: Turn) {
       {turn.assistantText ? <div class="term-con-assistant">{turn.assistantText}</div> : null}
 
       {turn.status === "running" || turn.status === "waiting_input" ? (
-        <div class="term-con-live">{turn.liveStatusText || "正在生成…"}</div>
+        <div class="term-con-live">{serverText(turn.liveStatusText) || uiText("正在生成…")}</div>
       ) : null}
 
       {turn.errorMessage ? (
         <div class="term-con-error">
-          {turn.status === "interrupted" ? "已中断：" : "错误："}
+          {turn.status === "interrupted" ? uiText("已中断：") : uiText("错误：")}
           {turn.errorMessage}
         </div>
       ) : null}
@@ -174,6 +175,7 @@ export function TerminalPanel({
   minimized,
   subMode,
   resolvedTheme,
+  palette,
   onChangeDockMode,
   onSetMinimized,
   onChangeSubMode,
@@ -186,6 +188,8 @@ export function TerminalPanel({
   onNotify
 }: TerminalPanelProps) {
   const [floatRect, setFloatRect] = useState<FloatingRect>(() => readDefaultFloatRect());
+  const currentSession = useRef(snapshot.sessionKey);
+  currentSession.current = snapshot.sessionKey;
   const floatRectRef = useRef(floatRect);
   floatRectRef.current = floatRect;
 
@@ -202,6 +206,8 @@ export function TerminalPanel({
   const [ptyOpening, setPtyOpening] = useState(false);
   const [tuiBusy, setTuiBusy] = useState(false);
 
+  const [xtermModule, setXtermModule] = useState<typeof import("../lib/xterm-view") | null>(null);
+  const [xtermLoadFailed, setXtermLoadFailed] = useState(false);
   const xtermHostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -243,92 +249,54 @@ export function TerminalPanel({
     }
   }, [consoleSig, subMode, isVisible]);
 
-  // Initialize / dispose xterm instance once for this panel lifetime
+  const ptyVisible = isVisible && subMode === "pty";
+  useEffect(() => {
+    if (!ptyVisible || xtermModule || xtermLoadFailed) return;
+    let cancelled = false;
+    void import("../lib/xterm-view").then(
+      (module) => { if (!cancelled) setXtermModule(module); },
+      () => { if (!cancelled) setXtermLoadFailed(true); }
+    );
+    return () => { cancelled = true; };
+  }, [ptyVisible, xtermModule, xtermLoadFailed]);
+
+  // Keep the initialized terminal (and its scrollback) across hide, dock and tab changes.
   useEffect(() => {
     const container = xtermHostRef.current;
-    if (!container) return;
-
-    const term = new Terminal({
-      cursorBlink: true,
-      scrollback: 5000,
-      fontSize: 13,
-      lineHeight: 1.35,
-      fontFamily:
-        getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() ||
-        'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
-      allowProposedApi: false
-    });
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
-    term.open(container);
-    termRef.current = term;
-    fitRef.current = fitAddon;
-
-    const dataDisp = term.onData((data) => {
-      wsCtrlRef.current?.sendInput(encodeUtf8Base64(data));
-    });
-    const resizeDisp = term.onResize(({ cols, rows }) => {
-      wsCtrlRef.current?.sendResize(cols, rows);
-    });
-
-    const ro = new ResizeObserver(() => {
-      try {
-        if (container.clientWidth > 40 && container.clientHeight > 40) {
-          fitAddon.fit();
-        }
-      } catch {
-        // ignore resize before open layout settles
-      }
-    });
-    ro.observe(container);
-
+    if (!container || !xtermModule) return;
+    const view = xtermModule.mountTerminalView(
+      container,
+      (data) => wsCtrlRef.current?.sendInput(encodeUtf8Base64(data)),
+      ({ cols, rows }) => wsCtrlRef.current?.sendResize(cols, rows)
+    );
+    termRef.current = view.term;
+    fitRef.current = view.fitAddon;
     return () => {
-      ro.disconnect();
-      dataDisp.dispose();
-      resizeDisp.dispose();
-      wsCtrlRef.current?.close();
-      wsCtrlRef.current = null;
-      term.dispose();
+      view.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
-  }, []);
+  }, [xtermModule]);
 
   // Sync xterm color palette with light/dark theme dynamically
   useEffect(() => {
     const term = termRef.current;
     if (!term) return;
-    const isDark = resolvedTheme === "dark";
-    term.options.theme = isDark
-      ? {
-          background: "#12161C",
-          foreground: "#E8EDF2",
-          cursor: "#45BEB0",
-          selectionBackground: "rgba(69, 190, 176, 0.25)",
-          black: "#1C2128",
-          red: "#F0756D",
-          green: "#6EE7B7",
-          yellow: "#FBBF24",
-          blue: "#7DD3FC",
-          magenta: "#C4B5FD",
-          cyan: "#5EEAD4",
-          white: "#E8EDF2"
-        }
-      : {
-          background: "#F8FAFA",
-          foreground: "#14181D",
-          cursor: "#136B62",
-          selectionBackground: "rgba(19, 107, 98, 0.2)",
-          black: "#14181D",
-          red: "#B42318",
-          green: "#1F7A4C",
-          yellow: "#B45309",
-          blue: "#2563EB",
-          magenta: "#7C3AED",
-          cyan: "#0F6A62",
-          white: "#E7ECEF"
-        };
-  }, [resolvedTheme]);
+    const colors = getComputedStyle(document.documentElement);
+    const color = (token: string) => colors.getPropertyValue(`--${token}-${resolvedTheme}`).trim();
+    const ink = color("ink");
+    const accent = color("accent");
+    term.options.theme = {
+      background: color("canvas"),
+      foreground: ink,
+      cursor: accent,
+      selectionBackground: `${accent}44`,
+      black: resolvedTheme === "dark" ? "#1c2128" : ink,
+      white: resolvedTheme === "dark" ? ink : "#e7ecef",
+      red: color("danger"), green: color("tok-string"), yellow: color("tok-number"),
+      blue: color("tok-type"), magenta: color("tok-attr"), cyan: accent
+    };
+  }, [resolvedTheme, palette, xtermModule]);
 
   // Refit & focus xterm whenever visible in pty mode
   useEffect(() => {
@@ -348,13 +316,13 @@ export function TerminalPanel({
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [isVisible, subMode, dockMode, slotRect?.width, slotRect?.height, floatRect.w, floatRect.h]);
+  }, [isVisible, subMode, dockMode, slotRect?.width, slotRect?.height, floatRect.w, floatRect.h, xtermModule]);
 
   // Bind WebSocket when activeTerminal changes
   useEffect(() => {
     wsCtrlRef.current?.close();
     wsCtrlRef.current = null;
-    if (!activeTerminal) {
+    if (!activeTerminal || !termRef.current) {
       setPtyConnState("idle");
       return;
     }
@@ -374,7 +342,7 @@ export function TerminalPanel({
         } else if (msg.type === "terminal_data") {
           termRef.current?.write(decodeBase64ToBytes(msg.dataBase64));
         } else if (msg.type === "terminal_exit") {
-          termRef.current?.write(`\r\n\x1b[90m[进程已退出，exitCode=${msg.exitCode ?? "null"}]\x1b[0m\r\n`);
+          termRef.current?.write(uiText("\r\n\u001b[90m[进程已退出，exitCode={0}]\u001b[0m\r\n", msg.exitCode ?? "null"));
           setActiveTerminal((prev) =>
             prev && prev.terminalId === msg.terminalId
               ? { ...prev, running: false, exitCode: msg.exitCode }
@@ -388,7 +356,7 @@ export function TerminalPanel({
       ctrl.close();
       if (wsCtrlRef.current === ctrl) wsCtrlRef.current = null;
     };
-  }, [activeTerminal?.terminalId]);
+  }, [activeTerminal?.terminalId, xtermModule]);
 
   const openOrAttachShell = useCallback(
     async (forceNew = false) => {
@@ -405,7 +373,7 @@ export function TerminalPanel({
         });
         setActiveTerminal(res.terminal);
       } catch (err) {
-        onNotify(err instanceof Error ? err.message : "启动交互终端失败", "error");
+        onNotify(err instanceof Error ? err.message : uiText("启动交互终端失败"), "error");
       } finally {
         setPtyOpening(false);
       }
@@ -415,6 +383,7 @@ export function TerminalPanel({
 
   // Auto-switch/attach when snapshot.tuiTerminalId becomes active
   useEffect(() => {
+    if (!xtermModule) return;
     if (snapshot.tuiTerminalId && snapshot.tuiTerminalId !== "pending") {
       if (activeTerminal?.terminalId !== snapshot.tuiTerminalId) {
         setActiveTerminal({
@@ -431,16 +400,16 @@ export function TerminalPanel({
         });
       }
     }
-  }, [snapshot.tuiTerminalId, snapshot.projectId, snapshot.cwd, snapshot.sessionKey, activeTerminal?.terminalId]);
+  }, [snapshot.tuiTerminalId, snapshot.projectId, snapshot.cwd, snapshot.sessionKey, activeTerminal?.terminalId, xtermModule]);
 
   // Lazily open shell PTY when user views PTY tab and none is open yet
   useEffect(() => {
-    if (!isVisible || subMode !== "pty" || !project || activeTerminal || snapshot.tuiTerminalId) return;
+    if (!ptyVisible || !xtermModule || !project || activeTerminal || snapshot.tuiTerminalId) return;
     const key = `${project.projectId}:${snapshot.cwd}`;
     if (ptyAutoAttemptedRef.current === key) return;
     ptyAutoAttemptedRef.current = key;
     void openOrAttachShell(false);
-  }, [isVisible, subMode, project, snapshot.cwd, activeTerminal, snapshot.tuiTerminalId, openOrAttachShell]);
+  }, [ptyVisible, xtermModule, project, snapshot.cwd, activeTerminal, snapshot.tuiTerminalId, openOrAttachShell]);
 
   const handleClosePty = async () => {
     if (!activeTerminal) return;
@@ -449,6 +418,7 @@ export function TerminalPanel({
       setTuiBusy(true);
       try {
         await onTuiReturn();
+        if (currentSession.current !== snapshot.sessionKey) return;
         setActiveTerminal(null);
         ptyAutoAttemptedRef.current = "";
       } finally {
@@ -461,7 +431,7 @@ export function TerminalPanel({
       setActiveTerminal(null);
       ptyAutoAttemptedRef.current = "";
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "关闭终端失败", "error");
+      onNotify(err instanceof Error ? err.message : uiText("关闭终端失败"), "error");
     }
   };
 
@@ -471,12 +441,13 @@ export function TerminalPanel({
     try {
       if (snapshot.tuiTerminalId) {
         await onTuiReturn();
+        if (currentSession.current !== snapshot.sessionKey) return;
         setActiveTerminal(null);
         ptyAutoAttemptedRef.current = "";
         onChangeSubMode("console");
       } else {
         const term = await onTuiTakeover(termRef.current?.cols || 92, termRef.current?.rows || 24);
-        if (term) {
+        if (term && currentSession.current === snapshot.sessionKey) {
           setActiveTerminal(term);
           onChangeSubMode("pty");
         }
@@ -496,7 +467,7 @@ export function TerminalPanel({
     try {
       await onSendPrompt(trimmed);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "发送终端消息失败", "error");
+      onNotify(err instanceof Error ? err.message : uiText("发送终端消息失败"), "error");
     } finally {
       setSendingConsole(false);
     }
@@ -612,46 +583,42 @@ export function TerminalPanel({
           type="button"
           class="terminal-mini-pill"
           onClick={() => onSetMinimized(false)}
-          title="展开悬浮终端"
+          data-tooltip={uiText("展开悬浮终端")}
         >
           <span class={`status-dot ${snapshot.isStreaming || activeTerminal?.running ? "connected" : ""}`} />
           <TerminalIcon size={14} />
-          <span>{snapshot.tuiTerminalId ? "Pi TUI · 接管中" : "终端 · 已最小化"}</span>
+          <span>{snapshot.tuiTerminalId ? uiText("Pi TUI · 接管中") : uiText("终端 · 已最小化")}</span>
         </button>
       ) : null}
 
       <section
         class={`terminal-host ${dockMode === "unpinned" ? "is-unpinned" : "is-pinned"} ${!isVisible ? "is-hidden" : ""}`}
         style={hostStyle}
-        aria-label="工作台终端面板"
+        aria-label={uiText("工作台终端面板")}
       >
         <header
           class="term-header"
           onPointerDown={handleHeaderPointerDown}
-          title={dockMode === "pinned" ? "按住拖动可拖出为独立悬浮窗" : "按住拖动调整悬浮终端位置"}
+          data-tooltip={dockMode === "pinned" ? uiText("按住拖动可拖出为独立悬浮窗") : uiText("按住拖动调整悬浮终端位置")}
         >
           <div class="term-header-left">
-            <div class="term-mode-switch" role="tablist" aria-label="终端模式">
+            <div class="term-mode-switch" role="tablist" aria-label={uiText("终端模式")}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={subMode === "console"}
                 class={`term-mode-btn ${subMode === "console" ? "is-active" : ""}`}
                 onClick={() => onChangeSubMode("console")}
-                title="与左侧 Web 对话流实时双向同步"
-              >
-                会话同步
-              </button>
+                data-tooltip={uiText("与左侧 Web 对话流实时双向同步")}
+              >{uiText("会话同步")}</button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={subMode === "pty"}
                 class={`term-mode-btn ${subMode === "pty" ? "is-active" : ""}`}
                 onClick={() => onChangeSubMode("pty")}
-                title="项目真实交互式 Shell (PTY) 与 Pi TUI 接管"
-              >
-                交互 Shell
-                {activeTerminal?.running ? <span class="term-live-dot" /> : null}
+                data-tooltip={uiText("项目真实交互式 Shell (PTY) 与 Pi TUI 接管")}
+              >{uiText("交互 Shell")}{activeTerminal?.running ? <span class="term-live-dot" /> : null}
               </button>
             </div>
           </div>
@@ -662,27 +629,27 @@ export function TerminalPanel({
                 <button
                   type="button"
                   class={`btn-ghost-sm ${snapshot.tuiTerminalId ? "is-warn-active" : ""}`}
-                  disabled={tuiBusy || (!snapshot.tuiTerminalId && snapshot.isStreaming)}
+                  disabled={tuiBusy || (!snapshot.tuiTerminalId && (!xtermModule || snapshot.isStreaming))}
                   onClick={() => void handleTogglePiTui()}
-                  title={
+                  data-tooltip={
                     snapshot.tuiTerminalId
-                      ? "退出 Pi TUI 并无缝同步回左侧 Web 对话"
-                      : "挂起 Web RPC 并在终端直接启动原生 pi TUI"
+                      ? uiText("退出 Pi TUI 并无缝同步回左侧 Web 对话")
+                      : uiText("挂起 Web RPC 并在终端直接启动原生 pi TUI")
                   }
                 >
                   {tuiBusy
-                    ? "切换中…"
+                    ? uiText("切换中…")
                     : snapshot.tuiTerminalId
-                      ? "归还 Web"
-                      : "Pi TUI 接管"}
+                      ? uiText("归还 Web")
+                      : uiText("Pi TUI 接管")}
                 </button>
                 <button
                   type="button"
                   class="term-icon-btn"
                   onClick={() => void openOrAttachShell(true)}
-                  disabled={ptyOpening || Boolean(snapshot.tuiTerminalId)}
-                  title="新建一个交互 Shell"
-                  aria-label="新建 Shell"
+                  disabled={!xtermModule || ptyOpening || Boolean(snapshot.tuiTerminalId)}
+                  data-tooltip={uiText("新建一个交互 Shell")}
+                  aria-label={uiText("新建 Shell")}
                 >
                   <PlusIcon size={13} />
                 </button>
@@ -690,8 +657,8 @@ export function TerminalPanel({
                   type="button"
                   class="term-icon-btn"
                   onClick={() => termRef.current?.clear()}
-                  title="清空终端屏幕"
-                  aria-label="清空终端屏幕"
+                  data-tooltip={uiText("清空终端屏幕")}
+                  aria-label={uiText("清空终端屏幕")}
                 >
                   <RefreshIcon size={12} />
                 </button>
@@ -700,8 +667,8 @@ export function TerminalPanel({
                     type="button"
                     class="term-icon-btn"
                     onClick={() => void handleClosePty()}
-                    title="结束当前终端进程"
-                    aria-label="关闭当前终端进程"
+                    data-tooltip={uiText("结束当前终端进程")}
+                    aria-label={uiText("关闭当前终端进程")}
                   >
                     <TrashIcon size={13} />
                   </button>
@@ -717,8 +684,8 @@ export function TerminalPanel({
                   onChangeDockMode("unpinned");
                   onSetMinimized(false);
                 }}
-                title="拖出为独立悬浮窗 (Unpin)"
-                aria-label="拖出为悬浮窗"
+                data-tooltip={uiText("拖出为独立悬浮窗 (Unpin)")}
+                aria-label={uiText("拖出为悬浮窗")}
               >
                 <UnpinIcon size={13} />
               </button>
@@ -728,8 +695,8 @@ export function TerminalPanel({
                   type="button"
                   class="term-icon-btn"
                   onClick={() => onSetMinimized(true)}
-                  title="最小化到右下角"
-                  aria-label="最小化悬浮终端"
+                  data-tooltip={uiText("最小化到右下角")}
+                  aria-label={uiText("最小化悬浮终端")}
                 >
                   <MinusIcon size={13} />
                 </button>
@@ -740,8 +707,8 @@ export function TerminalPanel({
                     onChangeDockMode("pinned");
                     onOpenPinnedTab();
                   }}
-                  title="吸附回右侧工作台 (Pin)"
-                  aria-label="吸附回工作台"
+                  data-tooltip={uiText("吸附回右侧工作台 (Pin)")}
+                  aria-label={uiText("吸附回工作台")}
                 >
                   <PinIcon size={13} />
                 </button>
@@ -749,8 +716,8 @@ export function TerminalPanel({
                   type="button"
                   class="term-icon-btn"
                   onClick={() => onSetMinimized(true)}
-                  title="隐藏悬浮终端"
-                  aria-label="隐藏悬浮终端"
+                  data-tooltip={uiText("隐藏悬浮终端")}
+                  aria-label={uiText("隐藏悬浮终端")}
                 >
                   <CloseIcon size={13} />
                 </button>
@@ -765,15 +732,15 @@ export function TerminalPanel({
             {snapshot.turns.length === 0 ? (
               <div class="term-con-empty">
                 <div class="mono">Pi Session Console · {snapshot.cwd}</div>
-                <p>在此输入问题或 <code>/命令</code>，左侧 Web 对话流会同步执行并实时镜像输出。</p>
+                <p>{uiText("在此输入问题或 ")}<code>{uiText("/命令")}</code>{uiText("，左侧 Web 对话流会同步执行并实时镜像输出。")}</p>
               </div>
             ) : (
-              snapshot.turns.map(renderConsoleTurn)
+              isVisible && subMode === "console" && snapshot.turns.map(renderConsoleTurn)
             )}
           </div>
 
           <div class="term-con-input-bar">
-            <span class="term-con-cwd mono" title={snapshot.cwd}>
+            <span class="term-con-cwd mono" data-tooltip={snapshot.cwd}>
               π &gt;
             </span>
             <input
@@ -782,17 +749,17 @@ export function TerminalPanel({
               disabled={Boolean(snapshot.tuiTerminalId) || snapshot.processState === "crashed"}
               placeholder={
                 snapshot.tuiTerminalId
-                  ? "已切换至 Pi TUI 接管，请在「交互 Shell」操作"
+                  ? uiText("已切换至 Pi TUI 接管，请在「交互 Shell」操作")
                   : snapshot.isStreaming
-                    ? "输入追问（自动排队）或 /命令…"
-                    : "输入消息或 /命令，回车同步发送到 Pi 会话…"
+                    ? uiText("输入追问（自动排队）或 /命令…")
+                    : uiText("输入消息或 /命令，回车同步发送到 Pi 会话…")
               }
               value={consoleInput}
               onInput={(e) => setConsoleInput((e.target as HTMLInputElement).value)}
               onKeyDown={(e) => {
+                if (e.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  if (e.isComposing || e.keyCode === 229) return;
                   void submitConsolePrompt();
                 } else if (e.key === "ArrowUp" && history.length > 0) {
                   e.preventDefault();
@@ -817,19 +784,16 @@ export function TerminalPanel({
                 type="button"
                 class="btn-ghost-sm"
                 onClick={() => void onAbortSession()}
-                title="中断当前生成"
+                data-tooltip={uiText("中断当前生成")}
               >
-                <StopIcon size={12} /> 中断
-              </button>
+                <StopIcon size={12} />{uiText(" 中断")}</button>
             ) : (
               <button
                 type="button"
                 class="btn-ghost-sm"
                 disabled={!consoleInput.trim() || sendingConsole || Boolean(snapshot.tuiTerminalId)}
                 onClick={() => void submitConsolePrompt()}
-              >
-                发送
-              </button>
+              >{uiText("发送")}</button>
             )}
           </div>
         </div>
@@ -837,21 +801,28 @@ export function TerminalPanel({
         {/* Sub-mode 2: Real PTY Shell / Pi TUI via xterm.js */}
         <div class={`term-body-pty ${subMode === "pty" ? "" : "is-hidden"}`}>
           <div class="term-pty-statusline mono">
-            <span>{activeTerminal ? activeTerminal.title : "未连接 Shell"}</span>
+            <span>{activeTerminal ? activeTerminal.title : uiText("未连接 Shell")}</span>
             <span>·</span>
-            <span title={activeTerminal?.cwd || snapshot.cwd}>{activeTerminal?.cwd || snapshot.cwd}</span>
+            <span data-tooltip={activeTerminal?.cwd || snapshot.cwd}>{activeTerminal?.cwd || snapshot.cwd}</span>
             <span class="term-pty-conn">
               {ptyOpening
-                ? "启动中…"
+                ? uiText("启动中…")
                 : ptyConnState === "connected"
                   ? activeTerminal?.running
-                    ? "已连接"
-                    : "已退出"
+                    ? uiText("已连接")
+                    : uiText("已退出")
                   : ptyConnState === "connecting"
-                    ? "连接中…"
-                    : "离线"}
+                    ? uiText("连接中…")
+                    : uiText("离线")}
             </span>
           </div>
+          {!xtermModule && (
+            <div class="term-con-empty" role="status">
+              {xtermLoadFailed ? (
+                <p>{uiText("终端界面加载失败。 ")}<button type="button" class="btn-ghost-sm" onClick={() => window.location.reload()}>{uiText("刷新页面重试")}</button></p>
+              ) : uiText("正在加载终端…")}
+            </div>
+          )}
           <div class="term-xterm-stage" ref={xtermHostRef} />
         </div>
 
@@ -859,7 +830,7 @@ export function TerminalPanel({
           <div
             class="term-float-resizer"
             onPointerDown={handleResizePointerDown}
-            title="拖拽右下角缩放悬浮终端"
+            data-tooltip={uiText("拖拽右下角缩放悬浮终端")}
           />
         ) : null}
       </section>

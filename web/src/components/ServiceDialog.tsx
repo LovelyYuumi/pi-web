@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { DaemonStatusPayload } from "@shared/types";
 import { fetchServiceStatus, stopService } from "../lib/api";
@@ -28,7 +29,7 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
       setError("");
       void fetchServiceStatus()
         .then((data) => setStatus(data))
-        .catch((err) => setError(err instanceof Error ? err.message : "加载状态失败"))
+        .catch((err) => setError(err instanceof Error ? err.message : uiText("加载状态失败")))
         .finally(() => setLoading(false));
     } else if (dialog.open) {
       dialog.close();
@@ -59,7 +60,7 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
       onServiceStopped();
       dialogRef.current?.close();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "停止服务失败");
+      setError(err instanceof Error ? err.message : uiText("停止服务失败"));
     } finally {
       setStopping(false);
     }
@@ -85,28 +86,24 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
       onClose={handleClose}
     >
       <div class="dialog-inner">
-        <h1 id="service-dialog-title" class="dialog-title">
-          本地 pi-web 服务状态
-        </h1>
+        <h1 id="service-dialog-title" class="dialog-title">{uiText("本地 pi-web 服务状态")}</h1>
 
         <ul class="dialog-desc-list">
-          <li><strong>关闭浏览器标签页</strong>：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。</li>
-          <li><strong>停止生成</strong>：仅中止当前会话正在进行的回复与排队。</li>
-          <li><strong>停止本地服务</strong>：结束本机后台守护进程及所有活跃 Pi 子进程。</li>
+          <li><strong>{uiText("关闭浏览器标签页")}</strong>{uiText("：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}</li>
+          <li><strong>{uiText("停止生成")}</strong>{uiText("：仅中止当前会话正在进行的回复与排队。")}</li>
+          <li><strong>{uiText("停止本地服务")}</strong>{uiText("：结束本机后台守护进程及所有活跃 Pi 子进程。")}</li>
         </ul>
 
         {loading ? (
-          <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>正在读取服务状态…</div>
+          <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>{uiText("正在读取服务状态…")}</div>
         ) : status ? (
           <div class="service-stats-box">
-            <div>监听地址：<code>{status.url}</code>（PID {status.pid}）</div>
+            <div>{uiText("监听地址：")}<code>{status.url}</code>（PID {status.pid}）</div>
             <div>Pi CLI：<code>{status.piBin}</code>（v{status.piVersion}）</div>
-            <div>已打开项目：{status.projects.length} 个 · 活跃 Pi 会话：{status.activeSessions.length} 个</div>
+            <div>{uiText("已打开项目：")}{status.projects.length}{uiText(" 个 · 活跃 Pi 会话：")}{status.activeSessions.length}{uiText(" 个")}</div>
 
             {busyCount > 0 ? (
-              <div class="turn-error-box">
-                警告：当前仍有 {busyCount} 个运行中或等待确认的任务，停止服务会中断它们：
-                <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+              <div class="turn-error-box">{uiText("警告：当前仍有 ")}{busyCount}{uiText(" 个运行中或等待确认的任务，停止服务会中断它们：")}<ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
                   {status.busySessions.map((b) => (
                     <li key={b.sessionKey}>
                       [{b.status}] {b.sessionName || b.sessionId}
@@ -121,11 +118,9 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
         {error ? <div class="turn-error-box">{error}</div> : null}
 
         <div class="dialog-footer">
-          <button type="button" class="btn-secondary" autofocus onClick={() => dialogRef.current?.close()}>
-            保持运行
-          </button>
+          <button type="button" class="btn-secondary" autofocus onClick={() => dialogRef.current?.close()}>{uiText("保持运行")}</button>
           <button type="button" class="btn-danger" disabled={stopping || loading} onClick={() => void handleStop()}>
-            {stopping ? "正在停止…" : busyCount > 0 ? "仍要中断任务并停止服务" : "停止本地服务"}
+            {stopping ? uiText("正在停止…") : busyCount > 0 ? uiText("仍要中断任务并停止服务") : uiText("停止本地服务")}
           </button>
         </div>
       </div>

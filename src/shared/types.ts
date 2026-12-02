@@ -137,6 +137,8 @@ export interface TurnToolCall {
   toolName: string;
   argsPreview: string;
   filePath?: string;
+  /** Set only when Pi confirms a successful edit or write. */
+  fileChange?: { lines?: { added: number; removed: number } };
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;

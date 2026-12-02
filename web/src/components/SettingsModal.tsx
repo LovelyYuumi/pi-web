@@ -1,4 +1,7 @@
+import { uiText, serverText } from "../lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { LanguageSelect } from "./LanguageSelect";
+import { Select } from "./Select";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
 import type {
   CustomProviderModelInput,
@@ -31,6 +34,8 @@ import {
 import {
   type AppearancePrefs,
   FONT_SIZE_PRESETS,
+  PALETTES,
+  resolveColorScheme,
   MONO_FONT_PRESETS,
   UI_FONT_PRESETS
 } from "../lib/appearance";
@@ -107,19 +112,19 @@ function formatContext(tokens: number): string {
 
 function authMethodBadge(p: ProviderStatusInfo): string {
   if (p.status !== "ready") {
-    return p.status === "invalid" ? "凭据无效" : "未配置";
+    return p.status === "invalid" ? uiText("凭据无效") : uiText("未配置");
   }
   switch (p.authType) {
     case "oauth":
-      return "账号 OAuth";
+      return uiText("账号 OAuth");
     case "api_key":
       return "API Key";
     case "environment":
-      return "环境变量";
+      return uiText("环境变量");
     case "models_json":
       return "models.json";
     default:
-      return "已就绪";
+      return uiText("已就绪");
   }
 }
 
@@ -202,7 +207,7 @@ export function SettingsModal({
       setDraftDefaultModel(res.settings.defaultModel || "");
       setDraftDefaultThinking(res.settings.defaultThinkingLevel || "");
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "读取模型配置失败");
+      setTabError(err instanceof Error ? err.message : uiText("读取模型配置失败"));
     } finally {
       setModelsLoading(false);
     }
@@ -216,7 +221,7 @@ export function SettingsModal({
       setProviders(res.providers);
       setCustomProviders(res.customProviders);
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "加载 Provider 状态失败");
+      setTabError(err instanceof Error ? err.message : uiText("加载 Provider 状态失败"));
     } finally {
       setProvidersLoading(false);
     }
@@ -229,7 +234,7 @@ export function SettingsModal({
       const res = await fetchServiceStatus();
       setServiceStatus(res);
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "读取服务状态失败");
+      setTabError(err instanceof Error ? err.message : uiText("读取服务状态失败"));
     } finally {
       setServiceLoading(false);
     }
@@ -268,7 +273,7 @@ export function SettingsModal({
         .then((res) => {
           setLoginFlow(res.flow);
           if (res.flow.status === "completed") {
-            onNotify(`已完成 ${res.flow.provider} 登录`, "info");
+            onNotify(uiText("已完成 {0} 登录", res.flow.provider), "info");
             void loadProviders(true);
             void loadModels();
             onRefreshQuotas?.(true);
@@ -294,7 +299,7 @@ export function SettingsModal({
 
   const isOutsideDialog = (e: PointerEvent): boolean => {
     const dialog = dialogRef.current;
-    if (!dialog) return false;
+    if (!dialog || e.target !== dialog) return false;
     const r = dialog.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
   };
@@ -439,7 +444,7 @@ export function SettingsModal({
       setModelCfg(updated);
       setDraftEnabled(updated.settings.enabledModels || []);
       onConfigSynced(updated);
-      setSaveFeedback("已保存并同步到 Pi settings.json");
+      setSaveFeedback(uiText("已保存并同步到 Pi settings.json"));
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
@@ -447,9 +452,9 @@ export function SettingsModal({
         setSaveFeedback("");
         saveTimerRef.current = null;
       }, 4200);
-      onNotify("已保存并同步到 Pi settings.json", "info");
+      onNotify(uiText("已保存并同步到 Pi settings.json"), "info");
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "保存模型设置失败");
+      setTabError(err instanceof Error ? err.message : uiText("保存模型设置失败"));
     } finally {
       setModelsSaving(false);
     }
@@ -465,15 +470,15 @@ export function SettingsModal({
       setApiKeyValue("");
       onNotify(
         res.deferred > 0
-          ? `${res.message}（正在运行的会话将在完成后刷新模型）`
-          : res.message,
+          ? uiText("{0}（正在运行的会话将在完成后刷新模型）", serverText(res.message))
+          : serverText(res.message),
         "info"
       );
       await Promise.all([loadProviders(true), loadModels()]);
       onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "保存 API Key 失败");
+      setTabError(err instanceof Error ? err.message : uiText("保存 API Key 失败"));
     } finally {
       setApiKeySaving(false);
     }
@@ -486,7 +491,7 @@ export function SettingsModal({
       const res = await startProviderLoginFlow(providerId);
       setLoginFlow(res.flow);
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "启动登录流程失败");
+      setTabError(err instanceof Error ? err.message : uiText("启动登录流程失败"));
     }
   };
 
@@ -494,12 +499,12 @@ export function SettingsModal({
     setTabError("");
     try {
       const res = await logoutProvider(providerId);
-      onNotify(res.message, "info");
+      onNotify(serverText(res.message), "info");
       await Promise.all([loadProviders(true), loadModels()]);
       onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "登出失败");
+      setTabError(err instanceof Error ? err.message : uiText("登出失败"));
     }
   };
 
@@ -517,11 +522,11 @@ export function SettingsModal({
     setTabError("");
     try {
       const res = await refreshModelCatalog();
-      onNotify(res.message, "info");
+      onNotify(serverText(res.message), "info");
       await Promise.all([loadProviders(true), loadModels()]);
       onConfigSynced();
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "刷新模型目录失败");
+      setTabError(err instanceof Error ? err.message : uiText("刷新模型目录失败"));
     } finally {
       setCatalogRefreshing(false);
     }
@@ -544,20 +549,20 @@ export function SettingsModal({
     setCustomKeyInput("");
     if (preset === "ollama") {
       setCustomId("ollama");
-      setCustomName("Ollama 本地");
+      setCustomName(uiText("Ollama 本地"));
       setCustomBaseUrl("http://127.0.0.1:11434/v1");
       setCustomApi("openai-completions");
       setCustomKeyInput("ollama");
       setCustomModels([{ id: "qwen2.5-coder:7b", name: "Qwen2.5 Coder 7B", reasoning: false, input: ["text"] }]);
     } else if (preset === "openai-proxy") {
       setCustomId("custom-openai");
-      setCustomName("OpenAI 兼容端点");
+      setCustomName(uiText("OpenAI 兼容端点"));
       setCustomBaseUrl("https://api.example.com/v1");
       setCustomApi("openai-completions");
       setCustomModels([{ id: "gpt-4o", name: "GPT-4o", reasoning: false, input: ["text", "image"] }]);
     } else {
       setCustomId("custom-anthropic");
-      setCustomName("Anthropic 兼容端点");
+      setCustomName(uiText("Anthropic 兼容端点"));
       setCustomBaseUrl("https://api.example.com");
       setCustomApi("anthropic-messages");
       setCustomModels([{ id: "claude-sonnet-4-20250514", name: "Claude Sonnet", reasoning: true, input: ["text", "image"] }]);
@@ -581,7 +586,7 @@ export function SettingsModal({
 
   const handleSaveCustomProvider = async () => {
     if (!customId.trim() || !customBaseUrl.trim() || customSaving) {
-      setTabError("请填写 Provider ID 与 Base URL");
+      setTabError(uiText("请填写 Provider ID 与 Base URL"));
       return;
     }
     setCustomSaving(true);
@@ -604,12 +609,12 @@ export function SettingsModal({
       setCustomKeyInput("");
       setCustomClearKey(false);
       setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
-      onNotify("已保存自定义端点并写入 Pi models.json", "info");
+      onNotify(uiText("已保存自定义端点并写入 Pi models.json"), "info");
       await Promise.all([loadProviders(true), loadModels()]);
       onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
-      setTabError(err instanceof Error ? err.message : "保存自定义端点失败");
+      setTabError(err instanceof Error ? err.message : uiText("保存自定义端点失败"));
     } finally {
       setCustomSaving(false);
     }
@@ -618,7 +623,6 @@ export function SettingsModal({
   const busyCount = serviceStatus?.busySessions.length ?? 0;
   const activeMonoPreset =
     MONO_FONT_PRESETS.find((p) => p.id === appearance.monoFont) ?? MONO_FONT_PRESETS[0]!;
-  const osThemeText = osDark ? "当前深色" : "当前浅色";
 
   return (
     <dialog
@@ -640,13 +644,13 @@ export function SettingsModal({
       <div class="settings-shell">
         <aside class="settings-nav-rail">
           <div class="settings-rail-head">
-            <h1 id="settings-modal-title" class="settings-modal-title">设置中心</h1>
+            <h1 id="settings-modal-title" class="settings-modal-title">{uiText("设置中心")}</h1>
           </div>
           <div
             class="settings-tablist"
             role="tablist"
             aria-orientation="vertical"
-            aria-label="设置分类"
+            aria-label={uiText("设置分类")}
           >
             {TABS.map((tab, idx) => {
               const isSelected = activeTab === tab.id;
@@ -676,7 +680,7 @@ export function SettingsModal({
                   ) : (
                     <ServerIcon size={14} />
                   )}
-                  <span>{tab.label}</span>
+                  <span>{uiText(tab.label)}</span>
                 </button>
               );
             })}
@@ -687,25 +691,25 @@ export function SettingsModal({
           <div class="settings-content-head">
             <div>
               <div class="settings-panel-heading">
-                {TABS.find((t) => t.id === activeTab)?.label}
+                {uiText(TABS.find((t) => t.id === activeTab)?.label ?? "")}
               </div>
               <p class="settings-panel-sub">
                 {activeTab === "appearance"
-                  ? "切换浅色/深色/跟随系统主题，并自定义本机界面的中英字体、等宽代码字体与阅读字号。"
+                  ? uiText("选择工作台配色、明暗模式、界面与代码字体，以及阅读字号。")
                   : activeTab === "models"
-                    ? "与本机 Pi ~/.pi/agent/settings.json 双向同步常用模型清单（enabledModels）与默认启动模型。"
+                    ? uiText("与本机 Pi ~/.pi/agent/settings.json 双向同步常用模型清单（enabledModels）与默认启动模型。")
                     : activeTab === "providers"
-                      ? "复用官方 pi auth CLI 检查就绪状态、配置 API Key、完成 OAuth 账号登录或登出，绝不向浏览器回传密钥。"
+                      ? uiText("复用官方 pi auth CLI 检查就绪状态、配置 API Key、完成 OAuth 账号登录或登出，绝不向浏览器回传密钥。")
                       : activeTab === "custom"
-                        ? "可视化管理 ~/.pi/agent/models.json 中的 Ollama、本地路由与自定义兼容端点。"
-                        : "查看当前本机 pi-web 守护进程、活跃会话状态与安全停止控制。"}
+                        ? uiText("可视化管理 ~/.pi/agent/models.json 中的 Ollama、本地路由与自定义兼容端点。")
+                        : uiText("查看当前本机 pi-web 守护进程、活跃会话状态与安全停止控制。")}
               </p>
             </div>
             <button
               type="button"
               class="btn-ghost btn-icon-xs"
               onClick={() => dialogRef.current?.close()}
-              aria-label="关闭设置中心"
+              aria-label={uiText("关闭设置中心")}
             >
               <CloseIcon />
             </button>
@@ -721,20 +725,17 @@ export function SettingsModal({
           >
             {activeTab === "appearance" ? (
               <div class="settings-stack">
+                <div class="settings-card"><LanguageSelect /></div>
                 <div class="appearance-live-preview">
                   <div class="appearance-preview-head">
-                    <span class="settings-card-title">实时排版与配色预览</span>
+                    <span class="settings-card-title">{uiText("实时排版与配色预览")}</span>
                     <button
                       type="button"
                       class="btn-ghost-sm"
                       onClick={onResetAppearance}
-                    >
-                      恢复默认外观
-                    </button>
+                    >{uiText("恢复默认外观")}</button>
                   </div>
-                  <p class="appearance-preview-prose">
-                    Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。
-                  </p>
+                  <p class="appearance-preview-prose">{uiText("Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。")}</p>
                   <pre class="appearance-preview-code">
                     <span class="tok-keyword">const</span> mode:{" "}
                     <span class="tok-type">UiPreset</span> ={" "}
@@ -746,81 +747,41 @@ export function SettingsModal({
 
                 <div class="settings-card">
                   <div class="settings-card-head">
-                    <span class="settings-card-title">色彩主题</span>
+                    <span class="settings-card-title">{uiText("色彩主题")}</span>
                   </div>
-                  <div class="appearance-theme-grid" role="radiogroup" aria-label="色彩主题">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={appearance.theme === "system"}
-                      class={`theme-choice-card ${appearance.theme === "system" ? "is-selected" : ""}`}
-                      onClick={() => onChangeAppearance({ theme: "system" })}
-                    >
-                      <div class="theme-preview-swatch is-system" aria-hidden="true">
-                        <div class="swatch-half light-half">
-                          <span class="swatch-line" />
-                          <span class="swatch-line short" />
-                        </div>
-                        <div class="swatch-half dark-half">
-                          <span class="swatch-line" />
-                          <span class="swatch-line short" />
-                        </div>
-                      </div>
-                      <div class="theme-choice-meta">
-                        <span class="theme-choice-title">跟随系统</span>
-                        <span class="theme-choice-sub">{osThemeText}</span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={appearance.theme === "light"}
-                      class={`theme-choice-card ${appearance.theme === "light" ? "is-selected" : ""}`}
-                      onClick={() => onChangeAppearance({ theme: "light" })}
-                    >
-                      <div class="theme-preview-swatch is-light" aria-hidden="true">
-                        <div class="swatch-rail" />
-                        <div class="swatch-body">
-                          <span class="swatch-accent" />
-                          <span class="swatch-line" />
-                          <span class="swatch-line short" />
-                        </div>
-                      </div>
-                      <div class="theme-choice-meta">
-                        <span class="theme-choice-title">浅色模式</span>
-                        <span class="theme-choice-sub">静谧白编辑室</span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={appearance.theme === "dark"}
-                      class={`theme-choice-card ${appearance.theme === "dark" ? "is-selected" : ""}`}
-                      onClick={() => onChangeAppearance({ theme: "dark" })}
-                    >
-                      <div class="theme-preview-swatch is-dark" aria-hidden="true">
-                        <div class="swatch-rail" />
-                        <div class="swatch-body">
-                          <span class="swatch-accent" />
-                          <span class="swatch-line" />
-                          <span class="swatch-line short" />
-                        </div>
-                      </div>
-                      <div class="theme-choice-meta">
-                        <span class="theme-choice-title">深色模式</span>
-                        <span class="theme-choice-sub">黑曜石专注夜色</span>
-                      </div>
-                    </button>
+                  <div class="palette-grid" role="radiogroup" aria-label={uiText("色彩主题")} data-mode={resolveColorScheme(appearance.theme, osDark)}>
+                    {PALETTES.map((preset) => (
+                      <label class="palette-choice" data-swatch={preset.id} key={preset.id}>
+                        <input type="radio" name="studio-palette" checked={appearance.palette === preset.id}
+                          onChange={() => onChangeAppearance({ palette: preset.id })} />
+                        <span class="palette-sample" aria-hidden="true">
+                          <span class="sample-rail" /><span class="sample-lines"><i /><i /><i /></span>
+                        </span>
+                        <span class="palette-caption">{uiText(preset.label)}{appearance.palette === preset.id && <CheckIcon size={14} />}</span>
+                      </label>
+                    ))}
                   </div>
+                  <fieldset class="appearance-mode">
+                    <legend>{uiText("明暗模式")}</legend>
+                    <div class="mode-options">
+                      {([
+                        ["system", uiText("跟随系统")], ["light", uiText("浅色")], ["dark", uiText("深色")]
+                      ] as const).map(([id, label]) => (
+                        <label class="mode-option" key={id}>
+                          <input type="radio" name="studio-mode" checked={appearance.theme === id}
+                            onChange={() => onChangeAppearance({ theme: id })} />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                 </div>
 
                 <div class="settings-card">
                   <div class="settings-card-head">
-                    <span class="settings-card-title">界面与正文字体</span>
+                    <span class="settings-card-title">{uiText("界面与正文字体")}</span>
                   </div>
-                  <div class="appearance-font-grid" role="radiogroup" aria-label="界面与正文字体">
+                  <div class="appearance-font-grid" role="radiogroup" aria-label={uiText("界面与正文字体")}>
                     {UI_FONT_PRESETS.map((preset) => {
                       const isSelected = appearance.uiFont === preset.id;
                       const previewFamily =
@@ -835,12 +796,12 @@ export function SettingsModal({
                           onClick={() => onChangeAppearance({ uiFont: preset.id })}
                         >
                           <div class="font-choice-head">
-                            <span class="font-choice-label">{preset.label}</span>
+                            <span class="font-choice-label">{uiText(preset.label)}</span>
                             {isSelected ? <CheckIcon size={13} /> : null}
                           </div>
-                          <span class="font-choice-sub">{preset.subtitle}</span>
+                          <span class="font-choice-sub">{uiText(preset.subtitle)}</span>
                           <span class="font-choice-sample" style={{ fontFamily: previewFamily }}>
-                            {preset.sample}
+                            {uiText(preset.sample)}
                           </span>
                         </button>
                       );
@@ -850,9 +811,9 @@ export function SettingsModal({
 
                 <div class="settings-card">
                   <div class="settings-card-head">
-                    <span class="settings-card-title">代码与终端等宽字体</span>
+                    <span class="settings-card-title">{uiText("代码与终端等宽字体")}</span>
                   </div>
-                  <div class="appearance-font-grid" role="radiogroup" aria-label="代码与终端等宽字体">
+                  <div class="appearance-font-grid" role="radiogroup" aria-label={uiText("代码与终端等宽字体")}>
                     {MONO_FONT_PRESETS.map((preset) => {
                       const isSelected = appearance.monoFont === preset.id;
                       return (
@@ -865,15 +826,15 @@ export function SettingsModal({
                           onClick={() => onChangeAppearance({ monoFont: preset.id })}
                         >
                           <div class="font-choice-head">
-                            <span class="font-choice-label">{preset.label}</span>
+                            <span class="font-choice-label">{uiText(preset.label)}</span>
                             {isSelected ? <CheckIcon size={13} /> : null}
                           </div>
-                          <span class="font-choice-sub">{preset.subtitle}</span>
+                          <span class="font-choice-sub">{uiText(preset.subtitle)}</span>
                           <span
                             class="font-choice-sample is-mono"
                             style={{ fontFamily: preset.cssStack }}
                           >
-                            {preset.sample}
+                            {uiText(preset.sample)}
                           </span>
                         </button>
                       );
@@ -883,9 +844,9 @@ export function SettingsModal({
 
                 <div class="settings-card">
                   <div class="settings-card-head">
-                    <span class="settings-card-title">阅读字号与排版密度</span>
+                    <span class="settings-card-title">{uiText("阅读字号与排版密度")}</span>
                   </div>
-                  <div class="font-size-segmented" role="radiogroup" aria-label="阅读字号与排版密度">
+                  <div class="font-size-segmented" role="radiogroup" aria-label={uiText("阅读字号与排版密度")}>
                     {FONT_SIZE_PRESETS.map((preset) => {
                       const isSelected = appearance.fontSize === preset.id;
                       return (
@@ -897,8 +858,8 @@ export function SettingsModal({
                           class={`font-size-btn ${isSelected ? "is-selected" : ""}`}
                           onClick={() => onChangeAppearance({ fontSize: preset.id })}
                         >
-                          <span class="font-size-btn-title">{preset.label}</span>
-                          <span class="font-size-btn-sub">{preset.subtitle}</span>
+                          <span class="font-size-btn-title">{uiText(preset.label)}</span>
+                          <span class="font-size-btn-sub">{uiText(preset.subtitle)}</span>
                         </button>
                       );
                     })}
@@ -915,27 +876,17 @@ export function SettingsModal({
                     <input
                       type="text"
                       class="clean-input modal-text-input"
-                      placeholder="搜索模型名称、ID 或供应商…"
+                      placeholder={uiText("搜索模型名称、ID 或供应商…")}
                       value={modelSearch}
                       onInput={(e) => setModelSearch((e.target as HTMLInputElement).value)}
                     />
                   </div>
-                  <select
-                    class="settings-select"
-                    aria-label="默认思考强度"
-                    value={draftDefaultThinking}
-                    onChange={(e) =>
-                      setDraftDefaultThinking(
-                        (e.target as HTMLSelectElement).value as ThinkingLevel | ""
-                      )
-                    }
-                  >
-                    {THINKING_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        默认思考：{opt.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div class="settings-thinking">
+                    <label for="settings-thinking">{uiText("默认思考强度")}</label>
+                    <Select id="settings-thinking" label={uiText("默认思考强度")}
+                      options={THINKING_OPTIONS.map(option => ({ ...option, label: uiText(option.label) }))}
+                      value={draftDefaultThinking} onChange={setDraftDefaultThinking} />
+                  </div>
                 </div>
 
                 {modelProviders.length > 1 ? (
@@ -944,8 +895,7 @@ export function SettingsModal({
                       type="button"
                       class={`dir-quick-chip ${providerFilter === "all" ? "active" : ""}`}
                       onClick={() => setProviderFilter("all")}
-                    >
-                      全部 ({availableModels.length})
+                    >{uiText("全部 (")}{availableModels.length})
                     </button>
                     {modelProviders.map((prov) => (
                       <button
@@ -962,27 +912,21 @@ export function SettingsModal({
 
                 <div class="settings-card">
                   <div class="settings-card-head">
-                    <span class="settings-card-title">
-                      常用模型筛选（enabledModels）
-                      {draftEnabled.length > 0
-                        ? ` · 已匹配 ${draftScopedModels.length} / ${availableModels.length}`
-                        : " · 未限制（下拉框展示全部模型）"}
+                    <span class="settings-card-title">{uiText("常用模型筛选（enabledModels）")}{draftEnabled.length > 0
+                        ? uiText(" · 已匹配 {0} / {1}", draftScopedModels.length, availableModels.length)
+                        : uiText(" · 未限制（下拉框展示全部模型）")}
                     </span>
                     {draftEnabled.length > 0 ? (
                       <button
                         type="button"
                         class="btn-ghost-sm"
                         onClick={() => setDraftEnabled([])}
-                      >
-                        清空限制（显示全部）
-                      </button>
+                      >{uiText("清空限制（显示全部）")}</button>
                     ) : null}
                   </div>
 
                   {draftEnabled.length === 0 ? (
-                    <div class="wb-empty-note">
-                      当前未配置 <code>enabledModels</code>，底部模型选择器会展示全部 {availableModels.length} 个模型。在下方勾选常用模型并保存即可与 Pi CLI 的 <code>/scoped-models</code> 保持同步。
-                    </div>
+                    <div class="wb-empty-note">{uiText("当前未配置 ")}<code>enabledModels</code>{uiText("，底部模型选择器会展示全部 ")}{availableModels.length}{uiText(" 个模型。在下方勾选常用模型并保存即可与 Pi CLI 的 ")}<code>/scoped-models</code>{uiText(" 保持同步。")}</div>
                   ) : (
                     <div class="enabled-order-list">
                       {draftEnabled.map((pattern, idx) => {
@@ -993,15 +937,15 @@ export function SettingsModal({
                         return (
                           <div key={`${pattern}-${idx}`} class="enabled-order-chip">
                             <span class="enabled-order-idx">{idx + 1}</span>
-                            <span class="enabled-order-label" title={pattern}>{pattern}</span>
-                            {isPatternDefault ? <span class="primary-badge">默认</span> : null}
+                            <span class="enabled-order-label" data-tooltip={pattern}>{pattern}</span>
+                            {isPatternDefault ? <span class="primary-badge">{uiText("默认")}</span> : null}
                             <button
                               type="button"
                               class="tree-action-btn"
                               disabled={idx === 0}
                               onClick={() => pinEnabledPatternToTop(idx)}
-                              title="置顶到第一位"
-                              aria-label={`将 ${pattern} 置顶到第一位`}
+                              data-tooltip={uiText("置顶到第一位")}
+                              aria-label={uiText("将 {0} 置顶到第一位", pattern)}
                             >
                               <ArrowUpToLineIcon size={12} />
                             </button>
@@ -1010,8 +954,8 @@ export function SettingsModal({
                               class="tree-action-btn"
                               disabled={idx === 0}
                               onClick={() => moveEnabledPattern(idx, -1)}
-                              title="上移"
-                              aria-label="上移"
+                              data-tooltip={uiText("上移")}
+                              aria-label={uiText("上移")}
                             >
                               <ArrowUpIcon size={12} />
                             </button>
@@ -1020,7 +964,7 @@ export function SettingsModal({
                               class="tree-action-btn"
                               disabled={idx === draftEnabled.length - 1}
                               onClick={() => moveEnabledPattern(idx, 1)}
-                              aria-label="下移"
+                              aria-label={uiText("下移")}
                             >
                               <ArrowDownIcon size={12} />
                             </button>
@@ -1030,7 +974,7 @@ export function SettingsModal({
                               onClick={() =>
                                 setDraftEnabled((prev) => prev.filter((_, i) => i !== idx))
                               }
-                              aria-label={`移除 ${pattern}`}
+                              aria-label={uiText("移除 {0}", pattern)}
                             >
                               <CloseIcon size={11} />
                             </button>
@@ -1042,9 +986,9 @@ export function SettingsModal({
                 </div>
 
                 {modelsLoading && availableModels.length === 0 ? (
-                  <div class="wb-empty-note">正在读取可用模型目录…</div>
+                  <div class="wb-empty-note">{uiText("正在读取可用模型目录…")}</div>
                 ) : filteredCatalog.length === 0 ? (
-                  <div class="wb-empty-note">没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。</div>
+                  <div class="wb-empty-note">{uiText("没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。")}</div>
                 ) : (
                   <div class="settings-catalog">
                     {filteredCatalog.map(([prov, items]) => (
@@ -1075,8 +1019,8 @@ export function SettingsModal({
                                       <span class="settings-model-id">{m.id}</span>
                                     </div>
                                     <div class="picker-option-meta">
-                                      {m.reasoning ? <span class="mini-tag">思考</span> : null}
-                                      {m.input.includes("image") ? <span class="mini-tag">图像</span> : null}
+                                      {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
+                                      {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
                                       {m.contextWindow ? <span>{formatContext(m.contextWindow)}</span> : null}
                                     </div>
                                   </div>
@@ -1093,10 +1037,10 @@ export function SettingsModal({
                                       setDraftDefaultModel(m.id);
                                     }
                                   }}
-                                  title={isDefault ? "取消启动默认模型" : "设为新建会话默认模型"}
+                                  data-tooltip={isDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
                                 >
                                   <StarIcon size={12} filled={isDefault} />
-                                  <span>{isDefault ? "默认" : "设为默认"}</span>
+                                  <span>{isDefault ? uiText("默认") : uiText("设为默认")}</span>
                                 </button>
                               </div>
                             );
@@ -1117,8 +1061,8 @@ export function SettingsModal({
                     ) : (
                       <span class="wb-empty-note">
                         {draftDefaultProvider && draftDefaultModel
-                          ? `新会话默认：${draftDefaultProvider}/${draftDefaultModel}`
-                          : "未固定默认模型（由 Pi 自动选择）"}
+                          ? uiText("新会话默认：{0}/{1}", draftDefaultProvider, draftDefaultModel)
+                          : uiText("未固定默认模型（由 Pi 自动选择）")}
                       </span>
                     )}
                   </div>
@@ -1128,16 +1072,14 @@ export function SettingsModal({
                       class="btn-secondary"
                       disabled={modelsLoading}
                       onClick={() => void loadModels()}
-                    >
-                      重新读取
-                    </button>
+                    >{uiText("重新读取")}</button>
                     <button
                       type="button"
                       class="btn-primary"
                       disabled={modelsSaving || (!isModelsDirty && Boolean(modelCfg))}
                       onClick={() => void handleSaveModels()}
                     >
-                      {modelsSaving ? "保存中…" : "保存并同步到 Pi"}
+                      {modelsSaving ? uiText("保存中…") : uiText("保存并同步到 Pi")}
                     </button>
                   </div>
                 </div>
@@ -1152,7 +1094,7 @@ export function SettingsModal({
                     <input
                       type="text"
                       class="clean-input modal-text-input"
-                      placeholder="搜索 Provider ID 或名称（如 openai / anthropic / deepseek / radius）…"
+                      placeholder={uiText("搜索 Provider ID 或名称（如 openai / anthropic / deepseek / radius）…")}
                       value={providerSearch}
                       onInput={(e) => setProviderSearch((e.target as HTMLInputElement).value)}
                     />
@@ -1167,31 +1109,30 @@ export function SettingsModal({
                     }}
                   >
                     <RefreshIcon size={13} />
-                    <span>{providersLoading ? "检测中…" : "刷新状态"}</span>
+                    <span>{providersLoading ? uiText("检测中…") : uiText("刷新状态")}</span>
                   </button>
                   <button
                     type="button"
                     class="btn-secondary"
                     disabled={catalogRefreshing}
                     onClick={() => void handleRefreshCatalog()}
-                    title="运行 pi update --models 刷新模型目录"
+                    data-tooltip={uiText("运行 pi update --models 刷新模型目录")}
                   >
-                    <span>{catalogRefreshing ? "更新中…" : "刷新模型目录"}</span>
+                    <span>{catalogRefreshing ? uiText("更新中…") : uiText("刷新模型目录")}</span>
                   </button>
                 </div>
 
                 {loginFlow ? (
                   <div class="oauth-flow-box">
                     <div class="oauth-flow-head">
-                      <strong>
-                        账号登录 · {loginFlow.provider}（
+                      <strong>{uiText("账号登录 · ")}{loginFlow.provider}（
                         {loginFlow.status === "completed"
-                          ? "已完成"
+                          ? uiText("已完成")
                           : loginFlow.status === "failed"
-                            ? "失败"
+                            ? uiText("失败")
                             : loginFlow.status === "waiting_input"
-                              ? "等待操作"
-                              : "进行中"}
+                              ? uiText("等待操作")
+                              : uiText("进行中")}
                         ）
                       </strong>
                       {loginFlow.status === "running" || loginFlow.status === "waiting_input" ? (
@@ -1202,17 +1143,13 @@ export function SettingsModal({
                             await cancelProviderLoginFlow(loginFlow.flowId).catch(() => {});
                             setLoginFlow(null);
                           }}
-                        >
-                          取消登录
-                        </button>
+                        >{uiText("取消登录")}</button>
                       ) : (
                         <button
                           type="button"
                           class="btn-ghost-sm"
                           onClick={() => setLoginFlow(null)}
-                        >
-                          关闭
-                        </button>
+                        >{uiText("关闭")}</button>
                       )}
                     </div>
 
@@ -1224,9 +1161,7 @@ export function SettingsModal({
                           rel="noopener noreferrer"
                           class="btn-primary"
                           style={{ textDecoration: "none" }}
-                        >
-                          在浏览器打开授权页面
-                        </a>
+                        >{uiText("在浏览器打开授权页面")}</a>
                         {loginFlow.deviceCode ? (
                           <button
                             type="button"
@@ -1238,7 +1173,7 @@ export function SettingsModal({
                             }}
                           >
                             <CopyIcon size={12} />
-                            <span>验证码 {loginFlow.deviceCode} {copiedCode ? "✓" : ""}</span>
+                            <span>{uiText("验证码 ")}{loginFlow.deviceCode} {copiedCode ? "✓" : ""}</span>
                           </button>
                         ) : null}
                       </div>
@@ -1257,7 +1192,7 @@ export function SettingsModal({
                             setLoginFlow(res.flow);
                             setFlowInput("");
                           } catch (err) {
-                            setTabError(err instanceof Error ? err.message : "提交失败");
+                            setTabError(err instanceof Error ? err.message : uiText("提交失败"));
                           } finally {
                             setFlowSubmitting(false);
                           }
@@ -1269,13 +1204,13 @@ export function SettingsModal({
                             <input
                               type={loginFlow.maskInput ? "password" : "text"}
                               class="clean-input modal-text-input mono"
-                              placeholder="粘贴回调 URL、授权码或直接按回车确认…"
+                              placeholder={uiText("粘贴回调 URL、授权码或直接按回车确认…")}
                               value={flowInput}
                               onInput={(e) => setFlowInput((e.target as HTMLInputElement).value)}
                             />
                           </div>
                           <button type="submit" class="btn-primary" disabled={flowSubmitting}>
-                            {flowSubmitting ? "提交中…" : "提交"}
+                            {flowSubmitting ? uiText("提交中…") : uiText("提交")}
                           </button>
                         </div>
                       </form>
@@ -1294,7 +1229,7 @@ export function SettingsModal({
                 {filteredProviders.ready.length > 0 ? (
                   <div class="settings-group-block">
                     <div class="settings-group-head">
-                      <span>已就绪 ({filteredProviders.ready.length})</span>
+                      <span>{uiText("已就绪 (")}{filteredProviders.ready.length})</span>
                     </div>
                     <div class="provider-card-list">
                       {filteredProviders.ready.map((p) => (
@@ -1305,9 +1240,7 @@ export function SettingsModal({
                               <span class="settings-model-id">{p.id}</span>
                               <span class="primary-badge">{authMethodBadge(p)}</span>
                             </div>
-                            <div class="wb-empty-note">
-                              可用模型：{p.modelCount} 个
-                              {p.baseUrl ? ` · ${p.baseUrl}` : ""}
+                            <div class="wb-empty-note">{uiText("可用模型：")}{p.modelCount}{uiText(" 个")}{p.baseUrl ? ` · ${p.baseUrl}` : ""}
                             </div>
                             <InlineProviderQuota
                               entry={
@@ -1324,17 +1257,13 @@ export function SettingsModal({
                                 setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
                                 setApiKeyValue("");
                               }}
-                            >
-                              更新 Key
-                            </button>
+                            >{uiText("更新 Key")}</button>
                             {p.authType !== "models_json" && p.authType !== "environment" ? (
                               <button
                                 type="button"
                                 class="btn-ghost-sm danger"
                                 onClick={() => void handleLogout(p.id)}
-                              >
-                                登出
-                              </button>
+                              >{uiText("登出")}</button>
                             ) : null}
                           </div>
 
@@ -1344,7 +1273,7 @@ export function SettingsModal({
                                 <input
                                   type="password"
                                   class="clean-input modal-text-input mono"
-                                  placeholder="输入新 API Key（或 !command）；保存后不会明文回显"
+                                  placeholder={uiText("输入新 API Key（或 !command）；保存后不会明文回显")}
                                   value={apiKeyValue}
                                   onInput={(e) => setApiKeyValue((e.target as HTMLInputElement).value)}
                                 />
@@ -1355,7 +1284,7 @@ export function SettingsModal({
                                 disabled={apiKeySaving || !apiKeyValue.trim()}
                                 onClick={() => void handleSaveApiKey(p.id)}
                               >
-                                {apiKeySaving ? "保存中…" : "保存"}
+                                {apiKeySaving ? uiText("保存中…") : uiText("保存")}
                               </button>
                             </div>
                           ) : null}
@@ -1367,7 +1296,7 @@ export function SettingsModal({
 
                 <div class="settings-group-block">
                   <div class="settings-group-head">
-                    <span>未配置 / 待认证 ({filteredProviders.unconfigured.length})</span>
+                    <span>{uiText("未配置 / 待认证 (")}{filteredProviders.unconfigured.length})</span>
                   </div>
                   <div class="provider-card-list">
                     {filteredProviders.unconfigured.map((p) => (
@@ -1390,9 +1319,7 @@ export function SettingsModal({
                               type="button"
                               class="btn-secondary"
                               onClick={() => void handleStartOAuth(p.id)}
-                            >
-                              账号登录
-                            </button>
+                            >{uiText("账号登录")}</button>
                           ) : null}
                           <button
                             type="button"
@@ -1412,7 +1339,7 @@ export function SettingsModal({
                               <input
                                 type="password"
                                 class="clean-input modal-text-input mono"
-                                placeholder="粘贴 API Key（将通过官方 pi auth 写入 auth.json）"
+                                placeholder={uiText("粘贴 API Key（将通过官方 pi auth 写入 auth.json）")}
                                 value={apiKeyValue}
                                 onInput={(e) => setApiKeyValue((e.target as HTMLInputElement).value)}
                               />
@@ -1423,7 +1350,7 @@ export function SettingsModal({
                               disabled={apiKeySaving || !apiKeyValue.trim()}
                               onClick={() => void handleSaveApiKey(p.id)}
                             >
-                              {apiKeySaving ? "保存中…" : "保存 Key"}
+                              {apiKeySaving ? uiText("保存中…") : uiText("保存 Key")}
                             </button>
                           </div>
                         ) : null}
@@ -1437,22 +1364,16 @@ export function SettingsModal({
             {activeTab === "custom" ? (
               <div class="settings-stack">
                 <div class="dir-quick-roots">
-                  <span class="field-label" style={{ alignSelf: "center" }}>快速模板：</span>
-                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("ollama")}>
-                    + Ollama 本地
-                  </button>
-                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("openai-proxy")}>
-                    + OpenAI 兼容代理
-                  </button>
-                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("anthropic-proxy")}>
-                    + Anthropic 兼容代理
-                  </button>
+                  <span class="field-label" style={{ alignSelf: "center" }}>{uiText("快速模板：")}</span>
+                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("ollama")}>{uiText("+ Ollama 本地")}</button>
+                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("openai-proxy")}>{uiText("+ OpenAI 兼容代理")}</button>
+                  <button type="button" class="dir-quick-chip" onClick={() => applyCustomPreset("anthropic-proxy")}>{uiText("+ Anthropic 兼容代理")}</button>
                 </div>
 
                 {customProviders.length > 0 ? (
                   <div class="settings-card">
                     <div class="settings-card-head">
-                      <span class="settings-card-title">已配置的自定义端点 ({customProviders.length})</span>
+                      <span class="settings-card-title">{uiText("已配置的自定义端点 (")}{customProviders.length})</span>
                     </div>
                     <div class="provider-card-list">
                       {customProviders.map((cfg) => (
@@ -1464,8 +1385,7 @@ export function SettingsModal({
                               {cfg.api ? <span class="mini-tag">{cfg.api}</span> : null}
                             </div>
                             <div class="wb-empty-note mono-ellipsis">
-                              {cfg.baseUrl} · {cfg.models.length} 个模型
-                              {cfg.hasApiKey ? ` · Key：${cfg.apiKeyHint}` : ""}
+                              {cfg.baseUrl} · {cfg.models.length}{uiText(" 个模型")}{cfg.hasApiKey ? ` · Key：${cfg.apiKeyHint}` : ""}
                             </div>
                           </div>
                           <div class="provider-card-actions">
@@ -1473,21 +1393,19 @@ export function SettingsModal({
                               type="button"
                               class="btn-ghost-sm"
                               onClick={() => editExistingCustom(cfg)}
-                            >
-                              编辑
-                            </button>
+                            >{uiText("编辑")}</button>
                             <button
                               type="button"
                               class="btn-ghost-sm danger"
                               onClick={async () => {
                                 const res = await deleteCustomProviderApi(cfg.providerId);
                                 setCustomProviders(res.customProviders);
-                                onNotify(`已删除自定义端点 ${cfg.providerId}`, "info");
+                                onNotify(uiText("已删除自定义端点 {0}", cfg.providerId), "info");
                                 await Promise.all([loadProviders(true), loadModels()]);
                                 onRefreshQuotas?.(true);
                                 onConfigSynced();
                               }}
-                              aria-label={`删除 ${cfg.providerId}`}
+                              aria-label={uiText("删除 {0}", cfg.providerId)}
                             >
                               <TrashIcon size={13} />
                             </button>
@@ -1502,8 +1420,8 @@ export function SettingsModal({
                   <div class="settings-card-head">
                     <span class="settings-card-title">
                       {customEditingExisting
-                        ? `编辑端点 · ${customEditingExisting.providerId}`
-                        : "新增 / 更新自定义端点（models.json）"}
+                        ? uiText("编辑端点 · {0}", customEditingExisting.providerId)
+                        : uiText("新增 / 更新自定义端点（models.json）")}
                     </span>
                   </div>
 
@@ -1514,7 +1432,7 @@ export function SettingsModal({
                         <input
                           type="text"
                           class="clean-input modal-text-input mono"
-                          placeholder="如 ollama / my-vllm"
+                          placeholder={uiText("如 ollama / my-vllm")}
                           disabled={Boolean(customEditingExisting)}
                           value={customId}
                           onInput={(e) => setCustomId((e.target as HTMLInputElement).value)}
@@ -1522,12 +1440,12 @@ export function SettingsModal({
                       </div>
                     </div>
                     <div>
-                      <label class="field-label">显示名称</label>
+                      <label class="field-label">{uiText("显示名称")}</label>
                       <div class="modal-field-box">
                         <input
                           type="text"
                           class="clean-input modal-text-input"
-                          placeholder="如 Ollama 本地"
+                          placeholder={uiText("如 Ollama 本地")}
                           value={customName}
                           onInput={(e) => setCustomName((e.target as HTMLInputElement).value)}
                         />
@@ -1546,18 +1464,11 @@ export function SettingsModal({
                       </div>
                     </div>
                     <div>
-                      <label class="field-label">API 协议</label>
-                      <select
-                        class="settings-select full-w"
-                        value={customApi}
-                        onChange={(e) => setCustomApi((e.target as HTMLSelectElement).value)}
-                      >
-                        {API_PROTOCOLS.map((proto) => (
-                          <option key={proto} value={proto}>
-                            {proto}
-                          </option>
-                        ))}
-                      </select>
+                      <label for="settings-protocol" class="field-label">{uiText("API 协议")}</label>
+                      <Select id="settings-protocol" label={uiText("API 协议")}
+                        options={(customApi && !API_PROTOCOLS.includes(customApi)
+                          ? [customApi, ...API_PROTOCOLS] : API_PROTOCOLS).map(api => ({ value: api, label: api }))}
+                        value={customApi} onChange={setCustomApi} />
                     </div>
                     <div>
                       <label class="field-label">
@@ -1569,8 +1480,8 @@ export function SettingsModal({
                           class="clean-input modal-text-input mono"
                           placeholder={
                             customEditingExisting?.hasApiKey
-                              ? "留空保持现有 Key；支持 $ENV_VAR 或 !command"
-                              : "可选；支持字面量、$ENV_VAR 或 !command"
+                              ? uiText("留空保持现有 Key；支持 $ENV_VAR 或 !command")
+                              : uiText("可选；支持字面量、$ENV_VAR 或 !command")
                           }
                           value={customKeyInput}
                           onInput={(e) => {
@@ -1584,7 +1495,7 @@ export function SettingsModal({
 
                   <div class="custom-models-section">
                     <div class="settings-card-head">
-                      <span class="field-label">端点模型列表</span>
+                      <span class="field-label">{uiText("端点模型列表")}</span>
                       <button
                         type="button"
                         class="btn-ghost-sm"
@@ -1595,8 +1506,7 @@ export function SettingsModal({
                           ])
                         }
                       >
-                        <PlusIcon size={12} /> 添加模型行
-                      </button>
+                        <PlusIcon size={12} />{uiText(" 添加模型行")}</button>
                     </div>
                     {customModels.map((cm, idx) => (
                       <div key={idx} class="custom-model-edit-row">
@@ -1604,7 +1514,7 @@ export function SettingsModal({
                           <input
                             type="text"
                             class="clean-input modal-text-input mono"
-                            placeholder="模型 ID（必填，如 qwen2.5-coder:7b）"
+                            placeholder={uiText("模型 ID（必填，如 qwen2.5-coder:7b）")}
                             value={cm.id}
                             onInput={(e) =>
                               setCustomModels((prev) =>
@@ -1619,7 +1529,7 @@ export function SettingsModal({
                           <input
                             type="text"
                             class="clean-input modal-text-input"
-                            placeholder="显示名称（可选）"
+                            placeholder={uiText("显示名称（可选）")}
                             value={cm.name || ""}
                             onInput={(e) =>
                               setCustomModels((prev) =>
@@ -1644,7 +1554,7 @@ export function SettingsModal({
                               )
                             }
                           />
-                          <span>思考</span>
+                          <span>{uiText("思考")}</span>
                         </label>
                         <button
                           type="button"
@@ -1653,7 +1563,7 @@ export function SettingsModal({
                           onClick={() =>
                             setCustomModels((prev) => prev.filter((_, i) => i !== idx))
                           }
-                          aria-label="移除该模型行"
+                          aria-label={uiText("移除该模型行")}
                         >
                           <TrashIcon size={12} />
                         </button>
@@ -1674,9 +1584,7 @@ export function SettingsModal({
                           setCustomKeyInput("");
                           setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
                         }}
-                      >
-                        取消编辑
-                      </button>
+                      >{uiText("取消编辑")}</button>
                     ) : null}
                     <button
                       type="button"
@@ -1685,7 +1593,7 @@ export function SettingsModal({
                       onClick={() => void handleSaveCustomProvider()}
                     >
                       <CheckIcon size={13} />
-                      <span>{customSaving ? "保存中…" : "保存端点配置"}</span>
+                      <span>{customSaving ? uiText("保存中…") : uiText("保存端点配置")}</span>
                     </button>
                   </div>
                 </div>
@@ -1695,39 +1603,31 @@ export function SettingsModal({
             {activeTab === "service" ? (
               <div class="settings-stack">
                 <ul class="dialog-desc-list">
-                  <li><strong>关闭浏览器标签页</strong>：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。</li>
-                  <li><strong>停止生成</strong>：仅中止当前会话正在进行的回复与排队。</li>
-                  <li><strong>停止本地服务</strong>：结束本机后台守护进程及所有活跃 Pi 子进程。</li>
+                  <li><strong>{uiText("关闭浏览器标签页")}</strong>{uiText("：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}</li>
+                  <li><strong>{uiText("停止生成")}</strong>{uiText("：仅中止当前会话正在进行的回复与排队。")}</li>
+                  <li><strong>{uiText("停止本地服务")}</strong>{uiText("：结束本机后台守护进程及所有活跃 Pi 子进程。")}</li>
                 </ul>
 
                 {serviceLoading ? (
-                  <div class="wb-empty-note">正在读取本地服务状态…</div>
+                  <div class="wb-empty-note">{uiText("正在读取本地服务状态…")}</div>
                 ) : serviceStatus ? (
                   <div class="service-stats-box">
-                    <div>监听地址：<code>{serviceStatus.url}</code>（PID {serviceStatus.pid}）</div>
+                    <div>{uiText("监听地址：")}<code>{serviceStatus.url}</code>（PID {serviceStatus.pid}）</div>
                     <div>Pi CLI：<code>{serviceStatus.piBin}</code>（v{serviceStatus.piVersion}）</div>
-                    <div>
-                      已打开项目：{serviceStatus.projects.length} 个 · 活跃 Pi 会话：
-                      {serviceStatus.activeSessions.length} 个
-                    </div>
+                    <div>{uiText("已打开项目：")}{serviceStatus.projects.length}{uiText(" 个 · 活跃 Pi 会话：")}{serviceStatus.activeSessions.length}{uiText(" 个")}</div>
                     {serviceStatus.buildId ? (
-                      <div>
-                        运行构建指纹：<code>{serviceStatus.buildId}</code>
+                      <div>{uiText("运行构建指纹：")}<code>{serviceStatus.buildId}</code>
                       </div>
                     ) : null}
 
                     {serviceStatus.staleBuild ? (
                       <div class="top-notice warn" role="status" style={{ borderRadius: "8px", marginTop: "4px" }}>
-                        <span class="top-notice-content">
-                          检测到磁盘上的 pi-web 代码已更新（当前构建：<code>{serviceStatus.currentBuildId}</code>），建议重启后台服务使新接口与功能生效。
-                        </span>
+                        <span class="top-notice-content">{uiText("检测到磁盘上的 pi-web 代码已更新（当前构建：")}<code>{serviceStatus.currentBuildId}</code>{uiText("），建议重启后台服务使新接口与功能生效。")}</span>
                       </div>
                     ) : null}
 
                     {busyCount > 0 ? (
-                      <div class="turn-error-box">
-                        警告：当前仍有 {busyCount} 个运行中或等待确认的任务，停止或重启服务会中断它们：
-                        <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+                      <div class="turn-error-box">{uiText("警告：当前仍有 ")}{busyCount}{uiText(" 个运行中或等待确认的任务，停止或重启服务会中断它们：")}<ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
                           {serviceStatus.busySessions.map((b) => (
                             <li key={b.sessionKey}>
                               [{b.status}] {b.sessionName || b.sessionId}
@@ -1747,7 +1647,7 @@ export function SettingsModal({
                     onClick={() => void loadService()}
                   >
                     <RefreshIcon size={13} />
-                    <span>刷新服务状态</span>
+                    <span>{uiText("刷新服务状态")}</span>
                   </button>
                   {onRestartService && serviceStatus?.canRestart !== false ? (
                     <button
@@ -1759,17 +1659,17 @@ export function SettingsModal({
                         try {
                           await onRestartService(busyCount > 0);
                         } catch (err) {
-                          setTabError(err instanceof Error ? err.message : "重启服务失败");
+                          setTabError(err instanceof Error ? err.message : uiText("重启服务失败"));
                         }
                       }}
                     >
                       <RefreshIcon size={13} />
                       <span>
                         {serviceRestarting
-                          ? "正在重启…"
+                          ? uiText("正在重启…")
                           : busyCount > 0
-                            ? "中断任务并重启服务"
-                            : "重启本地服务"}
+                            ? uiText("中断任务并重启服务")
+                            : uiText("重启本地服务")}
                       </span>
                     </button>
                   ) : null}
@@ -1785,17 +1685,17 @@ export function SettingsModal({
                         onServiceStopped();
                         dialogRef.current?.close();
                       } catch (err) {
-                        setTabError(err instanceof Error ? err.message : "停止服务失败");
+                        setTabError(err instanceof Error ? err.message : uiText("停止服务失败"));
                       } finally {
                         setServiceStopping(false);
                       }
                     }}
                   >
                     {serviceStopping
-                      ? "正在停止…"
+                      ? uiText("正在停止…")
                       : busyCount > 0
-                        ? "仍要中断任务并停止服务"
-                        : "停止本地服务"}
+                        ? uiText("仍要中断任务并停止服务")
+                        : uiText("停止本地服务")}
                   </button>
                 </div>
               </div>

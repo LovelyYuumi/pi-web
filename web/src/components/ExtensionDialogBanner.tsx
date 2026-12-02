@@ -1,3 +1,4 @@
+import { uiText } from "../lib/i18n";
 import { useEffect, useState } from "preact/hooks";
 import type { ExtensionDialogRequest, ExtensionDialogResponsePayload } from "@shared/types";
 
@@ -36,23 +37,17 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
   return (
     <section class="ext-dialog-banner" role="alertdialog" aria-labelledby="ext-dialog-title">
       <div class="ext-dialog-head">
-        <span id="ext-dialog-title">扩展交互请求 · {active.title}</span>
-        {dialogs.length > 1 ? <span style={{ fontSize: "12px" }}>队列中还有 {dialogs.length - 1} 项</span> : null}
+        <span id="ext-dialog-title">{uiText("扩展交互请求 · ")}{active.title}</span>
+        {dialogs.length > 1 ? <span style={{ fontSize: "12px" }}>{uiText("队列中还有 ")}{dialogs.length - 1}{uiText(" 项")}</span> : null}
       </div>
 
       {active.method === "confirm" ? (
         <>
           {active.message ? <div class="ext-dialog-body">{active.message}</div> : null}
           <div class="ext-dialog-actions">
-            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>
-              确认同意
-            </button>
-            <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: false })}>
-              拒绝
-            </button>
-            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
-              取消
-            </button>
+            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>{uiText("确认同意")}</button>
+            <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: false })}>{uiText("拒绝")}</button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
           </div>
         </>
       ) : null}
@@ -64,9 +59,7 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
               {opt}
             </button>
           ))}
-          <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
-            取消
-          </button>
+          <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
         </div>
       ) : null}
 
@@ -82,17 +75,13 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
             class="ext-dialog-input"
             type="text"
             value={textVal}
-            placeholder={active.placeholder || "请输入内容"}
+            placeholder={active.placeholder || uiText("请输入内容")}
             onInput={(e) => setTextVal((e.target as HTMLInputElement).value)}
             autofocus
           />
           <div class="ext-dialog-actions">
-            <button type="submit" class="btn-primary" disabled={busy}>
-              提交
-            </button>
-            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
-              取消
-            </button>
+            <button type="submit" class="btn-primary" disabled={busy}>{uiText("提交")}</button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
           </div>
         </form>
       ) : null}
@@ -107,12 +96,8 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
             autofocus
           />
           <div class="ext-dialog-actions">
-            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ value: textVal })}>
-              保存并提交
-            </button>
-            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>
-              取消
-            </button>
+            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ value: textVal })}>{uiText("保存并提交")}</button>
+            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
           </div>
         </div>
       ) : null}

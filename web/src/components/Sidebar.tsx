@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { uiText, currentLanguage } from "../lib/i18n";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoricalSessionMeta, RegisteredProject } from "@shared/types";
 import { formatShortcutHint } from "../lib/shortcuts";
 import {
@@ -12,12 +13,14 @@ import {
   PlusIcon,
   RefreshIcon,
   SearchIcon,
-  SettingsIcon,
+  FolderTreeIcon,
   SlidersIcon,
   SunIcon
 } from "./Icons";
 
 interface SidebarProps {
+  drawer: boolean;
+  open: boolean;
   projects: RegisteredProject[];
   currentProjectId: string;
   sessionsByProject: Record<string, HistoricalSessionMeta[]>;
@@ -42,16 +45,18 @@ function formatCompactTime(iso: string): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return "";
   const diffMin = Math.floor((Date.now() - ts) / 60_000);
-  if (diffMin < 1) return "刚刚";
+  if (diffMin < 1) return uiText("刚刚");
   if (diffMin < 60) return `${diffMin}m`;
   const diffHour = Math.floor(diffMin / 60);
   if (diffHour < 24) return `${diffHour}h`;
   const diffDay = Math.floor(diffHour / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(ts).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  return new Date(ts).toLocaleDateString(currentLanguage(), { month: "numeric", day: "numeric" });
 }
 
 export function Sidebar({
+  drawer,
+  open,
   projects,
   currentProjectId,
   sessionsByProject,
@@ -74,6 +79,15 @@ export function Sidebar({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+
+  useLayoutEffect(() => {
+    const dialog = drawerRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+  }, [drawer, open]);
 
   useEffect(() => {
     if (focusSearchSeq && focusSearchSeq > 0) {
@@ -101,13 +115,14 @@ export function Sidebar({
           project.name.toLowerCase().includes(trimmedQuery) ||
           project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery));
         const matchingSessions = list.filter((s) => {
-          const title = (s.name || s.firstMessage || "").toLowerCase();
-          return title.includes(trimmedQuery) || (s.folderName || "").toLowerCase().includes(trimmedQuery);
+          return [s.name, s.firstMessage, s.folderName].some((field) =>
+            field?.toLowerCase().includes(trimmedQuery)
+          );
         });
         if (!projectMatch && matchingSessions.length === 0) return null;
         return {
           project,
-          sessions: matchingSessions.length > 0 ? matchingSessions : list
+          sessions: projectMatch ? list : matchingSessions
         };
       })
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
@@ -120,29 +135,30 @@ export function Sidebar({
     });
   };
 
-  const themeLabel = resolvedTheme === "dark" ? "深色" : "浅色";
+  const themeLabel = resolvedTheme === "dark" ? uiText("深色") : uiText("浅色");
   const newSessionHint = formatShortcutHint("new_session");
   const searchHint = formatShortcutHint("focus_search");
   const settingsHint = formatShortcutHint("open_settings");
   const shortcutsHint = formatShortcutHint("show_shortcuts");
   const themeToggleTitle =
     resolvedTheme === "dark"
-      ? `切换到浅色模式 (${formatShortcutHint("toggle_theme")})`
-      : `切换到深色模式 (${formatShortcutHint("toggle_theme")})`;
+      ? uiText("切换到浅色模式 ({0})", formatShortcutHint("toggle_theme"))
+      : uiText("切换到深色模式 ({0})", formatShortcutHint("toggle_theme"));
 
-  return (
-    <aside class="sidebar" aria-label="项目与会话导航">
+  const navigation = (
+    <nav id={drawer ? undefined : "workspace-navigation"} class="sidebar" aria-label={uiText("项目与会话")}>
       <div class="sidebar-top">
         <div class="brand-row">
           <div class="brand-title">
-            <span class="brand-mark">π</span>
+            <img class="brand-mark" src="/favicon.svg" width="26" height="26" alt="" />
             <span>Pi Studio</span>
           </div>
           <button
             type="button"
             class="btn-ghost mobile-sidebar-close"
+            autofocus={drawer}
             onClick={onCloseMobileSidebar}
-            aria-label="收起侧栏"
+            aria-label={uiText("收起侧栏")}
           >
             <CloseIcon />
           </button>
@@ -152,10 +168,10 @@ export function Sidebar({
           type="button"
           class="sidebar-new-btn"
           onClick={() => onNewSession(currentProjectId)}
-          title={`新建会话 (${newSessionHint})`}
+          data-tooltip={uiText("新建会话 ({0})", newSessionHint)}
         >
           <PlusIcon />
-          <span>新建会话</span>
+          <span>{uiText("新建会话")}</span>
         </button>
 
         <div class="sidebar-search-box">
@@ -164,33 +180,46 @@ export function Sidebar({
             ref={searchInputRef}
             type="text"
             class="sidebar-search-input clean-input"
-            placeholder={`过滤项目或会话… (${searchHint})`}
-            aria-label="过滤项目或会话"
+            placeholder={uiText("搜索项目或会话")}
+            data-tooltip={uiText("搜索项目或会话 ({0})", searchHint)}
+            aria-label={uiText("过滤项目或会话")}
             value={query}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && query && !e.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery("");
+              }
+            }}
             onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           />
           {query ? (
             <button
               type="button"
               class="sidebar-search-clear"
-              onClick={() => setQuery("")}
-              aria-label="清空过滤词"
+              onClick={() => {
+                setQuery("");
+                searchInputRef.current?.focus();
+              }}
+              aria-label={uiText("清空过滤词")}
             >
               <CloseIcon size={12} />
             </button>
-          ) : null}
+          ) : <kbd class="sidebar-key-hint" aria-hidden="true">{searchHint}</kbd>}
         </div>
       </div>
 
       <div class="sidebar-section-head">
-        <span>Projects ({projects.length})</span>
+        <span class="sidebar-project-count" aria-live="polite">
+          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span>{filteredTree.length}</span>
+        </span>
         <div class="sidebar-head-actions">
           <button
             type="button"
             class="btn-ghost btn-icon-xs"
             onClick={onOpenCreateProject}
-            title="新增项目"
-            aria-label="新增项目"
+            data-tooltip={uiText("新增项目")}
+            aria-label={uiText("新增项目")}
           >
             <FolderPlusIcon size={14} />
           </button>
@@ -198,18 +227,18 @@ export function Sidebar({
             type="button"
             class="btn-ghost btn-icon-xs"
             onClick={onRefreshAll}
-            title="刷新项目与会话列表"
-            aria-label="刷新项目与会话列表"
+            data-tooltip={uiText("刷新项目与会话列表")}
+            aria-label={uiText("刷新项目与会话列表")}
           >
             <RefreshIcon size={13} />
           </button>
         </div>
       </div>
 
-      <div class="project-tree-scroll" role="tree" aria-label="项目列表">
+      <div class="project-tree-scroll">
         {filteredTree.length === 0 ? (
           <div class="session-empty-hint">
-            {trimmedQuery ? "没有匹配的项目或会话。" : "暂无项目，点击右上角文件夹图标添加本地项目。"}
+            {trimmedQuery ? uiText("没有匹配的项目或会话。") : uiText("暂无项目，点击右上角文件夹图标添加本地项目。")}
           </div>
         ) : (
           filteredTree.map(({ project, sessions }) => {
@@ -218,30 +247,32 @@ export function Sidebar({
             const isMultiFolder = project.folders.length > 1;
 
             return (
-              <div key={project.projectId} class="tree-project-group" role="treeitem" aria-expanded={isOpen}>
+              <div key={project.projectId} class="tree-project-group">
                 <div class={`tree-project-row ${isActiveProject ? "is-current" : ""}`}>
                   <button
                     type="button"
+                    class="tree-chevron-btn"
+                    aria-label={uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), project.name)}
+                    aria-expanded={isOpen}
+                    disabled={Boolean(trimmedQuery)}
+                    onClick={() => toggleProjectExpand(project.projectId)}
+                  >
+                    {isOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
+                  </button>
+                  <button
+                    type="button"
                     class="tree-project-main"
+                    aria-current={isActiveProject ? "true" : undefined}
                     onClick={() => {
                       if (!isOpen) toggleProjectExpand(project.projectId);
                       onSelectProject(project.projectId);
                     }}
-                    title={`${project.name}\n主目录：${project.cwd}${isMultiFolder ? `\n共 ${project.folders.length} 个目录` : ""}`}
+                    data-tooltip={uiText("{0}\n主目录：{1}{2}", project.name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
                   >
-                    <span
-                      class="tree-chevron-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleProjectExpand(project.projectId);
-                      }}
-                    >
-                      {isOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                    </span>
                     <FolderIcon size={14} class="tree-project-icon" />
                     <span class="tree-project-name">{project.name}</span>
                     {isMultiFolder ? (
-                      <span class="tree-folder-badge" title={`包含 ${project.folders.length} 个目录`}>
+                      <span class="tree-folder-badge" data-tooltip={uiText("包含 {0} 个目录", project.folders.length)}>
                         {project.folders.length}
                       </span>
                     ) : null}
@@ -255,8 +286,8 @@ export function Sidebar({
                         e.stopPropagation();
                         onNewSession(project.projectId);
                       }}
-                      title={`在 ${project.name} 中新建会话`}
-                      aria-label={`在 ${project.name} 中新建会话`}
+                      data-tooltip={uiText("在 {0} 中新建会话", project.name)}
+                      aria-label={uiText("在 {0} 中新建会话", project.name)}
                     >
                       <PlusIcon size={13} />
                     </button>
@@ -267,26 +298,26 @@ export function Sidebar({
                         e.stopPropagation();
                         onOpenManageProject(project);
                       }}
-                      title={`管理 ${project.name} 的目录与默认主目录`}
-                      aria-label={`管理 ${project.name}`}
+                      data-tooltip={uiText("管理 {0} 的目录与默认主目录", project.name)}
+                      aria-label={uiText("管理 {0}", project.name)}
                     >
-                      <SettingsIcon size={13} />
+                      <FolderTreeIcon size={16} />
                     </button>
                   </div>
                 </div>
 
                 {isOpen ? (
-                  <div class="tree-sessions-list" role="group">
+                  <div class="tree-sessions-list" role="group" aria-label={uiText("{0} 的会话", project.name)}>
                     {loadingSessions && sessions.length === 0 ? (
-                      <div class="tree-session-empty">读取会话中…</div>
+                      <div class="tree-session-empty">{uiText("读取会话中…")}</div>
                     ) : sessions.length === 0 ? (
-                      <div class="tree-session-empty">尚无历史会话</div>
+                      <div class="tree-session-empty">{uiText("尚无历史会话")}</div>
                     ) : (
                       sessions.map((s) => {
                         const isCurrentSession =
                           (s.activeSessionKey && s.activeSessionKey === activeSessionKey) ||
                           (activeSessionFile && s.filePath === activeSessionFile);
-                        const title = s.name || s.firstMessage;
+                        const title = s.name || s.firstMessage || uiText("未命名会话");
                         const dotClass = s.activeStatus ? `status-dot ${s.activeStatus}` : "status-dot";
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
@@ -297,10 +328,11 @@ export function Sidebar({
                             type="button"
                             class={`tree-session-item ${isCurrentSession ? "active" : ""}`}
                             onClick={() => onResumeSession(project.projectId, s.sessionId)}
-                            title={title}
+                            aria-current={isCurrentSession ? "page" : undefined}
+                            data-tooltip={title}
                           >
                             <span class="tree-session-left">
-                              {s.isActiveInWeb ? <span class={dotClass} aria-label="活跃中" /> : null}
+                              {s.isActiveInWeb ? <span class={dotClass} aria-label={uiText("活跃中")} /> : null}
                               <span class="tree-session-title">{title}</span>
                               {showFolderTag ? (
                                 <span class="tree-session-folder-tag">{s.folderName}</span>
@@ -325,7 +357,7 @@ export function Sidebar({
             type="button"
             class="footer-pill-btn"
             onClick={onToggleTheme}
-            title={themeToggleTitle}
+            data-tooltip={themeToggleTitle}
           >
             {resolvedTheme === "dark" ? <MoonIcon size={14} /> : <SunIcon size={14} />}
             <span>{themeLabel}</span>
@@ -335,27 +367,44 @@ export function Sidebar({
             type="button"
             class="footer-pill-btn"
             onClick={onOpenSettings}
-            title={`外观与排版、模型管理、Provider 认证、自定义端点与本地服务 (${settingsHint})`}
+            data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
           >
             <SlidersIcon size={13} />
-            <span>设置</span>
+            <span>{uiText("设置")}</span>
           </button>
 
           <button
             type="button"
             class="footer-pill-icon-btn"
             onClick={onOpenShortcuts}
-            title={`查看键盘快捷键 (${shortcutsHint})`}
-            aria-label={`查看键盘快捷键 (${shortcutsHint})`}
+            data-tooltip={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
+            aria-label={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
           >
             <KeyboardIcon size={14} />
           </button>
         </div>
 
-        <p class="sidebar-tui-note">
-          如需在独立终端接管会话，可直接在工作台「终端」一键切换 Pi TUI，避免外部并发写同一会话文件。
-        </p>
       </div>
-    </aside>
+    </nav>
+  );
+
+  if (!drawer) return navigation;
+
+  return (
+    <dialog
+      id="workspace-navigation"
+      class="navigation-drawer"
+      ref={drawerRef}
+      aria-label={uiText("项目与会话导航")}
+      {...({ closedby: "any" } as Record<string, string>)}
+      onClose={() => { if (!drawerRef.current?.open) onCloseMobileSidebar(); }}
+      onPointerDown={(e) => { pressedOutside.current = e.target === e.currentTarget; }}
+      onPointerUp={(e) => {
+        if (pressedOutside.current && e.target === e.currentTarget) onCloseMobileSidebar();
+        pressedOutside.current = false;
+      }}
+    >
+      {navigation}
+    </dialog>
   );
 }

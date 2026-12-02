@@ -1,0 +1,126 @@
+/* Each miniature uses the same ink, paper and accent as the full workspace. */
+[data-swatch="jade"] {
+  --canvas-light: #fff; --ink-light: #14181d; --accent-light: #136b62;
+  --canvas-dark: #0e1116; --ink-dark: #e8edf2; --accent-dark: #45beb0;
+}
+
+[data-palette="blueprint"], [data-swatch="blueprint"] {
+  --canvas-light: #f3f7fc; --ink-light: #172c46; --accent-light: #315999;
+  --canvas-dark: #121d30; --ink-dark: #e3edff; --accent-dark: #96bdff;
+}
+
+[data-palette="amber"], [data-swatch="amber"] {
+  --canvas-light: #fbf6e9; --ink-light: #382c20; --accent-light: #88511d;
+  --canvas-dark: #241e19; --ink-dark: #f4e9d7; --accent-dark: #edba75;
+}
+
+[data-palette="iris"], [data-swatch="iris"] {
+  --canvas-light: #f8f5fc; --ink-light: #31283f; --accent-light: #765293;
+  --canvas-dark: #211b2b; --ink-dark: #f0e5f9; --accent-dark: #cda5ef;
+}
+
+:root[data-palette] {
+  --rail-light: color-mix(in srgb, var(--canvas-light), var(--accent-light) 7%);
+  --rail-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 5%);
+  --surface-light: color-mix(in srgb, var(--canvas-light), white 52%);
+  --surface-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 8%);
+  --elevated-light: var(--surface-light);
+  --elevated-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 13%);
+  --surface-subtle-light: color-mix(in srgb, var(--canvas-light), var(--accent-light) 10%);
+  --surface-subtle-dark: var(--elevated-dark);
+  --muted-light: color-mix(in srgb, var(--ink-light) 73%, var(--canvas-light));
+  --muted-dark: color-mix(in srgb, var(--ink-dark) 69%, var(--canvas-dark));
+  --accent-hover-light: color-mix(in srgb, var(--accent-light), black 16%);
+  --accent-hover-dark: color-mix(in srgb, var(--accent-dark), white 16%);
+  --accent-ink-dark: var(--canvas-dark);
+  --accent-soft-light: color-mix(in srgb, var(--accent-light) 10%, transparent);
+  --accent-soft-dark: color-mix(in srgb, var(--accent-dark) 14%, transparent);
+  --focus-border-light: color-mix(in srgb, var(--accent-light) 64%, transparent);
+  --focus-border-dark: color-mix(in srgb, var(--accent-dark) 64%, transparent);
+  --focus-halo-light: var(--accent-soft-light);
+  --focus-halo-dark: var(--accent-soft-dark);
+  --code-bg-light: var(--rail-light);
+  --code-bg-dark: color-mix(in srgb, var(--canvas-dark), black 10%);
+  --user-bubble-light: var(--surface-subtle-light);
+  --user-bubble-dark: var(--surface-subtle-dark);
+  --tok-keyword-light: var(--accent-light);
+  --tok-keyword-dark: var(--accent-dark);
+  --tok-comment-light: var(--muted-light);
+  --tok-comment-dark: var(--muted-dark);
+}
+
+:root[data-palette] .project-folder-icon {
+  --folder-front: var(--accent-light);
+  --folder-back: color-mix(in srgb, var(--accent-light) 42%, white);
+}
+
+.palette-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.palette-choice, .mode-option {
+  position: relative;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.palette-choice {
+  padding: 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  --sample-paper: var(--canvas-light);
+  --sample-ink: var(--ink-light);
+  --sample-accent: var(--accent-light);
+}
+
+.palette-grid[data-mode="dark"] .palette-choice {
+  --sample-paper: var(--canvas-dark);
+  --sample-ink: var(--ink-dark);
+  --sample-accent: var(--accent-dark);
+}
+
+.palette-choice input, .mode-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.palette-choice:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.palette-choice:has(:focus-visible), .mode-option:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.palette-sample {
+  display: grid;
+  grid-template-columns: 21% 1fr;
+  background: var(--sample-paper);
+  border: 1px solid color-mix(in srgb, var(--sample-ink) 17%, transparent);
+  border-radius: 4px;
+  overflow: hidden;
+  height: 38px;
+}
+
+.sample-rail { background: color-mix(in srgb, var(--sample-paper), var(--sample-accent) 23%); }
+.sample-lines { display: grid; align-content: center; gap: 3px; padding-inline: 12%; }
+.sample-lines i { width: 72%; height: 2px; background: color-mix(in srgb, var(--sample-paper), var(--sample-ink) 52%); }
+.sample-lines i:first-child { width: 35%; height: 4px; background: var(--sample-accent); }
+.sample-lines i:last-child { width: 51%; }
+.palette-caption { display: flex; justify-content: space-between; align-items: center; padding: 5px 3px 0; font-size: .8rem; }
+.palette-caption svg { color: var(--accent); }
+
+.appearance-mode { margin: 12px 0 0; padding: 0; border: 0; }
+.appearance-mode legend { margin-bottom: 5px; font-size: .77rem; color: var(--text-muted); }
+.mode-options { display: inline-flex; gap: 3px; padding: 3px; background: var(--bg-subtle); border-radius: 7px; }
+.mode-option { padding: 4px 11px; border-radius: 5px; font-size: .8rem; }
+.mode-option:has(:checked) { color: var(--accent); background: var(--bg-surface); box-shadow: var(--shadow-sm); }
+@media (max-width: 560px) {
+  .palette-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -1,0 +1,79 @@
+import type { SessionSnapshot, WsServerMessage } from "@shared/types";
+
+/** A full snapshot can enrich the current revision. A delta must advance it. */
+export function applySessionSnapshot(current: SessionSnapshot | null, next: SessionSnapshot) {
+  return current && current.sessionKey === next.sessionKey && current.seq <= next.seq ? next : current;
+}
+
+export function applySessionEvent(current: SessionSnapshot | null, event: WsServerMessage): SessionSnapshot | null {
+  if (event.type === "snapshot") return applySessionSnapshot(current, event.snapshot);
+  if (!current || !("seq" in event) || event.sessionKey !== current.sessionKey || event.seq <= current.seq) {
+    return current;
+  }
+  const seq = event.seq;
+  switch (event.type) {
+    case "turn_delta":
+      return {
+        ...current, seq,
+        turns: current.turns.map((turn) => turn.id === event.turnId
+          ? { ...turn, assistantText: turn.assistantText + event.delta } : turn)
+      };
+    case "turns_sync":
+    case "turn_upsert": {
+      let turns;
+      if (event.type === "turns_sync") {
+        turns = event.turns;
+      } else {
+        turns = current.turns.slice();
+        const index = turns.findIndex((turn) => turn.id === event.turn.id);
+        if (index < 0) turns.push(event.turn);
+        else turns[index] = event.turn;
+      }
+      return {
+        ...current, seq, turns,
+        statusLabel: event.statusLabel,
+        isStreaming: event.isStreaming,
+        isCompacting: event.isCompacting,
+        isRetrying: event.isRetrying
+      };
+    }
+    case "state_patch":
+      return { ...current, ...event.patch, seq };
+    case "queue_update":
+      return { ...current, queue: event.queue, seq };
+    case "dialog_request":
+      return {
+        ...current, seq, statusLabel: "等待输入",
+        pendingDialogs: current.pendingDialogs.some((dialog) => dialog.id === event.dialog.id)
+          ? current.pendingDialogs : [...current.pendingDialogs, event.dialog]
+      };
+    case "dialog_resolved":
+      return { ...current, seq, pendingDialogs: current.pendingDialogs.filter((dialog) => dialog.id !== event.dialogId) };
+    case "extension_ui": {
+      if (event.action === "setStatus") {
+        const key = String(event.payload.statusKey || "");
+        const text = event.payload.statusText;
+        const extensionStatuses = { ...current.extensionStatuses };
+        if (typeof text === "string" && text) extensionStatuses[key] = text;
+        else delete extensionStatuses[key];
+        return { ...current, seq, extensionStatuses };
+      }
+      if (event.action === "setWidget") {
+        const key = String(event.payload.widgetKey || "");
+        const lines = event.payload.widgetLines;
+        const extensionWidgets = current.extensionWidgets.filter((widget) => widget.widgetKey !== key);
+        if (Array.isArray(lines)) {
+          const placement = event.payload.widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor";
+          extensionWidgets.push({ widgetKey: key, widgetLines: lines, widgetPlacement: placement });
+        }
+        return { ...current, seq, extensionWidgets };
+      }
+      return current;
+    }
+    case "process_crashed":
+      return {
+        ...current, seq, processState: "crashed", processError: event.message, statusLabel: "已中断",
+        isStreaming: false, isCompacting: false, isRetrying: false, pendingDialogs: []
+      };
+  }
+}

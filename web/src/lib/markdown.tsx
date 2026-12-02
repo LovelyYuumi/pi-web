@@ -1,11 +1,12 @@
-import { common, createLowlight } from "lowlight";
+import { uiText } from "./i18n";
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-const lowlight = createLowlight(common);
+// The Node renderer is synchronous once imported. Browsers enhance eligible fences on demand.
+let highlighter = import.meta.env.SSR ? await import("./markdown-highlight") : undefined;
 
 const LANG_ALIASES: Record<string, string> = {
   ts: "typescript",
@@ -35,72 +36,13 @@ const CALLOUT_LABELS: Record<string, { kind: string; title: string }> = {
   CAUTION: { kind: "caution", title: "警告" }
 };
 
-interface HastText {
-  type: "text";
-  value: string;
+function codeLanguage(rawLang?: string) {
+  const name = (rawLang || "").trim().split(/\s+/)[0]?.toLowerCase().replace(/[^a-z0-9_+#-]/g, "") || "";
+  return { displayLang: name || "text", canonicalLang: LANG_ALIASES[name] || name };
 }
 
-interface HastElement {
-  type: "element";
-  tagName: string;
-  properties?: { className?: string[] };
-  children?: HastNode[];
-}
-
-type HastNode = HastText | HastElement | { type: string; value?: string; children?: HastNode[] };
-
-function hastToVNode(nodes: HastNode[] | undefined, keyPrefix: string): ComponentChildren {
-  if (!nodes || nodes.length === 0) return null;
-  return nodes.map((node, i) => {
-    const key = `${keyPrefix}-${i}`;
-    if (node.type === "text") {
-      return (node as HastText).value;
-    }
-    if (node.type === "element") {
-      const el = node as HastElement;
-      const classes = Array.isArray(el.properties?.className)
-        ? el.properties!.className.filter((c) => typeof c === "string" && /^hljs-[a-z0-9_-]+$/i.test(c)).join(" ")
-        : "";
-      return (
-        <span key={key} class={classes || undefined}>
-          {hastToVNode(el.children, key)}
-        </span>
-      );
-    }
-    return "children" in node && Array.isArray(node.children) ? hastToVNode(node.children, key) : null;
-  });
-}
-
-function highlightCodeToVNode(code: string, rawLang?: string): {
-  displayLang: string;
-  canonicalLang: string;
-  content: ComponentChildren;
-} {
-  const cleaned = (rawLang || "")
-    .trim()
-    .split(/\s+/)[0]
-    ?.toLowerCase()
-    .replace(/[^a-z0-9_+#-]/g, "") || "";
-  const canonicalLang = LANG_ALIASES[cleaned] || cleaned;
-  const displayLang = cleaned || "text";
-
-  if (canonicalLang && code.length <= 16_000 && lowlight.registered(canonicalLang)) {
-    try {
-      const root = lowlight.highlight(canonicalLang, code);
-      return {
-        displayLang,
-        canonicalLang,
-        content: hastToVNode(root.children as HastNode[], "hl")
-      };
-    } catch {
-      // Fallback to plain code text
-    }
-  }
-  return {
-    displayLang,
-    canonicalLang,
-    content: code
-  };
+function canHighlight(code: string, language: string) {
+  return Boolean(code && language && language !== "text" && language !== "plaintext" && code.length <= 16_000);
 }
 
 function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string }) {
@@ -108,7 +50,22 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
   const [softWrap, setSoftWrap] = useState(false);
   const [previewMd, setPreviewMd] = useState(false);
 
-  const { displayLang, canonicalLang, content } = highlightCodeToVNode(code, lang);
+  const { displayLang, canonicalLang } = codeLanguage(lang);
+  const eligible = canHighlight(code, canonicalLang);
+  const [ready, setReady] = useState(Boolean(highlighter));
+  useEffect(() => {
+    if (!eligible || ready) return;
+    let mounted = true;
+    void import("./markdown-highlight").then((module) => {
+      highlighter = module;
+      if (mounted) setReady(true);
+    }).catch(() => { /* The plain source and code actions stay usable offline. */ });
+    return () => { mounted = false; };
+  }, [eligible, ready]);
+  const content = useMemo(
+    () => ready && eligible && highlighter ? highlighter.highlightCode(code, canonicalLang) : code,
+    [code, canonicalLang, eligible, ready]
+  );
   const isMarkdownFence = canonicalLang === "markdown";
 
   const copyCode = async () => {
@@ -131,9 +88,9 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
               type="button"
               class={`md-code-btn ${previewMd ? "is-active" : ""}`}
               onClick={() => setPreviewMd((v) => !v)}
-              title={previewMd ? "切回 Markdown 源码" : "渲染为富文本排版预览"}
+              data-tooltip={previewMd ? uiText("切回 Markdown 源码") : uiText("渲染为富文本排版预览")}
             >
-              {previewMd ? "源码" : "预览排版"}
+              {previewMd ? uiText("源码") : uiText("预览排版")}
             </button>
           ) : null}
           {!previewMd ? (
@@ -141,18 +98,18 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
               type="button"
               class={`md-code-btn ${softWrap ? "is-active" : ""}`}
               onClick={() => setSoftWrap((v) => !v)}
-              title={softWrap ? "切回横向滚动" : "自动换行"}
+              data-tooltip={softWrap ? uiText("切回横向滚动") : uiText("自动换行")}
             >
-              {softWrap ? "横向" : "换行"}
+              {softWrap ? uiText("横向") : uiText("换行")}
             </button>
           ) : null}
           <button
             type="button"
             class="md-code-btn"
             onClick={() => void copyCode()}
-            title="复制代码"
+            data-tooltip={uiText("复制代码")}
           >
-            {copied ? "已复制" : "复制"}
+            {copied ? uiText("已复制") : uiText("复制")}
           </button>
         </div>
       </div>
@@ -174,7 +131,8 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
 
 function MdCodeBlock({ lang, code }: { lang?: string; code: string }) {
   if (!IS_BROWSER) {
-    const { displayLang, canonicalLang, content } = highlightCodeToVNode(code, lang);
+    const { displayLang, canonicalLang } = codeLanguage(lang);
+    const content = highlighter && canHighlight(code, canonicalLang) ? highlighter.highlightCode(code, canonicalLang) : code;
     return (
       <div class="md-code-block">
         <div class="md-code-header">
@@ -241,7 +199,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string): Component
         const safe = isSafeHref(link.href);
         if (!safe) {
           return (
-            <span key={key} title="已屏蔽不安全链接">
+            <span key={key} data-tooltip={uiText("已屏蔽不安全链接")}>
               {renderInline(link.tokens, key)}
             </span>
           );
@@ -255,7 +213,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string): Component
       case "image": {
         // Do not auto-fetch untrusted remote images from model markdown; render alt text safely.
         const img = tok as Tokens.Image;
-        return <span key={key} class="md-img-alt">[图片: {img.text || "image"}]</span>;
+        return <span key={key} class="md-img-alt">{uiText("[图片: ")}{img.text || "image"}]</span>;
       }
       case "html":
         // Treat raw HTML strictly as untrusted literal text
@@ -319,7 +277,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
         if (callout) {
           return (
             <aside key={key} class={`md-callout is-${callout.kind}`}>
-              <div class="md-callout-title">{callout.title}</div>
+              <div class="md-callout-title">{uiText(callout.title)}</div>
               <div class="md-callout-body">{renderBlocks(callout.restTokens, key)}</div>
             </aside>
           );
@@ -349,7 +307,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
         const t = tok as Tokens.Table;
         const aligns = Array.isArray(t.align) ? t.align : [];
         return (
-          <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label="数据表格">
+          <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label={uiText("数据表格")}>
             <table>
               <thead>
                 <tr>

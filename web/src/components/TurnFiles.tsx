@@ -19,10 +19,10 @@ function changedFiles(turn: Turn, cwd: string) {
   const files = new Map<string, ChangedFile>();
   for (const call of turn.toolCalls) {
     if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
-    const path = toolPath(cwd, call.filePath);
+    const path = toolPath(cwd, call.fileChange.groupPath ?? call.filePath);
     const key = workspacePathKey(path);
     const file = files.get(key) ?? { path, name: workspaceRelative(cwd, path) ?? path, revision: "", hasDiff: false, counted: true, added: 0, removed: 0 };
-    file.revision = call.toolCallId;
+    file.revision = call.outputKey ?? call.toolCallId;
     if (call.fileChange.lines) {
       file.hasDiff = true;
       file.added += call.fileChange.lines.added;

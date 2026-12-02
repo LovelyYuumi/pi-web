@@ -134,11 +134,13 @@ export type TurnStatus = "running" | "waiting_input" | "completed" | "interrupte
 
 export interface TurnToolCall {
   toolCallId: string;
+  /** Unique output lookup key when the provider has reused its call ID. */
+  outputKey?: string;
   toolName: string;
   argsPreview: string;
   filePath?: string;
   /** Set only when Pi confirms a successful edit or write. */
-  fileChange?: { lines?: { added: number; removed: number } };
+  fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;

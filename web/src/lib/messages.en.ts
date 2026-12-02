@@ -735,6 +735,7 @@ export const english: Readonly<Record<string, string>> = {
   "终端命令的文件改动未单独记录。": "File changes made by shell commands are not tracked individually.",
   "查看工作区变更": "Review workspace changes",
   "模型请求失败": "The model request failed.",
+  "无法读取 Git 差异，请确认目录属于 Git 工作区。": "Could not read Git changes. Check that the folder belongs to a Git worktree.",
   "工作区差异": "Workspace diff",
   "本轮编辑差异": "Recorded edits",
   "无法读取本轮差异，点击重试": "Could not load recorded edits. Retry",

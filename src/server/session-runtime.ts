@@ -1,3 +1,4 @@
+import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import crypto from "node:crypto";
@@ -105,7 +106,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.cwd = options.cwd;
     this.aggregator = new TurnAggregator({
       resolveEditTarget: (path) => {
-        try { return realpathSync(resolve(this.cwd, path)); } catch { return undefined; }
+        try { return realpathSync.native(resolve(this.cwd, path)); } catch { return undefined; }
       }
     });
     this.projectName = options.projectName;
@@ -114,7 +115,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get isBusy(): boolean {
-    return this.isStreaming || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
+    return Boolean(this.tuiTerminalId) || this.isStreaming || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
   }
 
   get waitingInput(): boolean {
@@ -142,6 +143,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   touch(): void {
     this.lastActivityAt = Date.now();
     this.emit("activity", this.sessionKey);
+  }
+
+  async attachViewer(): Promise<void> {
+    this.touch();
+    if (!this.tuiTerminalId) await this.ensureStarted();
   }
 
   async ensureStarted(): Promise<void> {
@@ -342,7 +348,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     };
   }
 
-  getFileEdits(turnId: string, absolutePath: string, target: { path: string; unchangedSince: number }) {
+  getFileEdits(turnId: string, absolutePath: string, target: RecordedEditTarget) {
     return this.aggregator.getFileEdits(turnId, absolutePath, this.cwd, target);
   }
 
@@ -1092,12 +1098,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     approveMode?: "approve" | "no-approve";
   }> {
     this.touch();
-    if (this.isBusy || this.waitingInput) {
-      throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换为 Pi TUI");
-    }
-    if (this.tuiTerminalId) {
-      throw new Error("当前会话已由 Pi TUI 接管");
-    }
+    if (this.tuiTerminalId) throw new Error("当前会话已由 Pi TUI 接管");
+    if (this.isBusy) throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换为 Pi TUI");
     await this.ensureStarted();
     const meta = {
       sessionFile: this.sessionFile,

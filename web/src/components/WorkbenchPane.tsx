@@ -37,8 +37,8 @@ import {
 } from "./Icons";
 
 export type WorkbenchOpenRequest =
-  | { type: "file"; folderId: string; relPath: string; seq: number }
-  | { type: "diff"; folderId: string; relPath: string; seq: number }
+  | { type: "file"; projectId: string; folderId: string; relPath: string; seq: number }
+  | { type: "diff"; projectId: string; folderId: string; relPath: string; seq: number }
   | { type: "terminal" | "changes"; seq: number };
 
 export interface WorkbenchTab {
@@ -53,6 +53,7 @@ interface WorkbenchPaneProps {
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
   openRequest: WorkbenchOpenRequest | null;
+  onRequestHandled: (seq: number) => void;
   terminalDockMode: "pinned" | "unpinned";
   terminalActive: boolean;
   onPinTerminal: () => void;
@@ -153,6 +154,7 @@ export function WorkbenchPane({
   project,
   snapshot,
   openRequest,
+  onRequestHandled,
   terminalDockMode,
   terminalActive,
   onPinTerminal,
@@ -184,25 +186,6 @@ export function WorkbenchPane({
   const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState("");
 
-  // Reset per-project cached views when switching project
-  useEffect(() => {
-    setDynamicTabs([]);
-    setActiveTabId("overview");
-    setTreeCache({});
-    setFilePreviews({});
-    setDiffPreviews({});
-    setTabErrors({});
-    gitRequest.current++;
-    setGitFolders([]);
-    setGitLoading(false);
-    if (project) {
-      const initialExpanded: Record<string, boolean> = {};
-      initialExpanded[`${project.defaultFolderId}:`] = true;
-      setExpandedDirs(initialExpanded);
-      void loadTreeNode(project.projectId, project.defaultFolderId, "");
-    }
-  }, [project?.projectId]);
-
   const loadTreeNode = useCallback(async (projectId: string, folderId: string, relPath: string) => {
     const key = `${folderId}:${relPath}`;
     try {
@@ -212,6 +195,12 @@ export function WorkbenchPane({
       // ignore tree node read error
     }
   }, []);
+
+  useEffect(() => {
+    if (!project) return;
+    setExpandedDirs(prev => ({ ...prev, [`${project.defaultFolderId}:`]: true }));
+    void loadTreeNode(project.projectId, project.defaultFolderId, "");
+  }, [project?.projectId, project?.defaultFolderId, loadTreeNode]);
 
   const refreshGit = useCallback(async (projectId: string) => {
     const request = ++gitRequest.current;
@@ -293,6 +282,8 @@ export function WorkbenchPane({
   // Handle external open requests (e.g. clicking file chip inside chat turns or Cmd+J terminal)
   useEffect(() => {
     if (!openRequest) return;
+    onRequestHandled(openRequest.seq);
+    if ("projectId" in openRequest && openRequest.projectId !== project?.projectId) return;
     if (openRequest.type === "terminal" || openRequest.type === "changes") {
       setActiveTabId(openRequest.type);
       if (openRequest.type === "changes" && project) void refreshGit(project.projectId);

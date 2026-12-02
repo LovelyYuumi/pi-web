@@ -27,8 +27,8 @@ function describeTurnFallback(turn: Turn): string {
   if (turn.status === "running" || turn.status === "waiting_input") {
     return serverText(turn.liveStatusText) || uiText("正在生成回答…");
   }
-  if (turn.errorMessage) {
-    return uiText("出错：{0}", turn.errorMessage);
+  if (turn.errorMessage || turn.status === "error") {
+    return uiText("出错：{0}", turn.errorMessage || uiText("模型请求失败"));
   }
   if (turn.stats.toolCallCount > 0) {
     return uiText("调用了 {0} 次工具", turn.stats.toolCallCount);

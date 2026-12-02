@@ -411,7 +411,7 @@ export class RuntimeManager {
           folderId: fr.folder.folderId,
           folderName: fr.folder.name,
           isActiveInWeb: Boolean(
-            active && active.currentProcessState !== "reclaimed" && active.currentProcessState !== "stopped"
+            active && active.currentProcessState !== "reclaimed" && (active.currentProcessState !== "stopped" || active.currentTuiTerminalId)
           ),
           activeSessionKey: active?.sessionKey,
           activeStatus: summary
@@ -434,7 +434,7 @@ export class RuntimeManager {
    * - Else if it has an active ready draft/resumed runtime, attach to it.
    * - Otherwise open a fresh draft session in the project's primary folder.
    */
-  async openProjectDefaultSession(projectId: string): Promise<SessionRuntime> {
+  async openProjectDefaultSession(projectId: string, draftKeys?: ReadonlyMap<string, string>): Promise<SessionRuntime> {
     const record = this.projects.get(projectId);
     if (record) {
       record.project.lastOpenedAt = Date.now();
@@ -442,22 +442,27 @@ export class RuntimeManager {
     }
 
     const projectRuntimes = Array.from(this.runtimes.values()).filter(
-      (rt) => rt.projectId === projectId && rt.currentProcessState !== "stopped"
+      (rt) => rt.projectId === projectId && (rt.currentProcessState !== "stopped" || rt.currentTuiTerminalId)
     );
 
     const busy = projectRuntimes.find((rt) => rt.isBusy);
     if (busy) {
-      await busy.ensureStarted();
+      await busy.attachViewer();
       return busy;
     }
 
     const ready = projectRuntimes.sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
-    if (ready && ready.currentProcessState !== "reclaimed") {
-      await ready.ensureStarted();
+    if (ready && ready.currentProcessState !== "reclaimed" && !ready.isUnusedDraft) {
+      await ready.attachViewer();
       return ready;
     }
 
-    return this.createDraftSession(projectId);
+    const folderId = ready?.isUnusedDraft
+      ? record?.project.folders.find(folder => folder.path === ready.cwd)?.folderId
+      : record?.project.defaultFolderId;
+    const previous = folderId && draftKeys?.get(folderId);
+    const fallback = ready?.isUnusedDraft && ready.currentProcessState !== "reclaimed" ? ready.sessionKey : undefined;
+    return this.createDraftSession(projectId, folderId, previous || fallback);
   }
 
   async createDraftSession(projectId: string, folderId?: string, previousDraftKey?: string): Promise<SessionRuntime> {
@@ -532,11 +537,16 @@ export class RuntimeManager {
       throw new Error(`在当前项目中找不到指定的会话：${sessionIdOrFile}`);
     }
 
-    const fileKey = `${projectId}:${resolve(matchedMeta.filePath)}`;
-    const existingKey = this.sessionFileIndex.get(fileKey);
-    if (existingKey && this.runtimes.has(existingKey)) {
-      const existing = this.runtimes.get(existingKey)!;
-      await existing.ensureStarted();
+    const file = resolve(matchedMeta.filePath);
+    const fileKey = `${projectId}:${file}`;
+    const indexedKey = this.sessionFileIndex.get(fileKey);
+    // A draft may receive its native file after the first prompt, after registration.
+    const existing = (indexedKey && this.runtimes.get(indexedKey)) || Array.from(this.runtimes.values()).find(rt =>
+      rt.projectId === projectId && (rt.currentSessionFile ? resolve(rt.currentSessionFile) === file
+        : rt.cwd === ownerFolder.folder.path && rt.currentSessionId === matchedMeta.sessionId));
+    if (existing) {
+      this.sessionFileIndex.set(fileKey, existing.sessionKey);
+      await existing.attachViewer();
       return existing;
     }
 
@@ -568,7 +578,7 @@ export class RuntimeManager {
 
   getActiveSummaries(): ActiveSessionSummary[] {
     return Array.from(this.runtimes.values())
-      .filter((rt) => rt.currentProcessState !== "reclaimed" && rt.currentProcessState !== "stopped")
+      .filter(rt => rt.currentProcessState !== "reclaimed" && (rt.currentProcessState !== "stopped" || rt.currentTuiTerminalId))
       .map((rt) => rt.getSummary());
   }
 

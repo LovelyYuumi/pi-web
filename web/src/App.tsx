@@ -170,6 +170,9 @@ export function App() {
   const lastPromotedToastIdRef = useRef<string>("");
   const draftSeqRef = useRef(0);
   const wbReqSeqRef = useRef(0);
+  const consumeWorkbenchRequest = useCallback((seq: number) => {
+    setWbOpenReq(request => request?.seq === seq ? null : request);
+  }, []);
   const navigationSeqRef = useRef(0);
   const unfinishedByFolder = useRef(new Map<string, string>());
   const restartingRef = useRef(false);
@@ -447,6 +450,21 @@ export function App() {
     }
   }, []);
 
+  const openProjectForTab = useCallback((project: RegisteredProject) => {
+    const draftKeysByFolder: Record<string, string> = {};
+    for (const folder of project.folders) {
+      const key = unfinishedByFolder.current.get(JSON.stringify([project.projectId, folder.path]));
+      if (key) draftKeysByFolder[folder.folderId] = key;
+    }
+    return openProjectDefault(project.projectId, draftKeysByFolder);
+  }, []);
+
+  const showSession = useCallback((next: SessionSnapshot) => {
+    setCurrentProjectId(next.projectId);
+    setSnapshot(current => current?.sessionKey === next.sessionKey ? applySessionSnapshot(current, next) : next);
+    history.replaceState(null, "", `#project=${encodeURIComponent(next.projectId)}`);
+  }, []);
+
   const loadWorkspace = useCallback(
     async (preferredProjectId?: string) => {
       const res = await fetchProjects();
@@ -454,25 +472,17 @@ export function App() {
       if (res.sessionsByProject) {
         setSessionsByProject(res.sessionsByProject);
       }
-      const targetProjectId =
-        (preferredProjectId && res.projects.some((p) => p.projectId === preferredProjectId)
-          ? preferredProjectId
-          : res.projects[0]?.projectId) || "";
-
-      if (!targetProjectId) {
+      const target = res.projects.find(project => project.projectId === preferredProjectId) ?? res.projects[0];
+      if (!target) {
         setCurrentProjectId("");
         setSnapshot(null);
         return;
       }
-      setCurrentProjectId(targetProjectId);
-      const opened = await openProjectDefault(targetProjectId);
-      setSnapshot(opened.snapshot);
-      if (!res.sessionsByProject) {
-        void refreshSessionsList(targetProjectId);
-      }
-      history.replaceState(null, "", `#project=${encodeURIComponent(targetProjectId)}`);
+      const opened = await openProjectForTab(target);
+      showSession(opened.snapshot);
+      if (!res.sessionsByProject) void refreshSessionsList(target.projectId);
     },
-    [refreshSessionsList]
+    [openProjectForTab, showSession, refreshSessionsList]
   );
 
   useEffect(() => {
@@ -655,9 +665,7 @@ export function App() {
     try {
       const { snapshot: next } = await open();
       if (seq !== navigationSeqRef.current) return;
-      setCurrentProjectId(projectId);
-      setSnapshot(next);
-      history.replaceState(null, "", `#project=${encodeURIComponent(projectId)}`);
+      showSession(next);
       returnToConversation();
       await refreshSessionsList(projectId);
     } catch (err) {
@@ -673,7 +681,8 @@ export function App() {
       returnToConversation();
       return;
     }
-    return navigateToSession(projectId, () => openProjectDefault(projectId), uiText("打开项目失败"));
+    const project = projects.find(item => item.projectId === projectId);
+    if (project) return navigateToSession(projectId, () => openProjectForTab(project), uiText("打开项目失败"));
   };
 
   const handleNewSession = (projectId = currentProjectId, folderId?: string) => {
@@ -692,14 +701,17 @@ export function App() {
     folders: string[];
     defaultFolderPath?: string;
   }) => {
+    const seq = ++navigationSeqRef.current;
     const res = await createProject(payload);
     await refreshAllProjectsAndSessions();
-    setCurrentProjectId(res.project.projectId);
-    history.replaceState(null, "", `#project=${encodeURIComponent(res.project.projectId)}`);
-    const opened = await openProjectDefault(res.project.projectId);
-    setSnapshot(opened.snapshot);
-    returnToConversation();
-    await refreshSessionsList(res.project.projectId);
+    if (seq === navigationSeqRef.current) {
+      const opened = await openProjectForTab(res.project);
+      if (seq === navigationSeqRef.current) {
+        showSession(opened.snapshot);
+        returnToConversation();
+        await refreshSessionsList(res.project.projectId);
+      }
+    }
     pushToast(uiText("已创建项目「{0}」", res.project.name), "info");
   };
 
@@ -850,6 +862,7 @@ export function App() {
       setWorkbenchOpen(true);
       setWbOpenReq({
         type,
+        projectId: currentProj.projectId,
         folderId: target.folder.folderId,
         relPath: target.relPath,
         seq: ++wbReqSeqRef.current
@@ -1272,10 +1285,11 @@ export function App() {
             aria-label={uiText("调整工作台宽度")}
             onPointerDown={startResizeWorkbench}
           />
-          <WorkbenchPane
+          <WorkbenchPane key={snapshot.projectId}
             project={currentProject}
             snapshot={snapshot}
             openRequest={wbOpenReq}
+            onRequestHandled={consumeWorkbenchRequest}
             terminalDockMode={terminalDockMode}
             terminalActive={terminalPtyRunning || Boolean(snapshot.tuiTerminalId)}
             onPinTerminal={openTerminalPinned}

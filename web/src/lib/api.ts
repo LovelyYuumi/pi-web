@@ -236,10 +236,10 @@ export function fetchProjectSessions(projectId: string): Promise<{ project: Regi
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
 }
 
-export function openProjectDefault(projectId: string): Promise<{ snapshot: SessionSnapshot }> {
+export function openProjectDefault(projectId: string, draftKeysByFolder?: Record<string, string>): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/open`, {
     method: "POST",
-    body: JSON.stringify({})
+    body: JSON.stringify({ draftKeysByFolder })
   });
 }
 

@@ -1,3 +1,4 @@
+import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
@@ -189,9 +190,13 @@ export class TurnAggregator {
   private readonly nowMs: () => number;
   private turns: Turn[] = [];
   private toolOutputs = new Map<string, { fullBuffered: string; totalBytes: number; truncated: boolean }>();
-  private readonly startedEditTargets = new Map<string, string>();
+  private readonly pathsByTarget = new WeakMap<Turn, Map<string, string>>();
+  private readonly callsByTurn = new WeakMap<Turn, Map<string, TurnToolCall>>();
+  private readonly usedOutputKeys = new Set<string>();
+  private toolKeySequence = 0;
+  private readonly startedEditTargets = new WeakMap<TurnToolCall, string>();
   private readonly resolveEditTarget?: (path: string) => string | undefined;
-  private readonly editPreviews = new Map<string, {
+  private readonly editPreviews = new WeakMap<TurnToolCall, {
     text: string; truncated: boolean; target?: string; recordedAt?: number
   }>();
   private turnSeq = 0;
@@ -265,7 +270,7 @@ export class TurnAggregator {
     };
   }
 
-  getFileEdits(turnId: string, absolutePath: string, cwd: string, target: { path: string; unchangedSince: number }) {
+  getFileEdits(turnId: string, absolutePath: string, cwd: string, target: RecordedEditTarget) {
     const turn = this.turns.find((item) => item.id === turnId);
     if (!turn) return null;
     const parts: string[] = [];
@@ -273,8 +278,8 @@ export class TurnAggregator {
     let bytes = 0;
     let truncated = false;
     for (const call of turn.toolCalls) {
-      if (!call.fileChange || !call.filePath || workspacePathKey(toolPath(cwd, call.filePath)) !== workspacePathKey(absolutePath)) continue;
-      const preview = this.editPreviews.get(call.toolCallId);
+      if (!call.fileChange || !call.filePath || workspacePathKey(toolPath(cwd, call.fileChange.groupPath ?? call.filePath)) !== workspacePathKey(absolutePath)) continue;
+      const preview = this.editPreviews.get(call);
       const verified = preview?.target ? workspacePathKey(preview.target) === workspacePathKey(target.path)
         : preview?.recordedAt !== undefined && preview.recordedAt >= target.unchangedSince;
       if (!preview || !verified) {
@@ -295,8 +300,8 @@ export class TurnAggregator {
   loadFromAgentMessages(messages: Array<Record<string, unknown>>): void {
     this.turns = [];
     this.toolOutputs.clear();
-    this.editPreviews.clear();
-    this.startedEditTargets.clear();
+    this.usedOutputKeys.clear();
+    this.toolKeySequence = 0;
     this.activeTurnId = null;
     this.awaitingOptimisticUserMessage = false;
     this.activeStepTiming = null;
@@ -408,20 +413,7 @@ export class TurnAggregator {
               text: b.thinking
             });
           } else if (b.type === "toolCall" && typeof b.id === "string" && typeof b.name === "string") {
-            if (!current.toolCalls.some((tc) => tc.toolCallId === b.id)) {
-              current.toolCalls.push({
-                toolCallId: b.id,
-                toolName: b.name,
-                argsPreview: formatArgsPreview(b.arguments),
-                filePath: extractFilePath(b.arguments),
-                status: "completed",
-                previewText: "",
-                totalBytes: 0,
-                bufferedBytes: 0,
-                truncated: false,
-                isError: false
-              });
-            }
+            this.addToolCall(current, b.id, b.name, b.arguments, "completed");
           }
         }
         if (textParts.length > 0) {
@@ -461,7 +453,7 @@ export class TurnAggregator {
         const toolCallId = typeof msg.toolCallId === "string" ? msg.toolCallId : `tool_${ts}`;
         const toolName = typeof msg.toolName === "string" ? msg.toolName : "tool";
         const resultText = extractTextContent(msg.content);
-        this.storeToolResult(current, toolCallId, toolName, undefined, resultText, Boolean(msg.isError), undefined, msg.details, typeof msg.timestamp === "number" ? msg.timestamp : undefined);
+        this.storeToolResult(current, toolCallId, toolName, undefined, resultText, Boolean(msg.isError), undefined, msg.details, typeof msg.timestamp === "number" ? msg.timestamp : -Infinity);
         recomputeStats(current);
       }
     }
@@ -499,6 +491,24 @@ export class TurnAggregator {
     return turn;
   }
 
+  private addToolCall(turn: Turn, id: string, name: string, args: unknown, status: TurnToolCall["status"]) {
+    // Some providers reuse IDs across assistant steps. Keep their original ID for
+    // correlation and reserve a separate lookup key only when an ID collides.
+    let outputKey = id;
+    while (this.usedOutputKeys.has(outputKey)) outputKey = `${id}~${++this.toolKeySequence}`;
+    this.usedOutputKeys.add(outputKey);
+    const call: TurnToolCall = {
+      toolCallId: id, ...(outputKey !== id && { outputKey }), toolName: name, status,
+      argsPreview: formatArgsPreview(args), filePath: extractFilePath(args),
+      previewText: "", totalBytes: 0, bufferedBytes: 0, truncated: false, isError: false
+    };
+    turn.toolCalls.push(call);
+    const latest = this.callsByTurn.get(turn) ?? new Map<string, TurnToolCall>();
+    latest.set(id, call);
+    this.callsByTurn.set(turn, latest);
+    return call;
+  }
+
   private storeToolResult(
     turn: Turn,
     toolCallId: string,
@@ -512,46 +522,40 @@ export class TurnAggregator {
   ): void {
     const buffered = clipUtf8(rawText, MAX_TOOL_BUFFER_BYTES);
     const preview = clipUtf8(buffered.text, PREVIEW_BYTES);
-    this.toolOutputs.set(toolCallId, {
-      fullBuffered: buffered.text,
-      totalBytes: buffered.totalBytes,
-      truncated: buffered.truncated
+    const tc = this.callsByTurn.get(turn)?.get(toolCallId)
+      ?? this.addToolCall(turn, toolCallId, toolName, args, "running");
+    this.toolOutputs.set(tc.outputKey ?? tc.toolCallId, {
+      fullBuffered: buffered.text, totalBytes: buffered.totalBytes, truncated: buffered.truncated
     });
-
-    let tc = turn.toolCalls.find((x) => x.toolCallId === toolCallId);
-    if (!tc) {
-      tc = {
-        toolCallId,
-        toolName,
-        argsPreview: formatArgsPreview(args),
-        filePath: extractFilePath(args),
-        status: isError ? "error" : "completed",
-        previewText: preview.text,
-        totalBytes: buffered.totalBytes,
-        bufferedBytes: Buffer.byteLength(buffered.text, "utf8"),
-        truncated: buffered.truncated,
-        isError,
-        durationMs
-      };
-      turn.toolCalls.push(tc);
-    } else {
-      tc.status = isError ? "error" : "completed";
-      tc.previewText = preview.text;
-      tc.totalBytes = buffered.totalBytes;
-      tc.bufferedBytes = Buffer.byteLength(buffered.text, "utf8");
-      tc.truncated = buffered.truncated;
-      tc.isError = isError;
-      if (durationMs !== undefined) tc.durationMs = durationMs;
-    }
+    tc.status = isError ? "error" : "completed";
+    tc.previewText = preview.text;
+    tc.totalBytes = buffered.totalBytes;
+    tc.bufferedBytes = Buffer.byteLength(buffered.text, "utf8");
+    tc.truncated = buffered.truncated;
+    tc.isError = isError;
+    if (durationMs !== undefined) tc.durationMs = durationMs;
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
     tc.fileChange = !isError && tc.filePath ? recordedFileChange(tc.toolName, diff) : undefined;
-    if (tc.fileChange?.lines && diff && tc.filePath) {
-      const initial = this.startedEditTargets.get(toolCallId);
-      const target = initial && this.resolveEditTarget?.(tc.filePath) === initial ? initial : undefined;
-      this.editPreviews.set(toolCallId, { ...clipUtf8(diff, 32 * 1024), target, recordedAt });
+    if (tc.fileChange && tc.filePath) {
+      // Historical results contain only the supplied path. Live results can also
+      // identify aliases without exposing their resolved filesystem paths.
+      const resolved = recordedAt === undefined ? this.resolveEditTarget?.(tc.filePath) : undefined;
+      const initial = this.startedEditTargets.get(tc);
+      const target = initial === resolved || tc.toolName === "write" ? resolved : undefined;
+      if (target) {
+        const paths = this.pathsByTarget.get(turn) ?? new Map<string, string>();
+        const key = workspacePathKey(target);
+        const first = paths.get(key);
+        if (first && first !== tc.filePath) tc.fileChange.groupPath = first;
+        paths.set(key, first ?? tc.filePath);
+        this.pathsByTarget.set(turn, paths);
+      }
+      if (tc.fileChange.lines && diff) {
+        this.editPreviews.set(tc, { ...clipUtf8(diff, 32 * 1024), target, recordedAt });
+      }
     }
-    this.startedEditTargets.delete(toolCallId);
+    this.startedEditTargets.delete(tc);
   }
 
   /**
@@ -890,24 +894,11 @@ export class TurnAggregator {
       const toolCallId = String(event.toolCallId || "");
       const toolName = String(event.toolName || "tool");
       const args = event.args;
-      if (toolName === "edit") {
-        const path = extractFilePath(args);
-        const target = path && this.resolveEditTarget?.(path);
-        if (target) this.startedEditTargets.set(toolCallId, target);
-      }
-      if (!turn.toolCalls.some((tc) => tc.toolCallId === toolCallId)) {
-        turn.toolCalls.push({
-          toolCallId,
-          toolName,
-          argsPreview: formatArgsPreview(args),
-          filePath: extractFilePath(args),
-          status: "running",
-          previewText: "",
-          totalBytes: 0,
-          bufferedBytes: 0,
-          truncated: false,
-          isError: false
-        });
+      const previous = this.callsByTurn.get(turn)?.get(toolCallId);
+      const call = previous?.status === "running" ? previous : this.addToolCall(turn, toolCallId, toolName, args, "running");
+      if (toolName === "edit" && call.filePath) {
+        const target = this.resolveEditTarget?.(call.filePath);
+        if (target) this.startedEditTargets.set(call, target);
       }
       turn.liveStatusText = describeToolAction(toolName, args);
       recomputeStats(turn);
@@ -918,7 +909,7 @@ export class TurnAggregator {
       const turn = this.getActiveTurn();
       if (!turn) return {};
       const toolCallId = String(event.toolCallId || "");
-      const tc = turn.toolCalls.find((x) => x.toolCallId === toolCallId);
+      const tc = this.callsByTurn.get(turn)?.get(toolCallId);
       if (tc && event.partialResult && typeof event.partialResult === "object") {
         const partial = extractTextContent((event.partialResult as Record<string, unknown>).content);
         const clipped = clipUtf8(partial, PREVIEW_BYTES);

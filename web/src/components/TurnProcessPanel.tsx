@@ -124,14 +124,15 @@ export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPa
             <div class="field-label">{uiText("工具调用记录（共 ")}{turn.stats.toolCallCount}{uiText(" 次")}{turn.stats.toolErrorCount > 0 ? uiText("，{0} 次出错", turn.stats.toolErrorCount) : ""}）
             </div>
             {turn.toolCalls.map((tc) => {
-              const extra = expandedOutputs[tc.toolCallId];
+              const key = tc.outputKey ?? tc.toolCallId;
+              const extra = expandedOutputs[key];
               const displayOutput = extra ? `${tc.previewText}${extra.text}` : tc.previewText;
               const shownBytes = tc.previewText ? (extra ? 4096 + extra.text.length : tc.previewText.length) : 0;
               const moreAvailableInBuffer =
                 tc.bufferedBytes > 4096 && (!extra || extra.hasMore);
 
               return (
-                <div key={tc.toolCallId} class="tool-item">
+                <div key={key} class="tool-item">
                   <div class="tool-item-head">
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
                       <span class="tool-name">{tc.toolName}</span>
@@ -174,7 +175,7 @@ export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPa
                           type="button"
                           class="btn-secondary"
                           disabled={extra?.loading}
-                          onClick={() => void loadMoreOutput(tc.toolCallId)}
+                          onClick={() => void loadMoreOutput(key)}
                         >
                           {extra?.loading ? uiText("加载中…") : uiText("加载更多输出")}
                         </button>

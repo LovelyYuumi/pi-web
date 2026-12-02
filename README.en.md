@@ -99,7 +99,7 @@ pi-web update
 ### Resuming CLI Sessions & Built-in TUI Takeover
 - Select any past session in the left sidebar to resume it; Pi native JSONL remains the single source of truth.
 - Choose Simplified Chinese or English in Settings → Appearance or on the pairing screen. The preference is saved in this browser. Chat content, filenames, and terminal output retain their original language.
-- At the end of a reply, Files changed lists the files Pi successfully edited or wrote during that turn. Open a filename for a preview, expand Recorded edits for the original edit, or use Workspace diff for the current Git changes. Repeated edits share one row and their line counts are cumulative. Whole-file writes without a baseline show the filename only. Turns that ran shell commands also link to the workspace Changes tab, which includes manual edits. Restored previews are shown only when the original file identity can be verified.
+- At the end of a reply, Files changed lists the files Pi successfully edited or wrote during that turn. Open a filename for a preview, expand Recorded edits for the original edit, or use Workspace diff for the current Git changes. Repeated edits share one row and their line counts are cumulative. Live edits can also combine verified path aliases. Restored history groups by the paths Pi recorded. Whole-file writes without a baseline show the filename only. Turns that ran shell commands also link to the workspace Changes tab, which includes manual edits. Restored previews are shown only when the original file identity can be verified.
 - Each session keeps its own unsent text and images when you switch conversations in the same tab. Choosing New Session again in the same project and working folder also restores its unsent first message. Reloading or closing the page clears these drafts.
 - **Built-in vs. external TUI**: Inside the Workbench `Terminal` tab, click **Pi TUI Takeover** to hand the active session off to an interactive native `pi` TUI and auto-resume in the browser on exit. If the session is already open in an external standalone terminal `pi` process, exit that external TUI first to prevent concurrent writes to the same JSONL file.
 
@@ -129,7 +129,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 **v0.2.0** adds per-turn file review, Simplified Chinese and English interfaces, four color palettes, and themed selection menus. It also restores unsent drafts across chats and fixes stale updates during rapid navigation. [Full changelog](CHANGELOG.md)
 
-- **Baseline First Release**: **`v0.1.0`** (`package.json` `"version": "0.1.0"`).
+- **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):
   - **Patch (`0.1.x`)**: bug fixes, UI/quota refinements, docs, and test updates.
   - **Minor (`0.x.0`)**: backward-compatible features and new capabilities.

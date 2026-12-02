@@ -149,6 +149,51 @@ describe("TurnAggregator", () => {
     expect(agg.getFileEdits(agg.getTurns()[1]!.id, "/project/src/main.ts", "/project", target)).toBeNull();
   });
 
+  it("keeps repeated provider call IDs distinct across assistant steps and user turns", () => {
+    const agg = new TurnAggregator({ resolveEditTarget: () => "/repo/a.ts" });
+    const target = { path: "/repo/a.ts", unchangedSince: 0 };
+    const messages: Array<Record<string, unknown>> = [];
+    for (const [turn, edits] of [["first", ["one", "two"]], ["second", ["three"]]] as const) {
+      agg.beginOptimisticTurn(turn);
+      messages.push({ role: "user", content: turn });
+      for (const text of edits) {
+        const args = { path: "a.ts" };
+        const details = { diff: "+1 " + text };
+        const content = [{ type: "text", text }];
+        agg.applyPiEvent({ type: "tool_execution_start", toolCallId: "call0", toolName: "edit", args });
+        agg.applyPiEvent({ type: "tool_execution_end", toolCallId: "call0", toolName: "edit", result: { content, details } });
+        messages.push(
+          { role: "assistant", content: [{ type: "toolCall", id: "call0", name: "edit", arguments: args }] },
+          { role: "toolResult", toolCallId: "call0", toolName: "edit", timestamp: 1, content, details }
+        );
+      }
+      agg.applyPiEvent({ type: "agent_settled", aborted: false });
+    }
+    const verify = () => {
+      const [first, second] = agg.getTurns();
+      expect(agg.getFileEdits(first!.id, target.path, "/repo", target)?.diff).toBe("+1 one\n\n+1 two");
+      expect(agg.getFileEdits(second!.id, target.path, "/repo", target)?.diff).toBe("+1 three");
+      const calls = [...first!.toolCalls, ...second!.toolCalls];
+      expect(calls.map(call => agg.getToolOutputSlice(call.outputKey ?? call.toolCallId)?.chunk)).toEqual(["one", "two", "three"]);
+    };
+    verify();
+    agg.loadFromAgentMessages(messages);
+    verify();
+  });
+
+  it("groups confirmed live aliases without publishing the resolved filesystem path", () => {
+    const target = { path: "/repo/actual.txt", unchangedSince: 0 };
+    const agg = new TurnAggregator({ resolveEditTarget: () => target.path });
+    const turn = agg.beginOptimisticTurn("edit twice");
+    for (const file of ["first.txt", "alias.txt"]) {
+      agg.applyPiEvent({ type: "tool_execution_start", toolCallId: file, toolName: "edit", args: { path: file } });
+      agg.applyPiEvent({ type: "tool_execution_end", toolCallId: file, toolName: "edit",
+        result: { content: [], details: { diff: "+1 " + file } } });
+    }
+    expect(agg.getTurns()[0]!.toolCalls[1]!.fileChange?.groupPath).toBe("first.txt");
+    expect(agg.getFileEdits(turn.id, "/repo/first.txt", "/repo", target)?.diff).toBe("+1 first.txt\n\n+1 alias.txt");
+  });
+
   it("binds Pi resized-image dimension note to the existing optimistic turn without duplicating user bubbles", () => {
     const agg = new TurnAggregator();
     agg.beginOptimisticTurn("你能看到这张图片吗？分析下你对他的理解", [

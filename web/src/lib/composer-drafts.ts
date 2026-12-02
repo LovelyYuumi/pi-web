@@ -1,3 +1,4 @@
+import { useState } from "preact/hooks";
 import type { ImageContent } from "@shared/types";
 
 interface Draft {
@@ -51,4 +52,9 @@ export class ComposerDrafts {
       this.update(key, { sending: false });
     }
   }
+}
+
+export function useComposerDrafts() {
+  const [, setRevision] = useState(0);
+  return useState(() => new ComposerDrafts(() => setRevision(value => value + 1)))[0];
 }

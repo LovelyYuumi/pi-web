@@ -78,18 +78,17 @@ export function resolveConfinedPath(folderRoot: string, relPath: string): {
   if (relPath.includes("\0")) {
     throw new ForbiddenPathError("非法路径：包含空字节");
   }
-  const cleanRel = relPath.trim();
-  if (cleanRel && isAbsolute(cleanRel)) {
+  if (relPath && isAbsolute(relPath)) {
     throw new ForbiddenPathError("不允许访问目录根之外的绝对路径");
   }
 
   const rootReal = realpathSync(folderRoot);
-  const joined = cleanRel && cleanRel !== "." ? resolve(rootReal, cleanRel) : rootReal;
+  const joined = relPath && relPath !== "." ? resolve(rootReal, relPath) : rootReal;
   if (!isInsideRoot(rootReal, joined)) {
     throw new ForbiddenPathError("拒绝访问：路径越界");
   }
   if (!existsSync(joined)) {
-    throw new Error(`文件或目录不存在：${cleanRel || "."}`);
+    throw new Error(`文件或目录不存在：${relPath || "."}`);
   }
   const targetReal = realpathSync(joined);
   if (!isInsideRoot(rootReal, targetReal)) {
@@ -100,13 +99,18 @@ export function resolveConfinedPath(folderRoot: string, relPath: string): {
   return { rootReal, targetReal, normalizedRel };
 }
 
+export interface RecordedEditTarget {
+  path: string;
+  unchangedSince: number;
+}
+
 /** Historical session records have a path and timestamp but no inode identity. Only
  * disclose a restored preview if the directory entries still predate the record. */
-export function recordedEditTarget(folder: string, relPath: string) {
+export function recordedEditTarget(folder: string, relPath: string): RecordedEditTarget | undefined {
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folder, relPath);
   if (relative(folder, rootReal) !== "") throw new ForbiddenPathError("项目目录已改变");
   if (!exists) return undefined;
-  const path = join(rootReal, normalizedRel);
+  const path = realpathSync.native(join(rootReal, normalizedRel));
   const lexicalPath = resolve(rootReal, relPath);
   let unchangedSince = Infinity;
   if (lexicalPath === path) {
@@ -222,7 +226,7 @@ export function readFolderFilePreview(
   folderRoot: string,
   relPath: string
 ): WorkspaceFilePreview {
-  if (!relPath.trim()) {
+  if (!relPath) {
     throw new Error("请提供要预览的相对文件路径");
   }
   const { targetReal, normalizedRel } = resolveConfinedPath(folderRoot, relPath);
@@ -402,30 +406,37 @@ export async function getFolderGitDiff(
 ): Promise<GitFileDiffResponse> {
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folderRoot, relPath);
 
-  const [unstaged, staged] = await Promise.all([
-    execFileAsync("git", ["diff", "--no-color", "--", normalizedRel], {
-      cwd: rootReal,
-      timeout: 6000,
-      maxBuffer: 2 * 1024 * 1024
-    }).catch(() => ({ stdout: "" })),
-    execFileAsync("git", ["diff", "--no-color", "--cached", "--", normalizedRel], {
-      cwd: rootReal,
-      timeout: 6000,
-      maxBuffer: 2 * 1024 * 1024
-    }).catch(() => ({ stdout: "" }))
-  ]);
-
-  let combined = [staged.stdout.trimEnd(), unstaged.stdout.trimEnd()].filter(Boolean).join("\n\n");
+  const git = (args: string[]) => execFileAsync("git", ["--literal-pathspecs", ...args, "--", normalizedRel], {
+    cwd: rootReal, timeout: 6000, maxBuffer: 2 * 1024 * 1024
+  });
+  let truncated = false;
+  const diff = async (cached: boolean) => {
+    try {
+      const result = await git(["diff", "--no-ext-diff", "--no-color", ...(cached ? ["--cached"] : [])]);
+      return result.stdout;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+          && "stdout" in error && typeof error.stdout === "string") {
+        truncated = true;
+        return error.stdout;
+      }
+      throw new Error("无法读取 Git 差异，请确认目录属于 Git 工作区。");
+    }
+  };
+  const [staged, unstaged] = await Promise.all([diff(true), diff(false)]);
+  let combined = [staged.trimEnd(), unstaged.trimEnd()].filter(Boolean).join("\n\n");
   let isUntracked = false;
   let isBinary = false;
 
   if (!combined && exists) {
-    // Check if untracked text file
+    const others = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
     const full = join(rootReal, normalizedRel);
-    const st = statSync(full);
-    if (st.isFile()) {
+    const info = statSync(full);
+    if (others.stdout === normalizedRel + "\0" && info.isFile()) {
       isUntracked = true;
-      const sample = readHeadBytes(full, Math.min(st.size, MAX_DIFF_BYTES));
+      const size = info.size;
+      const sample = readHeadBytes(full, Math.min(size, MAX_DIFF_BYTES));
+      truncated = size > sample.length;
       for (let i = 0; i < Math.min(sample.length, 8192); i++) {
         if (sample[i] === 0) {
           isBinary = true;
@@ -434,6 +445,7 @@ export async function getFolderGitDiff(
       }
       if (!isBinary) {
         const lines = sample.toString("utf8").split("\n");
+        if (lines.at(-1) === "") lines.pop();
         const header = [
           `--- /dev/null`,
           `+++ b/${normalizedRel}`,
@@ -444,7 +456,6 @@ export async function getFolderGitDiff(
     }
   }
 
-  let truncated = false;
   if (Buffer.byteLength(combined, "utf8") > MAX_DIFF_BYTES) {
     combined = Buffer.from(combined, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8");
     truncated = true;

@@ -95,7 +95,7 @@ export class PiWebWsServer {
       this.clients.add(conn);
 
       void runtime
-        .ensureStarted()
+        .attachViewer()
         .catch(() => {
           // Even if crashed, still deliver current snapshot so UI shows interrupted/crash state
         })

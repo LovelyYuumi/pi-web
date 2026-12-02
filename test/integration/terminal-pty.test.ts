@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
 import type { SessionSnapshot, TerminalSessionInfo, WsTerminalServerMessage } from "../../src/shared/types.js";
@@ -188,6 +188,13 @@ describe("Workbench PTY terminal manager & Pi TUI takeover integration", () => {
     expect(openRes.status).toBe(200);
     const { snapshot: initialSnap } = (await openRes.json()) as { snapshot: SessionSnapshot };
 
+    const runtime = server.runtimes.getRuntime(initialSnap.sessionKey)!;
+    await runtime.sendPrompt({ message: "persist this session", clientRequestId: "persist-for-tui" });
+    await vi.waitFor(() => {
+      expect(runtime.isBusy).toBe(false);
+      expect(runtime.currentSessionFile).toBeTruthy();
+    }, { timeout: 5000 });
+
     const takeRes = await fetch(
       `${server.url}/api/sessions/${encodeURIComponent(initialSnap.sessionKey)}/tui-takeover`,
       {
@@ -201,6 +208,10 @@ describe("Workbench PTY terminal manager & Pi TUI takeover integration", () => {
     expect(takeJson.terminal.kind).toBe("pi_tui");
     expect(takeJson.snapshot.tuiTerminalId).toBe(takeJson.terminal.terminalId);
     expect(takeJson.snapshot.processState).toBe("stopped");
+
+    expect((await server.runtimes.openProjectDefaultSession(reg.projectId)).sessionKey).toBe(initialSnap.sessionKey);
+    expect((await server.runtimes.resumeSession(reg.projectId, runtime.currentSessionId)).currentTuiTerminalId).toBe(takeJson.terminal.terminalId);
+    expect(server.runtimes.getBusySummaries().map(s => s.sessionKey)).toContain(initialSnap.sessionKey);
 
     // Web prompts must be rejected while Pi TUI owns the session
     const blockedPrompt = await fetch(

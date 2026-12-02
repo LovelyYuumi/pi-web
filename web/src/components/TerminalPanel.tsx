@@ -1,7 +1,8 @@
+import { type ComposerDrafts, useComposerDrafts } from "../lib/composer-drafts";
 import { uiText, serverText } from "../lib/i18n";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RegisteredProject, SessionSnapshot, TerminalSessionInfo, Turn } from "@shared/types";
 import type { PaletteId } from "../lib/appearance";
 import { connectTerminalWs, createTerminal, deleteTerminal } from "../lib/api";
@@ -130,7 +131,7 @@ function renderConsoleTurn(turn: Turn) {
           ? tc.previewText.trimEnd().split("\n").slice(-5).join("\n")
           : "";
         return (
-          <div key={tc.toolCallId} class={`term-con-tool ${tc.isError ? "is-error" : ""}`}>
+          <div key={tc.outputKey ?? tc.toolCallId} class={`term-con-tool ${tc.isError ? "is-error" : ""}`}>
             <div class="term-con-tool-head">
               <span class="term-con-tool-badge">{tc.toolName}</span>
               {argPreview ? <span class="term-con-tool-args">{argPreview}</span> : null}
@@ -149,10 +150,10 @@ function renderConsoleTurn(turn: Turn) {
         <div class="term-con-live">{serverText(turn.liveStatusText) || uiText("正在生成…")}</div>
       ) : null}
 
-      {turn.errorMessage ? (
+      {turn.errorMessage || turn.status === "error" ? (
         <div class="term-con-error">
           {turn.status === "interrupted" ? uiText("已中断：") : uiText("错误：")}
-          {turn.errorMessage}
+          {turn.errorMessage || uiText("模型请求失败")}
         </div>
       ) : null}
 
@@ -165,7 +166,14 @@ function renderConsoleTurn(turn: Turn) {
   );
 }
 
-export function TerminalPanel({
+export function TerminalPanel(props: TerminalPanelProps) {
+  const drafts = useComposerDrafts();
+  // Reconnect through the server's project/folder-scoped PTY registry when changing chats.
+  return <SessionTerminal key={props.snapshot.sessionKey} {...props} drafts={drafts} />;
+}
+
+function SessionTerminal({
+  drafts,
   project,
   snapshot,
   workbenchOpen,
@@ -186,16 +194,16 @@ export function TerminalPanel({
   onTuiReturn,
   onActivePtyChange,
   onNotify
-}: TerminalPanelProps) {
+}: TerminalPanelProps & { drafts: ComposerDrafts }) {
   const [floatRect, setFloatRect] = useState<FloatingRect>(() => readDefaultFloatRect());
-  const currentSession = useRef(snapshot.sessionKey);
-  currentSession.current = snapshot.sessionKey;
+  const mounted = useRef(true);
+  useLayoutEffect(() => () => { mounted.current = false; }, []);
   const floatRectRef = useRef(floatRect);
   floatRectRef.current = floatRect;
 
   // Live Console state
-  const [consoleInput, setConsoleInput] = useState("");
-  const [sendingConsole, setSendingConsole] = useState(false);
+  const { text: consoleInput, sending: sendingConsole } = drafts.get(snapshot.sessionKey);
+  const setConsoleInput = (text: string) => drafts.update(snapshot.sessionKey, { text });
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const consoleScrollRef = useRef<HTMLDivElement>(null);
@@ -418,7 +426,7 @@ export function TerminalPanel({
       setTuiBusy(true);
       try {
         await onTuiReturn();
-        if (currentSession.current !== snapshot.sessionKey) return;
+        if (!mounted.current) return;
         setActiveTerminal(null);
         ptyAutoAttemptedRef.current = "";
       } finally {
@@ -441,13 +449,13 @@ export function TerminalPanel({
     try {
       if (snapshot.tuiTerminalId) {
         await onTuiReturn();
-        if (currentSession.current !== snapshot.sessionKey) return;
+        if (!mounted.current) return;
         setActiveTerminal(null);
         ptyAutoAttemptedRef.current = "";
         onChangeSubMode("console");
       } else {
         const term = await onTuiTakeover(termRef.current?.cols || 92, termRef.current?.rows || 24);
-        if (term && currentSession.current === snapshot.sessionKey) {
+        if (term && mounted.current) {
           setActiveTerminal(term);
           onChangeSubMode("pty");
         }
@@ -460,17 +468,10 @@ export function TerminalPanel({
   const submitConsolePrompt = async () => {
     const trimmed = consoleInput.trim();
     if (!trimmed || sendingConsole) return;
-    setSendingConsole(true);
-    setConsoleInput("");
-    setHistory((prev) => [...prev.slice(-49), trimmed]);
+    setHistory(prev => [...prev.slice(-49), trimmed]);
     setHistoryIdx(-1);
-    try {
-      await onSendPrompt(trimmed);
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : uiText("发送终端消息失败"), "error");
-    } finally {
-      setSendingConsole(false);
-    }
+    // The shared send handler reports the error; the draft store restores the input.
+    await drafts.send(snapshot.sessionKey, text => onSendPrompt(text.trim())).catch(() => {});
   };
 
   // Drag header: if floating -> move window; if pinned -> detach into Unpinned after 12px drag

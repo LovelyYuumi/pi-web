@@ -61,6 +61,12 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     const first = await create(project.projectId);
     expect(await create(project.projectId, first)).toBe(first);
     expect(await create(project.projectId)).not.toBe(first);
+    await server.runtimes.getRuntime(first)!.shutdown("reclaimed");
+    const reopened = await fetch(`${server.url}/api/projects/${project.projectId}/open`, {
+      method: "POST", headers, body: JSON.stringify({ draftKeysByFolder: { [project.defaultFolderId]: first } })
+    });
+    expect(reopened.status).toBe(200);
+    expect((await reopened.json()).snapshot.sessionKey).toBe(first);
     expect(await create(project.projectId, first, project.folders[1]!.folderId)).not.toBe(first);
     expect(await create(other.projectId, first)).not.toBe(first);
     await server.runtimes.getRuntime(first)!.sendPrompt({ message: "first message", clientRequestId: "first" });
@@ -93,7 +99,12 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     execFileSync("git", ["init"], { cwd: dirA });
     execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dirA });
     execFileSync("git", ["config", "user.name", "Tester"], { cwd: dirA });
-    execFileSync("git", ["add", "README.md"], { cwd: dirA });
+    fs.writeFileSync(path.join(dirA, ".gitignore"), "ignored.txt\n");
+    fs.writeFileSync(path.join(dirA, "ignored.txt"), "ignored by Git\n");
+    fs.writeFileSync(path.join(dirA, " "), "space only\n");
+    fs.writeFileSync(path.join(dirA, "notes.txt "), "trailing space\n");
+    fs.writeFileSync(path.join(dirA, "notes.txt"), "no space\n");
+    execFileSync("git", ["add", "README.md", ".gitignore"], { cwd: dirA });
     execFileSync("git", ["commit", "-m", "init"], { cwd: dirA });
     fs.writeFileSync(path.join(dirA, "README.md"), "# Frontend App\n\nUpdated line.\n", "utf8");
 
@@ -246,6 +257,19 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(diffRes.status).toBe(200);
     const diffData = (await diffRes.json()) as { diff: string };
     expect(diffData.diff).toContain("+Updated line.");
+
+    const getDiff = (file: string, folderId = folderA.folderId) =>
+      fetch(`${server2.url}/api/projects/${created.projectId}/git/diff?` + new URLSearchParams({ folderId, relPath: file }), { headers: headers2 });
+    for (const file of [".gitignore", "ignored.txt"]) {
+      expect(await (await getDiff(file)).json()).toMatchObject({ isUntracked: false, diff: "" });
+    }
+    expect(await (await getDiff("notes.txt ")).json()).toMatchObject({ isUntracked: true, diff: expect.stringContaining("+trailing space") });
+    expect((await getDiff("server.ts", folderB.folderId)).status).toBe(400);
+    for (const [relPath, content] of [["notes.txt ", "trailing space\n"], [" ", "space only\n"]]) {
+      const spacedFile = await fetch(`${server2.url}/api/projects/${created.projectId}/file?` +
+        new URLSearchParams({ folderId: folderA.folderId, relPath }), { headers: headers2 });
+      expect(await spacedFile.json()).toMatchObject({ content });
+    }
 
     // 8. Cannot remove last folder from project
     const delB = await fetch(

@@ -4,7 +4,7 @@ This file defines mandatory conventions for contributors and coding agents worki
 
 ## 1. Versioning & Release Rules (SemVer)
 
-- **Baseline First Release**: **`v0.1.0`** (`package.json` `"version": "0.1.0"`).
+- **Baseline First Release**: **`v0.1.0`** (tagged first release).
 - **Two-Layer Version Model**:
   1. **Semantic Version (`package.json` + Git Tag `vX.Y.Z`)**: The authoritative distribution version reported by `pi-web --version`, `pi-web status`, and checked by `pi-web update` against GitHub Releases.
   2. **Local Build Fingerprint (`buildId`)**: Deterministic 16-char SHA-256 fingerprint computed by `src/server/build-fingerprint.ts` from `package.json`, core compiled server entrypoints, and `dist/web/index.html`, used locally to detect stale running daemons across rebuilds without requiring a SemVer bump on every local iteration.

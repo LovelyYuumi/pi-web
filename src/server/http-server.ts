@@ -977,7 +977,15 @@ export class PiWebHttpServer {
         sendJson(res, 404, { error: `未知项目：${projectId}` });
         return;
       }
-      const runtime = await this.options.runtimes.openProjectDefaultSession(projectId);
+      const body = await readJsonBody(req);
+      const hints = body.draftKeysByFolder;
+      const draftKeys = new Map<string, string>();
+      if (hints && typeof hints === "object" && !Array.isArray(hints)) {
+        for (const [folderId, key] of Object.entries(hints)) {
+          if (typeof key === "string") draftKeys.set(folderId, key);
+        }
+      }
+      const runtime = await this.options.runtimes.openProjectDefaultSession(projectId, draftKeys);
       sendJson(res, 200, { snapshot: runtime.getSnapshot() });
       return;
     }
@@ -1031,7 +1039,7 @@ export class PiWebHttpServer {
       }
 
       if (action === "snapshot" && method === "GET") {
-        await runtime.ensureStarted().catch(() => {});
+        await runtime.attachViewer().catch(() => {});
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
         return;
       }

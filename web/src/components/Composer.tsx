@@ -14,7 +14,7 @@ import type {
   TurnMetrics
 } from "@shared/types";
 import { applySlashCommand, detectTuiOnlyCommand, findSlashTrigger } from "../lib/commands";
-import { ComposerDrafts, joinDraftText } from "../lib/composer-drafts";
+import { type ComposerDrafts, joinDraftText, useComposerDrafts } from "../lib/composer-drafts";
 import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
@@ -55,8 +55,7 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const [, setRevision] = useState(0);
-  const [drafts] = useState(() => new ComposerDrafts(() => setRevision((value) => value + 1)));
+  const drafts = useComposerDrafts();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const injection = props.externalDraftInjection;
 

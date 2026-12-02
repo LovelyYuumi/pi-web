@@ -15,10 +15,12 @@ import type {
   RegisteredProject,
   SafeCustomProviderConfig,
   SessionSnapshot,
+  TerminalSessionInfo,
   ThinkingLevel,
   WorkspaceFilePreview,
   WorkspaceTreeEntry,
-  WsServerMessage
+  WsServerMessage,
+  WsTerminalServerMessage
 } from "@shared/types";
 
 let csrfToken = "";
@@ -540,5 +542,126 @@ export function connectSessionWs(
     if (reconnectTimer) window.clearTimeout(reconnectTimer);
     if (pingTimer) window.clearInterval(pingTimer);
     ws?.close();
+  };
+}
+
+export function fetchTerminals(projectId?: string): Promise<{ terminals: TerminalSessionInfo[] }> {
+  const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return apiFetch(`/api/terminals${q}`);
+}
+
+export function createTerminal(params: {
+  projectId: string;
+  folderId?: string;
+  cols?: number;
+  rows?: number;
+  forceNew?: boolean;
+}): Promise<{ terminal: TerminalSessionInfo }> {
+  return apiFetch("/api/terminals", {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function deleteTerminal(terminalId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/terminals/${encodeURIComponent(terminalId)}`, {
+    method: "DELETE"
+  });
+}
+
+export function startTuiTakeover(
+  sessionKey: string,
+  cols?: number,
+  rows?: number
+): Promise<{ terminal: TerminalSessionInfo; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tui-takeover`, {
+    method: "POST",
+    body: JSON.stringify({ cols, rows })
+  });
+}
+
+export function returnFromTui(sessionKey: string): Promise<{ snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tui-return`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function connectTerminalWs(
+  terminalId: string,
+  handlers: {
+    onConnectionChange: (state: "connecting" | "connected" | "disconnected") => void;
+    onMessage: (msg: WsTerminalServerMessage) => void;
+  }
+): {
+  sendInput: (dataBase64: string) => void;
+  sendResize: (cols: number, rows: number) => void;
+  close: () => void;
+} {
+  let ws: WebSocket | null = null;
+  let closedByCaller = false;
+  let reconnectTimer: number | undefined;
+  let pingTimer: number | undefined;
+  let backoffMs = 500;
+
+  const open = () => {
+    if (closedByCaller) return;
+    handlers.onConnectionChange("connecting");
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(`${proto}//${location.host}/ws/terminal?terminalId=${encodeURIComponent(terminalId)}`);
+
+    ws.onopen = () => {
+      backoffMs = 500;
+      handlers.onConnectionChange("connected");
+      pingTimer = window.setInterval(() => {
+        if (ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "ping" }));
+        }
+      }, 20_000);
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as WsTerminalServerMessage;
+        handlers.onMessage(msg);
+      } catch {
+        // ignore malformed terminal frame
+      }
+    };
+
+    ws.onclose = () => {
+      if (pingTimer) window.clearInterval(pingTimer);
+      if (closedByCaller) return;
+      handlers.onConnectionChange("disconnected");
+      reconnectTimer = window.setTimeout(() => {
+        backoffMs = Math.min(5000, Math.round(backoffMs * 1.5));
+        open();
+      }, backoffMs);
+    };
+
+    ws.onerror = () => {
+      ws?.close();
+    };
+  };
+
+  open();
+
+  return {
+    sendInput: (dataBase64: string) => {
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "input", dataBase64 }));
+      }
+    },
+    sendResize: (cols: number, rows: number) => {
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols, rows }));
+      }
+    },
+    close: () => {
+      closedByCaller = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (pingTimer) window.clearInterval(pingTimer);
+      ws?.close();
+    }
   };
 }

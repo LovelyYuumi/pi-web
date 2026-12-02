@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { formatShortcutHint, matchAppShortcut } from "../../web/src/lib/shortcuts.js";
+
+describe("Keyboard shortcut matching & terminal focus guard", () => {
+  it("matches Cmd+B and Option+Cmd+B on macOS even when Option produces Unicode chars", () => {
+    expect(
+      matchAppShortcut(
+        { code: "KeyB", key: "b", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("toggle_sidebar");
+
+    // macOS Option+Cmd+B reports key: "∫" while physical code stays "KeyB"
+    expect(
+      matchAppShortcut(
+        { code: "KeyB", key: "∫", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("toggle_workbench");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyJ", key: "j", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("toggle_terminal");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyT", key: "†", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("toggle_theme");
+  });
+
+  it("protects xterm PTY from hijacking Ctrl+B / Ctrl+K while keeping Cmd+B & Ctrl+` active", () => {
+    expect(
+      matchAppShortcut(
+        { code: "KeyB", key: "b", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        { isMac: true, isInsideTerminal: true }
+      )
+    ).toBeNull();
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyB", key: "b", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        { isMac: false, isInsideTerminal: true }
+      )
+    ).toBeNull();
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyB", key: "b", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+        { isMac: true, isInsideTerminal: true }
+      )
+    ).toBe("toggle_sidebar");
+
+    expect(
+      matchAppShortcut(
+        { code: "Backquote", key: "`", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        { isMac: true, isInsideTerminal: true }
+      )
+    ).toBe("toggle_terminal");
+  });
+
+  it("formats platform hints cleanly", () => {
+    expect(formatShortcutHint("toggle_sidebar", true)).toBe("⌘B");
+    expect(formatShortcutHint("toggle_workbench", true)).toBe("⌥⌘B");
+    expect(formatShortcutHint("toggle_workbench", false)).toBe("Alt+Ctrl+B");
+  });
+});

@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type {
   ProviderLocalUsageSummary,
   ProviderQuotaEntry,
@@ -113,13 +116,32 @@ export function parseAntigravityQuotaText(text: string): ProviderQuotaWindow[] {
   return windows;
 }
 
+function parseCodexCredits(rec: Record<string, unknown>): string | undefined {
+  const credits =
+    rec.credits && typeof rec.credits === "object" ? (rec.credits as Record<string, unknown>) : null;
+  if (!credits) return undefined;
+  if (credits.unlimited === true) return "Unlimited Credits";
+  if (credits.has_credits) {
+    const bal = toFiniteNumber(credits.balance);
+    if (bal !== undefined && bal > 0) {
+      return `Credits $${bal.toFixed(2)}`;
+    }
+  }
+  return undefined;
+}
+
 export function normalizeCodexQuota(
   data: unknown,
   nowMs = Date.now()
-): { plan?: string; windows: ProviderQuotaWindow[] } | null {
+): { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[] } | null {
   if (!data || typeof data !== "object") return null;
   const rec = data as Record<string, unknown>;
-  const rl = rec.rate_limit && typeof rec.rate_limit === "object" ? (rec.rate_limit as Record<string, unknown>) : null;
+  const rl =
+    rec.rate_limit && typeof rec.rate_limit === "object"
+      ? (rec.rate_limit as Record<string, unknown>)
+      : rec.primary || rec.secondary
+        ? rec
+        : null;
   if (!rl) return null;
 
   const parseWin = (raw: unknown, idPrefix: string): ProviderQuotaWindow | null => {
@@ -127,9 +149,15 @@ export function normalizeCodexQuota(
     const w = raw as Record<string, unknown>;
     const used = toFiniteNumber(w.used_percent);
     if (used === undefined) return null;
+    const explicitMins = toFiniteNumber(w.window_minutes);
     const secs = toFiniteNumber(w.limit_window_seconds);
-    const minutes = secs && secs > 0 ? Math.round(secs / 60) : undefined;
-    let resetAt = epochToIso(w.reset_at);
+    const minutes =
+      explicitMins && explicitMins > 0
+        ? Math.round(explicitMins)
+        : secs && secs > 0
+          ? Math.round(secs / 60)
+          : undefined;
+    let resetAt = epochToIso(w.reset_at ?? w.resets_at);
     if (!resetAt) {
       const after = toFiniteNumber(w.reset_after_seconds);
       if (after !== undefined && after > 0) {
@@ -148,16 +176,178 @@ export function normalizeCodexQuota(
   };
 
   const windows: ProviderQuotaWindow[] = [];
-  const p = parseWin(rl.primary_window, "codex-primary");
-  const s = parseWin(rl.secondary_window, "codex-secondary");
+  const p = parseWin(rl.primary_window ?? rl.primary, "codex-primary");
+  const s = parseWin(rl.secondary_window ?? rl.secondary, "codex-secondary");
   if (p) windows.push(p);
   if (s) windows.push(s);
   if (windows.length === 0) return null;
 
   return {
     plan: typeof rec.plan_type === "string" && rec.plan_type.trim() ? rec.plan_type.trim() : undefined,
+    balanceText: parseCodexCredits(rec),
     windows
   };
+}
+
+function resolveCodexHome(override?: string): string {
+  if (override) return override;
+  const envHome = process.env.CODEX_HOME?.trim();
+  if (envHome) return envHome;
+  return path.join(os.homedir(), ".codex");
+}
+
+function decodeJwtClaimsUnsafe(token: string | undefined): Record<string, unknown> {
+  if (!token) return {};
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return {};
+  try {
+    const parsed = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isCodexCustomProvider(codexHome: string): boolean {
+  const cfgPath = path.join(codexHome, "config.toml");
+  if (!existsSync(cfgPath)) return false;
+  try {
+    const lines = readFileSync(cfgPath, "utf8").split("\n");
+    for (const rawLine of lines) {
+      const noComment = rawLine.replace(/#.*$/, "").trim();
+      if (!noComment) continue;
+      if (noComment.startsWith("[")) break;
+      const m = /^model_provider\s*=\s*["']([^"']+)["']/.exec(noComment);
+      if (m && m[1]) {
+        return m[1].trim() !== "openai";
+      }
+    }
+  } catch {
+    // ignore malformed config.toml
+  }
+  return false;
+}
+
+export function readLocalCodexAuthContext(
+  codexHome: string
+): { accessToken: string; accountId?: string } | null {
+  const authPath = path.join(codexHome, "auth.json");
+  if (!existsSync(authPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(authPath, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const tokens =
+      parsed.tokens && typeof parsed.tokens === "object"
+        ? (parsed.tokens as Record<string, unknown>)
+        : {};
+    const pick = (...keys: string[]): string | undefined => {
+      for (const src of [tokens, parsed]) {
+        for (const k of keys) {
+          const val = src[k];
+          if (typeof val === "string" && val.trim()) return val.trim();
+        }
+      }
+      return undefined;
+    };
+
+    const accessToken = pick("access_token", "accessToken");
+    if (!accessToken) return null;
+
+    const idToken = pick("id_token", "idToken");
+    const accessClaims = decodeJwtClaimsUnsafe(accessToken);
+    const idClaims = decodeJwtClaimsUnsafe(idToken);
+    const accessAuth =
+      accessClaims["https://api.openai.com/auth"] && typeof accessClaims["https://api.openai.com/auth"] === "object"
+        ? (accessClaims["https://api.openai.com/auth"] as Record<string, unknown>)
+        : undefined;
+    const idAuth =
+      idClaims["https://api.openai.com/auth"] && typeof idClaims["https://api.openai.com/auth"] === "object"
+        ? (idClaims["https://api.openai.com/auth"] as Record<string, unknown>)
+        : undefined;
+
+    const rawAcct =
+      pick("account_id", "accountId") ??
+      accessAuth?.chatgpt_account_id ??
+      accessClaims.chatgpt_account_id ??
+      idAuth?.chatgpt_account_id ??
+      idClaims.chatgpt_account_id;
+
+    return {
+      accessToken,
+      accountId: typeof rawAcct === "string" && rawAcct.trim() ? rawAcct.trim() : undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
+function collectCodexSessionFiles(dir: string, out: Array<{ file: string; mtimeMs: number }>): void {
+  if (!existsSync(dir)) return;
+  try {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        collectCodexSessionFiles(full, out);
+      } else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+        try {
+          out.push({ file: full, mtimeMs: statSync(full).mtimeMs });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function readLocalCodexSessionRateLimits(
+  codexHome: string,
+  nowMs = Date.now()
+): { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[] } | null {
+  const sessDir = path.join(codexHome, "sessions");
+  const files: Array<{ file: string; mtimeMs: number }> = [];
+  collectCodexSessionFiles(sessDir, files);
+  if (files.length === 0) return null;
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  let reserveFallback: { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[] } | null = null;
+  for (const { file } of files.slice(0, 6)) {
+    try {
+      const lines = readFileSync(file, "utf8").split("\n");
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i]?.trim();
+        if (!line || !line.includes("rate_limits")) continue;
+        try {
+          const obj = JSON.parse(line) as Record<string, unknown>;
+          const payload =
+            obj.payload && typeof obj.payload === "object"
+              ? (obj.payload as Record<string, unknown>)
+              : obj;
+          const rl =
+            payload.rate_limits && typeof payload.rate_limits === "object"
+              ? (payload.rate_limits as Record<string, unknown>)
+              : null;
+          if (!rl) continue;
+          const norm = normalizeCodexQuota(rl, nowMs);
+          if (!norm) continue;
+          const limitName = typeof rl.limit_name === "string" ? rl.limit_name.trim().toLowerCase() : "";
+          if (limitName === "gpt-reserve") {
+            if (!reserveFallback) reserveFallback = norm;
+            continue;
+          }
+          return norm;
+        } catch {
+          // ignore malformed jsonl line
+        }
+      }
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return reserveFallback;
 }
 
 export function normalizeKimiQuota(
@@ -440,6 +630,7 @@ interface CacheSlot {
 export interface ProviderQuotaManagerOptions {
   piBin: string;
   agentDirOverride?: string;
+  codexHomeOverride?: string;
   offline?: boolean;
   providerAuth: ProviderAuthManager;
   httpRequest?: (url: string, opts?: HttpJsonRequestOptions) => Promise<{ status: number; data: unknown; rawText: string }>;
@@ -462,6 +653,7 @@ const LIVE_CAPABLE_PROVIDERS = new Set([
 export class ProviderQuotaManager {
   private readonly piBin: string;
   private readonly agentDirOverride?: string;
+  private readonly codexHome: string;
   private readonly offline: boolean;
   private readonly providerAuth: ProviderAuthManager;
   private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
@@ -475,6 +667,7 @@ export class ProviderQuotaManager {
   constructor(options: ProviderQuotaManagerOptions) {
     this.piBin = options.piBin;
     this.agentDirOverride = options.agentDirOverride;
+    this.codexHome = resolveCodexHome(options.codexHomeOverride);
     this.offline = Boolean(options.offline);
     this.providerAuth = options.providerAuth;
     this.httpRequest = options.httpRequest ?? httpsJsonRequest;
@@ -558,59 +751,104 @@ export class ProviderQuotaManager {
     });
   }
 
-  private async fetchCodexLike(provider: ProviderStatusInfo): Promise<Partial<ProviderQuotaEntry>> {
-    const token = await this.providerAuth.resolveProviderBearerToken(provider.id);
-    if (!token) {
-      return { category: "local_only", status: "unsupported", note: "仅支持 OAuth 订阅凭据查询额度" };
-    }
+  private tryLocalCodexFallback(reason?: string): Partial<ProviderQuotaEntry> | null {
+    if (isCodexCustomProvider(this.codexHome)) return null;
+    const local = readLocalCodexSessionRateLimits(this.codexHome);
+    if (!local) return null;
+    return {
+      category: "live",
+      status: "ok",
+      stale: true,
+      plan: local.plan,
+      balanceText: local.balanceText,
+      windows: local.windows,
+      note: reason
+        ? `使用本机 Codex 会话最新配额记录（实时刷新：${reason.slice(0, 60)}）`
+        : "使用本机 Codex 会话最新配额记录"
+    };
+  }
 
+  private async fetchCodexLike(provider: ProviderStatusInfo): Promise<Partial<ProviderQuotaEntry>> {
+    let token: string | null = null;
     let accountId: string | undefined;
-    const parts = token.split(".");
-    if (parts.length === 3) {
-      try {
-        const claims = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
-        const authClaim =
-          claims["https://api.openai.com/auth"] && typeof claims["https://api.openai.com/auth"] === "object"
-            ? (claims["https://api.openai.com/auth"] as Record<string, unknown>)
-            : undefined;
-        const rawAcct = authClaim?.chatgpt_account_id ?? claims.chatgpt_account_id;
-        if (typeof rawAcct === "string" && rawAcct.trim()) {
-          accountId = rawAcct.trim();
+
+    if (provider.authType === "codex_cli") {
+      if (isCodexCustomProvider(this.codexHome)) {
+        return {
+          category: "local_only",
+          status: "unsupported",
+          note: "检测到 Codex CLI 使用了自定义 model_provider，已跳过官方配额查询"
+        };
+      }
+      const ctx = readLocalCodexAuthContext(this.codexHome);
+      if (ctx) {
+        token = ctx.accessToken;
+        accountId = ctx.accountId;
+      } else {
+        const localFallback = this.tryLocalCodexFallback();
+        if (localFallback) return localFallback;
+        return { category: "local_only", status: "unsupported", note: "未读取到本机 Codex CLI 登录凭据" };
+      }
+    } else {
+      token = await this.providerAuth.resolveProviderBearerToken(provider.id);
+      if (!token) {
+        if (provider.id === "openai-codex") {
+          const localFallback = this.tryLocalCodexFallback();
+          if (localFallback) return localFallback;
         }
-      } catch {
-        // non-JWT or opaque bearer
+        return { category: "local_only", status: "unsupported", note: "仅支持 OAuth 订阅凭据查询额度" };
+      }
+      const claims = decodeJwtClaimsUnsafe(token);
+      const authClaim =
+        claims["https://api.openai.com/auth"] && typeof claims["https://api.openai.com/auth"] === "object"
+          ? (claims["https://api.openai.com/auth"] as Record<string, unknown>)
+          : undefined;
+      const rawAcct = authClaim?.chatgpt_account_id ?? claims.chatgpt_account_id;
+      if (typeof rawAcct === "string" && rawAcct.trim()) {
+        accountId = rawAcct.trim();
       }
     }
 
     const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (accountId) headers["ChatGPT-Account-Id"] = accountId;
 
-    const res = await this.httpRequest("https://chatgpt.com/backend-api/wham/usage", {
-      headers,
-      timeoutMs: 8000,
-      allowedHosts: ["chatgpt.com"]
-    });
+    try {
+      const res = await this.httpRequest("https://chatgpt.com/backend-api/wham/usage", {
+        headers,
+        timeoutMs: 8000,
+        allowedHosts: ["chatgpt.com"]
+      });
 
-    if ((res.status === 401 || res.status === 403) && provider.id === "openai") {
+      if ((res.status === 401 || res.status === 403) && provider.id === "openai") {
+        return {
+          category: "local_only",
+          status: "unsupported",
+          note: "OpenAI Platform OAuth 无 ChatGPT 订阅额度接口，已统计本机 Pi 用量"
+        };
+      }
+      if (res.status !== 200) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const parsed = normalizeCodexQuota(res.data);
+      if (!parsed) {
+        throw new Error("响应中缺少有效额度窗口");
+      }
       return {
-        category: "local_only",
-        status: "unsupported",
-        note: "OpenAI Platform OAuth 无 ChatGPT 订阅额度接口，已统计本机 Pi 用量"
+        category: "live",
+        status: "ok",
+        plan: parsed.plan,
+        balanceText: parsed.balanceText,
+        windows: parsed.windows,
+        note: provider.authType === "codex_cli" ? "读取自本机 Codex CLI 订阅登录" : undefined
       };
+    } catch (err) {
+      if (provider.id === "openai-codex") {
+        const msg = err instanceof Error ? err.message : String(err);
+        const localFallback = this.tryLocalCodexFallback(msg);
+        if (localFallback) return localFallback;
+      }
+      throw err;
     }
-    if (res.status !== 200) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const parsed = normalizeCodexQuota(res.data);
-    if (!parsed) {
-      throw new Error("响应中缺少有效额度窗口");
-    }
-    return {
-      category: "live",
-      status: "ok",
-      plan: parsed.plan,
-      windows: parsed.windows
-    };
   }
 
   private async fetchSingleLiveQuota(
@@ -642,7 +880,7 @@ export class ProviderQuotaManager {
         }
         partial = { category: "live", status: "ok", windows };
       } else if (provider.id === "openai-codex" || provider.id === "openai") {
-        if (provider.authType !== "oauth") {
+        if (provider.authType !== "oauth" && provider.authType !== "codex_cli") {
           return {
             ...baseEntry,
             category: "local_only",
@@ -739,7 +977,7 @@ export class ProviderQuotaManager {
         ...baseEntry,
         ...partial,
         fetchedAt: now,
-        stale: false,
+        stale: Boolean(partial?.stale),
         localUsage
       };
       const pcts = merged.windows
@@ -817,6 +1055,28 @@ export class ProviderQuotaManager {
       if (prev && prev.entry.status === "ok") {
         return { ...prev.entry, stale: true, localUsage };
       }
+      if (provider.id === "openai-codex") {
+        const localFallback = this.tryLocalCodexFallback();
+        if (localFallback && localFallback.windows) {
+          const pcts = localFallback.windows
+            .map((w) => w.remainingPercent)
+            .filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+          return {
+            providerId: provider.id,
+            label: provider.label,
+            authType: provider.authType,
+            category: "live",
+            status: "ok",
+            stale: true,
+            plan: localFallback.plan,
+            balanceText: localFallback.balanceText,
+            windows: localFallback.windows,
+            minRemainingPercent: pcts.length > 0 ? Math.min(...pcts) : undefined,
+            localUsage,
+            note: "离线模式（--offline）：使用本机 Codex 会话最新配额记录"
+          };
+        }
+      }
       return {
         providerId: provider.id,
         label: provider.label,
@@ -863,6 +1123,21 @@ export class ProviderQuotaManager {
         Promise.resolve(this.usageScanner.scan())
       ]);
       const readyProviders = providers.filter((p) => p.status === "ready");
+      if (
+        !readyProviders.some((p) => p.id === "openai-codex") &&
+        !isCodexCustomProvider(this.codexHome) &&
+        (readLocalCodexAuthContext(this.codexHome) || readLocalCodexSessionRateLimits(this.codexHome))
+      ) {
+        readyProviders.push({
+          id: "openai-codex",
+          label: "OpenAI Codex",
+          source: "builtin",
+          status: "ready",
+          authType: "codex_cli",
+          modelCount: 0,
+          supportsOAuth: true
+        });
+      }
       const entries = await Promise.all(
         readyProviders.map((p) => this.resolveProviderQuota(p, usageMap.get(p.id), forceRefresh))
       );

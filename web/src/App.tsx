@@ -16,7 +16,13 @@ import { HeaderBar } from "./components/HeaderBar";
 import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
+import {
+  TerminalPanel,
+  type TerminalDockMode,
+  type TerminalSubMode
+} from "./components/TerminalPanel";
 import { TurnList } from "./components/TurnList";
 import { WorkbenchPane, type WorkbenchOpenRequest } from "./components/WorkbenchPane";
 import {
@@ -51,14 +57,27 @@ import {
   respondExtensionDialog,
   restartService,
   resumeProjectSession,
+  returnFromTui,
   sendPrompt,
   setApiErrorListeners,
+  startTuiTakeover,
   updateModelContextWindow,
   updateProject
 } from "./lib/api";
+import { matchAppShortcut } from "./lib/shortcuts";
 
 const WB_OPEN_STORAGE_KEY = "pi-web-workbench-open";
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
+const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
+
+function readStoredTerminalDock(): TerminalDockMode {
+  try {
+    if (localStorage.getItem(TERM_DOCK_STORAGE_KEY) === "unpinned") return "unpinned";
+  } catch {
+    // ignore
+  }
+  return "pinned";
+}
 
 function readOsDarkPreference(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -136,6 +155,19 @@ export function App() {
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [focusSearchSeq, setFocusSearchSeq] = useState(0);
+  const [terminalDockMode, setTerminalDockMode] = useState<TerminalDockMode>(() => readStoredTerminalDock());
+  const [terminalMinimized, setTerminalMinimized] = useState(false);
+  const [terminalSubMode, setTerminalSubMode] = useState<TerminalSubMode>("console");
+  const [wbTerminalActive, setWbTerminalActive] = useState(false);
+  const [terminalSlotRect, setTerminalSlotRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [terminalPtyRunning, setTerminalPtyRunning] = useState(false);
 
   const shellRef = useRef<HTMLDivElement>(null);
   const toastPopoverRef = useRef<HTMLDivElement>(null);
@@ -326,12 +358,23 @@ export function App() {
     }
   }, [workbenchWidth, workbenchOpen, authState, snapshot]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+\ (toggle workbench), Cmd/Ctrl+B (toggle sidebar)
+  // Global keyboard shortcuts (Cmd+B sidebar, Opt+Cmd+B / Cmd+\ workbench, Cmd+J / Ctrl+` terminal, Cmd+K search, Opt+Cmd+N new, Cmd+, settings, Opt+Cmd+T theme, Cmd+/ shortcuts)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (e.key === "\\") {
-        e.preventDefault();
+      const target = e.target as HTMLElement | null;
+      const isInsideTerminal = Boolean(target?.closest(".terminal-host"));
+      const action = matchAppShortcut(e, { isInsideTerminal });
+      if (!action) return;
+
+      const openDialog = document.querySelector("dialog[open]");
+      if (openDialog && action !== "show_shortcuts") {
+        return;
+      }
+
+      e.preventDefault();
+      if (action === "toggle_sidebar") {
+        setSidebarCollapsed((prev) => !prev);
+      } else if (action === "toggle_workbench") {
         setWorkbenchOpen((prev) => {
           const next = !prev;
           try {
@@ -341,14 +384,43 @@ export function App() {
           }
           return next;
         });
-      } else if (e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        setSidebarCollapsed((prev) => !prev);
+      } else if (action === "toggle_terminal") {
+        if (terminalDockMode === "unpinned") {
+          setTerminalMinimized((m) => !m);
+        } else {
+          if (workbenchOpen && wbTerminalActive) {
+            setWorkbenchOpen(false);
+            try {
+              localStorage.setItem(WB_OPEN_STORAGE_KEY, "0");
+            } catch {
+              // ignore
+            }
+          } else {
+            setWorkbenchOpen(true);
+            try {
+              localStorage.setItem(WB_OPEN_STORAGE_KEY, "1");
+            } catch {
+              // ignore
+            }
+            setWbOpenReq({ type: "terminal", seq: ++wbReqSeqRef.current });
+          }
+        }
+      } else if (action === "focus_search") {
+        setSidebarCollapsed(false);
+        setFocusSearchSeq((n) => n + 1);
+      } else if (action === "new_session") {
+        void handleNewSession();
+      } else if (action === "open_settings") {
+        setSettingsModal({ open: true, tab: "appearance" });
+      } else if (action === "toggle_theme") {
+        toggleQuickTheme();
+      } else if (action === "show_shortcuts") {
+        setShortcutsOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [terminalDockMode, workbenchOpen, wbTerminalActive]);
 
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
@@ -1003,8 +1075,65 @@ export function App() {
     );
   }
 
+  const changeTerminalDock = useCallback((mode: TerminalDockMode) => {
+    setTerminalDockMode(mode);
+    try {
+      localStorage.setItem(TERM_DOCK_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+    if (mode === "pinned") {
+      setTerminalMinimized(false);
+      setWorkbenchOpen(true);
+      try {
+        localStorage.setItem(WB_OPEN_STORAGE_KEY, "1");
+      } catch {
+        // ignore
+      }
+      setWbOpenReq({ type: "terminal", seq: ++wbReqSeqRef.current });
+    }
+  }, []);
+
+  const openTerminalPinned = useCallback(() => {
+    changeTerminalDock("pinned");
+  }, [changeTerminalDock]);
+
+  const handleTuiTakeover = useCallback(
+    async (cols?: number, rows?: number) => {
+      if (!snapshot) return null;
+      try {
+        const res = await startTuiTakeover(snapshot.sessionKey, cols, rows);
+        setSnapshot(res.snapshot);
+        return res.terminal;
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : "启动 Pi TUI 失败", "error");
+        return null;
+      }
+    },
+    [snapshot, pushToast]
+  );
+
+  const handleTuiReturn = useCallback(async () => {
+    if (!snapshot) return;
+    try {
+      const res = await returnFromTui(snapshot.sessionKey);
+      setSnapshot(res.snapshot);
+      await refreshSessionsList(snapshot.projectId);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "归还 Web 控制权失败", "error");
+    }
+  }, [snapshot, pushToast, refreshSessionsList]);
+
   const extEntries = Object.entries(snapshot.extensionStatuses);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
+  const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
+  const histMatch = (sessionsByProject[currentProjectId] || []).find(
+    (s) =>
+      (snapshot.sessionFile && s.filePath === snapshot.sessionFile) ||
+      (snapshot.sessionId && s.sessionId === snapshot.sessionId)
+  );
+  const fallbackSessionTitle =
+    firstPromptSnippet || histMatch?.name || histMatch?.firstMessage || undefined;
   const latestTurnMetrics = (() => {
     for (let i = snapshot.turns.length - 1; i >= 0; i--) {
       const t = snapshot.turns[i];
@@ -1032,6 +1161,7 @@ export function App() {
         activeSessionFile={snapshot.sessionFile}
         loadingSessions={loadingSessions}
         resolvedTheme={resolvedTheme}
+        focusSearchSeq={focusSearchSeq}
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
         onResumeSession={(pid, sid) => void handleResumeSession(pid, sid)}
@@ -1042,6 +1172,7 @@ export function App() {
         }
         onToggleTheme={toggleQuickTheme}
         onOpenSettings={() => setSettingsModal({ open: true, tab: "appearance" })}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={() => setSidebarCollapsed(true)}
       />
 
@@ -1049,6 +1180,7 @@ export function App() {
         <HeaderBar
           project={currentProject}
           snapshot={snapshot}
+          fallbackSessionTitle={fallbackSessionTitle}
           connectionState={connectionState}
           sidebarCollapsed={sidebarCollapsed}
           workbenchOpen={workbenchOpen}
@@ -1136,6 +1268,34 @@ export function App() {
           </div>
         ) : null}
 
+        {snapshot.tuiTerminalId ? (
+          <div class="tui-banner" role="status">
+            <span class="top-notice-content">
+              <AlertIcon />
+              <span>当前会话已移交至工作台「Pi TUI」交互运行（单写入者保护：Web 输入暂挂，退出后自动恢复）。</span>
+            </span>
+            <div class="tui-banner-actions">
+              <button
+                type="button"
+                class="btn-secondary"
+                onClick={() => {
+                  setTerminalSubMode("pty");
+                  if (terminalDockMode === "unpinned") {
+                    setTerminalMinimized(false);
+                  } else {
+                    openTerminalPinned();
+                  }
+                }}
+              >
+                查看终端
+              </button>
+              <button type="button" class="btn-primary" onClick={() => void handleTuiReturn()}>
+                归还 Web 控制权
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <TurnList
           sessionKey={snapshot.sessionKey}
           projectName={currentProject?.name || snapshot.projectName}
@@ -1163,7 +1323,11 @@ export function App() {
           widgets={snapshot.extensionWidgets}
           pendingDialogs={snapshot.pendingDialogs}
           externalDraftInjection={externalDraft}
-          disabled={snapshot.processState === "crashed" || snapshot.processState === "stopped"}
+          disabled={
+            snapshot.processState === "crashed" ||
+            snapshot.processState === "stopped" ||
+            Boolean(snapshot.tuiTerminalId)
+          }
           onSend={handleSend}
           onAbort={handleAbort}
           onRespondDialog={handleRespondDialog}
@@ -1240,6 +1404,11 @@ export function App() {
             project={currentProject}
             snapshot={snapshot}
             openRequest={wbOpenReq}
+            terminalDockMode={terminalDockMode}
+            terminalActive={terminalPtyRunning || Boolean(snapshot.tuiTerminalId)}
+            onPinTerminal={openTerminalPinned}
+            onTerminalTabActiveChange={setWbTerminalActive}
+            onTerminalSlotRectChange={setTerminalSlotRect}
             onManageProject={(proj) =>
               setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
             }
@@ -1248,6 +1417,30 @@ export function App() {
           />
         </>
       ) : null}
+
+      <TerminalPanel
+        project={currentProject}
+        snapshot={snapshot}
+        workbenchOpen={workbenchOpen}
+        workbenchTerminalActive={wbTerminalActive}
+        slotRect={terminalSlotRect}
+        dockMode={terminalDockMode}
+        minimized={terminalMinimized}
+        subMode={terminalSubMode}
+        resolvedTheme={resolvedTheme}
+        onChangeDockMode={changeTerminalDock}
+        onSetMinimized={setTerminalMinimized}
+        onChangeSubMode={setTerminalSubMode}
+        onOpenPinnedTab={openTerminalPinned}
+        onSendPrompt={(text) => handleSend({ message: text })}
+        onAbortSession={async () => {
+          await handleAbort();
+        }}
+        onTuiTakeover={handleTuiTakeover}
+        onTuiReturn={handleTuiReturn}
+        onActivePtyChange={setTerminalPtyRunning}
+        onNotify={pushToast}
+      />
 
       <div class="sr-only" aria-live="polite">
         {liveAnnouncement}
@@ -1328,6 +1521,7 @@ export function App() {
         serviceRestarting={serviceRestarting}
         onNotify={pushToast}
       />
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

@@ -48,7 +48,7 @@
   --danger-soft-dark: #341A1A;
   --code-bg-light: #F4F6F6;
   --code-bg-dark: #12161C;
-  --user-bubble-light: #EEF2F5;
+  --user-bubble-light: #E7ECEF;
   --user-bubble-dark: #1E242E;
   --tok-string-light: #1F7A4C;
   --tok-string-dark: #6EE7B7;
@@ -56,6 +56,12 @@
   --tok-number-dark: #FBBF24;
   --tok-type-light: #2563EB;
   --tok-type-dark: #7DD3FC;
+  --tok-keyword-light: #0F6A62;
+  --tok-keyword-dark: #5EEAD4;
+  --tok-attr-light: #7C3AED;
+  --tok-attr-dark: #C4B5FD;
+  --tok-comment-light: #717B84;
+  --tok-comment-dark: #788491;
   --scroll-track-light: transparent;
   --scroll-track-dark: transparent;
   --scroll-thumb-light: rgba(16, 24, 32, 0.16);
@@ -95,6 +101,9 @@
   --tok-string: var(--tok-string-light);
   --tok-number: var(--tok-number-light);
   --tok-type: var(--tok-type-light);
+  --tok-keyword: var(--tok-keyword-light);
+  --tok-attr: var(--tok-attr-light);
+  --tok-comment: var(--tok-comment-light);
   --scrollbar-track: var(--scroll-track-light);
   --scrollbar-thumb: var(--scroll-thumb-light);
   --diff-add-bg: var(--diff-add-bg-light);
@@ -127,6 +136,9 @@
     --tok-string: var(--tok-string-dark);
     --tok-number: var(--tok-number-dark);
     --tok-type: var(--tok-type-dark);
+    --tok-keyword: var(--tok-keyword-dark);
+    --tok-attr: var(--tok-attr-dark);
+    --tok-comment: var(--tok-comment-dark);
     --scrollbar-track: var(--scroll-track-dark);
     --scrollbar-thumb: var(--scroll-thumb-dark);
     --diff-add-bg: var(--diff-add-bg-dark);
@@ -161,6 +173,9 @@
     --tok-string: light-dark(var(--tok-string-light), var(--tok-string-dark));
     --tok-number: light-dark(var(--tok-number-light), var(--tok-number-dark));
     --tok-type: light-dark(var(--tok-type-light), var(--tok-type-dark));
+    --tok-keyword: light-dark(var(--tok-keyword-light), var(--tok-keyword-dark));
+    --tok-attr: light-dark(var(--tok-attr-light), var(--tok-attr-dark));
+    --tok-comment: light-dark(var(--tok-comment-light), var(--tok-comment-dark));
     --scrollbar-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
     --scrollbar-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
     --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
@@ -209,6 +224,9 @@
   --tok-string: var(--tok-string-light);
   --tok-number: var(--tok-number-light);
   --tok-type: var(--tok-type-light);
+  --tok-keyword: var(--tok-keyword-light);
+  --tok-attr: var(--tok-attr-light);
+  --tok-comment: var(--tok-comment-light);
   --scrollbar-track: var(--scroll-track-light);
   --scrollbar-thumb: var(--scroll-thumb-light);
   --diff-add-bg: var(--diff-add-bg-light);
@@ -244,6 +262,9 @@
   --tok-string: var(--tok-string-dark);
   --tok-number: var(--tok-number-dark);
   --tok-type: var(--tok-type-dark);
+  --tok-keyword: var(--tok-keyword-dark);
+  --tok-attr: var(--tok-attr-dark);
+  --tok-comment: var(--tok-comment-dark);
   --scrollbar-track: var(--scroll-track-dark);
   --scrollbar-thumb: var(--scroll-thumb-dark);
   --diff-add-bg: var(--diff-add-bg-dark);

@@ -58,4 +58,30 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain('&lt;img src="x" onerror="alert(1)"&gt;');
     expect(html).toContain('href="https://example.com/"');
   });
+
+  it("renders syntax-highlighted code blocks, accessible GFM tables, and GitHub callouts safely", () => {
+    const html = serializeVNode(
+      SafeMarkdown({
+        text: [
+          "> [!WARNING]\n> Careful with `<script>bad()</script>`",
+          "",
+          "| Col A | Num |",
+          "| :--- | ---: |",
+          "| ok | 42 |",
+          "",
+          "```ts",
+          'const msg: string = "<script>x</script>";',
+          "```"
+        ].join("\n")
+      })
+    );
+
+    expect(html).toContain('class="turn-markdown turn-answer"');
+    expect(html).toContain('class="md-callout is-warning"');
+    expect(html).toContain('class="md-table-wrap"');
+    expect(html).toContain('role="region"');
+    expect(html).toContain('class="md-code-block"');
+    expect(html).toContain("hljs-keyword");
+    expect(html).not.toContain("<script>");
+  });
 });

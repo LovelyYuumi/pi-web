@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
+import { formatShortcutHint } from "../lib/shortcuts";
 import {
   FolderIcon,
   MoonIcon,
@@ -17,6 +18,7 @@ export type { ColorSchemePref };
 interface HeaderBarProps {
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
+  fallbackSessionTitle?: string;
   connectionState: "connecting" | "connected" | "disconnected";
   sidebarCollapsed: boolean;
   workbenchOpen: boolean;
@@ -36,6 +38,7 @@ interface HeaderBarProps {
 export function HeaderBar({
   project,
   snapshot,
+  fallbackSessionTitle,
   connectionState,
   sidebarCollapsed,
   workbenchOpen,
@@ -91,7 +94,14 @@ export function HeaderBar({
 
   const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
   const isMultiFolder = (project?.folders.length ?? 0) > 1;
-  const themeTitle = resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式";
+  const sidebarKeyHint = formatShortcutHint("toggle_sidebar");
+  const workbenchKeyHint = formatShortcutHint("toggle_workbench");
+  const themeKeyHint = formatShortcutHint("toggle_theme");
+  const themeTitle = resolvedTheme === "dark" ? `切换到浅色模式 (${themeKeyHint})` : `切换到深色模式 (${themeKeyHint})`;
+  const displaySessionTitle = snapshot.sessionName || fallbackSessionTitle || "新会话";
+  const sessionTitleTooltip = snapshot.sessionId
+    ? `点击重命名会话（会话 ID：${snapshot.sessionId}）`
+    : "点击重命名当前会话";
 
   return (
     <header class="header-bar">
@@ -100,7 +110,7 @@ export function HeaderBar({
           type="button"
           class="control-btn control-icon-only"
           onClick={onToggleSidebar}
-          title={sidebarCollapsed ? "展开项目与会话栏 (⌘B)" : "收起项目与会话栏 (⌘B)"}
+          title={sidebarCollapsed ? `展开项目与会话栏 (${sidebarKeyHint})` : `收起项目与会话栏 (${sidebarKeyHint})`}
           aria-expanded={!sidebarCollapsed}
           aria-label={sidebarCollapsed ? "展开项目与会话栏" : "收起项目与会话栏"}
         >
@@ -134,12 +144,9 @@ export function HeaderBar({
               type="button"
               class="session-title-btn"
               onClick={() => setEditingName(true)}
-              title="点击重命名当前会话"
+              title={sessionTitleTooltip}
             >
-              <span class="session-title-text">
-                {snapshot.sessionName ||
-                  (snapshot.sessionFile ? `会话 ${snapshot.sessionId.slice(0, 8)}` : "新会话")}
-              </span>
+              <span class="session-title-text">{displaySessionTitle}</span>
               <PencilIcon class="session-title-edit-icon" />
             </button>
           )}
@@ -200,7 +207,7 @@ export function HeaderBar({
           class={`control-btn ${workbenchOpen ? "is-active" : ""}`}
           onClick={onToggleWorkbench}
           aria-expanded={workbenchOpen}
-          title={workbenchOpen ? "收起右侧工作台预览 (⌘\\)" : "展开右侧工作台预览 (⌘\\)"}
+          title={workbenchOpen ? `收起右侧工作台预览 (${workbenchKeyHint})` : `展开右侧工作台预览 (${workbenchKeyHint})`}
         >
           <PanelRightIcon class="control-icon" />
           <span>工作台</span>

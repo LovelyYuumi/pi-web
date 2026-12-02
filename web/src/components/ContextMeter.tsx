@@ -104,7 +104,14 @@ export function ContextMeter({
   };
 
   const busyCompact = isCompacting || compactingManual;
-  const ringTone = clampedPercent >= 85 ? "is-danger" : clampedPercent >= 65 ? "is-warn" : "";
+  const ringTone =
+    clampedPercent >= 85
+      ? "is-danger"
+      : clampedPercent >= 65
+        ? "is-warn"
+        : clampedPercent > 0
+          ? "has-usage"
+          : "";
 
   return (
     <div

@@ -1,9 +1,13 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
-import type { WsServerMessage } from "../shared/types.js";
+import type {
+  WsServerMessage,
+  WsTerminalServerMessage
+} from "../shared/types.js";
 import { parseCookieHeader, type AuthManager } from "./auth.js";
 import type { RuntimeManager } from "./runtime-manager.js";
+import type { TerminalManager } from "./terminal-manager.js";
 
 const HIGH_WATER_BYTES = 1024 * 1024; // 1 MB per browser socket
 
@@ -26,15 +30,23 @@ export function isAllowedOrigin(originHeader: string | undefined, port: number):
 export class PiWebWsServer {
   private wss: WebSocketServer;
   private clients = new Set<ClientConn>();
+  private terminalClients = new Set<WebSocket>();
   private unsubBroadcast: () => void;
   private auth: AuthManager;
   private runtimes: RuntimeManager;
+  private terminals?: TerminalManager;
   private getPort: () => number;
 
-  constructor(auth: AuthManager, runtimes: RuntimeManager, getPort: () => number) {
+  constructor(
+    auth: AuthManager,
+    runtimes: RuntimeManager,
+    getPort: () => number,
+    terminals?: TerminalManager
+  ) {
     this.auth = auth;
     this.runtimes = runtimes;
     this.getPort = getPort;
+    this.terminals = terminals;
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
 
     this.unsubBroadcast = this.runtimes.onBroadcast((msg) => {
@@ -59,6 +71,11 @@ export class PiWebWsServer {
     }
 
     const url = new URL(req.url || "/", `http://127.0.0.1:${port}`);
+    if (url.pathname === "/ws/terminal") {
+      this.handleTerminalUpgrade(req, socket, head, url);
+      return;
+    }
+
     if (url.pathname !== "/ws") {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
@@ -162,6 +179,87 @@ export class PiWebWsServer {
     }
   }
 
+  private handleTerminalUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, url: URL): void {
+    const terminalId = url.searchParams.get("terminalId") || "";
+    const term = this.terminals?.getTerminal(terminalId);
+    if (!term || !this.terminals) {
+      socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const mgr = this.terminals;
+
+    this.wss.handleUpgrade(req, socket, head, (ws) => {
+      this.terminalClients.add(ws);
+      const sendTerm = (msg: WsTerminalServerMessage) => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        try {
+          ws.send(JSON.stringify(msg));
+        } catch {
+          // ignore
+        }
+      };
+
+      const initInfo = mgr.listTerminals().find((t) => t.terminalId === terminalId) || {
+        terminalId: term.terminalId,
+        projectId: term.projectId,
+        cwd: term.cwd,
+        title: term.title,
+        kind: term.kind,
+        sessionKey: term.sessionKey,
+        cols: term.cols,
+        rows: term.rows,
+        running: term.running,
+        exitCode: term.exitCode,
+        createdAt: term.createdAt
+      };
+      sendTerm({
+        type: "terminal_init",
+        terminal: initInfo,
+        replayBase64: mgr.getReplayBase64(terminalId)
+      });
+
+      const onData = (dataBase64: string) => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        if (ws.bufferedAmount > HIGH_WATER_BYTES) return;
+        sendTerm({ type: "terminal_data", terminalId, dataBase64 });
+      };
+      const onExit = (exitCode: number | null) => {
+        sendTerm({ type: "terminal_exit", terminalId, exitCode });
+      };
+
+      term.events.on("data", onData);
+      term.events.on("exit", onExit);
+
+      ws.on("message", (raw) => {
+        try {
+          const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+          if (parsed.type === "ping") {
+            sendTerm({ type: "pong" });
+          } else if (parsed.type === "input" && typeof parsed.dataBase64 === "string") {
+            mgr.writeInput(terminalId, parsed.dataBase64);
+          } else if (
+            parsed.type === "resize" &&
+            typeof parsed.cols === "number" &&
+            typeof parsed.rows === "number"
+          ) {
+            mgr.resize(terminalId, parsed.cols, parsed.rows);
+          }
+        } catch {
+          // Ignore malformed terminal WS frame
+        }
+      });
+
+      const cleanup = () => {
+        this.terminalClients.delete(ws);
+        term.events.off("data", onData);
+        term.events.off("exit", onExit);
+      };
+      ws.on("close", cleanup);
+      ws.on("error", cleanup);
+    });
+  }
+
   closeAll(): void {
     this.unsubBroadcast();
     for (const conn of this.clients) {
@@ -172,6 +270,14 @@ export class PiWebWsServer {
       }
     }
     this.clients.clear();
+    for (const ws of this.terminalClients) {
+      try {
+        ws.close(1001, "Service stopping");
+      } catch {
+        // ignore
+      }
+    }
+    this.terminalClients.clear();
     this.wss.close();
   }
 }

@@ -13,6 +13,7 @@ import { AuthManager } from "./server/auth.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import { PiWebHttpServer } from "./server/http-server.js";
 import { RuntimeManager } from "./server/runtime-manager.js";
+import { TerminalManager } from "./server/terminal-manager.js";
 import {
   getDaemonLogPath,
   getProjectsStorePath,
@@ -38,7 +39,9 @@ export interface StartServerOptions {
   webDistDir?: string;
   buildId?: string;
   getCurrentBuildId?: () => string;
-  quotaOverrides?: Partial<Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota">>;
+  quotaOverrides?: Partial<
+    Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota" | "codexHomeOverride">
+  >;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
 }
 
@@ -77,6 +80,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     providerAuth,
     ...options.quotaOverrides
   });
+  const terminals = new TerminalManager();
   const runtimes = new RuntimeManager({
     piBin: piInfo.path,
     idleTimeoutMs,
@@ -95,6 +99,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     stopped = true;
     providerAuth.cancelAll();
     auth.revokeAllSessions();
+    terminals.disposeAll();
     if (options.writeStateFiles !== false) {
       removeDaemonFiles(instanceId, options.stateDir);
     }
@@ -115,6 +120,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     runtimes,
     providerAuth,
     providerQuota,
+    terminals,
     webDistDir: options.webDistDir,
     onRequestStop: async () => {
       await stop();

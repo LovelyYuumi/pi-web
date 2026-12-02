@@ -26,6 +26,7 @@ import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth
 import { computeServerBuildId } from "./build-fingerprint.js";
 import { browseLocalDirectories, pickNativeDirectory } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
+import { TerminalManager } from "./terminal-manager.js";
 import {
   ForbiddenPathError,
   getFolderGitDiff,
@@ -62,6 +63,7 @@ export interface HttpServerOptions {
   runtimes: RuntimeManager;
   providerAuth?: ProviderAuthManager;
   providerQuota?: ProviderQuotaManager;
+  terminals?: TerminalManager;
   webDistDir?: string;
   onRequestStop: () => Promise<void>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
@@ -118,6 +120,7 @@ export class PiWebHttpServer {
   private readonly webDistDir: string;
   private readonly providerAuth: ProviderAuthManager;
   private readonly providerQuota: ProviderQuotaManager;
+  private readonly terminals: TerminalManager;
   private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
@@ -138,7 +141,13 @@ export class PiWebHttpServer {
         offline: options.runtimes.options.offline,
         providerAuth: this.providerAuth
       });
-    this.wsServer = new PiWebWsServer(options.auth, options.runtimes, () => this.boundPort);
+    this.terminals = options.terminals ?? new TerminalManager();
+    this.wsServer = new PiWebWsServer(
+      options.auth,
+      options.runtimes,
+      () => this.boundPort,
+      this.terminals
+    );
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -221,7 +230,7 @@ export class PiWebHttpServer {
     return [
       "default-src 'self'",
       "script-src 'self'",
-      "style-src 'self'",
+      "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       `connect-src 'self' ws://127.0.0.1:${port} ws://localhost:${port}`,
       "object-src 'none'",
@@ -1121,6 +1130,98 @@ export class PiWebHttpServer {
         sendJson(res, 200, { snapshot });
         return;
       }
+
+      if (action === "tui-takeover" && method === "POST") {
+        const body = await readJsonBody(req);
+        const cols = typeof body.cols === "number" ? body.cols : undefined;
+        const rows = typeof body.rows === "number" ? body.rows : undefined;
+        try {
+          const meta = await runtime.prepareTuiTakeover();
+          try {
+            const terminal = this.terminals.openPiTuiTerminal({
+              projectId: runtime.projectId,
+              sessionKey: runtime.sessionKey,
+              cwd: meta.cwd,
+              piBin: this.options.piBin,
+              sessionFile: meta.sessionFile,
+              sessionId: meta.sessionId,
+              sessionDir: meta.sessionDir,
+              agentDir: meta.agentDir,
+              offline: meta.offline,
+              approveMode: meta.approveMode,
+              cols,
+              rows,
+              onExit: () => {
+                void runtime.resumeFromTui().catch(() => {});
+              }
+            });
+            const snapshot = runtime.attachTuiTerminal(terminal.terminalId);
+            sendJson(res, 200, { terminal, snapshot });
+          } catch (err) {
+            await runtime.resumeFromTui().catch(() => {});
+            throw err;
+          }
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "切换 Pi TUI 失败" });
+        }
+        return;
+      }
+
+      if (action === "tui-return" && method === "POST") {
+        const activeTermId = runtime.currentTuiTerminalId;
+        if (activeTermId && activeTermId !== "pending") {
+          this.terminals.closeTerminal(activeTermId);
+        }
+        const snapshot = await runtime.resumeFromTui();
+        sendJson(res, 200, { snapshot });
+        return;
+      }
+    }
+
+    if (path === "/api/terminals" && method === "GET") {
+      const projectId = url.searchParams.get("projectId") || undefined;
+      sendJson(res, 200, { terminals: this.terminals.listTerminals(projectId) });
+      return;
+    }
+
+    if (path === "/api/terminals" && method === "POST") {
+      const body = await readJsonBody(req);
+      const projectId = typeof body.projectId === "string" ? body.projectId : "";
+      const folderId = typeof body.folderId === "string" && body.folderId ? body.folderId : undefined;
+      const cols = typeof body.cols === "number" ? body.cols : undefined;
+      const rows = typeof body.rows === "number" ? body.rows : undefined;
+      const forceNew = Boolean(body.forceNew);
+
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或工作目录" });
+        return;
+      }
+      try {
+        const terminal = this.terminals.openShellTerminal({
+          projectId,
+          cwd: folderRec.folder.path,
+          cols,
+          rows,
+          forceNew
+        });
+        sendJson(res, 200, { terminal });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "创建终端失败" });
+      }
+      return;
+    }
+
+    const terminalDeleteMatch = /^\/api\/terminals\/([a-f0-9]+)$/.exec(path);
+    if (terminalDeleteMatch && method === "DELETE") {
+      const terminalId = terminalDeleteMatch[1]!;
+      const ok = this.terminals.closeTerminal(terminalId);
+      if (!ok) {
+        sendJson(res, 404, { error: "终端不存在或已关闭" });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      return;
     }
 
     sendJson(res, 404, { error: "API route not found" });

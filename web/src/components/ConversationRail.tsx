@@ -93,6 +93,12 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
     }
   };
 
+  const handleJump = (turnId: string) => {
+    cancelLeave();
+    setHoveredIdx(null);
+    onJumpToTurn(turnId);
+  };
+
   const activeItem = hoveredIdx !== null ? items[hoveredIdx] : undefined;
 
   return (
@@ -117,7 +123,7 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
               aria-label={`跳转到第 ${item.index + 1} 轮：${item.question}`}
               onMouseEnter={(e) => focusTick(item.index, e.currentTarget)}
               onFocus={(e) => focusTick(item.index, e.currentTarget)}
-              onClick={() => onJumpToTurn(item.turn.id)}
+              onClick={() => handleJump(item.turn.id)}
             >
               <span class="conv-rail-bar" aria-hidden="true" />
             </button>
@@ -132,7 +138,7 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
           style={{ top: `${cardTopPx}px` }}
           onMouseEnter={cancelLeave}
           onMouseLeave={scheduleLeave}
-          onClick={() => onJumpToTurn(activeItem.turn.id)}
+          onClick={() => handleJump(activeItem.turn.id)}
           title="点击跳转到该轮对话"
         >
           <div class="conv-rail-card-head">

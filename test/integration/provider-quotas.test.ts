@@ -52,6 +52,7 @@ describe("GET /api/providers/quotas integration", () => {
       ].join("\n") + "\n"
     );
 
+    const codexHome = path.join(tmp, "empty-codex");
     const server = await startPiWebServer({
       preferredPort: 0,
       strictPort: true,
@@ -59,6 +60,7 @@ describe("GET /api/providers/quotas integration", () => {
       agentDirOverride: agentDir,
       writeStateFiles: false,
       quotaOverrides: {
+        codexHomeOverride: codexHome,
         httpRequest: async (url, opts) => {
           if (url.includes("chatgpt.com/backend-api/wham/usage")) {
             expect(opts?.headers?.["ChatGPT-Account-Id"]).toBe("acct-codex-999");
@@ -137,5 +139,87 @@ describe("GET /api/providers/quotas integration", () => {
     const fakeOpenAi = payload.localOnly.find((e) => e.providerId === "fake-openai")!;
     expect(fakeOpenAi.localUsage?.todayTokens).toBe(4200);
     expect(fakeOpenAi.localUsage?.weekTokens).toBe(4200);
+  });
+
+  it("reads local ~/.codex/auth.json for OpenAI Codex quota without leaking tokens when Pi lacks openai-codex", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-codex-int-"));
+    const proj = path.join(tmp, "proj");
+    const agentDir = path.join(tmp, "agent");
+    const codexHome = path.join(tmp, "codex");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(codexHome, { recursive: true });
+
+    const secretCodexToken = "eyJ.secret-codex-token-payload.sig";
+    fs.writeFileSync(
+      path.join(agentDir, ".fake-auth.json"),
+      JSON.stringify({
+        "fake-anthropic": { status: "ready", authType: "oauth" },
+        "fake-openai": { status: "ready", authType: "api_key" }
+      })
+    );
+    fs.writeFileSync(
+      path.join(codexHome, "auth.json"),
+      JSON.stringify({
+        auth_mode: "chatgpt",
+        tokens: { access_token: secretCodexToken, account_id: "acct-local-codex-888" }
+      })
+    );
+
+    const server = await startPiWebServer({
+      preferredPort: 0,
+      strictPort: true,
+      piBin: FAKE_PI,
+      agentDirOverride: agentDir,
+      writeStateFiles: false,
+      quotaOverrides: {
+        codexHomeOverride: codexHome,
+        httpRequest: async (url, opts) => {
+          if (url.includes("chatgpt.com/backend-api/wham/usage")) {
+            expect(opts?.headers?.Authorization).toBe(`Bearer ${secretCodexToken}`);
+            expect(opts?.headers?.["ChatGPT-Account-Id"]).toBe("acct-local-codex-888");
+            return {
+              status: 200,
+              rawText: "{}",
+              data: {
+                plan_type: "prolite",
+                rate_limit: {
+                  primary_window: { used_percent: 9, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 86400 }
+                }
+              }
+            };
+          }
+          return { status: 404, rawText: "", data: null };
+        }
+      }
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const reg = server.runtimes.registerProject(proj);
+    const { handoffCode } = server.auth.mintHandoff(reg.projectId);
+    const ex = await fetch(`${server.url}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: server.url },
+      body: JSON.stringify({ code: handoffCode })
+    });
+    const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+
+    const res = await fetch(`${server.url}/api/providers/quotas`, {
+      headers: { Cookie: cookie }
+    });
+    expect(res.status).toBe(200);
+    const rawBody = await res.text();
+    expect(rawBody).not.toContain(secretCodexToken);
+    expect(rawBody).not.toContain("acct-local-codex-888");
+
+    const payload = JSON.parse(rawBody) as ProviderQuotasPayload;
+    expect(payload.lowestRemainingPercent).toBe(91);
+    const codex = payload.live.find((e) => e.providerId === "openai-codex")!;
+    expect(codex.authType).toBe("codex_cli");
+    expect(codex.plan).toBe("prolite");
+    expect(codex.minRemainingPercent).toBe(91);
   });
 });

@@ -376,3 +376,55 @@ export function ActivityIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function TerminalIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2" y="2.6" width="12" height="10.8" rx="2" />
+      <path d="M4.6 6.2 7 8.2 4.6 10.2M8.2 10.2h3" />
+    </svg>
+  );
+}
+
+export function PinIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M5.2 2.8h5.6l-.8 3.6 1.8 1.8v1.2H8.5v3.8l-.5.6-.5-.6V9.4H4.2V8.2L6 6.4z" />
+    </svg>
+  );
+}
+
+export function UnpinIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2.4" y="3.2" width="11.2" height="9.6" rx="1.6" />
+      <path d="M6.8 6.4h4v4M10.6 6.6 6.4 10.8" />
+    </svg>
+  );
+}
+
+export function KeyboardIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="1.8" y="3.6" width="12.4" height="8.8" rx="1.8" />
+      <path d="M4.3 6.5h1M7 6.5h1M9.7 6.5h1M4.3 9h7.4" />
+    </svg>
+  );
+}
+
+export function MinusIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M3.5 8h9" />
+    </svg>
+  );
+}
+
+export function HeroEmblemIcon({ size = 38, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M3.2 5.2a2.2 2.2 0 0 1 2.2-2.2h5.2a2.2 2.2 0 0 1 2.2 2.2v4.6a2.2 2.2 0 0 1-2.2 2.2H7.4l-2.6 2v-2a2.2 2.2 0 0 1-1.6-2.1z" />
+      <path d="M5.6 6.6 7.4 8 5.6 9.4M8.3 9.4h2.1" />
+    </svg>
+  );
+}

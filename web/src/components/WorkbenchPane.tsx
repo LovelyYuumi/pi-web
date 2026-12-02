@@ -25,19 +25,22 @@ import {
   FolderIcon,
   GitBranchIcon,
   OverviewIcon,
+  PinIcon,
   PlusIcon,
   RefreshIcon,
   SettingsIcon,
-  StarIcon
+  StarIcon,
+  TerminalIcon
 } from "./Icons";
 
 export type WorkbenchOpenRequest =
   | { type: "file"; folderId: string; relPath: string; seq: number }
-  | { type: "diff"; folderId: string; relPath: string; seq: number };
+  | { type: "diff"; folderId: string; relPath: string; seq: number }
+  | { type: "terminal"; seq: number };
 
-interface WorkbenchTab {
+export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "file" | "diff";
+  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff";
   label: string;
   folderId?: string;
   relPath?: string;
@@ -47,6 +50,11 @@ interface WorkbenchPaneProps {
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
   openRequest: WorkbenchOpenRequest | null;
+  terminalDockMode: "pinned" | "unpinned";
+  terminalActive: boolean;
+  onPinTerminal: () => void;
+  onTerminalTabActiveChange: (active: boolean) => void;
+  onTerminalSlotRectChange: (rect: { left: number; top: number; width: number; height: number } | null) => void;
   onManageProject: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
   onClosePane: () => void;
@@ -55,7 +63,8 @@ interface WorkbenchPaneProps {
 const PINNED_TABS: WorkbenchTab[] = [
   { id: "overview", kind: "overview", label: "概览" },
   { id: "files", kind: "files", label: "文件" },
-  { id: "changes", kind: "changes", label: "变更" }
+  { id: "changes", kind: "changes", label: "变更" },
+  { id: "terminal", kind: "terminal", label: "终端" }
 ];
 
 function splitFilenameExt(name: string): { stem: string; ext: string } {
@@ -75,12 +84,18 @@ export function WorkbenchPane({
   project,
   snapshot,
   openRequest,
+  terminalDockMode,
+  terminalActive,
+  onPinTerminal,
+  onTerminalTabActiveChange,
+  onTerminalSlotRectChange,
   onManageProject,
   onNewSessionInFolder,
   onClosePane
 }: WorkbenchPaneProps) {
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("overview");
+  const terminalSlotRef = useRef<HTMLDivElement>(null);
 
   // File tree cache keyed by `${folderId}:${relPath}`
   const [treeCache, setTreeCache] = useState<Record<string, WorkspaceTreeEntry[]>>({});
@@ -200,9 +215,13 @@ export function WorkbenchPane({
     [project]
   );
 
-  // Handle external open requests (e.g. clicking file chip inside chat turns)
+  // Handle external open requests (e.g. clicking file chip inside chat turns or Cmd+J terminal)
   useEffect(() => {
     if (!openRequest) return;
+    if (openRequest.type === "terminal") {
+      setActiveTabId("terminal");
+      return;
+    }
     if (openRequest.type === "file") {
       void openFileTab(openRequest.folderId, openRequest.relPath);
     } else {
@@ -336,6 +355,34 @@ export function WorkbenchPane({
     dynamicTabs.find((t) => t.id === activeTabId) ||
     PINNED_TABS[0]!;
 
+  useEffect(() => {
+    const isTerm = activeTab.kind === "terminal";
+    onTerminalTabActiveChange(isTerm);
+    if (!isTerm || terminalDockMode !== "pinned") {
+      onTerminalSlotRectChange(null);
+      return;
+    }
+    const measure = () => {
+      const slot = terminalSlotRef.current;
+      if (!slot) {
+        onTerminalSlotRectChange(null);
+        return;
+      }
+      const r = slot.getBoundingClientRect();
+      if (r.width > 20 && r.height > 20) {
+        onTerminalSlotRectChange({ left: r.left, top: r.top, width: r.width, height: r.height });
+      }
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro && terminalSlotRef.current) ro.observe(terminalSlotRef.current);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
+
   const activeFile = activeTab.kind === "file" ? filePreviews[activeTab.id] : undefined;
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
 
@@ -361,12 +408,17 @@ export function WorkbenchPane({
                   <OverviewIcon size={13} />
                 ) : tab.kind === "files" ? (
                   <FolderIcon size={13} />
-                ) : (
+                ) : tab.kind === "changes" ? (
                   <GitBranchIcon size={13} />
+                ) : (
+                  <TerminalIcon size={13} />
                 )}
                 <span>{tab.label}</span>
                 {tab.kind === "changes" && totalGitChanges > 0 ? (
                   <span class="wb-tab-badge">{totalGitChanges}</span>
+                ) : null}
+                {tab.kind === "terminal" && terminalActive ? (
+                  <span class="wb-tab-live-dot" aria-label="终端运行中" />
                 ) : null}
               </button>
             );
@@ -377,7 +429,7 @@ export function WorkbenchPane({
           type="button"
           class="wb-pane-close"
           onClick={onClosePane}
-          title="收起工作台 (⌘\)"
+          title="收起工作台 (⌥⌘B)"
           aria-label="收起工作台"
         >
           <CloseIcon size={14} />
@@ -430,9 +482,9 @@ export function WorkbenchPane({
       <div class="wb-body">
         {activeTab.kind === "overview" && project ? (
           <div class="wb-overview">
-            <div class="wb-card">
-              <div class="wb-card-head">
-                <span class="wb-card-title">项目目录 ({project.folders.length})</span>
+            <section class="wb-section">
+              <div class="wb-section-head">
+                <span class="wb-section-title">项目目录 ({project.folders.length})</span>
                 <button
                   type="button"
                   class="btn-ghost-sm"
@@ -445,7 +497,7 @@ export function WorkbenchPane({
                 {project.folders.map((folder) => {
                   const isDefault = folder.folderId === project.defaultFolderId;
                   return (
-                    <div key={folder.folderId} class="wb-folder-card">
+                    <div key={folder.folderId} class="wb-folder-row">
                       <div class="wb-folder-top">
                         <span class="wb-folder-title">
                           <FolderIcon size={14} />
@@ -475,7 +527,7 @@ export function WorkbenchPane({
                             onClick={() => onNewSessionInFolder(project.projectId, folder.folderId)}
                             title={`以 ${folder.name} 作为 cwd 新建会话`}
                           >
-                            <PlusIcon size={11} /> 新会话
+                            <PlusIcon size={12} /> 新会话
                           </button>
                         </div>
                       </div>
@@ -484,11 +536,11 @@ export function WorkbenchPane({
                   );
                 })}
               </div>
-            </div>
+            </section>
 
-            <div class="wb-card">
-              <div class="wb-card-head">
-                <span class="wb-card-title">本会话触及的文件 ({touchedFiles.length})</span>
+            <section class="wb-section">
+              <div class="wb-section-head">
+                <span class="wb-section-title">本会话触及的文件 ({touchedFiles.length})</span>
               </div>
               {touchedFiles.length === 0 ? (
                 <div class="wb-empty-note">
@@ -512,17 +564,29 @@ export function WorkbenchPane({
                   ))}
                 </div>
               )}
-            </div>
+            </section>
 
-            <div class="wb-card">
-              <div class="wb-card-head">
-                <span class="wb-card-title">工作台边界说明</span>
-              </div>
-              <div class="wb-empty-note">
-                当前工作台仅提供只读文件树、代码/Markdown/图片预览与 Git Diff 审查，不暴露浏览器任意写文件或 Shell 接口；所有代码修改均通过左侧 Pi 会话执行。
-              </div>
+            <div
+              class="wb-readonly-foot"
+              title="文件树、预览与 Git Diff 均为只读视图，不写项目文件；命令行与 Pi TUI 接管请在「终端」页签使用。"
+            >
+              仅只读预览 · 终端请见「终端」页签
             </div>
           </div>
+        ) : null}
+
+        {activeTab.kind === "terminal" ? (
+          terminalDockMode === "pinned" ? (
+            <div ref={terminalSlotRef} class="wb-terminal-slot" />
+          ) : (
+            <div class="wb-terminal-unpinned-note">
+              <TerminalIcon size={22} />
+              <p>终端当前已拖出为独立悬浮窗。</p>
+              <button type="button" class="btn-secondary" onClick={onPinTerminal}>
+                <PinIcon size={13} /> 吸附回工作台
+              </button>
+            </div>
+          )
         ) : null}
 
         {activeTab.kind === "files" && project ? (

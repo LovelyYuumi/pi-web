@@ -1,0 +1,149 @@
+export type AppShortcutAction =
+  | "toggle_sidebar"
+  | "toggle_workbench"
+  | "toggle_terminal"
+  | "focus_search"
+  | "new_session"
+  | "open_settings"
+  | "toggle_theme"
+  | "show_shortcuts";
+
+export interface ShortcutItem {
+  action: AppShortcutAction;
+  group: "布局导航" | "会话与编辑" | "终端与界面";
+  label: string;
+  macKeys: string[];
+  otherKeys: string[];
+}
+
+export const SHORTCUT_ITEMS: ShortcutItem[] = [
+  {
+    action: "toggle_sidebar",
+    group: "布局导航",
+    label: "显示 / 隐藏左侧边栏",
+    macKeys: ["⌘", "B"],
+    otherKeys: ["Ctrl", "B"]
+  },
+  {
+    action: "toggle_workbench",
+    group: "布局导航",
+    label: "显示 / 隐藏右侧工作台",
+    macKeys: ["⌥", "⌘", "B"],
+    otherKeys: ["Alt", "Ctrl", "B"]
+  },
+  {
+    action: "toggle_workbench",
+    group: "布局导航",
+    label: "显示 / 隐藏右侧工作台（兼容键）",
+    macKeys: ["⌘", "\\"],
+    otherKeys: ["Ctrl", "\\"]
+  },
+  {
+    action: "toggle_terminal",
+    group: "终端与界面",
+    label: "打开 / 切换工作台终端",
+    macKeys: ["⌘", "J"],
+    otherKeys: ["Ctrl", "J"]
+  },
+  {
+    action: "focus_search",
+    group: "布局导航",
+    label: "聚焦过滤项目与会话",
+    macKeys: ["⌘", "K"],
+    otherKeys: ["Ctrl", "K"]
+  },
+  {
+    action: "new_session",
+    group: "会话与编辑",
+    label: "在当前项目新建会话",
+    macKeys: ["⌥", "⌘", "N"],
+    otherKeys: ["Alt", "Ctrl", "N"]
+  },
+  {
+    action: "open_settings",
+    group: "终端与界面",
+    label: "打开设置中心",
+    macKeys: ["⌘", ","],
+    otherKeys: ["Ctrl", ","]
+  },
+  {
+    action: "toggle_theme",
+    group: "终端与界面",
+    label: "切换浅色 / 深色主题",
+    macKeys: ["⌥", "⌘", "T"],
+    otherKeys: ["Alt", "Ctrl", "T"]
+  },
+  {
+    action: "show_shortcuts",
+    group: "终端与界面",
+    label: "显示快捷键速查",
+    macKeys: ["⌘", "/"],
+    otherKeys: ["Ctrl", "/"]
+  }
+];
+
+export function isMacPlatform(nav?: Pick<Navigator, "platform" | "userAgent">): boolean {
+  const source = nav ?? (typeof navigator !== "undefined" ? navigator : undefined);
+  if (!source) return true;
+  return /mac|iphone|ipad|ipod/i.test(`${source.platform || ""} ${source.userAgent || ""}`);
+}
+
+export function formatShortcutHint(action: AppShortcutAction, isMac = isMacPlatform()): string {
+  const found = SHORTCUT_ITEMS.find((item) => item.action === action);
+  if (!found) return "";
+  return (isMac ? found.macKeys : found.otherKeys).join(isMac ? "" : "+");
+}
+
+export interface ShortcutKeyLike {
+  code?: string;
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+/**
+ * Matches app-level keyboard shortcuts using physical `event.code` (important on macOS where
+ * Option+Cmd+B emits "∫") while protecting interactive PTY shells from hijacking Unix control keys.
+ */
+export function matchAppShortcut(
+  e: ShortcutKeyLike,
+  opts: { isInsideTerminal?: boolean; isMac?: boolean } = {}
+): AppShortcutAction | null {
+  const isMac = opts.isMac ?? isMacPlatform();
+  const isTerminal = Boolean(opts.isInsideTerminal);
+
+  // Universal Ctrl+` terminal toggle (works even inside xterm)
+  if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === "Backquote") {
+    return "toggle_terminal";
+  }
+
+  const primaryMod = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (!primaryMod) return null;
+
+  // Inside xterm on Linux/Windows, never swallow bare Ctrl+letter (Ctrl+B, Ctrl+K, etc.)
+  if (isTerminal && !isMac && !e.altKey) {
+    return null;
+  }
+
+  const code = e.code || "";
+  const lower = e.key.toLowerCase();
+
+  if (!e.altKey && !e.shiftKey) {
+    if (code === "KeyB" || lower === "b") return "toggle_sidebar";
+    if (code === "Backslash" || e.key === "\\") return "toggle_workbench";
+    if (code === "KeyJ" || lower === "j") return "toggle_terminal";
+    if (code === "KeyK" || lower === "k") return "focus_search";
+    if (code === "Comma" || e.key === ",") return "open_settings";
+    if (code === "Slash" || e.key === "/") return "show_shortcuts";
+  }
+
+  if (e.altKey && !e.shiftKey) {
+    if (code === "KeyB" || lower === "b") return "toggle_workbench";
+    if (code === "KeyN" || lower === "n") return "new_session";
+    if (code === "KeyT" || lower === "t") return "toggle_theme";
+  }
+
+  return null;
+}

@@ -123,6 +123,16 @@ if (authIdx !== -1) {
 } else if (args.includes("update") && args.includes("--models")) {
   process.stdout.write("Model catalogs refreshed.\n");
   process.exit(0);
+} else if (process.env.FAKE_PI_ALLOW_TUI === "1" && !args.includes("--mode")) {
+  process.stdout.write(`Fake Pi TUI ready (${args.join(" ")})\r\n`);
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => {
+    if (String(chunk).includes("exit-tui")) {
+      process.exit(0);
+    }
+    process.stdout.write(String(chunk));
+  });
+  await new Promise(() => {});
 } else {
   if (getArg("--mode") !== "rpc") {
     process.stderr.write("fake-pi: only --version, auth, update --models, and --mode rpc are supported\n");
@@ -528,6 +538,54 @@ async function runAgentLoop(initialUserText, images) {
       }
       if (currentText.includes("[XSS]")) {
         finalReply += `\n\n<script>window.__xss=1</script>\n<img src=x onerror="alert(1)">\n[bad](javascript:alert(1))`;
+      }
+      if (currentText.includes("[RICH_MD]")) {
+        finalReply = [
+          "## 架构评审摘要",
+          "",
+          "已完成 AST Markdown、`lowlight` 语法高亮、快捷键与双模式工作台终端的集成检查。",
+          "",
+          "### 模块检查",
+          "",
+          "| 模块 | 状态 | 说明 |",
+          "| --- | --- | --- |",
+          "| Markdown 渲染 | 已通过 | 表格、代码块、Callout 与任务列表均可正常排版 |",
+          "| 工作台终端 | 已通过 | 支持会话双向同步与独立 PTY 拖出悬浮 |",
+          "| 快捷键 | 已通过 | `⌘B` / `⌥⌘B` / `⌘/` 均已接入作用域防抖 |",
+          "",
+          "```ts",
+          "export function greet(name: string): string {",
+          "  const label = name.trim() || \"Pi Studio\";",
+          "  return `Hello, ${label}!`;",
+          "}",
+          "```",
+          "",
+          "```markdown",
+          "# 嵌套预览示例",
+          "",
+          "这段内容用于测试 fenced **markdown** 代码块的 `预览排版 / 源码` 切换能力。",
+          "",
+          "- 条目一：支持实时排版预览",
+          "- 条目二：支持一键切回源码视图",
+          "```",
+          "",
+          "> [!TIP]",
+          "> 使用 ⌘/ 查看全部快捷键。",
+          "",
+          "- [x] 已完成语法高亮与安全校验",
+          "- [ ] 待验证右侧导览条跳转不回弹",
+          "",
+          "1. 段落一：用于拉长对话内容高度，确保滚动容器产生明显纵向溢出。",
+          "2. 段落二：验证轻色模式下用户气泡边框与对比度清晰可读。",
+          "3. 段落三：验证顶部面包屑展示人类可读标题而非机器会话 ID。",
+          "4. 段落四：验证工作台去卡片嵌套与单行边界提示展示正常。",
+          "5. 段落五：验证上下文用量环非零时呈现清晰主题色描边。",
+          "6. 段落六：验证侧边导览条点击首条提问后平滑滚动到位。",
+          "7. 段落七：验证滚动结束后不会因为近底监听重新回弹到底部。",
+          "8. 段落八：验证长内容与多轮消息共存时的阅读边距（gutter >= 24px）。",
+          "9. 段落九：验证深色主题下表格边框、代码块背景与文字对比度均衡。",
+          "10. 段落十：全部长文测试锚点收尾。"
+        ].join("\n");
       }
 
       if (currentText.includes("[TPS]")) {

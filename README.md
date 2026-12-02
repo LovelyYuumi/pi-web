@@ -33,14 +33,14 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 ## 核心特性
 
 ### 1. 静谧工作台界面（Quiet Editorial Workbench）
-- **三栏 AI Agent Harness 布局**：左侧为 Antigravity 风格的可折叠「Projects → 会话」树形导航（支持 Web 端直接新建项目、添加多个本地目录与指定默认主目录）；中间为现代 Agent 对话流（右对齐精简提问气泡、无冗余“提问/完成”标签、有过程时才渲染极简可展开时间线）；右侧为宽屏默认展开、可拖拽调宽的只读工作台（`概览` / `文件` / `变更` + 多标签源码与 Git Diff 预览）。
-- **结果优先、按轮归组 & 输出速率（TPS）**：每轮仅在存在思考摘要或工具调用时展示简洁的原生 `<details>` 过程条（默认收起、带耗时与工具计数，纯文本直出回答不刷屏）；点击工具调用触及的文件路径可直接跳转右侧预览。每轮完成后在复制按钮旁实时展示准确的纯解码输出速度 `Decode TPS`（剔除首字 TTFT 与工具耗时），悬停或点击 `(i)` 可查看完整公式与明细。
-- **ChatGPT 风格对话快捷导航条**：多轮对话且宽屏时，对话区左侧自动浮现极简刻度导航条；鼠标悬停任意刻度即展开对应轮次的「提问 + 回答摘要」预览卡片，点击平滑跳转并高亮定位，长对话回溯一触即达。
-- **纯 Pi 原生 Provider 额度看板**：顶栏右上角提供紧凑额度胶囊，并在「设置中心 → Provider 认证」卡片内嵌额度进度条。完全基于官方 `pi auth` / 扩展机制与供应商官方接口独立查询（支持 Antigravity ACP、OpenAI Codex、Kimi Coding、MiniMax、z.ai / GLM、OpenRouter、DeepSeek 等），支持代理穿透与缓存退避；无公开额度接口的已登录 Provider（如 Qwen Token Plan、自定义端点）自动聚合本机 `~/.pi/agent/sessions/` 今日与近 7 天 Token 用量。
-- **底部一体化选择器 & 设置中心**：将**模型选择、思考强度与上下文窗口预设**（支持 `默认 / 128K / 200K / 256K / 500K / 1M` 一键切换与自定义 `K` 值，直接写入 `~/.pi/agent/models.json`）整合进左下角单一弹出选择器；`ModelPicker` 默认按 `~/.pi/agent/settings.json` 的 `enabledModels` 过滤（支持一键切换「显示全部」），并在右下角配备语义化 `<progress>` 环形上下文占用指示器；侧栏底部「设置」中心支持外观排版、常用模型勾选/置顶排序、官方 `pi auth` Provider 认证及 `models.json` 自定义端点管理。
-- **不抢滚动 + 长内容保护**：用户在底部时跟随新 token，向上回看旧历史时原地锁住视口并弹出 `↓ 回到最新`；服务端对单次工具输出封顶 `256 KB`（首屏 `4 KB` 预览 + 按需分页拉取）。
-- **醒目扩展交互与命令发现**：自动从 Pi `get_commands` 发现 `/fast`、Skill 与 Prompt 模板；`confirm` / `select` / `input` / `editor` 请求直接置顶于输入框上方，绝不藏在折叠栏或自动同意；中文输入法选词回车防误触。
-- **双主题切换与多字体排版**：顶栏与侧栏提供一键亮色/暗色即时切换；在「设置中心 → 外观与排版」支持「跟随系统 / 浅色 / 深色」三态选择、**6 种界面与正文字体**（系统默认、人文无衬线、圆体亲和、编辑室衬线、典雅书卷、极客等宽）、**6 种代码等宽字体**（系统等宽、JetBrains Mono、Fira Code、Menlo、PT Mono、Monaco）以及 **3 档阅读字号密度**（紧凑 / 标准 / 舒展），全部基于离线字体栈零外网依赖，并配合 `theme-init.js` 实现首屏无闪烁加载。
+- **三栏 AI Agent Harness 布局 + Codex 极简空会话**：左侧为「Projects → 会话」树形导航（`Pi Studio` 品牌区、低饱和柔和主按钮、快捷键速查入口）；中间为现代 Agent 对话流（右对齐精简提问气泡、高对比浅色边框、有过程时才渲染可展开时间线、Codex 风格无外框居中空会话 Hero）；右侧为宽屏展开、窄屏平滑抽屉叠加的只读工作台（无边框扁平化 `概览` / `文件` / `变更` + 双模式 `终端`）。
+- **富文本 Markdown & 代码块排版**：基于 `marked.lexer` + `lowlight` AST 实现无 `innerHTML` 语法高亮（支持复制、`换行/横向` 切换，以及 Markdown 代码块一键 `预览排版 / 源码` 切换）、带表头吸顶与对齐支持的响应式 GFM 表格（`.md-table-wrap`）、GitHub 风格 `[!NOTE]` / `[!WARNING]` 等提示框及任务列表。
+- **结果优先、按轮归组 & 输出速率（TPS）**：每轮仅在存在思考摘要或工具调用时展示简洁的原生 `<details>` 过程条；点击工具调用触及的文件路径可直接跳转右侧预览；每轮展示 `Decode TPS`（剔除首字 TTFT 与工具耗时），悬停 `(i)` 查看公式。
+- **ChatGPT 风格对话快捷导航条**：多轮对话且宽屏时，对话区左侧自动浮现极简刻度导航条；悬停刻度展示提问与回复摘要浮卡，点击精准平滑跳转并高亮目标轮次。
+- **纯 Pi 原生 Provider 额度看板 + 本机 Codex CLI 订阅联动**：顶栏额度胶囊与「设置 → Provider 认证」卡片统一展示。基于 `pi auth` / `/antigravity-acp quota` / 供应商官方 HTTPS 接口独立查询（Antigravity ACP、OpenAI Codex、Kimi Coding、MiniMax、z.ai / GLM、OpenRouter、DeepSeek 等）；若 Pi 未单独登录 `openai-codex` 但本机已登录 Codex CLI（`~/.codex/auth.json`），自动补全 OpenAI Codex 实时配额并在离线/异常时优雅兜底至 `~/.codex/sessions/` 最新 `rate_limits`；无公开额度接口项自动汇总本机 Pi 今日/7天 Token 用量。
+- **工作台双模式终端 & Dock Pinned / Unpinned**：右侧工作台第 4 个 `终端` 页签支持两种模式无缝切换——**「会话同步控制台」**与左侧对话流双向实时同步消息、`/命令` 与工具日志；**「交互 Shell (PTY)」**基于 `@xterm/xterm` 运行项目真实 Shell 并支持**一键「Pi TUI 接管 ↔ 归还 Web」**（挂起 RPC 移交至原生 `pi`，退出后自动恢复对话）。同时支持点击或拖拽标题栏**随时在「工作台停靠（Pinned）」↔「独立悬浮可缩放窗口 / 最小化（Unpinned）」之间无缝切换且连接不断**。
+- **全局工作流快捷键**：提供全套 `e.code` 跨布局快捷键及原生 `<dialog>` 速查面板：`⌘B` 左侧栏、`⌥⌘B` / `⌘\` 右侧工作台、`⌘J` / ``Ctrl+` `` 终端、`⌘K` 过滤会话、`⌥⌘N` 新建会话、`⌘,` 设置中心、`⌥⌘T` 切明暗主题、`⌘/` 打开快捷键速查。
+- **底部一体化选择器 & 设置中心**：左下角单一弹出选择器整合模型切换、思考强度与上下文窗口预设；右上/右下支持亮暗主题、6 类离线 UI/正文字体、6 类等宽代码字体及 3 档字号密度配置。
 
 ### 2. 单用户守护进程与原生会话连续性
 - **Pi 原生 JSONL 唯一权威**：只为活跃会话按需启动 `pi --mode rpc`，不维护第二份聊天历史，草稿会话在首条消息前不落盘。
@@ -50,7 +50,7 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 ### 3. 本机安全模型（不止于 localhost）
 - **严格环回 + 源校验**：仅绑定 `127.0.0.1`；校验 `Host`、`Origin`、`HttpOnly; SameSite=Strict` 会话 Cookie 与 `x-pi-web-csrf`。
 - **一次性授权交接**：CLI 与后台服务使用 `0600` 高熵 `control.token` 通信；自动打开浏览器时通过 URL `#fragment` 传递 60 秒单次有效 `handoffCode`，前端换取 Cookie 后立即擦除 URL。
-- **零凭证透传 & XSS 防护**：绝不读取 `~/.pi/agent/auth*`，向浏览器下发的模型信息裁剪 `apiKey`/`baseUrl`/`headers`；Markdown 基于 `marked.lexer` 转为纯 Preact 虚拟 DOM（零 `innerHTML`），禁用 `javascript:` / `data:` 危险链接并启用 `script-src 'self'` CSP。
+- **零凭证透传 & XSS 防护**：仅在服务端本机查询各 Provider 订阅额度时按需只读本地认证/会话状态，向浏览器下发的数据严格裁剪所有 `apiKey`、`token`、`accountId` 与 `headers`；Markdown 基于 `marked.lexer` + `lowlight` 转为纯 Preact 虚拟 DOM（零 `innerHTML`），禁用 `javascript:` / `data:` 危险链接并启用严格 `script-src 'self'` CSP。
 
 ---
 

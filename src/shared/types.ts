@@ -330,6 +330,7 @@ export interface SessionSnapshot {
   notifications: ExtensionNotification[];
   stats?: SafeSessionStats;
   trustNotice?: ProjectTrustNotice;
+  tuiTerminalId?: string;
   seq: number;
 }
 
@@ -339,7 +340,7 @@ export type WsServerMessage =
   | { type: "turn_delta"; sessionKey: string; seq: number; turnId: string; field: "assistantText"; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -567,3 +568,30 @@ export interface ProviderQuotasPayload {
   fetchedAt: number;
   offline: boolean;
 }
+
+export type TerminalKind = "shell" | "pi_tui";
+
+export interface TerminalSessionInfo {
+  terminalId: string;
+  projectId: string;
+  cwd: string;
+  title: string;
+  kind: TerminalKind;
+  sessionKey?: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode?: number | null;
+  createdAt: number;
+}
+
+export type WsTerminalServerMessage =
+  | { type: "terminal_init"; terminal: TerminalSessionInfo; replayBase64: string }
+  | { type: "terminal_data"; terminalId: string; dataBase64: string }
+  | { type: "terminal_exit"; terminalId: string; exitCode: number | null }
+  | { type: "pong" };
+
+export type WsTerminalClientMessage =
+  | { type: "input"; dataBase64: string }
+  | { type: "resize"; cols: number; rows: number }
+  | { type: "ping" };

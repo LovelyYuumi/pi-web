@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoricalSessionMeta, RegisteredProject } from "@shared/types";
+import { formatShortcutHint } from "../lib/shortcuts";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   FolderIcon,
   FolderPlusIcon,
+  KeyboardIcon,
   MoonIcon,
   PlusIcon,
   RefreshIcon,
@@ -23,6 +25,7 @@ interface SidebarProps {
   activeSessionFile?: string;
   loadingSessions: boolean;
   resolvedTheme: "light" | "dark";
+  focusSearchSeq?: number;
   onSelectProject: (projectId: string) => void;
   onNewSession: (projectId?: string, folderId?: string) => void;
   onResumeSession: (projectId: string, sessionId: string) => void;
@@ -31,6 +34,7 @@ interface SidebarProps {
   onOpenManageProject: (project: RegisteredProject) => void;
   onToggleTheme: () => void;
   onOpenSettings: () => void;
+  onOpenShortcuts: () => void;
   onCloseMobileSidebar: () => void;
 }
 
@@ -55,6 +59,7 @@ export function Sidebar({
   activeSessionFile,
   loadingSessions,
   resolvedTheme,
+  focusSearchSeq,
   onSelectProject,
   onNewSession,
   onResumeSession,
@@ -63,10 +68,19 @@ export function Sidebar({
   onOpenManageProject,
   onToggleTheme,
   onOpenSettings,
+  onOpenShortcuts,
   onCloseMobileSidebar
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (focusSearchSeq && focusSearchSeq > 0) {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    }
+  }, [focusSearchSeq]);
 
   // Ensure current active project is expanded automatically when switched
   useEffect(() => {
@@ -107,8 +121,14 @@ export function Sidebar({
   };
 
   const themeLabel = resolvedTheme === "dark" ? "深色" : "浅色";
+  const newSessionHint = formatShortcutHint("new_session");
+  const searchHint = formatShortcutHint("focus_search");
+  const settingsHint = formatShortcutHint("open_settings");
+  const shortcutsHint = formatShortcutHint("show_shortcuts");
   const themeToggleTitle =
-    resolvedTheme === "dark" ? "切换到浅色模式（可在设置中恢复跟随系统）" : "切换到深色模式（可在设置中恢复跟随系统）";
+    resolvedTheme === "dark"
+      ? `切换到浅色模式 (${formatShortcutHint("toggle_theme")})`
+      : `切换到深色模式 (${formatShortcutHint("toggle_theme")})`;
 
   return (
     <aside class="sidebar" aria-label="项目与会话导航">
@@ -116,7 +136,7 @@ export function Sidebar({
         <div class="brand-row">
           <div class="brand-title">
             <span class="brand-mark">π</span>
-            <span>pi-web</span>
+            <span>Pi Studio</span>
           </div>
           <button
             type="button"
@@ -130,8 +150,9 @@ export function Sidebar({
 
         <button
           type="button"
-          class="btn-primary sidebar-new-btn"
+          class="sidebar-new-btn"
           onClick={() => onNewSession(currentProjectId)}
+          title={`新建会话 (${newSessionHint})`}
         >
           <PlusIcon />
           <span>新建会话</span>
@@ -140,9 +161,10 @@ export function Sidebar({
         <div class="sidebar-search-box">
           <SearchIcon class="sidebar-search-icon" />
           <input
+            ref={searchInputRef}
             type="text"
             class="sidebar-search-input clean-input"
-            placeholder="过滤项目或会话…"
+            placeholder={`过滤项目或会话… (${searchHint})`}
             aria-label="过滤项目或会话"
             value={query}
             onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
@@ -313,15 +335,25 @@ export function Sidebar({
             type="button"
             class="footer-pill-btn"
             onClick={onOpenSettings}
-            title="外观与排版、模型管理、Provider 认证、自定义端点与本地服务"
+            title={`外观与排版、模型管理、Provider 认证、自定义端点与本地服务 (${settingsHint})`}
           >
             <SlidersIcon size={13} />
             <span>设置</span>
           </button>
+
+          <button
+            type="button"
+            class="footer-pill-icon-btn"
+            onClick={onOpenShortcuts}
+            title={`查看键盘快捷键 (${shortcutsHint})`}
+            aria-label={`查看键盘快捷键 (${shortcutsHint})`}
+          >
+            <KeyboardIcon size={14} />
+          </button>
         </div>
 
         <p class="sidebar-tui-note">
-          仍在终端 <code>pi</code> TUI 运行的会话请先退出再恢复，避免并发写同一文件。
+          如需在独立终端接管会话，可直接在工作台「终端」一键切换 Pi TUI，避免外部并发写同一会话文件。
         </p>
       </div>
     </aside>

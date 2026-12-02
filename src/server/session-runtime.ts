@@ -93,6 +93,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private startPromise: Promise<void> | null = null;
   private disposed = false;
   private pendingReloadAfterIdle = false;
+  private tuiTerminalId: string | undefined;
   lastActivityAt = Date.now();
 
   constructor(options: SessionRuntimeOptions) {
@@ -133,6 +134,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async ensureStarted(): Promise<void> {
     if (this.disposed) {
       throw new Error("会话已关闭");
+    }
+    if (this.tuiTerminalId) {
+      throw new Error("当前会话正由工作台 Pi TUI 接管，请先归还 Web 控制权");
     }
     if (this.rpc?.isAlive && this.processState === "ready") {
       return;
@@ -320,6 +324,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       notifications: [...this.notifications],
       stats: this.stats,
       trustNotice: this.options.trustNotice,
+      tuiTerminalId: this.tuiTerminalId,
       seq: this.seq
     };
   }
@@ -1056,8 +1061,74 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return "reloaded";
   }
 
+  get currentTuiTerminalId(): string | undefined {
+    return this.tuiTerminalId;
+  }
+
+  async prepareTuiTakeover(): Promise<{
+    sessionFile?: string;
+    sessionId: string;
+    cwd: string;
+    sessionDir?: string;
+    agentDir?: string;
+    offline?: boolean;
+    approveMode?: "approve" | "no-approve";
+  }> {
+    this.touch();
+    if (this.isBusy || this.waitingInput) {
+      throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换为 Pi TUI");
+    }
+    if (this.tuiTerminalId) {
+      throw new Error("当前会话已由 Pi TUI 接管");
+    }
+    await this.ensureStarted();
+    const meta = {
+      sessionFile: this.sessionFile,
+      sessionId: this.sessionId,
+      cwd: this.cwd,
+      sessionDir: this.options.sessionDir,
+      agentDir: this.options.agentDir,
+      offline: this.options.offline,
+      approveMode: this.options.approveMode
+    };
+    this.tuiTerminalId = "pending";
+    if (this.rpc?.isAlive) {
+      await this.rpc.shutdown(1500);
+    }
+    this.rpc = null;
+    this.processState = "stopped";
+    this.processError = undefined;
+    this.isStreaming = false;
+    this.isCompacting = false;
+    this.isRetrying = false;
+    this.clearAllDialogs();
+    return meta;
+  }
+
+  attachTuiTerminal(terminalId: string): SessionSnapshot {
+    this.tuiTerminalId = terminalId;
+    this.pushNotification("已移交控制权给工作台 Pi TUI（Web 输入暂挂）", "info");
+    this.broadcastSnapshot();
+    return this.getSnapshot();
+  }
+
+  async resumeFromTui(): Promise<SessionSnapshot> {
+    this.touch();
+    if (!this.tuiTerminalId && this.rpc?.isAlive && this.processState === "ready") {
+      return this.getSnapshot();
+    }
+    this.tuiTerminalId = undefined;
+    if (!this.disposed) {
+      await this.recover();
+    }
+    return this.getSnapshot();
+  }
+
   async recover(): Promise<SessionSnapshot> {
     this.touch();
+    if (this.tuiTerminalId) {
+      throw new Error("当前会话正由工作台 Pi TUI 接管，请先归还 Web 控制权");
+    }
     if (this.rpc?.isAlive) {
       await this.rpc.shutdown(1500);
     }
@@ -1068,6 +1139,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   async shutdown(reason: "reclaimed" | "stopped" = "stopped"): Promise<void> {
     this.disposed = reason === "stopped";
+    this.tuiTerminalId = undefined;
     this.clearAllDialogs();
     this.processState = reason;
     if (this.rpc) {

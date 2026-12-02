@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LocalPiUsageScanner } from "../../src/pi/local-usage.js";
 import { parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
 import {
+  isCodexCustomProvider,
   normalizeCodexQuota,
   normalizeDeepSeekQuota,
   normalizeKimiQuota,
@@ -12,7 +13,9 @@ import {
   normalizeOpenRouterQuota,
   normalizeZaiQuota,
   parseAntigravityQuotaText,
-  ProviderQuotaManager
+  ProviderQuotaManager,
+  readLocalCodexAuthContext,
+  readLocalCodexSessionRateLimits
 } from "../../src/pi/provider-quota.js";
 import type { ProviderAuthManager } from "../../src/pi/provider-auth.js";
 
@@ -206,6 +209,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     const mgr = new ProviderQuotaManager({
       piBin: "pi",
       agentDirOverride: dir,
+      codexHomeOverride: path.join(dir, "empty-codex"),
       providerAuth: fakeAuth,
       runAntigravityQuota: async () => {
         agyCalls++;
@@ -236,6 +240,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     const offlineMgr = new ProviderQuotaManager({
       piBin: "pi",
       agentDirOverride: dir,
+      codexHomeOverride: path.join(dir, "empty-codex"),
       offline: true,
       providerAuth: fakeAuth,
       runAntigravityQuota: async () => {
@@ -246,5 +251,86 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     expect(pOff.offline).toBe(true);
     expect(pOff.live).toHaveLength(0);
     expect(pOff.localOnly).toHaveLength(2);
+  });
+
+  it("synthesizes Codex CLI quota from ~/.codex/auth.json & sessions/*.jsonl, honors config.toml, and parses credits", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-codex-unit-"));
+    tempDirs.push(dir);
+    const agentDir = path.join(dir, "agent");
+    const codexHome = path.join(dir, "codex");
+    const sessDir = path.join(codexHome, "sessions", "2026", "12", "02");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(sessDir, { recursive: true });
+
+    const jwtPayload = Buffer.from(
+      JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-jwt-777" } })
+    ).toString("base64url");
+    fs.writeFileSync(
+      path.join(codexHome, "auth.json"),
+      JSON.stringify({ auth_mode: "chatgpt", tokens: { access_token: `h.${jwtPayload}.s` } })
+    );
+    expect(readLocalCodexAuthContext(codexHome)).toEqual({
+      accessToken: `h.${jwtPayload}.s`,
+      accountId: "acct-jwt-777"
+    });
+
+    // Reserve limits are ignored in favor of main codex limit when both exist
+    fs.writeFileSync(
+      path.join(sessDir, "rollout-1.jsonl"),
+      [
+        JSON.stringify({
+          payload: {
+            rate_limits: {
+              limit_id: "codex",
+              limit_name: null,
+              primary: { used_percent: 9, window_minutes: 10080, resets_at: 1800500000 },
+              credits: { has_credits: true, balance: "12.34" },
+              plan_type: "prolite"
+            }
+          }
+        }),
+        JSON.stringify({
+          payload: {
+            rate_limits: {
+              limit_id: "codex",
+              limit_name: "gpt-reserve",
+              primary: { used_percent: 50, window_minutes: 300, resets_at: 1800000000 }
+            }
+          }
+        })
+      ].join("\n") + "\n"
+    );
+
+    const parsedLocal = readLocalCodexSessionRateLimits(codexHome);
+    expect(parsedLocal?.plan).toBe("prolite");
+    expect(parsedLocal?.balanceText).toBe("Credits $12.34");
+    expect(parsedLocal?.windows[0]).toMatchObject({ remainingPercent: 91, label: "周额度" });
+
+    // Custom model_provider disables official OpenAI quota query
+    fs.writeFileSync(path.join(codexHome, "config.toml"), 'model_provider = "custom-proxy"\n');
+    expect(isCodexCustomProvider(codexHome)).toBe(true);
+    fs.writeFileSync(path.join(codexHome, "config.toml"), 'model_provider = "openai"\n');
+    expect(isCodexCustomProvider(codexHome)).toBe(false);
+
+    // If live endpoint returns 503, falls back to local session rate_limits seamlessly
+    const fakeAuth = { listProviders: async () => [] } as unknown as ProviderAuthManager;
+    const mgr = new ProviderQuotaManager({
+      piBin: "pi",
+      agentDirOverride: agentDir,
+      codexHomeOverride: codexHome,
+      providerAuth: fakeAuth,
+      httpRequest: async () => ({ status: 503, rawText: "unavailable", data: null })
+    });
+    const out = await mgr.getQuotas([]);
+    expect(out.live).toHaveLength(1);
+    expect(out.live[0]).toMatchObject({
+      providerId: "openai-codex",
+      authType: "codex_cli",
+      status: "ok",
+      stale: true,
+      plan: "prolite",
+      balanceText: "Credits $12.34",
+      minRemainingPercent: 91
+    });
   });
 });

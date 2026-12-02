@@ -8,6 +8,7 @@ interface TurnListProps {
   cwd: string;
   turns: Turn[];
   onPickStarterPrompt: (text: string) => void;
+  onOpenFile?: (filePath: string) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -16,7 +17,7 @@ const STARTER_PROMPTS = [
   "运行项目测试并汇报失败原因"
 ];
 
-export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt }: TurnListProps) {
+export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile }: TurnListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
@@ -106,6 +107,7 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
                 sessionKey={sessionKey}
                 turn={turn}
                 deferOffscreen={idx < deferCutoff}
+                onOpenFile={onOpenFile}
               />
             ))
           )}

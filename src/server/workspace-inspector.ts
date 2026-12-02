@@ -1,0 +1,442 @@
+import { execFile } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import type {
+  GitChangedFile,
+  GitFileDiffResponse,
+  GitFolderStatus,
+  ProjectFolder,
+  WorkspaceFilePreview,
+  WorkspaceTreeEntry
+} from "../shared/types.js";
+
+const execFileAsync = promisify(execFile);
+
+const MAX_TREE_ENTRIES = 500;
+const MAX_PREVIEW_BYTES = 512 * 1024;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_DIFF_BYTES = 512 * 1024;
+
+const IGNORED_TREE_NAMES = new Set([".git", "node_modules", ".DS_Store", ".next", ".turbo", ".vite"]);
+
+const IMAGE_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp"
+};
+
+const EXT_TO_LANG: Record<string, string> = {
+  ".ts": "typescript",
+  ".tsx": "typescript",
+  ".mts": "typescript",
+  ".cts": "typescript",
+  ".js": "javascript",
+  ".jsx": "javascript",
+  ".mjs": "javascript",
+  ".cjs": "javascript",
+  ".json": "json",
+  ".css": "css",
+  ".scss": "css",
+  ".html": "html",
+  ".htm": "html",
+  ".xml": "html",
+  ".svg": "html",
+  ".py": "python",
+  ".go": "go",
+  ".rs": "rust",
+  ".sh": "bash",
+  ".zsh": "bash",
+  ".bash": "bash",
+  ".yml": "yaml",
+  ".yaml": "yaml",
+  ".sql": "sql",
+  ".md": "markdown",
+  ".mdx": "markdown",
+  ".toml": "yaml"
+};
+
+export class ForbiddenPathError extends Error {
+  readonly status = 403;
+}
+
+function isInsideRoot(rootReal: string, candidate: string): boolean {
+  return candidate === rootReal || candidate.startsWith(rootReal + sep);
+}
+
+/**
+ * Strictly confine `relPath` within `folderRoot`, preventing `..` traversal
+ * and symlink escapes outside `folderRoot`.
+ */
+export function resolveConfinedPath(folderRoot: string, relPath: string): {
+  rootReal: string;
+  targetReal: string;
+  normalizedRel: string;
+} {
+  if (relPath.includes("\0")) {
+    throw new ForbiddenPathError("非法路径：包含空字节");
+  }
+  const cleanRel = relPath.trim();
+  if (cleanRel && isAbsolute(cleanRel)) {
+    throw new ForbiddenPathError("不允许访问目录根之外的绝对路径");
+  }
+
+  const rootReal = realpathSync(folderRoot);
+  const joined = cleanRel && cleanRel !== "." ? resolve(rootReal, cleanRel) : rootReal;
+  if (!isInsideRoot(rootReal, joined)) {
+    throw new ForbiddenPathError("拒绝访问：路径越界");
+  }
+  if (!existsSync(joined)) {
+    throw new Error(`文件或目录不存在：${cleanRel || "."}`);
+  }
+  const targetReal = realpathSync(joined);
+  if (!isInsideRoot(rootReal, targetReal)) {
+    throw new ForbiddenPathError("拒绝访问：符号链接指向项目目录之外");
+  }
+
+  const normalizedRel = targetReal === rootReal ? "" : relative(rootReal, targetReal).split(sep).join("/");
+  return { rootReal, targetReal, normalizedRel };
+}
+
+function resolveConfinedGitRelPath(folderRoot: string, relPath: string): {
+  rootReal: string;
+  normalizedRel: string;
+  exists: boolean;
+} {
+  if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) {
+    throw new ForbiddenPathError("无效的 Git 相对路径");
+  }
+  const rootReal = realpathSync(folderRoot);
+  const joined = resolve(rootReal, relPath);
+  if (!isInsideRoot(rootReal, joined) || joined === rootReal) {
+    throw new ForbiddenPathError("拒绝访问：路径越界");
+  }
+  if (existsSync(joined)) {
+    const targetReal = realpathSync(joined);
+    if (!isInsideRoot(rootReal, targetReal)) {
+      throw new ForbiddenPathError("拒绝访问：符号链接指向项目目录之外");
+    }
+    return {
+      rootReal,
+      normalizedRel: relative(rootReal, targetReal).split(sep).join("/"),
+      exists: true
+    };
+  }
+
+  // Deleted file: walk up to nearest existing parent and ensure it doesn't escape rootReal
+  let cursor = dirname(joined);
+  while (cursor !== rootReal && !existsSync(cursor)) {
+    const next = dirname(cursor);
+    if (next === cursor) break;
+    cursor = next;
+  }
+  if (existsSync(cursor)) {
+    const ancestorReal = realpathSync(cursor);
+    if (!isInsideRoot(rootReal, ancestorReal)) {
+      throw new ForbiddenPathError("拒绝访问：父目录符号链接越界");
+    }
+  }
+  return {
+    rootReal,
+    normalizedRel: relative(rootReal, joined).split(sep).join("/"),
+    exists: false
+  };
+}
+
+export function listFolderTree(
+  folderId: string,
+  folderRoot: string,
+  relPath = "",
+  showHidden = false
+): WorkspaceTreeEntry[] {
+  const { rootReal, targetReal } = resolveConfinedPath(folderRoot, relPath);
+  const st = statSync(targetReal);
+  if (!st.isDirectory()) {
+    throw new Error("目标路径不是目录");
+  }
+
+  const entries = readdirSync(targetReal, { withFileTypes: true });
+  const results: WorkspaceTreeEntry[] = [];
+
+  for (const entry of entries) {
+    if (IGNORED_TREE_NAMES.has(entry.name)) continue;
+    if (!showHidden && entry.name.startsWith(".")) continue;
+
+    const childPath = join(targetReal, entry.name);
+    let childReal: string;
+    let childStat;
+    try {
+      childReal = realpathSync(childPath);
+      if (!isInsideRoot(rootReal, childReal)) continue;
+      childStat = statSync(childReal);
+    } catch {
+      continue;
+    }
+
+    const kind: "dir" | "file" = childStat.isDirectory() ? "dir" : childStat.isFile() ? "file" : "file";
+    if (!childStat.isDirectory() && !childStat.isFile()) continue;
+
+    const childRel = relative(rootReal, childReal).split(sep).join("/");
+    results.push({
+      name: entry.name,
+      relPath: childRel,
+      folderId,
+      kind,
+      size: kind === "file" ? childStat.size : undefined,
+      ext: kind === "file" ? extname(entry.name).toLowerCase() || undefined : undefined
+    });
+  }
+
+  results.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  });
+
+  return results.slice(0, MAX_TREE_ENTRIES);
+}
+
+export function readFolderFilePreview(
+  folderId: string,
+  folderName: string,
+  folderRoot: string,
+  relPath: string
+): WorkspaceFilePreview {
+  if (!relPath.trim()) {
+    throw new Error("请提供要预览的相对文件路径");
+  }
+  const { targetReal, normalizedRel } = resolveConfinedPath(folderRoot, relPath);
+  const st = statSync(targetReal);
+  if (!st.isFile()) {
+    throw new Error("只能预览文件，无法以文件内容打开目录");
+  }
+
+  const name = basename(targetReal);
+  const ext = extname(name).toLowerCase();
+  const mime = IMAGE_MIME[ext];
+
+  if (mime) {
+    if (st.size > MAX_IMAGE_BYTES) {
+      return {
+        kind: "binary",
+        folderId,
+        folderName,
+        relPath: normalizedRel,
+        name,
+        size: st.size,
+        truncated: true
+      };
+    }
+    const buf = readHeadBytes(targetReal, MAX_IMAGE_BYTES);
+    return {
+      kind: "image",
+      folderId,
+      folderName,
+      relPath: normalizedRel,
+      name,
+      size: st.size,
+      truncated: false,
+      mimeType: mime,
+      dataUrl: `data:${mime};base64,${buf.toString("base64")}`
+    };
+  }
+
+  const bytesToRead = Math.min(st.size, MAX_PREVIEW_BYTES);
+  const buf = readHeadBytes(targetReal, bytesToRead);
+  const checkLen = Math.min(buf.length, 8192);
+  for (let i = 0; i < checkLen; i++) {
+    if (buf[i] === 0) {
+      return {
+        kind: "binary",
+        folderId,
+        folderName,
+        relPath: normalizedRel,
+        name,
+        size: st.size,
+        truncated: false
+      };
+    }
+  }
+
+  const content = buf.toString("utf8");
+  const lineCount = content.length === 0 ? 0 : content.split("\n").length;
+  const language = EXT_TO_LANG[ext] || "text";
+  const kind: WorkspaceFilePreview["kind"] = ext === ".md" || ext === ".mdx" ? "markdown" : "text";
+
+  return {
+    kind,
+    folderId,
+    folderName,
+    relPath: normalizedRel,
+    name,
+    size: st.size,
+    truncated: st.size > MAX_PREVIEW_BYTES,
+    content,
+    language,
+    lineCount
+  };
+}
+
+function readHeadBytes(filePath: string, maxBytes: number): Buffer {
+  if (maxBytes <= 0) return Buffer.alloc(0);
+  const fd = openSync(filePath, "r");
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes);
+    let offset = 0;
+    while (offset < maxBytes) {
+      const n = readSync(fd, buf, offset, maxBytes - offset, offset);
+      if (n === 0) break;
+      offset += n;
+    }
+    return offset === maxBytes ? buf : buf.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export async function getProjectGitStatus(folders: ProjectFolder[]): Promise<GitFolderStatus[]> {
+  return Promise.all(folders.map((f) => inspectFolderGitStatus(f)));
+}
+
+async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderStatus> {
+  try {
+    const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd: folder.path,
+      timeout: 4000
+    });
+    if (inside.stdout.trim() !== "true") {
+      return {
+        folderId: folder.folderId,
+        folderName: folder.name,
+        folderPath: folder.path,
+        isGitRepo: false,
+        branch: "",
+        changes: []
+      };
+    }
+  } catch {
+    return {
+      folderId: folder.folderId,
+      folderName: folder.name,
+      folderPath: folder.path,
+      isGitRepo: false,
+      branch: "",
+      changes: []
+    };
+  }
+
+  let branch = "HEAD";
+  try {
+    const br = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: folder.path,
+      timeout: 4000
+    });
+    branch = br.stdout.trim() || "HEAD";
+  } catch {
+    // Empty repo before first commit
+  }
+
+  const statusRes = await execFileAsync("git", ["status", "--porcelain=v1", "-z", "-uall"], {
+    cwd: folder.path,
+    timeout: 6000,
+    maxBuffer: 2 * 1024 * 1024
+  });
+
+  const changes: GitChangedFile[] = [];
+  const tokens = statusRes.stdout.split("\0").filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i]!;
+    if (entry.length < 4) continue;
+    const x = entry[0]!;
+    const y = entry[1]!;
+    let filePath = entry.slice(3);
+    if (x === "R" || x === "C" || y === "R" || y === "C") {
+      // Next NUL-delimited field is the original path when using -z
+      i++;
+    }
+    const status = `${x}${y}`.trim() || "?";
+    changes.push({
+      path: filePath,
+      status: status === "??" ? "U" : status,
+      staged: x !== " " && x !== "?",
+      unstaged: y !== " " && y !== "?",
+      folderId: folder.folderId,
+      folderName: folder.name
+    });
+  }
+
+  return {
+    folderId: folder.folderId,
+    folderName: folder.name,
+    folderPath: folder.path,
+    isGitRepo: true,
+    branch,
+    changes
+  };
+}
+
+export async function getFolderGitDiff(
+  folderId: string,
+  folderRoot: string,
+  relPath: string
+): Promise<GitFileDiffResponse> {
+  const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folderRoot, relPath);
+
+  const [unstaged, staged] = await Promise.all([
+    execFileAsync("git", ["diff", "--no-color", "--", normalizedRel], {
+      cwd: rootReal,
+      timeout: 6000,
+      maxBuffer: 2 * 1024 * 1024
+    }).catch(() => ({ stdout: "" })),
+    execFileAsync("git", ["diff", "--no-color", "--cached", "--", normalizedRel], {
+      cwd: rootReal,
+      timeout: 6000,
+      maxBuffer: 2 * 1024 * 1024
+    }).catch(() => ({ stdout: "" }))
+  ]);
+
+  let combined = [staged.stdout.trimEnd(), unstaged.stdout.trimEnd()].filter(Boolean).join("\n\n");
+  let isUntracked = false;
+  let isBinary = false;
+
+  if (!combined && exists) {
+    // Check if untracked text file
+    const full = join(rootReal, normalizedRel);
+    const st = statSync(full);
+    if (st.isFile()) {
+      isUntracked = true;
+      const sample = readHeadBytes(full, Math.min(st.size, MAX_DIFF_BYTES));
+      for (let i = 0; i < Math.min(sample.length, 8192); i++) {
+        if (sample[i] === 0) {
+          isBinary = true;
+          break;
+        }
+      }
+      if (!isBinary) {
+        const lines = sample.toString("utf8").split("\n");
+        const header = [
+          `--- /dev/null`,
+          `+++ b/${normalizedRel}`,
+          `@@ -0,0 +1,${lines.length} @@`
+        ];
+        combined = [...header, ...lines.map((l) => `+${l}`)].join("\n");
+      }
+    }
+  }
+
+  let truncated = false;
+  if (Buffer.byteLength(combined, "utf8") > MAX_DIFF_BYTES) {
+    combined = Buffer.from(combined, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8");
+    truncated = true;
+  }
+
+  return {
+    folderId,
+    relPath: normalizedRel,
+    diff: combined,
+    truncated,
+    isUntracked,
+    isBinary
+  };
+}

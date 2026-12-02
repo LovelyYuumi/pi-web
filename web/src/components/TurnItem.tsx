@@ -7,6 +7,7 @@ interface TurnItemProps {
   sessionKey: string;
   turn: Turn;
   deferOffscreen: boolean;
+  onOpenFile?: (filePath: string) => void;
 }
 
 const STATUS_BADGE: Record<Turn["status"], string> = {
@@ -17,7 +18,7 @@ const STATUS_BADGE: Record<Turn["status"], string> = {
   error: "出错"
 };
 
-export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen }: TurnItemProps) {
+export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen, onOpenFile }: TurnItemProps) {
   return (
     <article class={`turn-card ${deferOffscreen ? "turn-deferred" : ""}`} aria-label="对话轮次">
       <div class="turn-question">
@@ -43,7 +44,7 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
         ) : null}
       </div>
 
-      <TurnProcessPanel sessionKey={sessionKey} turn={turn} />
+      <TurnProcessPanel sessionKey={sessionKey} turn={turn} onOpenFile={onOpenFile} />
 
       {turn.assistantText ? (
         <SafeMarkdown text={turn.assistantText} />

@@ -10,6 +10,7 @@ interface ServiceDialogProps {
 
 export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pressedOutsideRef = useRef(false);
   const [status, setStatus] = useState<DaemonStatusPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -42,6 +43,13 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
     onClose();
   };
 
+  const isOutsideDialog = (e: PointerEvent): boolean => {
+    const dialog = dialogRef.current;
+    if (!dialog) return false;
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+
   const handleStop = async () => {
     if (stopping) return;
     setStopping(true);
@@ -62,8 +70,18 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
   return (
     <dialog
       ref={dialogRef}
-      class="service-dialog"
+      class="modal-dialog service-dialog"
       aria-labelledby="service-dialog-title"
+      {...({ closedby: "any" } as Record<string, string>)}
+      onPointerDown={(e) => {
+        pressedOutsideRef.current = isOutsideDialog(e);
+      }}
+      onPointerUp={(e) => {
+        if (pressedOutsideRef.current && isOutsideDialog(e)) {
+          dialogRef.current?.close();
+        }
+        pressedOutsideRef.current = false;
+      }}
       onClose={handleClose}
     >
       <div class="dialog-inner">
@@ -80,7 +98,7 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
         {loading ? (
           <div style={{ fontSize: "13px", color: "var(--text-muted)" }}>正在读取服务状态…</div>
         ) : status ? (
-          <div style={{ fontSize: "13px", display: "flex", flexDirection: "column", gap: "6px" }}>
+          <div class="service-stats-box">
             <div>监听地址：<code>{status.url}</code>（PID {status.pid}）</div>
             <div>Pi CLI：<code>{status.piBin}</code>（v{status.piVersion}）</div>
             <div>已打开项目：{status.projects.length} 个 · 活跃 Pi 会话：{status.activeSessions.length} 个</div>

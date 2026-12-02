@@ -38,6 +38,14 @@ function extractImagesContent(content: unknown): ImageContent[] | undefined {
   return images.length > 0 ? images : undefined;
 }
 
+function extractFilePath(args: unknown): string | undefined {
+  if (!args || typeof args !== "object") return undefined;
+  const p = (args as Record<string, unknown>).path;
+  if (typeof p !== "string") return undefined;
+  const trimmed = p.trim();
+  return trimmed || undefined;
+}
+
 function formatArgsPreview(args: unknown): string {
   if (!args || typeof args !== "object") return "";
   try {
@@ -297,6 +305,7 @@ export class TurnAggregator {
                 toolCallId: b.id,
                 toolName: b.name,
                 argsPreview: formatArgsPreview(b.arguments),
+                filePath: extractFilePath(b.arguments),
                 status: "completed",
                 previewText: "",
                 totalBytes: 0,
@@ -391,6 +400,7 @@ export class TurnAggregator {
         toolCallId,
         toolName,
         argsPreview: formatArgsPreview(args),
+        filePath: extractFilePath(args),
         status: isError ? "error" : "completed",
         previewText: preview.text,
         totalBytes: buffered.totalBytes,
@@ -641,6 +651,7 @@ export class TurnAggregator {
           toolCallId,
           toolName,
           argsPreview: formatArgsPreview(args),
+          filePath: extractFilePath(args),
           status: "running",
           previewText: "",
           totalBytes: 0,

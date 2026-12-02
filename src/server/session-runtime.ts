@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
+import { readPiModelSettings } from "../pi/settings-store.js";
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -33,6 +34,7 @@ export interface SessionRuntimeOptions {
   agentDir?: string;
   offline?: boolean;
   approveMode?: "approve" | "no-approve";
+  extraSystemPrompt?: string;
   trustNotice?: ProjectTrustNotice;
 }
 
@@ -68,6 +70,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private sessionName: string | undefined;
   private model: SafeModelInfo | undefined;
   private availableModels: SafeModelInfo[] = [];
+  private enabledModels: string[] = [];
   private thinkingLevel: ThinkingLevel = "off";
   private availableThinkingLevels: ThinkingLevel[] = ["off"];
   private commands: SafeCommandInfo[] = [];
@@ -88,6 +91,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private seq = 0;
   private startPromise: Promise<void> | null = null;
   private disposed = false;
+  private pendingReloadAfterIdle = false;
   lastActivityAt = Date.now();
 
   constructor(options: SessionRuntimeOptions) {
@@ -155,6 +159,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       sessionFile: this.sessionFile,
       sessionDir: this.options.sessionDir,
       agentDir: this.options.agentDir,
+      extraArgs: this.options.extraSystemPrompt
+        ? ["--append-system-prompt", this.options.extraSystemPrompt]
+        : undefined,
       offline: this.options.offline,
       approveMode: this.options.approveMode
     });
@@ -228,6 +235,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (statsRes.status === "fulfilled" && statsRes.value) {
       this.stats = statsRes.value;
     }
+    this.enabledModels = readPiModelSettings(this.options.agentDir).enabledModels;
   }
 
   private applyRpcState(state: Record<string, unknown>): void {
@@ -291,6 +299,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       processError: this.processError,
       model: this.model,
       availableModels: this.availableModels,
+      enabledModels: [...this.enabledModels],
       thinkingLevel: this.thinkingLevel,
       availableThinkingLevels: this.availableThinkingLevels,
       commands: this.commands,
@@ -448,6 +457,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           stats: this.stats
         }
       });
+      if (this.pendingReloadAfterIdle && !this.isBusy) {
+        this.pendingReloadAfterIdle = false;
+        void this.reloadForConfigChange();
+      }
     } catch {
       // Ignore post-settle refresh failure if process just exited
     }
@@ -971,6 +984,33 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isCompacting = false;
       this.broadcastSnapshot();
     }
+  }
+
+  applyEnabledModels(enabledModels: string[]): void {
+    this.enabledModels = [...enabledModels];
+    this.emitWs({
+      type: "state_patch",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      patch: { enabledModels: [...this.enabledModels] }
+    });
+  }
+
+  /**
+   * Smoothly reload an idle Pi process when auth/custom provider configs change.
+   * Never interrupts active streaming or waiting dialog tasks; defers until settled.
+   */
+  async reloadForConfigChange(): Promise<"reloaded" | "deferred" | "skipped"> {
+    if (this.disposed || this.processState !== "ready") {
+      return "skipped";
+    }
+    if (this.isBusy || this.waitingInput) {
+      this.pendingReloadAfterIdle = true;
+      return "deferred";
+    }
+    this.pendingReloadAfterIdle = false;
+    await this.recover();
+    return "reloaded";
   }
 
   async recover(): Promise<SessionSnapshot> {

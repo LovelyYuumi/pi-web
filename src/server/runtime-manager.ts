@@ -1,14 +1,21 @@
-import { existsSync, realpathSync } from "node:fs";
+import crypto from "node:crypto";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
+import { PiRpcProcess } from "../pi/rpc-process.js";
 import { listProjectSessions, resolveAuthorizedSessionFile } from "../pi/session-store.js";
-import type {
-  ActiveSessionSummary,
-  HistoricalSessionMeta,
-  RegisteredProject,
-  WsServerMessage
+import {
+  sanitizeModelInfo,
+  type ActiveSessionSummary,
+  type HistoricalSessionMeta,
+  type ProjectFolder,
+  type RawPiModel,
+  type RegisteredProject,
+  type SafeModelInfo,
+  type WsServerMessage
 } from "../shared/types.js";
 import { hashProjectId } from "./auth.js";
+import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
 import { SessionRuntime } from "./session-runtime.js";
 
 export interface RuntimeManagerOptions {
@@ -18,19 +25,27 @@ export interface RuntimeManagerOptions {
   agentDirOverride?: string;
   offline?: boolean;
   approveMode?: "approve" | "no-approve";
+  projectsFilePath?: string;
 }
 
-interface InternalProjectRecord {
-  project: RegisteredProject;
+interface InternalFolderRecord {
+  folder: ProjectFolder;
   sessionDir: string;
   isCustomSharedDir: boolean;
 }
 
+interface InternalProjectRecord {
+  project: RegisteredProject;
+  folderRecords: Map<string, InternalFolderRecord>;
+}
+
 /**
  * Multi-project daemon runtime manager:
- * - Maps canonical project roots (`realpath`) to isolated `projectId` records
+ * - Supports multi-folder Projects with an explicit default/primary folder (`cwd`)
+ * - Persists projects to `projects.json` when configured
  * - Enforces single-writer per-session `SessionRuntime`
  * - Lazily spawns Pi only for active sessions (never for every historical session)
+ * - Passes sibling folders to Pi via `--append-system-prompt`
  * - Reclaims idle non-busy Pi subprocesses after `idleTimeoutMs`
  */
 export class RuntimeManager {
@@ -44,6 +59,32 @@ export class RuntimeManager {
 
   constructor(options: RuntimeManagerOptions) {
     this.options = options;
+    if (options.projectsFilePath) {
+      const persisted = loadPersistedProjects(options.projectsFilePath);
+      for (const item of persisted) {
+        const folderRecords = new Map<string, InternalFolderRecord>();
+        const hydratedFolders: ProjectFolder[] = [];
+        for (const f of item.folders) {
+          const fr = this.buildFolderRecord(f.path, f.addedAt, f.folderId, f.name);
+          folderRecords.set(fr.folder.folderId, fr);
+          hydratedFolders.push(fr.folder);
+        }
+        if (hydratedFolders.length === 0) continue;
+        const defaultFr = folderRecords.get(item.defaultFolderId) ?? folderRecords.values().next().value!;
+        const project: RegisteredProject = {
+          projectId: item.projectId,
+          name: item.name,
+          cwd: defaultFr.folder.path,
+          defaultFolderId: defaultFr.folder.folderId,
+          folders: hydratedFolders,
+          addedAt: item.addedAt,
+          lastOpenedAt: item.lastOpenedAt,
+          trustNotice: defaultFr.folder.trustNotice
+        };
+        this.projects.set(project.projectId, { project, folderRecords });
+      }
+    }
+
     if (options.idleTimeoutMs > 0) {
       const interval = Math.min(30_000, Math.max(1000, Math.floor(options.idleTimeoutMs / 3)));
       this.idleTimer = setInterval(() => {
@@ -64,43 +105,263 @@ export class RuntimeManager {
     }
   }
 
-  registerProject(rawDir: string): RegisteredProject {
-    const resolved = resolve(rawDir);
-    if (!existsSync(resolved)) {
-      throw new Error(`项目目录不存在：${resolved}`);
+  private persistProjects(): void {
+    if (!this.options.projectsFilePath) return;
+    try {
+      savePersistedProjects(this.options.projectsFilePath, this.getProjects());
+    } catch {
+      // Do not fail runtime operations on non-fatal persistence errors
     }
-    const canonical = realpathSync(resolved);
-    const projectId = hashProjectId(canonical);
-    const now = Date.now();
-    const { sessionDir, isCustomSharedDir } = resolvePiSessionDir(canonical, {
+  }
+
+  private validateDirectory(rawDir: string): string {
+    const resolved = resolve(rawDir);
+    if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
+      throw new Error(`项目目录不存在或不是文件夹：${resolved}`);
+    }
+    return realpathSync(resolved);
+  }
+
+  private buildFolderRecord(
+    canonicalPath: string,
+    addedAt = Date.now(),
+    forcedFolderId?: string,
+    forcedName?: string
+  ): InternalFolderRecord {
+    const { sessionDir, isCustomSharedDir } = resolvePiSessionDir(canonicalPath, {
       sessionDirOverride: this.options.sessionDirOverride,
       agentDir: this.options.agentDirOverride
     });
-    const trustNotice = inspectProjectTrust(canonical, this.options.agentDirOverride);
-
-    const existing = this.projects.get(projectId);
-    if (existing) {
-      existing.project.lastOpenedAt = now;
-      existing.project.trustNotice = trustNotice;
-      existing.sessionDir = sessionDir;
-      existing.isCustomSharedDir = isCustomSharedDir;
-      return existing.project;
-    }
-
-    const project: RegisteredProject = {
-      projectId,
-      cwd: canonical,
-      name: basename(canonical) || canonical,
-      addedAt: now,
-      lastOpenedAt: now,
-      trustNotice
-    };
-    this.projects.set(projectId, {
-      project,
+    const trustNotice = inspectProjectTrust(canonicalPath, this.options.agentDirOverride);
+    const folderId = forcedFolderId || hashProjectId(canonicalPath);
+    return {
+      folder: {
+        folderId,
+        path: canonicalPath,
+        name: forcedName || basename(canonicalPath) || canonicalPath,
+        addedAt,
+        trustNotice
+      },
       sessionDir,
       isCustomSharedDir
-    });
+    };
+  }
+
+  private syncProjectPrimaryFolder(record: InternalProjectRecord): void {
+    const primary =
+      record.folderRecords.get(record.project.defaultFolderId) ??
+      record.folderRecords.values().next().value;
+    if (!primary) return;
+    record.project.defaultFolderId = primary.folder.folderId;
+    record.project.cwd = primary.folder.path;
+    record.project.trustNotice = primary.folder.trustNotice;
+    record.project.folders = Array.from(record.folderRecords.values()).map((r) => r.folder);
+  }
+
+  private buildExtraSystemPrompt(project: RegisteredProject, activeFolderPath: string): string | undefined {
+    const siblings = project.folders.filter((f) => f.path !== activeFolderPath);
+    if (siblings.length === 0) return undefined;
+    const lines = [
+      `Workspace project "${project.name}" includes multiple local directories.`,
+      `Primary working directory (cwd): ${activeFolderPath}`,
+      `Additional project directories:`,
+      ...siblings.map((f) => `- ${f.name}: ${f.path}`),
+      `You may inspect or work across these directories when relevant to the user's request.`
+    ];
+    return lines.join("\n");
+  }
+
+  registerProject(rawDir: string): RegisteredProject {
+    const canonical = this.validateDirectory(rawDir);
+    const now = Date.now();
+
+    // If any existing project already contains this folder, reuse and refresh it
+    for (const existing of this.projects.values()) {
+      for (const fr of existing.folderRecords.values()) {
+        if (fr.folder.path === canonical) {
+          const refreshed = this.buildFolderRecord(canonical, fr.folder.addedAt, fr.folder.folderId, fr.folder.name);
+          existing.folderRecords.set(fr.folder.folderId, refreshed);
+          existing.project.lastOpenedAt = now;
+          this.syncProjectPrimaryFolder(existing);
+          this.persistProjects();
+          return existing.project;
+        }
+      }
+    }
+
+    const projectId = hashProjectId(canonical);
+    const folderRecord = this.buildFolderRecord(canonical, now, hashProjectId(canonical));
+    const folderRecords = new Map<string, InternalFolderRecord>([[folderRecord.folder.folderId, folderRecord]]);
+    const project: RegisteredProject = {
+      projectId,
+      name: folderRecord.folder.name,
+      cwd: canonical,
+      defaultFolderId: folderRecord.folder.folderId,
+      folders: [folderRecord.folder],
+      addedAt: now,
+      lastOpenedAt: now,
+      trustNotice: folderRecord.folder.trustNotice
+    };
+    this.projects.set(projectId, { project, folderRecords });
+    this.persistProjects();
     return project;
+  }
+
+  createProject(input: { name?: string; folders: string[]; defaultFolderPath?: string }): RegisteredProject {
+    if (!Array.isArray(input.folders) || input.folders.length === 0) {
+      throw new Error("请至少添加一个本地目录。");
+    }
+    const now = Date.now();
+    const canonicalList: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of input.folders) {
+      if (typeof raw !== "string" || !raw.trim()) continue;
+      const canonical = this.validateDirectory(raw.trim());
+      if (!seen.has(canonical)) {
+        seen.add(canonical);
+        canonicalList.push(canonical);
+      }
+    }
+    if (canonicalList.length === 0) {
+      throw new Error("请至少添加一个有效的本地目录。");
+    }
+
+    let defaultPath = canonicalList[0]!;
+    if (input.defaultFolderPath?.trim()) {
+      const requestedDefault = this.validateDirectory(input.defaultFolderPath.trim());
+      if (seen.has(requestedDefault)) {
+        defaultPath = requestedDefault;
+      }
+    }
+
+    let projectId = hashProjectId(defaultPath);
+    if (this.projects.has(projectId)) {
+      do {
+        projectId = crypto.randomBytes(6).toString("hex");
+      } while (this.projects.has(projectId));
+    }
+
+    const folderRecords = new Map<string, InternalFolderRecord>();
+    const folders: ProjectFolder[] = [];
+    for (const path of canonicalList) {
+      const fr = this.buildFolderRecord(path, now);
+      folderRecords.set(fr.folder.folderId, fr);
+      folders.push(fr.folder);
+    }
+
+    const defaultFr = Array.from(folderRecords.values()).find((r) => r.folder.path === defaultPath) ?? folderRecords.values().next().value!;
+    const trimmedName = input.name?.trim();
+    const project: RegisteredProject = {
+      projectId,
+      name: trimmedName || defaultFr.folder.name,
+      cwd: defaultFr.folder.path,
+      defaultFolderId: defaultFr.folder.folderId,
+      folders,
+      addedAt: now,
+      lastOpenedAt: now,
+      trustNotice: defaultFr.folder.trustNotice
+    };
+
+    this.projects.set(projectId, { project, folderRecords });
+    this.persistProjects();
+    return project;
+  }
+
+  updateProject(projectId: string, patch: { name?: string; defaultFolderId?: string }): RegisteredProject {
+    const record = this.projects.get(projectId);
+    if (!record) {
+      throw new Error(`未授权或不存在的项目：${projectId}`);
+    }
+    if (typeof patch.name === "string") {
+      const trimmed = patch.name.trim();
+      if (!trimmed) {
+        throw new Error("项目名称不能为空。");
+      }
+      record.project.name = trimmed;
+    }
+    if (typeof patch.defaultFolderId === "string" && patch.defaultFolderId) {
+      if (!record.folderRecords.has(patch.defaultFolderId)) {
+        throw new Error(`指定的默认目录不在该项目中：${patch.defaultFolderId}`);
+      }
+      record.project.defaultFolderId = patch.defaultFolderId;
+    }
+    record.project.lastOpenedAt = Date.now();
+    this.syncProjectPrimaryFolder(record);
+    this.persistProjects();
+    return record.project;
+  }
+
+  addFolderToProject(projectId: string, rawDir: string, makeDefault = false): RegisteredProject {
+    const record = this.projects.get(projectId);
+    if (!record) {
+      throw new Error(`未授权或不存在的项目：${projectId}`);
+    }
+    const canonical = this.validateDirectory(rawDir);
+    const existing = Array.from(record.folderRecords.values()).find((fr) => fr.folder.path === canonical);
+    if (existing) {
+      if (makeDefault) {
+        record.project.defaultFolderId = existing.folder.folderId;
+      }
+      this.syncProjectPrimaryFolder(record);
+      this.persistProjects();
+      return record.project;
+    }
+
+    const fr = this.buildFolderRecord(canonical, Date.now());
+    record.folderRecords.set(fr.folder.folderId, fr);
+    if (makeDefault) {
+      record.project.defaultFolderId = fr.folder.folderId;
+    }
+    record.project.lastOpenedAt = Date.now();
+    this.syncProjectPrimaryFolder(record);
+    this.persistProjects();
+    return record.project;
+  }
+
+  removeFolderFromProject(projectId: string, folderId: string): RegisteredProject {
+    const record = this.projects.get(projectId);
+    if (!record) {
+      throw new Error(`未授权或不存在的项目：${projectId}`);
+    }
+    if (record.folderRecords.size <= 1) {
+      throw new Error("项目至少需要保留一个目录，无法移除最后一个目录。");
+    }
+    if (!record.folderRecords.has(folderId)) {
+      throw new Error(`目录不存在于当前项目中：${folderId}`);
+    }
+    record.folderRecords.delete(folderId);
+    if (record.project.defaultFolderId === folderId) {
+      const nextPrimary = record.folderRecords.values().next().value!;
+      record.project.defaultFolderId = nextPrimary.folder.folderId;
+    }
+    this.syncProjectPrimaryFolder(record);
+    this.persistProjects();
+    return record.project;
+  }
+
+  async removeProject(projectId: string): Promise<void> {
+    const record = this.projects.get(projectId);
+    if (!record) {
+      throw new Error(`未授权或不存在的项目：${projectId}`);
+    }
+    const busy = Array.from(this.runtimes.values()).filter(
+      (rt) => rt.projectId === projectId && (rt.isBusy || rt.waitingInput)
+    );
+    if (busy.length > 0) {
+      throw new Error("该项目仍有运行中或等待确认的会话，请先停止生成后再移除项目。");
+    }
+    const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
+    for (const rt of toClose) {
+      await rt.shutdown("stopped");
+      this.runtimes.delete(rt.sessionKey);
+    }
+    for (const key of Array.from(this.sessionFileIndex.keys())) {
+      if (key.startsWith(`${projectId}:`)) {
+        this.sessionFileIndex.delete(key);
+      }
+    }
+    this.projects.delete(projectId);
+    this.persistProjects();
   }
 
   getProjects(): RegisteredProject[] {
@@ -109,8 +370,18 @@ export class RuntimeManager {
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
   }
 
-  getProject(projectId: string): InternalProjectRecord | undefined {
-    return this.projects.get(projectId);
+  getProject(projectId: string): { project: RegisteredProject } | undefined {
+    const rec = this.projects.get(projectId);
+    return rec ? { project: rec.project } : undefined;
+  }
+
+  getProjectFolder(projectId: string, folderId?: string): InternalFolderRecord | undefined {
+    const rec = this.projects.get(projectId);
+    if (!rec) return undefined;
+    if (folderId) {
+      return rec.folderRecords.get(folderId);
+    }
+    return rec.folderRecords.get(rec.project.defaultFolderId) ?? rec.folderRecords.values().next().value;
   }
 
   listSessionsForProject(projectId: string): HistoricalSessionMeta[] {
@@ -118,7 +389,7 @@ export class RuntimeManager {
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
-    const rawList = listProjectSessions(record.project.cwd, record.sessionDir, record.isCustomSharedDir);
+
     const activeByFile = new Map<string, SessionRuntime>();
     const activeById = new Map<string, SessionRuntime>();
     for (const rt of this.runtimes.values()) {
@@ -127,31 +398,49 @@ export class RuntimeManager {
       if (rt.currentSessionId) activeById.set(rt.currentSessionId, rt);
     }
 
-    return rawList.map((meta) => {
-      const active = activeByFile.get(resolve(meta.filePath)) || activeById.get(meta.sessionId);
-      const summary = active?.getSummary();
-      return {
-        ...meta,
-        isActiveInWeb: Boolean(active && active.currentProcessState !== "reclaimed" && active.currentProcessState !== "stopped"),
-        activeSessionKey: active?.sessionKey,
-        activeStatus: summary
-          ? summary.waitingInput
-            ? "waiting_input"
-            : summary.isBusy
-              ? "running"
-              : "idle"
-          : undefined
-      };
-    });
+    const dedup = new Map<string, HistoricalSessionMeta>();
+    for (const fr of record.folderRecords.values()) {
+      const rawList = listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir);
+      for (const meta of rawList) {
+        const canonicalFile = resolve(meta.filePath);
+        if (dedup.has(canonicalFile)) continue;
+        const active = activeByFile.get(canonicalFile) || activeById.get(meta.sessionId);
+        const summary = active?.getSummary();
+        dedup.set(canonicalFile, {
+          ...meta,
+          folderId: fr.folder.folderId,
+          folderName: fr.folder.name,
+          isActiveInWeb: Boolean(
+            active && active.currentProcessState !== "reclaimed" && active.currentProcessState !== "stopped"
+          ),
+          activeSessionKey: active?.sessionKey,
+          activeStatus: summary
+            ? summary.waitingInput
+              ? "waiting_input"
+              : summary.isBusy
+                ? "running"
+                : "idle"
+            : undefined
+        });
+      }
+    }
+
+    return Array.from(dedup.values()).sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
   }
 
   /**
    * Smart landing when opening a project from CLI or switching projects:
    * - If the project already has a busy/waiting runtime, attach to it.
    * - Else if it has an active ready draft/resumed runtime, attach to it.
-   * - Otherwise open a fresh draft session (which Pi doesn't persist until first message).
+   * - Otherwise open a fresh draft session in the project's primary folder.
    */
   async openProjectDefaultSession(projectId: string): Promise<SessionRuntime> {
+    const record = this.projects.get(projectId);
+    if (record) {
+      record.project.lastOpenedAt = Date.now();
+      this.persistProjects();
+    }
+
     const projectRuntimes = Array.from(this.runtimes.values()).filter(
       (rt) => rt.projectId === projectId && rt.currentProcessState !== "stopped"
     );
@@ -171,23 +460,29 @@ export class RuntimeManager {
     return this.createDraftSession(projectId);
   }
 
-  async createDraftSession(projectId: string): Promise<SessionRuntime> {
+  async createDraftSession(projectId: string, folderId?: string): Promise<SessionRuntime> {
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
+    const targetFolder = this.getProjectFolder(projectId, folderId);
+    if (!targetFolder) {
+      throw new Error(`指定的目录不在当前项目中：${folderId}`);
+    }
+
     const sessionKey = `${projectId}:draft-${Date.now()}-${++this.draftCounter}`;
     const runtime = new SessionRuntime({
       sessionKey,
       projectId,
-      cwd: record.project.cwd,
+      cwd: targetFolder.folder.path,
       projectName: record.project.name,
       piBin: this.options.piBin,
-      sessionDir: this.options.sessionDirOverride ?? record.sessionDir,
+      sessionDir: this.options.sessionDirOverride ?? targetFolder.sessionDir,
       agentDir: this.options.agentDirOverride,
       offline: this.options.offline,
       approveMode: this.options.approveMode,
-      trustNotice: record.project.trustNotice
+      extraSystemPrompt: this.buildExtraSystemPrompt(record.project, targetFolder.folder.path),
+      trustNotice: targetFolder.folder.trustNotice
     });
     runtime.on("broadcast", (msg) => this.emitBroadcast(msg));
     this.runtimes.set(sessionKey, runtime);
@@ -199,7 +494,7 @@ export class RuntimeManager {
   }
 
   /**
-   * Resume an authorized native Pi session file for a project.
+   * Resume an authorized native Pi session file across any folder of the project.
    * Single-writer guarantee: if already open, reuses the exact same `SessionRuntime`.
    */
   async resumeSession(projectId: string, sessionIdOrFile: string): Promise<SessionRuntime> {
@@ -207,17 +502,28 @@ export class RuntimeManager {
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
-    const meta = resolveAuthorizedSessionFile(
-      record.project.cwd,
-      record.sessionDir,
-      sessionIdOrFile,
-      record.isCustomSharedDir
-    );
-    if (!meta) {
+
+    let matchedMeta: ReturnType<typeof resolveAuthorizedSessionFile> = null;
+    let ownerFolder: InternalFolderRecord | undefined;
+    for (const fr of record.folderRecords.values()) {
+      const candidate = resolveAuthorizedSessionFile(
+        fr.folder.path,
+        fr.sessionDir,
+        sessionIdOrFile,
+        fr.isCustomSharedDir
+      );
+      if (candidate) {
+        matchedMeta = candidate;
+        ownerFolder = fr;
+        break;
+      }
+    }
+
+    if (!matchedMeta || !ownerFolder) {
       throw new Error(`在当前项目中找不到指定的会话：${sessionIdOrFile}`);
     }
 
-    const fileKey = `${projectId}:${resolve(meta.filePath)}`;
+    const fileKey = `${projectId}:${resolve(matchedMeta.filePath)}`;
     const existingKey = this.sessionFileIndex.get(fileKey);
     if (existingKey && this.runtimes.has(existingKey)) {
       const existing = this.runtimes.get(existingKey)!;
@@ -225,19 +531,20 @@ export class RuntimeManager {
       return existing;
     }
 
-    const sessionKey = `${projectId}:${meta.sessionId}`;
+    const sessionKey = `${projectId}:${matchedMeta.sessionId}`;
     const runtime = new SessionRuntime({
       sessionKey,
       projectId,
-      cwd: record.project.cwd,
+      cwd: ownerFolder.folder.path,
       projectName: record.project.name,
       piBin: this.options.piBin,
-      sessionFile: meta.filePath,
-      sessionDir: this.options.sessionDirOverride ?? record.sessionDir,
+      sessionFile: matchedMeta.filePath,
+      sessionDir: this.options.sessionDirOverride ?? ownerFolder.sessionDir,
       agentDir: this.options.agentDirOverride,
       offline: this.options.offline,
       approveMode: this.options.approveMode,
-      trustNotice: record.project.trustNotice
+      extraSystemPrompt: this.buildExtraSystemPrompt(record.project, ownerFolder.folder.path),
+      trustNotice: ownerFolder.folder.trustNotice
     });
     runtime.on("broadcast", (msg) => this.emitBroadcast(msg));
     this.runtimes.set(sessionKey, runtime);
@@ -258,6 +565,56 @@ export class RuntimeManager {
 
   getBusySummaries(): ActiveSessionSummary[] {
     return this.getActiveSummaries().filter((s) => s.isBusy || s.waitingInput);
+  }
+
+  broadcastModelSettings(enabledModels: string[]): void {
+    for (const rt of this.runtimes.values()) {
+      if (rt.currentProcessState === "stopped" || rt.currentProcessState === "reclaimed") continue;
+      rt.applyEnabledModels(enabledModels);
+    }
+  }
+
+  async refreshAfterAuthOrModelsChange(): Promise<{ reloaded: number; deferred: number }> {
+    let reloaded = 0;
+    let deferred = 0;
+    const tasks = Array.from(this.runtimes.values()).map(async (rt) => {
+      const outcome = await rt.reloadForConfigChange().catch(() => "skipped" as const);
+      if (outcome === "reloaded") reloaded++;
+      else if (outcome === "deferred") deferred++;
+    });
+    await Promise.allSettled(tasks);
+    return { reloaded, deferred };
+  }
+
+  async getAvailableModelsSnapshot(): Promise<SafeModelInfo[]> {
+    const activeRt = Array.from(this.runtimes.values())
+      .filter((rt) => rt.currentProcessState === "ready")
+      .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
+    if (activeRt) {
+      return activeRt.getSnapshot().availableModels;
+    }
+
+    const firstProj = this.getProjects()[0];
+    const probeCwd = firstProj?.cwd || process.cwd();
+    const rpc = new PiRpcProcess({
+      piBin: this.options.piBin,
+      cwd: probeCwd,
+      sessionDir: this.options.sessionDirOverride,
+      agentDir: this.options.agentDirOverride,
+      offline: this.options.offline,
+      approveMode: this.options.approveMode
+    });
+    try {
+      await rpc.start();
+      const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
+      return Array.isArray(res?.models)
+        ? res.models.map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
+        : [];
+    } catch {
+      return [];
+    } finally {
+      await rpc.shutdown(1000).catch(() => {});
+    }
   }
 
   async reclaimIdleRuntimes(now = Date.now()): Promise<string[]> {

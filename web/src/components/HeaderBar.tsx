@@ -1,48 +1,47 @@
 import { useEffect, useState } from "preact/hooks";
-import type { SessionSnapshot, ThinkingLevel } from "@shared/types";
-import { ModelPicker, ThinkingPicker } from "./Dropdown";
+import type { RegisteredProject, SessionSnapshot } from "@shared/types";
+import type { ColorSchemePref } from "../lib/appearance";
 import {
-  ContextRingIcon,
-  MonitorIcon,
+  FolderIcon,
   MoonIcon,
+  PanelRightIcon,
   PencilIcon,
   ServerIcon,
   SidebarIcon,
   SunIcon
 } from "./Icons";
 
-export type ColorSchemePref = "system" | "light" | "dark";
+export type { ColorSchemePref };
 
 interface HeaderBarProps {
+  project?: RegisteredProject;
   snapshot: SessionSnapshot;
   connectionState: "connecting" | "connected" | "disconnected";
   sidebarCollapsed: boolean;
-  themePref: ColorSchemePref;
+  workbenchOpen: boolean;
+  resolvedTheme: "light" | "dark";
   onToggleSidebar: () => void;
-  onCycleTheme: () => void;
-  onChangeModel: (provider: string, modelId: string) => void;
-  onChangeThinking: (level: ThinkingLevel) => void;
+  onToggleWorkbench: () => void;
+  onToggleTheme: () => void;
   onRenameSession: (name: string) => Promise<void>;
-  onCompact: () => Promise<void>;
   onOpenServiceDialog: () => void;
 }
 
 export function HeaderBar({
+  project,
   snapshot,
   connectionState,
   sidebarCollapsed,
-  themePref,
+  workbenchOpen,
+  resolvedTheme,
   onToggleSidebar,
-  onCycleTheme,
-  onChangeModel,
-  onChangeThinking,
+  onToggleWorkbench,
+  onToggleTheme,
   onRenameSession,
-  onCompact,
   onOpenServiceDialog
 }: HeaderBarProps) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(snapshot.sessionName || "");
-  const [compactingManual, setCompactingManual] = useState(false);
 
   useEffect(() => {
     setDraftName(snapshot.sessionName || "");
@@ -53,16 +52,6 @@ export function HeaderBar({
     const trimmed = draftName.trim();
     if (!trimmed || trimmed === (snapshot.sessionName || "")) return;
     await onRenameSession(trimmed);
-  };
-
-  const handleCompactClick = async () => {
-    if (compactingManual || snapshot.isStreaming || snapshot.isCompacting) return;
-    setCompactingManual(true);
-    try {
-      await onCompact();
-    } finally {
-      setCompactingManual(false);
-    }
   };
 
   const badgeVariant =
@@ -89,14 +78,9 @@ export function HeaderBar({
             ? "connected"
             : "";
 
-  const contextPercent = snapshot.stats?.contextUsage?.percent;
-  const totalTokens = snapshot.stats?.tokens.total ?? 0;
-  const themeTitle =
-    themePref === "system"
-      ? "主题：跟随系统（点击切换）"
-      : themePref === "light"
-        ? "主题：浅色（点击切换）"
-        : "主题：深色（点击切换）";
+  const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
+  const isMultiFolder = (project?.folders.length ?? 0) > 1;
+  const themeTitle = resolvedTheme === "dark" ? "切换到浅色模式" : "切换到深色模式";
 
   return (
     <header class="header-bar">
@@ -105,43 +89,50 @@ export function HeaderBar({
           type="button"
           class="control-btn control-icon-only"
           onClick={onToggleSidebar}
-          title={sidebarCollapsed ? "展开项目与会话栏" : "收起项目与会话栏"}
+          title={sidebarCollapsed ? "展开项目与会话栏 (⌘B)" : "收起项目与会话栏 (⌘B)"}
           aria-expanded={!sidebarCollapsed}
           aria-label={sidebarCollapsed ? "展开项目与会话栏" : "收起项目与会话栏"}
         >
           <SidebarIcon />
         </button>
 
-        {editingName ? (
-          <input
-            class="session-name-input"
-            value={draftName}
-            placeholder="输入会话名称"
-            onInput={(e) => setDraftName((e.target as HTMLInputElement).value)}
-            onBlur={() => void commitName()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void commitName();
-              if (e.key === "Escape") {
-                setDraftName(snapshot.sessionName || "");
-                setEditingName(false);
-              }
-            }}
-            autofocus
-          />
-        ) : (
-          <button
-            type="button"
-            class="session-title-btn"
-            onClick={() => setEditingName(true)}
-            title="点击重命名当前会话"
-          >
-            <span class="session-title-text">
-              {snapshot.sessionName ||
-                (snapshot.sessionFile ? `会话 ${snapshot.sessionId.slice(0, 8)}` : "新会话")}
-            </span>
-            <PencilIcon class="session-title-edit-icon" />
-          </button>
-        )}
+        <div class="header-breadcrumb">
+          <span class="header-project-crumb" title={snapshot.cwd}>
+            {project?.name || snapshot.projectName}
+          </span>
+          <span class="header-sep" aria-hidden="true">/</span>
+
+          {editingName ? (
+            <input
+              class="session-name-input"
+              value={draftName}
+              placeholder="输入会话名称"
+              onInput={(e) => setDraftName((e.target as HTMLInputElement).value)}
+              onBlur={() => void commitName()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void commitName();
+                if (e.key === "Escape") {
+                  setDraftName(snapshot.sessionName || "");
+                  setEditingName(false);
+                }
+              }}
+              autofocus
+            />
+          ) : (
+            <button
+              type="button"
+              class="session-title-btn"
+              onClick={() => setEditingName(true)}
+              title="点击重命名当前会话"
+            >
+              <span class="session-title-text">
+                {snapshot.sessionName ||
+                  (snapshot.sessionFile ? `会话 ${snapshot.sessionId.slice(0, 8)}` : "新会话")}
+              </span>
+              <PencilIcon class="session-title-edit-icon" />
+            </button>
+          )}
+        </div>
 
         <span class={`status-badge ${badgeVariant}`} title={`连接状态：${connectionState}`}>
           <span class={`status-dot ${dotVariant}`} />
@@ -156,59 +147,44 @@ export function HeaderBar({
       </div>
 
       <div class="header-right">
-        <ModelPicker
-          model={snapshot.model}
-          availableModels={snapshot.availableModels}
-          disabled={snapshot.isStreaming}
-          onSelect={onChangeModel}
-        />
-
-        {snapshot.availableThinkingLevels.length > 1 ? (
-          <ThinkingPicker
-            level={snapshot.thinkingLevel}
-            levels={snapshot.availableThinkingLevels}
-            disabled={snapshot.isStreaming}
-            onSelect={onChangeThinking}
-          />
-        ) : null}
-
-        {snapshot.stats ? (
-          <button
-            type="button"
-            class="control-btn"
-            disabled={compactingManual || snapshot.isStreaming || snapshot.isCompacting}
-            onClick={() => void handleCompactClick()}
-            title={`累计用量 ${totalTokens.toLocaleString()} tokens，点击压缩上下文`}
-          >
-            <ContextRingIcon percent={contextPercent} />
-            <span>
-              {snapshot.isCompacting || compactingManual
-                ? "压缩中…"
-                : contextPercent !== null && contextPercent !== undefined
-                  ? `${Math.round(contextPercent)}%`
-                  : "压缩"}
-            </span>
-          </button>
+        {isMultiFolder && activeFolder ? (
+          <span class="header-folder-pill" title={`当前会话工作目录：${activeFolder.path}`}>
+            <FolderIcon size={12} />
+            <span>{activeFolder.name}</span>
+          </span>
         ) : null}
 
         <button
           type="button"
           class="control-btn control-icon-only"
-          onClick={onCycleTheme}
+          onClick={onToggleTheme}
           title={themeTitle}
           aria-label={themeTitle}
         >
-          {themePref === "light" ? <SunIcon /> : themePref === "dark" ? <MoonIcon /> : <MonitorIcon />}
+          {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
         </button>
+
+        {sidebarCollapsed ? (
+          <button
+            type="button"
+            class="control-btn control-icon-only"
+            onClick={onOpenServiceDialog}
+            title="查看本地后台服务状态与停止服务"
+            aria-label="查看本地后台服务状态"
+          >
+            <ServerIcon />
+          </button>
+        ) : null}
 
         <button
           type="button"
-          class="control-btn"
-          onClick={onOpenServiceDialog}
-          title="查看本地后台服务状态与停止服务"
+          class={`control-btn ${workbenchOpen ? "is-active" : ""}`}
+          onClick={onToggleWorkbench}
+          aria-expanded={workbenchOpen}
+          title={workbenchOpen ? "收起右侧工作台预览 (⌘\\)" : "展开右侧工作台预览 (⌘\\)"}
         >
-          <ServerIcon class="control-icon" />
-          <span>服务</span>
+          <PanelRightIcon class="control-icon" />
+          <span>工作台</span>
         </button>
       </div>
     </header>

@@ -3,10 +3,12 @@ import { realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePiBinary } from "./pi/discovery.js";
+import { ProviderAuthManager } from "./pi/provider-auth.js";
 import { AuthManager } from "./server/auth.js";
 import { PiWebHttpServer } from "./server/http-server.js";
 import { RuntimeManager } from "./server/runtime-manager.js";
 import {
+  getProjectsStorePath,
   removeDaemonFiles,
   resolveStateDir,
   writeControlToken,
@@ -46,14 +48,22 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const idleTimeoutMs = options.idleTimeoutMs ?? 15 * 60 * 1000;
   const preferredPort = options.preferredPort ?? 4721;
 
+  const resolvedStateDir =
+    options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
+
   const auth = new AuthManager();
+  const providerAuth = new ProviderAuthManager({
+    piBin: piInfo.path,
+    agentDirOverride: options.agentDirOverride
+  });
   const runtimes = new RuntimeManager({
     piBin: piInfo.path,
     idleTimeoutMs,
     sessionDirOverride: options.sessionDirOverride,
     agentDirOverride: options.agentDirOverride,
     offline: options.offline,
-    approveMode: options.approveMode
+    approveMode: options.approveMode,
+    projectsFilePath: resolvedStateDir ? getProjectsStorePath(resolvedStateDir) : undefined
   });
 
   let stopped = false;
@@ -62,6 +72,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    providerAuth.cancelAll();
     auth.revokeAllSessions();
     if (options.writeStateFiles !== false) {
       removeDaemonFiles(instanceId, options.stateDir);
@@ -79,6 +90,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     piVersion: piInfo.version,
     auth,
     runtimes,
+    providerAuth,
     webDistDir: options.webDistDir,
     onRequestStop: async () => {
       await stop();

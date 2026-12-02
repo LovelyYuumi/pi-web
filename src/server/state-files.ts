@@ -45,7 +45,11 @@ export function getDaemonLogPath(stateDir = resolveStateDir()): string {
   return join(stateDir, "daemon.log");
 }
 
-function writeAtomicSecure(filePath: string, content: string): void {
+export function getProjectsStorePath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "projects.json");
+}
+
+export function writeAtomicSecure(filePath: string, content: string): void {
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
   const fd = openSync(tmpPath, "w", 0o600);
   try {

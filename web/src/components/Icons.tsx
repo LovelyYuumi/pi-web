@@ -26,6 +26,15 @@ export function SidebarIcon({ size = 16, class: cls }: IconProps) {
   );
 }
 
+export function PanelRightIcon({ size = 16, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2" y="2.5" width="12" height="11" rx="2" />
+      <path d="M10 2.5v11" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ size = 15, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>
@@ -42,10 +51,27 @@ export function FolderIcon({ size = 15, class: cls }: IconProps) {
   );
 }
 
+export function FolderPlusIcon({ size = 15, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+      <path d="M8 7v3.4M6.3 8.7h3.4" />
+    </svg>
+  );
+}
+
 export function ChevronDownIcon({ size = 14, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>
       <path d="M4.2 6.2 8 10l3.8-3.8" />
+    </svg>
+  );
+}
+
+export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M6.2 4.2 10 8l-3.8 3.8" />
     </svg>
   );
 }
@@ -189,25 +215,131 @@ export function PencilIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
-export function ContextRingIcon({ percent = 0, size = 15 }: { percent?: number | null; size?: number }) {
-  const clamped = Math.max(0, Math.min(100, Number(percent || 0)));
-  const r = 5.5;
-  const c = 2 * Math.PI * r;
-  const dash = (clamped / 100) * c;
+export function SettingsIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
-      <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" stroke-opacity="0.2" stroke-width="2" />
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-dasharray={`${dash.toFixed(2)} ${c.toFixed(2)}`}
-        stroke-linecap="round"
-        transform="rotate(-90 8 8)"
-      />
+    <svg {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="2.2" />
+      <path d="M8 2v1.3M8 12.7V14M2 8h1.3M12.7 8H14M3.8 3.8l.9.9M11.3 11.3l.9.9M12.2 3.8l-.9.9M4.7 11.3l-.9.9" />
+    </svg>
+  );
+}
+
+export function StarIcon({ size = 13, filled = false, class: cls }: IconProps & { filled?: boolean }) {
+  return (
+    <svg {...svgBase(size, cls)} fill={filled ? "currentColor" : "none"}>
+      <path d="m8 2.2 1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6z" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M3 4.2h10M6 4.2V2.8h4v1.4M4.4 4.2l.6 8.8h6l.6-8.8" />
+    </svg>
+  );
+}
+
+export function GitBranchIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <circle cx="5" cy="4" r="1.5" />
+      <circle cx="5" cy="12" r="1.5" />
+      <circle cx="11.5" cy="6" r="1.5" />
+      <path d="M5 5.5v5M5 9.2c0-2 6.5-1 6.5-1.7" />
+    </svg>
+  );
+}
+
+export function FileCodeIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z" />
+      <path d="M9 2.2V5.8h3.5" />
+    </svg>
+  );
+}
+
+export function OverviewIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2.3" y="2.3" width="4.8" height="4.8" rx="1" />
+      <rect x="8.9" y="2.3" width="4.8" height="4.8" rx="1" />
+      <rect x="2.3" y="8.9" width="4.8" height="4.8" rx="1" />
+      <rect x="8.9" y="8.9" width="4.8" height="4.8" rx="1" />
+    </svg>
+  );
+}
+
+export function CompressIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M3.5 3.5h9M3.5 12.5h9M8 4.8v2.5M6.2 5.8 8 7.6l1.8-1.8M8 11.2V8.7M6.2 10.2 8 8.4l1.8 1.8" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.4" />
+      <path d="M10.5 5.5V4a1.2 1.2 0 0 0-1.2-1.2H4A1.2 1.2 0 0 0 2.8 4v5.3A1.2 1.2 0 0 0 4 10.5h1.5" />
+    </svg>
+  );
+}
+
+export function KeyIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <circle cx="5.4" cy="8" r="2.7" />
+      <path d="M8.1 8h5.7M11.6 8v2.2M13.6 8v1.6" />
+    </svg>
+  );
+}
+
+export function GlobeIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M2.4 8h11.2M8 2.4c1.6 1.5 2.4 3.4 2.4 5.6s-.8 4.1-2.4 5.6c-1.6-1.5-2.4-3.4-2.4-5.6s.8-4.1 2.4-5.6z" />
+    </svg>
+  );
+}
+
+export function ArrowUpIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7" />
+    </svg>
+  );
+}
+
+export function ArrowDownIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M8 3.5v9M4.5 9 8 12.5 11.5 9" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M2.5 4.5h11M2.5 11.5h11" />
+      <circle cx="5.5" cy="4.5" r="1.6" fill="var(--bg-surface, #fff)" />
+      <circle cx="10.5" cy="11.5" r="1.6" fill="var(--bg-surface, #fff)" />
+    </svg>
+  );
+}
+
+export function PaletteIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M8 2.2a5.8 5.8 0 1 0 0 11.6h1.1a1.5 1.5 0 0 0 1.4-2.1 1.4 1.4 0 0 1 1.3-1.9h.7A1.5 1.5 0 0 0 14 8.3 5.9 5.9 0 0 0 8 2.2z" />
+      <circle cx="5.2" cy="6.6" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="7.9" cy="4.9" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="10.8" cy="6.5" r="0.7" fill="currentColor" stroke="none" />
+      <circle cx="5.6" cy="9.9" r="0.7" fill="currentColor" stroke="none" />
     </svg>
   );
 }

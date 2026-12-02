@@ -32,12 +32,14 @@ Terminal 里的 Pi 非常高效，但在处理长回答、频繁查看文件/命
 
 ## 核心特性
 
-### 1. 静谧编辑室界面（Quiet Editorial Workbench）
-- **结果优先、按轮归组**：每轮独立的原生 `<details>` 过程面板；仅当 Pi 返回可展示思考块时显示摘要，不编造隐藏思考。
-- **精致可搜索控件**：自定义 `ModelPicker`（支持按供应商分组、实时搜索、思考/图像标签与上下文窗口标识）、`ThinkingPicker`（5 档刻度条）、环形上下文用量与一键压缩、`ProjectPicker` 多仓库切换器。
+### 1. 静谧工作台界面（Quiet Editorial Workbench）
+- **三栏 AI Agent Harness 布局**：左侧为 Antigravity 风格的可折叠「Projects → 会话」树形导航（支持 Web 端直接新建项目、添加多个本地目录与指定默认主目录）；中间为按轮归组的对话流；右侧为宽屏默认展开、可拖拽调宽的只读工作台（`概览` / `文件` / `变更` + 多标签源码与 Git Diff 预览）。
+- **结果优先、按轮归组**：每轮独立的原生 `<details>` 过程面板；仅当 Pi 返回可展示思考块时显示摘要，不编造隐藏思考；点击工具调用触及的文件路径可直接跳转右侧预览。
+- **输入框一体化底栏与上下文卡片**：将可搜索 `ModelPicker`、5 档 `ThinkingPicker` 移至输入框左下角（向上弹出），右下角放置基于语义 `<progress>` 的环形上下文指示器（悬停/点击向上弹出 Qoder 风格详情卡并一键压缩上下文）；采用柔焦容器光晕替代突兀的输入框外框。
+- **模型管理、Provider 认证与自定义端点（与 Pi 配置双向同步）**：`ModelPicker` 默认按 `~/.pi/agent/settings.json` 中的 `enabledModels` 过滤（支持随时一键切换「显示全部」），并在侧栏底部「设置」中心内置常用模型勾选排序、默认模型/思考档位配置、基于官方 `pi auth` CLI 的 Provider 就绪检查 / API Key / OAuth 账号登录与登出，以及 `~/.pi/agent/models.json` 自定义端点可视化管理。
 - **不抢滚动 + 长内容保护**：用户在底部时跟随新 token，向上回看旧历史时原地锁住视口并弹出 `↓ 回到最新`；服务端对单次工具输出封顶 `256 KB`（首屏 `4 KB` 预览 + 按需分页拉取）。
 - **醒目扩展交互与命令发现**：自动从 Pi `get_commands` 发现 `/fast`、Skill 与 Prompt 模板；`confirm` / `select` / `input` / `editor` 请求直接置顶于输入框上方，绝不藏在折叠栏或自动同意；中文输入法选词回车防误触。
-- **原生双主题**：`<meta name="color-scheme">` + CSS `light-dark()` 自动跟随系统浅色/深色（含手动三态切换与无闪烁初始化）。
+- **双主题切换与多字体排版**：顶栏与侧栏提供一键亮色/暗色即时切换；在「设置中心 → 外观与排版」支持「跟随系统 / 浅色 / 深色」三态选择、**6 种界面与正文字体**（系统默认、人文无衬线、圆体亲和、编辑室衬线、典雅书卷、极客等宽）、**6 种代码等宽字体**（系统等宽、JetBrains Mono、Fira Code、Menlo、PT Mono、Monaco）以及 **3 档阅读字号密度**（紧凑 / 标准 / 舒展），全部基于离线字体栈零外网依赖，并配合 `theme-init.js` 实现首屏无闪烁加载。
 
 ### 2. 单用户守护进程与原生会话连续性
 - **Pi 原生 JSONL 唯一权威**：只为活跃会话按需启动 `pi --mode rpc`，不维护第二份聊天历史，草稿会话在首条消息前不落盘。
@@ -152,7 +154,7 @@ npm pack             # 生成独立可分发 npm tarball
 
 ## 演进路线（Roadmap）
 
-- **v0.1.0（当前版本）**：单用户后台守护进程、Pi `1.7.0` 严格 LF-only RPC 适配、跨项目隔离、静谧编辑室前端（`ModelPicker` / `ThinkingPicker` / `ProjectPicker` / 按轮折叠过程 / 置顶扩展确认）、本机 Cookie+CSRF 安全交接、`pi-web status/stop/update` 与中英双语文档。
+- **v0.1.0（当前版本）**：单用户后台守护进程、Pi `1.7.0` 严格 LF-only RPC 适配、多目录项目与右侧只读工作台（概览 / 文件 / 变更）、模型与 `pi auth` / `models.json` 设置中心、亮/暗主题与多字体排版定制、按轮折叠过程与置顶扩展确认、本机 Cookie+CSRF 安全交接、`pi-web status/stop/update` 与中英双语文档。
 - **后续计划**：Linux / Windows 实测与 CI 覆盖、会话分支树可视化查看（`get_tree`）、会话导出预览与更多键盘快捷键。
 
 ---

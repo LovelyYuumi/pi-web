@@ -2,35 +2,42 @@
   color-scheme: light dark;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, "Cascadia Mono", Consolas, monospace;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --ui-font-size: 0.9375rem;
+  --ui-line-height: 1.62;
+  --code-font-size: 0.8125rem;
 
-  /* Quiet Editorial Workbench palette */
-  --canvas-light: #F8F9F8;
-  --canvas-dark: #121517;
-  --rail-light: #F1F3F2;
-  --rail-dark: #171B1E;
+  /* Quiet Editorial Workbench palette (Qoder-clean light + Antigravity obsidian dark) */
+  --canvas-light: #FFFFFF;
+  --canvas-dark: #0E1116;
+  --rail-light: #F5F6F7;
+  --rail-dark: #13171E;
   --surface-light: #FFFFFF;
-  --surface-dark: #1D2226;
+  --surface-dark: #171C24;
   --elevated-light: #FFFFFF;
-  --elevated-dark: #22282D;
-  --surface-subtle-light: #ECEFED;
-  --surface-subtle-dark: #1B2024;
-  --border-light: #DFE4E1;
-  --border-dark: #2A3238;
-  --border-strong-light: #C8D1CC;
-  --border-strong-dark: #38434B;
-  --ink-light: #161A1D;
-  --ink-dark: #E8EEEC;
-  --muted-light: #5E686F;
-  --muted-dark: #93A0A8;
-  --accent-light: #1A5E57;
-  --accent-dark: #4FB3A7;
-  --accent-hover-light: #154E48;
-  --accent-hover-dark: #63C2B6;
+  --elevated-dark: #1D232D;
+  --surface-subtle-light: #EFF1F2;
+  --surface-subtle-dark: #1A2029;
+  --border-light: rgba(16, 24, 32, 0.09);
+  --border-dark: rgba(255, 255, 255, 0.08);
+  --border-strong-light: rgba(16, 24, 32, 0.18);
+  --border-strong-dark: rgba(255, 255, 255, 0.16);
+  --ink-light: #14181D;
+  --ink-dark: #E8EDF2;
+  --muted-light: #646E78;
+  --muted-dark: #8E9AA6;
+  --accent-light: #136B62;
+  --accent-dark: #45BEB0;
+  --accent-hover-light: #0F5850;
+  --accent-hover-dark: #5AD0C2;
   --accent-ink-light: #FFFFFF;
-  --accent-ink-dark: #0A1D1B;
-  --accent-soft-light: #E5F2F0;
-  --accent-soft-dark: #19312E;
+  --accent-ink-dark: #071A18;
+  --accent-soft-light: rgba(19, 107, 98, 0.09);
+  --accent-soft-dark: rgba(69, 190, 176, 0.14);
+  --focus-border-light: rgba(19, 107, 98, 0.45);
+  --focus-border-dark: rgba(69, 190, 176, 0.5);
+  --focus-halo-light: rgba(19, 107, 98, 0.11);
+  --focus-halo-dark: rgba(69, 190, 176, 0.14);
   --warn-light: #9A4E04;
   --warn-dark: #E6A44E;
   --warn-soft-light: #FDF4E8;
@@ -39,17 +46,29 @@
   --danger-dark: #F0756D;
   --danger-soft-light: #FDECEB;
   --danger-soft-dark: #341A1A;
-  --code-bg-light: #EEF2F0;
-  --code-bg-dark: #161A1D;
-  --scroll-track-light: #ECEFED;
-  --scroll-track-dark: #171B1E;
-  --scroll-thumb-light: #C1C9C5;
-  --scroll-thumb-dark: #3B444B;
+  --code-bg-light: #F4F6F6;
+  --code-bg-dark: #12161C;
+  --tok-string-light: #1F7A4C;
+  --tok-string-dark: #6EE7B7;
+  --tok-number-light: #B45309;
+  --tok-number-dark: #FBBF24;
+  --tok-type-light: #2563EB;
+  --tok-type-dark: #7DD3FC;
+  --scroll-track-light: transparent;
+  --scroll-track-dark: transparent;
+  --scroll-thumb-light: rgba(16, 24, 32, 0.16);
+  --scroll-thumb-dark: rgba(255, 255, 255, 0.15);
 
-  --shadow-sm: 0 1px 2px rgba(16, 24, 28, 0.05);
-  --shadow-popover: 0 12px 32px rgba(12, 18, 22, 0.14), 0 2px 6px rgba(12, 18, 22, 0.06);
+  --diff-add-bg-light: rgba(16, 185, 129, 0.11);
+  --diff-add-bg-dark: rgba(52, 211, 153, 0.12);
+  --diff-del-bg-light: rgba(239, 68, 68, 0.1);
+  --diff-del-bg-dark: rgba(248, 113, 113, 0.13);
 
-  /* Fallback for browsers without light-dark() */
+  --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
+  --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
+  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
+
+  /* Fallback defaults */
   --bg-canvas: var(--canvas-light);
   --bg-rail: var(--rail-light);
   --bg-surface: var(--surface-light);
@@ -63,13 +82,22 @@
   --accent-hover: var(--accent-hover-light);
   --accent-ink: var(--accent-ink-light);
   --accent-soft: var(--accent-soft-light);
+  --focus-border: var(--focus-border-light);
+  --focus-halo: var(--focus-halo-light);
   --warn: var(--warn-light);
   --warn-soft: var(--warn-soft-light);
   --danger: var(--danger-light);
   --danger-soft: var(--danger-soft-light);
   --code-bg: var(--code-bg-light);
+  --tok-string: var(--tok-string-light);
+  --tok-number: var(--tok-number-light);
+  --tok-type: var(--tok-type-light);
   --scrollbar-track: var(--scroll-track-light);
   --scrollbar-thumb: var(--scroll-thumb-light);
+  --diff-add-bg: var(--diff-add-bg-light);
+  --diff-del-bg: var(--diff-del-bg-light);
+
+  accent-color: var(--accent);
 
   @media (prefers-color-scheme: dark) {
     --bg-canvas: var(--canvas-dark);
@@ -85,15 +113,23 @@
     --accent-hover: var(--accent-hover-dark);
     --accent-ink: var(--accent-ink-dark);
     --accent-soft: var(--accent-soft-dark);
+    --focus-border: var(--focus-border-dark);
+    --focus-halo: var(--focus-halo-dark);
     --warn: var(--warn-dark);
     --warn-soft: var(--warn-soft-dark);
     --danger: var(--danger-dark);
     --danger-soft: var(--danger-soft-dark);
     --code-bg: var(--code-bg-dark);
+    --tok-string: var(--tok-string-dark);
+    --tok-number: var(--tok-number-dark);
+    --tok-type: var(--tok-type-dark);
     --scrollbar-track: var(--scroll-track-dark);
     --scrollbar-thumb: var(--scroll-thumb-dark);
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-    --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.25);
+    --diff-add-bg: var(--diff-add-bg-dark);
+    --diff-del-bg: var(--diff-del-bg-dark);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+    --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -110,23 +146,162 @@
     --accent-hover: light-dark(var(--accent-hover-light), var(--accent-hover-dark));
     --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+    --focus-border: light-dark(var(--focus-border-light), var(--focus-border-dark));
+    --focus-halo: light-dark(var(--focus-halo-light), var(--focus-halo-dark));
     --warn: light-dark(var(--warn-light), var(--warn-dark));
     --warn-soft: light-dark(var(--warn-soft-light), var(--warn-soft-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
     --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
     --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+    --tok-string: light-dark(var(--tok-string-light), var(--tok-string-dark));
+    --tok-number: light-dark(var(--tok-number-light), var(--tok-number-dark));
+    --tok-type: light-dark(var(--tok-type-light), var(--tok-type-dark));
     --scrollbar-track: light-dark(var(--scroll-track-light), var(--scroll-track-dark));
     --scrollbar-thumb: light-dark(var(--scroll-thumb-light), var(--scroll-thumb-dark));
+    --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
+    --diff-del-bg: light-dark(var(--diff-del-bg-light), var(--diff-del-bg-dark));
   }
 
+  /* Reflect <meta name="color-scheme"> override back onto CSS color-scheme */
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+    --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
   }
 
   &:has(> head > meta[name="color-scheme"][content="light"]) {
     color-scheme: light;
+    --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
+    --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
+    --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
   }
+}
 
-  accent-color: var(--accent);
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: var(--canvas-light);
+  --bg-rail: var(--rail-light);
+  --bg-surface: var(--surface-light);
+  --bg-elevated: var(--elevated-light);
+  --bg-subtle: var(--surface-subtle-light);
+  --border-color: var(--border-light);
+  --border-strong: var(--border-strong-light);
+  --text-ink: var(--ink-light);
+  --text-muted: var(--muted-light);
+  --accent: var(--accent-light);
+  --accent-hover: var(--accent-hover-light);
+  --accent-ink: var(--accent-ink-light);
+  --accent-soft: var(--accent-soft-light);
+  --focus-border: var(--focus-border-light);
+  --focus-halo: var(--focus-halo-light);
+  --warn: var(--warn-light);
+  --warn-soft: var(--warn-soft-light);
+  --danger: var(--danger-light);
+  --danger-soft: var(--danger-soft-light);
+  --code-bg: var(--code-bg-light);
+  --tok-string: var(--tok-string-light);
+  --tok-number: var(--tok-number-light);
+  --tok-type: var(--tok-type-light);
+  --scrollbar-track: var(--scroll-track-light);
+  --scrollbar-thumb: var(--scroll-thumb-light);
+  --diff-add-bg: var(--diff-add-bg-light);
+  --diff-del-bg: var(--diff-del-bg-light);
+  --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
+  --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
+  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: var(--canvas-dark);
+  --bg-rail: var(--rail-dark);
+  --bg-surface: var(--surface-dark);
+  --bg-elevated: var(--elevated-dark);
+  --bg-subtle: var(--surface-subtle-dark);
+  --border-color: var(--border-dark);
+  --border-strong: var(--border-strong-dark);
+  --text-ink: var(--ink-dark);
+  --text-muted: var(--muted-dark);
+  --accent: var(--accent-dark);
+  --accent-hover: var(--accent-hover-dark);
+  --accent-ink: var(--accent-ink-dark);
+  --accent-soft: var(--accent-soft-dark);
+  --focus-border: var(--focus-border-dark);
+  --focus-halo: var(--focus-halo-dark);
+  --warn: var(--warn-dark);
+  --warn-soft: var(--warn-soft-dark);
+  --danger: var(--danger-dark);
+  --danger-soft: var(--danger-soft-dark);
+  --code-bg: var(--code-bg-dark);
+  --tok-string: var(--tok-string-dark);
+  --tok-number: var(--tok-number-dark);
+  --tok-type: var(--tok-type-dark);
+  --scrollbar-track: var(--scroll-track-dark);
+  --scrollbar-thumb: var(--scroll-thumb-dark);
+  --diff-add-bg: var(--diff-add-bg-dark);
+  --diff-del-bg: var(--diff-del-bg-dark);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* Configurable code / terminal monospace font presets */
+:root[data-mono-font="jetbrains"] {
+  --font-mono: "JetBrains Mono", "Maple Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+
+:root[data-mono-font="fira"] {
+  --font-mono: "Fira Code", "Fira Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root[data-mono-font="menlo"] {
+  --font-mono: Menlo, "DejaVu Sans Mono", "Liberation Mono", Consolas, monospace;
+}
+
+:root[data-mono-font="pt-mono"] {
+  --font-mono: "PT Mono", "Andale Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root[data-mono-font="monaco"] {
+  --font-mono: Monaco, "Courier New", Courier, monospace;
+}
+
+/* Configurable UI & prose font presets */
+:root[data-ui-font="humanist"] {
+  --font-sans: "Avenir Next", "Avenir", "Optima", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}
+
+:root[data-ui-font="rounded"] {
+  --font-sans: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", "YouYuan", "PingFang SC", sans-serif;
+}
+
+:root[data-ui-font="editorial-serif"] {
+  --font-sans: ui-serif, "New York", "Charter", "Georgia", "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", serif;
+}
+
+:root[data-ui-font="classic-serif"] {
+  --font-sans: "Iowan Old Style", "Palatino", "Baskerville", "LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif;
+}
+
+:root[data-ui-font="monospace-ui"] {
+  --font-sans: var(--font-mono);
+}
+
+/* Configurable typography scale using rem to respect browser root zoom */
+:root[data-font-size="compact"] {
+  --ui-font-size: 0.875rem;
+  --ui-line-height: 1.55;
+  --code-font-size: 0.75rem;
+}
+
+:root[data-font-size="comfortable"] {
+  --ui-font-size: 1.03125rem;
+  --ui-line-height: 1.7;
+  --code-font-size: 0.875rem;
+}
+
+* {
+  scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }

@@ -5,9 +5,10 @@ import { fetchToolOutputSlice } from "../lib/api";
 interface TurnProcessPanelProps {
   sessionKey: string;
   turn: Turn;
+  onOpenFile?: (filePath: string) => void;
 }
 
-export function TurnProcessPanel({ sessionKey, turn }: TurnProcessPanelProps) {
+export function TurnProcessPanel({ sessionKey, turn, onOpenFile }: TurnProcessPanelProps) {
   const [expandedOutputs, setExpandedOutputs] = useState<Record<string, { text: string; nextOffset: number; hasMore: boolean; loading: boolean }>>({});
 
   const hasProcessData =
@@ -96,7 +97,16 @@ export function TurnProcessPanel({ sessionKey, turn }: TurnProcessPanelProps) {
                   <div class="tool-item-head">
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
                       <span class="tool-name">{tc.toolName}</span>
-                      {tc.argsPreview ? (
+                      {tc.filePath && onOpenFile ? (
+                        <button
+                          type="button"
+                          class="tool-file-link"
+                          onClick={() => onOpenFile(tc.filePath!)}
+                          title={`在右侧工作台预览 ${tc.filePath}`}
+                        >
+                          {tc.filePath}
+                        </button>
+                      ) : tc.argsPreview ? (
                         <span class="tool-args" title={tc.argsPreview}>
                           {tc.argsPreview}
                         </span>

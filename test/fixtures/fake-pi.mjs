@@ -22,14 +22,88 @@ const getArg = (flag) => {
   return idx !== -1 && idx + 1 < args.length ? args[idx + 1] : undefined;
 };
 
-if (getArg("--mode") !== "rpc") {
-  process.stderr.write("fake-pi: only --version and --mode rpc are supported\n");
-  process.exit(1);
+const agentDir = getArg("--agent-dir") || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+const fakeAuthPath = path.join(agentDir, ".fake-auth.json");
+
+function readFakeAuth() {
+  const base = {
+    "fake-anthropic": { status: "ready", authType: "oauth" },
+    "fake-openai": { status: "ready", authType: "api_key" }
+  };
+  try {
+    if (fs.existsSync(fakeAuthPath)) {
+      return { ...base, ...JSON.parse(fs.readFileSync(fakeAuthPath, "utf8")) };
+    }
+  } catch {}
+  return base;
+}
+
+function writeFakeAuth(map) {
+  fs.mkdirSync(agentDir, { recursive: true });
+  fs.writeFileSync(fakeAuthPath, JSON.stringify(map, null, 2), "utf8");
+}
+
+const authIdx = args.indexOf("auth");
+if (authIdx !== -1) {
+  const sub = args[authIdx + 1];
+  const map = readFakeAuth();
+  if (sub === "check") {
+    const prov = getArg("--provider") || "openai";
+    const rec = map[prov];
+    if (rec && rec.status === "ready") {
+      process.stdout.write(JSON.stringify({ status: "ready", provider: prov, authType: rec.authType || "api_key" }) + "\n");
+      process.exit(0);
+    }
+    process.stdout.write(JSON.stringify({ status: "not_ready", provider: prov, reason: "credentials_not_configured" }) + "\n");
+    process.exit(1);
+  }
+  if (sub === "logout") {
+    const prov = args[authIdx + 2] || "openai";
+    map[prov] = { status: "not_ready", reason: "credentials_not_configured" };
+    writeFakeAuth(map);
+    process.stdout.write(`Removed stored credentials for ${prov}.\n`);
+    process.exit(0);
+  }
+  if (sub === "login") {
+    const prov = args[authIdx + 2] || "";
+    if (prov === "__probe_providers__") {
+      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, anthropic, deepseek, openrouter, radius\n`);
+      process.exit(1);
+    }
+    if (args.includes("--api-key")) {
+      process.stdout.write(`Enter ${prov} API key: `);
+      process.stdin.setEncoding("utf8");
+      process.stdin.once("data", (chunk) => {
+        const val = String(chunk || "").trim();
+        if (!val) process.exit(1);
+        map[prov] = { status: "ready", authType: "api_key" };
+        writeFakeAuth(map);
+        process.stdout.write(`\nSaved API key for ${prov}.\n`);
+        process.exit(0);
+      });
+    } else {
+      process.stdout.write(`Open this URL to sign in:\n  https://auth.example.invalid/oauth/${prov}\nPaste redirect URL or code: `);
+      process.stdin.setEncoding("utf8");
+      process.stdin.once("data", () => {
+        map[prov] = { status: "ready", authType: "oauth" };
+        writeFakeAuth(map);
+        process.stdout.write(`\nSigned in to ${prov}.\n`);
+        process.exit(0);
+      });
+    }
+  }
+} else if (args.includes("update") && args.includes("--models")) {
+  process.stdout.write("Model catalogs refreshed.\n");
+  process.exit(0);
+} else {
+  if (getArg("--mode") !== "rpc") {
+    process.stderr.write("fake-pi: only --version, auth, update --models, and --mode rpc are supported\n");
+    process.exit(1);
+  }
 }
 
 const cwd = process.cwd();
 const sessionArg = getArg("--session");
-const agentDir = getArg("--agent-dir") || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const encodedCwd = `--${path.resolve(cwd).replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 const sessionDir =
   getArg("--session-dir") || process.env.PI_CODING_AGENT_SESSION_DIR || path.join(agentDir, "sessions", encodedCwd);
@@ -61,6 +135,33 @@ const models = [
     cost: { input: 0.5, output: 1.5, cacheRead: 0, cacheWrite: 0 }
   }
 ];
+
+try {
+  const modelsJsonPath = path.join(agentDir, "models.json");
+  if (fs.existsSync(modelsJsonPath)) {
+    const cfg = JSON.parse(fs.readFileSync(modelsJsonPath, "utf8"));
+    if (cfg && cfg.providers && typeof cfg.providers === "object") {
+      for (const [provId, provCfg] of Object.entries(cfg.providers)) {
+        if (!provCfg || !Array.isArray(provCfg.models)) continue;
+        for (const m of provCfg.models) {
+          if (!m || !m.id) continue;
+          models.push({
+            id: m.id,
+            name: m.name || m.id,
+            api: m.api || provCfg.api || "openai-completions",
+            provider: provId,
+            baseUrl: provCfg.baseUrl,
+            apiKey: provCfg.apiKey,
+            reasoning: Boolean(m.reasoning),
+            input: Array.isArray(m.input) ? m.input : ["text"],
+            contextWindow: m.contextWindow || 128000,
+            maxTokens: m.maxTokens || 16384
+          });
+        }
+      }
+    }
+  }
+} catch {}
 
 let currentModel = models[0];
 let thinkingLevel = "medium";

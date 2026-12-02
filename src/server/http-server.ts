@@ -3,13 +3,32 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  CustomProviderUpsertInput,
   DaemonStatusPayload,
   ExtensionDialogResponsePayload,
+  HistoricalSessionMeta,
   ImageContent,
   ThinkingLevel
 } from "../shared/types.js";
+import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
+import { ProviderAuthManager } from "../pi/provider-auth.js";
+import {
+  deleteCustomProvider,
+  readCustomProvidersSafe,
+  readPiModelSettings,
+  upsertCustomProvider,
+  writePiModelSettings
+} from "../pi/settings-store.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
+import { browseLocalDirectories, pickNativeDirectory } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
+import {
+  ForbiddenPathError,
+  getFolderGitDiff,
+  getProjectGitStatus,
+  listFolderTree,
+  readFolderFilePreview
+} from "./workspace-inspector.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
 const MAX_JSON_BODY_BYTES = 12 * 1024 * 1024; // Allow base64 image attachments up to ~8MB
@@ -35,6 +54,7 @@ export interface HttpServerOptions {
   piVersion: string;
   auth: AuthManager;
   runtimes: RuntimeManager;
+  providerAuth?: ProviderAuthManager;
   webDistDir?: string;
   onRequestStop: () => Promise<void>;
 }
@@ -99,6 +119,16 @@ export class PiWebHttpServer {
     this.server.on("upgrade", (req, socket, head) => {
       this.wsServer.handleUpgrade(req, socket, head);
     });
+  }
+
+  private getProviderAuth(): ProviderAuthManager {
+    return (
+      this.options.providerAuth ??
+      new ProviderAuthManager({
+        piBin: this.options.piBin,
+        agentDirOverride: this.options.runtimes.options.agentDirOverride
+      })
+    );
   }
 
   get port(): number {
@@ -208,6 +238,10 @@ export class PiWebHttpServer {
 
       this.serveStatic(res, path, method);
     } catch (err) {
+      if (err instanceof ForbiddenPathError) {
+        sendJson(res, 403, { error: err.message });
+        return;
+      }
       const msg = err instanceof Error ? err.message : "服务器内部错误";
       sendJson(res, 500, { error: msg });
     }
@@ -395,11 +429,384 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/models/config" && method === "GET") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      const settings = readPiModelSettings(agentDir);
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
+      sendJson(res, 200, { settings, availableModels, scopedModels });
+      return;
+    }
+
+    if (path === "/api/models/config" && method === "PUT") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      const body = await readJsonBody(req);
+      const patch: {
+        enabledModels?: string[];
+        defaultProvider?: string | null;
+        defaultModel?: string | null;
+        defaultThinkingLevel?: ThinkingLevel | null;
+      } = {};
+      if (Array.isArray(body.enabledModels)) {
+        patch.enabledModels = body.enabledModels.filter((x): x is string => typeof x === "string");
+      }
+      if ("defaultProvider" in body) {
+        patch.defaultProvider = typeof body.defaultProvider === "string" ? body.defaultProvider : null;
+      }
+      if ("defaultModel" in body) {
+        patch.defaultModel = typeof body.defaultModel === "string" ? body.defaultModel : null;
+      }
+      if ("defaultThinkingLevel" in body) {
+        patch.defaultThinkingLevel =
+          typeof body.defaultThinkingLevel === "string"
+            ? (body.defaultThinkingLevel as ThinkingLevel)
+            : null;
+      }
+      const settings = writePiModelSettings(patch, agentDir);
+      this.options.runtimes.broadcastModelSettings(settings.enabledModels);
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
+      sendJson(res, 200, { settings, availableModels, scopedModels });
+      return;
+    }
+
+    if (path === "/api/providers" && method === "GET") {
+      const force = url.searchParams.get("refresh") === "1";
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const providers = await this.getProviderAuth().listProviders(availableModels, force);
+      const customProviders = readCustomProvidersSafe(agentDir);
+      sendJson(res, 200, { providers, customProviders });
+      return;
+    }
+
+    if (path === "/api/providers/refresh-catalog" && method === "POST") {
+      try {
+        const result = await this.getProviderAuth().refreshModelCatalog();
+        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : "刷新模型目录失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/providers/custom" && method === "GET") {
+      const customProviders = readCustomProvidersSafe(this.options.runtimes.options.agentDirOverride);
+      sendJson(res, 200, { customProviders });
+      return;
+    }
+
+    const customProviderMatch = /^\/api\/providers\/custom\/([^/]+)$/.exec(path);
+    if (customProviderMatch) {
+      const providerId = decodeURIComponent(customProviderMatch[1]!);
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      if (method === "PUT") {
+        const body = await readJsonBody(req);
+        try {
+          const input: CustomProviderUpsertInput = {
+            name: typeof body.name === "string" ? body.name : undefined,
+            baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+            api: typeof body.api === "string" ? body.api : undefined,
+            apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+            clearApiKey: Boolean(body.clearApiKey),
+            authHeader: typeof body.authHeader === "boolean" ? body.authHeader : undefined,
+            models: Array.isArray(body.models) ? (body.models as CustomProviderUpsertInput["models"]) : []
+          };
+          const customProviders = upsertCustomProvider(providerId, input, agentDir);
+          this.getProviderAuth().invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          sendJson(res, 200, { customProviders, ...reloadStats });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "保存自定义端点失败" });
+        }
+        return;
+      }
+      if (method === "DELETE") {
+        try {
+          const customProviders = deleteCustomProvider(providerId, agentDir);
+          this.getProviderAuth().invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          sendJson(res, 200, { customProviders, ...reloadStats });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "删除自定义端点失败" });
+        }
+        return;
+      }
+    }
+
+    const loginFlowMatch = /^\/api\/providers\/login\/([^/]+)(?:\/(input|cancel))?$/.exec(path);
+    if (loginFlowMatch) {
+      const flowId = decodeURIComponent(loginFlowMatch[1]!);
+      const subAction = loginFlowMatch[2];
+      const mgr = this.getProviderAuth();
+      if (!subAction && method === "GET") {
+        const flow = mgr.getFlow(flowId);
+        if (!flow) {
+          sendJson(res, 404, { error: "登录流程不存在或已过期" });
+          return;
+        }
+        sendJson(res, 200, { flow });
+        return;
+      }
+      if (subAction === "input" && method === "POST") {
+        const body = await readJsonBody(req);
+        const value = typeof body.value === "string" ? body.value : "";
+        try {
+          const flow = mgr.submitFlowInput(flowId, value);
+          sendJson(res, 200, { flow });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "提交失败" });
+        }
+        return;
+      }
+      if (subAction === "cancel" && method === "POST") {
+        mgr.cancelFlow(flowId);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+    }
+
+    const providerActionMatch = /^\/api\/providers\/([^/]+)\/(api-key|login|logout)$/.exec(path);
+    if (providerActionMatch && method === "POST") {
+      const providerId = decodeURIComponent(providerActionMatch[1]!);
+      const action = providerActionMatch[2]!;
+      const mgr = this.getProviderAuth();
+
+      if (action === "api-key") {
+        const body = await readJsonBody(req);
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
+        try {
+          const result = await mgr.saveProviderApiKey(providerId, apiKey);
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          sendJson(res, 200, { ...result, ...reloadStats });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "保存 API Key 失败" });
+        }
+        return;
+      }
+
+      if (action === "login") {
+        try {
+          const flow = mgr.startAccountLoginFlow(providerId, async () => {
+            await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          });
+          sendJson(res, 200, { flow });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "启动登录流程失败" });
+        }
+        return;
+      }
+
+      if (action === "logout") {
+        try {
+          const result = await mgr.logoutProvider(providerId);
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "登出失败" });
+        }
+        return;
+      }
+    }
+
+    if (path === "/api/fs/browse" && method === "GET") {
+      const targetPath = url.searchParams.get("path") || undefined;
+      const showHidden = url.searchParams.get("showHidden") === "1";
+      try {
+        const result = browseLocalDirectories(targetPath, showHidden);
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "无法读取目录" });
+      }
+      return;
+    }
+
+    if (path === "/api/fs/pick-directory" && method === "POST") {
+      const result = await pickNativeDirectory();
+      sendJson(res, 200, result);
+      return;
+    }
+
     if (path === "/api/projects" && method === "GET") {
+      const projects = this.options.runtimes.getProjects();
+      const sessionsByProject: Record<string, HistoricalSessionMeta[]> = {};
+      for (const p of projects) {
+        try {
+          sessionsByProject[p.projectId] = this.options.runtimes.listSessionsForProject(p.projectId);
+        } catch {
+          sessionsByProject[p.projectId] = [];
+        }
+      }
       sendJson(res, 200, {
-        projects: this.options.runtimes.getProjects(),
-        activeSessions: this.options.runtimes.getActiveSummaries()
+        projects,
+        activeSessions: this.options.runtimes.getActiveSummaries(),
+        sessionsByProject
       });
+      return;
+    }
+
+    if (path === "/api/projects" && method === "POST") {
+      const body = await readJsonBody(req);
+      const name = typeof body.name === "string" ? body.name : undefined;
+      const folders = Array.isArray(body.folders)
+        ? body.folders.filter((x): x is string => typeof x === "string")
+        : [];
+      const defaultFolderPath =
+        typeof body.defaultFolderPath === "string" ? body.defaultFolderPath : undefined;
+      try {
+        const project = this.options.runtimes.createProject({ name, folders, defaultFolderPath });
+        sendJson(res, 201, { project });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "创建项目失败" });
+      }
+      return;
+    }
+
+    const projectIdOnlyMatch = /^\/api\/projects\/([a-f0-9]+)$/.exec(path);
+    if (projectIdOnlyMatch && method === "PATCH") {
+      const projectId = projectIdOnlyMatch[1]!;
+      const body = await readJsonBody(req);
+      try {
+        const project = this.options.runtimes.updateProject(projectId, {
+          name: typeof body.name === "string" ? body.name : undefined,
+          defaultFolderId: typeof body.defaultFolderId === "string" ? body.defaultFolderId : undefined
+        });
+        sendJson(res, 200, { project });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "更新项目失败";
+        sendJson(res, msg.includes("不存在") ? 404 : 400, { error: msg });
+      }
+      return;
+    }
+
+    if (projectIdOnlyMatch && method === "DELETE") {
+      const projectId = projectIdOnlyMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      try {
+        await this.options.runtimes.removeProject(projectId);
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        sendJson(res, 409, { error: err instanceof Error ? err.message : "移除项目失败" });
+      }
+      return;
+    }
+
+    const projectFoldersMatch = /^\/api\/projects\/([a-f0-9]+)\/folders$/.exec(path);
+    if (projectFoldersMatch && method === "POST") {
+      const projectId = projectFoldersMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const folderPath = typeof body.path === "string" ? body.path : "";
+      const makeDefault = Boolean(body.makeDefault);
+      try {
+        const project = this.options.runtimes.addFolderToProject(projectId, folderPath, makeDefault);
+        sendJson(res, 200, { project });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "添加目录失败" });
+      }
+      return;
+    }
+
+    const projectFolderDeleteMatch = /^\/api\/projects\/([a-f0-9]+)\/folders\/([a-f0-9]+)$/.exec(path);
+    if (projectFolderDeleteMatch && method === "DELETE") {
+      const projectId = projectFolderDeleteMatch[1]!;
+      const folderId = projectFolderDeleteMatch[2]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      try {
+        const project = this.options.runtimes.removeFolderFromProject(projectId, folderId);
+        sendJson(res, 200, { project });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "移除目录失败" });
+      }
+      return;
+    }
+
+    const projectTreeMatch = /^\/api\/projects\/([a-f0-9]+)\/tree$/.exec(path);
+    if (projectTreeMatch && method === "GET") {
+      const projectId = projectTreeMatch[1]!;
+      const folderId = url.searchParams.get("folderId") || undefined;
+      const relPath = url.searchParams.get("relPath") || "";
+      const showHidden = url.searchParams.get("showHidden") === "1";
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      try {
+        const entries = listFolderTree(folderRec.folder.folderId, folderRec.folder.path, relPath, showHidden);
+        sendJson(res, 200, { folderId: folderRec.folder.folderId, relPath, entries });
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "读取目录树失败" });
+      }
+      return;
+    }
+
+    const projectFileMatch = /^\/api\/projects\/([a-f0-9]+)\/file$/.exec(path);
+    if (projectFileMatch && method === "GET") {
+      const projectId = projectFileMatch[1]!;
+      const folderId = url.searchParams.get("folderId") || undefined;
+      const relPath = url.searchParams.get("relPath") || "";
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      try {
+        const preview = readFolderFilePreview(
+          folderRec.folder.folderId,
+          folderRec.folder.name,
+          folderRec.folder.path,
+          relPath
+        );
+        sendJson(res, 200, preview);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+        sendJson(res, 404, { error: err instanceof Error ? err.message : "读取文件失败" });
+      }
+      return;
+    }
+
+    const projectGitMatch = /^\/api\/projects\/([a-f0-9]+)\/git$/.exec(path);
+    if (projectGitMatch && method === "GET") {
+      const projectId = projectGitMatch[1]!;
+      const projectRec = this.options.runtimes.getProject(projectId);
+      if (!projectRec) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      const folders = await getProjectGitStatus(projectRec.project.folders);
+      sendJson(res, 200, { folders });
+      return;
+    }
+
+    const projectGitDiffMatch = /^\/api\/projects\/([a-f0-9]+)\/git\/diff$/.exec(path);
+    if (projectGitDiffMatch && method === "GET") {
+      const projectId = projectGitDiffMatch[1]!;
+      const folderId = url.searchParams.get("folderId") || undefined;
+      const relPath = url.searchParams.get("relPath") || "";
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      try {
+        const diff = await getFolderGitDiff(folderRec.folder.folderId, folderRec.folder.path, relPath);
+        sendJson(res, 200, diff);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "获取 Diff 失败" });
+      }
       return;
     }
 
@@ -435,8 +842,14 @@ export class PiWebHttpServer {
         sendJson(res, 404, { error: `未知项目：${projectId}` });
         return;
       }
-      const runtime = await this.options.runtimes.createDraftSession(projectId);
-      sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+      const body = await readJsonBody(req);
+      const folderId = typeof body.folderId === "string" && body.folderId ? body.folderId : undefined;
+      try {
+        const runtime = await this.options.runtimes.createDraftSession(projectId, folderId);
+        sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "创建会话失败" });
+      }
       return;
     }
 

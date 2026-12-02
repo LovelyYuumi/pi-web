@@ -24,8 +24,9 @@
 
 Pi is fast and capable in the terminal, but reading long answers, inspecting large tool outputs, and switching across repositories can quickly turn into scroll fatigue. `pi-web` is **not** a terminal embedded in a web page—it is a quiet, editorial desktop workbench backed by real `pi --mode rpc` subprocesses:
 
-- **Read results calmly; expand process details only when needed**: Every turn highlights the user prompt and assistant answer while tucking tool calls, tool outputs, and Pi-supplied thinking summaries inside an independent collapsed disclosure ribbon.
-- **Zero reconfiguration**: Reuses your existing local Pi models, subscriptions, API keys, extensions, and native JSONL sessions. No Pi patches, no wrapper plugins, no Electron, no Docker, no cloud relay.
+- **Read results calmly; inspect files & diffs on demand**: Three-column AI Agent Workbench on wide screens — Antigravity-style expandable Projects/Sessions tree on the left (supporting multi-folder projects and a designated primary folder), calm per-turn collapsible conversation feed in the center, and a read-only multi-tab Workbench (`Overview`, `Files`, `Changes`) on the right.
+- **Unified composer bar, Theme & Typography & Settings Center**: Searchable upward `ModelPicker` synced bidirectionally with `enabledModels` in `~/.pi/agent/settings.json` (with an instant "Show all" toggle), 5-level `ThinkingPicker`, bottom-right circular `<progress>` context meter with upward token breakdown & compaction, instant Light/Dark header & sidebar toggles plus a full **Settings Center** for Appearance & Typography (System/Light/Dark, 6 offline UI/prose fonts, 6 monospace code fonts, 3 rem-based reading densities with live preview), curated model ordering, default model/thinking level, official `pi auth` provider check/API-key/OAuth login/logout, and `~/.pi/agent/models.json` custom compatible endpoints.
+- **Zero reconfiguration**: Reuses your existing local Pi models, subscriptions, API keys, extensions, and native JSONL sessions. Sibling folders in multi-folder projects are automatically passed to Pi via `--append-system-prompt`.
 - **One daemon across projects**: Running `pi-web` in repo A and later in repo B reuses the same per-user local daemon while keeping each workspace and session list strictly isolated. Closing a browser tab never kills background tasks.
 
 ---

@@ -11,47 +11,74 @@ import type {
 } from "@shared/types";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
-import { HeaderBar, type ColorSchemePref } from "./components/HeaderBar";
+import { HeaderBar } from "./components/HeaderBar";
 import { AlertIcon, CloseIcon } from "./components/Icons";
-import { ServiceDialog } from "./components/ServiceDialog";
+import { ProjectModal } from "./components/ProjectModal";
+import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
 import { TurnList } from "./components/TurnList";
+import { WorkbenchPane, type WorkbenchOpenRequest } from "./components/WorkbenchPane";
+import {
+  APPEARANCE_STORAGE_KEYS,
+  type AppearancePrefs,
+  DEFAULT_APPEARANCE,
+  applyAppearanceToDocument,
+  computeQuickThemeToggle,
+  readStoredAppearance,
+  resolveColorScheme,
+  writeStoredAppearance
+} from "./lib/appearance";
 import {
   abortSession,
+  addProjectFolder,
   changeModel,
   changeThinkingLevel,
   checkAuthSession,
   compactSession,
   connectSessionWs,
   createNewSession,
+  createProject,
+  deleteProject,
   exchangeAuthCode,
   fetchProjects,
   fetchProjectSessions,
   openProjectDefault,
   recoverSession,
+  removeProjectFolder,
   renameSession,
   respondExtensionDialog,
   resumeProjectSession,
-  sendPrompt
+  sendPrompt,
+  updateProject
 } from "./lib/api";
 
-const THEME_STORAGE_KEY = "pi-web-color-scheme";
+const WB_OPEN_STORAGE_KEY = "pi-web-workbench-open";
+const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 
-function readStoredTheme(): ColorSchemePref {
+function readOsDarkPreference(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function readStoredWorkbenchOpen(): boolean {
   try {
-    const val = localStorage.getItem(THEME_STORAGE_KEY);
-    if (val === "light" || val === "dark") return val;
+    const raw = localStorage.getItem(WB_OPEN_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
   } catch {
     // ignore
   }
-  return "system";
+  return typeof window !== "undefined" ? window.innerWidth >= 1200 : true;
 }
 
-function applyThemeMeta(pref: ColorSchemePref): void {
-  const meta = document.querySelector('meta[name="color-scheme"]');
-  if (meta) {
-    meta.setAttribute("content", pref === "system" ? "light dark" : pref);
+function readStoredWorkbenchWidth(): number {
+  try {
+    const val = Number(localStorage.getItem(WB_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(val) && val >= 280 && val <= 760) return val;
+  } catch {
+    // ignore
   }
+  return 410;
 }
 
 function parseHashParams(): { code?: string; project?: string; sessionKey?: string } {
@@ -69,20 +96,35 @@ export function App() {
   const [authError, setAuthError] = useState<string | undefined>();
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string>("");
-  const [sessions, setSessions] = useState<HistoricalSessionMeta[]>([]);
+  const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 820 : false
+    typeof window !== "undefined" ? window.innerWidth <= 860 : false
   );
-  const [serviceDialogOpen, setServiceDialogOpen] = useState(false);
+  const [workbenchOpen, setWorkbenchOpen] = useState<boolean>(() => readStoredWorkbenchOpen());
+  const [workbenchWidth, setWorkbenchWidth] = useState<number>(() => readStoredWorkbenchWidth());
+  const [wbOpenReq, setWbOpenReq] = useState<WorkbenchOpenRequest | null>(null);
+
+  const [projectModal, setProjectModal] = useState<{ open: boolean; mode: "create" | "manage"; projectId?: string }>({
+    open: false,
+    mode: "create"
+  });
+  const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
+    open: false,
+    tab: "appearance"
+  });
   const [serviceStopped, setServiceStopped] = useState(false);
   const [toasts, setToasts] = useState<ExtensionNotification[]>([]);
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
-  const [themePref, setThemePref] = useState<ColorSchemePref>(() => readStoredTheme());
+  const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
+  const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
   const [recovering, setRecovering] = useState(false);
+
+  const shellRef = useRef<HTMLDivElement>(null);
   const draftSeqRef = useRef(0);
+  const wbReqSeqRef = useRef(0);
 
   const pushToast = useCallback((message: string, notifyType: "info" | "warning" | "error" = "info") => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -93,40 +135,121 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    applyThemeMeta(themePref);
+    applyAppearanceToDocument(appearance);
+  }, [appearance]);
+
+  useEffect(() => {
+    const storageKeySet = new Set<string>(APPEARANCE_STORAGE_KEYS);
     const onStorage = (e: StorageEvent) => {
-      if (e.key === THEME_STORAGE_KEY) {
-        const next = readStoredTheme();
-        setThemePref(next);
-        applyThemeMeta(next);
+      if (e.key === null || storageKeySet.has(e.key)) {
+        setAppearance(readStoredAppearance());
       }
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
-  }, [themePref]);
 
-  const cycleTheme = () => {
-    const order: ColorSchemePref[] = ["system", "light", "dark"];
-    const next = order[(order.indexOf(themePref) + 1) % order.length]!;
-    setThemePref(next);
-    applyThemeMeta(next);
+    const mq =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    const onMqChange = (e: MediaQueryListEvent) => {
+      setOsDark(e.matches);
+    };
+    mq?.addEventListener("change", onMqChange);
+
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      mq?.removeEventListener("change", onMqChange);
+    };
+  }, []);
+
+  const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
+    setAppearance((prev) => {
+      const next: AppearancePrefs = { ...prev, ...patch };
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, []);
+
+  const resetAppearance = useCallback(() => {
+    const next: AppearancePrefs = { ...DEFAULT_APPEARANCE };
+    writeStoredAppearance(next);
+    setAppearance(next);
+  }, []);
+
+  const resolvedTheme = resolveColorScheme(appearance.theme, osDark);
+
+  useEffect(() => {
+    if (shellRef.current) {
+      shellRef.current.style.setProperty("--wb-width", `${workbenchWidth}px`);
+    }
+  }, [workbenchWidth, workbenchOpen, authState, snapshot]);
+
+  // Global keyboard shortcuts: Cmd/Ctrl+\ (toggle workbench), Cmd/Ctrl+B (toggle sidebar)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (e.key === "\\") {
+        e.preventDefault();
+        setWorkbenchOpen((prev) => {
+          const next = !prev;
+          try {
+            localStorage.setItem(WB_OPEN_STORAGE_KEY, next ? "1" : "0");
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const toggleQuickTheme = useCallback(() => {
+    setAppearance((prev) => {
+      const nextTheme = computeQuickThemeToggle(prev.theme, osDark);
+      const next: AppearancePrefs = { ...prev, theme: nextTheme };
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, [osDark]);
+
+  const toggleWorkbench = () => {
+    setWorkbenchOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(WB_OPEN_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const refreshAllProjectsAndSessions = useCallback(async () => {
+    setLoadingSessions(true);
     try {
-      if (next === "system") {
-        localStorage.removeItem(THEME_STORAGE_KEY);
-      } else {
-        localStorage.setItem(THEME_STORAGE_KEY, next);
+      const res = await fetchProjects();
+      setProjects(res.projects);
+      if (res.sessionsByProject) {
+        setSessionsByProject(res.sessionsByProject);
       }
     } catch {
-      // ignore
+      // ignore transient error
+    } finally {
+      setLoadingSessions(false);
     }
-  };
+  }, []);
 
   const refreshSessionsList = useCallback(async (projectId: string) => {
     if (!projectId) return;
     setLoadingSessions(true);
     try {
       const res = await fetchProjectSessions(projectId);
-      setSessions(res.sessions);
+      setSessionsByProject((prev) => ({ ...prev, [projectId]: res.sessions }));
     } catch {
       // ignore transient error
     } finally {
@@ -138,18 +261,25 @@ export function App() {
     async (preferredProjectId?: string) => {
       const res = await fetchProjects();
       setProjects(res.projects);
+      if (res.sessionsByProject) {
+        setSessionsByProject(res.sessionsByProject);
+      }
       const targetProjectId =
         (preferredProjectId && res.projects.some((p) => p.projectId === preferredProjectId)
           ? preferredProjectId
           : res.projects[0]?.projectId) || "";
 
-      if (!targetProjectId) return;
+      if (!targetProjectId) {
+        setCurrentProjectId("");
+        setSnapshot(null);
+        return;
+      }
       setCurrentProjectId(targetProjectId);
-      const [opened] = await Promise.all([
-        openProjectDefault(targetProjectId),
-        refreshSessionsList(targetProjectId)
-      ]);
+      const opened = await openProjectDefault(targetProjectId);
       setSnapshot(opened.snapshot);
+      if (!res.sessionsByProject) {
+        void refreshSessionsList(targetProjectId);
+      }
       history.replaceState(null, "", `#project=${encodeURIComponent(targetProjectId)}`);
     },
     [refreshSessionsList]
@@ -160,7 +290,6 @@ export function App() {
     const bootstrap = async () => {
       const hash = parseHashParams();
       if (hash.code) {
-        // Clear sensitive one-time handoff code from URL immediately
         const cleanHash = hash.project ? `#project=${encodeURIComponent(hash.project)}` : "/";
         history.replaceState(null, "", cleanHash);
         try {
@@ -171,7 +300,6 @@ export function App() {
           return;
         } catch (err) {
           if (cancelled) return;
-          // Might already have a valid cookie (e.g. user refreshed with stale hash before clearing)
           const existing = await checkAuthSession().catch(() => ({ authenticated: false }));
           if (existing.authenticated) {
             setAuthState("authenticated");
@@ -355,28 +483,98 @@ export function App() {
   };
 
   const handleSelectProject = async (projectId: string) => {
+    if (projectId === currentProjectId && snapshot) return;
     setCurrentProjectId(projectId);
     history.replaceState(null, "", `#project=${encodeURIComponent(projectId)}`);
     const [opened] = await Promise.all([openProjectDefault(projectId), refreshSessionsList(projectId)]);
     setSnapshot(opened.snapshot);
   };
 
-  const handleNewSession = async () => {
-    if (!currentProjectId) return;
-    const res = await createNewSession(currentProjectId);
-    setSnapshot(res.snapshot);
-    await refreshSessionsList(currentProjectId);
+  const handleNewSession = async (projectId = currentProjectId, folderId?: string) => {
+    if (!projectId) return;
+    setCurrentProjectId(projectId);
+    history.replaceState(null, "", `#project=${encodeURIComponent(projectId)}`);
+    try {
+      const res = await createNewSession(projectId, folderId);
+      setSnapshot(res.snapshot);
+      await refreshSessionsList(projectId);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "新建会话失败", "error");
+    }
   };
 
-  const handleResumeSession = async (sessionId: string) => {
-    if (!currentProjectId) return;
+  const handleResumeSession = async (projectId: string, sessionId: string) => {
     try {
-      const res = await resumeProjectSession(currentProjectId, sessionId);
+      setCurrentProjectId(projectId);
+      history.replaceState(null, "", `#project=${encodeURIComponent(projectId)}`);
+      const res = await resumeProjectSession(projectId, sessionId);
       setSnapshot(res.snapshot);
-      await refreshSessionsList(currentProjectId);
+      await refreshSessionsList(projectId);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : "恢复会话失败", "error");
     }
+  };
+
+  const handleCreateProject = async (payload: {
+    name?: string;
+    folders: string[];
+    defaultFolderPath?: string;
+  }) => {
+    const res = await createProject(payload);
+    await refreshAllProjectsAndSessions();
+    setCurrentProjectId(res.project.projectId);
+    history.replaceState(null, "", `#project=${encodeURIComponent(res.project.projectId)}`);
+    const opened = await openProjectDefault(res.project.projectId);
+    setSnapshot(opened.snapshot);
+    await refreshSessionsList(res.project.projectId);
+    pushToast(`已创建项目「${res.project.name}」`, "info");
+  };
+
+  const handleUpdateProject = async (
+    projectId: string,
+    patch: { name?: string; defaultFolderId?: string }
+  ) => {
+    const res = await updateProject(projectId, patch);
+    setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
+    if (snapshot?.projectId === projectId) {
+      setSnapshot((prev) => (prev ? { ...prev, projectName: res.project.name } : prev));
+    }
+    pushToast("项目设置已更新（新会话将使用更新后的配置）", "info");
+  };
+
+  const handleAddFolder = async (projectId: string, path: string, makeDefault?: boolean) => {
+    const res = await addProjectFolder(projectId, path, makeDefault);
+    setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
+    await refreshSessionsList(projectId);
+    pushToast("已添加目录到项目", "info");
+  };
+
+  const handleRemoveFolder = async (projectId: string, folderId: string) => {
+    const res = await removeProjectFolder(projectId, folderId);
+    setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
+    await refreshSessionsList(projectId);
+    pushToast("已从项目中移除目录", "info");
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    await deleteProject(projectId);
+    const remaining = projects.filter((p) => p.projectId !== projectId);
+    setProjects(remaining);
+    setSessionsByProject((prev) => {
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+    if (currentProjectId === projectId) {
+      const nextProject = remaining[0];
+      if (nextProject) {
+        await handleSelectProject(nextProject.projectId);
+      } else {
+        setCurrentProjectId("");
+        setSnapshot(null);
+      }
+    }
+    pushToast("已从 pi-web 移除项目（本地文件与会话未受影响）", "info");
   };
 
   const handleSend = async (params: {
@@ -428,6 +626,68 @@ export function App() {
     }
   };
 
+  const openFileInWorkbench = useCallback(
+    (rawFilePath: string) => {
+      const currentProj = projects.find((p) => p.projectId === currentProjectId);
+      if (!currentProj || !snapshot) return;
+
+      const activeFolder =
+        currentProj.folders.find((f) => f.path === snapshot.cwd) || currentProj.folders[0];
+      if (!activeFolder) return;
+
+      let targetFolder = activeFolder;
+      let relPath = rawFilePath.trim();
+      if (relPath.startsWith("/")) {
+        const hit = currentProj.folders.find(
+          (f) => relPath === f.path || relPath.startsWith(`${f.path}/`)
+        );
+        if (!hit) {
+          pushToast("该文件不在当前授权的项目目录范围内，工作台已阻止跨目录预览。", "warning");
+          return;
+        }
+        targetFolder = hit;
+        relPath = relPath.slice(hit.path.length).replace(/^\/+/, "");
+      }
+      if (!relPath || relPath.startsWith("..")) return;
+
+      setWorkbenchOpen(true);
+      try {
+        localStorage.setItem(WB_OPEN_STORAGE_KEY, "1");
+      } catch {
+        // ignore
+      }
+      setWbOpenReq({
+        type: "file",
+        folderId: targetFolder.folderId,
+        relPath,
+        seq: ++wbReqSeqRef.current
+      });
+    },
+    [projects, currentProjectId, snapshot, pushToast]
+  );
+
+  const startResizeWorkbench = (e: PointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = workbenchWidth;
+    const onMove = (ev: PointerEvent) => {
+      const delta = startX - ev.clientX;
+      const next = Math.max(280, Math.min(740, startW + delta));
+      setWorkbenchWidth(next);
+    };
+    const onUp = () => {
+      document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerup", onUp);
+      try {
+        localStorage.setItem(WB_WIDTH_STORAGE_KEY, String(workbenchWidth));
+      } catch {
+        // ignore
+      }
+    };
+    document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerup", onUp);
+  };
+
   if (authState === "checking") {
     return (
       <main class="auth-gate">
@@ -453,6 +713,43 @@ export function App() {
     );
   }
 
+  const currentProject = projects.find((p) => p.projectId === currentProjectId);
+  const modalProject =
+    projectModal.mode === "manage"
+      ? projects.find((p) => p.projectId === projectModal.projectId) || currentProject || null
+      : null;
+
+  if (!snapshot && projects.length === 0) {
+    return (
+      <main class="auth-gate">
+        <section class="auth-card">
+          <h1>欢迎使用 pi-web</h1>
+          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>
+            当前工作区列表为空，请先添加一个本地项目目录开始对话。
+          </p>
+          <button
+            type="button"
+            class="btn-primary"
+            onClick={() => setProjectModal({ open: true, mode: "create" })}
+          >
+            + 新增本地项目
+          </button>
+        </section>
+        <ProjectModal
+          open={projectModal.open}
+          mode={projectModal.mode}
+          project={null}
+          onClose={() => setProjectModal((prev) => ({ ...prev, open: false }))}
+          onCreateProject={handleCreateProject}
+          onUpdateProject={handleUpdateProject}
+          onAddFolder={handleAddFolder}
+          onRemoveFolder={handleRemoveFolder}
+          onDeleteProject={handleDeleteProject}
+        />
+      </main>
+    );
+  }
+
   if (!snapshot) {
     return (
       <main class="auth-gate">
@@ -463,41 +760,48 @@ export function App() {
 
   const extEntries = Object.entries(snapshot.extensionStatuses);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
+  const shellClasses = [
+    "app-shell",
+    sidebarCollapsed ? "sidebar-collapsed" : "",
+    workbenchOpen ? "workbench-open" : "workbench-closed"
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
-    <div class={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+    <div ref={shellRef} class={shellClasses}>
       <Sidebar
         projects={projects}
         currentProjectId={currentProjectId}
-        sessions={sessions}
+        sessionsByProject={sessionsByProject}
         activeSessionKey={snapshot.sessionKey}
         activeSessionFile={snapshot.sessionFile}
         loadingSessions={loadingSessions}
+        resolvedTheme={resolvedTheme}
         onSelectProject={(id) => void handleSelectProject(id)}
-        onNewSession={() => void handleNewSession()}
-        onResumeSession={(sid) => void handleResumeSession(sid)}
-        onRefreshSessions={() => void refreshSessionsList(currentProjectId)}
+        onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
+        onResumeSession={(pid, sid) => void handleResumeSession(pid, sid)}
+        onRefreshAll={() => void refreshAllProjectsAndSessions()}
+        onOpenCreateProject={() => setProjectModal({ open: true, mode: "create" })}
+        onOpenManageProject={(proj) =>
+          setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
+        }
+        onToggleTheme={toggleQuickTheme}
+        onOpenSettings={() => setSettingsModal({ open: true, tab: "appearance" })}
         onCloseMobileSidebar={() => setSidebarCollapsed(true)}
       />
 
       <main class="main-pane">
         <HeaderBar
+          project={currentProject}
           snapshot={snapshot}
           connectionState={connectionState}
           sidebarCollapsed={sidebarCollapsed}
-          themePref={themePref}
+          workbenchOpen={workbenchOpen}
+          resolvedTheme={resolvedTheme}
           onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-          onCycleTheme={cycleTheme}
-          onChangeModel={(provider, modelId) => {
-            void changeModel(snapshot.sessionKey, provider, modelId).catch((err) =>
-              pushToast(err instanceof Error ? err.message : "切换模型失败", "error")
-            );
-          }}
-          onChangeThinking={(level: ThinkingLevel) => {
-            void changeThinkingLevel(snapshot.sessionKey, level).catch((err) =>
-              pushToast(err instanceof Error ? err.message : "切换思考档位失败", "error")
-            );
-          }}
+          onToggleWorkbench={toggleWorkbench}
+          onToggleTheme={toggleQuickTheme}
           onRenameSession={async (name) => {
             try {
               await renameSession(snapshot.sessionKey, name);
@@ -506,16 +810,7 @@ export function App() {
               pushToast(err instanceof Error ? err.message : "重命名失败", "error");
             }
           }}
-          onCompact={async () => {
-            try {
-              const res = await compactSession(snapshot.sessionKey);
-              setSnapshot(res.snapshot);
-              pushToast("上下文压缩完成", "info");
-            } catch (err) {
-              pushToast(err instanceof Error ? err.message : "压缩上下文失败", "error");
-            }
-          }}
-          onOpenServiceDialog={() => setServiceDialogOpen(true)}
+          onOpenServiceDialog={() => setSettingsModal({ open: true, tab: "service" })}
         />
 
         {snapshot.trustNotice && snapshot.trustNotice.status === "untrusted_skipped" ? (
@@ -551,16 +846,24 @@ export function App() {
 
         <TurnList
           sessionKey={snapshot.sessionKey}
-          projectName={snapshot.projectName}
+          projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
           turns={snapshot.turns}
           onPickStarterPrompt={(text) => setExternalDraft({ text, seq: ++draftSeqRef.current })}
+          onOpenFile={openFileInWorkbench}
         />
 
         <Composer
           sessionKey={snapshot.sessionKey}
           isStreaming={snapshot.isStreaming}
+          isCompacting={snapshot.isCompacting}
           supportsImages={supportsImages}
+          model={snapshot.model}
+          availableModels={snapshot.availableModels}
+          enabledModels={snapshot.enabledModels}
+          thinkingLevel={snapshot.thinkingLevel}
+          availableThinkingLevels={snapshot.availableThinkingLevels}
+          stats={snapshot.stats}
           commands={snapshot.commands}
           queue={snapshot.queue}
           widgets={snapshot.extensionWidgets}
@@ -570,8 +873,50 @@ export function App() {
           onSend={handleSend}
           onAbort={handleAbort}
           onRespondDialog={handleRespondDialog}
+          onChangeModel={(provider, modelId) => {
+            void changeModel(snapshot.sessionKey, provider, modelId).catch((err) =>
+              pushToast(err instanceof Error ? err.message : "切换模型失败", "error")
+            );
+          }}
+          onChangeThinking={(level: ThinkingLevel) => {
+            void changeThinkingLevel(snapshot.sessionKey, level).catch((err) =>
+              pushToast(err instanceof Error ? err.message : "切换思考档位失败", "error")
+            );
+          }}
+          onCompact={async () => {
+            try {
+              const res = await compactSession(snapshot.sessionKey);
+              setSnapshot(res.snapshot);
+              pushToast("上下文压缩完成", "info");
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : "压缩上下文失败", "error");
+            }
+          }}
+          onOpenModelSettings={() => setSettingsModal({ open: true, tab: "models" })}
         />
       </main>
+
+      {workbenchOpen ? (
+        <>
+          <div
+            class="workbench-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整工作台宽度"
+            onPointerDown={startResizeWorkbench}
+          />
+          <WorkbenchPane
+            project={currentProject}
+            snapshot={snapshot}
+            openRequest={wbOpenReq}
+            onManageProject={(proj) =>
+              setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
+            }
+            onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
+            onClosePane={toggleWorkbench}
+          />
+        </>
+      ) : null}
 
       {toasts.length > 0 ? (
         <div class="toast-stack" aria-live="polite">
@@ -591,10 +936,40 @@ export function App() {
         </div>
       ) : null}
 
-      <ServiceDialog
-        open={serviceDialogOpen}
-        onClose={() => setServiceDialogOpen(false)}
+      <ProjectModal
+        open={projectModal.open}
+        mode={projectModal.mode}
+        project={modalProject}
+        onClose={() => setProjectModal((prev) => ({ ...prev, open: false }))}
+        onCreateProject={handleCreateProject}
+        onUpdateProject={handleUpdateProject}
+        onAddFolder={handleAddFolder}
+        onRemoveFolder={handleRemoveFolder}
+        onDeleteProject={handleDeleteProject}
+      />
+
+      <SettingsModal
+        open={settingsModal.open}
+        initialTab={settingsModal.tab}
+        appearance={appearance}
+        osDark={osDark}
+        onChangeAppearance={updateAppearance}
+        onResetAppearance={resetAppearance}
+        onClose={() => setSettingsModal((prev) => ({ ...prev, open: false }))}
+        onConfigSynced={(payload) => {
+          if (!payload) return;
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  enabledModels: payload.settings.enabledModels,
+                  availableModels: payload.availableModels
+                }
+              : prev
+          );
+        }}
         onServiceStopped={() => setServiceStopped(true)}
+        onNotify={pushToast}
       />
     </div>
   );

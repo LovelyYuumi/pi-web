@@ -136,6 +136,7 @@ export interface TurnToolCall {
   toolCallId: string;
   toolName: string;
   argsPreview: string;
+  filePath?: string;
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;
@@ -234,10 +235,20 @@ export interface ProjectTrustNotice {
   message?: string;
 }
 
+export interface ProjectFolder {
+  folderId: string;
+  path: string;
+  name: string;
+  addedAt: number;
+  trustNotice?: ProjectTrustNotice;
+}
+
 export interface RegisteredProject {
   projectId: string;
   cwd: string;
   name: string;
+  defaultFolderId: string;
+  folders: ProjectFolder[];
   addedAt: number;
   lastOpenedAt: number;
   trustNotice?: ProjectTrustNotice;
@@ -248,6 +259,8 @@ export interface HistoricalSessionMeta {
   filePath: string;
   fileName: string;
   cwd: string;
+  folderId?: string;
+  folderName?: string;
   name?: string;
   firstMessage: string;
   messageCount: number;
@@ -289,6 +302,7 @@ export interface SessionSnapshot {
   processError?: string;
   model?: SafeModelInfo;
   availableModels: SafeModelInfo[];
+  enabledModels?: string[];
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
   commands: SafeCommandInfo[];
@@ -313,7 +327,7 @@ export type WsServerMessage =
   | { type: "turn_delta"; sessionKey: string; seq: number; turnId: string; field: "assistantText"; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -345,4 +359,146 @@ export interface DaemonStatusPayload {
   projects: RegisteredProject[];
   activeSessions: ActiveSessionSummary[];
   busySessions: ActiveSessionSummary[];
+}
+
+export interface FsBrowseEntry {
+  name: string;
+  path: string;
+  isGitRepo: boolean;
+}
+
+export interface FsBrowseResponse {
+  currentPath: string;
+  parentPath: string | null;
+  homePath: string;
+  quickRoots: Array<{ name: string; path: string }>;
+  directories: FsBrowseEntry[];
+}
+
+export interface NativeDirectoryPickResult {
+  supported: boolean;
+  cancelled?: boolean;
+  path?: string;
+  name?: string;
+}
+
+export interface WorkspaceTreeEntry {
+  name: string;
+  relPath: string;
+  folderId: string;
+  kind: "dir" | "file";
+  size?: number;
+  ext?: string;
+}
+
+export interface WorkspaceFilePreview {
+  kind: "text" | "markdown" | "image" | "binary";
+  folderId: string;
+  folderName: string;
+  relPath: string;
+  name: string;
+  size: number;
+  truncated: boolean;
+  content?: string;
+  language?: string;
+  lineCount?: number;
+  mimeType?: string;
+  dataUrl?: string;
+}
+
+export interface GitChangedFile {
+  path: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  folderId: string;
+  folderName: string;
+}
+
+export interface GitFolderStatus {
+  folderId: string;
+  folderName: string;
+  folderPath: string;
+  isGitRepo: boolean;
+  branch: string;
+  changes: GitChangedFile[];
+}
+
+export interface GitFileDiffResponse {
+  folderId: string;
+  relPath: string;
+  diff: string;
+  truncated: boolean;
+  isUntracked: boolean;
+  isBinary: boolean;
+}
+
+export interface PiModelSettings {
+  enabledModels: string[];
+  defaultProvider?: string;
+  defaultModel?: string;
+  defaultThinkingLevel?: ThinkingLevel;
+}
+
+export interface ModelConfigPayload {
+  settings: PiModelSettings;
+  availableModels: SafeModelInfo[];
+  scopedModels: SafeModelInfo[];
+}
+
+export interface ProviderStatusInfo {
+  id: string;
+  label: string;
+  source: "builtin" | "custom" | "both";
+  status: "ready" | "not_ready" | "invalid" | "unknown";
+  authType?: string;
+  reason?: string;
+  modelCount: number;
+  supportsOAuth: boolean;
+  baseUrl?: string;
+  api?: string;
+}
+
+export interface ProviderLoginFlowState {
+  flowId: string;
+  provider: string;
+  method: "account" | "api_key";
+  status: "running" | "waiting_input" | "completed" | "failed" | "cancelled";
+  authUrl?: string;
+  deviceCode?: string;
+  promptMessage?: string;
+  maskInput?: boolean;
+  logLines: string[];
+  error?: string;
+}
+
+export interface CustomProviderModelInput {
+  id: string;
+  name?: string;
+  reasoning?: boolean;
+  input?: Array<"text" | "image">;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
+export interface SafeCustomProviderConfig {
+  providerId: string;
+  name?: string;
+  baseUrl: string;
+  api?: string;
+  authHeader?: boolean;
+  hasApiKey: boolean;
+  apiKeyHint?: string;
+  headerKeys: string[];
+  models: CustomProviderModelInput[];
+}
+
+export interface CustomProviderUpsertInput {
+  name?: string;
+  baseUrl: string;
+  api?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  authHeader?: boolean;
+  models: CustomProviderModelInput[];
 }

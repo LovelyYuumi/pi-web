@@ -5,16 +5,28 @@ import type {
   ExtensionWidget,
   ImageContent,
   SafeCommandInfo,
-  SessionQueueState
+  SafeModelInfo,
+  SafeSessionStats,
+  SessionQueueState,
+  ThinkingLevel
 } from "@shared/types";
 import { detectTuiOnlyCommand } from "../lib/commands";
+import { ContextMeter } from "./ContextMeter";
+import { ModelPicker, ThinkingPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { CloseIcon, ImageIcon, SendIcon, SlashIcon, StopIcon } from "./Icons";
 
 interface ComposerProps {
   sessionKey: string;
   isStreaming: boolean;
+  isCompacting: boolean;
   supportsImages: boolean;
+  model?: SafeModelInfo;
+  availableModels: SafeModelInfo[];
+  enabledModels?: string[];
+  thinkingLevel: ThinkingLevel;
+  availableThinkingLevels: ThinkingLevel[];
+  stats?: SafeSessionStats;
   commands: SafeCommandInfo[];
   queue: SessionQueueState;
   widgets: ExtensionWidget[];
@@ -28,11 +40,22 @@ interface ComposerProps {
   }) => Promise<void>;
   onAbort: () => Promise<string[]>;
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
+  onChangeModel: (provider: string, modelId: string) => void;
+  onChangeThinking: (level: ThinkingLevel) => void;
+  onCompact: () => Promise<void>;
+  onOpenModelSettings: () => void;
 }
 
 export function Composer({
   isStreaming,
+  isCompacting,
   supportsImages,
+  model,
+  availableModels,
+  enabledModels,
+  thinkingLevel,
+  availableThinkingLevels,
+  stats,
   commands,
   queue,
   widgets,
@@ -41,7 +64,11 @@ export function Composer({
   disabled,
   onSend,
   onAbort,
-  onRespondDialog
+  onRespondDialog,
+  onChangeModel,
+  onChangeThinking,
+  onCompact,
+  onOpenModelSettings
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<ImageContent[]>([]);
@@ -59,6 +86,14 @@ export function Composer({
       textareaRef.current?.focus();
     }
   }, [externalDraftInjection]);
+
+  // Smooth auto-resize textarea without inline layout thrashing
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(180, Math.max(46, el.scrollHeight))}px`;
+  }, [text]);
 
   const slashQuery = useMemo(() => {
     const trimmed = text.trimStart();
@@ -180,6 +215,7 @@ export function Composer({
 
   const aboveWidgets = widgets.filter((w) => w.widgetPlacement === "aboveEditor");
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
+  const canSend = !disabled && !sending && (Boolean(text.trim()) || images.length > 0);
 
   return (
     <div class="composer-dock">
@@ -204,8 +240,8 @@ export function Composer({
         ) : null}
 
         {tuiOnlyCmd ? (
-          <div class="sidebar-footnote" style={{ borderTop: "none", padding: "4px 2px" }}>
-            提示：<code>/{tuiOnlyCmd}</code> 是 Pi 终端（TUI）内置交互命令，无法通过 RPC 执行；请使用页面顶部控件或在终端 <code>pi</code> 中运行。
+          <div class="composer-hint-banner">
+            提示：<code>/{tuiOnlyCmd}</code> 是 Pi 终端（TUI）内置交互命令，无法通过 RPC 执行；请使用下方控件或在终端 <code>pi</code> 中运行。
           </div>
         ) : null}
 
@@ -223,10 +259,8 @@ export function Composer({
                   textareaRef.current?.focus();
                 }}
               >
-                <span style={{ fontFamily: "var(--font-mono)" }}>/{cmd.name}</span>
-                <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>
-                  {cmd.description || cmd.source}
-                </span>
+                <span class="command-option-name">/{cmd.name}</span>
+                <span class="command-option-desc">{cmd.description || cmd.source}</span>
               </button>
             ))}
           </div>
@@ -240,11 +274,12 @@ export function Composer({
                   <img src={`data:${img.mimeType};base64,${img.data}`} alt={`待发送图片 ${i + 1}`} />
                   <button
                     type="button"
-                    class="btn-ghost"
+                    class="composer-pill icon-xs"
                     onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
                     title="移除图片"
+                    aria-label="移除图片"
                   >
-                    <CloseIcon />
+                    <CloseIcon size={12} />
                   </button>
                 </div>
               ))}
@@ -253,13 +288,13 @@ export function Composer({
 
           <textarea
             ref={textareaRef}
-            class="composer-textarea"
+            class="composer-textarea clean-input"
             rows={2}
             disabled={disabled}
             placeholder={
               isStreaming
-                ? "任务执行中：可继续输入排队追问/插话，或输入扩展 /命令…"
-                : "输入问题，Enter 发送，Shift+Enter 换行，输入 / 查看可用扩展命令…"
+                ? "任务执行中：输入追问或插话，也可输入 / 查看扩展命令…"
+                : "输入问题，Enter 发送 · Shift+Enter 换行 · 输入 / 查看扩展命令"
             }
             value={text}
             onCompositionStart={() => {
@@ -297,9 +332,14 @@ export function Composer({
                       (e.target as HTMLInputElement).value = "";
                     }}
                   />
-                  <button type="button" class="btn-ghost" onClick={() => fileInputRef.current?.click()} title="添加图片">
+                  <button
+                    type="button"
+                    class="composer-pill composer-pill-icon"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="添加图片"
+                    aria-label="添加图片"
+                  >
                     <ImageIcon />
-                    <span>图片</span>
                   </button>
                 </>
               ) : null}
@@ -307,7 +347,7 @@ export function Composer({
               {commands.length > 0 ? (
                 <button
                   type="button"
-                  class="btn-ghost"
+                  class="composer-pill"
                   onClick={() => {
                     setText((prev) => (prev.startsWith("/") ? prev : `/${prev}`));
                     textareaRef.current?.focus();
@@ -319,45 +359,74 @@ export function Composer({
                 </button>
               ) : null}
 
-              {isStreaming ? (
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                  <span>队列模式</span>
-                  <select
-                    class="compact-select"
-                    value={streamingMode}
-                    onChange={(e) => setStreamingMode((e.target as HTMLSelectElement).value as "followUp" | "steer")}
-                  >
-                    <option value="followUp">排队追问 (Follow-up)</option>
-                    <option value="steer">插话引导 (Steer)</option>
-                  </select>
-                </label>
-              ) : (
-                <span style={{ opacity: 0.78 }}>Enter 发送 · Shift+Enter 换行</span>
-              )}
+              <div class="composer-divider" aria-hidden="true" />
+
+              <ModelPicker
+                model={model}
+                availableModels={availableModels}
+                enabledModels={enabledModels}
+                disabled={isStreaming}
+                direction="up"
+                onSelect={onChangeModel}
+                onOpenModelSettings={onOpenModelSettings}
+              />
+
+              {availableThinkingLevels.length > 1 ? (
+                <ThinkingPicker
+                  level={thinkingLevel}
+                  levels={availableThinkingLevels}
+                  disabled={isStreaming}
+                  direction="up"
+                  onSelect={onChangeThinking}
+                />
+              ) : null}
             </div>
 
             <div class="composer-actions">
               {isStreaming ? (
                 <button
                   type="button"
-                  class="btn-danger composer-send-btn"
-                  disabled={aborting}
-                  onClick={() => void handleAbortClick()}
+                  class="composer-pill queue-mode-pill"
+                  onClick={() => setStreamingMode((m) => (m === "followUp" ? "steer" : "followUp"))}
+                  title="切换执行中发送方式：排队追问 (Follow-up) / 插话引导 (Steer)"
                 >
-                  <StopIcon />
-                  <span>{aborting ? "正在停止…" : "停止生成"}</span>
+                  <span>{streamingMode === "steer" ? "插话引导" : "排队追问"}</span>
                 </button>
               ) : null}
 
-              <button
-                type="button"
-                class="btn-primary composer-send-btn"
-                disabled={disabled || sending || (!text.trim() && images.length === 0)}
-                onClick={() => void handleSubmit().catch(() => {})}
-              >
-                <SendIcon />
-                <span>{sending ? "发送中…" : isStreaming ? (streamingMode === "steer" ? "插话" : "入队") : "发送"}</span>
-              </button>
+              <ContextMeter
+                stats={stats}
+                contextWindowFallback={model?.contextWindow}
+                isStreaming={isStreaming}
+                isCompacting={isCompacting}
+                onCompact={onCompact}
+              />
+
+              {isStreaming ? (
+                <button
+                  type="button"
+                  class="composer-circle-btn is-stop"
+                  disabled={aborting}
+                  onClick={() => void handleAbortClick()}
+                  title={aborting ? "正在停止…" : "停止生成"}
+                  aria-label={aborting ? "正在停止" : "停止生成"}
+                >
+                  <StopIcon />
+                </button>
+              ) : null}
+
+              {(!isStreaming || canSend) ? (
+                <button
+                  type="button"
+                  class={`composer-circle-btn ${canSend ? "is-send" : "is-idle"}`}
+                  disabled={!canSend}
+                  onClick={() => void handleSubmit().catch(() => {})}
+                  title={isStreaming ? (streamingMode === "steer" ? "发送插话" : "加入追问队列") : "发送 (Enter)"}
+                  aria-label="发送消息"
+                >
+                  <SendIcon />
+                </button>
+              ) : null}
             </div>
           </div>
         </div>

@@ -1,11 +1,22 @@
 import type {
+  CustomProviderUpsertInput,
   DaemonStatusPayload,
   ExtensionDialogResponsePayload,
+  FsBrowseResponse,
+  GitFileDiffResponse,
+  GitFolderStatus,
   HistoricalSessionMeta,
   ImageContent,
+  ModelConfigPayload,
+  NativeDirectoryPickResult,
+  ProviderLoginFlowState,
+  ProviderStatusInfo,
   RegisteredProject,
+  SafeCustomProviderConfig,
   SessionSnapshot,
   ThinkingLevel,
+  WorkspaceFilePreview,
+  WorkspaceTreeEntry,
   WsServerMessage
 } from "@shared/types";
 
@@ -52,8 +63,114 @@ export async function exchangeAuthCode(code: string): Promise<{ authenticated: b
   return res;
 }
 
-export function fetchProjects(): Promise<{ projects: RegisteredProject[] }> {
+export function fetchProjects(): Promise<{
+  projects: RegisteredProject[];
+  sessionsByProject?: Record<string, HistoricalSessionMeta[]>;
+}> {
   return apiFetch("/api/projects");
+}
+
+export function createProject(payload: {
+  name?: string;
+  folders: string[];
+  defaultFolderPath?: string;
+}): Promise<{ project: RegisteredProject }> {
+  return apiFetch("/api/projects", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function updateProject(
+  projectId: string,
+  patch: { name?: string; defaultFolderId?: string }
+): Promise<{ project: RegisteredProject }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch)
+  });
+}
+
+export function deleteProject(projectId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+    body: JSON.stringify({})
+  });
+}
+
+export function addProjectFolder(
+  projectId: string,
+  path: string,
+  makeDefault = false
+): Promise<{ project: RegisteredProject }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/folders`, {
+    method: "POST",
+    body: JSON.stringify({ path, makeDefault })
+  });
+}
+
+export function removeProjectFolder(
+  projectId: string,
+  folderId: string
+): Promise<{ project: RegisteredProject }> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/folders/${encodeURIComponent(folderId)}`,
+    {
+      method: "DELETE",
+      body: JSON.stringify({})
+    }
+  );
+}
+
+export function browseFs(path?: string, showHidden = false): Promise<FsBrowseResponse> {
+  const params = new URLSearchParams();
+  if (path) params.set("path", path);
+  if (showHidden) params.set("showHidden", "1");
+  const qs = params.toString();
+  return apiFetch(`/api/fs/browse${qs ? `?${qs}` : ""}`);
+}
+
+export function pickNativeDirectory(): Promise<NativeDirectoryPickResult> {
+  return apiFetch("/api/fs/pick-directory", {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function fetchProjectTree(
+  projectId: string,
+  folderId?: string,
+  relPath = "",
+  showHidden = false
+): Promise<{ folderId: string; relPath: string; entries: WorkspaceTreeEntry[] }> {
+  const params = new URLSearchParams();
+  if (folderId) params.set("folderId", folderId);
+  if (relPath) params.set("relPath", relPath);
+  if (showHidden) params.set("showHidden", "1");
+  const qs = params.toString();
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/tree${qs ? `?${qs}` : ""}`);
+}
+
+export function fetchProjectFile(
+  projectId: string,
+  folderId: string,
+  relPath: string
+): Promise<WorkspaceFilePreview> {
+  const params = new URLSearchParams({ folderId, relPath });
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`);
+}
+
+export function fetchProjectGit(projectId: string): Promise<{ folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git`);
+}
+
+export function fetchProjectGitDiff(
+  projectId: string,
+  folderId: string,
+  relPath: string
+): Promise<GitFileDiffResponse> {
+  const params = new URLSearchParams({ folderId, relPath });
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/diff?${params.toString()}`);
 }
 
 export function fetchProjectSessions(projectId: string): Promise<{ project: RegisteredProject; sessions: HistoricalSessionMeta[] }> {
@@ -67,10 +184,10 @@ export function openProjectDefault(projectId: string): Promise<{ snapshot: Sessi
   });
 }
 
-export function createNewSession(projectId: string): Promise<{ snapshot: SessionSnapshot }> {
+export function createNewSession(projectId: string, folderId?: string): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/new`, {
     method: "POST",
-    body: JSON.stringify({})
+    body: JSON.stringify(folderId ? { folderId } : {})
   });
 }
 
@@ -168,6 +285,107 @@ export function stopService(force: boolean): Promise<{ stopping: boolean }> {
   return apiFetch("/api/service/stop", {
     method: "POST",
     body: JSON.stringify({ confirm: true, force })
+  });
+}
+
+export function fetchModelConfig(): Promise<ModelConfigPayload> {
+  return apiFetch("/api/models/config");
+}
+
+export function saveModelConfig(patch: {
+  enabledModels?: string[];
+  defaultProvider?: string | null;
+  defaultModel?: string | null;
+  defaultThinkingLevel?: ThinkingLevel | null;
+}): Promise<ModelConfigPayload> {
+  return apiFetch("/api/models/config", {
+    method: "PUT",
+    body: JSON.stringify(patch)
+  });
+}
+
+export function fetchProviders(refresh = false): Promise<{
+  providers: ProviderStatusInfo[];
+  customProviders: SafeCustomProviderConfig[];
+}> {
+  return apiFetch(`/api/providers${refresh ? "?refresh=1" : ""}`);
+}
+
+export function refreshModelCatalog(): Promise<{
+  ok: boolean;
+  message: string;
+  reloaded: number;
+  deferred: number;
+}> {
+  return apiFetch("/api/providers/refresh-catalog", {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function saveProviderApiKey(
+  providerId: string,
+  apiKey: string
+): Promise<{ ok: boolean; message: string; reloaded: number; deferred: number }> {
+  return apiFetch(`/api/providers/${encodeURIComponent(providerId)}/api-key`, {
+    method: "POST",
+    body: JSON.stringify({ apiKey })
+  });
+}
+
+export function startProviderLoginFlow(providerId: string): Promise<{ flow: ProviderLoginFlowState }> {
+  return apiFetch(`/api/providers/${encodeURIComponent(providerId)}/login`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function pollProviderLoginFlow(flowId: string): Promise<{ flow: ProviderLoginFlowState }> {
+  return apiFetch(`/api/providers/login/${encodeURIComponent(flowId)}`);
+}
+
+export function submitProviderLoginInput(
+  flowId: string,
+  value: string
+): Promise<{ flow: ProviderLoginFlowState }> {
+  return apiFetch(`/api/providers/login/${encodeURIComponent(flowId)}/input`, {
+    method: "POST",
+    body: JSON.stringify({ value })
+  });
+}
+
+export function cancelProviderLoginFlow(flowId: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/providers/login/${encodeURIComponent(flowId)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function logoutProvider(
+  providerId: string
+): Promise<{ ok: boolean; message: string; reloaded: number; deferred: number }> {
+  return apiFetch(`/api/providers/${encodeURIComponent(providerId)}/logout`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function upsertCustomProviderApi(
+  providerId: string,
+  input: CustomProviderUpsertInput
+): Promise<{ customProviders: SafeCustomProviderConfig[]; reloaded: number; deferred: number }> {
+  return apiFetch(`/api/providers/custom/${encodeURIComponent(providerId)}`, {
+    method: "PUT",
+    body: JSON.stringify(input)
+  });
+}
+
+export function deleteCustomProviderApi(
+  providerId: string
+): Promise<{ customProviders: SafeCustomProviderConfig[]; reloaded: number; deferred: number }> {
+  return apiFetch(`/api/providers/custom/${encodeURIComponent(providerId)}`, {
+    method: "DELETE",
+    body: JSON.stringify({})
   });
 }
 

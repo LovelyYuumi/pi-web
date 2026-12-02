@@ -1309,7 +1309,12 @@ export function SettingsModal({
                               可用模型：{p.modelCount} 个
                               {p.baseUrl ? ` · ${p.baseUrl}` : ""}
                             </div>
-                            <InlineProviderQuota entry={quotaByProvider.get(p.id)} />
+                            <InlineProviderQuota
+                              entry={
+                                quotaByProvider.get(p.id) ??
+                                (p.id === "openai" ? quotaByProvider.get("openai-codex") : undefined)
+                              }
+                            />
                           </div>
                           <div class="provider-card-actions">
                             <button

@@ -537,6 +537,18 @@ export interface ProviderQuotaWindow {
   detail?: string;
 }
 
+export interface ProviderQuotaResetCards {
+  count: number;
+  expiresAt: string[];
+}
+
+export interface ProviderQuotaHeaderBadge {
+  providerId: string;
+  label: string;
+  windowLabel: string;
+  remainingPercent: number;
+}
+
 export interface ProviderLocalUsageSummary {
   todayTokens: number;
   weekTokens: number;
@@ -554,6 +566,9 @@ export interface ProviderQuotaEntry {
   windows: ProviderQuotaWindow[];
   balanceText?: string;
   minRemainingPercent?: number;
+  primaryRemainingPercent?: number;
+  primaryWindowLabel?: string;
+  resetCards?: ProviderQuotaResetCards;
   localUsage?: ProviderLocalUsageSummary;
   fetchedAt?: number;
   stale?: boolean;
@@ -565,6 +580,7 @@ export interface ProviderQuotasPayload {
   localOnly: ProviderQuotaEntry[];
   lowestRemainingPercent?: number;
   lowestProviderLabel?: string;
+  headerBadges?: ProviderQuotaHeaderBadge[];
   fetchedAt: number;
   offline: boolean;
 }

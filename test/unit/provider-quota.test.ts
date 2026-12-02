@@ -7,6 +7,7 @@ import { parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
 import {
   isCodexCustomProvider,
   normalizeCodexQuota,
+  normalizeCodexResetCards,
   normalizeDeepSeekQuota,
   normalizeKimiQuota,
   normalizeMinimaxQuota,
@@ -15,7 +16,8 @@ import {
   parseAntigravityQuotaText,
   ProviderQuotaManager,
   readLocalCodexAuthContext,
-  readLocalCodexSessionRateLimits
+  readLocalCodexSessionRateLimits,
+  selectPrimaryQuotaWindow
 } from "../../src/pi/provider-quota.js";
 import type { ProviderAuthManager } from "../../src/pi/provider-auth.js";
 
@@ -332,5 +334,144 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       balanceText: "Credits $12.34",
       minRemainingPercent: 91
     });
+  });
+
+  it("normalizes Codex reset cards, prioritizes Gemini weekly for Antigravity, and unifies Pi openai OAuth with Codex CLI", async () => {
+    const now = Date.parse("2026-12-02T12:00:00.000Z");
+    const cards = normalizeCodexResetCards(
+      {
+        credits: [
+          { status: "available", is_supported_by_plan: true, expires_at: "2026-12-20T00:00:00.000Z" },
+          { status: "redeemed", is_supported_by_plan: true, expires_at: "2026-12-10T00:00:00.000Z" },
+          { status: "available", is_supported_by_plan: false, expires_at: "2026-12-11T00:00:00.000Z" },
+          { status: "available", is_supported_by_plan: true, expires_at: "2026-12-01T00:00:00.000Z" },
+          { status: "available", is_supported_by_plan: true, expires_at: "2026-12-12T06:00:00.000Z" }
+        ]
+      },
+      now
+    );
+    expect(cards).toEqual({
+      count: 2,
+      expiresAt: ["2026-12-12T06:00:00.000Z", "2026-12-20T00:00:00.000Z"]
+    });
+
+    const agWindows = parseAntigravityQuotaText(
+      [
+        "Antigravity quota:",
+        "  Gemini Models: weekly 70% (resets 2026-12-08T09:08:00.000Z), 5h 92%",
+        "  Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%"
+      ].join("\n")
+    );
+    const agPrimary = selectPrimaryQuotaWindow("antigravity-acp", agWindows);
+    expect(agPrimary?.label).toBe("Gemini · 周额度");
+    expect(agPrimary?.remainingPercent).toBe(70);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-openai-unify-"));
+    tempDirs.push(dir);
+    const agentDir = path.join(dir, "agent");
+    const codexHome = path.join(dir, "codex");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(codexHome, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(codexHome, "auth.json"),
+      JSON.stringify({
+        auth_mode: "chatgpt",
+        tokens: { access_token: "codex-cli-tok", account_id: "acct-codex-cli" }
+      })
+    );
+
+    const fakeAuth = {
+      listProviders: async () => [
+        {
+          id: "antigravity-acp",
+          label: "Google Antigravity (ACP)",
+          source: "builtin",
+          status: "ready",
+          authType: "extension",
+          modelCount: 3,
+          supportsOAuth: false
+        },
+        {
+          id: "openai",
+          label: "OpenAI",
+          source: "builtin",
+          status: "ready",
+          authType: "oauth",
+          modelCount: 5,
+          supportsOAuth: true
+        }
+      ],
+      resolveProviderBearerToken: async (id: string) => (id === "openai" ? "pi-openai-tok" : null)
+    } as unknown as ProviderAuthManager;
+
+    const mgr = new ProviderQuotaManager({
+      piBin: "pi",
+      agentDirOverride: agentDir,
+      codexHomeOverride: codexHome,
+      providerAuth: fakeAuth,
+      runAntigravityQuota: async () =>
+        [
+          "Antigravity quota:",
+          "  Gemini Models: weekly 70%, 5h 92%",
+          "  Claude and GPT models: weekly 50%, 5h 100%"
+        ].join("\n"),
+      httpRequest: async (url, opts) => {
+        if (url.includes("wham/usage")) {
+          if (opts?.headers?.Authorization === "Bearer pi-openai-tok") {
+            return { status: 401, rawText: "{}", data: { status: 401 } };
+          }
+          if (opts?.headers?.Authorization === "Bearer codex-cli-tok") {
+            return {
+              status: 200,
+              rawText: "{}",
+              data: {
+                plan_type: "prolite",
+                rate_limit: {
+                  primary_window: { used_percent: 10, limit_window_seconds: 604800, reset_after_seconds: 3600 }
+                }
+              }
+            };
+          }
+        }
+        if (url.includes("wham/rate-limit-reset-credits") && opts?.headers?.Authorization === "Bearer codex-cli-tok") {
+          return {
+            status: 200,
+            rawText: "{}",
+            data: {
+              credits: [
+                { status: "available", is_supported_by_plan: true, expires_at: "2026-12-25T00:00:00.000Z" }
+              ]
+            }
+          };
+        }
+        return { status: 404, rawText: "{}", data: null };
+      }
+    });
+
+    const payload = await mgr.getQuotas([]);
+    expect(payload.localOnly).toHaveLength(0);
+    expect(payload.live).toHaveLength(2);
+    expect(payload.lowestRemainingPercent).toBe(70);
+    expect(payload.lowestProviderLabel).toBe("Google Antigravity (ACP)");
+    expect(payload.headerBadges).toEqual([
+      {
+        providerId: "antigravity-acp",
+        label: "Antigravity",
+        windowLabel: "Gemini · 周额度",
+        remainingPercent: 70
+      },
+      {
+        providerId: "openai",
+        label: "Codex",
+        windowLabel: "周额度",
+        remainingPercent: 90
+      }
+    ]);
+    const unified = payload.live.find((e) => e.providerId === "openai")!;
+    expect(unified.label).toBe("OpenAI (Codex)");
+    expect(unified.plan).toBe("prolite");
+    expect(unified.primaryRemainingPercent).toBe(90);
+    expect(unified.resetCards?.count).toBe(1);
   });
 });

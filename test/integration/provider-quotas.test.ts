@@ -125,7 +125,10 @@ describe("GET /api/providers/quotas integration", () => {
     const antigravity = payload.live.find((e) => e.providerId === "antigravity-acp")!;
     expect(antigravity.status).toBe("ok");
     expect(antigravity.minRemainingPercent).toBe(49);
+    expect(antigravity.primaryRemainingPercent).toBe(72);
+    expect(antigravity.primaryWindowLabel).toBe("Gemini · 周额度");
     expect(antigravity.windows).toHaveLength(4);
+    expect(payload.headerBadges?.slice(0, 2).map((b) => b.remainingPercent)).toEqual([30, 72]);
 
     const ds = payload.live.find((e) => e.providerId === "deepseek")!;
     expect(ds.balanceText).toBe("余额 ¥42.50");
@@ -151,6 +154,7 @@ describe("GET /api/providers/quotas integration", () => {
     fs.mkdirSync(codexHome, { recursive: true });
 
     const secretCodexToken = "eyJ.secret-codex-token-payload.sig";
+    const secretCreditId = "reset-credit-id-should-never-leak";
     fs.writeFileSync(
       path.join(agentDir, ".fake-auth.json"),
       JSON.stringify({
@@ -189,6 +193,22 @@ describe("GET /api/providers/quotas integration", () => {
               }
             };
           }
+          if (url.includes("chatgpt.com/backend-api/wham/rate-limit-reset-credits")) {
+            return {
+              status: 200,
+              rawText: "{}",
+              data: {
+                credits: [
+                  {
+                    id: secretCreditId,
+                    status: "available",
+                    is_supported_by_plan: true,
+                    expires_at: new Date(Date.now() + 5 * 86400_000).toISOString()
+                  }
+                ]
+              }
+            };
+          }
           return { status: 404, rawText: "", data: null };
         }
       }
@@ -214,6 +234,7 @@ describe("GET /api/providers/quotas integration", () => {
     const rawBody = await res.text();
     expect(rawBody).not.toContain(secretCodexToken);
     expect(rawBody).not.toContain("acct-local-codex-888");
+    expect(rawBody).not.toContain(secretCreditId);
 
     const payload = JSON.parse(rawBody) as ProviderQuotasPayload;
     expect(payload.lowestRemainingPercent).toBe(91);
@@ -221,5 +242,7 @@ describe("GET /api/providers/quotas integration", () => {
     expect(codex.authType).toBe("codex_cli");
     expect(codex.plan).toBe("prolite");
     expect(codex.minRemainingPercent).toBe(91);
+    expect(codex.resetCards?.count).toBe(1);
+    expect(codex.resetCards?.expiresAt).toHaveLength(1);
   });
 });

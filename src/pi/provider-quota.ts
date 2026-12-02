@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
   ProviderLocalUsageSummary,
   ProviderQuotaEntry,
+  ProviderQuotaHeaderBadge,
+  ProviderQuotaResetCards,
   ProviderQuotasPayload,
   ProviderQuotaWindow,
   ProviderStatusInfo,
@@ -21,6 +24,7 @@ import type { ProviderAuthManager } from "./provider-auth.js";
 const LIVE_TTL_MS = 2 * 60_000;
 const FAILURE_BACKOFF_MS = 5 * 60_000;
 const STALE_FALLBACK_MAX_MS = 30 * 60_000;
+const RESET_CARDS_TTL_MS = 6 * 3600_000;
 
 function clampPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -133,7 +137,7 @@ function parseCodexCredits(rec: Record<string, unknown>): string | undefined {
 export function normalizeCodexQuota(
   data: unknown,
   nowMs = Date.now()
-): { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[] } | null {
+): { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[]; resetCardsHintCount?: number } | null {
   if (!data || typeof data !== "object") return null;
   const rec = data as Record<string, unknown>;
   const rl =
@@ -182,11 +186,91 @@ export function normalizeCodexQuota(
   if (s) windows.push(s);
   if (windows.length === 0) return null;
 
+  const resetCredits =
+    rec.rate_limit_reset_credits && typeof rec.rate_limit_reset_credits === "object"
+      ? (rec.rate_limit_reset_credits as Record<string, unknown>)
+      : null;
+  const availHint = resetCredits ? toFiniteNumber(resetCredits.available_count) : undefined;
+  const resetCardsHintCount =
+    availHint !== undefined && availHint >= 0 ? Math.floor(availHint) : undefined;
+
   return {
     plan: typeof rec.plan_type === "string" && rec.plan_type.trim() ? rec.plan_type.trim() : undefined,
     balanceText: parseCodexCredits(rec),
-    windows
+    windows,
+    resetCardsHintCount
   };
+}
+
+export function normalizeCodexResetCards(
+  data: unknown,
+  nowMs = Date.now()
+): ProviderQuotaResetCards | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  if (!Array.isArray(rec.credits)) return null;
+
+  const epochs: number[] = [];
+  for (const raw of rec.credits) {
+    if (!raw || typeof raw !== "object") continue;
+    const credit = raw as Record<string, unknown>;
+    if (credit.status !== "available") continue;
+    if (credit.is_supported_by_plan === false) continue;
+    const rawExpires = typeof credit.expires_at === "string" ? credit.expires_at.trim() : "";
+    if (!rawExpires) continue;
+    const parsedMs = Date.parse(rawExpires);
+    if (!Number.isFinite(parsedMs) || parsedMs <= nowMs) continue;
+    epochs.push(parsedMs);
+  }
+  epochs.sort((a, b) => a - b);
+  return {
+    count: epochs.length,
+    expiresAt: epochs.map((ms) => new Date(ms).toISOString())
+  };
+}
+
+export function selectPrimaryQuotaWindow(
+  providerId: string,
+  windows: ProviderQuotaWindow[]
+): ProviderQuotaWindow | undefined {
+  const valid = windows.filter(
+    (w) => typeof w.remainingPercent === "number" && Number.isFinite(w.remainingPercent)
+  );
+  if (valid.length === 0) return windows[0];
+
+  const pickLowest = (arr: ProviderQuotaWindow[]): ProviderQuotaWindow =>
+    arr.reduce((best, cur) =>
+      (cur.remainingPercent ?? Infinity) < (best.remainingPercent ?? Infinity) ? cur : best
+    );
+
+  if (providerId === "antigravity-acp") {
+    const geminiWeekly = valid.find(
+      (w) =>
+        w.id === "antigravity-gemini-weekly" ||
+        w.id === "antigravity-gemini-week" ||
+        /^gemini\s*·\s*周/i.test(w.label)
+    );
+    if (geminiWeekly) return geminiWeekly;
+
+    const gemini5h = valid.find(
+      (w) => w.id === "antigravity-gemini-5h" || /^gemini\s*·\s*5小时/i.test(w.label)
+    );
+    if (gemini5h) return gemini5h;
+
+    const anyGemini = valid.filter((w) => /^gemini/i.test(w.label));
+    if (anyGemini.length > 0) return pickLowest(anyGemini);
+  }
+
+  return pickLowest(valid);
+}
+
+function shortHeaderLabel(entry: ProviderQuotaEntry): string {
+  if (entry.providerId === "antigravity-acp") return "Antigravity";
+  if (entry.providerId === "openai-codex") return "Codex";
+  if (entry.providerId === "openai") {
+    return entry.label.toLowerCase().includes("codex") ? "Codex" : "OpenAI";
+  }
+  return entry.label;
 }
 
 function resolveCodexHome(override?: string): string {
@@ -650,6 +734,25 @@ const LIVE_CAPABLE_PROVIDERS = new Set([
   "deepseek"
 ]);
 
+interface ResetCardsCacheSlot {
+  cards: ProviderQuotaResetCards;
+  expiresAt: number;
+}
+
+function mergeLocalUsage(
+  a?: ProviderLocalUsageSummary,
+  b?: ProviderLocalUsageSummary
+): ProviderLocalUsageSummary | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    todayTokens: a.todayTokens + b.todayTokens,
+    weekTokens: a.weekTokens + b.weekTokens,
+    todayTurns: a.todayTurns + b.todayTurns,
+    weekTurns: a.weekTurns + b.weekTurns
+  };
+}
+
 export class ProviderQuotaManager {
   private readonly piBin: string;
   private readonly agentDirOverride?: string;
@@ -661,6 +764,7 @@ export class ProviderQuotaManager {
   private readonly usageScanner: LocalPiUsageScanner;
 
   private cache = new Map<string, CacheSlot>();
+  private resetCardsCache = new Map<string, ResetCardsCacheSlot>();
   private inFlight = new Map<string, Promise<ProviderQuotaEntry>>();
   private snapshotInFlight: Promise<ProviderQuotasPayload> | null = null;
 
@@ -677,6 +781,7 @@ export class ProviderQuotaManager {
 
   invalidateCache(): void {
     this.cache.clear();
+    this.resetCardsCache.clear();
   }
 
   private async runAntigravityQuotaCommand(): Promise<string> {
@@ -768,7 +873,92 @@ export class ProviderQuotaManager {
     };
   }
 
-  private async fetchCodexLike(provider: ProviderStatusInfo): Promise<Partial<ProviderQuotaEntry>> {
+  private async fetchCodexResetCards(
+    token: string,
+    accountId: string | undefined,
+    forceRefresh: boolean,
+    hintCount?: number
+  ): Promise<ProviderQuotaResetCards | undefined> {
+    const cacheKey = crypto
+      .createHash("sha256")
+      .update(accountId || token)
+      .digest("hex");
+    const now = Date.now();
+    const cached = this.resetCardsCache.get(cacheKey);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      return cached.cards;
+    }
+
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (accountId) headers["ChatGPT-Account-Id"] = accountId;
+
+    try {
+      const res = await this.httpRequest(
+        "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+        {
+          headers,
+          timeoutMs: 6000,
+          allowedHosts: ["chatgpt.com"]
+        }
+      );
+      if (res.status === 200) {
+        const cards = normalizeCodexResetCards(res.data, now);
+        if (cards) {
+          this.resetCardsCache.set(cacheKey, {
+            cards,
+            expiresAt: now + RESET_CARDS_TTL_MS
+          });
+          return cards;
+        }
+      }
+    } catch {
+      // Non-fatal: reset cards are supplemental and must never fail usage quota
+    }
+
+    if (cached) return cached.cards;
+    if (hintCount !== undefined && hintCount > 0) {
+      return { count: hintCount, expiresAt: [] };
+    }
+    return undefined;
+  }
+
+  private async fetchCodexQuotaFromCredentials(
+    token: string,
+    accountId: string | undefined,
+    forceRefresh: boolean
+  ): Promise<{
+    resStatus: number;
+    parsed: ReturnType<typeof normalizeCodexQuota>;
+    resetCards?: ProviderQuotaResetCards;
+  }> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (accountId) headers["ChatGPT-Account-Id"] = accountId;
+
+    const res = await this.httpRequest("https://chatgpt.com/backend-api/wham/usage", {
+      headers,
+      timeoutMs: 8000,
+      allowedHosts: ["chatgpt.com"]
+    });
+    if (res.status !== 200) {
+      return { resStatus: res.status, parsed: null };
+    }
+    const parsed = normalizeCodexQuota(res.data);
+    if (!parsed) {
+      throw new Error("响应中缺少有效额度窗口");
+    }
+    const resetCards = await this.fetchCodexResetCards(
+      token,
+      accountId,
+      forceRefresh,
+      parsed.resetCardsHintCount
+    );
+    return { resStatus: res.status, parsed, resetCards };
+  }
+
+  private async fetchCodexLike(
+    provider: ProviderStatusInfo,
+    forceRefresh: boolean
+  ): Promise<Partial<ProviderQuotaEntry>> {
     let token: string | null = null;
     let accountId: string | undefined;
 
@@ -792,9 +982,11 @@ export class ProviderQuotaManager {
     } else {
       token = await this.providerAuth.resolveProviderBearerToken(provider.id);
       if (!token) {
-        if (provider.id === "openai-codex") {
+        if (provider.id === "openai-codex" || provider.id === "openai") {
           const localFallback = this.tryLocalCodexFallback();
-          if (localFallback) return localFallback;
+          if (localFallback) {
+            return provider.id === "openai" ? { ...localFallback, label: "OpenAI (Codex)" } : localFallback;
+          }
         }
         return { category: "local_only", status: "unsupported", note: "仅支持 OAuth 订阅凭据查询额度" };
       }
@@ -809,36 +1001,60 @@ export class ProviderQuotaManager {
       }
     }
 
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-    if (accountId) headers["ChatGPT-Account-Id"] = accountId;
-
     try {
-      const res = await this.httpRequest("https://chatgpt.com/backend-api/wham/usage", {
-        headers,
-        timeoutMs: 8000,
-        allowedHosts: ["chatgpt.com"]
-      });
+      const attempt = await this.fetchCodexQuotaFromCredentials(token, accountId, forceRefresh);
 
-      if ((res.status === 401 || res.status === 403) && provider.id === "openai") {
+      if ((attempt.resStatus === 401 || attempt.resStatus === 403) && provider.id === "openai") {
+        // Pi's `openai` Platform OAuth only carries `chatgpt.tokens.use.direct` without `wham/usage` scope.
+        // Fall back seamlessly to local Codex CLI credentials (~/.codex/auth.json / sessions) when present.
+        if (!isCodexCustomProvider(this.codexHome)) {
+          const codexCtx = readLocalCodexAuthContext(this.codexHome);
+          if (codexCtx) {
+            try {
+              const codexAttempt = await this.fetchCodexQuotaFromCredentials(
+                codexCtx.accessToken,
+                codexCtx.accountId,
+                forceRefresh
+              );
+              if (codexAttempt.resStatus === 200 && codexAttempt.parsed) {
+                return {
+                  category: "live",
+                  status: "ok",
+                  label: "OpenAI (Codex)",
+                  plan: codexAttempt.parsed.plan,
+                  balanceText: codexAttempt.parsed.balanceText,
+                  windows: codexAttempt.parsed.windows,
+                  resetCards: codexAttempt.resetCards,
+                  note: "通过本机 Codex CLI 订阅登录同步额度"
+                };
+              }
+              throw new Error(`HTTP ${codexAttempt.resStatus}`);
+            } catch (codexErr) {
+              const msg = codexErr instanceof Error ? codexErr.message : String(codexErr);
+              const localFallback = this.tryLocalCodexFallback(msg);
+              if (localFallback) return { ...localFallback, label: "OpenAI (Codex)" };
+              throw codexErr;
+            }
+          }
+          const localFallback = this.tryLocalCodexFallback();
+          if (localFallback) return { ...localFallback, label: "OpenAI (Codex)" };
+        }
         return {
           category: "local_only",
           status: "unsupported",
-          note: "OpenAI Platform OAuth 无 ChatGPT 订阅额度接口，已统计本机 Pi 用量"
+          note: "Pi OpenAI OAuth 令牌暂未开放额度查询权限；登录本机 Codex CLI 后可自动关联 ChatGPT 订阅额度"
         };
       }
-      if (res.status !== 200) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const parsed = normalizeCodexQuota(res.data);
-      if (!parsed) {
-        throw new Error("响应中缺少有效额度窗口");
+      if (attempt.resStatus !== 200 || !attempt.parsed) {
+        throw new Error(`HTTP ${attempt.resStatus}`);
       }
       return {
         category: "live",
         status: "ok",
-        plan: parsed.plan,
-        balanceText: parsed.balanceText,
-        windows: parsed.windows,
+        plan: attempt.parsed.plan,
+        balanceText: attempt.parsed.balanceText,
+        windows: attempt.parsed.windows,
+        resetCards: attempt.resetCards,
         note: provider.authType === "codex_cli" ? "读取自本机 Codex CLI 订阅登录" : undefined
       };
     } catch (err) {
@@ -853,7 +1069,8 @@ export class ProviderQuotaManager {
 
   private async fetchSingleLiveQuota(
     provider: ProviderStatusInfo,
-    localUsage: ProviderLocalUsageSummary | undefined
+    localUsage: ProviderLocalUsageSummary | undefined,
+    forceRefresh = false
   ): Promise<ProviderQuotaEntry> {
     const now = Date.now();
     const baseEntry: ProviderQuotaEntry = {
@@ -888,7 +1105,7 @@ export class ProviderQuotaManager {
             note: "API Key 模式按量计费无固定周期额度，已统计本机 Pi 用量"
           };
         }
-        partial = await this.fetchCodexLike(provider);
+        partial = await this.fetchCodexLike(provider, forceRefresh);
       } else if (provider.id === "kimi-coding") {
         const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
         if (!apiKey) {
@@ -986,6 +1203,11 @@ export class ProviderQuotaManager {
       if (pcts.length > 0) {
         merged.minRemainingPercent = Math.min(...pcts);
       }
+      const primaryWin = selectPrimaryQuotaWindow(merged.providerId, merged.windows);
+      if (primaryWin?.remainingPercent !== undefined) {
+        merged.primaryRemainingPercent = primaryWin.remainingPercent;
+        merged.primaryWindowLabel = primaryWin.label;
+      }
 
       this.cache.set(provider.id, {
         entry: merged,
@@ -1055,15 +1277,19 @@ export class ProviderQuotaManager {
       if (prev && prev.entry.status === "ok") {
         return { ...prev.entry, stale: true, localUsage };
       }
-      if (provider.id === "openai-codex") {
+      if (
+        provider.id === "openai-codex" ||
+        (provider.id === "openai" && provider.authType === "oauth")
+      ) {
         const localFallback = this.tryLocalCodexFallback();
         if (localFallback && localFallback.windows) {
           const pcts = localFallback.windows
             .map((w) => w.remainingPercent)
             .filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+          const primaryWin = selectPrimaryQuotaWindow(provider.id, localFallback.windows);
           return {
             providerId: provider.id,
-            label: provider.label,
+            label: provider.id === "openai" ? "OpenAI (Codex)" : provider.label,
             authType: provider.authType,
             category: "live",
             status: "ok",
@@ -1072,6 +1298,8 @@ export class ProviderQuotaManager {
             balanceText: localFallback.balanceText,
             windows: localFallback.windows,
             minRemainingPercent: pcts.length > 0 ? Math.min(...pcts) : undefined,
+            primaryRemainingPercent: primaryWin?.remainingPercent,
+            primaryWindowLabel: primaryWin?.label,
             localUsage,
             note: "离线模式（--offline）：使用本机 Codex 会话最新配额记录"
           };
@@ -1100,7 +1328,7 @@ export class ProviderQuotaManager {
       return existingFlight;
     }
 
-    const work = this.fetchSingleLiveQuota(provider, localUsage).finally(() => {
+    const work = this.fetchSingleLiveQuota(provider, localUsage, forceRefresh).finally(() => {
       if (this.inFlight.get(provider.id) === work) {
         this.inFlight.delete(provider.id);
       }
@@ -1123,8 +1351,12 @@ export class ProviderQuotaManager {
         Promise.resolve(this.usageScanner.scan())
       ]);
       const readyProviders = providers.filter((p) => p.status === "ready");
+      const hasPiOpenAiOAuth = readyProviders.some(
+        (p) => p.id === "openai" && p.authType === "oauth"
+      );
       if (
         !readyProviders.some((p) => p.id === "openai-codex") &&
+        !hasPiOpenAiOAuth &&
         !isCodexCustomProvider(this.codexHome) &&
         (readLocalCodexAuthContext(this.codexHome) || readLocalCodexSessionRateLimits(this.codexHome))
       ) {
@@ -1139,15 +1371,41 @@ export class ProviderQuotaManager {
         });
       }
       const entries = await Promise.all(
-        readyProviders.map((p) => this.resolveProviderQuota(p, usageMap.get(p.id), forceRefresh))
+        readyProviders.map((p) => {
+          const baseUsage = usageMap.get(p.id);
+          const mergedUsage =
+            p.id === "openai" && p.authType === "oauth"
+              ? mergeLocalUsage(baseUsage, usageMap.get("openai-codex"))
+              : baseUsage;
+          return this.resolveProviderQuota(p, mergedUsage, forceRefresh);
+        })
       );
 
-      const live = entries.filter((e) => e.category === "live");
-      const localOnly = entries.filter((e) => e.category === "local_only");
+      let live = entries.filter((e) => e.category === "live");
+      let localOnly = entries.filter((e) => e.category === "local_only");
+
+      // Deduplicate if both openai-codex and openai resolved into Codex CLI live quota,
+      // or fold redundant local_only openai into live openai-codex.
+      const liveCodex = live.find((e) => e.providerId === "openai-codex");
+      if (liveCodex) {
+        const extraOpenAiLive = live.find((e) => e.providerId === "openai");
+        if (extraOpenAiLive) {
+          liveCodex.localUsage = mergeLocalUsage(liveCodex.localUsage, extraOpenAiLive.localUsage);
+          live = live.filter((e) => e.providerId !== "openai");
+        }
+        const redundantOpenAiLocal = localOnly.find((e) => e.providerId === "openai");
+        if (redundantOpenAiLocal) {
+          liveCodex.localUsage = mergeLocalUsage(liveCodex.localUsage, redundantOpenAiLocal.localUsage);
+          localOnly = localOnly.filter((e) => e.providerId !== "openai");
+        }
+      }
+
+      const rankPct = (e: ProviderQuotaEntry): number | undefined =>
+        e.primaryRemainingPercent ?? e.minRemainingPercent;
 
       live.sort((a, b) => {
-        const aPct = a.minRemainingPercent;
-        const bPct = b.minRemainingPercent;
+        const aPct = rankPct(a);
+        const bPct = rankPct(b);
         if (aPct !== undefined && bPct !== undefined) return aPct - bPct;
         if (aPct !== undefined) return -1;
         if (bPct !== undefined) return 1;
@@ -1165,20 +1423,32 @@ export class ProviderQuotaManager {
 
       let lowestRemainingPercent: number | undefined;
       let lowestProviderLabel: string | undefined;
+      const headerBadges: ProviderQuotaHeaderBadge[] = [];
+
       for (const item of live) {
-        if (item.minRemainingPercent !== undefined) {
-          if (lowestRemainingPercent === undefined || item.minRemainingPercent < lowestRemainingPercent) {
-            lowestRemainingPercent = item.minRemainingPercent;
+        const pct = rankPct(item);
+        if (pct !== undefined) {
+          if (lowestRemainingPercent === undefined || pct < lowestRemainingPercent) {
+            lowestRemainingPercent = pct;
             lowestProviderLabel = item.label;
           }
+          headerBadges.push({
+            providerId: item.providerId,
+            label: shortHeaderLabel(item),
+            windowLabel: item.primaryWindowLabel || item.windows[0]?.label || "额度",
+            remainingPercent: pct
+          });
         }
       }
+
+      headerBadges.sort((a, b) => a.remainingPercent - b.remainingPercent);
 
       return {
         live,
         localOnly,
         lowestRemainingPercent,
         lowestProviderLabel,
+        headerBadges,
         fetchedAt: Date.now(),
         offline: this.offline
       };

@@ -9,6 +9,7 @@ interface TurnItemProps {
   sessionKey: string;
   turn: Turn;
   deferOffscreen: boolean;
+  highlighted?: boolean;
   onOpenFile?: (filePath: string) => void;
 }
 
@@ -23,7 +24,7 @@ function formatDurationMs(ms: number): string {
   return `${Math.round(ms)} ms`;
 }
 
-export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen, onOpenFile }: TurnItemProps) {
+export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile }: TurnItemProps) {
   const [copied, setCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
@@ -93,7 +94,11 @@ export const TurnItem = memo(function TurnItem({ sessionKey, turn, deferOffscree
   const shouldDefer = deferOffscreen && !tpsTipOpen && !tpsHover;
 
   return (
-    <article class={`turn-card ${shouldDefer ? "turn-deferred" : ""}`} aria-label="对话轮次">
+    <article
+      data-turn-id={turn.id}
+      class={`turn-card ${shouldDefer ? "turn-deferred" : ""} ${highlighted ? "is-jump-highlight" : ""}`}
+      aria-label="对话轮次"
+    >
       {isSystemEntry ? (
         <div class="turn-system-row">
           <div class="turn-system-chip">

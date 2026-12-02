@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { RegisteredProject, SessionSnapshot } from "@shared/types";
+import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
 import {
   FolderIcon,
@@ -10,6 +10,7 @@ import {
   SidebarIcon,
   SunIcon
 } from "./Icons";
+import { QuotaPopover } from "./QuotaPopover";
 
 export type { ColorSchemePref };
 
@@ -20,6 +21,11 @@ interface HeaderBarProps {
   sidebarCollapsed: boolean;
   workbenchOpen: boolean;
   resolvedTheme: "light" | "dark";
+  quotas: ProviderQuotasPayload | null;
+  quotasLoading: boolean;
+  onEnsureFreshQuotas: () => void;
+  onRefreshQuotas: () => void;
+  onOpenProviderSettings: () => void;
   onToggleSidebar: () => void;
   onToggleWorkbench: () => void;
   onToggleTheme: () => void;
@@ -34,6 +40,11 @@ export function HeaderBar({
   sidebarCollapsed,
   workbenchOpen,
   resolvedTheme,
+  quotas,
+  quotasLoading,
+  onEnsureFreshQuotas,
+  onRefreshQuotas,
+  onOpenProviderSettings,
   onToggleSidebar,
   onToggleWorkbench,
   onToggleTheme,
@@ -153,6 +164,14 @@ export function HeaderBar({
             <span>{activeFolder.name}</span>
           </span>
         ) : null}
+
+        <QuotaPopover
+          quotas={quotas}
+          loading={quotasLoading}
+          onEnsureFresh={onEnsureFreshQuotas}
+          onRefresh={onRefreshQuotas}
+          onOpenProviderSettings={onOpenProviderSettings}
+        />
 
         <button
           type="button"

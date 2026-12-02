@@ -5,6 +5,8 @@ import type {
   DaemonStatusPayload,
   ModelConfigPayload,
   ProviderLoginFlowState,
+  ProviderQuotaEntry,
+  ProviderQuotasPayload,
   ProviderStatusInfo,
   SafeCustomProviderConfig,
   SafeModelInfo,
@@ -50,6 +52,7 @@ import {
   StarIcon,
   TrashIcon
 } from "./Icons";
+import { InlineProviderQuota } from "./QuotaPopover";
 
 export type SettingsTab = "appearance" | "models" | "providers" | "custom" | "service";
 
@@ -58,6 +61,8 @@ interface SettingsModalProps {
   initialTab: SettingsTab;
   appearance: AppearancePrefs;
   osDark: boolean;
+  quotas?: ProviderQuotasPayload | null;
+  onRefreshQuotas?: (force?: boolean) => void;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
   onResetAppearance: () => void;
   onClose: () => void;
@@ -123,6 +128,8 @@ export function SettingsModal({
   initialTab,
   appearance,
   osDark,
+  quotas,
+  onRefreshQuotas,
   onChangeAppearance,
   onResetAppearance,
   onClose,
@@ -264,6 +271,7 @@ export function SettingsModal({
             onNotify(`已完成 ${res.flow.provider} 登录`, "info");
             void loadProviders(true);
             void loadModels();
+            onRefreshQuotas?.(true);
             onConfigSynced();
           }
         })
@@ -462,6 +470,7 @@ export function SettingsModal({
         "info"
       );
       await Promise.all([loadProviders(true), loadModels()]);
+      onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "保存 API Key 失败");
@@ -487,11 +496,21 @@ export function SettingsModal({
       const res = await logoutProvider(providerId);
       onNotify(res.message, "info");
       await Promise.all([loadProviders(true), loadModels()]);
+      onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "登出失败");
     }
   };
+
+  const quotaByProvider = useMemo(() => {
+    const map = new Map<string, ProviderQuotaEntry>();
+    if (!quotas) return map;
+    for (const item of [...quotas.live, ...quotas.localOnly]) {
+      map.set(item.providerId, item);
+    }
+    return map;
+  }, [quotas]);
 
   const handleRefreshCatalog = async () => {
     setCatalogRefreshing(true);
@@ -587,6 +606,7 @@ export function SettingsModal({
       setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
       onNotify("已保存自定义端点并写入 Pi models.json", "info");
       await Promise.all([loadProviders(true), loadModels()]);
+      onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "保存自定义端点失败");
@@ -1141,7 +1161,10 @@ export function SettingsModal({
                     type="button"
                     class="btn-secondary"
                     disabled={providersLoading}
-                    onClick={() => void loadProviders(true)}
+                    onClick={() => {
+                      void loadProviders(true);
+                      onRefreshQuotas?.(true);
+                    }}
                   >
                     <RefreshIcon size={13} />
                     <span>{providersLoading ? "检测中…" : "刷新状态"}</span>
@@ -1286,6 +1309,7 @@ export function SettingsModal({
                               可用模型：{p.modelCount} 个
                               {p.baseUrl ? ` · ${p.baseUrl}` : ""}
                             </div>
+                            <InlineProviderQuota entry={quotaByProvider.get(p.id)} />
                           </div>
                           <div class="provider-card-actions">
                             <button
@@ -1455,6 +1479,7 @@ export function SettingsModal({
                                 setCustomProviders(res.customProviders);
                                 onNotify(`已删除自定义端点 ${cfg.providerId}`, "info");
                                 await Promise.all([loadProviders(true), loadModels()]);
+                                onRefreshQuotas?.(true);
                                 onConfigSynced();
                               }}
                               aria-label={`删除 ${cfg.providerId}`}

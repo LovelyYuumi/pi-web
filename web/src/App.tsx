@@ -4,6 +4,7 @@ import type {
   ExtensionNotification,
   HistoricalSessionMeta,
   ImageContent,
+  ProviderQuotasPayload,
   RegisteredProject,
   SessionSnapshot,
   ThinkingLevel,
@@ -42,6 +43,7 @@ import {
   exchangeAuthCode,
   fetchProjects,
   fetchProjectSessions,
+  fetchProviderQuotas,
   openProjectDefault,
   recoverSession,
   removeProjectFolder,
@@ -124,6 +126,8 @@ export function App() {
     canRestart: false
   });
   const [serviceRestarting, setServiceRestarting] = useState(false);
+  const [quotas, setQuotas] = useState<ProviderQuotasPayload | null>(null);
+  const [quotasLoading, setQuotasLoading] = useState(false);
   const [toasts, setToasts] = useState<ExtensionNotification[]>([]);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
@@ -140,6 +144,30 @@ export function App() {
   const draftSeqRef = useRef(0);
   const wbReqSeqRef = useRef(0);
   const restartingRef = useRef(false);
+  const quotasLoadingRef = useRef(false);
+  const prevStreamingRef = useRef(false);
+
+  const refreshQuotas = useCallback(async (force = false) => {
+    if (quotasLoadingRef.current && !force) return;
+    quotasLoadingRef.current = true;
+    setQuotasLoading(true);
+    try {
+      const data = await fetchProviderQuotas(force);
+      setQuotas(data);
+    } catch {
+      // Ignore transient quota errors silently in background
+    } finally {
+      quotasLoadingRef.current = false;
+      setQuotasLoading(false);
+    }
+  }, []);
+
+  const ensureFreshQuotas = useCallback(() => {
+    const stale = !quotas || Date.now() - quotas.fetchedAt > 120_000;
+    if (stale) {
+      void refreshQuotas(false);
+    }
+  }, [quotas, refreshQuotas]);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -489,6 +517,25 @@ export function App() {
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [authState, serviceStopped]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || serviceStopped) return;
+    void refreshQuotas(false);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !restartingRef.current) {
+        void refreshQuotas(false);
+      }
+    }, 3 * 60_000);
+    return () => window.clearInterval(timer);
+  }, [authState, serviceStopped, refreshQuotas]);
+
+  useEffect(() => {
+    const isNowStreaming = Boolean(snapshot?.isStreaming);
+    if (prevStreamingRef.current && !isNowStreaming && authState === "authenticated") {
+      void refreshQuotas(false);
+    }
+    prevStreamingRef.current = isNowStreaming;
+  }, [snapshot?.isStreaming, authState, refreshQuotas]);
 
   const activeSessionKey = snapshot?.sessionKey || "";
 
@@ -1006,6 +1053,11 @@ export function App() {
           sidebarCollapsed={sidebarCollapsed}
           workbenchOpen={workbenchOpen}
           resolvedTheme={resolvedTheme}
+          quotas={quotas}
+          quotasLoading={quotasLoading}
+          onEnsureFreshQuotas={ensureFreshQuotas}
+          onRefreshQuotas={() => void refreshQuotas(true)}
+          onOpenProviderSettings={() => setSettingsModal({ open: true, tab: "providers" })}
           onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
           onToggleWorkbench={toggleWorkbench}
           onToggleTheme={toggleQuickTheme}
@@ -1254,6 +1306,8 @@ export function App() {
         initialTab={settingsModal.tab}
         appearance={appearance}
         osDark={osDark}
+        quotas={quotas}
+        onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
         onChangeAppearance={updateAppearance}
         onResetAppearance={resetAppearance}
         onClose={() => setSettingsModal((prev) => ({ ...prev, open: false }))}

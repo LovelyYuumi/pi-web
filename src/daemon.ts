@@ -5,6 +5,10 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePiBinary } from "./pi/discovery.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
+import {
+  ProviderQuotaManager,
+  type ProviderQuotaManagerOptions
+} from "./pi/provider-quota.js";
 import { AuthManager } from "./server/auth.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import { PiWebHttpServer } from "./server/http-server.js";
@@ -34,6 +38,7 @@ export interface StartServerOptions {
   webDistDir?: string;
   buildId?: string;
   getCurrentBuildId?: () => string;
+  quotaOverrides?: Partial<Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota">>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
 }
 
@@ -64,6 +69,13 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const providerAuth = new ProviderAuthManager({
     piBin: piInfo.path,
     agentDirOverride: options.agentDirOverride
+  });
+  const providerQuota = new ProviderQuotaManager({
+    piBin: piInfo.path,
+    agentDirOverride: options.agentDirOverride,
+    offline: options.offline,
+    providerAuth,
+    ...options.quotaOverrides
   });
   const runtimes = new RuntimeManager({
     piBin: piInfo.path,
@@ -102,6 +114,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     auth,
     runtimes,
     providerAuth,
+    providerQuota,
     webDistDir: options.webDistDir,
     onRequestStop: async () => {
       await stop();

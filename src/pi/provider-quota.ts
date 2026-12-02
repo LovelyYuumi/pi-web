@@ -1,0 +1,921 @@
+import { spawn } from "node:child_process";
+import type {
+  ProviderLocalUsageSummary,
+  ProviderQuotaEntry,
+  ProviderQuotasPayload,
+  ProviderQuotaWindow,
+  ProviderStatusInfo,
+  SafeModelInfo
+} from "../shared/types.js";
+import { LocalPiUsageScanner } from "./local-usage.js";
+import {
+  httpsJsonRequest,
+  resolveProxyEnvForChild,
+  type HttpJsonRequestOptions
+} from "./net-proxy.js";
+import type { ProviderAuthManager } from "./provider-auth.js";
+
+const LIVE_TTL_MS = 2 * 60_000;
+const FAILURE_BACKOFF_MS = 5 * 60_000;
+const STALE_FALLBACK_MAX_MS = 30 * 60_000;
+
+function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function toFiniteNumber(val: unknown): number | undefined {
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (typeof val === "string") {
+    const clean = val.trim().replace(/%$/, "");
+    if (!clean) return undefined;
+    const parsed = Number(clean);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function epochToIso(val: unknown): string | undefined {
+  if (typeof val === "string" && val.trim()) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) {
+      const parsed = Date.parse(val);
+      return Number.isFinite(parsed) ? new Date(parsed).toISOString() : undefined;
+    }
+    val = num;
+  }
+  if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+    const ms = val > 1e12 ? val : val * 1000;
+    return new Date(ms).toISOString();
+  }
+  return undefined;
+}
+
+function windowDurationLabel(minutes?: number): string {
+  if (!minutes || minutes <= 0) return "配额窗口";
+  if (minutes >= 25 * 24 * 60) return "月额度";
+  if (minutes >= 6 * 24 * 60) return "周额度";
+  if (minutes >= 20 * 60) return "日额度";
+  if (minutes >= 60) {
+    const h = Math.round(minutes / 60);
+    return `${h}小时额度`;
+  }
+  return `${minutes}分钟额度`;
+}
+
+/**
+ * Parses official `/antigravity-acp quota` output lines, e.g.:
+ * Antigravity quota:
+ *   Gemini Models: weekly 72% (resets 2026-12-08T09:08:00.000Z), 5h 49% (resets 2026-12-02T11:37:00.000Z)
+ *   Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%
+ */
+export function parseAntigravityQuotaText(text: string): ProviderQuotaWindow[] {
+  const windows: ProviderQuotaWindow[] = [];
+  const lines = text.split("\n");
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("Antigravity quota")) continue;
+    const colonIdx = trimmed.indexOf(":");
+    if (colonIdx === -1) continue;
+    const rawGroup = trimmed.slice(0, colonIdx).trim();
+    const rest = trimmed.slice(colonIdx + 1).trim();
+    if (!rest || /no percentage limits reported/i.test(rest)) continue;
+
+    let shortGroup = rawGroup;
+    if (/gemini/i.test(rawGroup) && /argon/i.test(rawGroup)) shortGroup = "Gemini Argon";
+    else if (/gemini/i.test(rawGroup)) shortGroup = "Gemini";
+    else if (/claude|gpt/i.test(rawGroup)) shortGroup = "Claude & GPT";
+
+    const parts = rest.split(",").map((p) => p.trim()).filter(Boolean);
+    for (const part of parts) {
+      const m = /^([a-zA-Z0-9_-]+)\s+(\d{1,3})%(?:\s*\(resets\s+([^)]+)\))?/i.exec(part);
+      if (!m) continue;
+      const winKey = m[1]!.toLowerCase();
+      const remPct = clampPercent(Number(m[2]));
+      const resetRaw = m[3]?.trim();
+      const resetAt = resetRaw ? epochToIso(resetRaw) || resetRaw : undefined;
+      const isWeekly = winKey === "weekly" || winKey === "week" || winKey === "7d";
+      const is5h = winKey === "5h" || winKey === "5-hour";
+      const winLabel = isWeekly ? "周额度" : is5h ? "5小时" : winKey;
+      const windowMinutes = isWeekly ? 10080 : is5h ? 300 : undefined;
+
+      windows.push({
+        id: `antigravity-${shortGroup.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${winKey}`,
+        label: `${shortGroup} · ${winLabel}`,
+        group: rawGroup,
+        remainingPercent: remPct,
+        usedPercent: clampPercent(100 - remPct),
+        resetAt,
+        windowMinutes
+      });
+    }
+  }
+  return windows;
+}
+
+export function normalizeCodexQuota(
+  data: unknown,
+  nowMs = Date.now()
+): { plan?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const rl = rec.rate_limit && typeof rec.rate_limit === "object" ? (rec.rate_limit as Record<string, unknown>) : null;
+  if (!rl) return null;
+
+  const parseWin = (raw: unknown, idPrefix: string): ProviderQuotaWindow | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const w = raw as Record<string, unknown>;
+    const used = toFiniteNumber(w.used_percent);
+    if (used === undefined) return null;
+    const secs = toFiniteNumber(w.limit_window_seconds);
+    const minutes = secs && secs > 0 ? Math.round(secs / 60) : undefined;
+    let resetAt = epochToIso(w.reset_at);
+    if (!resetAt) {
+      const after = toFiniteNumber(w.reset_after_seconds);
+      if (after !== undefined && after > 0) {
+        resetAt = new Date(nowMs + after * 1000).toISOString();
+      }
+    }
+    const clampedUsed = clampPercent(used);
+    return {
+      id: idPrefix,
+      label: windowDurationLabel(minutes),
+      remainingPercent: clampPercent(100 - clampedUsed),
+      usedPercent: clampedUsed,
+      resetAt,
+      windowMinutes: minutes
+    };
+  };
+
+  const windows: ProviderQuotaWindow[] = [];
+  const p = parseWin(rl.primary_window, "codex-primary");
+  const s = parseWin(rl.secondary_window, "codex-secondary");
+  if (p) windows.push(p);
+  if (s) windows.push(s);
+  if (windows.length === 0) return null;
+
+  return {
+    plan: typeof rec.plan_type === "string" && rec.plan_type.trim() ? rec.plan_type.trim() : undefined,
+    windows
+  };
+}
+
+export function normalizeKimiQuota(
+  data: unknown,
+  _nowMs = Date.now()
+): { plan?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const windows: ProviderQuotaWindow[] = [];
+
+  const parseSlot = (raw: unknown, id: string, label: string, defaultMins?: number): ProviderQuotaWindow | null => {
+    if (!raw || typeof raw !== "object") return null;
+    const slot = raw as Record<string, unknown>;
+    const usedRatio = toFiniteNumber(slot.usedRatio);
+    const limit = toFiniteNumber(slot.limit);
+    const remaining = toFiniteNumber(slot.remaining);
+    const used = toFiniteNumber(slot.used);
+    let remPct: number | undefined;
+    if (usedRatio !== undefined) {
+      remPct = clampPercent((1 - usedRatio) * 100);
+    } else if (limit && limit > 0) {
+      if (remaining !== undefined) remPct = clampPercent((remaining / limit) * 100);
+      else if (used !== undefined) remPct = clampPercent(((limit - used) / limit) * 100);
+    }
+    if (remPct === undefined) return null;
+    const resetAt = epochToIso(slot.resetTime ?? slot.reset_at ?? slot.resetAt);
+    return {
+      id,
+      label,
+      remainingPercent: remPct,
+      usedPercent: clampPercent(100 - remPct),
+      resetAt,
+      windowMinutes: defaultMins
+    };
+  };
+
+  const pools = rec.usages && typeof rec.usages === "object" ? (rec.usages as Record<string, unknown>) : null;
+  if (pools) {
+    const w5h = parseSlot(pools.limit_5h, "kimi-5h", "5小时额度", 300);
+    const wLong =
+      parseSlot(pools.limit_7d, "kimi-7d", "周额度", 10080) ||
+      parseSlot(pools.limit_month_total, "kimi-month", "月额度", 43200) ||
+      parseSlot(pools.limit_month, "kimi-month", "月额度", 43200);
+    if (w5h) windows.push(w5h);
+    if (wLong) windows.push(wLong);
+  }
+
+  if (windows.length === 0 && Array.isArray(rec.limits)) {
+    for (const item of rec.limits) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const w5 = parseSlot(obj.detail, `kimi-limit-${windows.length}`, "5小时额度", 300);
+      if (w5) windows.push(w5);
+    }
+  }
+
+  if (windows.length === 0 && rec.usage) {
+    const sub = parseSlot(rec.usage, "kimi-sub", "周期额度");
+    if (sub) windows.push(sub);
+  }
+
+  if (windows.length === 0) return null;
+  const user = rec.user && typeof rec.user === "object" ? (rec.user as Record<string, unknown>) : undefined;
+  const membership =
+    user?.membership && typeof user.membership === "object"
+      ? (user.membership as Record<string, unknown>)
+      : undefined;
+  return {
+    plan: typeof membership?.level === "string" ? membership.level : undefined,
+    windows
+  };
+}
+
+export function normalizeMinimaxQuota(
+  data: unknown,
+  nowMs = Date.now()
+): { plan?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const entries = Array.isArray(rec.model_remains)
+    ? rec.model_remains.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
+    : [];
+  if (entries.length === 0) return null;
+
+  const isVideo = (item: Record<string, unknown>) =>
+    String(item.model_name || "").toLowerCase().includes("video");
+  const mainEntry =
+    entries.find((e) => e.model_name === "general") || entries.find((e) => !isVideo(e));
+  if (!mainEntry) return null;
+
+  const windows: ProviderQuotaWindow[] = [];
+  const specs = [
+    {
+      id: "minimax-5h",
+      label: "5小时额度",
+      prefix: "current_interval",
+      endKey: "end_time",
+      remainsKey: "remains_time",
+      minutes: 300
+    },
+    {
+      id: "minimax-weekly",
+      label: "周额度",
+      prefix: "current_weekly",
+      endKey: "weekly_end_time",
+      remainsKey: "weekly_remains_time",
+      minutes: 10080
+    }
+  ];
+
+  for (const s of specs) {
+    const status = toFiniteNumber(mainEntry[`${s.prefix}_status`]);
+    let usedPct: number | undefined;
+    let detail: string | undefined;
+    if (status === 3) {
+      usedPct = 0;
+      detail = "不限量";
+    } else {
+      const rem = toFiniteNumber(mainEntry[`${s.prefix}_remaining_percent`]);
+      const used = toFiniteNumber(mainEntry[`${s.prefix}_used_percent`]);
+      const totalPct = toFiniteNumber(mainEntry[`${s.prefix}_total_percent`]);
+      const totalCnt = toFiniteNumber(mainEntry[`${s.prefix}_total_count`]);
+      const leftCnt = toFiniteNumber(mainEntry[`${s.prefix}_usage_count`]);
+      if (rem !== undefined) {
+        usedPct = clampPercent(100 - rem);
+      } else if (used !== undefined) {
+        usedPct = clampPercent(totalPct && totalPct > 0 ? (used / totalPct) * 100 : used);
+      } else if (totalCnt && totalCnt > 0 && leftCnt !== undefined) {
+        const consumed = Math.max(0, totalCnt - leftCnt);
+        usedPct = clampPercent((consumed / totalCnt) * 100);
+        detail = `${Math.round(leftCnt)}/${Math.round(totalCnt)} 次`;
+      }
+    }
+    if (usedPct === undefined) continue;
+    let resetAt = epochToIso(mainEntry[s.endKey]);
+    if (!resetAt) {
+      const remainsMs = toFiniteNumber(mainEntry[s.remainsKey]);
+      if (remainsMs && remainsMs > 0) {
+        resetAt = new Date(nowMs + remainsMs).toISOString();
+      }
+    }
+    windows.push({
+      id: s.id,
+      label: s.label,
+      remainingPercent: clampPercent(100 - usedPct),
+      usedPercent: usedPct,
+      resetAt,
+      windowMinutes: s.minutes,
+      detail
+    });
+  }
+
+  if (windows.length === 0) return null;
+  return { plan: "Token Plan", windows };
+}
+
+export function normalizeZaiQuota(
+  data: unknown
+): { plan?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  if (rec.success !== true || Number(rec.code) !== 200) return null;
+  const inner = rec.data && typeof rec.data === "object" ? (rec.data as Record<string, unknown>) : null;
+  const limits = Array.isArray(inner?.limits) ? inner.limits : [];
+
+  const multipliers: Record<number, number> = { 1: 1440, 3: 60, 5: 1, 6: 10080 };
+  const windows: ProviderQuotaWindow[] = [];
+  for (let i = 0; i < limits.length; i++) {
+    const raw = limits[i];
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const type = String(item.type || "");
+    if (type !== "TOKENS_LIMIT" && type !== "CREDIT_LIMIT" && type !== "TIME_LIMIT") continue;
+    const unit = toFiniteNumber(item.unit);
+    const num = toFiniteNumber(item.number);
+    let usedPct = toFiniteNumber(item.percentage);
+    const usage = toFiniteNumber(item.usage);
+    const remaining = toFiniteNumber(item.remaining);
+    const current = toFiniteNumber(item.currentValue);
+    if (usage && usage > 0) {
+      const used = remaining !== undefined ? Math.max(usage - remaining, current ?? 0) : current;
+      if (used !== undefined) {
+        usedPct = clampPercent((Math.max(0, Math.min(usage, used)) / usage) * 100);
+      }
+    }
+    if (usedPct === undefined) continue;
+    const clampedUsed = clampPercent(usedPct);
+    const mins =
+      type === "TIME_LIMIT" && unit === 5 && num === 1
+        ? 30 * 24 * 60
+        : unit && num && multipliers[unit]
+          ? num * multipliers[unit]!
+          : undefined;
+
+    windows.push({
+      id: `zai-${type.toLowerCase()}-${i}`,
+      label: type === "TIME_LIMIT" ? "MCP / 月额度" : windowDurationLabel(mins),
+      remainingPercent: clampPercent(100 - clampedUsed),
+      usedPercent: clampedUsed,
+      resetAt: epochToIso(item.nextResetTime),
+      windowMinutes: mins
+    });
+  }
+
+  if (windows.length === 0) return null;
+  return {
+    plan: typeof inner?.level === "string" ? inner.level : undefined,
+    windows
+  };
+}
+
+export function normalizeOpenRouterQuota(
+  data: unknown
+): { balanceText?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const inner = rec.data && typeof rec.data === "object" ? (rec.data as Record<string, unknown>) : rec;
+  const limit = toFiniteNumber(inner.limit);
+  const remaining = toFiniteNumber(inner.limit_remaining);
+  const usage = toFiniteNumber(inner.usage);
+
+  const windows: ProviderQuotaWindow[] = [];
+  if (limit && limit > 0) {
+    const remVal = remaining !== undefined ? remaining : usage !== undefined ? Math.max(0, limit - usage) : undefined;
+    if (remVal !== undefined) {
+      const remPct = clampPercent((remVal / limit) * 100);
+      windows.push({
+        id: "openrouter-limit",
+        label: "额度上限",
+        remainingPercent: remPct,
+        usedPercent: clampPercent(100 - remPct),
+        detail: `$${remVal.toFixed(2)} / $${limit.toFixed(2)}`
+      });
+    }
+  }
+
+  let balanceText: string | undefined;
+  if (remaining !== undefined) {
+    balanceText = `剩余 $${remaining.toFixed(2)}`;
+  } else if (usage !== undefined) {
+    balanceText = `已用 $${usage.toFixed(2)}`;
+  }
+
+  if (windows.length === 0 && !balanceText) return null;
+  return { balanceText, windows };
+}
+
+export function normalizeDeepSeekQuota(
+  data: unknown
+): { balanceText?: string; windows: ProviderQuotaWindow[] } | null {
+  if (!data || typeof data !== "object") return null;
+  const rec = data as Record<string, unknown>;
+  const infos = Array.isArray(rec.balance_infos)
+    ? rec.balance_infos.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"))
+    : [];
+  if (infos.length === 0) return null;
+
+  const formatted = infos
+    .map((info) => {
+      const currency = String(info.currency || "CNY");
+      const sym = currency === "USD" ? "$" : currency === "CNY" ? "¥" : `${currency} `;
+      const total = toFiniteNumber(info.total_balance);
+      return total !== undefined ? `${sym}${total.toFixed(2)}` : "";
+    })
+    .filter(Boolean);
+
+  if (formatted.length === 0) return null;
+  return {
+    balanceText: `余额 ${formatted.join(" · ")}`,
+    windows: []
+  };
+}
+
+interface CacheSlot {
+  entry: ProviderQuotaEntry;
+  expiresAt: number;
+  isError: boolean;
+}
+
+export interface ProviderQuotaManagerOptions {
+  piBin: string;
+  agentDirOverride?: string;
+  offline?: boolean;
+  providerAuth: ProviderAuthManager;
+  httpRequest?: (url: string, opts?: HttpJsonRequestOptions) => Promise<{ status: number; data: unknown; rawText: string }>;
+  runAntigravityQuota?: () => Promise<string>;
+}
+
+const LIVE_CAPABLE_PROVIDERS = new Set([
+  "antigravity-acp",
+  "openai-codex",
+  "openai",
+  "kimi-coding",
+  "minimax",
+  "minimax-cn",
+  "zai",
+  "zai-coding-cn",
+  "openrouter",
+  "deepseek"
+]);
+
+export class ProviderQuotaManager {
+  private readonly piBin: string;
+  private readonly agentDirOverride?: string;
+  private readonly offline: boolean;
+  private readonly providerAuth: ProviderAuthManager;
+  private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
+  private readonly customAntigravityRunner?: () => Promise<string>;
+  private readonly usageScanner: LocalPiUsageScanner;
+
+  private cache = new Map<string, CacheSlot>();
+  private inFlight = new Map<string, Promise<ProviderQuotaEntry>>();
+  private snapshotInFlight: Promise<ProviderQuotasPayload> | null = null;
+
+  constructor(options: ProviderQuotaManagerOptions) {
+    this.piBin = options.piBin;
+    this.agentDirOverride = options.agentDirOverride;
+    this.offline = Boolean(options.offline);
+    this.providerAuth = options.providerAuth;
+    this.httpRequest = options.httpRequest ?? httpsJsonRequest;
+    this.customAntigravityRunner = options.runAntigravityQuota;
+    this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
+  }
+
+  invalidateCache(): void {
+    this.cache.clear();
+  }
+
+  private async runAntigravityQuotaCommand(): Promise<string> {
+    if (this.customAntigravityRunner) {
+      return this.customAntigravityRunner();
+    }
+    const proxyEnv = await resolveProxyEnvForChild("https://oauth2.googleapis.com/");
+    const args = ["--mode", "rpc", "--no-session", "--no-mcp", "--no-skills", "--no-prompt-templates"];
+    if (this.agentDirOverride) {
+      args.push("--agent-dir", this.agentDirOverride);
+    }
+
+    return new Promise((resolveText, rejectText) => {
+      const child = spawn(this.piBin, args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ...proxyEnv }
+      });
+
+      let buf = "";
+      let capturedNotify = "";
+      let settled = false;
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // ignore
+        }
+        if (err) rejectText(err);
+        else resolveText(capturedNotify);
+      };
+
+      const timer = setTimeout(() => {
+        finish(new Error("Antigravity 额度查询超时"));
+      }, 20_000);
+
+      child.stdout?.on("data", (chunk) => {
+        buf += String(chunk);
+        for (let idx = buf.indexOf("\n"); idx !== -1; idx = buf.indexOf("\n")) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line) continue;
+          try {
+            const obj = JSON.parse(line) as Record<string, unknown>;
+            if (obj.type === "extension_ui_request" && obj.method === "notify" && typeof obj.message === "string") {
+              if (obj.message.includes("Antigravity quota")) {
+                capturedNotify = obj.message;
+              }
+            } else if (obj.type === "response" && obj.id === "q1") {
+              if (capturedNotify) finish();
+              else finish(new Error("Antigravity 扩展未返回额度数据"));
+              return;
+            }
+          } catch {
+            // ignore non-json line
+          }
+        }
+      });
+
+      child.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
+      child.once("exit", (code) => {
+        if (!settled) {
+          if (capturedNotify) finish();
+          else finish(new Error(`Antigravity 查询进程提前退出 (code=${code ?? "null"})`));
+        }
+      });
+
+      child.stdin?.write(`${JSON.stringify({ id: "q1", type: "prompt", message: "/antigravity-acp quota" })}\n`);
+    });
+  }
+
+  private async fetchCodexLike(provider: ProviderStatusInfo): Promise<Partial<ProviderQuotaEntry>> {
+    const token = await this.providerAuth.resolveProviderBearerToken(provider.id);
+    if (!token) {
+      return { category: "local_only", status: "unsupported", note: "仅支持 OAuth 订阅凭据查询额度" };
+    }
+
+    let accountId: string | undefined;
+    const parts = token.split(".");
+    if (parts.length === 3) {
+      try {
+        const claims = JSON.parse(Buffer.from(parts[1]!, "base64url").toString("utf8")) as Record<string, unknown>;
+        const authClaim =
+          claims["https://api.openai.com/auth"] && typeof claims["https://api.openai.com/auth"] === "object"
+            ? (claims["https://api.openai.com/auth"] as Record<string, unknown>)
+            : undefined;
+        const rawAcct = authClaim?.chatgpt_account_id ?? claims.chatgpt_account_id;
+        if (typeof rawAcct === "string" && rawAcct.trim()) {
+          accountId = rawAcct.trim();
+        }
+      } catch {
+        // non-JWT or opaque bearer
+      }
+    }
+
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (accountId) headers["ChatGPT-Account-Id"] = accountId;
+
+    const res = await this.httpRequest("https://chatgpt.com/backend-api/wham/usage", {
+      headers,
+      timeoutMs: 8000,
+      allowedHosts: ["chatgpt.com"]
+    });
+
+    if ((res.status === 401 || res.status === 403) && provider.id === "openai") {
+      return {
+        category: "local_only",
+        status: "unsupported",
+        note: "OpenAI Platform OAuth 无 ChatGPT 订阅额度接口，已统计本机 Pi 用量"
+      };
+    }
+    if (res.status !== 200) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const parsed = normalizeCodexQuota(res.data);
+    if (!parsed) {
+      throw new Error("响应中缺少有效额度窗口");
+    }
+    return {
+      category: "live",
+      status: "ok",
+      plan: parsed.plan,
+      windows: parsed.windows
+    };
+  }
+
+  private async fetchSingleLiveQuota(
+    provider: ProviderStatusInfo,
+    localUsage: ProviderLocalUsageSummary | undefined
+  ): Promise<ProviderQuotaEntry> {
+    const now = Date.now();
+    const baseEntry: ProviderQuotaEntry = {
+      providerId: provider.id,
+      label: provider.label,
+      authType: provider.authType,
+      category: "live",
+      status: "unavailable",
+      windows: [],
+      localUsage
+    };
+
+    try {
+      let partial: Partial<ProviderQuotaEntry> | null = null;
+
+      if (provider.id === "antigravity-acp") {
+        const text = await this.runAntigravityQuotaCommand();
+        if (text.includes("unavailable")) {
+          throw new Error(text.split("\n")[0] || "Antigravity 额度不可用");
+        }
+        const windows = parseAntigravityQuotaText(text);
+        if (windows.length === 0) {
+          throw new Error("未能解析 Antigravity 额度输出");
+        }
+        partial = { category: "live", status: "ok", windows };
+      } else if (provider.id === "openai-codex" || provider.id === "openai") {
+        if (provider.authType !== "oauth") {
+          return {
+            ...baseEntry,
+            category: "local_only",
+            status: "unsupported",
+            note: "API Key 模式按量计费无固定周期额度，已统计本机 Pi 用量"
+          };
+        }
+        partial = await this.fetchCodexLike(provider);
+      } else if (provider.id === "kimi-coding") {
+        const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
+        if (!apiKey) {
+          return { ...baseEntry, category: "local_only", status: "unsupported", note: "未读取到 Kimi API Key" };
+        }
+        const res = await this.httpRequest("https://api.kimi.com/coding/v1/usages", {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          allowedHosts: ["api.kimi.com"]
+        });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const norm = normalizeKimiQuota(res.data, now);
+        if (!norm) throw new Error("Kimi 用量响应解析失败");
+        partial = { category: "live", status: "ok", plan: norm.plan, windows: norm.windows };
+      } else if (provider.id === "minimax" || provider.id === "minimax-cn") {
+        const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
+        if (!apiKey) {
+          return { ...baseEntry, category: "local_only", status: "unsupported", note: "未读取到 MiniMax API Key" };
+        }
+        const hosts =
+          provider.id === "minimax"
+            ? ["https://api.minimax.io/v1/api/openplatform/coding_plan/remains", "https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains"]
+            : ["https://www.minimaxi.com/v1/api/openplatform/coding_plan/remains", "https://api.minimax.io/v1/api/openplatform/coding_plan/remains"];
+        let norm: ReturnType<typeof normalizeMinimaxQuota> = null;
+        for (const u of hosts) {
+          const res = await this.httpRequest(u, {
+            headers: { Authorization: `Bearer ${apiKey}` },
+            allowedHosts: ["www.minimaxi.com", "api.minimax.io"]
+          });
+          if (res.status !== 200) continue;
+          const baseResp =
+            res.data && typeof res.data === "object"
+              ? ((res.data as Record<string, unknown>).base_resp as Record<string, unknown> | undefined)
+              : undefined;
+          if (baseResp && Number(baseResp.status_code) === 1004) continue;
+          norm = normalizeMinimaxQuota(res.data, now);
+          if (norm) break;
+        }
+        if (!norm) throw new Error("MiniMax Coding Plan 额度不可用（非订阅 Key 或接口拒绝）");
+        partial = { category: "live", status: "ok", plan: norm.plan, windows: norm.windows };
+      } else if (provider.id === "zai" || provider.id === "zai-coding-cn") {
+        const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
+        if (!apiKey) {
+          return { ...baseEntry, category: "local_only", status: "unsupported", note: "未读取到 z.ai API Key" };
+        }
+        const url =
+          provider.id === "zai-coding-cn"
+            ? "https://open.bigmodel.cn/api/monitor/usage/quota/limit"
+            : "https://api.z.ai/api/monitor/usage/quota/limit";
+        const res = await this.httpRequest(url, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          allowedHosts: ["open.bigmodel.cn", "api.z.ai"]
+        });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const norm = normalizeZaiQuota(res.data);
+        if (!norm) throw new Error("z.ai 额度响应无效");
+        partial = { category: "live", status: "ok", plan: norm.plan, windows: norm.windows };
+      } else if (provider.id === "openrouter") {
+        const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
+        if (!apiKey) {
+          return { ...baseEntry, category: "local_only", status: "unsupported", note: "未读取到 OpenRouter API Key" };
+        }
+        const res = await this.httpRequest("https://openrouter.ai/api/v1/auth/key", {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          allowedHosts: ["openrouter.ai"]
+        });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const norm = normalizeOpenRouterQuota(res.data);
+        if (!norm) throw new Error("OpenRouter 额度响应无效");
+        partial = { category: "live", status: "ok", balanceText: norm.balanceText, windows: norm.windows };
+      } else if (provider.id === "deepseek") {
+        const apiKey = await this.providerAuth.resolveProviderApiKey(provider.id);
+        if (!apiKey) {
+          return { ...baseEntry, category: "local_only", status: "unsupported", note: "未读取到 DeepSeek API Key" };
+        }
+        const res = await this.httpRequest("https://api.deepseek.com/user/balance", {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          allowedHosts: ["api.deepseek.com"]
+        });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const norm = normalizeDeepSeekQuota(res.data);
+        if (!norm) throw new Error("DeepSeek 余额响应无效");
+        partial = { category: "live", status: "ok", balanceText: norm.balanceText, windows: norm.windows };
+      }
+
+      const merged: ProviderQuotaEntry = {
+        ...baseEntry,
+        ...partial,
+        fetchedAt: now,
+        stale: false,
+        localUsage
+      };
+      const pcts = merged.windows
+        .map((w) => w.remainingPercent)
+        .filter((x): x is number => typeof x === "number" && Number.isFinite(x));
+      if (pcts.length > 0) {
+        merged.minRemainingPercent = Math.min(...pcts);
+      }
+
+      this.cache.set(provider.id, {
+        entry: merged,
+        expiresAt: now + LIVE_TTL_MS,
+        isError: false
+      });
+      return merged;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const prev = this.cache.get(provider.id);
+      if (
+        prev &&
+        !prev.isError &&
+        prev.entry.status === "ok" &&
+        prev.entry.fetchedAt &&
+        now - prev.entry.fetchedAt <= STALE_FALLBACK_MAX_MS
+      ) {
+        const staleEntry: ProviderQuotaEntry = {
+          ...prev.entry,
+          stale: true,
+          localUsage,
+          note: `使用最近缓存（刷新失败：${msg.slice(0, 80)}）`
+        };
+        this.cache.set(provider.id, {
+          entry: staleEntry,
+          expiresAt: now + FAILURE_BACKOFF_MS,
+          isError: true
+        });
+        return staleEntry;
+      }
+
+      const failedEntry: ProviderQuotaEntry = {
+        ...baseEntry,
+        status: "unavailable",
+        fetchedAt: now,
+        note: msg.slice(0, 140)
+      };
+      this.cache.set(provider.id, {
+        entry: failedEntry,
+        expiresAt: now + FAILURE_BACKOFF_MS,
+        isError: true
+      });
+      return failedEntry;
+    }
+  }
+
+  private async resolveProviderQuota(
+    provider: ProviderStatusInfo,
+    localUsage: ProviderLocalUsageSummary | undefined,
+    forceRefresh: boolean
+  ): Promise<ProviderQuotaEntry> {
+    if (!LIVE_CAPABLE_PROVIDERS.has(provider.id)) {
+      return {
+        providerId: provider.id,
+        label: provider.label,
+        authType: provider.authType,
+        category: "local_only",
+        status: "unsupported",
+        windows: [],
+        localUsage,
+        note: "官方暂未开放通用额度查询接口，已统计本机 Pi 用量"
+      };
+    }
+
+    if (this.offline) {
+      const prev = this.cache.get(provider.id);
+      if (prev && prev.entry.status === "ok") {
+        return { ...prev.entry, stale: true, localUsage };
+      }
+      return {
+        providerId: provider.id,
+        label: provider.label,
+        authType: provider.authType,
+        category: "local_only",
+        status: "offline",
+        windows: [],
+        localUsage,
+        note: "离线模式（--offline）下仅统计本机 Pi 用量"
+      };
+    }
+
+    const now = Date.now();
+    const cached = this.cache.get(provider.id);
+    if (!forceRefresh && cached && cached.expiresAt > now) {
+      return { ...cached.entry, localUsage };
+    }
+
+    const existingFlight = this.inFlight.get(provider.id);
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const work = this.fetchSingleLiveQuota(provider, localUsage).finally(() => {
+      if (this.inFlight.get(provider.id) === work) {
+        this.inFlight.delete(provider.id);
+      }
+    });
+    this.inFlight.set(provider.id, work);
+    return work;
+  }
+
+  async getQuotas(
+    availableModels: SafeModelInfo[],
+    forceRefresh = false
+  ): Promise<ProviderQuotasPayload> {
+    if (!forceRefresh && this.snapshotInFlight) {
+      return this.snapshotInFlight;
+    }
+
+    const work = (async (): Promise<ProviderQuotasPayload> => {
+      const [providers, usageMap] = await Promise.all([
+        this.providerAuth.listProviders(availableModels, false),
+        Promise.resolve(this.usageScanner.scan())
+      ]);
+      const readyProviders = providers.filter((p) => p.status === "ready");
+      const entries = await Promise.all(
+        readyProviders.map((p) => this.resolveProviderQuota(p, usageMap.get(p.id), forceRefresh))
+      );
+
+      const live = entries.filter((e) => e.category === "live");
+      const localOnly = entries.filter((e) => e.category === "local_only");
+
+      live.sort((a, b) => {
+        const aPct = a.minRemainingPercent;
+        const bPct = b.minRemainingPercent;
+        if (aPct !== undefined && bPct !== undefined) return aPct - bPct;
+        if (aPct !== undefined) return -1;
+        if (bPct !== undefined) return 1;
+        if (a.status === "ok" && b.status !== "ok") return -1;
+        if (b.status === "ok" && a.status !== "ok") return 1;
+        return a.label.localeCompare(b.label);
+      });
+
+      localOnly.sort((a, b) => {
+        const aTok = a.localUsage?.weekTokens ?? 0;
+        const bTok = b.localUsage?.weekTokens ?? 0;
+        if (aTok !== bTok) return bTok - aTok;
+        return a.label.localeCompare(b.label);
+      });
+
+      let lowestRemainingPercent: number | undefined;
+      let lowestProviderLabel: string | undefined;
+      for (const item of live) {
+        if (item.minRemainingPercent !== undefined) {
+          if (lowestRemainingPercent === undefined || item.minRemainingPercent < lowestRemainingPercent) {
+            lowestRemainingPercent = item.minRemainingPercent;
+            lowestProviderLabel = item.label;
+          }
+        }
+      }
+
+      return {
+        live,
+        localOnly,
+        lowestRemainingPercent,
+        lowestProviderLabel,
+        fetchedAt: Date.now(),
+        offline: this.offline
+      };
+    })().finally(() => {
+      if (this.snapshotInFlight === work) {
+        this.snapshotInFlight = null;
+      }
+    });
+
+    if (!forceRefresh) {
+      this.snapshotInFlight = work;
+    }
+    return work;
+  }
+}

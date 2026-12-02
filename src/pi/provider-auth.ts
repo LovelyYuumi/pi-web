@@ -79,6 +79,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   "qwen-token-plan-cn": "Qwen Token Plan Team (CN)",
   "qwen-token-plan-individual": "Qwen Token Plan Individual",
   "qwen-token-plan-individual-cn": "Qwen Token Plan Individual (CN)",
+  "antigravity-acp": "Google Antigravity (ACP)",
   zai: "ZAI Coding Plan",
   "zai-coding-cn": "ZAI Coding Plan (CN)",
   together: "Together AI",
@@ -276,6 +277,46 @@ export class ProviderAuthManager {
     this.statusCache = null;
   }
 
+  /**
+   * Resolves a provider's OAuth bearer token (auto-refreshed if supported) via Pi CLI.
+   * Returned token MUST only be used server-side in memory and never sent to the browser.
+   */
+  async resolveProviderBearerToken(providerId: string): Promise<string | null> {
+    const cleanId = assertProviderId(providerId);
+    const agentDir = this.getAgentDir();
+    try {
+      const { stdout } = await execFileAsync(
+        this.piBin,
+        ["--agent-dir", agentDir, "auth", "print-bearer-token", "--provider", cleanId],
+        { cwd: agentDir, timeout: 8000 }
+      );
+      const token = stdout.trim();
+      return token || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Resolves a provider's API key via Pi CLI.
+   * Returned secret MUST only be used server-side in memory and never sent to the browser.
+   */
+  async resolveProviderApiKey(providerId: string): Promise<string | null> {
+    const cleanId = assertProviderId(providerId);
+    const agentDir = this.getAgentDir();
+    try {
+      const { stdout } = await execFileAsync(
+        this.piBin,
+        ["--agent-dir", agentDir, "auth", "print-api-key", "--provider", cleanId],
+        { cwd: agentDir, timeout: 8000 }
+      );
+      const key = stdout.trim();
+      return key || null;
+    } catch {
+      return null;
+    }
+  }
+
   private async discoverBuiltinProviders(): Promise<string[]> {
     if (this.discoveredBuiltins) return this.discoveredBuiltins;
     const agentDir = this.getAgentDir();
@@ -401,11 +442,15 @@ export class ProviderAuthManager {
       const isBuiltin = builtinSet.has(id);
       const modelCount = modelCounts.get(id) ?? (custom ? custom.models.length : 0);
 
-      // Custom providers with apiKey or models in models.json are usable even if auth check only knows env/auth.json
+      // Custom providers in models.json, env-backed providers, and extension-registered providers
+      // (e.g. antigravity-acp, which may appear in Pi CLI probe output while `pi auth check` says
+      // `not_ready`) expose active models in get_available_models.
+      const isRuntimeAvailable = !custom && modelCount > 0;
       const effectiveStatus: ProviderStatusInfo["status"] =
         check.status === "ready"
           ? "ready"
-          : custom && (custom.hasApiKey || modelCount > 0) && check.status !== "invalid"
+          : (custom && (custom.hasApiKey || modelCount > 0) && check.status !== "invalid") ||
+              (isRuntimeAvailable && check.status !== "invalid")
             ? "ready"
             : check.status;
 
@@ -415,7 +460,12 @@ export class ProviderAuthManager {
         source: isBuiltin && custom ? "both" : custom ? "custom" : "builtin",
         status: effectiveStatus,
         authType:
-          check.authType || (custom?.hasApiKey ? "models_json" : undefined),
+          check.authType ||
+          (custom?.hasApiKey
+            ? "models_json"
+            : isRuntimeAvailable && check.status !== "ready"
+              ? "extension"
+              : undefined),
         reason: check.reason,
         modelCount,
         supportsOAuth: OAUTH_CAPABLE_PROVIDERS.has(id),

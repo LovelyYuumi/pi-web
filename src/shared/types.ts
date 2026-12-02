@@ -524,3 +524,46 @@ export interface CustomProviderUpsertInput {
   authHeader?: boolean;
   models: CustomProviderModelInput[];
 }
+
+export interface ProviderQuotaWindow {
+  id: string;
+  label: string;
+  group?: string;
+  remainingPercent?: number;
+  usedPercent?: number;
+  resetAt?: string;
+  windowMinutes?: number;
+  detail?: string;
+}
+
+export interface ProviderLocalUsageSummary {
+  todayTokens: number;
+  weekTokens: number;
+  todayTurns: number;
+  weekTurns: number;
+}
+
+export interface ProviderQuotaEntry {
+  providerId: string;
+  label: string;
+  authType?: string;
+  category: "live" | "local_only";
+  status: "ok" | "unavailable" | "unsupported" | "offline";
+  plan?: string;
+  windows: ProviderQuotaWindow[];
+  balanceText?: string;
+  minRemainingPercent?: number;
+  localUsage?: ProviderLocalUsageSummary;
+  fetchedAt?: number;
+  stale?: boolean;
+  note?: string;
+}
+
+export interface ProviderQuotasPayload {
+  live: ProviderQuotaEntry[];
+  localOnly: ProviderQuotaEntry[];
+  lowestRemainingPercent?: number;
+  lowestProviderLabel?: string;
+  fetchedAt: number;
+  offline: boolean;
+}

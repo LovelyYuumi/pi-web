@@ -368,3 +368,11 @@ export function InfoIcon({ size = 13, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function ActivityIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M1.8 8.5h2.7l1.7-4.5 3.2 8 1.9-3.5h2.9" />
+    </svg>
+  );
+}

@@ -57,6 +57,34 @@ if (authIdx !== -1) {
     process.stdout.write(JSON.stringify({ status: "not_ready", provider: prov, reason: "credentials_not_configured" }) + "\n");
     process.exit(1);
   }
+  if (sub === "print-api-key") {
+    const prov = getArg("--provider") || "";
+    const rec = map[prov];
+    if (rec && rec.status === "ready" && rec.apiKey) {
+      process.stdout.write(String(rec.apiKey) + "\n");
+      process.exit(0);
+    }
+    if (rec && rec.status === "ready" && rec.authType === "api_key") {
+      process.stdout.write(`fake-key-${prov}\n`);
+      process.exit(0);
+    }
+    process.exit(1);
+  }
+  if (sub === "print-bearer-token") {
+    const prov = getArg("--provider") || "";
+    const rec = map[prov];
+    if (rec && rec.status === "ready" && rec.authType === "oauth") {
+      const payload = Buffer.from(
+        JSON.stringify({
+          sub: `user-${prov}`,
+          "https://api.openai.com/auth": { chatgpt_account_id: rec.accountId || "acct-fake-123" }
+        })
+      ).toString("base64url");
+      process.stdout.write(`hdr.${payload}.sig\n`);
+      process.exit(0);
+    }
+    process.exit(1);
+  }
   if (sub === "logout") {
     const prov = args[authIdx + 2] || "openai";
     map[prov] = { status: "not_ready", reason: "credentials_not_configured" };
@@ -67,7 +95,7 @@ if (authIdx !== -1) {
   if (sub === "login") {
     const prov = args[authIdx + 2] || "";
     if (prov === "__probe_providers__") {
-      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, anthropic, deepseek, openrouter, radius\n`);
+      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, openai-codex, antigravity-acp, anthropic, deepseek, openrouter, radius\n`);
       process.exit(1);
     }
     if (args.includes("--api-key")) {
@@ -135,6 +163,20 @@ const models = [
     cost: { input: 0.5, output: 1.5, cacheRead: 0, cacheWrite: 0 }
   }
 ];
+
+if (readFakeAuth()["antigravity-acp"]?.exposeModels === true) {
+  models.push({
+    id: "gemini-4-hydrogen",
+    name: "Gemini 4 Hydrogen",
+    api: "google-antigravity-acp",
+    provider: "antigravity-acp",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 500000,
+    maxTokens: 65536,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+  });
+}
 
 try {
   const modelsJsonPath = path.join(agentDir, "models.json");
@@ -655,6 +697,23 @@ async function handleCommand(cmd) {
     }
     case "prompt": {
       const msg = String(cmd.message || "");
+      if (msg === "/antigravity-acp quota") {
+        const fakeQuotaText =
+          process.env.FAKE_ANTIGRAVITY_QUOTA_TEXT ||
+          [
+            "Antigravity quota:",
+            "  Gemini Models: weekly 72% (resets 2026-12-08T09:08:00.000Z), 5h 49% (resets 2026-12-02T11:37:00.000Z)",
+            "  Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%"
+          ].join("\n");
+        out({
+          type: "extension_ui_request",
+          id: crypto.randomUUID(),
+          method: "notify",
+          message: fakeQuotaText,
+          notifyType: "info"
+        });
+        return ok({ disposition: "handled" });
+      }
       if (msg === "/fast" || msg.startsWith("/fast ")) {
         fastMode = !fastMode;
         out({

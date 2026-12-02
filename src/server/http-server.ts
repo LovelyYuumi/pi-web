@@ -13,6 +13,7 @@ import type {
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
+import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import {
   deleteCustomProvider,
   readCustomProvidersSafe,
@@ -60,6 +61,7 @@ export interface HttpServerOptions {
   auth: AuthManager;
   runtimes: RuntimeManager;
   providerAuth?: ProviderAuthManager;
+  providerQuota?: ProviderQuotaManager;
   webDistDir?: string;
   onRequestStop: () => Promise<void>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
@@ -115,6 +117,7 @@ export class PiWebHttpServer {
   private boundPort = 0;
   private readonly webDistDir: string;
   private readonly providerAuth: ProviderAuthManager;
+  private readonly providerQuota: ProviderQuotaManager;
   private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
@@ -126,6 +129,14 @@ export class PiWebHttpServer {
       new ProviderAuthManager({
         piBin: options.piBin,
         agentDirOverride: options.runtimes.options.agentDirOverride
+      });
+    this.providerQuota =
+      options.providerQuota ??
+      new ProviderQuotaManager({
+        piBin: options.piBin,
+        agentDirOverride: options.runtimes.options.agentDirOverride,
+        offline: options.runtimes.options.offline,
+        providerAuth: this.providerAuth
       });
     this.wsServer = new PiWebWsServer(options.auth, options.runtimes, () => this.boundPort);
     this.server = http.createServer((req, res) => {
@@ -592,6 +603,14 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/providers/quotas" && method === "GET") {
+      const force = url.searchParams.get("refresh") === "1";
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const quotas = await this.providerQuota.getQuotas(availableModels, force);
+      sendJson(res, 200, quotas);
+      return;
+    }
+
     if (path === "/api/providers/refresh-catalog" && method === "POST") {
       try {
         const result = await this.getProviderAuth().refreshModelCatalog();
@@ -627,6 +646,7 @@ export class PiWebHttpServer {
           };
           const customProviders = upsertCustomProvider(providerId, input, agentDir);
           this.getProviderAuth().invalidateCache();
+          this.providerQuota.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           sendJson(res, 200, { customProviders, ...reloadStats });
         } catch (err) {
@@ -638,6 +658,7 @@ export class PiWebHttpServer {
         try {
           const customProviders = deleteCustomProvider(providerId, agentDir);
           this.getProviderAuth().invalidateCache();
+          this.providerQuota.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           sendJson(res, 200, { customProviders, ...reloadStats });
         } catch (err) {
@@ -690,6 +711,7 @@ export class PiWebHttpServer {
         const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
         try {
           const result = await mgr.saveProviderApiKey(providerId, apiKey);
+          this.providerQuota.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           sendJson(res, 200, { ...result, ...reloadStats });
         } catch (err) {
@@ -701,6 +723,7 @@ export class PiWebHttpServer {
       if (action === "login") {
         try {
           const flow = mgr.startAccountLoginFlow(providerId, async () => {
+            this.providerQuota.invalidateCache();
             await this.options.runtimes.refreshAfterAuthOrModelsChange();
           });
           sendJson(res, 200, { flow });
@@ -713,6 +736,7 @@ export class PiWebHttpServer {
       if (action === "logout") {
         try {
           const result = await mgr.logoutProvider(providerId);
+          this.providerQuota.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
         } catch (err) {

@@ -10,6 +10,7 @@ import type {
   ModelConfigPayload,
   NativeDirectoryPickResult,
   ProviderLoginFlowState,
+  ProviderQuotasPayload,
   ProviderStatusInfo,
   RegisteredProject,
   SafeCustomProviderConfig,
@@ -395,6 +396,10 @@ export function fetchProviders(refresh = false): Promise<{
   customProviders: SafeCustomProviderConfig[];
 }> {
   return apiFetch(`/api/providers${refresh ? "?refresh=1" : ""}`);
+}
+
+export function fetchProviderQuotas(refresh = false): Promise<ProviderQuotasPayload> {
+  return apiFetch(`/api/providers/quotas${refresh ? "?refresh=1" : ""}`);
 }
 
 export function refreshModelCatalog(): Promise<{

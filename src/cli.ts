@@ -9,6 +9,7 @@ import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { resolvePiBinary } from "./pi/discovery.js";
+import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
   getDaemonLogPath,
   readControlToken,
@@ -17,7 +18,7 @@ import {
   resolveStateDir,
   withStartupLock
 } from "./server/state-files.js";
-import type { DaemonInfo, DaemonStatusPayload, RegisteredProject } from "./shared/types.js";
+import type { ActiveSessionSummary, DaemonInfo, DaemonStatusPayload, RegisteredProject } from "./shared/types.js";
 
 function readPackageVersion(): string {
   try {
@@ -31,12 +32,14 @@ function readPackageVersion(): string {
 }
 
 interface ParsedCli {
-  command: "open" | "status" | "stop" | "update" | "help" | "version";
+  command: "open" | "status" | "restart" | "stop" | "update" | "help" | "version";
   targetDir: string;
   noOpen: boolean;
   port?: number;
+  preferredPort?: number;
   piBin?: string;
   idleTimeoutMinutes: number;
+  idleTimeoutSpecified: boolean;
   foreground: boolean;
   force: boolean;
   checkOnly: boolean;
@@ -54,6 +57,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
   let port: number | undefined;
   let piBin: string | undefined;
   let idleTimeoutMinutes = 15;
+  let idleTimeoutSpecified = false;
   let foreground = false;
   let force = false;
   let checkOnly = false;
@@ -66,6 +70,9 @@ function parseCliArgs(argv: string[]): ParsedCli {
   const args = [...argv];
   if (args[0] === "status") {
     command = "status";
+    args.shift();
+  } else if (args[0] === "restart") {
+    command = "restart";
     args.shift();
   } else if (args[0] === "stop") {
     command = "stop";
@@ -112,6 +119,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
         throw new Error("--idle-timeout 需为大于等于 0 的分钟数。");
       }
       idleTimeoutMinutes = val;
+      idleTimeoutSpecified = true;
     } else if (a === "--session-dir") {
       sessionDirOverride = args[++i];
     } else if (a === "--agent-dir") {
@@ -132,6 +140,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
     port,
     piBin,
     idleTimeoutMinutes,
+    idleTimeoutSpecified,
     foreground,
     force,
     checkOnly,
@@ -193,21 +202,29 @@ function internalRequest<T = unknown>(
   });
 }
 
-async function probeLiveDaemon(
-  stateDir: string
-): Promise<{ info: DaemonInfo; token: string } | null> {
+interface LiveDaemonHandle {
+  info: DaemonInfo;
+  token: string;
+  healthBuildId?: string;
+}
+
+async function probeLiveDaemon(stateDir: string): Promise<LiveDaemonHandle | null> {
   const info = readDaemonInfo(stateDir);
   const token = readControlToken(stateDir);
   if (!info || !token) return null;
   try {
-    const res = await internalRequest<{ ok?: boolean; instanceId?: string }>(
+    const res = await internalRequest<{ ok?: boolean; instanceId?: string; buildId?: string }>(
       info.port,
       token,
       "GET",
       "/internal/health"
     );
     if (res.status === 200 && res.data?.ok && res.data.instanceId === info.instanceId) {
-      return { info, token };
+      return {
+        info,
+        token,
+        healthBuildId: typeof res.data.buildId === "string" ? res.data.buildId : info.buildId
+      };
     }
   } catch {
     // Stale or unreachable: never kill old PID; clean up stale metadata only.
@@ -215,10 +232,61 @@ async function probeLiveDaemon(
   return null;
 }
 
+function mergeParsedWithDaemonInfo(parsed: ParsedCli, prev: DaemonInfo): ParsedCli {
+  return {
+    ...parsed,
+    port: parsed.port ?? (prev.strictPort ? prev.port : undefined),
+    preferredPort: parsed.port === undefined && !prev.strictPort ? prev.port : parsed.preferredPort,
+    piBin: parsed.piBin ?? prev.piBin,
+    idleTimeoutMinutes: parsed.idleTimeoutSpecified
+      ? parsed.idleTimeoutMinutes
+      : Number.isFinite(prev.idleTimeoutMs)
+        ? prev.idleTimeoutMs / 60_000
+        : parsed.idleTimeoutMinutes,
+    sessionDirOverride: parsed.sessionDirOverride ?? prev.sessionDirOverride,
+    agentDirOverride: parsed.agentDirOverride ?? prev.agentDirOverride,
+    approveMode: parsed.approveMode ?? prev.approveMode,
+    offline: parsed.offline || Boolean(prev.offline)
+  };
+}
+
+async function stopDaemonAndWait(
+  live: LiveDaemonHandle,
+  stateDir: string,
+  force: boolean
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const stopRes = await internalRequest<{ stopping?: boolean; error?: string }>(
+    live.info.port,
+    live.token,
+    "POST",
+    "/internal/shutdown",
+    { force }
+  );
+  if (stopRes.status !== 200) {
+    return {
+      ok: false,
+      error: stopRes.data?.error || `HTTP ${stopRes.status}`
+    };
+  }
+
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    try {
+      await internalRequest<{ ok?: boolean }>(live.info.port, live.token, "GET", "/internal/health");
+      await new Promise((r) => setTimeout(r, 60));
+    } catch {
+      break;
+    }
+  }
+  await new Promise((r) => setTimeout(r, 80));
+  removeDaemonFiles(live.info.instanceId, stateDir);
+  return { ok: true };
+}
+
 async function spawnDetachedDaemon(
   parsed: ParsedCli,
   stateDir: string
-): Promise<{ info: DaemonInfo; token: string }> {
+): Promise<LiveDaemonHandle> {
   const daemonScript = getDaemonScriptPath();
   const logPath = getDaemonLogPath(stateDir);
   const logFd = openSync(logPath, "a", 0o600);
@@ -233,7 +301,7 @@ async function spawnDetachedDaemon(
   if (parsed.port !== undefined) {
     daemonArgs.push("--port", String(parsed.port));
   } else {
-    daemonArgs.push("--preferred-port", "4721");
+    daemonArgs.push("--preferred-port", String(parsed.preferredPort ?? 4721));
   }
   if (parsed.piBin) daemonArgs.push("--pi-bin", parsed.piBin);
   if (parsed.sessionDirOverride) daemonArgs.push("--session-dir", parsed.sessionDirOverride);
@@ -370,18 +438,29 @@ async function handleStatus(stateDir: string): Promise<number> {
     return 1;
   }
   const s = res.data;
-  process.stdout.write(`${renderBanner(version)}\n`);
-  process.stdout.write(
-    renderCard("pi-web 本地服务运行中", [
-      { label: "状态", value: c.ok("● 运行中") },
-      { label: "地址", value: c.brand(s.url || "") },
-      { label: "PID", value: String(s.pid || "") },
-      { label: "Pi CLI", value: `${s.piBin} (v${s.piVersion})` },
-      { label: "启动时间", value: s.startedAt || "" },
-      { label: "已打开项目", value: `${s.projects.length} 个` },
-      { label: "活跃会话", value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个）` }
-    ])
+  const currentBuildId = computeServerBuildId();
+  const runningBuildId = live.healthBuildId || s.buildId;
+  const isStale = Boolean(
+    s.staleBuild ||
+      (runningBuildId && currentBuildId !== "unknown" && runningBuildId !== currentBuildId)
   );
+  process.stdout.write(`${renderBanner(version)}\n`);
+  const rows = [
+    { label: "状态", value: isStale ? c.warn("● 运行中（本地代码已更新，建议重启）") : c.ok("● 运行中") },
+    { label: "地址", value: c.brand(s.url || "") },
+    { label: "PID", value: String(s.pid || "") },
+    { label: "Pi CLI", value: `${s.piBin} (v${s.piVersion})` },
+    { label: "启动时间", value: s.startedAt || "" },
+    { label: "已打开项目", value: `${s.projects.length} 个` },
+    { label: "活跃会话", value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个）` }
+  ];
+  if (isStale) {
+    rows.push({
+      label: "版本差异",
+      value: `${c.warn(runningBuildId || "unknown")} → ${c.ok(currentBuildId)}（运行 ${c.brand("pi-web restart")}）`
+    });
+  }
+  process.stdout.write(renderCard("pi-web 本地服务运行中", rows));
   if (s.projects.length > 0) {
     process.stdout.write(`${c.bold("项目列表")}\n`);
     for (const p of s.projects) {
@@ -439,18 +518,75 @@ async function handleStop(stateDir: string, force: boolean): Promise<number> {
     effectiveForce = true;
   }
 
-  const stopRes = await internalRequest<{ stopping?: boolean; error?: string }>(
-    live.info.port,
-    live.token,
-    "POST",
-    "/internal/shutdown",
-    { force: effectiveForce }
-  );
-  if (stopRes.status !== 200) {
-    process.stderr.write(`${c.err(`停止服务失败：${stopRes.data?.error || stopRes.status}`)}\n`);
+  const stopRes = await stopDaemonAndWait(live, stateDir, effectiveForce);
+  if (!stopRes.ok) {
+    process.stderr.write(`${c.err(`停止服务失败：${stopRes.error}`)}\n`);
     return 1;
   }
   process.stdout.write(`${c.ok("✓")} pi-web 本地服务已停止。\n`);
+  return 0;
+}
+
+async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<number> {
+  const version = readPackageVersion();
+  const live = await probeLiveDaemon(stateDir);
+  let effectiveForce = parsed.force;
+
+  if (live) {
+    const statusRes = await internalRequest<DaemonStatusPayload>(
+      live.info.port,
+      live.token,
+      "GET",
+      "/internal/status"
+    ).catch(() => null);
+    const busy = statusRes?.data?.busySessions || [];
+    if (busy.length > 0 && !effectiveForce) {
+      process.stdout.write(`${c.warn(`警告：当前仍有 ${busy.length} 个运行中或等待确认的会话：`)}\n`);
+      for (const item of busy) {
+        process.stdout.write(`  - [${item.status}] ${item.sessionName || item.sessionId}\n`);
+      }
+      if (!process.stdin.isTTY) {
+        process.stderr.write("重启服务将中断上述任务。非交互终端请使用 `pi-web restart --force` 确认重启。\n");
+        return 1;
+      }
+      const ok = await promptConfirm("重启服务将中断这些 Pi 任务，确定重启吗？[y/N] ");
+      if (!ok) {
+        process.stdout.write("已取消重启操作。\n");
+        return 0;
+      }
+      effectiveForce = true;
+    }
+  }
+
+  const nextLive = await withStartupLock(stateDir, async () => {
+    const cur = await probeLiveDaemon(stateDir);
+    const merged = cur ? mergeParsedWithDaemonInfo(parsed, cur.info) : parsed;
+    if (cur) {
+      const stopRes = await stopDaemonAndWait(cur, stateDir, effectiveForce);
+      if (!stopRes.ok) {
+        throw new Error(`停止旧后台服务失败：${stopRes.error}`);
+      }
+    }
+    removeDaemonFiles(undefined, stateDir);
+    return spawnDetachedDaemon(merged, stateDir);
+  });
+
+  if (!process.stdout.isTTY) {
+    process.stdout.write(
+      `pi-web 本地服务已重启（PID ${nextLive.info.pid}，地址：http://127.0.0.1:${nextLive.info.port}）。\n`
+    );
+    return 0;
+  }
+
+  process.stdout.write(`${renderBanner(version)}\n`);
+  process.stdout.write(
+    renderCard(live ? "已重启 pi-web 本地服务" : "已启动 pi-web 本地服务", [
+      { label: "状态", value: c.ok("● 运行中") },
+      { label: "地址", value: c.brand(`http://127.0.0.1:${nextLive.info.port}`) },
+      { label: "PID", value: String(nextLive.info.pid) },
+      { label: "Build", value: c.dim(nextLive.info.buildId || "unknown") }
+    ])
+  );
   return 0;
 }
 
@@ -546,14 +682,47 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
     return 0;
   }
 
+  let autoRestarted = false;
+  let deferredUpdateBusyCount = 0;
+
   const live = await withStartupLock(stateDir, async () => {
     const existing = await probeLiveDaemon(stateDir);
     if (existing) {
+      const currentBuildId = computeServerBuildId();
+      const existingBuildId = existing.healthBuildId || existing.info.buildId || "";
+      if (currentBuildId !== "unknown" && existingBuildId !== currentBuildId) {
+        const statusRes = await internalRequest<DaemonStatusPayload>(
+          existing.info.port,
+          existing.token,
+          "GET",
+          "/internal/status"
+        ).catch(() => null);
+        const busy: ActiveSessionSummary[] = statusRes?.data?.busySessions || [];
+        if (busy.length === 0) {
+          const stopped = await stopDaemonAndWait(existing, stateDir, false);
+          if (stopped.ok) {
+            autoRestarted = true;
+            const merged = mergeParsedWithDaemonInfo(parsed, existing.info);
+            removeDaemonFiles(undefined, stateDir);
+            return spawnDetachedDaemon(merged, stateDir);
+          }
+        } else {
+          deferredUpdateBusyCount = busy.length;
+        }
+      }
       return existing;
     }
     removeDaemonFiles(undefined, stateDir);
     return spawnDetachedDaemon(parsed, stateDir);
   });
+
+  if (autoRestarted) {
+    process.stdout.write(`${c.ok("✓")} 检测到本地 pi-web 代码已更新，已自动重启后台服务。\n`);
+  } else if (deferredUpdateBusyCount > 0) {
+    process.stdout.write(
+      `${c.warn(`提示：检测到本地 pi-web 代码已更新，但当前仍有 ${deferredUpdateBusyCount} 个运行中任务，暂保留旧后台服务；任务完成后请运行 \`pi-web restart\`。`)}\n`
+    );
+  }
 
   const openRes = await internalRequest<{
     project: RegisteredProject;
@@ -599,17 +768,45 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   if (parsed.command === "update") {
-    return runUpdateCommand({
+    const code = await runUpdateCommand({
       currentVersion: version,
       checkOnly: parsed.checkOnly,
       yes: parsed.yes,
       confirmPrompt: promptConfirm
     });
+    if (code === 0 && !parsed.checkOnly) {
+      const stateDir = resolveStateDir();
+      const live = await probeLiveDaemon(stateDir);
+      if (live) {
+        const currentBuildId = computeServerBuildId();
+        const runningBuildId = live.healthBuildId || live.info.buildId || "";
+        if (currentBuildId !== "unknown" && runningBuildId !== currentBuildId) {
+          const statusRes = await internalRequest<DaemonStatusPayload>(
+            live.info.port,
+            live.token,
+            "GET",
+            "/internal/status"
+          ).catch(() => null);
+          const busy = statusRes?.data?.busySessions || [];
+          if (busy.length === 0) {
+            await handleRestart({ ...parsed, force: false }, stateDir);
+          } else {
+            process.stdout.write(
+              `${c.warn(`提示：当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`pi-web restart\`。`)}\n`
+            );
+          }
+        }
+      }
+    }
+    return code;
   }
 
   const stateDir = resolveStateDir();
   if (parsed.command === "status") {
     return handleStatus(stateDir);
+  }
+  if (parsed.command === "restart") {
+    return handleRestart(parsed, stateDir);
   }
   if (parsed.command === "stop") {
     return handleStop(stateDir, parsed.force);

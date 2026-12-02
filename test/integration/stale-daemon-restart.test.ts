@@ -1,0 +1,373 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { startPiWebServer } from "../../src/daemon.js";
+import { readControlToken, readDaemonInfo } from "../../src/server/state-files.js";
+
+const execFileAsync = promisify(execFile);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const FAKE_PI = path.resolve(__dirname, "../fixtures/fake-pi.mjs");
+const DIST_CLI = path.resolve(__dirname, "../../dist/cli.js");
+const DIST_DAEMON = path.resolve(__dirname, "../../dist/daemon.js");
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+describe("Stale build detection, service restart lifecycle, image dedup, and live TPS", () => {
+  it("reports staleBuild on mismatch and supports POST /api/service/restart confirmation & busy guard", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-stale-"));
+    const proj = path.join(tmp, "proj");
+    const agentDir = path.join(tmp, "agent");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+
+    let simulatedDiskBuild = "build-v1";
+    let restartCalledWith: { handoffCode: string; projectId?: string } | null = null;
+
+    const server = await startPiWebServer({
+      preferredPort: 0,
+      strictPort: true,
+      piBin: FAKE_PI,
+      agentDirOverride: agentDir,
+      writeStateFiles: false,
+      buildId: "build-v1",
+      getCurrentBuildId: () => simulatedDiskBuild,
+      onRequestRestart: async (opts) => {
+        restartCalledWith = opts;
+      }
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const reg = server.runtimes.registerProject(proj);
+    const { handoffCode } = server.auth.mintHandoff(reg.projectId);
+    const ex = await fetch(`${server.url}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: server.url },
+      body: JSON.stringify({ code: handoffCode })
+    });
+    const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+    const { csrfToken } = (await ex.json()) as { csrfToken: string };
+    const headers = {
+      "Content-Type": "application/json",
+      Origin: server.url,
+      Cookie: cookie,
+      "x-pi-web-csrf": csrfToken
+    };
+
+    const freshSession = await (await fetch(`${server.url}/api/auth/session`, { headers: { Cookie: cookie } })).json() as {
+      staleBuild: boolean;
+      canRestart: boolean;
+    };
+    expect(freshSession.staleBuild).toBe(false);
+    expect(freshSession.canRestart).toBe(true);
+
+    // Simulate disk build change (e.g., npm run build or upgrade)
+    simulatedDiskBuild = "build-v2";
+    const staleSession = await (await fetch(`${server.url}/api/auth/session`, { headers: { Cookie: cookie } })).json() as {
+      staleBuild: boolean;
+      buildId: string;
+    };
+    expect(staleSession.staleBuild).toBe(true);
+    expect(staleSession.buildId).toBe("build-v1");
+
+    const statusJson = await (await fetch(`${server.url}/api/service/status`, { headers })).json() as {
+      staleBuild: boolean;
+      currentBuildId: string;
+    };
+    expect(statusJson.staleBuild).toBe(true);
+    expect(statusJson.currentBuildId).toBe("build-v2");
+
+    // Busy guard on /api/service/restart
+    const rt = await server.runtimes.openProjectDefaultSession(reg.projectId);
+    await rt.sendPrompt({ message: "hold [CONFIRM]" });
+    await new Promise<void>((r) => {
+      const check = () => (rt.waitingInput ? r() : setTimeout(check, 20));
+      check();
+    });
+
+    const blockedRestart = await fetch(`${server.url}/api/service/restart`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ confirm: true, force: false, projectId: reg.projectId })
+    });
+    expect(blockedRestart.status).toBe(409);
+
+    const dialogId = rt.getSnapshot().pendingDialogs[0]!.id;
+    rt.respondExtensionDialog(dialogId, { confirmed: true });
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Clean restart when idle
+    const okRestart = await fetch(`${server.url}/api/service/restart`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ confirm: true, force: false, projectId: reg.projectId })
+    });
+    expect(okRestart.status).toBe(200);
+    const okJson = (await okRestart.json()) as { restarting: boolean; handoffCode: string };
+    expect(okJson.restarting).toBe(true);
+    expect(okJson.handoffCode.length).toBeGreaterThan(10);
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(restartCalledWith?.handoffCode).toBe(okJson.handoffCode);
+    expect(restartCalledWith?.projectId).toBe(reg.projectId);
+  });
+
+  it("handles CLI `pi-web restart` and delivers single-bubble image turns plus accurate live TPS over WS", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cli-restart-"));
+    const stateDir = path.join(tmp, "state");
+    const agentDir = path.join(tmp, "agent");
+    const proj = path.join(tmp, "proj");
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+
+    const env = {
+      ...process.env,
+      PI_WEB_STATE_DIR: stateDir,
+      PI_CODING_AGENT_DIR: agentDir,
+      PI_WEB_PI_BIN: FAKE_PI
+    };
+    cleanups.push(async () => {
+      await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env }).catch(() => {});
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    await execFileAsync(process.execPath, [DIST_CLI, proj, "--no-open", "--port", "0"], { env });
+    const firstInfo = readDaemonInfo(stateDir)!;
+    expect(firstInfo.buildId).toBeTruthy();
+
+    // Restart replaces daemon PID cleanly
+    const restartOut = await execFileAsync(process.execPath, [DIST_CLI, "restart"], { env });
+    expect(restartOut.stdout).toContain("已重启");
+    const secondInfo = readDaemonInfo(stateDir)!;
+    const token = readControlToken(stateDir)!;
+    expect(secondInfo.pid).not.toBe(firstInfo.pid);
+
+    const openRes = await fetch(`http://127.0.0.1:${secondInfo.port}/internal/open-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-pi-web-control": token },
+      body: JSON.stringify({ cwd: proj })
+    });
+    const { project, handoffCode } = (await openRes.json()) as {
+      project: { projectId: string };
+      handoffCode: string;
+    };
+    const baseUrl = `http://127.0.0.1:${secondInfo.port}`;
+    const ex = await fetch(`${baseUrl}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: baseUrl },
+      body: JSON.stringify({ code: handoffCode })
+    });
+    const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+    const { csrfToken } = (await ex.json()) as { csrfToken: string };
+    const authHeaders = {
+      "Content-Type": "application/json",
+      Origin: baseUrl,
+      Cookie: cookie,
+      "x-pi-web-csrf": csrfToken
+    };
+
+    const opened = await fetch(`${baseUrl}/api/projects/${project.projectId}/open`, {
+      method: "POST",
+      headers: authHeaders,
+      body: "{}"
+    });
+    const { snapshot } = (await opened.json()) as { snapshot: { sessionKey: string } };
+
+    // Connect WS to wait for turn completion
+    const ws = new WebSocket(`ws://127.0.0.1:${secondInfo.port}/ws?sessionKey=${encodeURIComponent(snapshot.sessionKey)}`, {
+      headers: { Origin: baseUrl, Cookie: cookie }
+    });
+    cleanups.push(() => ws.close());
+    await new Promise<void>((r) => ws.once("open", () => r()));
+
+    // Wait for idle status after image + [TPS] prompt
+    const waitSettled = (expectedTurnCount: number) =>
+      new Promise<void>((resolveWait, rejectWait) => {
+        const deadline = setTimeout(() => rejectWait(new Error("Timed out waiting for turn")), 5000);
+        const onMsg = (raw: WebSocket.RawData) => {
+          const msg = JSON.parse(String(raw)) as { type?: string; patch?: { isStreaming?: boolean } };
+          if (msg.type === "state_patch" && msg.patch?.isStreaming === false) {
+            void fetch(`${baseUrl}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+              headers: { Cookie: cookie }
+            })
+              .then((r) => r.json())
+              .then((d: { snapshot: { turns: Array<{ status: string }> } }) => {
+                if (
+                  d.snapshot.turns.length >= expectedTurnCount &&
+                  d.snapshot.turns.every((t) => t.status === "completed")
+                ) {
+                  clearTimeout(deadline);
+                  ws.off("message", onMsg);
+                  resolveWait();
+                }
+              });
+          }
+        };
+        ws.on("message", onMsg);
+      });
+
+    const settledPromise = waitSettled(1);
+    await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        message: "分析图片 [TPS]",
+        images: [{ type: "image", data: "ZmFrZQ==", mimeType: "image/png" }],
+        clientRequestId: "img-tps-1"
+      })
+    });
+    await settledPromise;
+
+    const snapRes = await (
+      await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+        headers: { Cookie: cookie }
+      })
+    ).json() as {
+      snapshot: {
+        turns: Array<{
+          userMessage: { text: string; images?: unknown[] };
+          metrics?: { outputTokens: number; reasoningTokens?: number; decodeTps?: number; ttftMs?: number };
+        }>;
+      };
+    };
+
+    // Must be ONLY 1 turn (no duplicate user bubble!) and stripped of [Image: original ...]
+    expect(snapRes.snapshot.turns).toHaveLength(1);
+    expect(snapRes.snapshot.turns[0]!.userMessage.text).toBe("分析图片 [TPS]");
+    expect(snapRes.snapshot.turns[0]!.metrics?.outputTokens).toBe(120);
+    expect(snapRes.snapshot.turns[0]!.metrics?.reasoningTokens).toBe(30);
+    expect(snapRes.snapshot.turns[0]!.metrics?.decodeTps).toBeGreaterThan(10);
+    expect(snapRes.snapshot.turns[0]!.metrics?.ttftMs).toBeGreaterThanOrEqual(25);
+  });
+
+  it("auto-restarts an idle stale daemon on `pi-web` CLI startup but preserves a busy stale daemon", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cli-stale-"));
+    const stateDir = path.join(tmp, "state");
+    const agentDir = path.join(tmp, "agent");
+    const proj = path.join(tmp, "proj");
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+
+    const env = {
+      ...process.env,
+      PI_WEB_STATE_DIR: stateDir,
+      PI_CODING_AGENT_DIR: agentDir,
+      PI_WEB_PI_BIN: FAKE_PI
+    };
+    cleanups.push(async () => {
+      await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env }).catch(() => {});
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const spawnStaleChild = async () => {
+      const code = `
+        import { startPiWebServer } from ${JSON.stringify(pathToFileURL(DIST_DAEMON).href)};
+        const s = await startPiWebServer({
+          preferredPort: 0,
+          strictPort: true,
+          piBin: process.env.PI_WEB_PI_BIN,
+          stateDir: process.env.PI_WEB_STATE_DIR,
+          agentDirOverride: process.env.PI_CODING_AGENT_DIR,
+          writeStateFiles: true,
+          exitOnStop: true,
+          buildId: "old-stale-build-0001"
+        });
+        process.send?.({ ready: true, pid: process.pid, port: s.port });
+      `;
+      const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
+        env,
+        stdio: ["ignore", "pipe", "pipe", "ipc"]
+      });
+      await new Promise<void>((resolveReady, rejectReady) => {
+        const timer = setTimeout(() => rejectReady(new Error("Stale child startup timeout")), 6000);
+        child.once("message", () => {
+          clearTimeout(timer);
+          child.disconnect();
+          resolveReady();
+        });
+        child.once("exit", (c) => {
+          clearTimeout(timer);
+          rejectReady(new Error(`Stale child exited early: ${c}`));
+        });
+      });
+      return child;
+    };
+
+    // 1. Idle stale daemon -> CLI auto-restarts it
+    await spawnStaleChild();
+    const beforeIdle = readDaemonInfo(stateDir)!;
+    expect(beforeIdle.buildId).toBe("old-stale-build-0001");
+
+    const openIdleOut = await execFileAsync(process.execPath, [DIST_CLI, proj, "--no-open", "--port", "0"], { env });
+    expect(openIdleOut.stdout).toContain("已自动重启后台服务");
+    const afterIdle = readDaemonInfo(stateDir)!;
+    expect(afterIdle.pid).not.toBe(beforeIdle.pid);
+    expect(afterIdle.buildId).not.toBe("old-stale-build-0001");
+
+    await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env });
+
+    // 2. Busy stale daemon -> CLI must NOT interrupt active task
+    const busyChild = await spawnStaleChild();
+    cleanups.push(() => {
+      try {
+        busyChild.kill("SIGKILL");
+      } catch {}
+    });
+    const busyInfo = readDaemonInfo(stateDir)!;
+    const busyToken = readControlToken(stateDir)!;
+    const baseUrl = `http://127.0.0.1:${busyInfo.port}`;
+    const openRes = await fetch(`${baseUrl}/internal/open-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-pi-web-control": busyToken },
+      body: JSON.stringify({ cwd: proj })
+    });
+    const { project, handoffCode } = (await openRes.json()) as {
+      project: { projectId: string };
+      handoffCode: string;
+    };
+    const ex = await fetch(`${baseUrl}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: baseUrl },
+      body: JSON.stringify({ code: handoffCode })
+    });
+    const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+    const { csrfToken } = (await ex.json()) as { csrfToken: string };
+    const authHeaders = {
+      "Content-Type": "application/json",
+      Origin: baseUrl,
+      Cookie: cookie,
+      "x-pi-web-csrf": csrfToken
+    };
+    const opened = await fetch(`${baseUrl}/api/projects/${project.projectId}/open`, {
+      method: "POST",
+      headers: authHeaders,
+      body: "{}"
+    });
+    const { snapshot } = (await opened.json()) as { snapshot: { sessionKey: string } };
+    await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ message: "hold [CONFIRM]", clientRequestId: "hold-stale" })
+    });
+    await new Promise((r) => setTimeout(r, 150));
+
+    const openBusyOut = await execFileAsync(process.execPath, [DIST_CLI, proj, "--no-open", "--port", "0"], { env });
+    expect(openBusyOut.stdout).toContain("暂保留旧后台服务");
+    expect(readDaemonInfo(stateDir)!.pid).toBe(busyInfo.pid);
+  });
+});

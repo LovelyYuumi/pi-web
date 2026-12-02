@@ -101,8 +101,9 @@ export function renderBanner(version: string): string {
 
 export function renderHelp(version: string): string {
   const cmdRows: Array<[string, string]> = [
-    ["pi-web [目录]", "打开指定项目目录（缺省为当前目录），复用或启动后台服务"],
+    ["pi-web [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
     ["pi-web status", "查看本地服务状态、已打开项目与活跃会话"],
+    ["pi-web restart [--force]", "重启本地后台服务以应用最新版本或配置"],
     ["pi-web stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
     ["pi-web update [--check]", "检查或更新 pi-web 到最新 GitHub Release"]
   ];

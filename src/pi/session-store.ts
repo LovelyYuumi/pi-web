@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { stripPiImageDimensionNotes } from "../server/turn-aggregator.js";
 import type { HistoricalSessionMeta } from "../shared/types.js";
 
 const READ_BUFFER_SIZE = 256 * 1024;
@@ -76,7 +77,9 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
         if (role === "user" || role === "assistant") {
           messageCount++;
           if (role === "user" && !firstMessage) {
-            const text = extractTextFromUserContent(msg.content).replace(/\s+/g, " ").trim();
+            const text = stripPiImageDimensionNotes(extractTextFromUserContent(msg.content))
+              .replace(/\s+/g, " ")
+              .trim();
             if (text) {
               firstMessage = text.length > 140 ? `${text.slice(0, 140)}…` : text;
             }

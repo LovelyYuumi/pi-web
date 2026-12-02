@@ -1,16 +1,20 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { realpathSync } from "node:fs";
+import { openSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePiBinary } from "./pi/discovery.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
 import { AuthManager } from "./server/auth.js";
+import { computeServerBuildId } from "./server/build-fingerprint.js";
 import { PiWebHttpServer } from "./server/http-server.js";
 import { RuntimeManager } from "./server/runtime-manager.js";
 import {
+  getDaemonLogPath,
   getProjectsStorePath,
   removeDaemonFiles,
   resolveStateDir,
+  withStartupLock,
   writeControlToken,
   writeDaemonInfo
 } from "./server/state-files.js";
@@ -26,7 +30,11 @@ export interface StartServerOptions {
   approveMode?: "approve" | "no-approve";
   stateDir?: string;
   writeStateFiles?: boolean;
+  exitOnStop?: boolean;
   webDistDir?: string;
+  buildId?: string;
+  getCurrentBuildId?: () => string;
+  onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
 }
 
 export interface StartedServer {
@@ -45,6 +53,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const piInfo = resolvePiBinary(options.piBin);
   const instanceId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
+  const buildId = options.buildId || computeServerBuildId();
   const idleTimeoutMs = options.idleTimeoutMs ?? 15 * 60 * 1000;
   const preferredPort = options.preferredPort ?? 4721;
 
@@ -86,6 +95,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     strictPort: options.strictPort,
     instanceId,
     startedAt,
+    buildId,
+    getCurrentBuildId: options.getCurrentBuildId,
     piBin: piInfo.path,
     piVersion: piInfo.version,
     auth,
@@ -94,11 +105,12 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     webDistDir: options.webDistDir,
     onRequestStop: async () => {
       await stop();
-      if (process.send || options.writeStateFiles !== false) {
+      if (options.exitOnStop || process.send) {
         // Give HTTP response a tick to flush before exiting daemon process
         setTimeout(() => process.exit(0), 60).unref();
       }
-    }
+    },
+    onRequestRestart: options.onRequestRestart
   });
 
   const port = await httpServer.listen();
@@ -115,7 +127,13 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
         startedAt,
         piBin: piInfo.path,
         piVersion: piInfo.version,
-        idleTimeoutMs
+        idleTimeoutMs,
+        buildId,
+        strictPort: options.strictPort,
+        offline: options.offline,
+        approveMode: options.approveMode,
+        sessionDirOverride: options.sessionDirOverride,
+        agentDirOverride: options.agentDirOverride
       },
       stateDir
     );
@@ -179,9 +197,93 @@ if (isMain) {
   const stateDir = opts.stateDir || resolveStateDir();
   opts.stateDir = stateDir;
   opts.writeStateFiles = true;
+  opts.exitOnStop = true;
+
+  let startedRef: StartedServer | null = null;
+  let restarting = false;
+
+  opts.onRequestRestart = async ({ handoffCode, projectId }) => {
+    if (restarting || !startedRef) return;
+    restarting = true;
+    try {
+      await startedRef.stop();
+      await withStartupLock(stateDir, async () => {
+        const daemonScript = getDaemonScriptPath();
+        const logPath = getDaemonLogPath(stateDir);
+        const logFd = openSync(logPath, "a", 0o600);
+        const childArgs = [daemonScript, ...process.argv.slice(2)];
+
+        await new Promise<void>((resolveSpawn, rejectSpawn) => {
+          const child = spawn(process.execPath, childArgs, {
+            detached: true,
+            stdio: ["ignore", logFd, logFd, "ipc"],
+            env: process.env
+          });
+
+          let readySeen = false;
+          const timeout = setTimeout(() => {
+            cleanup();
+            rejectSpawn(new Error("重启后台服务超时"));
+          }, 12_000);
+
+          const onMessage = (msg: unknown) => {
+            if (!msg || typeof msg !== "object") return;
+            const rec = msg as Record<string, unknown>;
+            if (rec.type === "ready" && !readySeen) {
+              readySeen = true;
+              child.send({ type: "seed_handoff", code: handoffCode, projectId });
+            } else if (rec.type === "handoff_seeded") {
+              cleanup();
+              child.disconnect();
+              child.unref();
+              resolveSpawn();
+            } else if (rec.type === "error") {
+              cleanup();
+              rejectSpawn(new Error(String(rec.error || "重启后台服务失败")));
+            }
+          };
+
+          const onExit = (code: number | null) => {
+            cleanup();
+            rejectSpawn(new Error(`重启后新后台进程提前退出 (code=${code ?? "null"})`));
+          };
+
+          const cleanup = () => {
+            clearTimeout(timeout);
+            child.off("message", onMessage);
+            child.off("exit", onExit);
+          };
+
+          child.on("message", onMessage);
+          child.once("exit", onExit);
+        });
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`[pi-web daemon restart] ${msg}\n`);
+    } finally {
+      setTimeout(() => process.exit(0), 60).unref();
+    }
+  };
 
   startPiWebServer(opts)
     .then((started) => {
+      startedRef = started;
+      process.on("message", (msg: unknown) => {
+        if (!msg || typeof msg !== "object") return;
+        const rec = msg as Record<string, unknown>;
+        if (rec.type === "seed_handoff" && typeof rec.code === "string") {
+          started.auth.seedHandoff(
+            rec.code,
+            typeof rec.projectId === "string" ? rec.projectId : undefined,
+            30_000
+          );
+          if (typeof process.send === "function") {
+            process.send({ type: "handoff_seeded" });
+          }
+        }
+      });
+
       if (typeof process.send === "function") {
         process.send({ type: "ready", port: started.port, instanceId: started.instanceId });
       }

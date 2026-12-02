@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { dirname, extname, join, normalize, resolve } from "node:path";
@@ -21,6 +22,7 @@ import {
   writePiModelSettings
 } from "../pi/settings-store.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
+import { computeServerBuildId } from "./build-fingerprint.js";
 import { browseLocalDirectories, pickNativeDirectory } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import {
@@ -51,6 +53,8 @@ export interface HttpServerOptions {
   strictPort?: boolean;
   instanceId: string;
   startedAt: string;
+  buildId?: string;
+  getCurrentBuildId?: () => string;
   piBin: string;
   piVersion: string;
   auth: AuthManager;
@@ -58,6 +62,7 @@ export interface HttpServerOptions {
   providerAuth?: ProviderAuthManager;
   webDistDir?: string;
   onRequestStop: () => Promise<void>;
+  onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
@@ -109,10 +114,19 @@ export class PiWebHttpServer {
   private options: HttpServerOptions;
   private boundPort = 0;
   private readonly webDistDir: string;
+  private readonly providerAuth: ProviderAuthManager;
+  private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
     this.options = options;
     this.webDistDir = options.webDistDir || defaultWebDistDir();
+    this.startupBuildId = options.buildId || computeServerBuildId();
+    this.providerAuth =
+      options.providerAuth ??
+      new ProviderAuthManager({
+        piBin: options.piBin,
+        agentDirOverride: options.runtimes.options.agentDirOverride
+      });
     this.wsServer = new PiWebWsServer(options.auth, options.runtimes, () => this.boundPort);
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -123,13 +137,7 @@ export class PiWebHttpServer {
   }
 
   private getProviderAuth(): ProviderAuthManager {
-    return (
-      this.options.providerAuth ??
-      new ProviderAuthManager({
-        piBin: this.options.piBin,
-        agentDirOverride: this.options.runtimes.options.agentDirOverride
-      })
-    );
+    return this.providerAuth;
   }
 
   get port(): number {
@@ -180,8 +188,20 @@ export class PiWebHttpServer {
 
   async close(): Promise<void> {
     this.wsServer.closeAll();
+    const s = this.server as http.Server & {
+      closeIdleConnections?: () => void;
+      closeAllConnections?: () => void;
+    };
     await new Promise<void>((resolveClose) => {
-      this.server.close(() => resolveClose());
+      const forceTimer = setTimeout(() => {
+        s.closeAllConnections?.();
+      }, 150);
+      forceTimer.unref();
+      s.close(() => {
+        clearTimeout(forceTimer);
+        resolveClose();
+      });
+      s.closeIdleConnections?.();
     });
   }
 
@@ -199,7 +219,23 @@ export class PiWebHttpServer {
     ].join("; ");
   }
 
+  private checkBuildStatus(): { buildId: string; currentBuildId: string; staleBuild: boolean } {
+    const currentBuildId = this.options.getCurrentBuildId
+      ? this.options.getCurrentBuildId()
+      : computeServerBuildId();
+    const staleBuild =
+      this.startupBuildId !== "unknown" &&
+      currentBuildId !== "unknown" &&
+      this.startupBuildId !== currentBuildId;
+    return {
+      buildId: this.startupBuildId,
+      currentBuildId,
+      staleBuild
+    };
+  }
+
   private getStatusPayload(): DaemonStatusPayload {
+    const build = this.checkBuildStatus();
     return {
       running: true,
       pid: process.pid,
@@ -209,6 +245,10 @@ export class PiWebHttpServer {
       piVersion: this.options.piVersion,
       startedAt: this.options.startedAt,
       idleTimeoutMs: this.options.runtimes.options.idleTimeoutMs,
+      buildId: build.buildId,
+      currentBuildId: build.currentBuildId,
+      staleBuild: build.staleBuild,
+      canRestart: Boolean(this.options.onRequestRestart),
       projects: this.options.runtimes.getProjects(),
       activeSessions: this.options.runtimes.getActiveSummaries(),
       busySessions: this.options.runtimes.getBusySummaries()
@@ -271,6 +311,7 @@ export class PiWebHttpServer {
       sendJson(res, 200, {
         ok: true,
         instanceId: this.options.instanceId,
+        buildId: this.startupBuildId,
         pid: process.pid,
         port: this.boundPort,
         piBin: this.options.piBin,
@@ -389,11 +430,17 @@ export class PiWebHttpServer {
       }
       const cookies = parseCookieHeader(req.headers.cookie);
       const session = this.options.auth.getBrowserSession(cookies.pi_web_sid);
+      const build = this.checkBuildStatus();
+      const buildMeta = {
+        buildId: build.buildId,
+        staleBuild: build.staleBuild,
+        canRestart: Boolean(this.options.onRequestRestart)
+      };
       if (!session) {
-        sendJson(res, 200, { authenticated: false });
+        sendJson(res, 200, { authenticated: false, ...buildMeta });
         return;
       }
-      sendJson(res, 200, { authenticated: true, csrfToken: session.csrfToken });
+      sendJson(res, 200, { authenticated: true, csrfToken: session.csrfToken, ...buildMeta });
       return;
     }
 
@@ -427,6 +474,37 @@ export class PiWebHttpServer {
       setImmediate(() => {
         void this.options.onRequestStop();
       });
+      return;
+    }
+
+    if (path === "/api/service/restart" && method === "POST") {
+      const body = await readJsonBody(req);
+      const confirmRestart = Boolean(body.confirm);
+      const busy = this.options.runtimes.getBusySummaries();
+      if (!confirmRestart) {
+        sendJson(res, 400, { error: "重启服务需要明确确认", busySessions: busy });
+        return;
+      }
+      if (!this.options.onRequestRestart) {
+        sendJson(res, 409, {
+          error: "当前运行模式不支持页面内重启，请在终端运行 pi-web restart。"
+        });
+        return;
+      }
+      if (busy.length > 0 && !body.force) {
+        sendJson(res, 409, {
+          error: "当前仍有运行中或等待确认的会话任务",
+          busySessions: busy
+        });
+        return;
+      }
+      const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
+      const handoffCode = crypto.randomBytes(24).toString("base64url");
+      const restartHandler = this.options.onRequestRestart;
+      sendJson(res, 200, { restarting: true, handoffCode, url: this.baseUrl });
+      setTimeout(() => {
+        void restartHandler({ handoffCode, projectId });
+      }, 40).unref();
       return;
     }
 

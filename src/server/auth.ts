@@ -65,6 +65,20 @@ export class AuthManager {
     return { handoffCode, pairingCode, expiresAt };
   }
 
+  /**
+   * Pre-registers a high-entropy single-use handoff code provisioned before a daemon restart.
+   */
+  seedHandoff(handoffCode: string, projectId?: string, ttlMs = 30_000): void {
+    const clean = handoffCode.trim();
+    if (!clean) return;
+    this.pruneExpiredHandoffs();
+    const pairingCode = generatePairingCode();
+    const expiresAt = Date.now() + Math.max(5_000, ttlMs);
+    const record: PendingHandoff = { handoffCode: clean, pairingCode, projectId, expiresAt };
+    this.handoffs.set(clean, record);
+    this.pairingIndex.set(pairingCode, clean);
+  }
+
   exchangeCode(submittedCode: string): { session: BrowserSession; projectId?: string } | null {
     this.pruneExpiredHandoffs();
     const trimmed = submittedCode.trim();

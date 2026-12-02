@@ -35,6 +35,22 @@ function readJsonObject(filePath: string): Record<string, unknown> {
   }
 }
 
+function readJsonObjectForWrite(filePath: string, label: string): Record<string, unknown> {
+  if (!existsSync(filePath)) return {};
+  const raw = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+  if (!raw.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${label} JSON 格式无效，已中止写入以免覆盖原配置`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${label} JSON 格式无效，已中止写入以免覆盖原配置`);
+  }
+  return parsed as Record<string, unknown>;
+}
+
 function ensureDir(dir: string): void {
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -87,7 +103,7 @@ export function writePiModelSettings(
   const agentDir = resolveAgentDir(agentDirOverride);
   ensureDir(agentDir);
   const settingsPath = join(agentDir, "settings.json");
-  const current = readJsonObject(settingsPath);
+  const current = readJsonObjectForWrite(settingsPath, "settings.json");
 
   if (patch.enabledModels !== undefined) {
     const deduped: string[] = [];
@@ -195,11 +211,21 @@ export function readCustomProvidersSafe(agentDirOverride?: string): SafeCustomPr
       });
     }
 
+    const baseUrl = typeof cfg.baseUrl === "string" ? cfg.baseUrl.trim() : "";
+    const api = typeof cfg.api === "string" && cfg.api.trim() ? cfg.api.trim() : undefined;
+    const hasCustomEndpoint =
+      Boolean(baseUrl) ||
+      models.length > 0 ||
+      Boolean(api) ||
+      keyInfo.hasApiKey ||
+      headerKeys.length > 0;
+    if (!hasCustomEndpoint) continue;
+
     list.push({
       providerId,
       name: typeof cfg.name === "string" && cfg.name.trim() ? cfg.name.trim() : undefined,
-      baseUrl: typeof cfg.baseUrl === "string" ? cfg.baseUrl : "",
-      api: typeof cfg.api === "string" ? cfg.api : undefined,
+      baseUrl,
+      api,
       authHeader: typeof cfg.authHeader === "boolean" ? cfg.authHeader : undefined,
       hasApiKey: keyInfo.hasApiKey,
       apiKeyHint: keyInfo.apiKeyHint,
@@ -239,7 +265,7 @@ export function upsertCustomProvider(
   const agentDir = resolveAgentDir(agentDirOverride);
   ensureDir(agentDir);
   const modelsPath = join(agentDir, "models.json");
-  const doc = readJsonObject(modelsPath);
+  const doc = readJsonObjectForWrite(modelsPath, "models.json");
   if (!doc.$schema) {
     doc.$schema = "https://pi.dev/schemas/models.schema.json";
   }
@@ -314,13 +340,30 @@ export function deleteCustomProvider(
   const modelsPath = join(agentDir, "models.json");
   if (!existsSync(modelsPath)) return [];
 
-  const doc = readJsonObject(modelsPath);
+  const doc = readJsonObjectForWrite(modelsPath, "models.json");
   const providers =
     doc.providers && typeof doc.providers === "object" && !Array.isArray(doc.providers)
       ? ({ ...(doc.providers as Record<string, unknown>) })
       : {};
-  delete providers[cleanId];
-  doc.providers = providers;
+  const existing = providers[cleanId];
+  if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+    const copy = { ...(existing as Record<string, unknown>) };
+    for (const key of ["baseUrl", "api", "apiKey", "authHeader", "headers", "models", "name", "compat"]) {
+      delete copy[key];
+    }
+    if (Object.keys(copy).length > 0) {
+      providers[cleanId] = copy;
+    } else {
+      delete providers[cleanId];
+    }
+  } else {
+    delete providers[cleanId];
+  }
+  if (Object.keys(providers).length > 0) {
+    doc.providers = providers;
+  } else {
+    delete doc.providers;
+  }
   writeAtomicSecure(modelsPath, JSON.stringify(doc, null, 2) + "\n");
   return readCustomProvidersSafe(agentDirOverride);
 }
@@ -351,7 +394,7 @@ export function setModelContextWindowOverride(
   const normalizedWindow = contextWindow === null ? null : Math.round(contextWindow);
   const agentDir = resolveAgentDir(agentDirOverride);
   const modelsPath = join(agentDir, "models.json");
-  const doc = readJsonObject(modelsPath);
+  const doc = readJsonObjectForWrite(modelsPath, "models.json");
   if (!doc.$schema) {
     doc.$schema = "https://pi.dev/schemas/models.schema.json";
   }

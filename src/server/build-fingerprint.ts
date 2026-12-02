@@ -1,0 +1,61 @@
+import crypto from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SERVER_FILES = [
+  "daemon",
+  "server/http-server",
+  "server/runtime-manager",
+  "server/session-runtime",
+  "server/turn-aggregator",
+  "pi/settings-store"
+] as const;
+
+/**
+ * Computes a deterministic 16-char fingerprint of the current pi-web server & web entry files.
+ * Works both from compiled `dist/` and source `src/` (e.g., vitest) so CLI & running daemon
+ * can reliably detect code rebuilds or upgrades on disk.
+ */
+export function computeServerBuildId(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const codeRoot = resolve(here, "..");
+  const pkgRoot = resolve(codeRoot, "..");
+
+  const hash = crypto.createHash("sha256");
+  let hashedCount = 0;
+
+  const pkgPath = join(pkgRoot, "package.json");
+  if (existsSync(pkgPath)) {
+    hash.update("package.json\0");
+    hash.update(readFileSync(pkgPath));
+    hashedCount++;
+  }
+
+  for (const base of SERVER_FILES) {
+    const jsPath = join(codeRoot, `${base}.js`);
+    const tsPath = join(codeRoot, `${base}.ts`);
+    const target = existsSync(jsPath) ? jsPath : existsSync(tsPath) ? tsPath : null;
+    if (target) {
+      hash.update(`${base}\0`);
+      hash.update(readFileSync(target));
+      hashedCount++;
+    }
+  }
+
+  const htmlCandidates = [
+    join(pkgRoot, "dist", "web", "index.html"),
+    join(codeRoot, "web", "index.html")
+  ];
+  for (const htmlPath of htmlCandidates) {
+    if (existsSync(htmlPath)) {
+      hash.update("web/index.html\0");
+      hash.update(readFileSync(htmlPath));
+      hashedCount++;
+      break;
+    }
+  }
+
+  if (hashedCount === 0) return "unknown";
+  return hash.digest("hex").slice(0, 16);
+}

@@ -1,6 +1,7 @@
 import type {
   ImageContent,
   Turn,
+  TurnMetrics,
   TurnStatus,
   TurnThinkingBlock,
   TurnToolCall
@@ -8,6 +9,30 @@ import type {
 
 const MAX_TOOL_BUFFER_BYTES = 256 * 1024;
 const PREVIEW_BYTES = 4 * 1024;
+
+const PI_IMAGE_DIM_NOTE_RE =
+  /\r?\n?\[Image:\s*original\s+\d+x\d+,\s*displayed\s+at\s+\d+x\d+\.\s*Multiply\s+coordinates\s+by\s+[\d.]+\s+to\s+map\s+to\s+original\s+image\.\]/g;
+
+/**
+ * Removes Pi's internal resized-image coordinate instruction note from displayed user text.
+ */
+export function stripPiImageDimensionNotes(text: string): string {
+  return text
+    .replace(PI_IMAGE_DIM_NOTE_RE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function extractUsageNumbers(rawUsage: unknown): { output: number; reasoning: number } {
+  if (!rawUsage || typeof rawUsage !== "object") return { output: 0, reasoning: 0 };
+  const rec = rawUsage as Record<string, unknown>;
+  const rawOut = typeof rec.output === "number" && Number.isFinite(rec.output) && rec.output > 0 ? Math.round(rec.output) : 0;
+  const rawReas =
+    typeof rec.reasoning === "number" && Number.isFinite(rec.reasoning) && rec.reasoning > 0
+      ? Math.round(rec.reasoning)
+      : 0;
+  return { output: rawOut, reasoning: rawReas };
+}
 
 function extractTextContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -136,21 +161,40 @@ function recomputeStats(turn: Turn): void {
  * - Only exposes thinking blocks actually provided by Pi (never synthesizes hidden thinking).
  */
 export class TurnAggregator {
+  private readonly nowMs: () => number;
   private turns: Turn[] = [];
   private toolOutputs = new Map<string, { fullBuffered: string; totalBytes: number; truncated: boolean }>();
   private turnSeq = 0;
   private activeTurnId: string | null = null;
+  private awaitingOptimisticUserMessage = false;
+  private activeStepTiming: { startMs: number; firstTokenMs: number | null; lastTokenMs: number | null } | null = null;
+  private turnTimingAccum = new Map<
+    string,
+    {
+      outputTokens: number;
+      reasoningTokens: number;
+      decodeDurationMs: number;
+      llmDurationMs: number;
+      ttftMs?: number;
+      llmCallCount: number;
+    }
+  >();
   private streamingTextBlocks = new Map<number, string>();
   private streamingThinkingBlocks = new Map<number, string>();
   private completedTextPrefix = "";
   private activeMessageHasFinalized = false;
+
+  constructor(options?: { nowMs?: () => number }) {
+    this.nowMs = options?.nowMs ?? (() => performance.now());
+  }
 
   getTurns(): Turn[] {
     return this.turns.map((t) => ({
       ...t,
       thinkingBlocks: t.thinkingBlocks.map((b) => ({ ...b })),
       toolCalls: t.toolCalls.map((tc) => ({ ...tc })),
-      stats: { ...t.stats }
+      stats: { ...t.stats },
+      ...(t.metrics ? { metrics: { ...t.metrics } } : {})
     }));
   }
 
@@ -193,6 +237,9 @@ export class TurnAggregator {
     this.turns = [];
     this.toolOutputs.clear();
     this.activeTurnId = null;
+    this.awaitingOptimisticUserMessage = false;
+    this.activeStepTiming = null;
+    this.turnTimingAccum.clear();
     this.streamingTextBlocks.clear();
     this.streamingThinkingBlocks.clear();
     this.completedTextPrefix = "";
@@ -217,7 +264,7 @@ export class TurnAggregator {
       if (role === "user") {
         finalizePrevious();
         current = this.createTurn(
-          extractTextContent(msg.content),
+          stripPiImageDimensionNotes(extractTextContent(msg.content)),
           extractImagesContent(msg.content),
           ts,
           "user"
@@ -319,6 +366,20 @@ export class TurnAggregator {
         if (textParts.length > 0) {
           const joined = textParts.join("");
           current.assistantText = current.assistantText ? `${current.assistantText}\n\n${joined}` : joined;
+        }
+        const { output: histOut, reasoning: histReas } = extractUsageNumbers(msg.usage);
+        if (histOut > 0) {
+          const prevMetrics: TurnMetrics = current.metrics ?? {
+            outputTokens: 0,
+            llmCallCount: 0
+          };
+          const nextReasoning = (prevMetrics.reasoningTokens ?? 0) + histReas;
+          current.metrics = {
+            ...prevMetrics,
+            outputTokens: prevMetrics.outputTokens + histOut,
+            ...(nextReasoning > 0 ? { reasoningTokens: nextReasoning } : {}),
+            llmCallCount: prevMetrics.llmCallCount + 1
+          };
         }
         const stopReason = typeof msg.stopReason === "string" ? msg.stopReason : "stop";
         if (stopReason === "aborted") {
@@ -442,13 +503,20 @@ export class TurnAggregator {
    */
   beginOptimisticTurn(promptText: string, images?: ImageContent[]): Turn {
     const existing = this.getActiveTurn();
-    if (existing && existing.userMessage.text === promptText && existing.status === "running") {
+    if (
+      existing &&
+      existing.status === "running" &&
+      this.awaitingOptimisticUserMessage &&
+      existing.userMessage.text === promptText
+    ) {
       return existing;
     }
     const now = Date.now();
     const turn = this.createTurn(promptText, images, now, "user");
     this.turns.push(turn);
     this.activeTurnId = turn.id;
+    this.awaitingOptimisticUserMessage = true;
+    this.activeStepTiming = null;
     this.streamingTextBlocks.clear();
     this.streamingThinkingBlocks.clear();
     this.completedTextPrefix = "";
@@ -479,49 +547,84 @@ export class TurnAggregator {
     turn.completedAt = Date.now();
     recomputeStats(turn);
     this.activeTurnId = null;
+    this.awaitingOptimisticUserMessage = false;
+    this.activeStepTiming = null;
     return turn;
   }
 
   /**
-   * Process one Pi `JsonAgentSessionEvent`. Returns an optional incremental delta or updated turn.
+   * Process one Pi `JsonAgentSessionEvent`. Returns an optional incremental delta, updated turn,
+   * and/or finalized previous turn when a mid-run steer/followUp starts a new turn.
    */
   applyPiEvent(event: Record<string, unknown>): {
     textDelta?: { turnId: string; delta: string };
     updatedTurn?: Turn;
+    finalizedTurn?: Turn;
   } {
     const type = typeof event.type === "string" ? event.type : "";
 
     if (type === "message_start" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
       if (msg.role === "user") {
-        const text = extractTextContent(msg.content);
+        const cleanedText = stripPiImageDimensionNotes(extractTextContent(msg.content));
         const images = extractImagesContent(msg.content);
         const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
         const active = this.getActiveTurn();
-        // Reuse optimistic turn if it matches the first user message of the run
-        if (active && active.status === "running" && active.assistantText === "" && active.toolCalls.length === 0 && active.userMessage.text === text) {
+        // Reuse optimistic turn for the current run even if Pi normalized/resized image metadata
+        const canBindOptimistic =
+          active &&
+          active.status === "running" &&
+          active.assistantText === "" &&
+          active.toolCalls.length === 0 &&
+          active.thinkingBlocks.length === 0 &&
+          (this.awaitingOptimisticUserMessage || active.userMessage.text === cleanedText);
+        if (canBindOptimistic) {
+          this.awaitingOptimisticUserMessage = false;
           active.userMessage.timestamp = ts;
+          if (!active.userMessage.text.trim() && cleanedText) {
+            active.userMessage.text = cleanedText;
+          }
+          if (images?.length) {
+            active.userMessage.images = images;
+          }
           return { updatedTurn: active };
         }
         // New turn (e.g. from steer/followUp queued message)
+        this.awaitingOptimisticUserMessage = false;
+        let finalizedTurn: Turn | undefined;
         if (active && active.status === "running") {
           active.status = "completed";
           active.completedAt = Date.now();
           active.liveStatusText = "";
           recomputeStats(active);
+          finalizedTurn = {
+            ...active,
+            thinkingBlocks: active.thinkingBlocks.map((b) => ({ ...b })),
+            toolCalls: active.toolCalls.map((tc) => ({ ...tc })),
+            stats: { ...active.stats },
+            ...(active.metrics ? { metrics: { ...active.metrics } } : {})
+          };
         }
-        const turn = this.createTurn(text, images, ts, "user");
+        const turn = this.createTurn(cleanedText, images, ts, "user");
         this.turns.push(turn);
         this.activeTurnId = turn.id;
+        this.activeStepTiming = null;
         this.streamingTextBlocks.clear();
         this.streamingThinkingBlocks.clear();
         this.completedTextPrefix = "";
         this.activeMessageHasFinalized = false;
-        return { updatedTurn: turn };
+        return { finalizedTurn, updatedTurn: turn };
       }
 
       if (msg.role === "assistant") {
+        this.awaitingOptimisticUserMessage = false;
+        this.activeStepTiming = {
+          startMs: this.nowMs(),
+          firstTokenMs: null,
+          lastTokenMs: null
+        };
         const turn = this.getActiveTurn() ?? this.beginOptimisticTurn("(恢复的运行)");
+        this.awaitingOptimisticUserMessage = false;
         this.streamingTextBlocks.clear();
         this.streamingThinkingBlocks.clear();
         this.completedTextPrefix = turn.assistantText;
@@ -539,6 +642,19 @@ export class TurnAggregator {
       const ame = event.assistantMessageEvent as Record<string, unknown>;
       const subType = typeof ame.type === "string" ? ame.type : "";
       const contentIndex = typeof ame.contentIndex === "number" ? ame.contentIndex : 0;
+
+      const isTokenArrival =
+        (subType === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
+        (subType === "thinking_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
+        (subType === "toolcall_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
+        subType === "toolcall_start";
+      if (isTokenArrival && this.activeStepTiming) {
+        const now = this.nowMs();
+        if (this.activeStepTiming.firstTokenMs === null) {
+          this.activeStepTiming.firstTokenMs = now;
+        }
+        this.activeStepTiming.lastTokenMs = now;
+      }
 
       if (subType === "text_delta" && typeof ame.delta === "string") {
         const prev = this.streamingTextBlocks.get(contentIndex) ?? "";
@@ -603,6 +719,9 @@ export class TurnAggregator {
     if (type === "message_end" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
       if (msg.role !== "assistant") return {};
+      const endMs = this.nowMs();
+      const timing = this.activeStepTiming;
+      this.activeStepTiming = null;
       const turn = this.getActiveTurn();
       if (!turn) return {};
 
@@ -636,6 +755,56 @@ export class TurnAggregator {
       if (stopReason === "error") {
         turn.errorMessage = typeof msg.errorMessage === "string" ? msg.errorMessage : "模型调用出错";
       }
+
+      // Accumulate authoritative usage.output + pure decode timing (excluding TTFT and tool execution time)
+      const { output: stepOutput, reasoning: stepReasoning } = extractUsageNumbers(msg.usage);
+      if (stepOutput > 0) {
+        const acc = this.turnTimingAccum.get(turn.id) ?? {
+          outputTokens: 0,
+          reasoningTokens: 0,
+          decodeDurationMs: 0,
+          llmDurationMs: 0,
+          llmCallCount: 0
+        };
+        acc.outputTokens += stepOutput;
+        acc.reasoningTokens += stepReasoning;
+        acc.llmCallCount += 1;
+
+        if (timing) {
+          const stepLlmMs = Math.max(0, endMs - timing.startMs);
+          if (acc.ttftMs === undefined && timing.firstTokenMs !== null) {
+            acc.ttftMs = Math.round(Math.max(0, timing.firstTokenMs - timing.startMs));
+          }
+          const rawDecodeMs =
+            timing.firstTokenMs !== null ? Math.max(0, endMs - timing.firstTokenMs) : 0;
+          const effectiveDecodeMs =
+            rawDecodeMs >= 50 ? rawDecodeMs : stepLlmMs >= 50 ? stepLlmMs : 0;
+          acc.decodeDurationMs += effectiveDecodeMs;
+          acc.llmDurationMs += stepLlmMs >= 50 ? stepLlmMs : effectiveDecodeMs;
+        }
+        this.turnTimingAccum.set(turn.id, acc);
+
+        const decodeTps =
+          acc.decodeDurationMs >= 50
+            ? Number((acc.outputTokens / (acc.decodeDurationMs / 1000)).toFixed(1))
+            : undefined;
+        const e2eTps =
+          acc.llmDurationMs >= 50
+            ? Number((acc.outputTokens / (acc.llmDurationMs / 1000)).toFixed(1))
+            : undefined;
+
+        turn.metrics = {
+          outputTokens: acc.outputTokens,
+          ...(acc.reasoningTokens > 0 ? { reasoningTokens: acc.reasoningTokens } : {}),
+          ...(decodeTps !== undefined ? { decodeTps } : {}),
+          ...(e2eTps !== undefined ? { e2eTps } : {}),
+          ...(acc.ttftMs !== undefined ? { ttftMs: acc.ttftMs } : {}),
+          ...(acc.decodeDurationMs > 0 ? { decodeDurationMs: Math.round(acc.decodeDurationMs) } : {}),
+          ...(acc.llmDurationMs > 0 ? { llmDurationMs: Math.round(acc.llmDurationMs) } : {}),
+          llmCallCount: acc.llmCallCount
+        };
+      }
+
       recomputeStats(turn);
       return { updatedTurn: turn };
     }
@@ -717,6 +886,8 @@ export class TurnAggregator {
     }
 
     if (type === "agent_settled") {
+      this.awaitingOptimisticUserMessage = false;
+      this.activeStepTiming = null;
       const turn = this.getActiveTurn();
       if (!turn) return {};
       const aborted = Boolean(event.aborted);

@@ -47,8 +47,10 @@ import {
   removeProjectFolder,
   renameSession,
   respondExtensionDialog,
+  restartService,
   resumeProjectSession,
   sendPrompt,
+  setApiErrorListeners,
   updateModelContextWindow,
   updateProject
 } from "./lib/api";
@@ -117,6 +119,11 @@ export function App() {
     tab: "appearance"
   });
   const [serviceStopped, setServiceStopped] = useState(false);
+  const [staleService, setStaleService] = useState<{ detected: boolean; canRestart: boolean }>({
+    detected: false,
+    canRestart: false
+  });
+  const [serviceRestarting, setServiceRestarting] = useState(false);
   const [toasts, setToasts] = useState<ExtensionNotification[]>([]);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
@@ -132,6 +139,7 @@ export function App() {
   const lastPromotedToastIdRef = useRef<string>("");
   const draftSeqRef = useRef(0);
   const wbReqSeqRef = useRef(0);
+  const restartingRef = useRef(false);
 
   const dismissToast = useCallback((id: string) => {
     const timer = toastTimersRef.current.get(id);
@@ -421,6 +429,10 @@ export function App() {
       try {
         const status = await checkAuthSession();
         if (cancelled) return;
+        setStaleService({
+          detected: Boolean(status.staleBuild),
+          canRestart: Boolean(status.canRestart)
+        });
         if (status.authenticated) {
           setAuthState("authenticated");
           await loadWorkspace(hash.project);
@@ -436,6 +448,47 @@ export function App() {
       cancelled = true;
     };
   }, [loadWorkspace]);
+
+  useEffect(() => {
+    setApiErrorListeners({
+      onRouteNotFound: () => {
+        setStaleService((prev) => ({ detected: true, canRestart: prev.canRestart }));
+      },
+      onUnauthorized: () => {
+        if (restartingRef.current || serviceStopped) return;
+        void checkAuthSession()
+          .then((st) => {
+            setStaleService({
+              detected: Boolean(st.staleBuild),
+              canRestart: Boolean(st.canRestart)
+            });
+            if (!st.authenticated && !restartingRef.current) {
+              setAuthError("本地后台服务已重启或会话已失效，请在终端运行 pi-web 或输入新配对码重新连接。");
+              setAuthState("unauthenticated");
+            }
+          })
+          .catch(() => {});
+      }
+    });
+    return () => setApiErrorListeners({});
+  }, [serviceStopped]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || serviceStopped) return;
+    const onFocus = () => {
+      if (restartingRef.current) return;
+      void checkAuthSession()
+        .then((st) => {
+          setStaleService({
+            detected: Boolean(st.staleBuild),
+            canRestart: Boolean(st.canRestart)
+          });
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [authState, serviceStopped]);
 
   const activeSessionKey = snapshot?.sessionKey || "";
 
@@ -732,6 +785,45 @@ export function App() {
     }
   };
 
+  const handleRestartService = async (force = false) => {
+    if (restartingRef.current) return;
+    restartingRef.current = true;
+    setServiceRestarting(true);
+    try {
+      const res = await restartService(force, currentProjectId || undefined);
+      pushToast("正在重启本地后台服务，请稍候…", "info");
+      await new Promise((r) => window.setTimeout(r, 400));
+
+      const deadline = Date.now() + 12_000;
+      let reconnected = false;
+      while (Date.now() < deadline) {
+        try {
+          await exchangeAuthCode(res.handoffCode);
+          reconnected = true;
+          break;
+        } catch {
+          await new Promise((r) => window.setTimeout(r, 250));
+        }
+      }
+
+      if (reconnected) {
+        window.location.reload();
+      } else {
+        setAuthError("后台服务已重启，请在终端运行 pi-web 或输入一次性配对码重新连接。");
+        setAuthState("unauthenticated");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "重启服务失败";
+      pushToast(msg, "error");
+      if (msg.includes("运行中或等待确认")) {
+        setSettingsModal({ open: true, tab: "service" });
+      }
+    } finally {
+      restartingRef.current = false;
+      setServiceRestarting(false);
+    }
+  };
+
   const openFileInWorkbench = useCallback(
     (rawFilePath: string) => {
       const currentProj = projects.find((p) => p.projectId === currentProjectId);
@@ -866,6 +958,15 @@ export function App() {
 
   const extEntries = Object.entries(snapshot.extensionStatuses);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
+  const latestTurnMetrics = (() => {
+    for (let i = snapshot.turns.length - 1; i >= 0; i--) {
+      const t = snapshot.turns[i];
+      if (t && t.status !== "running" && t.metrics?.decodeTps !== undefined) {
+        return t.metrics;
+      }
+    }
+    return undefined;
+  })();
   const shellClasses = [
     "app-shell",
     sidebarCollapsed ? "sidebar-collapsed" : "",
@@ -919,6 +1020,39 @@ export function App() {
           onOpenServiceDialog={() => setSettingsModal({ open: true, tab: "service" })}
         />
 
+        {staleService.detected ? (
+          <div class="top-notice warn" role="status">
+            <span class="top-notice-content">
+              <AlertIcon />
+              <span>
+                {staleService.canRestart
+                  ? "检测到本地 pi-web 已更新，当前后台进程仍在运行旧版本（可能导致新功能接口不可用）。"
+                  : "当前后台进程仍在运行旧版本；请在终端执行 pi-web restart（或 pi-web stop && pi-web）后刷新页面。"}
+              </span>
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+              {staleService.canRestart ? (
+                <button
+                  type="button"
+                  class="btn-primary"
+                  disabled={serviceRestarting}
+                  onClick={() => void handleRestartService(false)}
+                >
+                  {serviceRestarting ? "正在重启…" : "立即重启服务"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="btn-secondary"
+                  onClick={() => window.location.reload()}
+                >
+                  刷新页面
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+
         {snapshot.trustNotice && snapshot.trustNotice.status === "untrusted_skipped" ? (
           <div class="top-notice warn" role="status">
             <span class="top-notice-content">
@@ -971,6 +1105,7 @@ export function App() {
           availableThinkingLevels={snapshot.availableThinkingLevels}
           updatingContextWindow={updatingContextWindow}
           stats={snapshot.stats}
+          latestTurnMetrics={latestTurnMetrics}
           commands={snapshot.commands}
           queue={snapshot.queue}
           widgets={snapshot.extensionWidgets}
@@ -1135,6 +1270,8 @@ export function App() {
           );
         }}
         onServiceStopped={() => setServiceStopped(true)}
+        onRestartService={handleRestartService}
+        serviceRestarting={serviceRestarting}
         onNotify={pushToast}
       />
     </div>

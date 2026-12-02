@@ -78,6 +78,10 @@ pi-web --no-open
 # Inspect daemon status, registered projects, and active/busy sessions
 pi-web status
 
+# Restart local daemon cleanly (applied automatically on updates when idle)
+pi-web restart
+pi-web restart --force
+
 # Stop local daemon (prompts for confirmation when tasks are running)
 pi-web stop
 pi-web stop --force

@@ -26,6 +26,36 @@ export function setCsrfToken(token: string): void {
   csrfToken = token;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+  readonly isRouteNotFound: boolean;
+  readonly isUnauthorized: boolean;
+
+  constructor(
+    message: string,
+    status: number,
+    opts?: { isRouteNotFound?: boolean; isUnauthorized?: boolean }
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.isRouteNotFound = Boolean(opts?.isRouteNotFound);
+    this.isUnauthorized = Boolean(opts?.isUnauthorized);
+  }
+}
+
+let apiErrorListeners: {
+  onRouteNotFound?: () => void;
+  onUnauthorized?: () => void;
+} = {};
+
+export function setApiErrorListeners(listeners: {
+  onRouteNotFound?: () => void;
+  onUnauthorized?: () => void;
+}): void {
+  apiErrorListeners = listeners;
+}
+
 async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
@@ -40,13 +70,38 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(url, { ...init, headers, credentials: "same-origin" });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+    const rawErr = (data as { error?: string }).error || "";
+    if (res.status === 404 && rawErr === "API route not found") {
+      apiErrorListeners.onRouteNotFound?.();
+      throw new ApiError(
+        "本地后台服务版本过旧（缺少该接口），请在终端运行 pi-web restart 重启服务后刷新页面",
+        404,
+        { isRouteNotFound: true }
+      );
+    }
+    if (res.status === 401 && url !== "/api/auth/exchange") {
+      apiErrorListeners.onUnauthorized?.();
+      throw new ApiError(rawErr || "访问凭证已失效，请重新连接", 401, { isUnauthorized: true });
+    }
+    throw new ApiError(rawErr || `请求失败 (${res.status})`, res.status);
   }
   return data as T;
 }
 
-export async function checkAuthSession(): Promise<{ authenticated: boolean; csrfToken?: string }> {
-  const res = await apiFetch<{ authenticated: boolean; csrfToken?: string }>("/api/auth/session");
+export async function checkAuthSession(): Promise<{
+  authenticated: boolean;
+  csrfToken?: string;
+  buildId?: string;
+  staleBuild?: boolean;
+  canRestart?: boolean;
+}> {
+  const res = await apiFetch<{
+    authenticated: boolean;
+    csrfToken?: string;
+    buildId?: string;
+    staleBuild?: boolean;
+    canRestart?: boolean;
+  }>("/api/auth/session");
   if (res.csrfToken) setCsrfToken(res.csrfToken);
   return res;
 }
@@ -285,6 +340,16 @@ export function stopService(force: boolean): Promise<{ stopping: boolean }> {
   return apiFetch("/api/service/stop", {
     method: "POST",
     body: JSON.stringify({ confirm: true, force })
+  });
+}
+
+export function restartService(
+  force: boolean,
+  projectId?: string
+): Promise<{ restarting: boolean; handoffCode: string; url: string }> {
+  return apiFetch("/api/service/restart", {
+    method: "POST",
+    body: JSON.stringify({ confirm: true, force, projectId })
   });
 }
 

@@ -8,7 +8,8 @@ import type {
   SafeModelInfo,
   SafeSessionStats,
   SessionQueueState,
-  ThinkingLevel
+  ThinkingLevel,
+  TurnMetrics
 } from "@shared/types";
 import { applySlashCommand, detectTuiOnlyCommand, findSlashTrigger } from "../lib/commands";
 import { ContextMeter } from "./ContextMeter";
@@ -28,6 +29,7 @@ interface ComposerProps {
   availableThinkingLevels: ThinkingLevel[];
   updatingContextWindow?: boolean;
   stats?: SafeSessionStats;
+  latestTurnMetrics?: TurnMetrics;
   commands: SafeCommandInfo[];
   queue: SessionQueueState;
   widgets: ExtensionWidget[];
@@ -59,6 +61,7 @@ export function Composer({
   availableThinkingLevels,
   updatingContextWindow = false,
   stats,
+  latestTurnMetrics,
   commands,
   queue,
   widgets,
@@ -474,6 +477,7 @@ export function Composer({
 
               <ContextMeter
                 stats={stats}
+                latestTurnMetrics={latestTurnMetrics}
                 contextWindowFallback={model?.contextWindow}
                 isStreaming={isStreaming}
                 isCompacting={isCompacting}

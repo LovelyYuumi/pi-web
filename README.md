@@ -101,6 +101,10 @@ pi-web --no-open
 # 查看本地服务状态、已打开项目与运行中会话
 pi-web status
 
+# 重启本地后台服务（更新版本或配置后生效；存在运行中任务时会提示确认）
+pi-web restart
+pi-web restart --force
+
 # 停止本地服务（存在运行中任务时会先提示确认）
 pi-web stop
 pi-web stop --force

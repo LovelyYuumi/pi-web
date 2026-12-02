@@ -351,3 +351,20 @@ export function PaletteIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function BoltIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M9.2 1.8 4 8.8h4l-1.2 5.4L12 7.2H8z" />
+    </svg>
+  );
+}
+
+export function InfoIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="5.6" />
+      <path d="M8 7.3v3.5M8 5.2h.01" />
+    </svg>
+  );
+}

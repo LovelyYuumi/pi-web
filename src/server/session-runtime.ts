@@ -411,6 +411,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const res = this.aggregator.applyPiEvent(event);
+    if (res.finalizedTurn) {
+      this.emitWs({
+        type: "turn_upsert",
+        sessionKey: this.sessionKey,
+        seq: this.nextSeq(),
+        turn: res.finalizedTurn,
+        statusLabel: this.computeStatusLabel(),
+        isStreaming: this.isStreaming,
+        isCompacting: this.isCompacting,
+        isRetrying: this.isRetrying
+      });
+    }
     if (res.textDelta) {
       this.emitWs({
         type: "turn_delta",
@@ -927,8 +939,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (Array.isArray(levelsRes?.levels)) {
       this.availableThinkingLevels = levelsRes.levels;
     }
-    const state = await this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" });
+    const [state, stats] = await Promise.all([
+      this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
+      this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" }).catch(() => undefined)
+    ]);
     if (state) this.applyRpcState(state);
+    if (stats) this.stats = stats;
     this.emitWs({
       type: "state_patch",
       sessionKey: this.sessionKey,
@@ -936,7 +952,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       patch: {
         model: this.model,
         thinkingLevel: this.thinkingLevel,
-        availableThinkingLevels: this.availableThinkingLevels
+        availableThinkingLevels: this.availableThinkingLevels,
+        stats: this.stats
       }
     });
     if (!this.model) throw new Error("切换模型失败");
@@ -1018,11 +1035,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.pendingReloadAfterIdle = false;
     const prevModel = this.model;
     const prevThinking = this.thinkingLevel;
-    const hadPersistedFile = Boolean(this.sessionFile);
     await this.recover();
 
-    // Preserve active model/thinking selection across hot-reloads on unsaved draft sessions
-    if (!hadPersistedFile && prevModel) {
+    // Preserve active model/thinking selection across hot-reloads on both draft and persisted sessions
+    if (prevModel) {
       const stillExists = this.availableModels.some(
         (m) => m.provider === prevModel.provider && m.id === prevModel.id
       );

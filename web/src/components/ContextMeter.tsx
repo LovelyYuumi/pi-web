@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { SafeSessionStats } from "@shared/types";
+import type { SafeSessionStats, TurnMetrics } from "@shared/types";
 import { CompressIcon } from "./Icons";
 
 interface ContextMeterProps {
   stats?: SafeSessionStats;
+  latestTurnMetrics?: TurnMetrics;
   contextWindowFallback?: number;
   isStreaming: boolean;
   isCompacting: boolean;
@@ -19,6 +20,7 @@ function formatTokenCount(n: number | null | undefined): string {
 
 export function ContextMeter({
   stats,
+  latestTurnMetrics,
   contextWindowFallback,
   isStreaming,
   isCompacting,
@@ -193,6 +195,14 @@ export function ContextMeter({
                 {stats?.totalMessages ?? 0} 条 · {stats?.toolCalls ?? 0} 次
               </span>
             </div>
+            {latestTurnMetrics?.decodeTps !== undefined ? (
+              <div class="ctx-stats-row">
+                <span class="ctx-stats-label">
+                  <i class="ctx-dot dot-accent" /> 最近输出速度
+                </span>
+                <span class="ctx-stats-val">{latestTurnMetrics.decodeTps.toFixed(1)} tok/s</span>
+              </div>
+            ) : null}
             {stats && stats.cost > 0 ? (
               <div class="ctx-stats-row">
                 <span class="ctx-stats-label">

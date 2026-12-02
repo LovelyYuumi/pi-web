@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TurnAggregator } from "../../src/server/turn-aggregator.js";
+import { stripPiImageDimensionNotes, TurnAggregator } from "../../src/server/turn-aggregator.js";
 
 describe("TurnAggregator", () => {
   it("groups tool calls and thinking blocks into the turn, caps output, and supports chunked slicing", () => {
@@ -106,5 +106,194 @@ describe("TurnAggregator", () => {
     expect(turns[0]!.assistantText).toBe("已修改 a.ts");
     // Grounded tool call count, never claimed as "modified files count"
     expect(turns[0]!.summaryLabel).toBe("调用 1 次工具");
+  });
+
+  it("binds Pi resized-image dimension note to the existing optimistic turn without duplicating user bubbles", () => {
+    const agg = new TurnAggregator();
+    agg.beginOptimisticTurn("你能看到这张图片吗？分析下你对他的理解", [
+      { type: "image", data: "AAAA", mimeType: "image/png" }
+    ]);
+
+    const res = agg.applyPiEvent({
+      type: "message_start",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "你能看到这张图片吗？分析下你对他的理解" },
+          {
+            type: "text",
+            text: "[Image: original 3292x2146, displayed at 2000x1304. Multiply coordinates by 1.65 to map to original image.]"
+          },
+          { type: "image", data: "RESIZED", mimeType: "image/png" }
+        ],
+        timestamp: 2000
+      }
+    });
+
+    expect(res.finalizedTurn).toBeUndefined();
+    expect(res.updatedTurn).toBeDefined();
+    expect(agg.getTurns()).toHaveLength(1);
+    expect(agg.getTurns()[0]!.userMessage.text).toBe("你能看到这张图片吗？分析下你对他的理解");
+    expect(agg.getTurns()[0]!.userMessage.images?.[0]?.data).toBe("RESIZED");
+
+    expect(
+      stripPiImageDimensionNotes(
+        "你好\n[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]"
+      )
+    ).toBe("你好");
+  });
+
+  it("emits finalizedTurn alongside updatedTurn when steer/followUp starts a new turn mid-run", () => {
+    const agg = new TurnAggregator();
+    agg.beginOptimisticTurn("第一问");
+    agg.applyPiEvent({
+      type: "message_start",
+      message: { role: "user", content: "第一问", timestamp: 100 }
+    });
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+    agg.applyPiEvent({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "回答 1" }
+    });
+
+    const steerRes = agg.applyPiEvent({
+      type: "message_start",
+      message: { role: "user", content: "插话第二问", timestamp: 200 }
+    });
+    expect(steerRes.finalizedTurn).toBeDefined();
+    expect(steerRes.finalizedTurn!.status).toBe("completed");
+    expect(steerRes.updatedTurn!.userMessage.text).toBe("插话第二问");
+    expect(agg.getTurns()).toHaveLength(2);
+  });
+
+  it("computes accurate decode TPS & E2E TPS excluding TTFT and tool execution duration without double-counting reasoning", () => {
+    let now = 1000;
+    const agg = new TurnAggregator({ nowMs: () => now });
+    agg.beginOptimisticTurn("测速问题");
+    agg.applyPiEvent({ type: "message_start", message: { role: "user", content: "测速问题", timestamp: 100 } });
+
+    // Step 1: assistant starts at t=1000, first token at t=1500 (TTFT=500ms), toolcall ends at t=2000 (decode=500ms), output=40 (incl. 15 reasoning)
+    now = 1000;
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+    now = 1500;
+    agg.applyPiEvent({
+      type: "message_update",
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "think" }
+    });
+    now = 2000;
+    agg.applyPiEvent({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "thinking", thinking: "think" }],
+        usage: { output: 40, reasoning: 15 },
+        stopReason: "toolUse"
+      }
+    });
+
+    // Tool execution takes 15,000ms (must NOT count into LLM decode or E2E time!)
+    agg.applyPiEvent({ type: "tool_execution_start", toolCallId: "tc-1", toolName: "bash", args: { command: "sleep 15" } });
+    now = 17_000;
+    agg.applyPiEvent({
+      type: "tool_execution_end",
+      toolCallId: "tc-1",
+      toolName: "bash",
+      result: { content: [{ type: "text", text: "done" }] },
+      isError: false,
+      durationMs: 15000
+    });
+
+    // Step 2: assistant starts at t=17000, first token at t=17300 (300ms wait), ends at t=18800 (decode=1500ms), output=160 (incl. 25 reasoning)
+    now = 17_000;
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+    now = 17_300;
+    agg.applyPiEvent({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "hello" }
+    });
+    now = 18_800;
+    agg.applyPiEvent({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [{ type: "text", text: "hello" }],
+        usage: { output: 160, reasoning: 25 },
+        stopReason: "stop"
+      }
+    });
+    agg.applyPiEvent({ type: "agent_settled", aborted: false });
+
+    const turn = agg.getTurns()[0]!;
+    expect(turn.metrics).toBeDefined();
+    // Total output = 40 + 160 = 200 (reasoning 40 is subset, never added)
+    expect(turn.metrics!.outputTokens).toBe(200);
+    expect(turn.metrics!.reasoningTokens).toBe(40);
+    // Decode duration = 500 + 1500 = 2000ms -> 200 / 2.0 = 100.0 tok/s
+    expect(turn.metrics!.decodeDurationMs).toBe(2000);
+    expect(turn.metrics!.decodeTps).toBe(100);
+    // LLM duration = (500+500) + (300+1500) = 2800ms -> 200 / 2.8 = 71.4 tok/s
+    expect(turn.metrics!.llmDurationMs).toBe(2800);
+    expect(turn.metrics!.e2eTps).toBe(71.4);
+    expect(turn.metrics!.ttftMs).toBe(500);
+    expect(turn.metrics!.llmCallCount).toBe(2);
+  });
+
+  it("ignores zero-output retry failures, skips sub-50ms duration spikes, and avoids fabricated TPS on JSONL reload", () => {
+    let now = 1000;
+    const agg = new TurnAggregator({ nowMs: () => now });
+    agg.beginOptimisticTurn("重试测试");
+    agg.applyPiEvent({ type: "message_start", message: { role: "user", content: "重试测试", timestamp: 1 } });
+
+    // Failed step with output=0
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+    now = 1200;
+    agg.applyPiEvent({
+      type: "message_end",
+      message: { role: "assistant", content: [], usage: { output: 0 }, stopReason: "error", errorMessage: "529" }
+    });
+    expect(agg.getTurns()[0]!.metrics).toBeUndefined();
+
+    // Very fast < 50ms completion (no reliable timer window)
+    now = 1250;
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [] } });
+    now = 1260;
+    agg.applyPiEvent({
+      type: "message_update",
+      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ok" }
+    });
+    now = 1270;
+    agg.applyPiEvent({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "ok" }], usage: { output: 5 }, stopReason: "stop" }
+    });
+    expect(agg.getTurns()[0]!.metrics?.outputTokens).toBe(5);
+    expect(agg.getTurns()[0]!.metrics?.decodeTps).toBeUndefined();
+
+    // Historical reload populates outputTokens without fabricating decodeTps
+    agg.loadFromAgentMessages([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "看图" },
+          {
+            type: "text",
+            text: "[Image: original 2000x1000, displayed at 1000x500. Multiply coordinates by 2.00 to map to original image.]"
+          }
+        ],
+        timestamp: 10
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "完成" }],
+        usage: { output: 88, reasoning: 20 },
+        stopReason: "stop",
+        timestamp: 20
+      }
+    ]);
+    const loaded = agg.getTurns()[0]!;
+    expect(loaded.userMessage.text).toBe("看图");
+    expect(loaded.metrics?.outputTokens).toBe(88);
+    expect(loaded.metrics?.reasoningTokens).toBe(20);
+    expect(loaded.metrics?.decodeTps).toBeUndefined();
   });
 });

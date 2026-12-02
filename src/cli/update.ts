@@ -222,7 +222,7 @@ export async function runUpdateCommand(options: {
     if (install.status !== 0) return 1;
     const build = spawnSync("npm", ["run", "build"], { cwd: rootDir, stdio: "inherit", shell: process.platform === "win32" });
     if (build.status !== 0) return 1;
-    process.stdout.write(c.ok(`已成功更新并重新构建 pi-web（请运行 \`pi-web stop && pi-web\` 重启后台服务）。\n`));
+    process.stdout.write(c.ok("已成功更新并重新构建 pi-web。\n"));
     return 0;
   }
 
@@ -233,7 +233,7 @@ export async function runUpdateCommand(options: {
       shell: process.platform === "win32"
     });
     if (res.status !== 0) return 1;
-    process.stdout.write(c.ok(`已更新至 v${check.latestVersion}，请重启后台服务：pi-web stop && pi-web\n`));
+    process.stdout.write(c.ok(`已更新至 v${check.latestVersion}。\n`));
     return 0;
   }
 

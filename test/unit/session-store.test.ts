@@ -29,7 +29,23 @@ describe("Pi session store", () => {
       fileA,
       [
         JSON.stringify({ type: "session", version: 3, id: "sess-a", timestamp: "2026-12-02T01:00:00.000Z", cwd: projectA }),
-        JSON.stringify({ type: "message", id: "m1", parentId: null, timestamp: "2026-12-02T01:00:01.000Z", message: { role: "user", content: "Hello A", timestamp: 1 } }),
+        JSON.stringify({
+          type: "message",
+          id: "m1",
+          parentId: null,
+          timestamp: "2026-12-02T01:00:01.000Z",
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: "Hello A" },
+              {
+                type: "text",
+                text: "[Image: original 3292x2146, displayed at 2000x1304. Multiply coordinates by 1.65 to map to original image.]"
+              }
+            ],
+            timestamp: 1
+          }
+        }),
         JSON.stringify({ type: "session_info", id: "s1", parentId: "m1", timestamp: "2026-12-02T01:00:02.000Z", name: "项目 A 重构" })
       ].join("\n") + "\n"
     );
@@ -47,6 +63,7 @@ describe("Pi session store", () => {
     expect(listA).toHaveLength(1);
     expect(listA[0]!.sessionId).toBe("sess-a");
     expect(listA[0]!.name).toBe("项目 A 重构");
+    expect(listA[0]!.firstMessage).toBe("Hello A");
 
     expect(resolveAuthorizedSessionFile(projectA, sessionDir, "sess-a", true)?.filePath).toBe(path.resolve(fileA));
     expect(resolveAuthorizedSessionFile(projectA, sessionDir, "sess-b", true)).toBeNull();

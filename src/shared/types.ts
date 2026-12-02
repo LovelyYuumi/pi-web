@@ -157,6 +157,17 @@ export interface TurnStats {
   thinkingBlockCount: number;
 }
 
+export interface TurnMetrics {
+  outputTokens: number;
+  reasoningTokens?: number;
+  decodeTps?: number;
+  e2eTps?: number;
+  ttftMs?: number;
+  decodeDurationMs?: number;
+  llmDurationMs?: number;
+  llmCallCount: number;
+}
+
 export interface Turn {
   id: string;
   userMessage: {
@@ -175,6 +186,7 @@ export interface Turn {
   startedAt: number;
   completedAt?: number;
   stats: TurnStats;
+  metrics?: TurnMetrics;
 }
 
 export type ExtensionDialogRequest =
@@ -345,6 +357,12 @@ export interface DaemonInfo {
   piBin: string;
   piVersion: string;
   idleTimeoutMs: number;
+  buildId?: string;
+  strictPort?: boolean;
+  offline?: boolean;
+  approveMode?: "approve" | "no-approve";
+  sessionDirOverride?: string;
+  agentDirOverride?: string;
 }
 
 export interface DaemonStatusPayload {
@@ -356,6 +374,10 @@ export interface DaemonStatusPayload {
   piVersion?: string;
   startedAt?: string;
   idleTimeoutMs?: number;
+  buildId?: string;
+  currentBuildId?: string;
+  staleBuild?: boolean;
+  canRestart?: boolean;
   projects: RegisteredProject[];
   activeSessions: ActiveSessionSummary[];
   busySessions: ActiveSessionSummary[];

@@ -109,6 +109,14 @@ fi
 if command -v pi-web >/dev/null 2>&1; then
   INSTALLED_VER="$(pi-web --version 2>/dev/null || echo 'installed')"
   info "pi-web (${INSTALLED_VER}) is ready!"
+
+  STATE_DIR="${PI_WEB_STATE_DIR:-$HOME/.pi-web}"
+  if [ -f "${STATE_DIR}/daemon.json" ]; then
+    info "Detected an existing pi-web daemon; attempting graceful restart..."
+    if ! pi-web restart </dev/null; then
+      warn "Could not auto-restart the running daemon (it may have active tasks). Run 'pi-web restart' once finished."
+    fi
+  fi
 else
   NPM_PREFIX="$(npm prefix -g 2>/dev/null || true)"
   warn "pi-web was installed, but 'pi-web' is not currently on PATH."

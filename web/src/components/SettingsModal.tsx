@@ -63,6 +63,8 @@ interface SettingsModalProps {
   onClose: () => void;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onServiceStopped: () => void;
+  onRestartService?: (force: boolean) => Promise<void>;
+  serviceRestarting?: boolean;
   onNotify: (message: string, notifyType?: "info" | "warning" | "error") => void;
 }
 
@@ -126,6 +128,8 @@ export function SettingsModal({
   onClose,
   onConfigSynced,
   onServiceStopped,
+  onRestartService,
+  serviceRestarting = false,
   onNotify
 }: SettingsModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -1676,10 +1680,23 @@ export function SettingsModal({
                       已打开项目：{serviceStatus.projects.length} 个 · 活跃 Pi 会话：
                       {serviceStatus.activeSessions.length} 个
                     </div>
+                    {serviceStatus.buildId ? (
+                      <div>
+                        运行构建指纹：<code>{serviceStatus.buildId}</code>
+                      </div>
+                    ) : null}
+
+                    {serviceStatus.staleBuild ? (
+                      <div class="top-notice warn" role="status" style={{ borderRadius: "8px", marginTop: "4px" }}>
+                        <span class="top-notice-content">
+                          检测到磁盘上的 pi-web 代码已更新（当前构建：<code>{serviceStatus.currentBuildId}</code>），建议重启后台服务使新接口与功能生效。
+                        </span>
+                      </div>
+                    ) : null}
 
                     {busyCount > 0 ? (
                       <div class="turn-error-box">
-                        警告：当前仍有 {busyCount} 个运行中或等待确认的任务，停止服务会中断它们：
+                        警告：当前仍有 {busyCount} 个运行中或等待确认的任务，停止或重启服务会中断它们：
                         <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
                           {serviceStatus.busySessions.map((b) => (
                             <li key={b.sessionKey}>
@@ -1696,16 +1713,40 @@ export function SettingsModal({
                   <button
                     type="button"
                     class="btn-secondary"
-                    disabled={serviceLoading}
+                    disabled={serviceLoading || serviceRestarting}
                     onClick={() => void loadService()}
                   >
                     <RefreshIcon size={13} />
                     <span>刷新服务状态</span>
                   </button>
+                  {onRestartService && serviceStatus?.canRestart !== false ? (
+                    <button
+                      type="button"
+                      class="btn-primary"
+                      disabled={serviceRestarting || serviceStopping || serviceLoading}
+                      onClick={async () => {
+                        if (serviceRestarting) return;
+                        try {
+                          await onRestartService(busyCount > 0);
+                        } catch (err) {
+                          setTabError(err instanceof Error ? err.message : "重启服务失败");
+                        }
+                      }}
+                    >
+                      <RefreshIcon size={13} />
+                      <span>
+                        {serviceRestarting
+                          ? "正在重启…"
+                          : busyCount > 0
+                            ? "中断任务并重启服务"
+                            : "重启本地服务"}
+                      </span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     class="btn-danger"
-                    disabled={serviceStopping || serviceLoading}
+                    disabled={serviceStopping || serviceRestarting || serviceLoading}
                     onClick={async () => {
                       if (serviceStopping) return;
                       setServiceStopping(true);

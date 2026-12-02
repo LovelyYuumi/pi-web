@@ -323,7 +323,14 @@ async function runAgentLoop(initialUserText, images) {
       const userMsg = {
         role: "user",
         content: currentImages?.length
-          ? [{ type: "text", text: currentText }, ...currentImages]
+          ? [
+              { type: "text", text: currentText },
+              {
+                type: "text",
+                text: "[Image: original 3292x2146, displayed at 2000x1304. Multiply coordinates by 1.65 to map to original image.]"
+              },
+              ...currentImages
+            ]
           : currentText,
         timestamp: Date.now()
       };
@@ -481,15 +488,31 @@ async function runAgentLoop(initialUserText, images) {
         finalReply += `\n\n<script>window.__xss=1</script>\n<img src=x onerror="alert(1)">\n[bad](javascript:alert(1))`;
       }
 
+      if (currentText.includes("[TPS]")) {
+        pendingAssistant.usage = {
+          input: 240,
+          output: 120,
+          cacheRead: 0,
+          cacheWrite: 0,
+          reasoning: 30,
+          totalTokens: 360,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+        };
+        await delay(40, controller.signal);
+      }
+
       const chunks = currentText.includes("[SLOW]")
         ? Array.from({ length: 12 }, (_, i) => `分段${i + 1} `)
-        : [finalReply.slice(0, Math.ceil(finalReply.length / 2)), finalReply.slice(Math.ceil(finalReply.length / 2))];
+        : currentText.includes("[TPS]")
+          ? ["第一段输出 ", "第二段输出 ", "第三段输出"]
+          : [finalReply.slice(0, Math.ceil(finalReply.length / 2)), finalReply.slice(Math.ceil(finalReply.length / 2))];
 
       out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_start", contentIndex: blockIdx } });
       for (const delta of chunks) {
         if (controller.signal.aborted) throw new Error("ABORTED");
         out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_delta", contentIndex: blockIdx, delta } });
         if (currentText.includes("[SLOW]")) await delay(120, controller.signal);
+        else if (currentText.includes("[TPS]")) await delay(40, controller.signal);
       }
       const assembled = chunks.join("");
       out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_end", contentIndex: blockIdx, content: assembled } });

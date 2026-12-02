@@ -464,7 +464,7 @@ async function runAgentLoop(initialUserText, images) {
       for (const delta of chunks) {
         if (controller.signal.aborted) throw new Error("ABORTED");
         out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_delta", contentIndex: blockIdx, delta } });
-        if (currentText.includes("[SLOW]")) await delay(40, controller.signal);
+        if (currentText.includes("[SLOW]")) await delay(120, controller.signal);
       }
       const assembled = chunks.join("");
       out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "text_end", contentIndex: blockIdx, content: assembled } });

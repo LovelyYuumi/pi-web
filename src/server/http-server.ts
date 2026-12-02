@@ -1032,7 +1032,11 @@ export class PiWebHttpServer {
       "Content-Security-Policy": this.getCspHeader(),
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
-      "Cache-Control": isHtml ? "no-store" : "public, max-age=31536000, immutable"
+      "Cache-Control": isHtml
+        ? "no-store"
+        : reqPath.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache"
     });
     if (method === "HEAD") {
       res.end();

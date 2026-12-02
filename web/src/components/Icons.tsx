@@ -314,6 +314,14 @@ export function ArrowUpIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
+export function ArrowUpToLineIcon({ size = 13, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M3.5 3h9M8 13V5.4M4.8 8.6 8 5.4l3.2 3.2" />
+    </svg>
+  );
+}
+
 export function ArrowDownIcon({ size = 13, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>

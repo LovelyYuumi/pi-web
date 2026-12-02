@@ -12,7 +12,7 @@ import type {
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, CloseIcon } from "./components/Icons";
+import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
 import { Sidebar } from "./components/Sidebar";
@@ -117,22 +117,126 @@ export function App() {
   });
   const [serviceStopped, setServiceStopped] = useState(false);
   const [toasts, setToasts] = useState<ExtensionNotification[]>([]);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<{ text: string; seq: number } | null>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
   const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
+  const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [recovering, setRecovering] = useState(false);
 
   const shellRef = useRef<HTMLDivElement>(null);
+  const toastPopoverRef = useRef<HTMLDivElement>(null);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  const lastPromotedToastIdRef = useRef<string>("");
   const draftSeqRef = useRef(0);
   const wbReqSeqRef = useRef(0);
 
-  const pushToast = useCallback((message: string, notifyType: "info" | "warning" | "error" = "info") => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-4), { id, message, notifyType, timestamp: Date.now() }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5500);
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
+
+  const scheduleToastDismiss = useCallback(
+    (id: string, delayMs = 4800) => {
+      const existing = toastTimersRef.current.get(id);
+      if (existing !== undefined) {
+        window.clearTimeout(existing);
+      }
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, delayMs);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
+  const pauseToastDismiss = useCallback((id: string) => {
+    const existing = toastTimersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      toastTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const pushToast = useCallback(
+    (message: string, notifyType: "info" | "warning" | "error" = "info") => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, notifyType, timestamp: Date.now() }]);
+      scheduleToastDismiss(id, notifyType === "error" ? 6500 : 4800);
+
+      const docWithNotify = document as Document & { ariaNotify?: (text: string) => void };
+      if (typeof docWithNotify.ariaNotify === "function") {
+        docWithNotify.ariaNotify(message);
+      } else {
+        setLiveAnnouncement("");
+        window.setTimeout(() => setLiveAnnouncement(message), 20);
+      }
+    },
+    [scheduleToastDismiss]
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const t of timers.values()) {
+        window.clearTimeout(t);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = toastPopoverRef.current;
+    if (!el || typeof el.showPopover !== "function") return;
+    const latestId = toasts[toasts.length - 1]?.id || "";
+    try {
+      if (toasts.length > 0) {
+        const isOpen = typeof el.matches === "function" ? el.matches(":popover-open") : false;
+        if (!isOpen) {
+          el.showPopover();
+        } else if (latestId && latestId !== lastPromotedToastIdRef.current) {
+          // Re-promote above any currently open modal <dialog>
+          el.hidePopover();
+          el.showPopover();
+        }
+        lastPromotedToastIdRef.current = latestId;
+      } else {
+        lastPromotedToastIdRef.current = "";
+        if (typeof el.matches === "function" && el.matches(":popover-open")) {
+          el.hidePopover();
+        }
+      }
+    } catch {
+      // Fallback safely to fixed positioning if browser restricts popover API
+    }
+  }, [toasts]);
+
+  useEffect(() => {
+    setExtensionTitle(null);
+  }, [snapshot?.sessionKey]);
+
+  const currentProjectForTitle = projects.find((p) => p.projectId === currentProjectId);
+
+  useEffect(() => {
+    if (extensionTitle) {
+      document.title = extensionTitle;
+      return;
+    }
+    const projName = currentProjectForTitle?.name || snapshot?.projectName;
+    const sessName = snapshot?.sessionName;
+    if (sessName && projName) {
+      document.title = `${sessName} · ${projName} — Pi Studio`;
+    } else if (projName) {
+      document.title = `${projName} — Pi Studio`;
+    } else {
+      document.title = "Pi Studio · 本地工作台";
+    }
+  }, [extensionTitle, currentProjectForTitle?.name, snapshot?.projectName, snapshot?.sessionName]);
 
   useEffect(() => {
     applyAppearanceToDocument(appearance);
@@ -446,7 +550,7 @@ export function App() {
             });
           } else if (msg.action === "setTitle") {
             const title = String(msg.payload.title || "").trim();
-            if (title) document.title = title;
+            setExtensionTitle(title || null);
           } else if (msg.action === "set_editor_text") {
             setExternalDraft({ text: String(msg.payload.text || ""), seq: ++draftSeqRef.current });
           }
@@ -918,23 +1022,45 @@ export function App() {
         </>
       ) : null}
 
-      {toasts.length > 0 ? (
-        <div class="toast-stack" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} class={`toast-item ${t.notifyType}`}>
-              <span>{t.message}</span>
-              <button
-                type="button"
-                class="btn-ghost"
-                onClick={() => setToasts((prev) => prev.filter((x) => x.id !== t.id))}
-                aria-label="关闭通知"
-              >
-                <CloseIcon />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <div class="sr-only" aria-live="polite">
+        {liveAnnouncement}
+      </div>
+
+      <div
+        ref={toastPopoverRef}
+        class={`toast-stack ${toasts.length > 0 ? "has-toasts" : ""}`}
+        role="region"
+        aria-label="通知"
+        {...({ popover: "manual" } as Record<string, string>)}
+      >
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            class={`toast-item ${t.notifyType}`}
+            onMouseEnter={() => pauseToastDismiss(t.id)}
+            onMouseLeave={() => scheduleToastDismiss(t.id, 2400)}
+            onFocusIn={() => pauseToastDismiss(t.id)}
+            onFocusOut={(e) => {
+              if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
+                scheduleToastDismiss(t.id, 2400);
+              }
+            }}
+          >
+            <span class={`toast-badge ${t.notifyType}`} aria-hidden="true">
+              {t.notifyType === "info" ? <CheckIcon size={13} /> : <AlertIcon size={13} />}
+            </span>
+            <span class="toast-message">{t.message}</span>
+            <button
+              type="button"
+              class="toast-close-btn"
+              onClick={() => dismissToast(t.id)}
+              aria-label="关闭通知"
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        ))}
+      </div>
 
       <ProjectModal
         open={projectModal.open}

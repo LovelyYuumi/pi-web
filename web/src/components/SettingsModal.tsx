@@ -35,6 +35,7 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  ArrowUpToLineIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
@@ -143,6 +144,8 @@ export function SettingsModal({
   const [providerFilter, setProviderFilter] = useState("all");
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsSaving, setModelsSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState("");
+  const saveTimerRef = useRef<number | null>(null);
 
   // Providers tab state
   const [providers, setProviders] = useState<ProviderStatusInfo[]>([]);
@@ -228,6 +231,7 @@ export function SettingsModal({
     if (open) {
       setActiveTab(initialTab);
       setTabError("");
+      setSaveFeedback("");
       setApiKeyTarget(null);
       setApiKeyValue("");
       if (!dialog.open) {
@@ -360,6 +364,20 @@ export function SettingsModal({
     return false;
   }, [modelCfg, draftEnabled, draftDefaultProvider, draftDefaultModel, draftDefaultThinking]);
 
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isModelsDirty && saveFeedback) {
+      setSaveFeedback("");
+    }
+  }, [isModelsDirty, saveFeedback]);
+
   const toggleModelEnabled = (m: SafeModelInfo) => {
     const key = modelKey(m);
     const lowerKey = key.toLowerCase();
@@ -385,9 +403,20 @@ export function SettingsModal({
     });
   };
 
+  const pinEnabledPatternToTop = (index: number) => {
+    if (index <= 0 || index >= draftEnabled.length) return;
+    setDraftEnabled((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.unshift(item!);
+      return copy;
+    });
+  };
+
   const handleSaveModels = async () => {
     setModelsSaving(true);
     setTabError("");
+    setSaveFeedback("");
     try {
       const updated = await saveModelConfig({
         enabledModels: draftEnabled,
@@ -398,6 +427,14 @@ export function SettingsModal({
       setModelCfg(updated);
       setDraftEnabled(updated.settings.enabledModels || []);
       onConfigSynced(updated);
+      setSaveFeedback("已保存并同步到 Pi settings.json");
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        setSaveFeedback("");
+        saveTimerRef.current = null;
+      }, 4200);
       onNotify("已保存并同步到 Pi settings.json", "info");
     } catch (err) {
       setTabError(err instanceof Error ? err.message : "保存模型设置失败");
@@ -938,7 +975,18 @@ export function SettingsModal({
                               type="button"
                               class="tree-action-btn"
                               disabled={idx === 0}
+                              onClick={() => pinEnabledPatternToTop(idx)}
+                              title="置顶到第一位"
+                              aria-label={`将 ${pattern} 置顶到第一位`}
+                            >
+                              <ArrowUpToLineIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              class="tree-action-btn"
+                              disabled={idx === 0}
                               onClick={() => moveEnabledPattern(idx, -1)}
+                              title="上移"
                               aria-label="上移"
                             >
                               <ArrowUpIcon size={12} />
@@ -1036,11 +1084,20 @@ export function SettingsModal({
                 )}
 
                 <div class="settings-sticky-footer">
-                  <span class="wb-empty-note">
-                    {draftDefaultProvider && draftDefaultModel
-                      ? `新会话默认：${draftDefaultProvider}/${draftDefaultModel}`
-                      : "未固定默认模型（由 Pi 自动选择）"}
-                  </span>
+                  <div class="settings-footer-status">
+                    {saveFeedback ? (
+                      <span class="settings-inline-saved" role="status">
+                        <CheckIcon size={12} />
+                        <span>{saveFeedback}</span>
+                      </span>
+                    ) : (
+                      <span class="wb-empty-note">
+                        {draftDefaultProvider && draftDefaultModel
+                          ? `新会话默认：${draftDefaultProvider}/${draftDefaultModel}`
+                          : "未固定默认模型（由 Pi 自动选择）"}
+                      </span>
+                    )}
+                  </div>
                   <div class="modal-footer-right">
                     <button
                       type="button"

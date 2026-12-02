@@ -89,6 +89,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string, Promise<{ disposition: string; deduplicated?: boolean }>>();
   private seq = 0;
+  private runEpoch = 0;
   private startPromise: Promise<void> | null = null;
   private disposed = false;
   private pendingReloadAfterIdle = false;
@@ -146,6 +147,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private async spawnAndSync(): Promise<void> {
+    this.runEpoch++;
     this.processState = "starting";
     this.processError = undefined;
     this.isStreaming = false;
@@ -347,6 +349,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const type = typeof event.type === "string" ? event.type : "";
 
     if (type === "agent_start") {
+      this.runEpoch++;
       this.isStreaming = true;
       this.isRetrying = false;
     } else if (type === "agent_end") {
@@ -433,11 +436,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private async refreshStateAndStatsAfterSettle(): Promise<void> {
     if (!this.rpc?.isAlive) return;
+    const epoch = this.runEpoch;
     try {
       const [state, stats] = await Promise.all([
         this.rpc.sendCommand<Record<string, unknown>>({ type: "get_state" }),
         this.rpc.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
       ]);
+      if (epoch !== this.runEpoch) return;
       if (state) this.applyRpcState(state);
       if (stats) this.stats = stats;
       this.emitWs({
@@ -758,6 +763,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!beforeStreaming && !isSlash) {
       const turn = this.aggregator.beginOptimisticTurn(msg, params.images);
       optimisticTurnId = turn.id;
+      this.runEpoch++;
       this.isStreaming = true;
       this.emitWs({
         type: "turn_upsert",
@@ -864,6 +870,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     await this.rpc.sendCommand({ type: "abort" }, 15_000);
+    this.runEpoch++;
     this.isStreaming = false;
     this.isRetrying = false;
     return { steering, followUp };

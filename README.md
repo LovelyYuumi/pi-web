@@ -165,9 +165,23 @@ npm pack             # 生成独立可分发 npm tarball
 
 ---
 
+## 版本管理与发布规范
+
+- **初始基线版本**：**`v0.1.0`**（以 [package.json](package.json) 与 Git Tag `v*` 为准）。
+- **双层版本机制**：
+  1. **语义化版本（SemVer）**：由 `package.json` 的 `version` 与 Git Tag `vX.Y.Z` 定义，供 `pi-web --version`、`pi-web status`、`pi-web update` 及一键安装脚本识别，并决定 GitHub Release 产物版本号（`pi-web-X.Y.Z.tgz`）。
+  2. **本地构建指纹（`buildId`）**：由 [src/server/build-fingerprint.ts](src/server/build-fingerprint.ts) 计算 16 位 SHA-256 指纹，用于在本地研发迭代未升版本号时自动识别后台守护进程与当前磁盘构建产物的差异并提示热重启。
+- **后续版本递进规则**（详见 [AGENTS.md](AGENTS.md)）：
+  - **Patch（`0.1.x`）**：Bug 修复、UI/CSS 打磨、配额解析优化、文档与测试补齐。
+  - **Minor（`0.x.0`）**：向后兼容的新功能（如新工作台能力、新快捷键、新 Provider 适配等）。
+  - **Major（`x.0.0`）**：破坏性 CLI 参数、API/WS 协议或状态目录格式变更。
+- **发布流程**：同步更新 `package.json` 与 `package-lock.json` 版本号并提交至 `main`，随后推送带注释标签 `git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`，由 [.github/workflows/release.yml](.github/workflows/release.yml) 自动校验、打包并发布 GitHub Release；严禁覆盖或重打已发布的 `v*` 标签。
+
+---
+
 ## 演进路线（Roadmap）
 
-- **v0.1.0（当前版本）**：单用户后台守护进程、Pi `1.7.0` 严格 LF-only RPC 适配、多目录项目与右侧只读工作台（概览 / 文件 / 变更）、模型与 `pi auth` / `models.json` 设置中心、亮/暗主题与多字体排版定制、按轮折叠过程与置顶扩展确认、本机 Cookie+CSRF 安全交接、`pi-web status/stop/update` 与中英双语文档。
+- **v0.1.0（首个正式版本）**：单用户后台守护进程（`pi-web status/restart/stop/update` 与一键安装脚本）、Pi `1.7.0` 严格 LF-only RPC 适配、多目录项目与右侧去嵌套工作台（概览 / 文件 / Git 变更 / 双模式终端与 Dock Pinned-Unpinned 悬浮拖出 + Pi TUI 一键接管）、AST + `lowlight` 语法高亮 Markdown（零 `innerHTML`）、左侧对话导览条、`Google Antigravity (ACP)` 与 `OpenAI (Codex)` 实时订阅额度及重置卡明细、模型/认证/自定义端点设置中心、全局快捷键体系、亮/暗主题与多字体排版、本机 Cookie+CSRF 安全交接与中英双语文档。
 - **后续计划**：Linux / Windows 实测与 CI 覆盖、会话分支树可视化查看（`get_tree`）、会话导出预览与更多键盘快捷键。
 
 ---

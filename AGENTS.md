@@ -1,0 +1,40 @@
+# AGENTS.md — Pi Studio (`pi-web`) Engineering & Release Rules
+
+This file defines mandatory conventions for contributors and coding agents working in this repository.
+
+## 1. Versioning & Release Rules (SemVer)
+
+- **Baseline First Release**: **`v0.1.0`** (`package.json` `"version": "0.1.0"`).
+- **Two-Layer Version Model**:
+  1. **Semantic Version (`package.json` + Git Tag `vX.Y.Z`)**: The authoritative distribution version reported by `pi-web --version`, `pi-web status`, and checked by `pi-web update` against GitHub Releases.
+  2. **Local Build Fingerprint (`buildId`)**: Deterministic 16-char SHA-256 fingerprint computed by `src/server/build-fingerprint.ts` from `package.json`, core compiled server entrypoints, and `dist/web/index.html`, used locally to detect stale running daemons across rebuilds without requiring a SemVer bump on every local iteration.
+- **When Publishing Any New Release After `v0.1.0`**:
+  - Always bump SemVer consistently in **both** `package.json` and `package-lock.json` (`"version"` and `packages[""].version`):
+    - **Patch (`0.1.x`)**: Bug fixes, UI/CSS polish, parser/quota fixes, test/doc improvements, non-breaking tweaks.
+    - **Minor (`0.x.0`)**: Backward-compatible new features, new Workbench tabs/capabilities, new shortcuts, new provider integrations.
+    - **Major (`x.0.0`)**: Breaking CLI flags, HTTP/WebSocket API contract changes, state directory/format changes, or dropped compatibility.
+  - Update version notes in `README.md` / `README.en.md` when releasing feature updates or milestones.
+  - Commit cleanly on `main`, then create an **annotated tag** (`git tag -a vX.Y.Z -m "Release vX.Y.Z"`) and push `git push origin main && git push origin vX.Y.Z`.
+  - Pushing `v*` automatically triggers `.github/workflows/release.yml`, which runs `typecheck`, `build`, deterministic Vitest tests, `npm pack`, and publishes the GitHub Release with `pi-web-X.Y.Z.tgz`.
+  - **Immutable Tags**: Never move, delete, or overwrite an already-published `v*` tag; always bump to the next patch version instead.
+
+## 2. Architecture & Security Invariants
+
+- **Loopback & Auth**: Bind HTTP/WS strictly to `127.0.0.1`; enforce `Host` / `Origin` checks, `HttpOnly; SameSite=Strict` cookies, `x-pi-web-csrf`, and 60s single-use `#code=...` handoff URLs.
+- **No Secret Leakage**: Never send `apiKey`, OAuth tokens, `accountId`, `headers`, or raw auth/credit IDs to the browser (`GET /api/providers/quotas`, `/api/models`, etc. must strip credentials server-side).
+- **CSP & Zero CDN**: Keep `script-src 'self'` strict (`style-src 'self' 'unsafe-inline'` is allowed only for runtime libraries like `@xterm/xterm`), bundle all frontend dependencies via Vite, and load zero external CDN scripts/fonts.
+- **Safe Markdown**: Render Markdown exclusively via `marked.lexer` + `lowlight` into Preact VDOM in `web/src/lib/markdown.tsx` — never use `innerHTML` or `dangerouslySetInnerHTML`, and block `javascript:` / `data:` links.
+- **Pi RPC & Daemon Safety**: Frame Pi `--mode rpc` stdin/stdout strictly with LF (`\n`), never force-kill a daemon with active busy sessions (check `node dist/cli.js status` first), and keep `~/.pi/agent/sessions/*.jsonl` as the single source of truth.
+
+## 3. Pre-Commit & Pre-Tag Verification
+
+Before committing, pushing to `main`, or tagging `v*`:
+
+```sh
+npm run typecheck
+npm run build
+npm test
+npx vitest run --exclude test/integration/real-pi-e2e.test.ts
+```
+
+Also run `bash -n install.sh` whenever `install.sh` is modified.

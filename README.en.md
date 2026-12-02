@@ -121,6 +121,15 @@ npm pack
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer session runtime, and security architecture.
 
+## Versioning & Releases
+
+- **Baseline First Release**: **`v0.1.0`** (`package.json` `"version": "0.1.0"`).
+- **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):
+  - **Patch (`0.1.x`)**: bug fixes, UI/quota refinements, docs, and test updates.
+  - **Minor (`0.x.0`)**: backward-compatible features and new capabilities.
+  - **Major (`x.0.0`)**: breaking CLI, HTTP/WS protocol, or state format changes.
+- **Releasing**: Bump both `package.json` and `package-lock.json`, commit to `main`, then push an annotated tag (`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`) to trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) (`typecheck`, `build`, tests, `npm pack`, and GitHub Release). Never overwrite an existing `v*` tag. Locally, `buildId` (`src/server/build-fingerprint.ts`) still detects uncommitted/rebuild drift for `pi-web restart`.
+
 ## License
 
 MIT License — see [LICENSE](LICENSE).

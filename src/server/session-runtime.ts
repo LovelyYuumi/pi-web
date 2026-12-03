@@ -8,6 +8,7 @@ import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-proces
 import { readPiModelSettings } from "../pi/settings-store.js";
 import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptToken } from "../shared/prompt-invocations.js";
 import {
+  isSessionLoaded,
   sanitizeModelInfo,
   type ActiveSessionSummary,
   type ClearedSessionQueue,
@@ -184,6 +185,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   get listStatus(): "idle" | "running" | "waiting_input" {
     if (this.waitingInput) return "waiting_input";
     return this.isExecuting || this.followUpDelivery ? "running" : "idle";
+  }
+
+  get libraryStatus() {
+    return {
+      isActiveInWeb: this.isActiveInWeb,
+      isLoaded: isSessionLoaded(this.processState, this.tuiTerminalId),
+      canUnload: this.processState === "ready" && !this.isBusy,
+      activeStatus: this.listStatus
+    };
   }
 
   touch(): void {

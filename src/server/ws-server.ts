@@ -113,6 +113,7 @@ export class PiWebWsServer {
         try {
           const parsed = JSON.parse(data.toString("utf8")) as Record<string, unknown>;
           if (parsed.type === "ping") {
+            if (conn.needsResync && ws.bufferedAmount <= HIGH_WATER_BYTES) this.resync(conn);
             this.sendRaw(conn, { type: "pong" });
           } else if (parsed.type === "resync") {
             const rt = this.runtimes.getRuntime(conn.sessionKey);
@@ -144,7 +145,7 @@ export class PiWebWsServer {
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
       if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.type !== "task_finished"
-        && msg.type !== "session_status" && msg.sessionKey !== conn.sessionKey) {
+        && msg.type !== "session_status" && msg.type !== "sessions_changed" && msg.sessionKey !== conn.sessionKey) {
         continue;
       }
 
@@ -155,20 +156,23 @@ export class PiWebWsServer {
       }
 
       if (conn.needsResync && msg.type !== "service_stopping") {
-        conn.needsResync = false;
-        const rt = this.runtimes.getRuntime(conn.sessionKey);
-        if (rt) {
-          this.sendRaw(conn, {
-            type: "snapshot",
-            sessionKey: conn.sessionKey,
-            snapshot: rt.getSnapshot()
-          });
-        }
+        this.resync(conn);
         continue;
       }
 
       this.sendRaw(conn, msg);
     }
+  }
+
+  private resync(conn: ClientConn): void {
+    conn.needsResync = false;
+    const runtime = this.runtimes.getRuntime(conn.sessionKey);
+    if (!runtime) {
+      this.sendRaw(conn, { type: "session_closed", sessionKey: conn.sessionKey });
+      return;
+    }
+    this.sendRaw(conn, { type: "snapshot", sessionKey: conn.sessionKey, snapshot: runtime.getSnapshot() });
+    this.sendRaw(conn, { type: "sessions_changed" });
   }
 
   private sendRaw(conn: ClientConn, msg: WsServerMessage): void {

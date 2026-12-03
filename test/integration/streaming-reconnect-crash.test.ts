@@ -309,6 +309,9 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     expect(crashRes.status).toBe(200);
     await waitFor(() => rt.currentProcessState === "crashed", "crashed state after [CRASH]");
     expect(rt.getSnapshot().statusLabel).toBe("已中断");
+    expect(server.runtimes.listSessionsForProject(project.projectId)).toContainEqual(expect.objectContaining({
+      filePath: rt.currentSessionFile, isActiveInWeb: true, isLoaded: false, canUnload: false
+    }));
 
     const recRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(sessionKey)}/recover`, {
       method: "POST",
@@ -322,12 +325,30 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
 
     const historyPath = recJson.snapshot.sessionFile!;
     const history = fs.readFileSync(historyPath, "utf8");
+    const listChat = () => server.runtimes.listSessionsForProject(project.projectId)
+      .find(session => session.sessionId === recJson.snapshot.sessionId);
+    expect(listChat()).toMatchObject({ filePath: historyPath, isLoaded: true, canUnload: true });
+    const beforeUnload = sidebarTab.msgs.length;
     expect((await post("unload")).status).toBe(200);
+    expect(listChat()).toMatchObject({ isActiveInWeb: false, isLoaded: false, canUnload: false });
+    await waitFor(() => sidebarTab.msgs.slice(beforeUnload).some(m => m.type === "session_status"
+      && m.sessionKey === sessionKey && m.sessionFile === historyPath && m.isLoaded === false && m.canUnload === false),
+    "sidebar receives unloaded status");
     expect(fs.readFileSync(historyPath, "utf8")).toBe(history);
     expect(server.runtimes.getActiveSummaries()).not.toContainEqual(expect.objectContaining({ sessionKey }));
     const resynced = await connectTab();
     cleanups.push(() => { resynced.ws.close(); });
     await waitFor(() => resynced.msgs.some(m => m.type === "snapshot" && m.snapshot.processState === "reclaimed"), "unloaded tab snapshot");
+    const beforeLoad = sidebarTab.msgs.length;
+    const resumed = await fetch(`${server.url}/api/projects/${project.projectId}/sessions/resume`, {
+      method: "POST", headers: client.headers, body: JSON.stringify({ sessionId: recJson.snapshot.sessionId })
+    });
+    expect(resumed.status).toBe(200);
+    expect(await resumed.json()).toMatchObject({ snapshot: { sessionKey, processState: "ready" } });
+    expect(listChat()).toMatchObject({ isLoaded: true, canUnload: true });
+    await waitFor(() => sidebarTab.msgs.slice(beforeLoad).some(m => m.type === "session_status"
+      && m.sessionKey === sessionKey && m.sessionFile === historyPath && m.isLoaded === true && m.canUnload === true),
+    "sidebar receives loaded status");
     expect((await post("prompt", { message: "continue after unloading" })).status).toBe(200);
     await waitFor(() => !rt.isBusy, "resumed turn is idle");
     expect(rt.getSnapshot().sessionFile).toBe(historyPath);

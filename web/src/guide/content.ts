@@ -91,11 +91,15 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "继续之前的会话",
-            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。当前会话有底色，正在运行或等待输入的会话会在右侧显示状态。"
+            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。底色表示当前查看的会话。右侧标签显示「已加载」「未加载」「运行中」或「等待输入」。"
           },
           {
-            title: "释放空闲会话占用",
-            text: "在会话行的「···」中选择「卸载会话」，即可退出这条会话的 Pi 进程并保留记录。再次打开或发送消息即可恢复。运行中、等待确认和交给 Pi TUI 的会话需先回到空闲状态。"
+            title: "加载或卸载会话",
+            text: "打开会话或在「···」里点「加载会话」，即可启动它的 Pi 进程。空闲时点「卸载会话」可释放进程并保留记录。运行中、等待确认或由 Pi TUI 接管的会话需先空闲。"
+          },
+          {
+            title: "归档或永久删除",
+            text: "想暂时收起会话，可点「归档会话」，以后从项目旁的归档入口恢复。选「删除会话」并确认永久删除，会移除本地会话记录。"
           },
           {
             title: "把排队追问插入当前任务",
@@ -233,11 +237,15 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Continue an earlier chat",
-            text: "Search projects and chats in the sidebar, including your Pi CLI history. The current chat is highlighted. Running chats and chats awaiting input show their status on the right."
+            text: "Search projects and chats in the sidebar, including your Pi CLI history. The highlight shows which chat you’re viewing. The label on the right shows whether it’s loaded, unloaded, running, or awaiting input."
           },
           {
-            title: "Unload an idle chat",
-            text: "Choose Unload chat from the chat’s menu to close its Pi process and keep its history. Open it again or send a message to resume. A running chat, a pending interaction, or a Pi TUI takeover must finish first."
+            title: "Load or unload a chat",
+            text: "Open a chat or choose Load chat from its row menu to start its Pi process. Unload chat closes an idle process and keeps its history. Wait for running work, pending interactions, and Pi TUI takeovers to finish first."
+          },
+          {
+            title: "Archive or permanently delete a chat",
+            text: "Choose Archive chat to tuck a conversation away. You can restore it from the archive next to the project. Choose Delete chat and confirm permanent deletion to remove its local record."
           },
           {
             title: "Steer with a queued follow-up",

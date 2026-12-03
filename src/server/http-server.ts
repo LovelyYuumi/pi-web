@@ -1132,15 +1132,16 @@ export class PiWebHttpServer {
         sendJson(res, 200, this.options.runtimes.getSessionLibrary(projectId));
         return;
       }
-      const { folderId, sessionId, from, action } = await readJsonBody(req);
+      const { folderId, sessionId, fileName, from, action } = await readJsonBody(req);
       if (typeof folderId !== "string" || !folderId || typeof sessionId !== "string"
         || (from !== "active" && from !== "archive" && from !== "trash")
-        || (action !== "archive" && action !== "trash" && action !== "restore" && action !== "purge")) {
+        || (action !== "archive" && action !== "trash" && action !== "restore" && action !== "purge" && action !== "delete")
+        || ((action === "delete" || fileName !== undefined) && (typeof fileName !== "string" || !fileName))) {
         sendJson(res, 400, { error: "无效的会话操作。" });
         return;
       }
       try {
-        await this.options.runtimes.manageSession(projectId, folderId, sessionId, from, action);
+        await this.options.runtimes.manageSession(projectId, folderId, sessionId, from, action, fileName);
         sendJson(res, 200, this.options.runtimes.getSessionLibrary(projectId));
       } catch (error) {
         sendJson(res, 409, { error: error instanceof Error ? error.message : "会话操作失败。" });
@@ -1196,10 +1197,16 @@ export class PiWebHttpServer {
       }
       const body = await readJsonBody(req);
       const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
+      const folderId = typeof body.folderId === "string" ? body.folderId : "";
+      const fileName = body.fileName;
+      if (fileName !== undefined && (typeof fileName !== "string" || !fileName || !folderId)) {
+        sendJson(res, 400, { error: "无效的会话操作。" });
+        return;
+      }
       try {
         const runtime = projectResumeMatch[2] === "clone"
-          ? await this.options.runtimes.cloneSession(projectId, typeof body.folderId === "string" ? body.folderId : "", sessionId)
-          : await this.options.runtimes.resumeSession(projectId, sessionId);
+          ? await this.options.runtimes.cloneSession(projectId, folderId, sessionId, fileName)
+          : await this.options.runtimes.resumeSession(projectId, sessionId, fileName ? { folderId, fileName } : undefined);
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
       } catch (err) {
         sendJson(res, 404, { error: err instanceof Error ? err.message : "恢复会话失败" });

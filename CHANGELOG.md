@@ -4,6 +4,17 @@
 
 ## 未发布
 
+## [0.4.1] - 2026-12-03
+
+### 改进
+
+- 会话行显示加载状态，菜单根据状态提供「加载会话」或「卸载会话」。
+- 「删除会话」经确认后永久删除本地记录。归档会话仍可恢复，旧版回收站中的会话可在归档入口管理。
+
+### 修复
+
+- 操作同一会话的多个副本时，加载和删除会准确对应所选记录。其他标签页的变更也会在重新连接后更新到侧栏。
+
 ## [0.4.0] - 2026-12-03
 
 ### 新增
@@ -84,6 +95,7 @@
 - 内置只读文件树、Markdown 预览、Git 差异、可停靠终端和 Pi TUI 接管，支持模型与认证设置、供应商额度、外观与快捷键。
 - 提供安装脚本、GitHub Release 安装包，以及查看状态、重启、停止和更新本地后台服务的 CLI 命令。
 
+[0.4.1]: https://github.com/LovelyYuumi/pi-web/releases/tag/v0.4.1
 [0.4.0]: https://github.com/LovelyYuumi/pi-web/releases/tag/v0.4.0
 [0.3.0]: https://github.com/LovelyYuumi/pi-web/releases/tag/v0.3.0
 [0.2.0]: https://github.com/LovelyYuumi/pi-web/releases/tag/v0.2.0

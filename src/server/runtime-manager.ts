@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
@@ -119,13 +119,13 @@ export class RuntimeManager {
       if (msg.type !== "snapshot" && msg.type !== "state_patch" && msg.type !== "turn_upsert"
         && msg.type !== "dialog_request" && msg.type !== "dialog_resolved" && msg.type !== "queue_update") return;
       const sessionId = runtime.currentSessionId;
-      const isActiveInWeb = runtime.isActiveInWeb;
-      const activeStatus = runtime.listStatus;
-      const signature = `${sessionId}:${isActiveInWeb}:${activeStatus}`;
+      const sessionFile = runtime.currentSessionFile && resolve(runtime.currentSessionFile);
+      const status = runtime.libraryStatus;
+      const signature = `${sessionId}:${sessionFile}:${status.isActiveInWeb}:${status.isLoaded}:${status.canUnload}:${status.activeStatus}`;
       if (!sessionId || previous === signature) return;
       previous = signature;
       this.emitBroadcast({ type: "session_status", sessionKey: runtime.sessionKey, projectId: runtime.projectId,
-        sessionId, isActiveInWeb, activeStatus });
+        sessionId, sessionFile, ...status });
     });
   }
 
@@ -431,11 +431,9 @@ export class RuntimeManager {
     }
 
     const activeByFile = new Map<string, SessionRuntime>();
-    const activeById = new Map<string, SessionRuntime>();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId !== projectId) continue;
       if (rt.currentSessionFile) activeByFile.set(resolve(rt.currentSessionFile), rt);
-      if (rt.currentSessionId) activeById.set(rt.currentSessionId, rt);
     }
 
     const dedup = new Map<string, HistoricalSessionMeta>();
@@ -444,14 +442,14 @@ export class RuntimeManager {
       for (const meta of rawList) {
         const canonicalFile = resolve(meta.filePath);
         if (dedup.has(canonicalFile)) continue;
-        const active = location === "active" ? activeByFile.get(canonicalFile) || activeById.get(meta.sessionId) : undefined;
+        const active = location === "active" ? activeByFile.get(canonicalFile) : undefined;
+        const status = active?.libraryStatus ?? { isActiveInWeb: false, isLoaded: false, canUnload: false };
         dedup.set(canonicalFile, {
           ...meta,
           folderId: fr.folder.folderId,
           folderName: fr.folder.name,
-          isActiveInWeb: active?.isActiveInWeb ?? false,
-          activeSessionKey: active?.sessionKey,
-          activeStatus: active?.listStatus
+          ...status,
+          activeSessionKey: active?.sessionKey
         });
       }
     }
@@ -467,19 +465,20 @@ export class RuntimeManager {
   }
 
   async manageSession(
-    projectId: string, folderId: string, sessionId: string, from: SessionLocation, action: SessionLibraryAction
+    projectId: string, folderId: string, sessionId: string, from: SessionLocation, action: SessionLibraryAction, fileName?: string
   ): Promise<void> {
     const destination = action === "archive" && from === "active" ? "archive"
       : action === "trash" && from !== "trash" ? "trash"
       : action === "restore" && from !== "active" ? "active"
-      : action === "purge" && from === "trash" ? "purge"
+      : (action === "purge" && from === "trash") || (action === "delete" && fileName) ? "purge"
       : undefined;
     if (!destination) throw new Error("此位置不支持该会话操作。");
     const folder = this.getProjectFolder(projectId, folderId);
-    const meta = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, from);
+    const meta = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, from, fileName);
     if (!folder || !meta) throw new Error("在当前项目中找不到指定的会话。");
 
     const file = realpathSync(meta.filePath);
+    const original = destination === "purge" ? lstatSync(meta.filePath, { bigint: true }) : undefined;
     if (this.movingFiles.has(file)) throw new Error("会话正在移动，请稍后重试。");
     const runtimes = [...this.runtimes.values()].filter((runtime) => runtime.currentSessionFile
       && (runtime.currentSessionFile === meta.filePath || (existsSync(runtime.currentSessionFile)
@@ -496,6 +495,12 @@ export class RuntimeManager {
         }
         await runtime.shutdown();
       }));
+      if (original) {
+        const current = lstatSync(meta.filePath, { bigint: true });
+        if (!original.isFile() || current.dev !== original.dev || current.ino !== original.ino) {
+          throw new Error("会话文件已变化，请刷新后重试。");
+        }
+      }
       moveSessionFile(folder.sessionDir, meta.fileName, from, destination);
     } finally {
       this.movingFiles.delete(file);
@@ -503,11 +508,16 @@ export class RuntimeManager {
         this.emitBroadcast({ type: "session_closed", sessionKey: runtime.sessionKey });
       }
     }
+    for (const [id, record] of this.projects) {
+      if (record.project.folders.some((entry) => entry.path === folder.folder.path)) {
+        this.emitBroadcast({ type: "sessions_changed", projectId: id });
+      }
+    }
   }
 
-  async cloneSession(projectId: string, folderId: string, sessionId: string): Promise<SessionRuntime> {
+  async cloneSession(projectId: string, folderId: string, sessionId: string, fileName?: string): Promise<SessionRuntime> {
     const folder = this.getProjectFolder(projectId, folderId);
-    const source = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true);
+    const source = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, "active", fileName);
     if (!folder || !source) throw new Error("在当前项目中找不到指定的会话。");
     const file = realpathSync(source.filePath);
     if (this.movingFiles.has(file)) throw new Error("会话正在移动，请稍后重试。");
@@ -616,7 +626,7 @@ export class RuntimeManager {
    * Resume an authorized native Pi session file across any folder of the project.
    * Single-writer guarantee: if already open, reuses the exact same `SessionRuntime`.
    */
-  async resumeSession(projectId: string, sessionIdOrFile: string): Promise<SessionRuntime> {
+  async resumeSession(projectId: string, sessionIdOrFile: string, selection?: { folderId: string; fileName: string }): Promise<SessionRuntime> {
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -624,12 +634,16 @@ export class RuntimeManager {
 
     let matchedMeta: ReturnType<typeof resolveAuthorizedSessionFile> = null;
     let ownerFolder: InternalFolderRecord | undefined;
-    for (const fr of record.folderRecords.values()) {
+    const folders = selection ? [record.folderRecords.get(selection.folderId)] : record.folderRecords.values();
+    for (const fr of folders) {
+      if (!fr) continue;
       const candidate = resolveAuthorizedSessionFile(
         fr.folder.path,
         fr.sessionDir,
         sessionIdOrFile,
-        fr.isCustomSharedDir
+        fr.isCustomSharedDir,
+        "active",
+        selection?.fileName
       );
       if (candidate) {
         matchedMeta = candidate;
@@ -656,7 +670,10 @@ export class RuntimeManager {
       return existing;
     }
 
-    const sessionKey = `${projectId}:${matchedMeta.sessionId}`;
+    const baseKey = `${projectId}:${matchedMeta.sessionId}`;
+    const sessionKey = this.runtimes.has(baseKey)
+      ? `${baseKey}:${crypto.createHash("sha256").update(file).digest("hex").slice(0, 16)}`
+      : baseKey;
     const runtime = new SessionRuntime({
       sessionKey,
       projectId,

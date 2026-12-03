@@ -1,21 +1,20 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { uiText } from "../lib/i18n";
 
-export type SessionRowAction = "unload" | "clone" | "archive" | "trash";
+export type SessionRowAction = "load" | "unload" | "clone" | "archive" | "delete";
 
 const actions = [
-  ["unload", "卸载会话"],
   ["clone", "创建会话副本"],
   ["archive", "归档会话"],
-  ["trash", "移入回收站"]
+  ["delete", "删除会话"]
 ] as const;
 
 const hasAnchorPositioning = typeof CSS !== "undefined" && CSS.supports("position-area", "block-end span-inline-start");
 const hasCommandInvoker = typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
 
-export function SessionActionMenu({ title, canUnload, onAction }: {
+export function SessionActionMenu({ title, loadAction, onAction }: {
   title: string;
-  canUnload: boolean;
+  loadAction?: "load" | "unload";
   onAction: (action: SessionRowAction) => Promise<void>;
 }) {
   const id = useId();
@@ -24,6 +23,7 @@ export function SessionActionMenu({ title, canUnload, onAction }: {
   const enterMenu = useRef<"first" | "last">();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const entries = loadAction ? [[loadAction, loadAction === "load" ? "加载会话" : "卸载会话"] as const, ...actions] : actions;
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
 
@@ -101,8 +101,8 @@ export function SessionActionMenu({ title, canUnload, onAction }: {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
           && event.relatedTarget !== trigger.current) event.currentTarget.hidePopover();
       }}>
-      {actions.filter(([action]) => action !== "unload" || canUnload).map(([action, label]) => (
-        <button key={action} type="button" role="menuitem" tabIndex={-1} class={action === "trash" ? "danger" : undefined}
+      {entries.map(([action, label]) => (
+        <button key={action} type="button" role="menuitem" tabIndex={-1} class={action === "delete" ? "danger" : undefined}
           onClick={() => {
             trigger.current?.focus({ preventScroll: true });
             menu.current?.hidePopover();

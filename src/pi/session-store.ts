@@ -210,14 +210,15 @@ export function resolveAuthorizedSessionFile(
   sessionDir: string,
   sessionIdOrFile: string,
   isCustomSharedDir = false,
-  location: SessionLocation = "active"
+  location: SessionLocation = "active",
+  fileName?: string
 ): Omit<HistoricalSessionMeta, "isActiveInWeb"> | null {
   if (!sessionIdOrFile || sessionIdOrFile.includes("/") || sessionIdOrFile.includes("\\") || sessionIdOrFile.includes("..")) {
     return null;
   }
 
   const sessions = listProjectSessions(cwd, sessionDir, isCustomSharedDir, location);
-  return (
-    sessions.find((s) => s.sessionId === sessionIdOrFile || s.fileName === sessionIdOrFile) ?? null
-  );
+  return sessions.find(fileName === undefined
+    ? (s) => s.sessionId === sessionIdOrFile || s.fileName === sessionIdOrFile
+    : (s) => s.sessionId === sessionIdOrFile && s.fileName === fileName) ?? null;
 }

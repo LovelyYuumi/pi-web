@@ -1,5 +1,6 @@
 import { serverText, uiText, useLanguage } from "./lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { isSessionLoaded } from "@shared/types";
 import type {
   ExtensionDialogResponsePayload,
   ExtensionNotification,
@@ -58,6 +59,7 @@ import {
   fetchProjects,
   fetchProjectSessions,
   fetchProviderQuotas,
+  fetchSessionSnapshot,
   manageSession,
   openProjectDefault,
   promoteFollowUp,
@@ -133,7 +135,7 @@ export function App() {
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string>("");
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
-  const [sessionLibrary, setSessionLibrary] = useState<{ project: RegisteredProject; trashTarget?: HistoricalSessionMeta }>();
+  const [sessionLibrary, setSessionLibrary] = useState<{ project: RegisteredProject; deleteTarget?: HistoricalSessionMeta }>();
   const removedSessionKey = useRef("");
   const displayedSessionKey = useRef("");
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -652,8 +654,31 @@ export function App() {
   useEffect(() => {
     if (authState !== "authenticated" || !activeSessionKey || serviceStopped) return;
 
+    let reconnecting = false;
+    const connection = new AbortController();
+    let checkingSession = false;
     const disconnect = connectSessionWs(activeSessionKey, {
-      onConnectionChange: (st) => setConnectionState(st),
+      onConnectionChange: (st) => {
+        setConnectionState(st);
+        if (st === "connected" && reconnecting) {
+          reconnecting = false;
+          void refreshAllProjectsAndSessions();
+        } else if (st === "disconnected") {
+          reconnecting = true;
+          if (checkingSession) return;
+          checkingSession = true;
+          // The socket cannot reconnect if another tab removed the viewed chat.
+          const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]);
+          void fetchSessionSnapshot(activeSessionKey, signal).catch((error: unknown) => {
+            if (!connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
+              disconnect();
+              leaveRemovedSession(activeSessionKey, currentProjectId);
+            }
+          }).finally(() => {
+            checkingSession = false;
+          });
+        }
+      },
       onMessage: (msg: WsServerMessage) => {
         if (msg.type === "pong") return;
         if (msg.type === "service_stopping") {
@@ -667,12 +692,20 @@ export function App() {
           leaveRemovedSession(msg.sessionKey, currentProjectId);
           return;
         }
+        if (msg.type === "sessions_changed") {
+          if (msg.projectId) void refreshSessionsList(msg.projectId);
+          else void refreshAllProjectsAndSessions();
+          return;
+        }
         if (msg.type === "session_status") {
           setSessionsByProject((current) => {
             const sessions = current[msg.projectId];
-            if (!sessions?.some(session => session.sessionId === msg.sessionId)) return current;
-            return { ...current, [msg.projectId]: sessions.map(session => session.sessionId === msg.sessionId
-              ? { ...session, isActiveInWeb: msg.isActiveInWeb, activeStatus: msg.activeStatus, activeSessionKey: msg.sessionKey }
+            const matches = (session: HistoricalSessionMeta) => msg.sessionFile
+              ? session.filePath === msg.sessionFile : session.activeSessionKey === msg.sessionKey;
+            if (!sessions?.some(matches)) return current;
+            return { ...current, [msg.projectId]: sessions.map(session => matches(session)
+              ? { ...session, isActiveInWeb: msg.isActiveInWeb, isLoaded: msg.isLoaded, canUnload: msg.canUnload,
+                  activeStatus: msg.activeStatus, activeSessionKey: msg.sessionKey }
               : session) };
           });
           return;
@@ -705,8 +738,11 @@ export function App() {
       }
     });
 
-    return disconnect;
-  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshSessionsList]);
+    return () => {
+      connection.abort();
+      disconnect();
+    };
+  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshAllProjectsAndSessions, refreshSessionsList]);
 
   const handleManualExchange = async (code: string) => {
     const res = await exchangeAuthCode(code);
@@ -757,8 +793,8 @@ export function App() {
     return navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"));
   };
 
-  const handleResumeSession = (projectId: string, sessionId: string) =>
-    navigateToSession(projectId, () => resumeProjectSession(projectId, sessionId), uiText("恢复会话失败"));
+  const handleResumeSession = (projectId: string, session: string | HistoricalSessionMeta) =>
+    navigateToSession(projectId, () => resumeProjectSession(projectId, session), uiText("恢复会话失败"));
 
   const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string) => {
     if (displayedSessionKey.current !== sessionKey || removedSessionKey.current === sessionKey) return;
@@ -772,10 +808,10 @@ export function App() {
       setToasts((prev) => prev.filter(({ archivedChat }) => !archivedChat
         || archivedChat.project.projectId !== projectId
         || archivedChat.session.folderId !== session.folderId
-        || archivedChat.session.sessionId !== session.sessionId));
+        || archivedChat.session.fileName !== session.fileName));
     }
     if (from === "active" && snapshot?.projectId === projectId
-      && (snapshot.sessionFile === session.filePath || snapshot.sessionId === session.sessionId)) {
+      && (snapshot.sessionFile ? snapshot.sessionFile === session.filePath : snapshot.sessionId === session.sessionId)) {
       leaveRemovedSession(snapshot.sessionKey, projectId, session.folderId);
     }
   };
@@ -800,13 +836,15 @@ export function App() {
   };
 
   const handleSessionAction = async (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => {
-    if (action === "trash") {
-      setSessionLibrary({ project, trashTarget: session });
+    if (action === "delete") {
+      setSessionLibrary({ project, deleteTarget: session });
       return;
     }
+    if (action === "load") return handleResumeSession(project.projectId, session);
     try {
       if (action === "unload") {
-        const sessionKey = snapshot?.sessionFile === session.filePath ? snapshot.sessionKey : session.activeSessionKey;
+        const sessionKey = snapshot?.projectId === project.projectId && snapshot.sessionFile === session.filePath
+          ? snapshot.sessionKey : session.activeSessionKey;
         if (!sessionKey) return;
         const { snapshot: next } = await unloadSession(sessionKey);
         acceptSessionSnapshot(next);
@@ -1214,13 +1252,14 @@ export function App() {
         activeSessionKey={snapshot.sessionKey}
         activeSessionFile={snapshot.sessionFile}
         activeSessionStatus={activeSessionStatus}
+        activeSessionLoaded={isSessionLoaded(snapshot.processState, snapshot.tuiTerminalId)}
         activeSessionCanUnload={!activeSessionStatus && !snapshot.tuiTerminalId && !snapshot.queue.followUp.length
-          && (snapshot.processState === "ready" || snapshot.processState === "crashed")}
+          && snapshot.processState === "ready"}
         loadingSessions={loadingSessions}
         focusSearchSeq={focusSearchSeq}
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
-        onResumeSession={(pid, sid) => void handleResumeSession(pid, sid)}
+        onResumeSession={(pid, session) => void handleResumeSession(pid, session)}
         onOpenSessionLibrary={(project) => setSessionLibrary({ project })}
         onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
@@ -1234,9 +1273,12 @@ export function App() {
       />
 
       {sessionLibrary ? (
-        <SessionLibraryDialog project={sessionLibrary.project} trashTarget={sessionLibrary.trashTarget}
+        <SessionLibraryDialog project={sessionLibrary.project} deleteTarget={sessionLibrary.deleteTarget}
           onClose={() => setSessionLibrary(undefined)}
-          onChanged={(session, from) => handleSessionMoved(sessionLibrary.project.projectId, session, from)} />
+          onChanged={(session, from, action) => {
+            handleSessionMoved(sessionLibrary.project.projectId, session, from);
+            if (action === "delete") pushToast(uiText("已删除会话"), "info");
+          }} />
       ) : null}
 
       <main class="main-pane">

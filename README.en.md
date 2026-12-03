@@ -81,7 +81,7 @@ Pi Studio's terminal command is `piw`. The repository and npm package are named 
 Select **User guide** at the bottom of the sidebar for illustrated steps covering your first chat, skills, image generation, the workbench, and shortcuts. Click a screenshot to enlarge it. The guide ships with Pi Studio and works offline. Choose Simplified Chinese or English in the guide header to update the shared interface language.
 
 - **Use existing Chrome**. Select existing Google Chrome under Settings → Web tools. Install the official Playwright extension in your usual Chrome profile and approve the tab when Chrome prompts you. Read public pages in the workbench or open the original in your browser. [Playwright extension](https://playwright.dev/mcp/configuration/browser-extension#connect-via-browser-extension)
-- **Manage chats**. The sidebar highlights the current chat and labels running chats or those awaiting input. Use the row menu to unload an idle chat, duplicate, archive, or move it to the trash. Unloading releases the Pi process and keeps its history.
+- **Manage chats**. The sidebar highlights the current chat and shows its load or activity status. Use the row menu to load, unload, duplicate, archive, or delete a chat. Unloading closes an idle Pi process and keeps its history. Archived chats can be restored. Confirming deletion permanently removes the local chat record.
 - **Steer with a follow-up**. Select **Steer** beside a queued message to send it and its attachments after the current batch of tool calls.
 - **Find files on disk**. On macOS, right-click an item in Workbench → Files or use its row menu and choose **Open in Finder**.
 - **Generate images**. Detect available models under Settings → Image generation. Automatic mode prefers a configured Pi image model and falls back to a locally signed-in Codex CLI when it supports image generation. Select Qoder · ImageGen manually to use Credits from a signed-in Qoder CLI 1.1.74 or newer. The image button or `/generate-image` adds a removable tag to the composer. Enter a description to generate an image. Adding an installed `/skill:name` lets the agent load the skill and call the image tool. Outputs are saved under `.pi-studio-images` in the project.
@@ -154,7 +154,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.4.0** adds an offline bilingual guide, idle chat unloading, steering with queued follow-ups, and Finder actions in the file tree. [Full changelog](CHANGELOG.md)
+**v0.4.1** shows each chat's load status in the sidebar and permanently deletes chats after confirmation. Archive a chat to restore it later. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

@@ -361,12 +361,14 @@ export interface HistoricalSessionMeta {
   createdAt: string;
   modifiedAt: string;
   isActiveInWeb: boolean;
+  isLoaded?: boolean;
+  canUnload?: boolean;
   activeSessionKey?: string;
   activeStatus?: TurnStatus | "idle";
 }
 
 export type SessionLocation = "active" | "archive" | "trash";
-export type SessionLibraryAction = "archive" | "trash" | "restore" | "purge";
+export type SessionLibraryAction = "archive" | "trash" | "restore" | "purge" | "delete";
 export interface SessionLibrary {
   archive: HistoricalSessionMeta[];
   trash: HistoricalSessionMeta[];
@@ -399,6 +401,10 @@ export interface ClearedSessionQueue {
 }
 
 export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
+
+export function isSessionLoaded(processState: SessionProcessState, tuiTerminalId?: string): boolean {
+  return processState === "ready" || processState === "starting" || Boolean(tuiTerminalId);
+}
 
 export interface SessionSnapshot {
   sessionKey: string;
@@ -445,8 +451,10 @@ export type WsServerMessage =
   | { type: "process_crashed"; sessionKey: string; seq: number; message: string; canRecover: boolean }
   | { type: "resync_required"; sessionKey: string; reason: string }
   | { type: "session_closed"; sessionKey: string }
+  | { type: "sessions_changed"; projectId?: string }
   | { type: "session_status"; sessionKey: string; sessionId: string; projectId: string;
-      isActiveInWeb: boolean; activeStatus: "idle" | "running" | "waiting_input" }
+      sessionFile?: string; isActiveInWeb: boolean; isLoaded?: boolean; canUnload?: boolean;
+      activeStatus: "idle" | "running" | "waiting_input" }
   | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
       finishedAt: number; outcome: "completed" | "error" | "interrupted" }
   | { type: "service_stopping"; reason: string }

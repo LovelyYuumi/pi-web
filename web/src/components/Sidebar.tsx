@@ -28,12 +28,13 @@ interface SidebarProps {
   activeSessionKey: string;
   activeSessionFile?: string;
   activeSessionStatus?: "running" | "waiting_input";
+  activeSessionLoaded: boolean;
   activeSessionCanUnload?: boolean;
   loadingSessions: boolean;
   focusSearchSeq?: number;
   onSelectProject: (projectId: string) => void;
   onNewSession: (projectId?: string, folderId?: string) => void;
-  onResumeSession: (projectId: string, sessionId: string) => void;
+  onResumeSession: (projectId: string, session: HistoricalSessionMeta) => void;
   onOpenSessionLibrary: (project: RegisteredProject) => void;
   onSessionAction: (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => Promise<void>;
   onRefreshAll: () => void;
@@ -57,6 +58,13 @@ function formatCompactTime(iso: string): string {
   return new Date(ts).toLocaleDateString(currentLanguage(), { month: "numeric", day: "numeric" });
 }
 
+const sessionStatusLabels = {
+  running: "运行中",
+  waiting_input: "等待输入",
+  loaded: "已加载",
+  unloaded: "未加载"
+} as const;
+
 export function Sidebar({
   drawer,
   open,
@@ -66,6 +74,7 @@ export function Sidebar({
   activeSessionKey,
   activeSessionFile,
   activeSessionStatus,
+  activeSessionLoaded,
   activeSessionCanUnload,
   loadingSessions,
   focusSearchSeq,
@@ -280,7 +289,7 @@ export function Sidebar({
 
                   <div class="tree-project-actions">
                     <button type="button" class="tree-action-btn" onClick={() => onOpenSessionLibrary(project)}
-                      data-tooltip={uiText("归档与回收站")} aria-label={uiText("{0} 的归档与回收站", project.name)}>
+                      data-tooltip={uiText("已归档的会话")} aria-label={uiText("{0} 的归档会话", project.name)}>
                       <ArchiveIcon />
                     </button>
                     <button
@@ -318,13 +327,14 @@ export function Sidebar({
                       <div class="tree-session-empty">{uiText("尚无历史会话")}</div>
                     ) : (
                       sessions.map((s) => {
-                        const isCurrentSession =
-                          (s.activeSessionKey && s.activeSessionKey === activeSessionKey) ||
-                          (activeSessionFile && s.filePath === activeSessionFile);
+                        const isCurrentSession = project.projectId === currentProjectId && (activeSessionFile
+                          ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
                         const title = s.name || s.firstMessage || uiText("未命名会话");
                         const status = isCurrentSession ? activeSessionStatus : s.activeStatus;
-                        const statusLabel = status === "running" ? uiText("运行中")
-                          : status === "waiting_input" ? uiText("等待输入") : undefined;
+                        const loaded = isCurrentSession ? activeSessionLoaded : s.isLoaded ?? s.isActiveInWeb;
+                        const rowStatus = status === "running" || status === "waiting_input" ? status : loaded ? "loaded" : "unloaded";
+                        const statusLabel = uiText(sessionStatusLabels[rowStatus]);
+                        const canUnload = isCurrentSession ? activeSessionCanUnload : s.canUnload ?? (loaded && status === "idle");
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
 
@@ -333,9 +343,9 @@ export function Sidebar({
                             <button
                               type="button"
                               class="tree-session-item"
-                              onClick={() => onResumeSession(project.projectId, s.sessionId)}
+                              onClick={() => onResumeSession(project.projectId, s)}
                               aria-current={isCurrentSession ? "page" : undefined}
-                              data-tooltip={statusLabel ? `${title}\n${statusLabel}` : title}
+                              data-tooltip={`${title}\n${statusLabel}`}
                             >
                               <span class="tree-session-left">
                                 <span class="tree-session-title">{title}</span>
@@ -343,14 +353,13 @@ export function Sidebar({
                                   <span class="tree-session-folder-tag">{s.folderName}</span>
                                 ) : null}
                               </span>
-                              {statusLabel ? (
-                                <span class="tree-session-status" data-status={status}>{statusLabel}</span>
-                              ) : (
-                                <span class="tree-session-time">{formatCompactTime(s.modifiedAt)}</span>
-                              )}
+                              <span class="tree-session-meta">
+                                <span class="tree-session-status" data-status={rowStatus}>{statusLabel}</span>
+                                <time class="tree-session-time" dateTime={s.modifiedAt}>{formatCompactTime(s.modifiedAt)}</time>
+                              </span>
                             </button>
                             <SessionActionMenu title={title}
-                              canUnload={Boolean(isCurrentSession ? activeSessionCanUnload : s.isActiveInWeb && s.activeStatus === "idle")}
+                              loadAction={loaded ? (canUnload ? "unload" : undefined) : "load"}
                               onAction={(action) => onSessionAction(project, s, action)} />
                           </div>
                         );

@@ -156,14 +156,16 @@ export function fetchSessionLibrary(projectId: string, signal?: AbortSignal): Pr
 }
 
 export function manageSession(projectId: string, session: HistoricalSessionMeta, from: SessionLocation, action: SessionLibraryAction): Promise<SessionLibrary> {
+  const { folderId, sessionId, fileName } = session;
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, {
-    method: "POST", body: JSON.stringify({ folderId: session.folderId, sessionId: session.sessionId, from, action })
+    method: "POST", body: JSON.stringify({ folderId, sessionId, fileName, from, action })
   });
 }
 
 export function cloneProjectSession(projectId: string, session: HistoricalSessionMeta): Promise<{ snapshot: SessionSnapshot }> {
+  const { folderId, sessionId, fileName } = session;
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/clone`, {
-    method: "POST", body: JSON.stringify({ folderId: session.folderId, sessionId: session.sessionId })
+    method: "POST", body: JSON.stringify({ folderId, sessionId, fileName })
   });
 }
 
@@ -287,11 +289,17 @@ export function createNewSession(projectId: string, folderId?: string, previousD
   });
 }
 
-export function resumeProjectSession(projectId: string, sessionId: string): Promise<{ snapshot: SessionSnapshot }> {
+export function resumeProjectSession(projectId: string, session: string | HistoricalSessionMeta): Promise<{ snapshot: SessionSnapshot }> {
+  const selection = typeof session === "string" ? { sessionId: session }
+    : { sessionId: session.sessionId, folderId: session.folderId, fileName: session.fileName };
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/resume`, {
     method: "POST",
-    body: JSON.stringify({ sessionId })
+    body: JSON.stringify(selection)
   });
+}
+
+export function fetchSessionSnapshot(sessionKey: string, signal?: AbortSignal): Promise<{ snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/snapshot`, { signal });
 }
 
 export function sendPrompt(

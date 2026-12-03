@@ -1,0 +1,145 @@
+import { execFile, spawn } from "node:child_process";
+import { statSync } from "node:fs";
+import { dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { resolveCommandOnPath } from "./pi-spawn.js";
+
+const execFileAsync = promisify(execFile);
+
+export type FileManagerKind = "finder" | "explorer" | "file-manager";
+
+export interface FileManagerInfo {
+  kind: FileManagerKind;
+  labelZh: string;
+  labelEn: string;
+}
+
+export function getFileManagerInfo(platform: NodeJS.Platform = process.platform): FileManagerInfo {
+  if (platform === "darwin") return { kind: "finder", labelZh: "访达", labelEn: "Finder" };
+  if (platform === "win32") return { kind: "explorer", labelZh: "资源管理器", labelEn: "File Explorer" };
+  return { kind: "file-manager", labelZh: "文件管理器", labelEn: "File Manager" };
+}
+
+function isDirectory(target: string): boolean {
+  try {
+    return statSync(target).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function runDetached(file: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { stdio: "ignore", detached: true, windowsHide: false, shell: false });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+/** Reveal a file (selected) or open a directory in the host's file manager. */
+export async function revealInFileManager(target: string, platform: NodeJS.Platform = process.platform): Promise<void> {
+  const dir = isDirectory(target);
+  if (platform === "darwin") {
+    const args = dir ? ["-b", "com.apple.finder", target] : ["-R", target];
+    await execFileAsync("/usr/bin/open", args, { timeout: 5000 });
+    return;
+  }
+  if (platform === "win32") {
+    // Explorer exits with 1 even on success, so only a failure to spawn counts as an error.
+    await runDetached("explorer.exe", dir ? [target] : ["/select,", target]);
+    return;
+  }
+  if (resolveCommandOnPath("gdbus", platform)) {
+    try {
+      await execFileAsync(
+        "gdbus",
+        [
+          "call", "--session",
+          "--dest", "org.freedesktop.FileManager1",
+          "--object-path", "/org/freedesktop/FileManager1",
+          "--method", "org.freedesktop.FileManager1.ShowItems",
+          `['${pathToFileURL(target).href.replaceAll("'", "%27")}']`, ""
+        ],
+        { timeout: 5000 }
+      );
+      return;
+    } catch {
+      // Fall back to xdg-open below.
+    }
+  }
+  await execFileAsync("xdg-open", [dir ? target : dirname(target)], { timeout: 5000 });
+}
+
+export function canUseNativeDirectoryPicker(
+  platform: NodeJS.Platform = process.platform,
+  findOnPath: (cmd: string) => string | null = (c) => resolveCommandOnPath(c, platform)
+): boolean {
+  if (process.env.PI_WEB_DISABLE_NATIVE_PICKER === "1") return false;
+  if (platform === "darwin" || platform === "win32") return true;
+  return Boolean(findOnPath("zenity") || findOnPath("kdialog"));
+}
+
+export interface NativePickOutcome {
+  supported: boolean;
+  cancelled?: boolean;
+  path?: string;
+}
+
+const PICK_PROMPT = "选择要添加到 Pi Studio 项目的本地目录";
+
+const WINDOWS_PICKER_SCRIPT = `
+Add-Type -AssemblyName System.Windows.Forms
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = '${PICK_PROMPT}'
+$dialog.ShowNewFolderButton = $true
+if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) }
+`;
+
+/** Show the host's native "choose folder" dialog; resolves with `supported: false` when unavailable. */
+export async function pickDirectoryNative(platform: NodeJS.Platform = process.platform): Promise<NativePickOutcome> {
+  if (!canUseNativeDirectoryPicker(platform)) return { supported: false };
+  const options = { timeout: 120_000, maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" as const };
+  try {
+    if (platform === "darwin") {
+      const { stdout } = await execFileAsync(
+        "osascript",
+        ["-e", `POSIX path of (choose folder with prompt "${PICK_PROMPT}")`],
+        options
+      );
+      const trimmed = stdout.trim().replace(/\/+$/, "");
+      return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+    }
+    if (platform === "win32") {
+      const { stdout } = await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", WINDOWS_PICKER_SCRIPT],
+        { ...options, windowsHide: true }
+      );
+      const trimmed = stdout.trim();
+      return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+    }
+    const zenity = resolveCommandOnPath("zenity", platform);
+    const [file, args] = zenity
+      ? [zenity, ["--file-selection", "--directory", `--title=${PICK_PROMPT}`]]
+      : [resolveCommandOnPath("kdialog", platform)!, ["--getexistingdirectory", ".", "--title", PICK_PROMPT]];
+    const { stdout } = await execFileAsync(file, args, options);
+    const trimmed = stdout.trim().replace(/\/+$/, "");
+    return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const stderr = (err as { stderr?: string }).stderr || "";
+    const code = (err as { code?: number | string }).code;
+    // osascript -128 / zenity & kdialog exit code 1 mean the user cancelled.
+    if (msg.includes("-128") || stderr.includes("-128") || /cancel/i.test(msg + stderr) || (platform === "linux" && code === 1)) {
+      return { supported: true, cancelled: true };
+    }
+    return { supported: false };
+  }
+}

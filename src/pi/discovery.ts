@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
+import { pathLookupCommand, resolveCommandOnPath, resolvePiInvocation } from "../platform/pi-spawn.js";
 import type { ProjectTrustNotice } from "../shared/types.js";
 
 export interface PiBinaryInfo {
@@ -17,6 +19,9 @@ export interface PiBinaryInfo {
 export class PiBinaryNotFoundError extends Error {}
 
 const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
+/** Reference Pi release Pi Studio is developed and tested against (see AGENTS.md §2). */
+export const REFERENCE_PI_VERSION = "1.8.0";
+const REFERENCE_PI_MINOR = 8;
 
 function parseSemver(raw: string): { major: number; minor: number; patch: number; version: string } | null {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(raw.trim());
@@ -60,10 +65,12 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
     );
   }
 
-  const versionRes = spawnSync(candidate, ["--version"], {
+  const invocation = resolvePiInvocation(candidate, ["--version"]);
+  const versionRes = spawnSync(invocation.file, invocation.args, {
     encoding: "utf8",
     shell: false,
     timeout: 8000,
+    windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"]
   });
 
@@ -73,7 +80,7 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
       throw new PiBinaryNotFoundError(
         `未在 PATH 中找到 Pi CLI (${candidate})。\n` +
           `修复方法：\n` +
-          `  1. 确认已安装 Pi CLI（例如运行 \`which pi\` 或安装 \`@earendil-works/pi-coding-agent\`）\n` +
+          `  1. 确认已安装 Pi CLI（例如运行 \`${pathLookupCommand()}\` 或安装 \`@earendil-works/pi-coding-agent\`）\n` +
           `  2. 将 pi 所在目录加入 PATH，或通过 \`piw --pi-bin /path/to/pi\` 显式指定`
       );
     }
@@ -101,25 +108,21 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
 
   if (!isAtLeastVersion(parsed, MIN_PI_VERSION) || parsed.major >= 2) {
     throw new Error(
-      `检测到 Pi 版本为 ${parsed.version}，当前 Pi Studio 兼容 Pi 1.x（参考版本 1.7.0）。\n` +
+      `检测到 Pi 版本为 ${parsed.version}，当前 Pi Studio 兼容 Pi 1.x（参考版本 ${REFERENCE_PI_VERSION}）。\n` +
         `请升级或切换到兼容的 Pi 1.x 版本后重试。`
     );
   }
 
   let resolvedPath = candidate;
   if (!candidate.includes("/") && !candidate.includes("\\")) {
-    const whichCmd = process.platform === "win32" ? "where" : "which";
-    const whichRes = spawnSync(whichCmd, [candidate], { encoding: "utf8", shell: false, timeout: 3000 });
-    if (whichRes.status === 0 && whichRes.stdout.trim()) {
-      resolvedPath = whichRes.stdout.trim().split(/\r?\n/)[0]!;
-    }
+    resolvedPath = resolveCommandOnPath(candidate) ?? candidate;
   } else {
     resolvedPath = resolve(candidate);
   }
 
   const warning =
-    parsed.minor < 7
-      ? `检测到 Pi ${parsed.version}（参考版本为 1.7.0），部分新 RPC 字段可能不可用。`
+    parsed.major === 1 && parsed.minor < REFERENCE_PI_MINOR
+      ? `检测到 Pi ${parsed.version}（参考版本为 ${REFERENCE_PI_VERSION}），部分新功能（如 MCP 无状态协议、mcp.json Schema）可能不可用，建议升级 Pi。`
       : undefined;
 
   return {
@@ -150,7 +153,7 @@ function readJsonFileSafe(filePath: string): Record<string, unknown> | null {
 }
 
 /**
- * Compute default encoded session directory matching Pi 1.7.0 core/session-manager.js:
+ * Compute default encoded session directory matching Pi 1.8.0 core/session-manager.js:
  * `--${resolvedCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`
  */
 export function getDefaultSessionDirPath(cwd: string, agentDir: string): string {
@@ -160,7 +163,7 @@ export function getDefaultSessionDirPath(cwd: string, agentDir: string): string 
 }
 
 /**
- * Resolve Pi's session directory for a project following Pi 1.7.0 precedence:
+ * Resolve Pi's session directory for a project following Pi 1.8.0 precedence:
  * explicit override -> PI_CODING_AGENT_SESSION_DIR -> project .pi/settings.json -> global settings.json -> default.
  * Read-only: never reads auth files or modifies settings.
  */
@@ -200,7 +203,7 @@ export function resolvePiSessionDir(
 }
 
 /**
- * Read-only inspection of Pi 1.7.0 protected project resources & trust decision.
+ * Read-only inspection of Pi 1.8.0 protected project resources & trust decision.
  * Respects Pi's trust mechanism and NEVER auto-approves or writes trust.json.
  */
 export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): ProjectTrustNotice {
@@ -246,7 +249,7 @@ export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): Pro
     } catch {
       // ignore
     }
-    if (canonicalAgentsSkills !== userAgentsSkillsDir && existsSync(agentsSkills)) {
+    if (!pathsEqual(canonicalAgentsSkills, userAgentsSkillsDir) && existsSync(agentsSkills)) {
       resources.push(dir === resolvedCwd ? ".agents/skills" : agentsSkills);
       break;
     }
@@ -293,7 +296,7 @@ export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): Pro
 
     let bestLen = -1;
     for (const [p, trusted] of entries) {
-      if (canonicalCwd === p || canonicalCwd.startsWith(p.endsWith("/") ? p : `${p}/`)) {
+      if (isPathInsideDir(p, canonicalCwd)) {
         if (p.length > bestLen) {
           bestLen = p.length;
           matchedDecision = trusted;

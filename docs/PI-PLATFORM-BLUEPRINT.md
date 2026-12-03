@@ -267,7 +267,7 @@ M2 新增 `src/pi/trust-store.ts`，与 Pi 官方 `core/trust-manager.ts` 保持
 | | 10. 提示模板 (`Prompts`) | • 展示全局/项目/包内 `prompts/*.md`，内置模板编辑器与实时的 `$1` / `$2` / `$@` / `${@:N:L}` 展开效果模拟器。 |
 | **四 · 内核与安全** | 11. 工具、压缩与网络 | • `defaultTools` 勾选器（`read` / `bash` / `powershell` / `edit` / `write` / `grep` / `find` / `ls` / `codemode` / `tool_search`）与 `codemode.{mode, inlineBudget}`。<br>• `compaction`（开关、保留/最近 Token、按模型覆写）与 `branchSummary`。<br>• `retry`、排队策略（`steeringMode` / `followUpMode`）、传输与网络（`transport` / `httpProxy` / `httpIdleTimeoutMs` / `websocketConnectTimeoutMs` / `cacheWarming`）、`images`、`notices` 与 `sessionDir`。 |
 | | 12. 上下文与系统提示 | • 可视化追溯 `AGENTS.override.md` / `AGENTS.md` / `CLAUDE.md` 实际祖先加载链（点击即可编辑或新建）。<br>• 全局与项目 `SYSTEM.md` / `APPEND_SYSTEM.md` 内置编辑器（带全局覆盖 vs 追加提示差异提示）。 |
-| | 13. 项目信任与安全 | 完整 `trust.json` 目录列表（已信任/已拒绝/跨项目祖先规则）、`.pi/*` 受保护资源安全预览、信任 / 拒绝 / 恢复继承（带结果预览），以及全局 `defaultProjectTrust`（含选择 `trust` 的风险提示）。 |
+| | 13. 项目信任与安全 | 完整 `trust.json` 目录列表（已信任/已拒绝/跨项目祖先规则）、`.pi/*` 受保护资源安全预览、信任 / 拒绝 / 恢复继承（带结果预览），以及全局 `defaultProjectTrust`（`ask` / `always` / `never`，选择 `always` 时给出风险提示）。 |
 | | 14. 终端与 TUI（高级） | `shellPath`、`shellCommandPrefix`、`externalEditor`、`tuiMode`、`fullscreen*`、`terminal.*`、`markdown.*`、`doubleEscapeAction`、`treeFilterMode` 等结构化表单；以及面向 `keybindings.json`（90+ 快捷键动作）和 `themes/*.json` 的 Schema 校验编辑器。 |
 
 ### 5.3 一键 MCP 导入迁移器（`src/pi/mcp-importer.ts`）

@@ -92,8 +92,17 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     fs.writeFileSync(path.join(dirB, "server.ts"), "export const port = 8080;\n", "utf8");
     fs.writeFileSync(path.join(outsideDir, "secret.txt"), "TOP_SECRET_OUTSIDE", "utf8");
 
-    // Symlink inside dirA pointing outside dirA (must be blocked with 403!)
-    fs.symlinkSync(path.join(outsideDir, "secret.txt"), path.join(dirA, "leak.txt"));
+    // Symlink inside dirA pointing outside dirA (must be blocked with 403!).
+    // Creating symlinks needs elevated rights on Windows, so that one assertion is conditional.
+    let hasSymlink = true;
+    try {
+      fs.symlinkSync(path.join(outsideDir, "secret.txt"), path.join(dirA, "leak.txt"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      hasSymlink = false;
+    }
+    // NTFS cannot store names that end with a space, so those fixtures are POSIX-only.
+    const spacedNames = process.platform !== "win32";
 
     // Initialize git repo in dirA with one committed file and one modified/untracked file
     execFileSync("git", ["init"], { cwd: dirA });
@@ -101,8 +110,10 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     execFileSync("git", ["config", "user.name", "Tester"], { cwd: dirA });
     fs.writeFileSync(path.join(dirA, ".gitignore"), "ignored.txt\n");
     fs.writeFileSync(path.join(dirA, "ignored.txt"), "ignored by Git\n");
-    fs.writeFileSync(path.join(dirA, " "), "space only\n");
-    fs.writeFileSync(path.join(dirA, "notes.txt "), "trailing space\n");
+    if (spacedNames) {
+      fs.writeFileSync(path.join(dirA, " "), "space only\n");
+      fs.writeFileSync(path.join(dirA, "notes.txt "), "trailing space\n");
+    }
     fs.writeFileSync(path.join(dirA, "notes.txt"), "no space\n");
     execFileSync("git", ["add", "README.md", ".gitignore"], { cwd: dirA });
     execFileSync("git", ["commit", "-m", "init"], { cwd: dirA });
@@ -250,16 +261,18 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     );
     expect(traversalRes.status).toBe(403);
 
-    const symlinkRes = await fetch(
-      `${server2.url}/api/projects/${created.projectId}/file?folderId=${folderA.folderId}&relPath=${encodeURIComponent("leak.txt")}`,
-      { headers: headers2 }
-    );
-    expect(symlinkRes.status).toBe(403);
+    if (hasSymlink) {
+      const symlinkRes = await fetch(
+        `${server2.url}/api/projects/${created.projectId}/file?folderId=${folderA.folderId}&relPath=${encodeURIComponent("leak.txt")}`,
+        { headers: headers2 }
+      );
+      expect(symlinkRes.status).toBe(403);
+    }
 
     const reveal = (relPath: string, headers: HeadersInit = headers2) => fetch(`${server2.url}/api/projects/${created.projectId}/reveal`, {
       method: "POST", headers, body: JSON.stringify({ folderId: folderA.folderId, relPath })
     });
-    for (const target of ["../secret-outside/secret.txt", "leak.txt", path.join(outsideDir, "secret.txt")]) {
+    for (const target of ["../secret-outside/secret.txt", ...(hasSymlink ? ["leak.txt"] : []), path.join(outsideDir, "secret.txt")]) {
       expect((await reveal(target)).status).toBe(403);
     }
     expect((await reveal("missing.txt")).status).toBe(404);
@@ -290,9 +303,11 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     for (const file of [".gitignore", "ignored.txt"]) {
       expect(await (await getDiff(file)).json()).toMatchObject({ isUntracked: false, diff: "" });
     }
-    expect(await (await getDiff("notes.txt ")).json()).toMatchObject({ isUntracked: true, diff: expect.stringContaining("+trailing space") });
+    if (spacedNames) {
+      expect(await (await getDiff("notes.txt ")).json()).toMatchObject({ isUntracked: true, diff: expect.stringContaining("+trailing space") });
+    }
     expect((await getDiff("server.ts", folderB.folderId)).status).toBe(400);
-    for (const [relPath, content] of [["notes.txt ", "trailing space\n"], [" ", "space only\n"]]) {
+    for (const [relPath, content] of spacedNames ? [["notes.txt ", "trailing space\n"], [" ", "space only\n"]] : []) {
       const spacedFile = await fetch(`${server2.url}/api/projects/${created.projectId}/file?` +
         new URLSearchParams({ folderId: folderA.folderId, relPath }), { headers: headers2 });
       expect(await spacedFile.json()).toMatchObject({ content });

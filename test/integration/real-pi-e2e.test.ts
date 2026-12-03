@@ -5,14 +5,17 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { startPiWebServer } from "../../src/daemon.js";
+import { resolvePiInvocation } from "../../src/platform/pi-spawn.js";
 import { PiRpcProcess } from "../../src/pi/rpc-process.js";
 import { startMockOpenAiServer } from "../fixtures/mock-openai.mjs";
 
 function runAsyncPi(args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs?: number }) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn("pi", args, {
+    const invocation = resolvePiInvocation("pi", args);
+    const child = spawn(invocation.file, invocation.args, {
       cwd: opts.cwd,
       env: opts.env,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";
@@ -195,7 +198,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(copy.getSnapshot().turns[0]?.generatedImages).toEqual([artifact]);
 }, 30_000);
 
-describe("Real Pi 1.7.0 offline E2E via local mock OpenAI provider", () => {
+describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
   it("runs tool-call turn through real pi --mode rpc and resumes a CLI-created session without touching ~/.pi/agent", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-pi-"));
     const projDir = path.join(tmp, "sample-project");
@@ -283,7 +286,7 @@ describe("Real Pi 1.7.0 offline E2E via local mock OpenAI provider", () => {
       else process.env.PI_CODING_AGENT_SESSION_DIR = prevSessionDir;
     });
 
-    // 2. Start pi-web server driving real Pi 1.7.0
+    // 2. Start pi-web server driving real Pi 1.8.0
     const server = await startPiWebServer({
       preferredPort: 0,
       strictPort: true,

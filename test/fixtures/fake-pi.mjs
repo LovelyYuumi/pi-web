@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Faithful Pi 1.7.0 RPC fake subprocess for deterministic automated testing.
+ * Faithful Pi 1.8.0 RPC fake subprocess for deterministic automated testing.
  * Implements strict LF-only JSONL framing, Pi v3 session persistence (deferred until
- * first user message, matching Pi 1.7.0), streaming deltas, tool execution events,
+ * first user message, matching Pi 1.8.0), streaming deltas, tool execution events,
  * extension UI dialogs, queue modes, /fast handled disposition, retries, and crash triggers.
  */
 import crypto from "node:crypto";
@@ -13,7 +13,7 @@ import { StringDecoder } from "node:string_decoder";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  process.stdout.write("1.7.0\n");
+  process.stdout.write("1.8.0\n");
   process.exit(0);
 }
 

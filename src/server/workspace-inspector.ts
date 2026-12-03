@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { isPathInsideDir } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import type {
   GitChangedFile,
@@ -64,7 +65,7 @@ export class ForbiddenPathError extends Error {
 }
 
 function isInsideRoot(rootReal: string, candidate: string): boolean {
-  return candidate === rootReal || candidate.startsWith(rootReal.endsWith(sep) ? rootReal : rootReal + sep);
+  return isPathInsideDir(rootReal, candidate);
 }
 
 /**

@@ -153,8 +153,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "打开顶栏「工作台」，从「文件」浏览项目目录，或在「变更」查看 Git 差异。回答下方有「本轮修改」时，可直接定位这轮编辑的文件。"
           },
           {
-            title: "在访达中打开项目文件",
-            text: "在 macOS 上，从工作台的「文件」右键点击一项，或点该行的「···」，选择「在访达中打开」。文件会在访达中选中，文件夹会在访达中打开。"
+            title: "在文件管理器中打开项目文件",
+            text: "在工作台的「文件」中右键点击一项，或点该行的「···」，选择打开命令。macOS 显示「在访达中打开」，Windows 显示「在资源管理器中显示」，Linux 显示「在文件管理器中打开」。文件会被选中，文件夹会直接打开。"
           },
           {
             title: "在工作台阅读网页",
@@ -303,8 +303,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Open Workbench in the header. Browse the project under Files or open Changes to inspect the Git diff. When a reply lists files changed in that turn, select one to jump straight to it."
           },
           {
-            title: "Open a project item in Finder",
-            text: "On macOS, right-click an item in Workbench → Files or open its row menu, then choose Open in Finder. Finder selects files and opens folders."
+            title: "Open a project item in your file manager",
+            text: "Right-click an item in Workbench → Files, or open its row menu, then choose the open command. It reads Open in Finder on macOS, Show in File Explorer on Windows, and Open in File Manager on Linux. Files are selected and folders are opened."
           },
           {
             title: "Read a web page in the workbench",

@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { killPidTree } from "../platform/process.js";
+import { resolvePiInvocation } from "../platform/pi-spawn.js";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.js";
 
 export interface PiRpcProcessOptions {
@@ -113,10 +115,12 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
     }
 
     return new Promise((resolve, reject) => {
-      const child = spawn(this.options.piBin, args, {
+      const invocation = resolvePiInvocation(this.options.piBin, args);
+      const child = spawn(invocation.file, invocation.args, {
         cwd: this.options.cwd,
         env: process.env,
         shell: false,
+        windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"]
       });
 
@@ -287,8 +291,9 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
   }
 
   /**
-   * Orderly shutdown per Pi 1.7.0 docs/rpc.md:
+   * Orderly shutdown per Pi 1.8.0 docs/rpc.md:
    * Close stdin to let Pi dispose and flush, wait up to graceMs, then SIGTERM, then SIGKILL.
+   * On Windows the escalation kills the whole process tree so stdio MCP servers never orphan.
    */
   async shutdown(graceMs = 3000): Promise<void> {
     if (!this.child || this.exited) return;
@@ -318,7 +323,8 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       const termTimer = setTimeout(() => {
         if (!this.exited) {
           try {
-            child.kill("SIGTERM");
+            if (process.platform === "win32") killPidTree(child.pid);
+            else child.kill("SIGTERM");
           } catch {
             finish();
           }
@@ -328,7 +334,8 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       const killTimer = setTimeout(() => {
         if (!this.exited) {
           try {
-            child.kill("SIGKILL");
+            if (process.platform === "win32") killPidTree(child.pid);
+            else child.kill("SIGKILL");
           } catch {
             finish();
           }

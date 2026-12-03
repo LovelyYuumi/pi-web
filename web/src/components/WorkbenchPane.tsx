@@ -380,7 +380,7 @@ export function WorkbenchPane({
     try {
       await revealProjectEntry(project.projectId, folderId, relPath);
     } catch (error) {
-      onError(error instanceof Error ? error.message : uiText("无法在访达中打开此项目文件。"));
+      onError(error instanceof Error ? error.message : uiText("无法在文件管理器中打开此项目文件。"));
     }
   };
 

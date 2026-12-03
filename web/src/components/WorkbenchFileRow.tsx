@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useId, useRef, useState } from "preact/hooks";
 import { uiText } from "../lib/i18n";
-import { isMacPlatform } from "../lib/shortcuts";
+import { revealAriaLabel, revealMenuLabel, useFileManagerKind } from "../lib/platform";
 import { FolderIcon } from "./Icons";
 
 const hasPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
@@ -19,7 +19,7 @@ export function WorkbenchFileRow({ name, children, onReveal }: WorkbenchFileRowP
   const item = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  if (!isMacPlatform()) return <>{children}</>;
+  const fileManager = useFileManagerKind();
 
   function openMenu(x?: number, y?: number) {
     const panel = menu.current;
@@ -67,7 +67,7 @@ export function WorkbenchFileRow({ name, children, onReveal }: WorkbenchFileRowP
         aria-expanded={hasPopover ? open : undefined}
         aria-controls={hasPopover ? id + "-menu" : undefined}
         aria-disabled={pending}
-        aria-label={hasPopover ? uiText("{0} 的文件操作", name) : uiText("在访达中打开 {0}", name)}
+        aria-label={hasPopover ? uiText("{0} 的文件操作", name) : revealAriaLabel(fileManager, name)}
         onClick={() => {
           if (pending) return;
           if (!hasPopover) void reveal();
@@ -93,7 +93,7 @@ export function WorkbenchFileRow({ name, children, onReveal }: WorkbenchFileRowP
               && event.relatedTarget !== trigger.current) event.currentTarget.hidePopover();
           }}>
           <button type="button" ref={item} role="menuitem" onClick={() => void reveal()}>
-            <FolderIcon size={14} />{uiText("在访达中打开")}
+            <FolderIcon size={14} />{revealMenuLabel(fileManager)}
           </button>
         </div>
       ) : null}

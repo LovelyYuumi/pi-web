@@ -43,7 +43,7 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
         instanceId: "stale-instance",
         startedAt: new Date(0).toISOString(),
         piBin: FAKE_PI,
-        piVersion: "1.7.0",
+        piVersion: "1.8.0",
         idleTimeoutMs: 60000
       },
       stateDir

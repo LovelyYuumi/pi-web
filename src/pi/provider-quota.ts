@@ -13,6 +13,8 @@ import type {
   ProviderStatusInfo,
   SafeModelInfo
 } from "../shared/types.js";
+import { resolvePiInvocation } from "../platform/pi-spawn.js";
+import { killPidTree } from "../platform/process.js";
 import { LocalPiUsageScanner } from "./local-usage.js";
 import {
   httpsJsonRequest,
@@ -801,8 +803,10 @@ export class ProviderQuotaManager {
     }
 
     return new Promise((resolveText, rejectText) => {
-      const child = spawn(this.piBin, args, {
+      const invocation = resolvePiInvocation(this.piBin, args);
+      const child = spawn(invocation.file, invocation.args, {
         stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
         env: { ...process.env, ...proxyEnv }
       });
 
@@ -815,7 +819,8 @@ export class ProviderQuotaManager {
         settled = true;
         clearTimeout(timer);
         try {
-          child.kill("SIGTERM");
+          if (process.platform === "win32") killPidTree(child.pid);
+          else child.kill("SIGTERM");
         } catch {
           // ignore
         }

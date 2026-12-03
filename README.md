@@ -18,14 +18,14 @@
 
 ## Pi Studio 做了什么
 
-Pi 继续负责 Agent 循环、模型调用、工具运行、上下文管理和原生 JSONL 会话。Pi Studio 通过官方 `pi --mode rpc` 驱动 Pi，把对话、会话历史和项目文件放进本机浏览器。你已配置的模型、账号、技能、扩展与会话可以继续使用。想直接使用 Pi 时，照常运行 `pi`。 [Pi RPC 文档](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md)
+Pi 继续负责 Agent 循环、模型调用、工具运行、上下文管理和原生 JSONL 会话。Pi Studio 通过官方 `pi --mode rpc` 驱动 Pi，把对话、会话历史和项目文件放进本机浏览器。你已配置的模型、账号、技能、扩展与会话可以继续使用。想直接使用 Pi 时，照常运行 `pi`。 [Pi RPC 文档](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md)
 
 工作台带来的常驻开销是一个本地 Node.js 守护进程和浏览器界面。会话按需启动 Pi RPC 子进程，空闲进程默认 15 分钟后回收。正常 Web 会话还会加载随包提供的生图和 Antigravity 策略扩展。额外的 CLI、MCP 和浏览器组件从各自的设置入口启用。
 
 | 使用方式 | 会加载或安装什么 |
 | --- | --- |
 | 打开工作台 | 本地服务、浏览器界面和按需启动的 Pi 进程 |
-| 打开交互 Shell 或接管为 Pi TUI | `python3` PTY 桥以及 Shell 或 Pi TUI |
+| 打开交互 Shell 或接管为 Pi TUI | 可选依赖 `@lydell/node-pty`（macOS 和 Linux 缺失时回退 `python3` PTY 桥）以及 Shell 或 Pi TUI |
 | 启用网页工具 | 搜索与抓取 MCP、Playwright MCP。仅隔离模式额外下载 Chromium |
 | 接入第三方 Agent | Qoder 或 Antigravity 对应的 CLI、Pi 扩展和厂商授权 |
 | 发起生图 | 已选生图 Provider。选择 Codex 或 Qoder 时临时启动对应的本机 CLI |
@@ -34,14 +34,20 @@ Pi 继续负责 Agent 循环、模型调用、工具运行、上下文管理和�
 
 ## 快速开始
 
-需要 **Node.js 20.11+** 和 npm。集成以 **Pi CLI 1.7.0** 为参考。Pi Studio 优先复用可用的 Pi 1.x，缺失时下载并校验官方 Pi 1.7.0 发布包，安装到自己的状态目录。桌面端实测环境为 macOS，Linux 运行 CI，Windows 提供安装和路径方面的平台适配。PTY 终端和交互式认证还依赖 `python3` 及 Unix PTY。
+需要 **Node.js 20.11+** 和 npm。集成以 **Pi CLI 1.8.0** 为参考，并会紧跟 Pi 的新正式版。Pi Studio 优先复用可用的 Pi 1.x，缺失时下载并校验官方 Pi 1.8.0 发布包，安装到自己的状态目录。支持 macOS、Linux 和 Windows：实机验证环境为 macOS，Linux 和 Windows 由 CI 三系统矩阵覆盖。交互终端和交互式认证使用可选依赖 `@lydell/node-pty`（含 Windows ConPTY，无需 Python）；macOS 和 Linux 上它不可用时回退到 `python3`，都不可用时终端入口会说明原因，对话和工作台不受影响。
 
 ### 安装
 
-**用安装脚本**。需要 `curl`、`tar`、Node.js 和 npm。脚本优先安装提供 `piw` 的 GitHub Release 安装包，否则从源码构建。安装后会检查 Pi。
+**用安装脚本**。macOS 和 Linux 需要 `curl`、`tar`、Node.js 和 npm。脚本优先安装提供 `piw` 的 GitHub Release 安装包，否则从源码构建。安装后会检查 Pi。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash
+```
+
+**Windows**。需要 Node.js 和 npm，在 PowerShell 中运行：
+
+```powershell
+irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
 ```
 
 **从 Release 手动安装**。下载提供 `piw` 的 `pi-web-*.tgz`，用实际文件名替换下方的 `pi-web-X.Y.Z.tgz`。 [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases)
@@ -159,7 +165,7 @@ npm run build
 npm test
 ```
 
-完整测试包含使用本机 Pi 1.7.0 对接环回模拟服务的端到端测试。如果开发环境没有 Pi，可以用下列命令运行 CI 和 Release 使用的测试集合。
+完整测试包含使用本机 Pi 1.8.0 对接环回模拟服务的端到端测试。如果开发环境没有 Pi，可以用下列命令运行 CI 和 Release 使用的测试集合。
 
 ```sh
 npx vitest run --exclude test/integration/real-pi-e2e.test.ts

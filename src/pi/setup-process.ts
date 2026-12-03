@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
+import { resolvePiInvocation } from "../platform/pi-spawn.js";
+import { killPidTree } from "../platform/process.js";
 import { attachJsonlLineReader } from "./jsonl.js";
 
 interface SetupProcessOptions {
@@ -17,7 +19,9 @@ export function runSetupProcess(
 ): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const subprocess = spawn(file, args, {
+    // Windows cannot run .cmd shims or JS entry files directly without a shell; POSIX is a no-op.
+    const invocation = resolvePiInvocation(file, args);
+    const subprocess = spawn(invocation.file, invocation.args, {
       cwd,
       env: { ...process.env, ...env },
       stdio: ["ignore", onStdout ? "pipe" : "ignore", "ignore", onResultLine ? "pipe" : "ignore"],
@@ -30,12 +34,9 @@ export function runSetupProcess(
     const resultPipe = subprocess.stdio[3] as NodeJS.ReadableStream | null;
     const detach = resultPipe && onResultLine ? attachJsonlLineReader(resultPipe, onResultLine) : undefined;
     const stopGroup = () => {
-      if (process.platform === "win32" || !subprocess.pid) return;
-      try {
-        process.kill(-subprocess.pid, "SIGTERM");
-      } catch {
-        // The process group may already have exited.
-      }
+      if (!subprocess.pid) return;
+      // POSIX: signal the detached process group. Windows: taskkill the whole tree.
+      killPidTree(subprocess.pid, { killGroup: true });
     };
     signal.addEventListener("abort", stopGroup, { once: true });
     subprocess.on("error", () => {});

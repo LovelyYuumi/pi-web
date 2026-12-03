@@ -105,7 +105,7 @@ export const UI_FONT_PRESETS: FontPreset<UiFontId>[] = [
     id: "monospace-ui",
     label: "极客等宽",
     subtitle: "全局跟随当前代码字体",
-    sample: "const pi = rpc('1.7.0');",
+    sample: "const pi = rpc('1.8.0');",
     cssStack: "var(--font-mono)"
   }
 ];

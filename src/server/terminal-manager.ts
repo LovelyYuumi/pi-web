@@ -1,172 +1,14 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
+import { resolvePiInvocation } from "../platform/pi-spawn.js";
+import { spawnPtyProcess, type PtyProcessHandle } from "../platform/pty.js";
+import { resolveInteractiveShell } from "../platform/shell.js";
 import type { TerminalKind, TerminalSessionInfo } from "../shared/types.js";
 
 const MAX_ACTIVE_TERMINALS = 6;
 const REPLAY_BUFFER_BYTES = 64 * 1024;
-const PYTHON_BIN = existsSync("/opt/homebrew/bin/python3")
-  ? "/opt/homebrew/bin/python3"
-  : existsSync("/usr/bin/python3")
-    ? "/usr/bin/python3"
-    : "python3";
-
-const PTY_BRIDGE_SCRIPT = String.raw`
-import base64, errno, fcntl, json, os, pty, select, signal, struct, sys, termios
-
-args = json.loads(sys.argv[1])
-cmd = args["cmd"]
-cwd = args["cwd"]
-cols = max(20, min(400, int(args.get("cols", 100))))
-rows = max(6, min(120, int(args.get("rows", 28))))
-
-master, slave = pty.openpty()
-fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-
-pid = os.fork()
-if pid == 0:
-    os.close(master)
-    os.setsid()
-    try:
-        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-    except Exception:
-        pass
-    os.dup2(slave, 0)
-    os.dup2(slave, 1)
-    os.dup2(slave, 2)
-    if slave > 2:
-        os.close(slave)
-    os.chdir(cwd)
-    os.execvp(cmd[0], cmd)
-    os._exit(127)
-
-os.close(slave)
-fl_m = fcntl.fcntl(master, fcntl.F_GETFL)
-fcntl.fcntl(master, fcntl.F_SETFL, fl_m | os.O_NONBLOCK)
-fl_0 = fcntl.fcntl(0, fcntl.F_GETFL)
-fcntl.fcntl(0, fcntl.F_SETFL, fl_0 | os.O_NONBLOCK)
-
-def forward_term(signum, frame):
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except Exception:
-        pass
-
-signal.signal(signal.SIGTERM, forward_term)
-signal.signal(signal.SIGINT, forward_term)
-
-stdin_buf = b""
-stdin_eof = False
-exit_status = None
-
-def handle_line(raw_line):
-    line = raw_line.strip()
-    if not line:
-        return
-    try:
-        msg = json.loads(line)
-    except Exception:
-        return
-    t = msg.get("t")
-    if t == "i":
-        b64 = msg.get("d")
-        if isinstance(b64, str) and b64:
-            try:
-                data = base64.b64decode(b64)
-                view = memoryview(data)
-                while len(view) > 0:
-                    try:
-                        n = os.write(master, view)
-                        view = view[n:]
-                    except OSError as e:
-                        if e.errno in (errno.EAGAIN, errno.EINTR):
-                            select.select([], [master], [], 0.05)
-                            continue
-                        break
-            except Exception:
-                pass
-    elif t == "r":
-        try:
-            c = max(20, min(400, int(msg.get("c", cols))))
-            r = max(6, min(120, int(msg.get("r", rows))))
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", r, c, 0, 0))
-            os.killpg(pid, signal.SIGWINCH)
-        except Exception:
-            pass
-
-def drain_master():
-    while True:
-        try:
-            chunk = os.read(master, 8192)
-            if not chunk:
-                return False
-            os.write(1, chunk)
-        except OSError as e:
-            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
-                return True
-            if e.errno == errno.EINTR:
-                continue
-            return False
-
-while True:
-    if exit_status is None:
-        try:
-            wpid, status = os.waitpid(pid, os.WNOHANG)
-            if wpid == pid:
-                exit_status = os.waitstatus_to_exitcode(status)
-        except ChildProcessError:
-            exit_status = 0
-
-    rfds = [master] + ([] if stdin_eof else [0])
-    try:
-        readable, _, _ = select.select(rfds, [], [], 0.08 if exit_status is None else 0.02)
-    except OSError:
-        readable = []
-
-    if master in readable:
-        if not drain_master() and exit_status is not None:
-            break
-
-    if 0 in readable:
-        try:
-            in_chunk = os.read(0, 8192)
-            if not in_chunk:
-                stdin_eof = True
-                try:
-                    os.killpg(pid, signal.SIGHUP)
-                except Exception:
-                    pass
-            else:
-                stdin_buf += in_chunk
-                while b"\n" in stdin_buf:
-                    line, stdin_buf = stdin_buf.split(b"\n", 1)
-                    handle_line(line)
-        except OSError as e:
-            if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
-                stdin_eof = True
-
-    if exit_status is not None:
-        drain_master()
-        break
-
-try:
-    os.close(master)
-except Exception:
-    pass
-sys.exit(int(exit_status if exit_status is not None else 0))
-`;
-
-function resolveDefaultShell(): string {
-  const candidates = [process.env.SHELL, "/bin/zsh", "/bin/bash", "/bin/sh"].filter(
-    (x): x is string => Boolean(x)
-  );
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return "/bin/sh";
-}
 
 function clampDims(cols?: number, rows?: number): { cols: number; rows: number } {
   const c = typeof cols === "number" && Number.isFinite(cols) ? Math.round(cols) : 100;
@@ -178,7 +20,7 @@ function clampDims(cols?: number, rows?: number): { cols: number; rows: number }
 }
 
 export interface TerminalRecord extends TerminalSessionInfo {
-  child: ChildProcess;
+  pty: PtyProcessHandle;
   replayChunks: Buffer[];
   replayBytes: number;
   events: EventEmitter<{
@@ -263,16 +105,15 @@ export class TerminalManager {
       COLORTERM: "truecolor"
     };
 
-    const child = spawn(
-      PYTHON_BIN,
-      ["-u", "-c", PTY_BRIDGE_SCRIPT, JSON.stringify({ cmd: opts.cmd, cwd: opts.cwd, cols, rows })],
-      {
-        cwd: opts.cwd,
-        env,
-        shell: false,
-        stdio: ["pipe", "pipe", "pipe"]
-      }
-    );
+    const invocation = resolvePiInvocation(opts.cmd[0]!, opts.cmd.slice(1));
+    const pty = spawnPtyProcess({
+      file: invocation.file,
+      args: invocation.args,
+      cwd: opts.cwd,
+      cols,
+      rows,
+      env
+    });
 
     const rec: TerminalRecord = {
       terminalId,
@@ -286,7 +127,7 @@ export class TerminalManager {
       running: true,
       exitCode: null,
       createdAt: Date.now(),
-      child,
+      pty,
       replayChunks: [],
       replayBytes: 0,
       events: new EventEmitter(),
@@ -304,8 +145,7 @@ export class TerminalManager {
       rec.events.emit("data", chunk.toString("base64"));
     };
 
-    child.stdout?.on("data", (d: Buffer) => appendOutput(Buffer.isBuffer(d) ? d : Buffer.from(d)));
-    child.stderr?.on("data", (d: Buffer) => appendOutput(Buffer.isBuffer(d) ? d : Buffer.from(d)));
+    pty.onData(appendOutput);
 
     const finalize = (code: number | null) => {
       if (!rec.running) return;
@@ -323,11 +163,11 @@ export class TerminalManager {
       }
     };
 
-    child.once("error", (err) => {
+    pty.onError((err) => {
       appendOutput(Buffer.from(`\r\n[terminal error: ${err.message}]\r\n`, "utf8"));
       finalize(1);
     });
-    child.once("exit", (code) => {
+    pty.onExit((code) => {
       finalize(code);
     });
 
@@ -352,7 +192,7 @@ export class TerminalManager {
         }
       }
     }
-    const shellBin = resolveDefaultShell();
+    const shellBin = resolveInteractiveShell();
     const shellName = path.basename(shellBin);
     return this.spawnPty({
       projectId: opts.projectId,
@@ -423,18 +263,18 @@ export class TerminalManager {
 
   writeInput(terminalId: string, dataBase64: string): boolean {
     const rec = this.terminals.get(terminalId);
-    if (!rec || !rec.running || !rec.child.stdin?.writable) return false;
-    rec.child.stdin.write(`${JSON.stringify({ t: "i", d: dataBase64 })}\n`);
+    if (!rec || !rec.running) return false;
+    rec.pty.write(Buffer.from(dataBase64, "base64"));
     return true;
   }
 
   resize(terminalId: string, cols: number, rows: number): boolean {
     const rec = this.terminals.get(terminalId);
-    if (!rec || !rec.running || !rec.child.stdin?.writable) return false;
+    if (!rec || !rec.running) return false;
     const clamped = clampDims(cols, rows);
     rec.cols = clamped.cols;
     rec.rows = clamped.rows;
-    rec.child.stdin.write(`${JSON.stringify({ t: "r", c: clamped.cols, r: clamped.rows })}\n`);
+    rec.pty.resize(clamped.cols, clamped.rows);
     return true;
   }
 
@@ -443,24 +283,10 @@ export class TerminalManager {
     if (!rec) return false;
     if (rec.running) {
       try {
-        rec.child.stdin?.end();
+        rec.pty.kill();
       } catch {
         // ignore
       }
-      try {
-        rec.child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
-      setTimeout(() => {
-        if (rec.running) {
-          try {
-            rec.child.kill("SIGKILL");
-          } catch {
-            // ignore
-          }
-        }
-      }, 450).unref();
     }
     return true;
   }
@@ -470,8 +296,7 @@ export class TerminalManager {
       rec.onExitCallback = undefined;
       if (rec.running) {
         try {
-          rec.child.stdin?.end();
-          rec.child.kill("SIGTERM");
+          rec.pty.kill();
         } catch {
           // ignore
         }

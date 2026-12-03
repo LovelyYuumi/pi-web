@@ -13,6 +13,7 @@ import type {
   ImageGenerationSettings,
   ModelConfigPayload,
   NativeDirectoryPickResult,
+  PlatformCapabilities,
   ProviderLoginFlowState,
   ProviderQuotasPayload,
   ProviderStatusInfo,
@@ -398,6 +399,10 @@ export function fetchRecordedEdits(session: string, turn: string, path: string):
 
 export function fetchServiceStatus(): Promise<DaemonStatusPayload> {
   return apiFetch("/api/service/status");
+}
+
+export function fetchPlatformCapabilities(): Promise<PlatformCapabilities> {
+  return apiFetch("/api/platform/capabilities");
 }
 
 export function stopService(force: boolean): Promise<{ stopping: boolean }> {

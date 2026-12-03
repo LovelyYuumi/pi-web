@@ -1,21 +1,77 @@
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import {
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync
+} from "node:fs";
+import https from "node:https";
 import { join } from "node:path";
 import { withStartupLock } from "../server/state-files.js";
 import { PiBinaryNotFoundError, resolvePiBinary, type PiBinaryInfo } from "./discovery.js";
-import { resolveProxyEnvForChild } from "./net-proxy.js";
+import { createHttpsProxyAgent, resolveOutboundProxyUrl, resolveProxyEnvForChild } from "./net-proxy.js";
 import { runSetupProcess } from "./setup-process.js";
 
-// Official Pi GitHub Release assets. Pin the archive as well as the version.
-const VERSION = "1.7.0";
-const SHA256: Record<string, string> = {
-  "darwin-arm64": "ff95a9ae160a55bb0417b35031a86c3fa52b39216999fba540b53568f2efc6eb",
-  "darwin-x64": "427d03ed20d14ddeddbe610f56cc7a493f5880f5800e0ecae174284a0a9c4691",
-  "linux-arm64": "cd209cfc90fb94fb4b00ccd785a8d64a4a154f924e52f88febeb6cf36d5c9a24",
-  "linux-x64": "42f7ed67e83f727fe51dd2746d50dc45c7d1784159a9518296a282402ac68f4a",
-  "windows-arm64": "603d4eb1b85a233ba395aa0166c53fc219df56680a85332f0bdbfef0c98967f4",
-  "windows-x64": "e98bb945fb7f6917a4bea1956759ce9faf07cf6bdd8c42bfef521eccf2276a17"
+// Official Pi GitHub Release assets (v1.8.0, SHA256SUMS). Pin the archive as well as the version.
+// When Pi ships a new stable release, follow AGENTS.md §2 and update VERSION and every digest together.
+export const MANAGED_PI_VERSION = "1.8.0";
+const VERSION = MANAGED_PI_VERSION;
+export const MANAGED_PI_SHA256: Record<string, string> = {
+  "darwin-arm64": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4",
+  "darwin-x64": "54f3bfabcac202c0787aa80e5948798e4d35afeed8e492dab8e11e1cad21eccb",
+  "linux-arm64": "028f26cc2d025091b994193660d5dc08ad50a71b4ec14928661ae3c9ab6e2f9e",
+  "linux-x64": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0",
+  "windows-arm64": "d7360bf2c005df7c263385b7de5673f3cdc0cf3ec82aa4f19715f3ab8631f44c",
+  "windows-x64": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
 };
+const SHA256 = MANAGED_PI_SHA256;
+
+const MAX_REDIRECTS = 5;
+
+/** HTTPS-only download with proxy support, used when curl is unavailable or fails. */
+export async function downloadHttpsToFile(
+  url: string,
+  destination: string,
+  timeoutMs = 150_000,
+  redirectsLeft = MAX_REDIRECTS
+): Promise<void> {
+  const target = new URL(url);
+  if (target.protocol !== "https:") throw new Error(`拒绝非 HTTPS 下载地址：${target.protocol}`);
+  const proxy = await resolveOutboundProxyUrl(target);
+  const agent = proxy ? createHttpsProxyAgent(new URL(proxy), target.hostname) : undefined;
+  await new Promise<void>((resolve, reject) => {
+    const req = https.get(target, { agent, timeout: timeoutMs, headers: { "User-Agent": "pi-web" } }, (res) => {
+      const status = res.statusCode ?? 0;
+      if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) {
+          reject(new Error("下载重定向次数过多"));
+          return;
+        }
+        const next = new URL(res.headers.location, target).toString();
+        downloadHttpsToFile(next, destination, timeoutMs, redirectsLeft - 1).then(resolve, reject);
+        return;
+      }
+      if (status !== 200) {
+        res.resume();
+        reject(new Error(`下载失败：HTTP ${status}`));
+        return;
+      }
+      const out = createWriteStream(destination);
+      res.pipe(out);
+      out.once("finish", () => out.close((err) => (err ? reject(err) : resolve())));
+      out.once("error", reject);
+      res.once("error", reject);
+    });
+    req.once("timeout", () => req.destroy(new Error("下载超时")));
+    req.once("error", reject);
+  });
+}
 
 async function sha256(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -61,10 +117,22 @@ export async function ensurePiBinary(
         "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https",
         "--connect-timeout", "15", "--max-time", "150", "--output", download, url
       ], staging, deadline, { env });
-      if (!downloaded) throw new Error("下载 Pi CLI 失败。请检查网络和 curl，或使用 --pi-bin 指定已安装的 Pi。");
+      let archiveReady = downloaded;
+      if (!archiveReady) {
+        // curl may be missing (older Windows) or blocked; fall back to Node's HTTPS client.
+        archiveReady = await downloadHttpsToFile(url, download).then(() => true, () => false);
+      }
+      if (!archiveReady) throw new Error("下载 Pi CLI 失败。请检查网络，或使用 --pi-bin 指定已安装的 Pi。");
       if (await sha256(download) !== checksum) throw new Error("Pi CLI 发布包校验失败，请重新运行 piw setup。");
-      if (!await runSetupProcess(windows ? "tar.exe" : "tar", ["-xf", download, "-C", unpacked], staging, deadline)) {
-        throw new Error("无法解压 Pi CLI 发布包。请确认系统提供 tar 后重试。");
+      let extracted = await runSetupProcess(windows ? "tar.exe" : "tar", ["-xf", download, "-C", unpacked], staging, deadline);
+      if (!extracted && windows) {
+        extracted = await runSetupProcess("powershell.exe", [
+          "-NoProfile", "-NonInteractive", "-Command",
+          `Expand-Archive -LiteralPath '${download.replaceAll("'", "''")}' -DestinationPath '${unpacked.replaceAll("'", "''")}' -Force`
+        ], staging, deadline);
+      }
+      if (!extracted) {
+        throw new Error("无法解压 Pi CLI 发布包。请确认系统提供 tar（Windows 可用 tar.exe 或 PowerShell）后重试。");
       }
       const hasExecutable = (directory: string) => statSync(join(directory, binary), { throwIfNoEntry: false })?.isFile();
       const source = hasExecutable(unpacked) ? unpacked

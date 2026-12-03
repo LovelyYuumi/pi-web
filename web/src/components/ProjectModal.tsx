@@ -2,6 +2,7 @@ import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { FsBrowseResponse, RegisteredProject } from "@shared/types";
 import { browseFs, pickNativeDirectory } from "../lib/api";
+import { chooseFolderLabel, useFileManagerKind, usePlatformCapabilities } from "../lib/platform";
 import {
   CheckIcon,
   CloseIcon,
@@ -58,6 +59,10 @@ export function ProjectModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [nativeSupported, setNativeSupported] = useState(true);
+  const platform = usePlatformCapabilities();
+  const fileManager = useFileManagerKind();
+  // The daemon reports whether this host has a native folder picker (e.g. zenity/kdialog on Linux).
+  const nativePickerAvailable = nativeSupported && platform?.nativeDirectoryPicker !== false;
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -280,7 +285,7 @@ export function ProjectModal({
             <span class="field-label">{uiText("关联目录 (")}{mode === "create" ? draftFolders.length : project?.folders.length ?? 0})
             </span>
             <div class="modal-picker-actions">
-              {nativeSupported ? (
+              {nativePickerAvailable ? (
                 <button
                   type="button"
                   class="btn-secondary"
@@ -288,7 +293,7 @@ export function ProjectModal({
                   onClick={() => void handleNativePick()}
                 >
                   <FolderPlusIcon size={14} />
-                  <span>{uiText("在访达中选择…")}</span>
+                  <span>{chooseFolderLabel(fileManager)}</span>
                 </button>
               ) : null}
               <button

@@ -69,7 +69,16 @@ describe("Pi session store", () => {
     expect(resolveAuthorizedSessionFile(projectA, sessionDir, "sess-b", true)).toBeNull();
     expect(resolveAuthorizedSessionFile(projectA, sessionDir, "../2026-12-02_sess-b.jsonl", true)).toBeNull();
 
-    const encoded = getDefaultSessionDirPath("/Users/demo/repo", "/tmp/agent");
-    expect(encoded).toBe(path.join("/tmp/agent", "sessions", "--Users-demo-repo--"));
+    // Pi encodes the resolved cwd; derive the expectation from the same resolution so the
+    // test holds on POSIX and on Windows (drive letters, backslashes).
+    const cwd = path.resolve("demo-repo");
+    const agent = path.resolve("agent-home");
+    const encodedCwd = cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-");
+    expect(getDefaultSessionDirPath(cwd, agent)).toBe(path.join(agent, "sessions", `--${encodedCwd}--`));
+    if (process.platform !== "win32") {
+      expect(getDefaultSessionDirPath("/Users/demo/repo", "/tmp/agent")).toBe(
+        path.join("/tmp/agent", "sessions", "--Users-demo-repo--")
+      );
+    }
   });
 });

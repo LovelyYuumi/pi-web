@@ -477,8 +477,29 @@ export interface DaemonInfo {
   agentDirOverride?: string;
 }
 
+export type PtyBackendKind = "node-pty" | "python3" | "none";
+export type FileManagerKind = "finder" | "explorer" | "file-manager";
+
+/** Host capabilities reported by the daemon; contains no secrets or user paths. */
+export interface PlatformCapabilities {
+  os: "darwin" | "win32" | "linux" | "other";
+  arch: string;
+  pty: { available: boolean; backend: PtyBackendKind; reason?: string };
+  fileManager: { kind: FileManagerKind; labelZh: string; labelEn: string };
+  nativeDirectoryPicker: boolean;
+  /** Feature flags derived from the connected Pi version (true when Pi >= 1.8.0). */
+  pi: {
+    mcpStateless2026: boolean;
+    mcpSchema: boolean;
+    powershellTool: boolean;
+    openrouterChatImages: boolean;
+    appendUsage: boolean;
+  };
+}
+
 export interface DaemonStatusPayload {
   running: boolean;
+  platform?: PlatformCapabilities;
   pid?: number;
   port?: number;
   url?: string;

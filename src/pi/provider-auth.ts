@@ -1,7 +1,9 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { promisify } from "node:util";
+import { resolvePiInvocation } from "../platform/pi-spawn.js";
+import { spawnPtyProcess, type PtyProcessHandle } from "../platform/pty.js";
 import type {
   ProviderLoginFlowState,
   ProviderStatusInfo,
@@ -145,103 +147,9 @@ function assertProviderId(providerId: string): string {
   return clean;
 }
 
-const PTY_LOGIN_PYTHON_SCRIPT = `
-import os, pty, select, signal, subprocess, sys
-
-cmd = sys.argv[1:]
-mode = os.environ.get("PI_WEB_PTY_MODE", "interactive")
-
-master, slave = pty.openpty()
-proc = subprocess.Popen(
-    cmd,
-    stdin=slave,
-    stdout=slave,
-    stderr=slave,
-    close_fds=True,
-    start_new_session=True,
-)
-os.close(slave)
-
-def handle_sig(_signum, _frame):
-    try:
-        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-    except Exception:
-        pass
-    sys.exit(130)
-
-signal.signal(signal.SIGTERM, handle_sig)
-signal.signal(signal.SIGINT, handle_sig)
-
-if mode == "api_key":
-    secret = sys.stdin.read().splitlines()[0] if not sys.stdin.closed else ""
-    sent = False
-    buf = b""
-    while True:
-        r, _, _ = select.select([master], [], [], 0.1)
-        if r:
-            try:
-                chunk = os.read(master, 4096)
-            except OSError:
-                break
-            if not chunk:
-                break
-            buf += chunk
-            if not sent and (b":" in buf or b"key" in buf.lower()):
-                os.write(master, (secret + "\\r").encode("utf-8"))
-                sent = True
-        if proc.poll() is not None:
-            break
-    os.close(master)
-    sys.exit(proc.wait())
-else:
-    # Interactive line relay: child PTY -> stdout; stdin lines -> child PTY
-    stdin_fd = sys.stdin.fileno()
-    os.set_blocking(stdin_fd, False)
-    while True:
-        watch = [master]
-        if stdin_fd is not None:
-            watch.append(stdin_fd)
-        r, _, _ = select.select(watch, [], [], 0.1)
-        if master in r:
-            try:
-                chunk = os.read(master, 4096)
-            except OSError:
-                break
-            if not chunk:
-                break
-            sys.stdout.buffer.write(chunk)
-            sys.stdout.buffer.flush()
-        if stdin_fd is not None and stdin_fd in r:
-            try:
-                data = os.read(stdin_fd, 4096)
-            except OSError:
-                data = b""
-            if not data:
-                stdin_fd = None
-            else:
-                os.write(master, data.replace(b"\\n", b"\\r"))
-        if proc.poll() is not None:
-            # Drain remaining master output
-            while True:
-                r2, _, _ = select.select([master], [], [], 0.05)
-                if not r2:
-                    break
-                try:
-                    chunk = os.read(master, 4096)
-                except OSError:
-                    break
-                if not chunk:
-                    break
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
-            break
-    os.close(master)
-    sys.exit(proc.wait())
-`;
-
 interface ActiveFlowInternal {
   state: ProviderLoginFlowState;
-  child: ChildProcess;
+  pty: PtyProcessHandle;
   timer: NodeJS.Timeout;
   rawText: string;
 }
@@ -266,6 +174,11 @@ export class ProviderAuthManager {
     this.agentDirOverride = options.agentDirOverride;
   }
 
+  private execPi(args: string[], options: { cwd?: string; timeout?: number }) {
+    const invocation = resolvePiInvocation(this.piBin, args);
+    return execFileAsync(invocation.file, invocation.args, { windowsHide: true, ...options });
+  }
+
   private getAgentDir(): string {
     const dir = resolveAgentDir(this.agentDirOverride);
     if (!existsSync(dir)) {
@@ -286,9 +199,7 @@ export class ProviderAuthManager {
     const cleanId = assertProviderId(providerId);
     const agentDir = this.getAgentDir();
     try {
-      const { stdout } = await execFileAsync(
-        this.piBin,
-        ["--agent-dir", agentDir, "auth", "print-bearer-token", "--provider", cleanId],
+      const { stdout } = await this.execPi(["--agent-dir", agentDir, "auth", "print-bearer-token", "--provider", cleanId],
         { cwd: agentDir, timeout: 8000 }
       );
       const token = stdout.trim();
@@ -306,9 +217,7 @@ export class ProviderAuthManager {
     const cleanId = assertProviderId(providerId);
     const agentDir = this.getAgentDir();
     try {
-      const { stdout } = await execFileAsync(
-        this.piBin,
-        ["--agent-dir", agentDir, "auth", "print-api-key", "--provider", cleanId],
+      const { stdout } = await this.execPi(["--agent-dir", agentDir, "auth", "print-api-key", "--provider", cleanId],
         { cwd: agentDir, timeout: 8000 }
       );
       const key = stdout.trim();
@@ -322,9 +231,7 @@ export class ProviderAuthManager {
     if (this.discoveredBuiltins) return this.discoveredBuiltins;
     const agentDir = this.getAgentDir();
     try {
-      await execFileAsync(
-        this.piBin,
-        ["--agent-dir", agentDir, "auth", "login", "__probe_providers__"],
+      await this.execPi(["--agent-dir", agentDir, "auth", "login", "__probe_providers__"],
         { cwd: agentDir, timeout: 6000 }
       );
       this.discoveredBuiltins = [...FALLBACK_BUILTIN_PROVIDERS];
@@ -352,9 +259,7 @@ export class ProviderAuthManager {
   ): Promise<{ status: ProviderStatusInfo["status"]; authType?: string; reason?: string }> {
     const agentDir = this.getAgentDir();
     try {
-      const { stdout } = await execFileAsync(
-        this.piBin,
-        ["--agent-dir", agentDir, "auth", "check", "--provider", providerId, "--json", "--no-refresh"],
+      const { stdout } = await this.execPi(["--agent-dir", agentDir, "auth", "check", "--provider", providerId, "--json", "--no-refresh"],
         { cwd: agentDir, timeout: 6000 }
       );
       const parsed = JSON.parse(stdout.trim()) as {
@@ -503,54 +408,65 @@ export class ProviderAuthManager {
 
     const agentDir = this.getAgentDir();
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(
-        "python3",
-        ["-c", PTY_LOGIN_PYTHON_SCRIPT, this.piBin, "--agent-dir", agentDir, "auth", "login", cleanId, "--api-key"],
-        {
+      const invocation = resolvePiInvocation(this.piBin, ["--agent-dir", agentDir, "auth", "login", cleanId, "--api-key"]);
+      let pty: PtyProcessHandle;
+      try {
+        pty = spawnPtyProcess({
+          file: invocation.file,
+          args: invocation.args,
           cwd: agentDir,
-          env: { ...process.env, PI_WEB_PTY_MODE: "api_key", TERM: "xterm-256color" },
-          shell: false,
-          stdio: ["pipe", "pipe", "pipe"]
-        }
-      );
+          cols: 500, // wide enough that OAuth URLs are never hard-wrapped
+          rows: 30,
+          env: { ...process.env, TERM: "xterm-256color" }
+        });
+      } catch (err) {
+        reject(new Error(`无法启动 PTY 登录进程：${err instanceof Error ? err.message : String(err)}`));
+        return;
+      }
 
-      let stderr = "";
-      let stdout = "";
-      child.stdout?.on("data", (d) => {
-        stdout += String(d);
-      });
-      child.stderr?.on("data", (d) => {
-        stderr += String(d);
-      });
-
+      let output = "";
+      let sent = false;
+      let settled = false;
       const timer = setTimeout(() => {
-        child.kill("SIGTERM");
+        if (settled) return;
+        settled = true;
+        pty.kill();
         reject(new Error("保存 API Key 超时，请确认该 Provider 支持 API Key 登录"));
       }, 15_000);
 
-      child.once("error", (err) => {
+      // The secret is typed into the private PTY only after Pi prints its key prompt,
+      // so it never touches CLI args, env, or logs.
+      pty.onData((chunk) => {
+        output += chunk.toString("utf8");
+        if (!sent && (output.includes(":") || /key/i.test(output))) {
+          sent = true;
+          pty.write(`${trimmedKey}\r`);
+        }
+      });
+      pty.onError((err) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         reject(new Error(`无法启动 PTY 登录进程：${err.message}`));
       });
-
-      child.once("exit", (code) => {
+      pty.onExit((code) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         if (code === 0) {
           resolve();
         } else {
           // Strip any accidental secret echo before surfacing an error message
-          const safeMsg = stripAnsi(`${stderr}\n${stdout}`)
+          const safeMsg = stripAnsi(output)
             .replaceAll(trimmedKey, "***")
             .trim()
-            .split("\n")
+            .split(/\r?\n/)
             .filter(Boolean)
             .slice(-2)
             .join(" ");
           reject(new Error(safeMsg || `pi auth login 退出码 ${code}`));
         }
       });
-
-      child.stdin?.end(`${trimmedKey}\n`);
     });
 
     this.invalidateCache();
@@ -570,16 +486,15 @@ export class ProviderAuthManager {
 
     const agentDir = this.getAgentDir();
     const flowId = crypto.randomUUID();
-    const child = spawn(
-      "python3",
-      ["-c", PTY_LOGIN_PYTHON_SCRIPT, this.piBin, "--agent-dir", agentDir, "auth", "login", cleanId, "--no-browser"],
-      {
-        cwd: agentDir,
-        env: { ...process.env, PI_WEB_PTY_MODE: "interactive", TERM: "xterm-256color" },
-        shell: false,
-        stdio: ["pipe", "pipe", "pipe"]
-      }
-    );
+    const invocation = resolvePiInvocation(this.piBin, ["--agent-dir", agentDir, "auth", "login", cleanId, "--no-browser"]);
+    const pty = spawnPtyProcess({
+      file: invocation.file,
+      args: invocation.args,
+      cwd: agentDir,
+      cols: 500, // wide enough that OAuth URLs are never hard-wrapped
+      rows: 30,
+      env: { ...process.env, TERM: "xterm-256color" }
+    });
 
     const state: ProviderLoginFlowState = {
       flowId,
@@ -593,14 +508,14 @@ export class ProviderAuthManager {
       if (state.status === "running" || state.status === "waiting_input") {
         state.status = "failed";
         state.error = "登录超时（超过 5 分钟）";
-        child.kill("SIGTERM");
+        pty.kill();
       }
     }, 5 * 60_000);
     timer.unref();
 
     const flow: ActiveFlowInternal = {
       state,
-      child,
+      pty,
       timer,
       rawText: ""
     };
@@ -636,16 +551,15 @@ export class ProviderAuthManager {
       }
     };
 
-    child.stdout?.on("data", (d) => processChunk(String(d)));
-    child.stderr?.on("data", (d) => processChunk(String(d)));
+    pty.onData((chunk) => processChunk(chunk.toString("utf8")));
 
-    child.once("error", (err) => {
+    pty.onError((err) => {
       clearTimeout(timer);
       state.status = "failed";
       state.error = err.message;
     });
 
-    child.once("exit", (code) => {
+    pty.onExit((code) => {
       clearTimeout(timer);
       if (state.status === "cancelled") return;
       if (code === 0) {
@@ -685,7 +599,7 @@ export class ProviderAuthManager {
     if (!flow.state.maskInput && clean) {
       flow.state.logLines = [...flow.state.logLines.slice(-11), `> ${clean}`];
     }
-    flow.child.stdin?.write(`${clean}\n`);
+    flow.pty.write(`${clean}\r`);
     return { ...flow.state, logLines: [...flow.state.logLines] };
   }
 
@@ -696,7 +610,7 @@ export class ProviderAuthManager {
     if (flow.state.status === "running" || flow.state.status === "waiting_input") {
       flow.state.status = "cancelled";
       try {
-        flow.child.kill("SIGTERM");
+        flow.pty.kill();
       } catch {
         // ignore
       }
@@ -712,9 +626,7 @@ export class ProviderAuthManager {
   async logoutProvider(providerId: string): Promise<{ message: string }> {
     const cleanId = assertProviderId(providerId);
     const agentDir = this.getAgentDir();
-    const { stdout, stderr } = await execFileAsync(
-      this.piBin,
-      ["--agent-dir", agentDir, "auth", "logout", cleanId],
+    const { stdout, stderr } = await this.execPi(["--agent-dir", agentDir, "auth", "logout", cleanId],
       { cwd: agentDir, timeout: 10_000 }
     );
     this.invalidateCache();
@@ -725,9 +637,7 @@ export class ProviderAuthManager {
 
   async refreshModelCatalog(): Promise<{ message: string }> {
     const agentDir = this.getAgentDir();
-    const { stdout, stderr } = await execFileAsync(
-      this.piBin,
-      ["--agent-dir", agentDir, "update", "--models"],
+    const { stdout, stderr } = await this.execPi(["--agent-dir", agentDir, "update", "--models"],
       { cwd: agentDir, timeout: 30_000 }
     );
     this.invalidateCache();

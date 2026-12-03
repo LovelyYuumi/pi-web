@@ -1730,6 +1730,18 @@ export function SettingsModal({
                   <div class="service-stats-box">
                     <div>{uiText("监听地址：")}<code>{serviceStatus.url}</code>（PID {serviceStatus.pid}）</div>
                     <div>Pi CLI：<code>{serviceStatus.piBin}</code>（v{serviceStatus.piVersion}）</div>
+                    {serviceStatus.platform ? (
+                      <div>
+                        {uiText("运行环境：")}<code>{serviceStatus.platform.os} / {serviceStatus.platform.arch}</code>
+                        {" · "}{uiText("交互终端：")}
+                        <code>{serviceStatus.platform.pty.backend === "node-pty" ? "node-pty"
+                          : serviceStatus.platform.pty.backend === "python3" ? uiText("python3（回退）")
+                          : uiText("不可用")}</code>
+                        {serviceStatus.platform.pty.reason ? (
+                          <div class="wb-empty-note">{serverText(serviceStatus.platform.pty.reason)}</div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div>{uiText("已打开项目：")}{serviceStatus.projects.length}{uiText(" 个 · 活跃 Pi 会话：")}{serviceStatus.activeSessions.length}{uiText(" 个")}</div>
                     {serviceStatus.buildId ? (
                       <div>{uiText("运行构建指纹：")}<code>{serviceStatus.buildId}</code>

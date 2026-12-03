@@ -1,10 +1,10 @@
 # Pi Studio 对 Pi CLI 的扩展与改造
 
-本清单以 Pi CLI `1.7.0` 为参考，说明当前仓库里的实现。包含开发中的改动，已发布版本的功能以对应版本的更新日志为准。文中的 `<agent-dir>` 默认为 `~/.pi/agent`，`<state-dir>` 默认为 `~/.pi-web`。通过 npm 安装包阅读时，可在 GitHub 仓库中查看对应版本的源码。 [更新日志](CHANGELOG.md) · [源码仓库](https://github.com/LovelyYuumi/pi-web)
+本清单以 Pi CLI `1.8.0` 为参考，说明当前仓库里的实现。包含开发中的改动，已发布版本的功能以对应版本的更新日志为准。文中的 `<agent-dir>` 默认为 `~/.pi/agent`，`<state-dir>` 默认为 `~/.pi-web`。通过 npm 安装包阅读时，可在 GitHub 仓库中查看对应版本的源码。 [更新日志](CHANGELOG.md) · [源码仓库](https://github.com/LovelyYuumi/pi-web)
 
 ## Pi 原生能力与工作台职责
 
-Pi 负责 Agent 循环、模型调用、上下文与压缩、资源发现、项目级信任以及原生会话存储。`read`、`bash`、`edit`、`write` 是 Pi 默认启用的核心工具，扩展、技能、提示模板、MCP 和终端 TUI 也由 Pi 提供。Pi Studio 启动官方 `pi --mode rpc` 进程，复用已配置的模型、凭据、扩展和原生 JSONL 会话。工作台增加的功能通过 CLI 参数、Pi 扩展接口、本地守护进程和浏览器实现。 [Pi CLI](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/cli.md) · [Pi RPC](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc.md) · [Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/session-format.md)
+Pi 负责 Agent 循环、模型调用、上下文与压缩、资源发现、项目级信任以及原生会话存储。`read`、`bash`、`edit`、`write` 是 Pi 默认启用的核心工具，扩展、技能、提示模板、MCP 和终端 TUI 也由 Pi 提供。Pi Studio 启动官方 `pi --mode rpc` 进程，复用已配置的模型、凭据、扩展和原生 JSONL 会话。工作台增加的功能通过 CLI 参数、Pi 扩展接口、本地守护进程和浏览器实现。 [Pi CLI](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/cli.md) · [Pi RPC](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md) · [Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/session-format.md)
 
 ![Pi 集成插图。轻量的 Pi 内核通过本地服务连接浏览器工作台，其他组件由工作台按需接入。](docs/images/pi-studio-integration.jpg)
 
@@ -25,7 +25,7 @@ flowchart LR
 | 本地工作台 | `piw` 启动或复用守护进程，打开会话时启动 Pi | 一个 Node.js 守护进程、浏览器静态资源、活跃会话的 Pi RPC 子进程。模型目录和某些设置检查也会短暂启动独立子进程。 |
 | 内置 Pi 适配 | 正常 Web 会话显式加载生图和 Antigravity 策略扩展 | 两个随包提供的脚本在 Pi 内运行。生图调用和 Antigravity 模型须满足各自的配置条件。 |
 | Provider 额度 | 工作台读取额度时按凭据、可用接口和缓存状态查询 | 本地 JSONL 用量统计，部分 Provider 的网络查询或专用 CLI 子进程。 |
-| 交互 Shell 和 Pi TUI | 打开交互 Shell 或请求 TUI 接管时 | `python3` PTY 桥及项目 Shell 或 Pi TUI 子进程。前端终端模块按需加载。 |
+| 交互 Shell 和 Pi TUI | 打开交互 Shell 或请求 TUI 接管时 | 统一 PTY 层 `src/platform/pty.ts`：优先使用可选依赖 `@lydell/node-pty`（Windows ConPTY、macOS、Linux 均有预编译包，无需 Python），macOS 和 Linux 上缺失时回退到 `python3` PTY 桥；两者都不可用时终端入口显示原因，不影响对话和工作台。可用 `PI_WEB_PTY_BACKEND=node-pty\|python3\|none` 强制指定。项目 Shell 或 Pi TUI 子进程按需启动，前端终端模块按需加载。 |
 | 网页阅读器 | 在工作台打开公开网页链接时 | 后端抓取正文并解析，使用随包分发的 `@mozilla/readability` 和 `linkedom`。 |
 | 联网搜索和浏览器操作 | 在「设置 → 网页工具」启用后 | 安装 `pi-web-access` 和 Playwright MCP，连接时启动对应 MCP。Chrome 模式需要官方扩展，隔离模式会额外下载 Chromium。 |
 | Qoder 和 Antigravity | 在「设置 → 第三方 Agent」接入，或使用同一 Pi 配置中已有的接入 | Pi 配置目录里的扩展、相应的 CLI 和账号。已由 Pi Studio 管理的 Qoder 扩展会随新版守护进程同步。 |
@@ -36,16 +36,18 @@ flowchart LR
 
 ## 安装、启动与服务管理
 
-- **探测与托管 Pi**。`piw setup` 和首次启动检查 Pi 版本，优先使用 `--pi-bin`、`PI_WEB_PI_BIN` 或 `PATH` 指定的 Pi。缺失时使用已托管的适配版本，或下载固定版本 `1.7.0` 的官方发布包。按平台和架构校验 SHA-256，在临时目录验证可执行文件后安装到 `<state-dir>/tools/pi/`。已有兼容 Pi 可直接复用。`install.sh` 安装 Pi Studio 后也会执行检查。 [Pi 安装器](src/pi/install.ts) · [版本探测](src/pi/discovery.ts) · [安装脚本](install.sh)
+- **探测与托管 Pi**。Windows 上通过 `where` 查找 `pi`，并解析 npm 生成的 `pi.cmd`，直接用 Node 启动其 JS 入口，避免经过 `cmd.exe` 造成参数转义和信号丢失；遇到无法解析的批处理文件才回退到 `cmd.exe /d /s /c`。下载发布包优先用 `curl`，缺失或失败时改用 Node 自带的 HTTPS（支持代理和重定向），解压优先用 `tar`，Windows 上失败时回退到 PowerShell `Expand-Archive`。`piw setup` 和首次启动检查 Pi 版本，优先使用 `--pi-bin`、`PI_WEB_PI_BIN` 或 `PATH` 指定的 Pi。缺失时使用已托管的适配版本，或下载固定版本 `1.8.0` 的官方发布包。按平台和架构校验 SHA-256，在临时目录验证可执行文件后安装到 `<state-dir>/tools/pi/`。已有兼容 Pi 可直接复用。`install.sh`（macOS 和 Linux）与 `install.ps1`（Windows PowerShell）安装 Pi Studio 后也会执行检查。 [Pi 安装器](src/pi/install.ts) · [版本探测](src/pi/discovery.ts) · [平台启动解析](src/platform/pi-spawn.ts) · [安装脚本](install.sh) · [Windows 安装脚本](install.ps1)
 - **工作台发行和更新**。npm 包 `pi-web` 提供主命令 `piw` 和兼容入口 `pi-web`。默认安装优先使用包含 `piw` 的 GitHub Release 安装包，缺少匹配产物时从源码构建。`piw update --check` 检查 Release，`piw update` 依据 Git 源码或全局 npm 安装方式更新。发布版本以 `package.json` 和 Git 标签为准，本地 `buildId` 用于识别磁盘构建、随包扩展与运行中守护进程的版本差异。 [更新命令](src/cli/update.ts) · [构建指纹](src/server/build-fingerprint.ts) · [发布规则](AGENTS.md)
 - **跨项目复用服务**。默认每个本地状态目录复用一个守护进程。启动锁串行化并发启动，通过环回健康接口核对服务实例。默认优先使用 `4721`，可显式指定端口、运行前台服务或通过 `--no-open` 手动配对。CLI 按平台打开系统默认浏览器。 [CLI](src/cli.ts) · [守护进程](src/daemon.ts) · [状态文件](src/server/state-files.ts)
 - **停止、重启和诊断**。CLI 与设置页提供服务状态、活跃会话和停止或重启入口。发现过期构建时，自动换版只在服务空闲且可安全停机时进行。手动停止或重启时，对运行中或等待确认的任务有确认流程。关掉网页会断开浏览器连接，正在运行的会话由守护进程继续执行。空闲 Pi 子进程默认 15 分钟后回收。 [CLI](src/cli.ts) · [服务接口](src/server/http-server.ts) · [会话和进程回收](src/server/runtime-manager.ts)
+
+- **跨平台能力与进程清理**。`GET /api/platform/capabilities`（需配对登录）和服务状态里的 `platform` 字段返回服务端系统、架构、PTY 后端及不可用原因、文件管理器类型、原生目录选择框是否可用，以及按连接的 Pi 版本推导的功能开关（`>= 1.8.0` 时开启 MCP 无状态协议、`mcp.json` Schema、`powershell` 工具、OpenRouter 图片 API 拆分和 `appendUsage`），不含密钥和用户路径。关闭或取消 Pi、安装器和登录子进程时，Windows 用 `taskkill /T /F` 清理整棵进程树，避免 stdio MCP 子进程残留；macOS 和 Linux 沿用进程组信号。状态文件的原子写入遇到 Windows 杀毒或索引器短暂占用（`EPERM`、`EBUSY`）时会有限次退避重试，并跳过 Windows 上无意义的 `chmod`。 [平台抽象](src/platform/index.ts) · [进程清理](src/platform/process.ts) · [状态文件](src/server/state-files.ts)
 
 ## 项目与会话管理
 
 | 改造 | 行为和数据影响 |
 | --- | --- |
-| 项目登记 | 支持项目命名、关联多个目录、指定默认目录、添加和移除目录、移除项目。记录写入 `<state-dir>/projects.json`。用 macOS 访达或网页目录选择器添加目录。 |
+| 项目登记 | 支持项目命名、关联多个目录、指定默认目录、添加和移除目录、移除项目。记录写入 `<state-dir>/projects.json`。用系统原生目录选择框（macOS 访达、Windows 文件夹对话框、Linux 的 zenity 或 kdialog，可用时）或网页目录选择器添加目录；Windows 的网页目录选择器会列出各盘符。 |
 | 工作目录与上下文 | 启动 Pi 时选择当前工作目录。新版 Web 会话为同一项目中的其他目录通过 `--append-system-prompt` 提供路径上下文。工作台在已登记目录之间切换。 |
 | 重新启动与移除 | 移除项目会在工作台持久化移除记录。目录若也登记在其他项目中，直接运行 `piw` 仍可打开那个项目。可通过「添加项目」或 `piw .` 显式加回该目录。 |
 | 历史、命名、搜索与恢复 | 扫描 Pi 原生 JSONL，用会话名或首条消息生成列表。点击顶栏会话标题可重命名，名称通过 Pi RPC 保存。侧栏可搜索项目名、目录、会话标题和首条消息。共享会话目录按 `cwd` 归属筛选，恢复时把对应文件交给 Pi。 |
@@ -60,7 +62,7 @@ flowchart LR
 
 - **RPC 适配与断线恢复**。独立处理 stdout 的 LF JSONL 分帧和 stdin 背压，按请求 ID 关联响应，保留有限的 stderr 诊断。将 Pi 事件归并成快照与带 `seq` 的增量。慢客户端会跳过中间增量并重新拿快照。多个浏览器标签页观察同一个会话，区分连接中断、Pi 进程崩溃和模型返回错误。 [RPC 适配器](src/pi/rpc-process.ts) · [WebSocket](src/server/ws-server.ts) · [会话运行时](src/server/session-runtime.ts)
 - **输入和运行控制**。支持提交文字与图片、通过 RPC 查询可用斜杠命令、切换当轮模型和思考强度、展示上下文用量并压缩。运行中可追加排队追问或用 `Steer` 调整方向。停止时尝试清理待发送队列并把文字回填输入框。请求 ID 用来防止重试或双击造成重复提交。网页会为 `/login`、`/tree`、`/trust` 等 TUI 命令给出提示，兼容操作用设置页、工作台终端或对应的 Web 按钮完成。 [输入框](web/src/components/Composer.tsx) · [斜杠命令](web/src/lib/commands.ts) · [运行控制](src/server/session-runtime.ts)
-- **Pi 扩展交互**。把 Pi 的 `select`、`confirm`、`input`、`editor` 映射到网页，并处理通知、状态、文本小组件、标题和输入框预填。不支持的交互请求会提示并取消，Pi 自定义 TUI 组件仍通过终端使用。 [Pi 扩展 UI 协议](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-extension-ui.md) · [网页请求处理](src/server/session-runtime.ts) · [交互界面](web/src/components/ExtensionDialogBanner.tsx)
+- **Pi 扩展交互**。把 Pi 的 `select`、`confirm`、`input`、`editor` 映射到网页，并处理通知、状态、文本小组件、标题和输入框预填。不支持的交互请求会提示并取消，Pi 自定义 TUI 组件仍通过终端使用。 [Pi 扩展 UI 协议](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc-extension-ui.md) · [网页请求处理](src/server/session-runtime.ts) · [交互界面](web/src/components/ExtensionDialogBanner.tsx)
 - **从队列引导**。网页把可引导的追问和附件暂存在会话的服务进程里。Pi 发出 `agent_settled` 后依序逐条提交。点「引导」会用原生 `steer` 提交该条消息，Pi 在当前一批工具调用结束后收到。投递失败的消息可重试，也可连同队列中的其他文字和附件撤回到输入框。直接使用 RPC 追问的客户端仍由 Pi 管理其原生队列。Pi Studio 的追问队列随后台服务退出而清空。 [运行控制](src/server/session-runtime.ts) · [Pi RPC](https://docs.pi.dev/latest/rpc-commands#steer)
 - **按发生顺序呈现过程**。在回答片段之间按实际时序放置可折叠的思考摘要和工具调用，当前步骤只有一处运行状态。长工具输出以 4 KiB 预览并可分页查看，服务端每次工具调用的缓冲上限为 256 KiB。回合结束后，在采集到足够数据时显示耗时、首字延迟和 Decode TPS。生成速率优先使用各次模型调用的解码时间，极短的解码片段可退回该次调用耗时，工具间隔独立于计算。 [回合聚合](src/server/turn-aggregator.ts) · [分段](web/src/lib/turn-sequence.ts) · [回合界面](web/src/components/TurnItem.tsx)
 - **本轮模型参数**。回复末尾的输出速度详情归纳当前轮次 Pi 助手消息中的模型 ID、供应商和思考强度。同一轮使用多组参数时逐组展示。实时调用采集到匹配的模型配置时，还会显示上下文窗口和模型输出上限。重新打开历史会话时，在「回答详情」中显示 Pi 原生记录保存的字段。 [回合聚合](src/server/turn-aggregator.ts) · [回合界面](web/src/components/TurnItem.tsx)
@@ -72,17 +74,17 @@ flowchart LR
 ## 右侧工作台
 
 - **概览、文件树和预览**。概览展示项目目录和 Git 状态。按目录浏览并查看文本、Markdown 或支持的图片。回答或工具输出里的工作区文件路径可打开对应页签，并在具备行号时跳转。服务端检查目录归属与符号链接目标，对预览大小设限。普通文本最多预览前 512 KiB，普通图片上限为 4 MiB，生成图片上限为 16 MiB。 [工作台](web/src/components/WorkbenchPane.tsx) · [文件定位](web/src/lib/answer-links.ts) · [工作区读取](src/server/workspace-inspector.ts)
-- **在访达中打开**。macOS 的文件树行菜单和右键都可触发。后端检查已登记的项目目录、相对路径和符号链接归属，再用系统 `open` 打开目录或在访达中选中文件。 [访达入口](web/src/components/WorkbenchFileRow.tsx) · [本地操作](src/server/fs-browse.ts)
+- **在文件管理器中显示**。文件树行菜单和右键在 macOS、Windows、Linux 上都可触发，菜单文字按服务端所在系统显示为「在访达中打开」「在资源管理器中显示」或「在文件管理器中打开」。后端检查已登记的项目目录、相对路径和符号链接归属（Windows 上盘符大小写不敏感），再按系统调用 `open`（macOS）、`explorer.exe /select,`（Windows）或 D-Bus `FileManager1.ShowItems`、`xdg-open`（Linux）。 [菜单入口](web/src/components/WorkbenchFileRow.tsx) · [本地操作](src/platform/fs-ui.ts) · [能力接口](src/server/http-server.ts)
 - **Git 状态与本轮修改**。从各关联目录读取 Git 状态和当前差异，覆盖已暂存、未暂存和未跟踪文件。回答末尾把本轮成功的 `edit`、`write` 按文件汇总，可标记已查看、打开文件、查看记录的编辑差异和当前工作区差异。增删行数来自有可靠依据的工具记录。实时已确认同一物理文件的别名可以合并，历史按记录路径归组。命令产生的改动可从本轮 Shell 入口核对 Git 状态。 [本轮修改](web/src/components/TurnFiles.tsx) · [工具记录](src/server/turn-aggregator.ts) · [Git 读取](src/server/workspace-inspector.ts)
 - **公开网页阅读器**。链接可在工作台标签页打开，支持历史前进后退、刷新、页内链接和在浏览器打开。后端获取公开 `http` 或 `https` 页面并抽取正文，呈现标题、段落、列表、表格、链接和代码块等结构。页面数据以文本和结构化节点返回。登录、表单和依赖网页脚本的交互通过原浏览器完成。阅读器独立于「网页工具」开关，适用的地址和请求限制在下文说明。 [网页预览服务](src/server/web-page-preview.ts) · [网页阅读器](web/src/components/WorkbenchPagePreview.tsx)
 - **会话同步控制台**。终端页可显示同一会话的消息、斜杠命令和工具日志，输入仍进入当前 Pi RPC 会话。控制台保留各会话尚未发送的输入。 [终端界面](web/src/components/TerminalPanel.tsx)
-- **交互 Shell 和 Pi TUI**。通过 `python3` PTY 和 `@xterm/xterm` 承载项目 Shell，支持调整尺寸和 64 KiB 输出回放。空闲会话可以从 Web 移交给 Pi TUI，退出或归还后，工作台重建 RPC 进程并读取同一原生会话。PTY 与会话按项目及工作目录复用或切换。工作台内停靠、拖出、最小化和悬浮缩放均可保留当前连接。 [PTY 管理](src/server/terminal-manager.ts) · [会话交接](src/server/session-runtime.ts) · [终端界面](web/src/components/TerminalPanel.tsx)
+- **交互 Shell 和 Pi TUI**。通过统一 PTY 层（`@lydell/node-pty`，macOS 和 Linux 可回退到 `python3`）和 `@xterm/xterm` 承载项目 Shell，Windows 上依次选用 `pwsh`、`powershell`、Git Bash、`cmd`，支持调整尺寸和 64 KiB 输出回放。空闲会话可以从 Web 移交给 Pi TUI，退出或归还后，工作台重建 RPC 进程并读取同一原生会话。PTY 与会话按项目及工作目录复用或切换。工作台内停靠、拖出、最小化和悬浮缩放均可保留当前连接。 [PTY 管理](src/server/terminal-manager.ts) · [会话交接](src/server/session-runtime.ts) · [终端界面](web/src/components/TerminalPanel.tsx)
 
 ## 模型、Provider 认证与额度
 
 - **模型管理和会话选择**。在设置中按 Provider 浏览、搜索和筛选，管理常用模型及默认 Provider、默认模型和默认思考强度。常用列表与 Pi `settings.json` 的 `enabledModels` 同步。会话底部选择器显示模型、思考档位和上下文窗口，可以切换当前会话模型与思考档位。自定义上下文大小以模型覆写写入 `models.json`，可恢复默认值。 [模型范围](src/shared/model-scope.ts) · [设置写入](src/pi/settings-store.ts) · [设置界面](web/src/components/SettingsModal.tsx)
 - **Provider 登录和自定义端点**。设置页通过官方 `pi auth` 检测凭据、登录及退出。需要交互时通过私有 PTY 驱动 Pi，将授权地址、设备码或必要的输入提示展示在页面。凭据由 Pi 保存，接口对认证状态和模型信息裁剪敏感字段。自定义端点写入原生 `models.json`，可设置协议、地址、模型能力和请求配置。界面提供 Ollama 本地、OpenAI 兼容和 Anthropic 兼容端点预设。认证、端点或模型配置变更后重载空闲会话，运行中的会话在工作结束后再重载。 [认证桥](src/pi/provider-auth.ts) · [设置写入](src/pi/settings-store.ts) · [端点界面](web/src/components/SettingsModal.tsx) · [配置刷新](src/server/runtime-manager.ts)
-- **Provider 额度和用量看板**。顶栏、弹窗和认证页汇总可用额度、剩余比例、重置时间、余额或本机今日及 7 天 Token 用量。现有在线适配包含 OpenAI/Codex、Antigravity、Qoder、Kimi Coding、MiniMax 海内外、Z.ai/智谱 Coding、OpenRouter 和 DeepSeek。查询结果按 Provider 权限及缓存状态展示。服务端根据代理环境或 macOS 系统代理解析额度请求，并限制各供应商请求目标。 [额度适配](src/pi/provider-quota.ts) · [本机用量](src/pi/local-usage.ts) · [代理解析](src/pi/net-proxy.ts) · [额度界面](web/src/components/QuotaPopover.tsx)
+- **Provider 额度和用量看板**。顶栏、弹窗和认证页汇总可用额度、剩余比例、重置时间、余额或本机今日及 7 天 Token 用量。现有在线适配包含 OpenAI/Codex、Antigravity、Qoder、Kimi Coding、MiniMax 海内外、Z.ai/智谱 Coding、OpenRouter 和 DeepSeek。查询结果按 Provider 权限及缓存状态展示。服务端根据代理环境、macOS 系统代理或 Windows 系统代理（注册表 Internet Settings）解析额度请求，并限制各供应商请求目标。 [额度适配](src/pi/provider-quota.ts) · [本机用量](src/pi/local-usage.ts) · [代理解析](src/pi/net-proxy.ts) · [额度界面](web/src/components/QuotaPopover.tsx)
 - **不同额度来源**。OpenAI OAuth 额度可复用本机 Codex 订阅，包含周期、余额和可用重置卡，并去重重复卡片。在线不可用时可回退到本机 Codex 会话的最近额度记录。Antigravity 的展示来自扩展额度命令，优先展示 Gemini 周额度和 5 小时窗口。Qoder 通过官方 CLI 已登录账号的查询协议读取 Credits、适用的资源包和用量明细入口。其他 Provider 根据可用接口或本地用量展示。 [额度适配](src/pi/provider-quota.ts) · [Qoder Credits](src/pi/qoder-quota.ts)
 
 ## 随包提供的 Pi 扩展和按需接入
@@ -108,7 +110,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 
 ### 网页工具与浏览器模式
 
-- **安装与共享**。启用前检查 Node.js `22.19+` 和 Pi 原生 MCP。首次启用安装 `pi-web-access@0.48.0` 与 `@playwright/mcp@0.0.86` 至 `<agent-dir>/pi-studio/web-tools/`。通过临时 Pi 配置验证工具后，更新共享的 `<agent-dir>/mcp.json` 中 `pi-studio-web` 和 `pi-studio-browser` 两项。只管理匹配的受管条目，遇到同名自定义配置会提示冲突。停用时禁用这两项，已下载组件可以再次使用。仍在工作的 Web 会话在空闲后刷新。 [安装和配置](src/pi/web-tools.ts) · [Pi MCP](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/mcp.md)
+- **安装与共享**。启用前检查 Node.js `22.19+` 和 Pi 原生 MCP。首次启用安装 `pi-web-access@0.48.0` 与 `@playwright/mcp@0.0.86` 至 `<agent-dir>/pi-studio/web-tools/`。通过临时 Pi 配置验证工具后，更新共享的 `<agent-dir>/mcp.json` 中 `pi-studio-web` 和 `pi-studio-browser` 两项。只管理匹配的受管条目，遇到同名自定义配置会提示冲突。停用时禁用这两项，已下载组件可以再次使用。仍在工作的 Web 会话在空闲后刷新。 [安装和配置](src/pi/web-tools.ts) · [Pi MCP](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/mcp.md)
 - **公开搜索与正文抓取**。为 Agent 提供 `web_search` 和 `fetch_content`。搜索优先走 Exa，在指定失败情况下回退到 DuckDuckGo，抓取走 HTTP。默认把用途限定在检索，关闭浏览器 Cookie 读取等额外能力。 [受管搜索配置](src/pi/web-tools.ts) · [MCP 工具配置](extensions/qoder/web-tools.mjs)
 - **现有 Chrome 与隔离 Chromium**。新启用默认选择现有 Google Chrome，安装 Playwright 官方扩展后授权指定标签页，可沿用这些已授权标签页的登录状态。选择独立 Chromium 时另行下载浏览器，按隔离、无头模式启动。公开导航、页面快照、点击、填写、键盘、标签页和截图等通过受管工具集提供。 [MCP 工具配置](extensions/qoder/web-tools.mjs) · [Playwright 浏览器扩展](https://playwright.dev/mcp/configuration/browser-extension#connect-via-browser-extension)
 - **Qoder MCP 转接**。Qoder 开启新的 ACP 会话时，读取 Pi 配置中的两项受管网页工具。转接器只转发配置定义的工具与请求，受管条目停用后续会话就不再使用它。 [受管工具转接](extensions/qoder/web-tools.mjs) · [MCP 过滤器](extensions/qoder/filtered-web-mcp.mjs)
@@ -136,7 +138,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 默认与终端中的 Pi 共享配置。若希望让工作台使用另一套模型、会话和扩展，可用 `--agent-dir` 选择独立的 Pi 配置目录。给该工作台指定不同的 `PI_WEB_STATE_DIR` 也会单独保存项目登记，并启动使用该配置的服务。
 
 - **本地服务认证**。HTTP 与 WebSocket 仅绑定 `127.0.0.1`，检查 `Host` 和 `Origin`。CLI 通过本机 `control.token` 与守护进程交接。浏览器用 60 秒单次配对码换取 `HttpOnly; SameSite=Strict` Cookie，写入接口校验 `x-pi-web-csrf`。前端依赖随静态产物分发，`script-src 'self'` 限制脚本来源，Markdown 链接限制协议。 [本地认证](src/server/auth.ts) · [HTTP 接口](src/server/http-server.ts) · [安全约定](AGENTS.md)
-- **Pi 项目信任**。工作台会读取 Pi 的信任状态并提示受影响的项目资源，由 Pi 执行信任判断。只有在调用者显式设置时才转发 `--approve` 或 `--no-approve`。连接本地 Shell 或模型工具后，仍按本机用户、Pi 与 Provider 自身的权限工作。 [Pi 项目信任](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/security.md) · [信任检查](src/pi/discovery.ts)
-- **网络活动和离线选项**。选择的模型、授权、安装、更新、额度查询和公开网页功能会向各自服务发请求。公开网页阅读器只接收支持的文本或 HTML，检查公共地址、重定向、体积和超时。`--offline` 会转交给 Pi，并关闭 Pi Studio 的在线额度查询、第三方接入、网页工具启用、网页阅读器和生图入口。已有工具及交互 Shell 的网络权限取决于运行环境。 [网页请求限制](src/server/web-page-preview.ts) · [Pi CLI 离线选项](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/cli.md) · [Web 服务](src/server/http-server.ts)
+- **Pi 项目信任**。工作台会读取 Pi 的信任状态并提示受影响的项目资源，由 Pi 执行信任判断。只有在调用者显式设置时才转发 `--approve` 或 `--no-approve`。连接本地 Shell 或模型工具后，仍按本机用户、Pi 与 Provider 自身的权限工作。 [Pi 项目信任](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/security.md) · [信任检查](src/pi/discovery.ts)
+- **网络活动和离线选项**。选择的模型、授权、安装、更新、额度查询和公开网页功能会向各自服务发请求。公开网页阅读器只接收支持的文本或 HTML，检查公共地址、重定向、体积和超时。`--offline` 会转交给 Pi，并关闭 Pi Studio 的在线额度查询、第三方接入、网页工具启用、网页阅读器和生图入口。已有工具及交互 Shell 的网络权限取决于运行环境。 [网页请求限制](src/server/web-page-preview.ts) · [Pi CLI 离线选项](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/cli.md) · [Web 服务](src/server/http-server.ts)
 
 用户操作入口见 [README](README.md)，模块职责与协议细节见 [架构说明](ARCHITECTURE.md)。

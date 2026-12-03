@@ -1,0 +1,126 @@
+#requires -Version 5.1
+<#
+  Pi Studio installer for Windows (PowerShell 5.1+ / 7+).
+    irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
+  Optional environment variables: PI_WEB_REPO, PI_WEB_REF, PI_WEB_VERSION, PI_WEB_FORCE_SOURCE, PI_WEB_STATE_DIR.
+#>
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Info($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
+function Warn($Message) { Write-Host "[!] $Message" -ForegroundColor Yellow }
+function Fail($Message) { Write-Host "[x] $Message" -ForegroundColor Red; throw $Message }
+
+$Repo = if ($env:PI_WEB_REPO) { $env:PI_WEB_REPO } else { 'LovelyYuumi/pi-web' }
+$Ref = if ($env:PI_WEB_REF) { $env:PI_WEB_REF } else { 'main' }
+$ReleaseTag = if ($env:PI_WEB_VERSION) { 'v' + $env:PI_WEB_VERSION.TrimStart('v') } else { '' }
+$ForceSource = $env:PI_WEB_FORCE_SOURCE -eq '1'
+
+# TLS 1.2 is not the default on Windows PowerShell 5.1.
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+
+foreach ($Tool in 'node', 'npm') {
+    if (-not (Get-Command $Tool -ErrorAction SilentlyContinue)) {
+        Fail "Missing '$Tool'. Please install Node.js >= 20.11.0 (https://nodejs.org/) and re-run."
+    }
+}
+
+$NodeVersion = (& node -p 'process.versions.node').Trim()
+$NodeOk = (& node -e "const [a,b]=process.versions.node.split('.').map(Number);process.stdout.write(a>20||(a===20&&b>=11)?'1':'0')").Trim()
+if ($NodeOk -ne '1') { Fail "Node.js v$NodeVersion detected, but Pi Studio requires Node.js >= 20.11.0." }
+Info "Node.js v$NodeVersion detected."
+
+$TmpDir = Join-Path ([IO.Path]::GetTempPath()) ("pi-studio-install-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $TmpDir | Out-Null
+
+try {
+    $TarballPath = ''
+    if (-not $ForceSource -and ($ReleaseTag -or $Ref -eq 'main')) {
+        $ApiUrl = if ($ReleaseTag) { "https://api.github.com/repos/$Repo/releases/tags/$ReleaseTag" } else { "https://api.github.com/repos/$Repo/releases/latest" }
+        try {
+            $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ 'User-Agent' = 'pi-web-installer' } -TimeoutSec 15
+            $Asset = $Release.assets | Where-Object { $_.name -match '^pi-web-.*\.tgz$' } | Select-Object -First 1
+            if ($Asset) {
+                $TarballPath = Join-Path $TmpDir 'pi-web.tgz'
+                Info "Downloading release package from $($Asset.browser_download_url)..."
+                Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TarballPath -UseBasicParsing
+            }
+        } catch {
+            Warn "Could not read the release metadata ($($_.Exception.Message)). Falling back to a source build."
+            $TarballPath = ''
+        }
+    }
+
+    if ($TarballPath -and -not $ReleaseTag -and (Get-Command tar -ErrorAction SilentlyContinue)) {
+        # The latest release must already ship the piw command; otherwise build from source.
+        $HasPiw = & tar -xOzf $TarballPath package/package.json | & node -e "try{const p=JSON.parse(require('node:fs').readFileSync(0,'utf8'));process.exitCode=typeof p.bin?.piw==='string'?0:1}catch{process.exitCode=1}"
+        if ($LASTEXITCODE -ne 0) {
+            Info 'Building from source to install the piw command.'
+            $TarballPath = ''
+        }
+    }
+
+    if ($TarballPath) {
+        Info 'Installing Pi Studio globally via npm...'
+        & npm install -g $TarballPath --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { Fail 'npm install failed.' }
+    } else {
+        $SrcUrl = if ($ReleaseTag) { "https://github.com/$Repo/archive/refs/tags/$ReleaseTag.zip" } else { "https://github.com/$Repo/archive/refs/heads/$Ref.zip" }
+        $SrcArchive = Join-Path $TmpDir 'source.zip'
+        $SrcExtract = Join-Path $TmpDir 'src'
+        $Label = if ($ReleaseTag) { $ReleaseTag } else { $Ref }
+        Info "Building Pi Studio from source ($Repo@$Label)..."
+        Invoke-WebRequest -Uri $SrcUrl -OutFile $SrcArchive -UseBasicParsing
+        Expand-Archive -LiteralPath $SrcArchive -DestinationPath $SrcExtract -Force
+        $Root = Get-ChildItem -LiteralPath $SrcExtract -Directory | Select-Object -First 1
+        Push-Location $Root.FullName
+        try {
+            Info 'Installing build dependencies & compiling...'
+            & npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { Fail 'npm ci failed.' }
+            & npm run build
+            if ($LASTEXITCODE -ne 0) { Fail 'npm run build failed.' }
+            $PkgFile = (& npm pack --silent | Select-Object -Last 1).Trim()
+            Info "Installing $PkgFile globally via npm..."
+            & npm install -g (Join-Path $Root.FullName $PkgFile) --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { Fail 'npm install failed.' }
+        } finally {
+            Pop-Location
+        }
+    }
+
+    $NpmRoot = (& npm root -g).Trim()
+    $PackageDir = Join-Path $NpmRoot 'pi-web'
+    $CliEntry = Join-Path $PackageDir 'dist\cli.js'
+    $CliName = if ((& node -p "require(process.argv[1]).bin?.piw ? 'piw' : 'pi-web'" (Join-Path $PackageDir 'package.json')).Trim() -eq 'piw') { 'piw' } else { 'pi-web' }
+    $Installed = (& node $CliEntry --version).Trim()
+    Info "Pi Studio ($Installed) is installed. Command: $CliName"
+
+    & node $CliEntry setup
+    if ($LASTEXITCODE -ne 0) {
+        Warn "Pi CLI setup could not finish. Run '$CliName setup' to retry, or pass '--pi-bin' to use an existing Pi CLI."
+    }
+
+    $StateDir = if ($env:PI_WEB_STATE_DIR) { $env:PI_WEB_STATE_DIR } else { Join-Path $HOME '.pi-web' }
+    if (Test-Path -LiteralPath (Join-Path $StateDir 'daemon.json')) {
+        Info 'Detected an existing Pi Studio daemon. Attempting a graceful restart...'
+        & node $CliEntry restart
+        if ($LASTEXITCODE -ne 0) {
+            Warn "Could not restart the running daemon. Run '$CliName restart' after active tasks finish."
+        }
+    }
+
+    if (-not (Get-Command $CliName -ErrorAction SilentlyContinue)) {
+        Warn "The '$CliName' command is not on PATH."
+        $NpmPrefix = (& npm prefix -g).Trim()
+        Warn "Add `"$NpmPrefix`" to your PATH and re-open your terminal."
+    }
+
+    Write-Host ''
+    Write-Host 'Quick start:'
+    Write-Host '  cd C:\path\to\your-project'
+    Write-Host "  $CliName"
+} finally {
+    Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
+}

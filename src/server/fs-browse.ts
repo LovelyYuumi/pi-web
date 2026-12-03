@@ -1,18 +1,13 @@
-import { execFile } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { pickDirectoryNative, revealInFileManager } from "../platform/fs-ui.js";
+import { listWindowsDriveRoots } from "../platform/paths.js";
 import type { FsBrowseEntry, FsBrowseResponse, NativeDirectoryPickResult } from "../shared/types.js";
 
-const execFileAsync = promisify(execFile);
-
-export async function openInFinder(target: string): Promise<void> {
-  const args = statSync(target).isDirectory()
-    ? ["-b", "com.apple.finder", target]
-    : ["-R", target];
-  await execFileAsync("/usr/bin/open", args, { timeout: 5000 });
-}
+export { revealInFileManager };
+/** @deprecated Kept as an alias; use `revealInFileManager`. */
+export const openInFinder = revealInFileManager;
 const MAX_DIR_ENTRIES = 300;
 
 function expandHome(rawPath: string): string {
@@ -67,6 +62,15 @@ export function browseLocalDirectories(rawPath?: string, showHidden = false): Fs
     }
   }
 
+  if (process.platform === "win32") {
+    for (const drive of listWindowsDriveRoots()) {
+      if (!seenQuick.has(drive.path)) {
+        seenQuick.add(drive.path);
+        quickRoots.push(drive);
+      }
+    }
+  }
+
   const directories: FsBrowseEntry[] = [];
   try {
     const entries = readdirSync(currentPath, { withFileTypes: true });
@@ -113,37 +117,17 @@ export function browseLocalDirectories(rawPath?: string, showHidden = false): Fs
 }
 
 /**
- * Invokes macOS native Finder folder chooser when available.
- * Returns `{ supported: false }` on non-macOS or when disabled in automated tests.
+ * Invokes the host's native folder chooser (Finder / Windows folder dialog / zenity / kdialog).
+ * Returns `{ supported: false }` when unavailable or disabled in automated tests.
  */
 export async function pickNativeDirectory(): Promise<NativeDirectoryPickResult> {
-  if (process.env.PI_WEB_DISABLE_NATIVE_PICKER === "1" || process.platform !== "darwin") {
-    return { supported: false };
-  }
-
+  const outcome = await pickDirectoryNative();
+  if (!outcome.supported) return { supported: false };
+  if (outcome.cancelled || !outcome.path) return { supported: true, cancelled: true };
   try {
-    const { stdout } = await execFileAsync(
-      "osascript",
-      ["-e", 'POSIX path of (choose folder with prompt "选择要添加到 Pi Studio 项目的本地目录")'],
-      { timeout: 120_000, maxBuffer: 64 * 1024 }
-    );
-    const trimmed = stdout.trim().replace(/\/+$/, "");
-    if (!trimmed) {
-      return { supported: true, cancelled: true };
-    }
-    const canonical = realpathSync(trimmed);
-    return {
-      supported: true,
-      cancelled: false,
-      path: canonical,
-      name: basename(canonical) || canonical
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    const stderr = (err as { stderr?: string }).stderr || "";
-    if (msg.includes("-128") || stderr.includes("-128") || /cancel/i.test(msg + stderr)) {
-      return { supported: true, cancelled: true };
-    }
-    return { supported: false };
+    const canonical = realpathSync(outcome.path);
+    return { supported: true, cancelled: false, path: canonical, name: basename(canonical) || canonical };
+  } catch {
+    return { supported: true, cancelled: true };
   }
 }

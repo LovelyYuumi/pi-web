@@ -29,7 +29,9 @@ import {
 } from "../pi/settings-store.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
-import { browseLocalDirectories, openInFinder, pickNativeDirectory } from "./fs-browse.js";
+import { getPlatformCapabilities } from "../platform/index.js";
+import { pathsEqual } from "../platform/paths.js";
+import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
@@ -299,6 +301,7 @@ export class PiWebHttpServer {
     const build = this.checkBuildStatus();
     return {
       running: true,
+      platform: getPlatformCapabilities(this.options.piVersion),
       pid: process.pid,
       port: this.boundPort,
       url: this.baseUrl,
@@ -513,6 +516,11 @@ export class PiWebHttpServer {
 
     if (path === "/api/service/status" && method === "GET") {
       sendJson(res, 200, this.getStatusPayload());
+      return;
+    }
+
+    if (path === "/api/platform/capabilities" && method === "GET") {
+      sendJson(res, 200, getPlatformCapabilities(this.options.piVersion));
       return;
     }
 
@@ -1030,22 +1038,18 @@ export class PiWebHttpServer {
       let target: string;
       try {
         const { rootReal, targetReal } = resolveConfinedPath(folder.path, relPath);
-        if (rootReal !== folder.path) throw new ForbiddenPathError("项目目录已改变");
+        if (!pathsEqual(rootReal, folder.path)) throw new ForbiddenPathError("项目目录已改变");
         target = targetReal;
       } catch (error) {
         if (error instanceof ForbiddenPathError) throw error;
         sendJson(res, 404, { error: "文件或目录已不存在。" });
         return;
       }
-      if (process.platform !== "darwin") {
-        sendJson(res, 501, { error: "访达仅在 macOS 上可用。" });
-        return;
-      }
       try {
-        await openInFinder(target);
+        await revealInFileManager(target);
         sendJson(res, 200, { ok: true });
       } catch {
-        sendJson(res, 502, { error: "无法在访达中打开此项目文件。" });
+        sendJson(res, 502, { error: "无法在文件管理器中打开此项目文件。" });
       }
       return;
     }

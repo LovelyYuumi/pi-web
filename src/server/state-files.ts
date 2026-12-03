@@ -21,10 +21,12 @@ export function resolveStateDir(): string {
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  try {
-    chmodSync(dir, 0o700);
-  } catch {
-    // Best-effort on platforms that ignore POSIX modes
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(dir, 0o700);
+    } catch {
+      // Best-effort on filesystems that ignore POSIX modes
+    }
   }
   return dir;
 }
@@ -49,6 +51,36 @@ export function getProjectsStorePath(stateDir = resolveStateDir()): string {
   return join(stateDir, "projects.json");
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Rename with a short bounded retry on EPERM/EBUSY/EACCES, which Windows raises while
+ * antivirus or the search indexer briefly holds the freshly written file.
+ */
+export function renameAtomicWithRetry(
+  tmpPath: string,
+  filePath: string,
+  opts: { maxAttempts?: number; baseDelayMs?: number; renameFn?: typeof renameSync; sleep?: (ms: number) => void } = {}
+): void {
+  const maxAttempts = opts.maxAttempts ?? 6;
+  const baseDelayMs = opts.baseDelayMs ?? 10;
+  const rename = opts.renameFn ?? renameSync;
+  const sleep = opts.sleep ?? sleepSync;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      rename(tmpPath, filePath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const transient = code === "EPERM" || code === "EBUSY" || code === "EACCES";
+      if (!transient || attempt >= maxAttempts) throw error;
+      sleep(baseDelayMs * attempt);
+    }
+  }
+}
+
 export function writeAtomicSecure(filePath: string, content: string): void {
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
   const fd = openSync(tmpPath, "w", 0o600);
@@ -57,12 +89,14 @@ export function writeAtomicSecure(filePath: string, content: string): void {
   } finally {
     closeSync(fd);
   }
-  try {
-    chmodSync(tmpPath, 0o600);
-  } catch {
-    // ignore
+  if (process.platform !== "win32") {
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {
+      // ignore
+    }
   }
-  renameSync(tmpPath, filePath);
+  renameAtomicWithRetry(tmpPath, filePath);
 }
 
 export function writeDaemonInfo(info: DaemonInfo, stateDir = resolveStateDir()): void {

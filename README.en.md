@@ -12,8 +12,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Platform-macOS%20(Verified)%20%7C%20Linux%20%26%20Win%20(Best--Effort)-0f172a?style=flat-square" alt="Platform" />
-  <img src="https://img.shields.io/badge/Pi%20CLI-1.7.0%20RPC-1a5e57?style=flat-square" alt="Pi 1.7.0 RPC" />
+  <img src="https://img.shields.io/badge/Platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-0f172a?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Pi%20CLI-1.8.0%20RPC-1a5e57?style=flat-square" alt="Pi 1.8.0 RPC" />
   <img src="https://img.shields.io/badge/Stack-Node.js%20%C2%B7%20TypeScript%20%C2%B7%20Preact-0284c7?style=flat-square" alt="Stack" />
   <a href="https://github.com/LovelyYuumi/pi-web/releases"><img src="https://img.shields.io/github/v/release/LovelyYuumi/pi-web?style=flat-square&label=Release&color=0d9488" alt="Release" /></a>
   <a href="https://github.com/LovelyYuumi/pi-web/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/LovelyYuumi/pi-web/ci.yml?style=flat-square&label=CI" alt="CI" /></a>
@@ -24,7 +24,7 @@
 
 ## Why Pi Studio?
 
-Pi Studio runs the official Pi CLI in `--mode rpc` and brings its conversations, project files, and Git diffs into a local browser workspace. The integration uses Pi `1.7.0` as its compatibility baseline.
+Pi Studio runs the official Pi CLI in `--mode rpc` and brings its conversations, project files, and Git diffs into a local browser workspace. The integration uses Pi `1.8.0` as its compatibility baseline and follows new stable Pi releases.
 
 - **Responsive workspace**. On desktop, view the project navigator, conversation, and workbench side by side. Search by project, folder, session title, or first message. On tablets, open navigation in a drawer while keeping the conversation and inspector side by side. On phones, open directly to the conversation and switch to a full-width workbench when needed.
 - **Rich AST Markdown & Syntax Highlighting**: Zero-`innerHTML` rendering using `marked.lexer` + `lowlight` HAST VNodes, framed code blocks (language label, soft-wrap toggle, copy button, and inline `Preview / Source` toggle for fenced `markdown` blocks), scrollable responsive GFM tables, GitHub callout alerts, and task lists.
@@ -41,7 +41,8 @@ Pi Studio runs the official Pi CLI in `--mode rpc` and brings its conversations,
 
 ### Prerequisites
 - **Node.js** `>= 20.11.0` (verified on macOS + Node `v24.14.1`)
-- **Pi CLI**. Pi Studio reuses an existing Pi 1.x or downloads and verifies the official Pi 1.7.0 binary.
+- **Pi CLI**. Pi Studio reuses an existing Pi 1.x or downloads and verifies the official Pi 1.8.0 binary.
+- **Terminal backend**. The interactive terminal and sign-in flows use the optional dependency `@lydell/node-pty` (Windows ConPTY, macOS, Linux; no Python needed). On macOS and Linux Pi Studio falls back to `python3` when it is unavailable. If neither works, the terminal explains why and chat and the workbench keep working.
 
 ### Install
 
@@ -52,6 +53,14 @@ curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh 
 ```
 
 The installer checks for Node.js 20.11.0 or newer. It uses the latest GitHub Release tarball when it contains `piw` and builds from `main` otherwise.
+
+#### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
+```
+
+It performs the same steps as `install.sh` with the same optional `PI_WEB_*` environment variables.
 
 #### From a GitHub Release tarball
 
@@ -134,7 +143,7 @@ The official Qoder CLI handles turns via ACP using your international account Cr
 
 ## Verified Compatibility, Performance & Security
 
-- **Verified environment**: macOS · Node `v24.14.1` · npm `11.11.0` · Pi `1.7.0` (including offline real-Pi E2E with local mock provider). Linux (`xdg-open`) and Windows (`cmd /c start`) paths are implemented but untested.
+- **Verified environment**: macOS · Node `v24.14.1` · npm `11.11.0` · Pi `1.8.0` (including offline real-Pi E2E with local mock provider). Linux and Windows are covered by the CI matrix (`ubuntu-latest`, `macos-latest`, `windows-latest` × Node 20 and 22); the hands-on verification so far was on macOS.
 - **Measured relay overhead** (300 streamed `turn_delta` frames measured separately from model latency): `p50 = 0.039ms`, `p95 = 0.094ms`, `max = 0.529ms`.
 - **Security model**: Loopback-only `127.0.0.1` binding, `Host` & `Origin` validation, `HttpOnly; SameSite=Strict` session cookies + CSRF header, 60s single-use `#fragment` handoff codes cleared immediately on load, `0700`/`0600` state files, AST-based zero-`innerHTML` Markdown rendering, strict `script-src 'self'` CSP, and server-side-only quota lookups (never exposing `apiKey`, OAuth tokens, `accountId`, or `headers` to the browser).
 

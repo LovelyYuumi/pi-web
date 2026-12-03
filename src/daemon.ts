@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { openSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { registerShutdownSignals } from "./platform/process.js";
 import { resolvePiBinary } from "./pi/discovery.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
 import {
@@ -309,9 +310,7 @@ if (isMain) {
       const handleSignal = () => {
         void started.stop().finally(() => process.exit(0));
       };
-      process.on("SIGTERM", handleSignal);
-      process.on("SIGINT", handleSignal);
-      process.on("SIGHUP", handleSignal);
+      registerShutdownSignals(handleSignal);
     })
     .catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);

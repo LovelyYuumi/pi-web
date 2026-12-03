@@ -1,7 +1,7 @@
 # Pi Studio 全平台兼容性与 Pi 全面配置化架构蓝图
 
 > **状态**：架构对齐与分阶段实施设计（v0.4.1 → v1.0.0 演进蓝图）  
-> **基准版本**：Pi Studio `v0.4.1` · Pi CLI `1.7.0`（当前托管基准） / Pi CLI `1.8.0`（官方源码与 Schema 参考）  
+> **基准版本**：Pi Studio `v0.4.1` · Pi CLI `1.8.0`（唯一权威开发与托管基线；遵循 [AGENTS.md](../AGENTS.md) §2，紧跟最新正式版）  
 > **前置约定**：本文档经 `/grill-me` 深度架构对齐确定核心技术选型，作为后续 M1 → M4 工程落地的单一权威规范。本文档遵循 [AGENTS.md](../AGENTS.md) 中的安全、环回隔离、版本发布与文档同步准则。
 
 ---
@@ -34,9 +34,27 @@ Pi CLI 的核心哲学是**“极简、可组合的 Agent 内核”**——仅�
 
 ### 1.3 版本与 Schema 参考基准
 
-- **托管 Pi 二进制基准**：`src/pi/install.ts` 当前固定校验并按需安装 Pi `1.7.0`（支持 `--mode rpc`、项目信任机制、`mcp.json`、Skills 与 Prompt Templates）。
-- **Pi 1.8.0 规范对照基线**：对照本机已完整审阅的 Pi `1.8.0` 官方文档（45 份文档）与 5 份官方 JSON Schema（`settings.schema.json`、`mcp.schema.json`、`models.schema.json`、`keybindings.schema.json`、`theme.schema.json`）以及 `trust-manager.ts` 实现，确保数据模型前向兼容 Pi `1.8.x+`。
-- **能力降级原则**：服务端根据 `resolvePiBinary()` 探测到的 `major.minor.patch` 生成运行时能力位（例如 `powershell` 工具、`codemode`、MCP `2026-07-28` 协议版本、`fullscreen*` 与 `modelThinkingLevels` 等）；面对老版本 Pi 保留未知字段且在 UI 明确标注所需最低 Pi 版本。
+- **唯一权威基线 Pi CLI `1.8.0`**（官方发布于 `2026-12-03`）：Pi Studio 必须紧跟 Pi 的版本，所有新能力均以最新正式版为准，不再以 `1.7.0` 为开发基线。托管安装（`src/pi/install.ts`，当前仍固定为 `1.7.0`）在 **M1 第一项交付物**中立即升级至 `1.8.0`。同步规则见 [AGENTS.md](../AGENTS.md) §2。
+- **规范对照资料**：本机 `~/qoder/creation/pi-main/packages/coding-agent/`（Pi `1.8.0` 源码）中的 45 份官方文档、5 份官方 JSON Schema（`settings.schema.json`、`mcp.schema.json`、`models.schema.json`、`keybindings.schema.json`、`theme.schema.json`）以及 `trust-manager.ts` 实现。
+- **`v1.8.0` 官方 Release 资产校验和**（`earendil-works/pi` 标签 `v1.8.0`，发布于 `2026-12-03T12:41:14Z`，来自 GitHub Release 资产 digest），供 M1 升级 `src/pi/install.ts` 的 `SHA256` 表使用，写入前须再次与 `SHA256SUMS` 交叉核对：
+
+  | 平台 | SHA-256 |
+  | --- | --- |
+  | `darwin-arm64` | `d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4` |
+  | `darwin-x64` | `54f3bfabcac202c0787aa80e5948798e4d35afeed8e492dab8e11e1cad21eccb` |
+  | `linux-arm64` | `028f26cc2d025091b994193660d5dc08ad50a71b4ec14928661ae3c9ab6e2f9e` |
+  | `linux-x64` | `acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0` |
+  | `windows-arm64` | `d7360bf2c005df7c263385b7de5673f3cdc0cf3ec82aa4f19715f3ab8631f44c` |
+  | `windows-x64` | `0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879` |
+
+- **Pi 1.8.0 重点适配清单**（源自 Pi `1.8.0` `CHANGELOG.md`）：
+  1. **MCP `2026-07-28` 无状态协议**：`mcp.json` 支持 `"protocol": "auto" | "2026-07-28"`；官方发布 `https://pi.dev/schemas/mcp.schema.json`，写入 `mcp.json` 时自动补全 `$schema`。
+  2. **Windows `cross-spawn` 7.1.2 安全加固**：MCP `stdio.command` 必须是单个可执行文件，不得内嵌参数（如 `"npx -y foo"` 会失败），参数只能放入 `args`；MCP 表单与一键导入迁移器须强制校验。
+  3. **Windows Git Bash 命令传输**：`getShellConfig()` 对 Git Bash 返回 `commandTransport: "env"`（环境变量 `SHELL_COMMAND_ENV_VAR`），并改进终端断开（`EPIPE`、`Ctrl+Break`）时的退出处理，M1 的 Windows 进程清理需与之配合验证。
+  4. **OpenRouter 图片 API 拆分**：`openrouter-chat-images`（chat completions）与 `openrouter-images`（`POST /images`）；`models.json` 编辑器与 Schema 校验需反映该重命名。
+  5. **`SessionManager.open(path)` 语义变更**：未传 `sessionDir` 时新会话（`/new`、`/fork`、`/clone`）落入会话 cwd 的默认目录；审计 `src/pi/discovery.ts` 会话目录解析与 `src/pi/session-store.ts` 的一致性。
+  6. **其他**：`/model` 列出未加载的 llama.cpp 模型；扩展可用 `pi.appendUsage()` 记录用量。
+- **能力降级原则**：服务端根据 `resolvePiBinary()` 探测到的 `major.minor.patch` 生成运行时能力位；对仍使用旧版 Pi `1.x` 的用户保留未知字段，显示非阻塞的升级提示，并在 UI 标注所需最低 Pi 版本。
 
 ---
 
@@ -99,7 +117,7 @@ flowchart TB
 | **5. 文件管理器定位、原生目录选择器与磁盘根** | `src/server/fs-browse.ts:10-15,45-149`<br>`src/server/http-server.ts:32,1045`<br>`web/src/components/WorkbenchFileRow.tsx` | • 将 `openInFinder` 重命名为跨平台 `revealInFileManager(target)`：<br>&nbsp;&nbsp;- **macOS**：`/usr/bin/open -R` / `-b com.apple.finder`<br>&nbsp;&nbsp;- **Windows**：`explorer.exe /select,<path>`（文件）或 `explorer.exe <dir>`（目录）<br>&nbsp;&nbsp;- **Linux**：优先尝试 `gdbus` / D-Bus `org.freedesktop.FileManager1.ShowItems`，无桌面总线服务时回退 `xdg-open <parentDir\|dir>`<br>&nbsp;&nbsp;- 前端 `WorkbenchFileRow.tsx` 根据服务端下发的平台能力动态显示「在访达中打开」/「在资源管理器中显示」/「在文件管理器中打开」。<br>• 扩展 `pickNativeDirectory()`：macOS 保持 `osascript`；Windows 使用隐藏窗口的无闪烁 PowerShell STA `FolderBrowserDialog`（或 `IFileOpenDialog`）；Linux 依次探测 `zenity --file-selection --directory` / `kdialog --getexistingdirectory`；不可用时均平滑回退内置 Web 目录选择器。<br>• 扩展 `browseLocalDirectories()`：Windows 下通过 `fs.statSync` 探测挂载盘符（`C:\`、`D:\` …）填入 `quickRoots`，解决跨盘选项目难题；同时在 `src/cli.ts:375` 使用无特殊字符转义风险的启动方式打开默认浏览器。 |
 | **6. 系统代理探测** | `src/pi/net-proxy.ts:80-119` | 在环境变量（`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`）与 macOS `scutil --proxy` 之外，新增 Windows WinINET 注册表读取（`reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings"`）：解析 `ProxyEnable`、`ProxyServer`（兼容全局 `host:port` 与分协议 `http=...;https=...`）及 `ProxyOverride`（映射为例外列表，包含 `<local>` → `localhost,127.0.0.1`），并保留 60s 内存缓存。 |
 | **7. 文件权限、原子写与路径规范化** | `src/server/state-files.ts:25,61,65`<br>`src/shared/workspace-path.ts`<br>`src/server/workspace-inspector.ts` | • `win32` 下对 `chmodSync(0o700/0o600)` 显式跳过或安全兜底。<br>• `writeAtomicSecure()` 增加受 Windows 杀软/索引短时占用场景（`EPERM`/`EBUSY`）保护的有限次退避重试（例如 5 次、总计 <150ms）。<br>• 审计 `workspace-path.ts` 与 `workspace-inspector.ts` 的路径前缀判断，确保 Windows 盘符大小写（`c:\` vs `C:\`）、分隔符统一与 `realpathSync.native` 边界校验一致。 |
-| **8. 跨平台安装器与托管 Pi 下载** | `install.sh` · `install.ps1`（新增）<br>`src/pi/install.ts:60-76` | • 新增 Windows 原生安装脚本 `install.ps1`（`irm ... \| iex`），完成 Node.js `>=20.11` 检查、Release 包或 npm 全局安装与 `piw setup`。<br>• 改造 `src/pi/install.ts`：下载优先使用代理感知的 Node 原生 `fetch` / `https` 流（不再硬依赖系统 `curl.exe`）；解压保留 `tar.exe` 并在缺少时于 Windows 回退 PowerShell `Expand-Archive`；保留全部 6 个 `platform-arch` SHA-256 校验并在发布后升级至 Pi `1.8.x`。 |
+| **8. 跨平台安装器与托管 Pi 下载** | `install.sh` · `install.ps1`（新增）<br>`src/pi/install.ts:60-76` | • 新增 Windows 原生安装脚本 `install.ps1`（`irm ... \| iex`），完成 Node.js `>=20.11` 检查、Release 包或 npm 全局安装与 `piw setup`。<br>• 改造 `src/pi/install.ts`：下载优先使用代理感知的 Node 原生 `fetch` / `https` 流（不再硬依赖系统 `curl.exe`）；解压保留 `tar.exe` 并在缺少时于 Windows 回退 PowerShell `Expand-Archive`；保留全部 6 个 `platform-arch` SHA-256 校验；在 M1 立即将托管基线升级至 Pi `1.8.0` 并写入 §1.3 已核验的 6 平台 SHA-256，后续按 `AGENTS.md` §2 紧跟最新正式版。 |
 
 ### 3.3 三平台 CI 矩阵（`.github/workflows/ci.yml`）
 
@@ -251,6 +269,7 @@ M2 新增 `src/pi/trust-store.ts`，与 Pi 官方 `core/trust-manager.ts` 保持
 
 **导入安全与转换规则**：
 - 自动映射 `stdio` 与 `http`/`streamable-http` 字段为 Pi 的 `mcp.schema.json` 格式（默认建议 `exposure: "codemode"` 以保护上下文窗口）。
+- **遵循 Pi 1.8.0 Windows `cross-spawn` 规则**：若导入的 `command` 内嵌参数（如 `"npx -y foo"`），预览时自动拆分为 `command` + `args` 并标注；无法可靠拆分的条目标记为需人工修正，不静默写入。
 - 明确识别旧版 `sse` 传输条目并标记「Pi 不支持传统 SSE，已跳过或需改配 Streamable HTTP」。
 - 检测同名服务器冲突（严格按 Pi 规范把 `-` 与 `_` 视为同名冲突）并提供「跳过 / 覆盖 / 重命名」选择。
 - 在预览列表中掩码识别出的疑似字面量密钥，提示并支持一键保留或改为 `${ENV_VAR}` 占位符后写入目标作用域 `mcp.json`。
@@ -338,11 +357,13 @@ web/src/components/config/          # [M2–M4] 全宽配置工作区组件群
 ### M1（目标版本 `v0.5.0`）：全平台基座与 3-OS CI
 
 - **交付物**：
+  - **首项：Pi `1.8.0` 基线对齐**：`src/pi/install.ts`（`VERSION` 与 6 平台 `SHA256`）、`src/pi/discovery.ts`（参考版本与提示文案）、`test/fixtures/fake-pi.mjs` 与 `test/integration/real-pi-e2e.test.ts`、`PI-INTEGRATION.md`、`README.md` / `README.en.md`，并按 §1.3 的 1.8.0 适配清单逐项核查。
   - 抽取 `src/platform/`（`pty.ts` 接入 `node-pty` optionalDependency + `python3` 回退 + 能力降级；`shell.ts`；`pi-spawn.ts` 支持 Windows `.cmd` shim 直连 Node；`process.ts` 支持 Windows `taskkill /T /F` 树清理与信号安全；`fs-ui.ts` 支持三平台文件管理器打开、Windows/Linux 原生目录选择与 Windows 盘符 `quickRoots`）。
   - `src/pi/net-proxy.ts` 增加 Windows WinINET 注册表代理探测；`src/server/state-files.ts` 增加原子写入 `EPERM`/`EBUSY` 重试与 Windows `chmod` 兼容。
   - 新增 `install.ps1`；升级 `src/pi/install.ts` 支持 Node `fetch` 下载与解压回退。
   - 更新 `.github/workflows/ci.yml` 开启 `ubuntu-latest` / `macos-latest` / `windows-latest` × Node `20`/`22` 矩阵。
 - **验收标准**：
+  0. 托管安装得到的 Pi 为 `1.8.0`（SHA-256 校验通过），使用 Pi `1.8.0` 的真实 Pi 离线 E2E（`test/integration/real-pi-e2e.test.ts`）通过。
   1. 三大操作系统 CI Matrix（含 `windows-latest`）下 `npm run typecheck`、`npm run build`、`npx vitest run --exclude test/integration/real-pi-e2e.test.ts` 全绿通过。
   2. 在无 `python3` 环境下依赖 `node-pty` 正常提供交互终端；强制禁用 `node-pty` 与 `python3` 时界面降级提示清晰且服务不崩溃。
   3. Windows 环境下以 `npm` 全局安装后的 `pi.cmd` 可正常通过 `resolvePiBinary()` 与 `PiRpcProcess` 发起对话及结束清理无残留进程。
@@ -376,7 +397,7 @@ web/src/components/config/          # [M2–M4] 全宽配置工作区组件群
   - `SkillsPanel.tsx` + `skills-store.ts`（多源盘点、覆盖提醒、`SKILL.md` Frontmatter 校验编辑器）与 `PromptsPanel.tsx` + `prompts-store.ts`（`prompts/*.md` 编辑器 + 参数展开预览）。
   - `package-registry.ts`（npm `keywords:pi-package` 搜索安装，`--offline` 安全门禁）。
   - 完善 Provider 认证面板中的 `!command` 凭据命令与环境变量指示、全局密钥/端点细节补全，以及「终端与 TUI（高级）」面板（`shellPath`、`tuiMode`、`fullscreen*`、`terminal.*`、`keybindings.json`、`themes/*.json`）。
-  - 对齐 Pi `1.8.x` 托管安装包校验和与全套中英文文档，达到 **`v1.0.0`** 生产级全平台控制平面里程碑。
+  - 紧跟届时最新 Pi CLI 正式版，同步托管安装包校验和、Schema 与全套中英文文档，达到 **`v1.0.0`** GA 里程碑。
 - **验收标准**：
   1. 新建/编辑的 `SKILL.md` 与 `prompts/*.md` 立即可在对话栏 `/skill:` 与 `/` 命令补全菜单中被 Pi 识别调用。
   2. 修改 `keybindings.json` 或新增 `themes/*.json` 在服务端受对应 Schema 严格校验，非法按键/色值被精准定位拦截。
@@ -391,6 +412,6 @@ web/src/components/config/          # [M2–M4] 全宽配置工作区组件群
 | **1. `node-pty` 预编译二进制缺失或编译失败** | Alpine musl 容器、小众架构或缺少本机编译工具链的环境 | 将 `node-pty` 设为 `optionalDependencies` 而非硬依赖；macOS/Linux 自动回退 `python3` POSIX PTY，纯无 PTY 环境由 `getPlatformCapabilities()` 降级提示而不影响主聊天与工作台核心功能。 |
 | **2. Windows `.cmd` shim 吞参数与信号孤儿** | 直接 `spawn("pi.cmd", ..., { shell: true })` 会引入中间 `cmd.exe`，破坏 JSON 含空格/引号参数及终止清理 | `pi-spawn.ts` 解析 npm `.cmd` 内部脚本入口直接用 `node.exe <entry.js>` + `shell: false` 启动；退出统一走 `taskkill /PID <pid> /T /F` 进程树级联清理。 |
 | **3. Windows 杀毒软件锁文件导致原子重命名报错** | Windows Defender / 搜索索引短暂占用新生成的 `.tmp` 或目标 `.json` | `writeAtomicSecure()` 统一封装 `EPERM`/`EBUSY` 短退避重试，避免偶发性保存失败或留下 `.tmp` 垃圾文件。 |
-| **4. Pi `1.7.0` 与 `1.8.0+` 特性与 Schema 漂移** | 用户本机全局安装了 `1.7.0` 或升级到 `1.8.x` 后部分字段含义或默认值变化 | 由 `resolvePiBinary()` 派生精确能力位对 UI 新特性开关进行显式版本提示；写回 JSON 永远保留未知字段并附带版本号提醒。 |
+| **4. 紧跟 Pi 1.8.0+ 迭代与旧版 Pi 1.x 向下兼容** | Pi 发布新版本导致字段或默认值变化；用户本机仍是旧版 Pi 1.x | 按 `AGENTS.md` §2 的同步清单在每次 Pi 新版本发布时更新安装器、校验和、Schema、测试与文档；由 `resolvePiBinary()` 派生能力位，对旧版 Pi 给出非阻塞升级提示；写回 JSON 永远保留未知字段。 |
 | **5. Raw JSON 源码视图诱发凭据泄漏或误覆写** | 用户打开 `models.json` / `mcp.json` 源码编辑时可能误暴露或误清空后端脱敏字段 | 采用服务端哨兵值机制（`__PI_STUDIO_REDACTED__`），从协议根源禁止密钥下发至前端，且永久屏蔽 `auth.json` 与 `mcp-auth.json` 源码读写接口。 |
 | **6. 项目配置写了却因未信任而静默不生效** | 用户编辑了 `<project>/.pi/mcp.json` 或安装了项目包，但该目录尚未加入 `trust.json` | 服务端检测写入目录若为未信任项目，立即在 API 响应返回 `trustRequired: true`，前端高亮触发 `TrustPanel` 一键审查与信任闭环。 |

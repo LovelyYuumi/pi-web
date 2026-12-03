@@ -21,7 +21,18 @@ Use **Pi Studio** for the product and `piw` in command examples and UI instructi
   - Pushing `v*` automatically triggers `.github/workflows/release.yml`, which runs `typecheck`, `build`, deterministic Vitest tests, `npm pack`, and publishes the GitHub Release with `pi-web-X.Y.Z.tgz`.
   - **Immutable Tags**: Never move, delete, or overwrite an already-published `v*` tag; always bump to the next patch version instead.
 
-## 2. Architecture & Security Invariants
+## 2. Pi CLI Version Alignment Policy
+
+- **Authoritative Pi CLI Baseline**: **`1.8.0`**. Pi Studio must always track the latest stable `@earendil-works/pi-coding-agent` (`earendil-works/pi`) release. Never develop new capabilities against an older Pi baseline.
+- **Mandatory Version-Tracking Workflow**: Whenever Pi ships a new stable release, and before starting any major milestone, audit the upstream `CHANGELOG.md` and `schemas/*.schema.json`, then synchronize in the same change (or at milestone kickoff):
+  1. `src/pi/install.ts`: bump `VERSION` and all 6 platform `SHA256` digests, verified against the official `earendil-works/pi` GitHub Release assets (`SHA256SUMS`).
+  2. `src/pi/discovery.ts`: update the reference version threshold and warning messages.
+  3. Referenced/bundled Pi JSON Schemas (`settings`, `mcp`, `models`, `keybindings`, `theme`) and any RPC or config adaptations required by upstream breaking changes.
+  4. `test/fixtures/fake-pi.mjs` and `test/integration/real-pi-e2e.test.ts` (verify real-Pi E2E against the new baseline).
+  5. Documentation: this baseline version, `PI-INTEGRATION.md`, `README.md`, `README.en.md`, and `docs/PI-PLATFORM-BLUEPRINT.md`.
+- **Backward Compatibility**: Keep accepting user-installed Pi `1.x` binaries through semver-derived capability flags and a non-blocking warning when the version is below the baseline minor, while managed installs and all new features target the latest stable Pi release.
+
+## 3. Architecture & Security Invariants
 
 - Update [PI-INTEGRATION.md](PI-INTEGRATION.md) in the same change when adding, changing, or removing a Pi integration, extension, or workbench capability. Record ownership, defaults, activation, dependencies, and effects on processes, configuration, and data.
 - Update both languages of the [in-app guide](web/src/guide/content.ts) alongside every user-facing feature change.
@@ -31,7 +42,7 @@ Use **Pi Studio** for the product and `piw` in command examples and UI instructi
 - **Safe Markdown**: Render Markdown exclusively via `marked.lexer` + `lowlight` into Preact VDOM in `web/src/lib/markdown.tsx` — never use `innerHTML` or `dangerouslySetInnerHTML`, and block `javascript:` / `data:` links.
 - **Pi RPC & Daemon Safety**: Frame Pi `--mode rpc` stdin/stdout strictly with LF (`\n`), never force-kill a daemon with active busy sessions (check `piw status` or `node dist/cli.js status` first), and keep `~/.pi/agent/sessions/*.jsonl` as the single source of truth.
 
-## 3. Pre-Commit & Pre-Tag Verification
+## 4. Pre-Commit & Pre-Tag Verification
 
 Before committing, pushing to `main`, or tagging `v*`:
 

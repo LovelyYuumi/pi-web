@@ -637,15 +637,21 @@ export class TurnAggregator {
    * Create a turn immediately for locally handled extension commands (e.g. /fast)
    * where Pi returns disposition: "handled" and never emits agent_start/agent_settled.
    */
-  recordHandledCommand(commandText: string, feedbackText: string): Turn {
+  recordHandledCommand(commandText: string, feedbackText: string, optimisticTurnId?: string): Turn {
     const now = Date.now();
-    const turn = this.createTurn(commandText, undefined, now, "command");
+    const active = this.getActiveTurn();
+    const turn = active && active.id === optimisticTurnId ? active : this.createTurn(commandText, undefined, now, "command");
     turn.status = "completed";
     turn.completedAt = now;
     turn.assistantText = feedbackText;
     turn.liveStatusText = "";
     recomputeStats(turn);
-    this.turns.push(turn);
+    if (turn === active) {
+      this.activeTurnId = null;
+      this.awaitingOptimisticUserMessage = false;
+    } else {
+      this.turns.push(turn);
+    }
     return turn;
   }
 

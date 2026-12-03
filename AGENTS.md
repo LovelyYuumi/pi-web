@@ -24,6 +24,7 @@ Use **Pi Studio** for the product and `piw` in command examples and UI instructi
 ## 2. Architecture & Security Invariants
 
 - Update [PI-INTEGRATION.md](PI-INTEGRATION.md) in the same change when adding, changing, or removing a Pi integration, extension, or workbench capability. Record ownership, defaults, activation, dependencies, and effects on processes, configuration, and data.
+- Update both languages of the [in-app guide](web/src/guide/content.ts) alongside every user-facing feature change.
 - **Loopback & Auth**: Bind HTTP/WS strictly to `127.0.0.1`; enforce `Host` / `Origin` checks, `HttpOnly; SameSite=Strict` cookies, `x-pi-web-csrf`, and 60s single-use `#code=...` handoff URLs.
 - **No Secret Leakage**: Never send `apiKey`, OAuth tokens, `accountId`, `headers`, or raw auth/credit IDs to the browser (`GET /api/providers/quotas`, `/api/models`, etc. must strip credentials server-side).
 - **CSP & Zero CDN**: Keep `script-src 'self'` strict (`style-src 'self' 'unsafe-inline'` is allowed only for runtime libraries like `@xterm/xterm`), bundle all frontend dependencies via Vite, and load zero external CDN scripts/fonts.

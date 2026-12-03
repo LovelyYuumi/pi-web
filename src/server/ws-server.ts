@@ -95,7 +95,7 @@ export class PiWebWsServer {
       this.clients.add(conn);
 
       void runtime
-        .attachViewer()
+        .attachViewer(false)
         .catch(() => {
           // Even if crashed, still deliver current snapshot so UI shows interrupted/crash state
         })
@@ -143,7 +143,8 @@ export class PiWebWsServer {
   private broadcast(msg: WsServerMessage): void {
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
-      if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.type !== "task_finished" && msg.sessionKey !== conn.sessionKey) {
+      if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.type !== "task_finished"
+        && msg.type !== "session_status" && msg.sessionKey !== conn.sessionKey) {
         continue;
       }
 

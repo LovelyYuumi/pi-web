@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { uiText } from "../lib/i18n";
 
-export type SessionRowAction = "clone" | "archive" | "trash";
+export type SessionRowAction = "unload" | "clone" | "archive" | "trash";
 
 const actions = [
+  ["unload", "卸载会话"],
   ["clone", "创建会话副本"],
   ["archive", "归档会话"],
   ["trash", "移入回收站"]
@@ -12,8 +13,9 @@ const actions = [
 const hasAnchorPositioning = typeof CSS !== "undefined" && CSS.supports("position-area", "block-end span-inline-start");
 const hasCommandInvoker = typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
 
-export function SessionActionMenu({ title, onAction }: {
+export function SessionActionMenu({ title, canUnload, onAction }: {
   title: string;
+  canUnload: boolean;
   onAction: (action: SessionRowAction) => Promise<void>;
 }) {
   const id = useId();
@@ -99,7 +101,7 @@ export function SessionActionMenu({ title, onAction }: {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
           && event.relatedTarget !== trigger.current) event.currentTarget.hidePopover();
       }}>
-      {actions.map(([action, label]) => (
+      {actions.filter(([action]) => action !== "unload" || canUnload).map(([action, label]) => (
         <button key={action} type="button" role="menuitem" tabIndex={-1} class={action === "trash" ? "danger" : undefined}
           onClick={() => {
             trigger.current?.focus({ preventScroll: true });

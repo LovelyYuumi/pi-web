@@ -79,6 +79,13 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
     label: "显示快捷键速查",
     macKeys: ["⌘", "/"],
     otherKeys: ["Ctrl", "/"]
+  },
+  {
+    action: "toggle_terminal",
+    group: "终端与界面",
+    label: "终端快速切出/切回（通用）",
+    macKeys: ["Ctrl", "`"],
+    otherKeys: ["Ctrl", "`"]
   }
 ];
 

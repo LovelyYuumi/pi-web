@@ -6,6 +6,13 @@ import { promisify } from "node:util";
 import type { FsBrowseEntry, FsBrowseResponse, NativeDirectoryPickResult } from "../shared/types.js";
 
 const execFileAsync = promisify(execFile);
+
+export async function openInFinder(target: string): Promise<void> {
+  const args = statSync(target).isDirectory()
+    ? ["-b", "com.apple.finder", target]
+    : ["-R", target];
+  await execFileAsync("/usr/bin/open", args, { timeout: 5000 });
+}
 const MAX_DIR_ENTRIES = 300;
 
 function expandHome(rawPath: string): string {

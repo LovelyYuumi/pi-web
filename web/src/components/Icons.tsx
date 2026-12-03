@@ -273,6 +273,14 @@ export function FileCodeIcon({ size = 14, class: cls }: IconProps) {
   );
 }
 
+export function BookOpenIcon({ size = 16, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M8 4.2C6.4 3 4.3 2.8 1.8 3.3v8.8C4.3 11.6 6.4 11.8 8 13c1.6-1.2 3.7-1.4 6.2-.9V3.3C11.7 2.8 9.6 3 8 4.2V13" />
+    </svg>
+  );
+}
+
 export function OverviewIcon({ size = 14, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>

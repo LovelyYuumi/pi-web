@@ -105,7 +105,6 @@
 
   .workbench-open .header-project-crumb,
   .workbench-open .header-sep,
-  .workbench-open .header-theme-btn,
   .workbench-open .header-service-btn,
   .workbench-open .header-folder-pill {
     display: none;
@@ -133,7 +132,6 @@
 
   .workbench-open .main-pane,
   .workbench-resizer,
-  .header-theme-btn,
   .header-service-btn,
   .header-folder-pill {
     display: none;
@@ -195,6 +193,22 @@
   .wb-pane-close {
     min-height: 36px;
     min-width: 36px;
+  }
+}
+
+@container chat-header (max-width: 445px) {
+  .header-workbench-btn {
+    inline-size: 36px;
+    padding-inline: 0;
+  }
+
+  .header-workbench-btn > span,
+  .header-quota-title {
+    display: none;
+  }
+
+  .status-badge {
+    inline-size: 84px;
   }
 }
 

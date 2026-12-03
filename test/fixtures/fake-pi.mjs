@@ -282,6 +282,7 @@ let activeAbort = null;
 let activeLoopPromise = null;
 const steeringQueue = [];
 const followUpQueue = [];
+const getQueue = () => ({ steering: steeringQueue.map(({ message }) => message), followUp: [...followUpQueue] });
 const pendingUi = new Map();
 
 function loadExistingSession(filePath) {
@@ -654,13 +655,14 @@ async function runAgentLoop(initialUserText, images) {
       out({ type: "agent_end", messages: [finalMsg], willRetry: false });
 
       if (steeringQueue.length > 0) {
-        currentText = steeringQueue.shift();
-        currentImages = undefined;
-        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+        const steering = steeringQueue.shift();
+        currentText = steering.message;
+        currentImages = steering.images;
+        out({ type: "queue_update", ...getQueue() });
       } else if (followUpQueue.length > 0) {
         currentText = followUpQueue.shift();
         currentImages = undefined;
-        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+        out({ type: "queue_update", ...getQueue() });
       } else {
         currentText = null;
       }
@@ -778,6 +780,7 @@ async function handleCommand(cmd) {
     }
     case "prompt": {
       const msg = String(cmd.message || "");
+      if (msg.includes("[REJECT_PROMPT]")) return fail("fixture rejected the prompt");
       if (msg === "/antigravity-acp quota") {
         const fakeQuotaText =
           process.env.FAKE_ANTIGRAVITY_QUOTA_TEXT ||
@@ -818,11 +821,11 @@ async function handleCommand(cmd) {
           return fail("Agent is streaming; specify streamingBehavior");
         }
         if (cmd.streamingBehavior === "steer") {
-          steeringQueue.push(msg);
+          steeringQueue.push({ message: msg, images: cmd.images });
         } else {
           followUpQueue.push(msg);
         }
-        out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+        out({ type: "queue_update", ...getQueue() });
         return ok({ disposition: "queued" });
       }
       ok({ disposition: "started" });
@@ -830,15 +833,15 @@ async function handleCommand(cmd) {
       return;
     }
     case "steer":
-      steeringQueue.push(String(cmd.message || ""));
-      out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      steeringQueue.push({ message: String(cmd.message || ""), images: cmd.images });
+      out({ type: "queue_update", ...getQueue() });
       return ok({ disposition: "queued" });
     case "follow_up":
       followUpQueue.push(String(cmd.message || ""));
-      out({ type: "queue_update", steering: [...steeringQueue], followUp: [...followUpQueue] });
+      out({ type: "queue_update", ...getQueue() });
       return ok({ disposition: "queued" });
     case "clear_queue": {
-      const res = { steering: [...steeringQueue], followUp: [...followUpQueue] };
+      const res = getQueue();
       steeringQueue.length = 0;
       followUpQueue.length = 0;
       out({ type: "queue_update", steering: [], followUp: [] });

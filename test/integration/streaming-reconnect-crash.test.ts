@@ -2,9 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
+import { PiRpcProcess } from "../../src/pi/rpc-process.js";
 import type { SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -84,11 +85,15 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     expect(openRes.status).toBe(200);
     const { snapshot } = (await openRes.json()) as { snapshot: SessionSnapshot };
     const sessionKey = snapshot.sessionKey;
+    const sessionUrl = `${server.url}/api/sessions/${encodeURIComponent(sessionKey)}`;
+    const post = (action: string, body = {}) => fetch(`${sessionUrl}/${action}`, {
+      method: "POST", headers: client.headers, body: JSON.stringify(body)
+    });
 
-    const connectTab = () =>
+    const connectTab = (key = sessionKey) =>
       new Promise<{ ws: WebSocket; msgs: WsServerMessage[] }>((resolve) => {
         const msgs: WsServerMessage[] = [];
-        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?sessionKey=${encodeURIComponent(sessionKey)}`, {
+        const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?sessionKey=${encodeURIComponent(key)}`, {
           headers: { Origin: server.url, Cookie: client.cookie }
         });
         ws.on("message", (d) => msgs.push(JSON.parse(d.toString())));
@@ -97,9 +102,12 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
 
     const tab1 = await connectTab();
     const tab2 = await connectTab();
+    const otherSession = await server.runtimes.createDraftSession(project.projectId);
+    const sidebarTab = await connectTab(otherSession.sessionKey);
     cleanups.push(() => {
       tab1.ws.close();
       tab2.ws.close();
+      sidebarTab.ws.close();
     });
 
     // 1. Idempotent prompt with [TOOL] + [THINK]
@@ -182,6 +190,9 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
       );
       const dialog = rt.getSnapshot().pendingDialogs[0]!;
       expect(dialog.method).toBe(expectedMethod);
+      await waitFor(() => sidebarTab.msgs.some(msg => msg.type === "session_status"
+        && msg.sessionKey === sessionKey && msg.activeStatus === "waiting_input"), "background sidebar waits for input");
+      expect((await post("unload")).status).toBe(409);
       const uiResp = await fetch(`${server.url}/api/sessions/${encodeURIComponent(sessionKey)}/extension-ui`, {
         method: "POST",
         headers: client.headers,
@@ -205,6 +216,67 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     expect(unkRes.status).toBe(200);
     await waitFor(() => !rt.isBusy, "unknown UI turn idle");
     expect(rt.getSnapshot().notifications.some((n) => n.message.includes("custom_tui_modal"))).toBe(true);
+
+    // A queued duplicate can be steered by ID with its image, leaving the other entry in place.
+    expect((await post("prompt", { message: "run [CONFIRM]" })).status).toBe(200);
+    await waitFor(() => rt.waitingInput, "confirm before steering");
+    const queuedPrompt = { message: "identical follow-up", streamingBehavior: "followUp", promotableFollowUp: true };
+    const image = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jBf0AAAAASUVORK5CYII=" };
+    expect(await (await post("prompt", queuedPrompt)).json()).toMatchObject({ disposition: "queued" });
+    expect(await (await post("prompt", { ...queuedPrompt, images: [image] })).json()).toMatchObject({ disposition: "queued" });
+    const [, id] = rt.getSnapshot().queue.followUpIds!;
+    const promotions = await Promise.all([post("promote-follow-up", { id }), post("promote-follow-up", { id })]);
+    expect(promotions.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(rt.getSnapshot().queue.followUp).toEqual([queuedPrompt.message]);
+    expect(rt.getSnapshot().queue.steering).toEqual([queuedPrompt.message]);
+    expect((await post("extension-ui", { dialogId: rt.getSnapshot().pendingDialogs[0]!.id, confirmed: true })).status).toBe(200);
+    await waitFor(() => !rt.isBusy, "steered prompt and pending follow-up finished");
+    const latest = rt.getSnapshot().turns.slice(-2).map((turn) => turn.userMessage);
+    expect(latest.map((message) => message.text)).toEqual([queuedPrompt.message, queuedPrompt.message]);
+    expect(latest[0]?.images).toEqual([image]);
+    expect(latest[1]?.images ?? []).toEqual([]);
+
+    // A failed entry keeps its attachments, while the following entry can complete.
+    expect((await post("prompt", { message: "run [CONFIRM]" })).status).toBe(200);
+    await waitFor(() => rt.waitingInput, "confirm before a delivery failure");
+    expect((await post("prompt", { ...queuedPrompt, message: "failed [REJECT_PROMPT]", images: [image] })).status).toBe(200);
+    expect((await post("prompt", { ...queuedPrompt, message: "run the next follow-up" })).status).toBe(200);
+    expect((await post("extension-ui", { dialogId: rt.getSnapshot().pendingDialogs[0]!.id, confirmed: true })).status).toBe(200);
+    await waitFor(() => !rt.getSnapshot().isStreaming && rt.getSnapshot().turns.at(-1)?.userMessage.text === "run the next follow-up",
+      "the next item finishes despite a failed follow-up");
+    expect(rt.getSnapshot().queue.failedFollowUpIds).toEqual(rt.getSnapshot().queue.followUpIds);
+    const returned = await (await post("abort")).json();
+    expect(returned.cleared).toEqual({ steering: [], followUp: ["failed [REJECT_PROMPT]"], images: [image] });
+
+    // If Pi settles during promotion preflight, automatic dispatch keeps the original order.
+    expect((await post("prompt", { message: "run [CONFIRM]" })).status).toBe(200);
+    await waitFor(() => rt.waitingInput, "confirm during promotion");
+    expect((await post("prompt", { ...queuedPrompt, message: "first in line" })).status).toBe(200);
+    expect((await post("prompt", { ...queuedPrompt, message: "second in line" })).status).toBe(200);
+    const send = PiRpcProcess.prototype.sendCommand;
+    let releaseState!: () => void;
+    let enteredPreflight!: () => void;
+    const holdState = new Promise<void>((resolve) => { releaseState = resolve; });
+    const inPreflight = new Promise<void>((resolve) => { enteredPreflight = resolve; });
+    const spy = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementationOnce(async function (this: PiRpcProcess, command, timeoutMs) {
+      expect(command.type).toBe("get_state");
+      enteredPreflight();
+      await holdState;
+      return send.call(this, command, timeoutMs);
+    });
+    try {
+      const promote = post("promote-follow-up", { id: rt.getSnapshot().queue.followUpIds![1] });
+      await inPreflight;
+      expect((await post("extension-ui", { dialogId: rt.getSnapshot().pendingDialogs[0]!.id, confirmed: true })).status).toBe(200);
+      await waitFor(() => !rt.getSnapshot().isStreaming, "original turn has settled");
+      releaseState();
+      expect((await promote).status).toBe(409);
+      await waitFor(() => !rt.isBusy, "original FIFO completes");
+      expect(rt.getSnapshot().turns.slice(-2).map((turn) => turn.userMessage.text)).toEqual(["first in line", "second in line"]);
+    } finally {
+      releaseState();
+      spy.mockRestore();
+    }
 
     // 6. Mid-run followUp queue + abort clears queue & returns text for editor restore
     const slowRes1 = await fetch(`${server.url}/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, {
@@ -247,5 +319,18 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     const recJson = (await recRes.json()) as { snapshot: SessionSnapshot };
     expect(recJson.snapshot.processState).toBe("ready");
     expect(recJson.snapshot.turns.length).toBeGreaterThanOrEqual(2);
+
+    const historyPath = recJson.snapshot.sessionFile!;
+    const history = fs.readFileSync(historyPath, "utf8");
+    expect((await post("unload")).status).toBe(200);
+    expect(fs.readFileSync(historyPath, "utf8")).toBe(history);
+    expect(server.runtimes.getActiveSummaries()).not.toContainEqual(expect.objectContaining({ sessionKey }));
+    const resynced = await connectTab();
+    cleanups.push(() => { resynced.ws.close(); });
+    await waitFor(() => resynced.msgs.some(m => m.type === "snapshot" && m.snapshot.processState === "reclaimed"), "unloaded tab snapshot");
+    expect((await post("prompt", { message: "continue after unloading" })).status).toBe(200);
+    await waitFor(() => !rt.isBusy, "resumed turn is idle");
+    expect(rt.getSnapshot().sessionFile).toBe(historyPath);
+    expect(rt.getSnapshot().turns.at(-1)?.userMessage.text).toBe("continue after unloading");
   });
 });

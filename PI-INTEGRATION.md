@@ -52,6 +52,7 @@ flowchart LR
 | 新会话和草稿 | 新会话可以选工作目录，空白页提供了解项目、审查改动、运行测试三类可编辑提问。未发出的文字与附件暂存在当前网页，切会话可找回，刷新或关闭网页会清空这类草稿。Pi 在有会话内容时写入原生文件。 |
 | 归档、回收站和恢复 | 用会话行的「···」菜单操作。归档提示支持查看和撤销。底层移动原始 `.jsonl` 到原会话目录下的 `.pi-studio-archive/` 或 `.pi-studio-trash/`。从会话库恢复时移回原目录，从回收站确认永久删除时移除该会话文件。 |
 | 复制会话 | 对会话调用 Pi 原生 RPC `clone` 建立副本，源文件继续保存原会话。复制使用临时离线 Pi 进程，关闭扩展和 MCP，然后在工作台打开新会话。 |
+| 卸载空闲会话 | 会话行的「卸载会话」释放该会话的 Pi RPC 进程。对话仍可阅读，原生 JSONL 保留。再次打开会话或发消息时才会启动。正在运行、等待确认或由 Pi TUI 接管的会话需要先空闲。后台空闲回收使用同样的进程退出路径。 |
 
 会话目录按 `--session-dir`、`PI_CODING_AGENT_SESSION_DIR`、项目设置、全局设置和 Pi 默认目录的顺序解析。Pi Studio 在服务内复用同一会话的运行时，对正在执行或等待确认的任务限制归档、移除等操作。自行打开的外部 Pi TUI 由用户管理，退出 TUI 后再从 Web 恢复同一原生会话。 [会话目录解析](src/pi/discovery.ts) · [项目与会话运行时](src/server/runtime-manager.ts) · [会话存储](src/pi/session-store.ts) · [Web 会话与草稿](web/src/App.tsx)
 
@@ -60,15 +61,18 @@ flowchart LR
 - **RPC 适配与断线恢复**。独立处理 stdout 的 LF JSONL 分帧和 stdin 背压，按请求 ID 关联响应，保留有限的 stderr 诊断。将 Pi 事件归并成快照与带 `seq` 的增量。慢客户端会跳过中间增量并重新拿快照。多个浏览器标签页观察同一个会话，区分连接中断、Pi 进程崩溃和模型返回错误。 [RPC 适配器](src/pi/rpc-process.ts) · [WebSocket](src/server/ws-server.ts) · [会话运行时](src/server/session-runtime.ts)
 - **输入和运行控制**。支持提交文字与图片、通过 RPC 查询可用斜杠命令、切换当轮模型和思考强度、展示上下文用量并压缩。运行中可追加排队追问或用 `Steer` 调整方向。停止时尝试清理待发送队列并把文字回填输入框。请求 ID 用来防止重试或双击造成重复提交。网页会为 `/login`、`/tree`、`/trust` 等 TUI 命令给出提示，兼容操作用设置页、工作台终端或对应的 Web 按钮完成。 [输入框](web/src/components/Composer.tsx) · [斜杠命令](web/src/lib/commands.ts) · [运行控制](src/server/session-runtime.ts)
 - **Pi 扩展交互**。把 Pi 的 `select`、`confirm`、`input`、`editor` 映射到网页，并处理通知、状态、文本小组件、标题和输入框预填。不支持的交互请求会提示并取消，Pi 自定义 TUI 组件仍通过终端使用。 [Pi 扩展 UI 协议](https://github.com/earendil-works/pi/blob/v1.7.0/packages/coding-agent/docs/rpc-extension-ui.md) · [网页请求处理](src/server/session-runtime.ts) · [交互界面](web/src/components/ExtensionDialogBanner.tsx)
+- **从队列引导**。网页把可引导的追问和附件暂存在会话的服务进程里。Pi 发出 `agent_settled` 后依序逐条提交。点「引导」会用原生 `steer` 提交该条消息，Pi 在当前一批工具调用结束后收到。投递失败的消息可重试，也可连同队列中的其他文字和附件撤回到输入框。直接使用 RPC 追问的客户端仍由 Pi 管理其原生队列。Pi Studio 的追问队列随后台服务退出而清空。 [运行控制](src/server/session-runtime.ts) · [Pi RPC](https://docs.pi.dev/latest/rpc-commands#steer)
 - **按发生顺序呈现过程**。在回答片段之间按实际时序放置可折叠的思考摘要和工具调用，当前步骤只有一处运行状态。长工具输出以 4 KiB 预览并可分页查看，服务端每次工具调用的缓冲上限为 256 KiB。回合结束后，在采集到足够数据时显示耗时、首字延迟和 Decode TPS。生成速率优先使用各次模型调用的解码时间，极短的解码片段可退回该次调用耗时，工具间隔独立于计算。 [回合聚合](src/server/turn-aggregator.ts) · [分段](web/src/lib/turn-sequence.ts) · [回合界面](web/src/components/TurnItem.tsx)
 - **本轮模型参数**。回复末尾的输出速度详情归纳当前轮次 Pi 助手消息中的模型 ID、供应商和思考强度。同一轮使用多组参数时逐组展示。实时调用采集到匹配的模型配置时，还会显示上下文窗口和模型输出上限。重新打开历史会话时，在「回答详情」中显示 Pi 原生记录保存的字段。 [回合聚合](src/server/turn-aggregator.ts) · [回合界面](web/src/components/TurnItem.tsx)
 - **Skill 调用显示**。从命令菜单选择，或在正文中键入当前会话能加载的 `/skill:名称`，可移除的技能标签会出现在输入位置，并随文字换行。草稿保留标签和正文的顺序。发送时把选定 Skill 写成开头的 `/skill:名称`，再将正文作为参数交给 Pi。实时对话与历史记录显示技能名和用户参数。技能内容仍由 Pi 加载并保存在原生会话。 [输入框](web/src/components/Composer.tsx) · [会话发送](src/server/session-runtime.ts) · [会话显示](src/shared/prompt-invocations.ts)
 - **阅读、导航与外观**。Markdown 经 `marked.lexer` 和 `lowlight` 渲染为 Preact 节点。支持代码高亮、复制、换行、Markdown 源码与预览切换、表格、提示块与任务列表。对话刻度导航支持摘要和定位。桌面并排、平板抽屉和手机全屏工作台使用同一会话状态。支持简体中文和 English、青瓷等四套配色、浅色与深色及跟随系统、本机字体与字号。布局、外观和语言偏好存于浏览器。终端、代码高亮和英文词库按需加载。 [Markdown](web/src/lib/markdown.tsx) · [对话导航](web/src/components/ConversationRail.tsx) · [布局](web/src/lib/workspace-layout.ts) · [外观](web/src/lib/appearance.ts) · [语言](web/src/lib/i18n.ts)
 - **快捷键与后台通知**。提供切换侧栏、工作台和终端、搜索、新建会话、设置、主题和快捷键速查。配对后可在「本地服务」授权后台通知。网页处于后台且仍有连接时，可接收任务完成、中断或出错提醒，并点击返回对应会话。 [快捷键](web/src/lib/shortcuts.ts) · [通知](web/src/lib/task-notification.ts)
+- **使用指南**。侧栏入口在新标签页打开本地指南。中英文步骤配有可放大的示例项目截图，目录随阅读位置更新。指南共用工作台的外观和语言偏好，快捷键读取工作台的定义。页面与图片随包构建，由现有本地服务提供。 [侧栏](web/src/components/Sidebar.tsx) · [指南内容](web/src/guide/content.ts)
 
 ## 右侧工作台
 
 - **概览、文件树和预览**。概览展示项目目录和 Git 状态。按目录浏览并查看文本、Markdown 或支持的图片。回答或工具输出里的工作区文件路径可打开对应页签，并在具备行号时跳转。服务端检查目录归属与符号链接目标，对预览大小设限。普通文本最多预览前 512 KiB，普通图片上限为 4 MiB，生成图片上限为 16 MiB。 [工作台](web/src/components/WorkbenchPane.tsx) · [文件定位](web/src/lib/answer-links.ts) · [工作区读取](src/server/workspace-inspector.ts)
+- **在访达中打开**。macOS 的文件树行菜单和右键都可触发。后端检查已登记的项目目录、相对路径和符号链接归属，再用系统 `open` 打开目录或在访达中选中文件。 [访达入口](web/src/components/WorkbenchFileRow.tsx) · [本地操作](src/server/fs-browse.ts)
 - **Git 状态与本轮修改**。从各关联目录读取 Git 状态和当前差异，覆盖已暂存、未暂存和未跟踪文件。回答末尾把本轮成功的 `edit`、`write` 按文件汇总，可标记已查看、打开文件、查看记录的编辑差异和当前工作区差异。增删行数来自有可靠依据的工具记录。实时已确认同一物理文件的别名可以合并，历史按记录路径归组。命令产生的改动可从本轮 Shell 入口核对 Git 状态。 [本轮修改](web/src/components/TurnFiles.tsx) · [工具记录](src/server/turn-aggregator.ts) · [Git 读取](src/server/workspace-inspector.ts)
 - **公开网页阅读器**。链接可在工作台标签页打开，支持历史前进后退、刷新、页内链接和在浏览器打开。后端获取公开 `http` 或 `https` 页面并抽取正文，呈现标题、段落、列表、表格、链接和代码块等结构。页面数据以文本和结构化节点返回。登录、表单和依赖网页脚本的交互通过原浏览器完成。阅读器独立于「网页工具」开关，适用的地址和请求限制在下文说明。 [网页预览服务](src/server/web-page-preview.ts) · [网页阅读器](web/src/components/WorkbenchPagePreview.tsx)
 - **会话同步控制台**。终端页可显示同一会话的消息、斜杠命令和工具日志，输入仍进入当前 Pi RPC 会话。控制台保留各会话尚未发送的输入。 [终端界面](web/src/components/TerminalPanel.tsx)

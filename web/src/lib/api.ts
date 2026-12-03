@@ -1,6 +1,7 @@
 import { uiText, serverText } from "./i18n";
 import type {
   AgentSetupAction,
+  ClearedSessionQueue,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
   ExtensionDialogResponsePayload,
@@ -249,6 +250,12 @@ export function fetchWebPagePreview(url: string, signal?: AbortSignal): Promise<
   return apiFetch("/api/workbench/page-preview", { method: "POST", body: JSON.stringify({ url }), signal });
 }
 
+export function revealProjectEntry(projectId: string, folderId: string, relPath: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/reveal`, {
+    method: "POST", body: JSON.stringify({ folderId, relPath })
+  });
+}
+
 export function fetchProjectGit(projectId: string): Promise<{ folders: GitFolderStatus[] }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git`);
 }
@@ -298,15 +305,25 @@ export function sendPrompt(
 ): Promise<{ disposition: string; deduplicated?: boolean }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, {
     method: "POST",
-    body: JSON.stringify(payload)
+    body: JSON.stringify({ ...payload, promotableFollowUp: true })
   });
 }
 
-export function abortSession(sessionKey: string): Promise<{ ok: boolean; cleared: { steering: string[]; followUp: string[] } }> {
+export function abortSession(sessionKey: string): Promise<{ ok: boolean; cleared: ClearedSessionQueue }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/abort`, {
     method: "POST",
     body: JSON.stringify({})
   });
+}
+
+export function promoteFollowUp(sessionKey: string, id: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/promote-follow-up`, {
+    method: "POST", body: JSON.stringify({ id })
+  });
+}
+
+export function unloadSession(sessionKey: string): Promise<{ snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/unload`, { method: "POST", body: "{}" });
 }
 
 export function respondExtensionDialog(

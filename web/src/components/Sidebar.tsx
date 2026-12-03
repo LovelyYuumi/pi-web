@@ -5,19 +5,18 @@ import { formatShortcutHint } from "../lib/shortcuts";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   ArchiveIcon,
+  BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   FolderIcon,
   FolderPlusIcon,
   KeyboardIcon,
-  MoonIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
   FolderTreeIcon,
-  SlidersIcon,
-  SunIcon
+  SlidersIcon
 } from "./Icons";
 
 interface SidebarProps {
@@ -28,8 +27,9 @@ interface SidebarProps {
   sessionsByProject: Record<string, HistoricalSessionMeta[]>;
   activeSessionKey: string;
   activeSessionFile?: string;
+  activeSessionStatus?: "running" | "waiting_input";
+  activeSessionCanUnload?: boolean;
   loadingSessions: boolean;
-  resolvedTheme: "light" | "dark";
   focusSearchSeq?: number;
   onSelectProject: (projectId: string) => void;
   onNewSession: (projectId?: string, folderId?: string) => void;
@@ -39,7 +39,6 @@ interface SidebarProps {
   onRefreshAll: () => void;
   onOpenCreateProject: () => void;
   onOpenManageProject: (project: RegisteredProject) => void;
-  onToggleTheme: () => void;
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onCloseMobileSidebar: () => void;
@@ -66,8 +65,9 @@ export function Sidebar({
   sessionsByProject,
   activeSessionKey,
   activeSessionFile,
+  activeSessionStatus,
+  activeSessionCanUnload,
   loadingSessions,
-  resolvedTheme,
   focusSearchSeq,
   onSelectProject,
   onNewSession,
@@ -77,7 +77,6 @@ export function Sidebar({
   onRefreshAll,
   onOpenCreateProject,
   onOpenManageProject,
-  onToggleTheme,
   onOpenSettings,
   onOpenShortcuts,
   onCloseMobileSidebar
@@ -141,15 +140,10 @@ export function Sidebar({
     });
   };
 
-  const themeLabel = resolvedTheme === "dark" ? uiText("深色") : uiText("浅色");
   const newSessionHint = formatShortcutHint("new_session");
   const searchHint = formatShortcutHint("focus_search");
   const settingsHint = formatShortcutHint("open_settings");
   const shortcutsHint = formatShortcutHint("show_shortcuts");
-  const themeToggleTitle =
-    resolvedTheme === "dark"
-      ? uiText("切换到浅色模式 ({0})", formatShortcutHint("toggle_theme"))
-      : uiText("切换到深色模式 ({0})", formatShortcutHint("toggle_theme"));
 
   const navigation = (
     <nav id={drawer ? undefined : "workspace-navigation"} class="sidebar" aria-label={uiText("项目与会话")}>
@@ -328,29 +322,36 @@ export function Sidebar({
                           (s.activeSessionKey && s.activeSessionKey === activeSessionKey) ||
                           (activeSessionFile && s.filePath === activeSessionFile);
                         const title = s.name || s.firstMessage || uiText("未命名会话");
-                        const dotClass = s.activeStatus ? `status-dot ${s.activeStatus}` : "status-dot";
+                        const status = isCurrentSession ? activeSessionStatus : s.activeStatus;
+                        const statusLabel = status === "running" ? uiText("运行中")
+                          : status === "waiting_input" ? uiText("等待输入") : undefined;
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
 
                         return (
-                          <div class="tree-session-row" key={s.filePath}>
-                          <button
-                            type="button"
-                            class={`tree-session-item ${isCurrentSession ? "active" : ""}`}
-                            onClick={() => onResumeSession(project.projectId, s.sessionId)}
-                            aria-current={isCurrentSession ? "page" : undefined}
-                            data-tooltip={title}
-                          >
-                            <span class="tree-session-left">
-                              {s.isActiveInWeb ? <span class={dotClass} aria-label={uiText("活跃中")} /> : null}
-                              <span class="tree-session-title">{title}</span>
-                              {showFolderTag ? (
-                                <span class="tree-session-folder-tag">{s.folderName}</span>
-                              ) : null}
-                            </span>
-                            <span class="tree-session-time">{formatCompactTime(s.modifiedAt)}</span>
-                          </button>
-                          <SessionActionMenu title={title} onAction={(action) => onSessionAction(project, s, action)} />
+                          <div class={isCurrentSession ? "tree-session-row is-current" : "tree-session-row"} key={s.filePath}>
+                            <button
+                              type="button"
+                              class="tree-session-item"
+                              onClick={() => onResumeSession(project.projectId, s.sessionId)}
+                              aria-current={isCurrentSession ? "page" : undefined}
+                              data-tooltip={statusLabel ? `${title}\n${statusLabel}` : title}
+                            >
+                              <span class="tree-session-left">
+                                <span class="tree-session-title">{title}</span>
+                                {showFolderTag ? (
+                                  <span class="tree-session-folder-tag">{s.folderName}</span>
+                                ) : null}
+                              </span>
+                              {statusLabel ? (
+                                <span class="tree-session-status" data-status={status}>{statusLabel}</span>
+                              ) : (
+                                <span class="tree-session-time">{formatCompactTime(s.modifiedAt)}</span>
+                              )}
+                            </button>
+                            <SessionActionMenu title={title}
+                              canUnload={Boolean(isCurrentSession ? activeSessionCanUnload : s.isActiveInWeb && s.activeStatus === "idle")}
+                              onAction={(action) => onSessionAction(project, s, action)} />
                           </div>
                         );
                       })
@@ -364,38 +365,37 @@ export function Sidebar({
       </div>
 
       <div class="sidebar-footer">
-        <div class="sidebar-footer-row">
-          <button
-            type="button"
-            class="footer-pill-btn"
-            onClick={onToggleTheme}
-            data-tooltip={themeToggleTitle}
-          >
-            {resolvedTheme === "dark" ? <MoonIcon size={14} /> : <SunIcon size={14} />}
-            <span>{themeLabel}</span>
-          </button>
+        <button
+          type="button"
+          class="footer-pill-btn"
+          onClick={onOpenSettings}
+          data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
+        >
+          <SlidersIcon size={14} />
+          <span>{uiText("设置")}</span>
+        </button>
 
-          <button
-            type="button"
-            class="footer-pill-btn"
-            onClick={onOpenSettings}
-            data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
-          >
-            <SlidersIcon size={13} />
-            <span>{uiText("设置")}</span>
-          </button>
+        <a
+          class="footer-pill-btn"
+          href="/guide.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={uiText("使用指南（在新标签页打开）")}
+          data-tooltip={uiText("使用指南（在新标签页打开）")}
+        >
+          <BookOpenIcon size={14} />
+          <span>{uiText("使用指南")}</span>
+        </a>
 
-          <button
-            type="button"
-            class="footer-pill-icon-btn"
-            onClick={onOpenShortcuts}
-            data-tooltip={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
-            aria-label={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
-          >
-            <KeyboardIcon size={14} />
-          </button>
-        </div>
-
+        <button
+          type="button"
+          class="footer-pill-icon-btn"
+          onClick={onOpenShortcuts}
+          data-tooltip={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
+          aria-label={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
+        >
+          <KeyboardIcon size={14} />
+        </button>
       </div>
     </nav>
   );

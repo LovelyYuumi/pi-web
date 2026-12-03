@@ -25,7 +25,7 @@ import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
-import { CloseIcon, ImageIcon, SendIcon, SlashIcon, SparklesIcon, StopIcon } from "./Icons";
+import { ArrowDownIcon, ArrowUpToLineIcon, CloseIcon, ImageIcon, SendIcon, SlashIcon, SparklesIcon, StopIcon } from "./Icons";
 import "../styles/composer.css";
 
 interface ComposerProps {
@@ -53,7 +53,8 @@ interface ComposerProps {
     images?: ImageContent[];
     streamingBehavior?: "steer" | "followUp";
   }) => Promise<void>;
-  onAbort: () => Promise<string[]>;
+  onAbort: () => Promise<{ messages: string[]; images?: ImageContent[] }>;
+  onPromoteFollowUp: (id: string) => Promise<void>;
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
@@ -117,6 +118,7 @@ function SessionComposer({
   disabled,
   onSend,
   onAbort,
+  onPromoteFollowUp,
   onRespondDialog,
   onChangeModel,
   onChangeThinking,
@@ -137,6 +139,7 @@ function SessionComposer({
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [streamingMode, setStreamingMode] = useState<"followUp" | "steer">("followUp");
   const [aborting, setAborting] = useState(false);
+  const [promotingFollowUp, setPromotingFollowUp] = useState<string>();
   const [selectedCmdIdx, setSelectedCmdIdx] = useState(0);
   const composition = useRef<PromptEdit>();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -383,9 +386,12 @@ function SessionComposer({
     setAborting(true);
     const editor = editorRef.current;
     try {
-      const restored = await onAbort();
-      if (restored.length > 0) {
-        const text = restored.join("\n");
+      const { messages, images: restoredImages } = await onAbort();
+      if (restoredImages?.length) {
+        drafts.update(sessionKey, { images: [...drafts.get(sessionKey).images, ...restoredImages] });
+      }
+      const text = messages.filter(Boolean).join("\n");
+      if (text) {
         const returned = recognizePromptTags([text], text.length, skills).prompt;
         const next = joinDraftPrompts(drafts.get(sessionKey).prompt, returned);
         if (editor === editorRef.current) replaceDraftAndFocus(next, editorPromptText(next).length);
@@ -472,6 +478,8 @@ function SessionComposer({
   const attachmentStatus = modelMismatch
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
     : attachmentNotice || (reading ? uiText("正在读取图片…") : "");
+  const hasQueuedMessages = queue.steering.length > 0 || queue.followUp.length > 0;
+  const stopLabel = isStreaming || isGeneratingImage ? uiText("停止生成") : uiText("撤回队列到输入框");
 
   return (
     <div class="composer-dock">
@@ -484,13 +492,45 @@ function SessionComposer({
           </div>
         ))}
 
-        {queue.steering.length > 0 || queue.followUp.length > 0 ? (
-          <div class="queue-strip">
+        {hasQueuedMessages ? (
+          <div class="queue-strip" aria-label={uiText("消息队列")} role="region">
             {queue.steering.length > 0 ? (
-              <span>{uiText("插话排队 (")}{queue.steering.length})：{queue.steering.join(" | ")}</span>
+              <p class="queue-steering" data-tooltip={queue.steering.join("\n")}>
+                {uiText("等待引导 ({0})", queue.steering.length)} · {queue.steering.join(" · ")}
+              </p>
             ) : null}
             {queue.followUp.length > 0 ? (
-              <span>{uiText("追问排队 (")}{queue.followUp.length})：{queue.followUp.join(" | ")}</span>
+              <>
+                <p>{uiText("排队追问 ({0})", queue.followUp.length)}</p>
+                <ul class="queue-follow-ups" role="list">
+                  {queue.followUp.map((message, index) => {
+                    const id = queue.followUpIds?.[index];
+                    const failed = Boolean(id && queue.failedFollowUpIds?.includes(id));
+                    const text = message || uiText("[图片]");
+                    return (
+                      <li key={id ?? index}>
+                        <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
+                        {id ? (
+                          <button class="queue-promote-btn" type="button"
+                            disabled={disabled || aborting || Boolean(promotingFollowUp)}
+                            aria-label={uiText(failed ? "重试追问 {0}" : "引导追问 {0}", index + 1)}
+                            data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "在当前工具调用结束后引导模型")}
+                            onClick={async () => {
+                              setPromotingFollowUp(id);
+                              try {
+                                await onPromoteFollowUp(id);
+                              } finally {
+                                setPromotingFollowUp(undefined);
+                              }
+                            }}>
+                            {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "引导")}
+                          </button>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             ) : null}
           </div>
         ) : null}
@@ -688,7 +728,9 @@ function SessionComposer({
                   class="composer-pill queue-mode-pill"
                   onClick={() => setStreamingMode((m) => (m === "followUp" ? "steer" : "followUp"))}
                   data-tooltip={uiText("切换执行中发送方式：排队追问 (Follow-up) / 插话引导 (Steer)")}
+                  aria-label={uiText(streamingMode === "steer" ? "插话引导" : "排队追问")}
                 >
+                  {streamingMode === "steer" ? <ArrowUpToLineIcon /> : <ArrowDownIcon />}
                   <span>{streamingMode === "steer" ? uiText("插话引导") : uiText("排队追问")}</span>
                 </button>
               ) : null}
@@ -702,14 +744,14 @@ function SessionComposer({
                 onCompact={onCompact}
               />
 
-              {(isStreaming || isGeneratingImage) ? (
+              {(isStreaming || isGeneratingImage || hasQueuedMessages) ? (
                 <button
                   type="button"
                   class="composer-circle-btn is-stop"
                   disabled={aborting}
                   onClick={() => void handleAbortClick()}
-                  data-tooltip={aborting ? uiText("正在停止…") : uiText("停止生成")}
-                  aria-label={aborting ? uiText("正在停止") : uiText("停止生成")}
+                  data-tooltip={aborting ? uiText("正在停止…") : stopLabel}
+                  aria-label={aborting ? uiText("正在停止") : stopLabel}
                 >
                   <StopIcon />
                 </button>

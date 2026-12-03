@@ -100,15 +100,6 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
                       </div>
                     );
                   })}
-                  {group === "终端与界面" ? (
-                    <div class="shortcut-row">
-                      <span class="shortcut-label">{uiText("终端快速切出/切回（通用）")}</span>
-                      <span class="shortcut-keys">
-                        <kbd class="shortcut-kbd">Ctrl</kbd>
-                        <kbd class="shortcut-kbd">`</kbd>
-                      </span>
-                    </div>
-                  ) : null}
                 </div>
               </section>
             );

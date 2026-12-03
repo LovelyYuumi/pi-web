@@ -16,11 +16,13 @@ import {
   fetchProjectFile,
   fetchProjectGit,
   fetchProjectGitDiff,
-  fetchProjectTree
+  fetchProjectTree,
+  revealProjectEntry
 } from "../lib/api";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
+import { WorkbenchFileRow } from "./WorkbenchFileRow";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -57,6 +59,7 @@ export interface WorkbenchTab {
 interface WorkbenchPaneProps {
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
+  onError: (message: string) => void;
   openRequest: WorkbenchOpenRequest | null;
   onRequestHandled: (seq: number) => void;
   terminalDockMode: "pinned" | "unpinned";
@@ -162,6 +165,7 @@ const DiffPreview = memo(function DiffPreview({ diff }: { diff: GitFileDiffRespo
 export function WorkbenchPane({
   project,
   snapshot,
+  onError,
   openRequest,
   onRequestHandled,
   terminalDockMode,
@@ -371,6 +375,15 @@ export function WorkbenchPane({
     }
   };
 
+  const reveal = async (folderId: string, relPath: string) => {
+    if (!project) return;
+    try {
+      await revealProjectEntry(project.projectId, folderId, relPath);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : uiText("无法在访达中打开此项目文件。"));
+    }
+  };
+
   const renderTreeEntries = (folderId: string, relPath: string, depth: number) => {
     const key = `${folderId}:${relPath}`;
     const entries = treeCache[key] || [];
@@ -387,16 +400,19 @@ export function WorkbenchPane({
       if (entry.kind === "dir") {
         return (
           <div key={entry.relPath}>
-            <button
-              type="button"
-              class="wb-tree-row"
-              style={indent}
-              onClick={() => toggleTreeDir(folderId, entry.relPath)}
-            >
-              {isDirOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-              <FolderIcon size={13} class="wb-dir-icon" />
-              <span class="wb-tree-label">{entry.name}</span>
-            </button>
+            <WorkbenchFileRow name={entry.name} onReveal={() => reveal(folderId, entry.relPath)}>
+              <button
+                type="button"
+                class="wb-tree-row"
+                style={indent}
+                onClick={() => toggleTreeDir(folderId, entry.relPath)}
+                aria-expanded={isDirOpen}
+              >
+                {isDirOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+                <FolderIcon size={13} class="wb-dir-icon" />
+                <span class="wb-tree-label">{entry.name}</span>
+              </button>
+            </WorkbenchFileRow>
             {isDirOpen ? renderTreeEntries(folderId, entry.relPath, depth + 1) : null}
           </div>
         );
@@ -404,21 +420,22 @@ export function WorkbenchPane({
 
       const isActiveFile = activeTabId === `file:${folderId}:${entry.relPath}`;
       return (
-        <button
-          key={entry.relPath}
-          type="button"
-          class={`wb-tree-row ${isActiveFile ? "active" : ""}`}
-          style={indent}
-          onClick={() => void openFileTab(folderId, entry.relPath)}
-          data-tooltip={entry.relPath}
-        >
-          <span class="wb-tree-spacer" />
-          <FileCodeIcon size={13} class="wb-file-icon" />
-          <span class="wb-tree-label">{entry.name}</span>
-          {entry.size !== undefined ? (
-            <span class="wb-tree-size">{formatBytes(entry.size)}</span>
-          ) : null}
-        </button>
+        <WorkbenchFileRow key={entry.relPath} name={entry.name} onReveal={() => reveal(folderId, entry.relPath)}>
+          <button
+            type="button"
+            class={`wb-tree-row ${isActiveFile ? "active" : ""}`}
+            style={indent}
+            onClick={() => void openFileTab(folderId, entry.relPath)}
+            data-tooltip={entry.relPath}
+          >
+            <span class="wb-tree-spacer" />
+            <FileCodeIcon size={13} class="wb-file-icon" />
+            <span class="wb-tree-label">{entry.name}</span>
+            {entry.size !== undefined ? (
+              <span class="wb-tree-size">{formatBytes(entry.size)}</span>
+            ) : null}
+          </button>
+        </WorkbenchFileRow>
       );
     });
   };
@@ -482,6 +499,8 @@ export function WorkbenchPane({
                 key={tab.id}
                 type="button"
                 role="tab"
+                aria-label={uiText(tab.label)}
+                data-tooltip={uiText(tab.label)}
                 aria-selected={isActive}
                 class={`wb-tab ${isActive ? "active" : ""}`}
                 onClick={() => {
@@ -498,7 +517,7 @@ export function WorkbenchPane({
                 ) : (
                   <TerminalIcon size={13} />
                 )}
-                <span>{uiText(tab.label)}</span>
+                <span class="wb-tab-label">{uiText(tab.label)}</span>
                 {tab.kind === "changes" && totalGitChanges > 0 ? (
                   <span class="wb-tab-badge">{totalGitChanges}</span>
                 ) : null}
@@ -704,18 +723,21 @@ export function WorkbenchPane({
                 const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;
                 return (
                   <div key={folder.folderId} class="wb-tree-root">
-                    <button
-                      type="button"
-                      class="wb-tree-root-btn"
-                      onClick={() => toggleTreeDir(folder.folderId, "")}
-                    >
-                      {isRootOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
-                      <FolderIcon size={14} class="wb-dir-icon" />
-                      <span class="wb-tree-label">{folder.name}</span>
-                      {folder.folderId === project.defaultFolderId ? (
-                        <span class="primary-badge">{uiText("主")}</span>
-                      ) : null}
-                    </button>
+                    <WorkbenchFileRow name={folder.name} onReveal={() => reveal(folder.folderId, "")}>
+                      <button
+                        type="button"
+                        class="wb-tree-root-btn"
+                        onClick={() => toggleTreeDir(folder.folderId, "")}
+                        aria-expanded={isRootOpen}
+                      >
+                        {isRootOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
+                        <FolderIcon size={14} class="wb-dir-icon" />
+                        <span class="wb-tree-label">{folder.name}</span>
+                        {folder.folderId === project.defaultFolderId ? (
+                          <span class="primary-badge">{uiText("主")}</span>
+                        ) : null}
+                      </button>
+                    </WorkbenchFileRow>
                     {isRootOpen ? renderTreeEntries(folder.folderId, "", 1) : null}
                   </div>
                 );

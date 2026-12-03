@@ -9,7 +9,10 @@ export default defineConfig({
   build: {
     outDir: resolve(import.meta.dirname, "dist/web"),
     emptyOutDir: true,
-    target: "es2022"
+    target: "es2022",
+    rollupOptions: {
+      input: ["web/index.html", "web/guide.html"].map((entry) => resolve(import.meta.dirname, entry))
+    }
   },
   resolve: {
     alias: {

@@ -161,14 +161,16 @@ export function HeaderBar({
           )}
         </div>
 
-        <span class={`status-badge ${badgeVariant}`} data-tooltip={uiText("连接状态：{0}", connectionState)}>
-          <span class={`status-dot ${dotVariant}`} />
+        <span class={`status-badge ${snapshot.processState === "reclaimed" ? "" : badgeVariant}`} data-tooltip={snapshot.processState === "reclaimed"
+          ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
+          : uiText("连接状态：{0}", connectionState)}>
+          {snapshot.processState !== "reclaimed" ? <span class={`status-dot ${dotVariant}`} /> : null}
           <span>
             {connectionState === "disconnected"
               ? uiText("重连中")
               : connectionState === "connecting"
                 ? uiText("连接中")
-                : uiText(snapshot.statusLabel)}
+                : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel)}
           </span>
         </span>
       </div>
@@ -213,7 +215,7 @@ export function HeaderBar({
 
         <button
           type="button"
-          class={`control-btn ${workbenchOpen ? "is-active" : ""}`}
+          class={`control-btn header-workbench-btn ${workbenchOpen ? "is-active" : ""}`}
           onClick={onToggleWorkbench}
           aria-controls="workspace-workbench"
           aria-label={workbenchOpen ? uiText("收起工作台") : uiText("打开工作台")}

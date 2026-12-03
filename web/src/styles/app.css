@@ -382,10 +382,10 @@ textarea.clean-input:focus-visible {
 .tree-sessions-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding-left: 14px;
-  margin-left: 10px;
-  border-left: 1px solid var(--border-color);
+  gap: 2px;
+  padding-inline-start: 14px;
+  margin-inline-start: 10px;
+  border-inline-start: 1px solid var(--border-color);
 }
 
 .tree-session-empty,
@@ -396,39 +396,56 @@ textarea.clean-input:focus-visible {
 }
 
 .tree-session-item {
-  width: 100%;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid transparent;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 0;
   background: transparent;
-  text-align: left;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  text-align: start;
 }
 
 .tree-session-row {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 1px;
+  padding-inline-end: 2px;
   min-width: 0;
+  border-radius: 8px;
 }
 
-.tree-session-row .tree-session-item {
-  flex: 1;
-  min-width: 0;
+.tree-session-row:hover {
+  background: var(--bg-subtle);
+}
+
+.tree-session-row.is-current {
+  background: var(--accent-soft);
 }
 
 .tree-session-menu {
   flex: none;
-  min-width: 28px;
+  display: grid;
+  place-items: center;
+  min-inline-size: 28px;
+  min-block-size: 28px;
   padding: 0 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--text-muted);
   font-weight: 700;
+}
+
+@media (pointer: coarse) {
+  .tree-session-menu {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
 }
 
 .tree-session-menu:hover,
@@ -476,26 +493,6 @@ textarea.clean-input:focus-visible {
   color: var(--danger);
 }
 
-.tree-session-item:hover {
-  background: rgba(128, 128, 128, 0.08);
-}
-
-.tree-session-item.active {
-  position: relative;
-  background: var(--accent-soft);
-}
-
-.tree-session-item.active::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: -1px;
-  top: 28%;
-  bottom: 28%;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
 .tree-session-left {
   display: flex;
   align-items: center;
@@ -513,18 +510,19 @@ textarea.clean-input:focus-visible {
   min-width: 0;
 }
 
-.tree-session-item.active .tree-session-title {
-  font-weight: 560;
+.tree-session-row.is-current .tree-session-title {
+  color: var(--accent);
+  font-weight: 650;
 }
 
 .tree-session-folder-tag {
-  flex-shrink: 0;
+  min-inline-size: 0;
   font-size: 10px;
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-subtle);
   color: var(--text-muted);
-  max-width: 72px;
+  max-inline-size: min(72px, 44%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -537,60 +535,79 @@ textarea.clean-input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.sidebar-footer {
-  padding: 10px 12px;
-  border-top: 1px solid var(--border-color);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.tree-session-status {
+  flex-shrink: 0;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
 }
 
-.sidebar-footer-row {
-  display: flex;
-  align-items: center;
+.tree-session-status[data-status="waiting_input"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.sidebar-footer {
+  --footer-control-size: 34px;
+  padding: 10px 9px;
+  border-top: 1px solid var(--border-color);
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr) var(--footer-control-size);
   gap: 6px;
+}
+
+.footer-pill-btn,
+.footer-pill-icon-btn {
+  min-block-size: var(--footer-control-size);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-muted);
 }
 
 .footer-pill-btn {
-  flex: 1;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
+  min-width: 0;
+  gap: 4px;
+  padding-inline: 5px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-muted);
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.footer-pill-btn:hover {
-  background: var(--bg-subtle);
-  border-color: var(--border-strong);
-  color: var(--text-ink);
+.footer-pill-btn svg {
+  flex: none;
+}
+
+.footer-pill-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .footer-pill-icon-btn {
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  color: var(--text-muted);
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  min-inline-size: var(--footer-control-size);
+  padding: 0;
 }
 
+.footer-pill-btn:hover,
 .footer-pill-icon-btn:hover {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
   color: var(--text-ink);
+}
+
+@media (pointer: coarse) {
+  .sidebar-footer {
+    --footer-control-size: 44px;
+  }
 }
 
 .sidebar-tui-note {
@@ -815,6 +832,7 @@ textarea.clean-input:focus-visible {
 }
 
 .header-bar {
+  container: chat-header / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -839,6 +857,16 @@ textarea.clean-input:focus-visible {
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.header-workbench-btn {
+  justify-content: center;
+  inline-size: 108px;
+}
+
+.header-workbench-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .header-project-crumb {
@@ -903,6 +931,7 @@ textarea.clean-input:focus-visible {
 .status-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
   height: 24px;
   padding: 0 8px;
@@ -913,6 +942,13 @@ textarea.clean-input:focus-visible {
   background: var(--bg-surface);
   color: var(--text-muted);
   flex-shrink: 0;
+  inline-size: 108px;
+  white-space: nowrap;
+}
+
+.status-badge > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-badge.running {
@@ -2346,12 +2382,72 @@ button.generated-image-path {
 }
 
 .queue-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  gap: 4px;
   margin-bottom: 8px;
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.queue-strip p {
+  margin: 0;
+  padding-inline: 8px;
+}
+
+.queue-steering,
+.queue-prompt-preview {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-follow-ups {
+  max-block-size: 9rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  list-style: none;
+}
+
+.queue-follow-ups li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 37px;
+  padding: 4px 6px 4px 10px;
+}
+
+.queue-follow-ups li + li {
+  border-top: 1px solid var(--border-color);
+}
+
+.queue-prompt-preview {
+  color: var(--text-ink);
+}
+
+.queue-promote-btn {
+  flex: none;
+  min-height: 28px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+}
+
+.queue-promote-btn:hover:not(:disabled) {
+  border-color: var(--focus-border);
+}
+
+.queue-promote-btn:disabled {
+  opacity: 0.6;
 }
 
 .composer-hint-banner {
@@ -3221,6 +3317,7 @@ progress.ctx-progress-ring::-moz-progress-bar {
 }
 
 .workbench-pane {
+  container: workbench / inline-size;
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -3267,7 +3364,7 @@ progress.ctx-progress-ring::-moz-progress-bar {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 0 9px;
+  padding: 0 7px;
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -3275,13 +3372,41 @@ progress.ctx-progress-ring::-moz-progress-bar {
   font-weight: 500;
   color: var(--text-muted);
   white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 36px;
   transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.wb-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wb-tab > svg,
+.wb-tab-badge,
+.wb-tab-live-dot {
+  flex: none;
 }
 
 .wb-tab:hover {
   background: rgba(128, 128, 128, 0.08);
   color: var(--text-ink);
+}
+
+@container workbench (max-width: 382px) {
+  .wb-tabs-scroll {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .wb-tab {
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 3px;
+  }
+
+  .wb-tab-label {
+    display: none;
+  }
 }
 
 .wb-tab.active {
@@ -3778,6 +3903,45 @@ progress.ctx-progress-ring::-moz-progress-bar {
   font-size: 12.5px;
 }
 
+.wb-tree-item {
+  display: flex;
+  align-items: center;
+}
+
+.wb-tree-item > :is(.wb-tree-root-btn, .wb-tree-row) {
+  flex: 1;
+  min-width: 0;
+}
+
+.wb-tree-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-inline-end: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.wb-tree-more:is(:hover, [aria-expanded="true"]) {
+  background: var(--bg-subtle);
+  color: var(--text-ink);
+}
+
+.wb-tree-menu {
+  margin: 0;
+}
+
+.wb-tree-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .wb-tree-root-btn {
   font-weight: 600;
 }
@@ -3816,6 +3980,7 @@ progress.ctx-progress-ring::-moz-progress-bar {
 }
 
 .wb-tree-size {
+  flex-shrink: 0;
   font-size: 11px;
   color: var(--text-muted);
   font-family: var(--font-mono);
@@ -5111,6 +5276,11 @@ dialog.settings-modal[open] {
 
 .header-quota-pill svg {
   color: var(--accent);
+}
+
+.header-quota-title {
+  inline-size: 36px;
+  text-align: center;
 }
 
 .header-quota-pill:hover,

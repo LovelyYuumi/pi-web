@@ -387,6 +387,15 @@ export interface ActiveSessionSummary {
 export interface SessionQueueState {
   steering: string[];
   followUp: string[];
+  /** Stable IDs for Studio follow-ups, aligned with followUp. Native entries have no ID. */
+  followUpIds?: Array<string | null>;
+  failedFollowUpIds?: string[];
+}
+
+export interface ClearedSessionQueue {
+  steering: string[];
+  followUp: string[];
+  images?: ImageContent[];
 }
 
 export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
@@ -436,6 +445,8 @@ export type WsServerMessage =
   | { type: "process_crashed"; sessionKey: string; seq: number; message: string; canRecover: boolean }
   | { type: "resync_required"; sessionKey: string; reason: string }
   | { type: "session_closed"; sessionKey: string }
+  | { type: "session_status"; sessionKey: string; sessionId: string; projectId: string;
+      isActiveInWeb: boolean; activeStatus: "idle" | "running" | "waiting_input" }
   | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
       finishedAt: number; outcome: "completed" | "error" | "interrupted" }
   | { type: "service_stopping"; reason: string }

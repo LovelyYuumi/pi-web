@@ -112,6 +112,23 @@ export class RuntimeManager {
     }
   }
 
+  private observeRuntime(runtime: SessionRuntime): void {
+    let previous = "";
+    runtime.on("broadcast", (msg) => {
+      this.emitBroadcast(msg);
+      if (msg.type !== "snapshot" && msg.type !== "state_patch" && msg.type !== "turn_upsert"
+        && msg.type !== "dialog_request" && msg.type !== "dialog_resolved" && msg.type !== "queue_update") return;
+      const sessionId = runtime.currentSessionId;
+      const isActiveInWeb = runtime.isActiveInWeb;
+      const activeStatus = runtime.listStatus;
+      const signature = `${sessionId}:${isActiveInWeb}:${activeStatus}`;
+      if (!sessionId || previous === signature) return;
+      previous = signature;
+      this.emitBroadcast({ type: "session_status", sessionKey: runtime.sessionKey, projectId: runtime.projectId,
+        sessionId, isActiveInWeb, activeStatus });
+    });
+  }
+
   private persistProjects(): void {
     if (!this.options.projectsFilePath) return;
     try {
@@ -428,22 +445,13 @@ export class RuntimeManager {
         const canonicalFile = resolve(meta.filePath);
         if (dedup.has(canonicalFile)) continue;
         const active = location === "active" ? activeByFile.get(canonicalFile) || activeById.get(meta.sessionId) : undefined;
-        const summary = active?.getSummary();
         dedup.set(canonicalFile, {
           ...meta,
           folderId: fr.folder.folderId,
           folderName: fr.folder.name,
-          isActiveInWeb: Boolean(
-            active && active.currentProcessState !== "reclaimed" && (active.currentProcessState !== "stopped" || active.currentTuiTerminalId)
-          ),
+          isActiveInWeb: active?.isActiveInWeb ?? false,
           activeSessionKey: active?.sessionKey,
-          activeStatus: summary
-            ? summary.waitingInput
-              ? "waiting_input"
-              : summary.isBusy
-                ? "running"
-                : "idle"
-            : undefined
+          activeStatus: active?.listStatus
         });
       }
     }
@@ -595,7 +603,7 @@ export class RuntimeManager {
       extraSystemPrompt: this.buildExtraSystemPrompt(record.project, targetFolder.folder.path),
       trustNotice: targetFolder.folder.trustNotice
     });
-    runtime.on("broadcast", (msg) => this.emitBroadcast(msg));
+    this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
     await runtime.ensureStarted();
     if (runtime.currentSessionFile) {
@@ -663,7 +671,7 @@ export class RuntimeManager {
       extraSystemPrompt: this.buildExtraSystemPrompt(record.project, ownerFolder.folder.path),
       trustNotice: ownerFolder.folder.trustNotice
     });
-    runtime.on("broadcast", (msg) => this.emitBroadcast(msg));
+    this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
     this.sessionFileIndex.set(fileKey, sessionKey);
     await runtime.ensureStarted();
@@ -676,12 +684,18 @@ export class RuntimeManager {
 
   getActiveSummaries(): ActiveSessionSummary[] {
     return Array.from(this.runtimes.values())
-      .filter(rt => rt.currentProcessState !== "reclaimed" && (rt.currentProcessState !== "stopped" || rt.currentTuiTerminalId))
+      .filter(rt => rt.isActiveInWeb)
       .map((rt) => rt.getSummary());
   }
 
   getBusySummaries(): ActiveSessionSummary[] {
     return this.getActiveSummaries().filter((s) => s.isBusy || s.waitingInput);
+  }
+
+  async unloadSession(runtime: SessionRuntime): Promise<void> {
+    if (!runtime.canMoveSession) throw new Error("会话正在运行、等待输入或由 Pi TUI 接管，暂时无法卸载。");
+    if (runtime.currentProcessState === "reclaimed") return;
+    await runtime.shutdown("reclaimed");
   }
 
   broadcastModelSettings(enabledModels: string[]): void {
@@ -739,7 +753,7 @@ export class RuntimeManager {
     const reclaimed: string[] = [];
     for (const [key, rt] of this.runtimes.entries()) {
       if (rt.currentProcessState !== "ready") continue;
-      if (rt.isBusy || rt.waitingInput) continue;
+      if (!rt.canMoveSession) continue;
       if (now - rt.lastActivityAt < this.options.idleTimeoutMs) continue;
       await rt.shutdown("reclaimed");
       reclaimed.push(key);

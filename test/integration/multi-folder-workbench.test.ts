@@ -256,6 +256,17 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     );
     expect(symlinkRes.status).toBe(403);
 
+    const reveal = (relPath: string, headers: HeadersInit = headers2) => fetch(`${server2.url}/api/projects/${created.projectId}/reveal`, {
+      method: "POST", headers, body: JSON.stringify({ folderId: folderA.folderId, relPath })
+    });
+    for (const target of ["../secret-outside/secret.txt", "leak.txt", path.join(outsideDir, "secret.txt")]) {
+      expect((await reveal(target)).status).toBe(403);
+    }
+    expect((await reveal("missing.txt")).status).toBe(404);
+    const noCsrf = new Headers(headers2);
+    noCsrf.delete("x-pi-web-csrf");
+    expect((await reveal("README.md", noCsrf)).status).toBe(403);
+
     // 7. Git status & diff inspection
     const gitRes = await fetch(`${server2.url}/api/projects/${created.projectId}/git`, { headers: headers2 });
     expect(gitRes.status).toBe(200);

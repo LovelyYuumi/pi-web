@@ -29,7 +29,7 @@ import {
 } from "../pi/settings-store.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
-import { browseLocalDirectories, pickNativeDirectory } from "./fs-browse.js";
+import { browseLocalDirectories, openInFinder, pickNativeDirectory } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
@@ -1015,6 +1015,41 @@ export class PiWebHttpServer {
       return;
     }
 
+    const projectRevealMatch = /^\/api\/projects\/([a-f0-9]+)\/reveal$/.exec(path);
+    if (projectRevealMatch && method === "POST") {
+      const { folderId, relPath } = await readJsonBody(req);
+      if (typeof folderId !== "string" || !folderId || typeof relPath !== "string") {
+        sendJson(res, 400, { error: "无效的文件位置。" });
+        return;
+      }
+      const folder = this.options.runtimes.getProjectFolder(projectRevealMatch[1]!, folderId)?.folder;
+      if (!folder) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      let target: string;
+      try {
+        const { rootReal, targetReal } = resolveConfinedPath(folder.path, relPath);
+        if (rootReal !== folder.path) throw new ForbiddenPathError("项目目录已改变");
+        target = targetReal;
+      } catch (error) {
+        if (error instanceof ForbiddenPathError) throw error;
+        sendJson(res, 404, { error: "文件或目录已不存在。" });
+        return;
+      }
+      if (process.platform !== "darwin") {
+        sendJson(res, 501, { error: "访达仅在 macOS 上可用。" });
+        return;
+      }
+      try {
+        await openInFinder(target);
+        sendJson(res, 200, { ok: true });
+      } catch {
+        sendJson(res, 502, { error: "无法在访达中打开此项目文件。" });
+      }
+      return;
+    }
+
     const projectFileMatch = /^\/api\/projects\/([a-f0-9]+)\/file$/.exec(path);
     if (projectFileMatch && method === "GET") {
       const projectId = projectFileMatch[1]!;
@@ -1184,8 +1219,18 @@ export class PiWebHttpServer {
       }
 
       if (action === "snapshot" && method === "GET") {
-        await runtime.attachViewer().catch(() => {});
+        await runtime.attachViewer(false).catch(() => {});
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "unload" && method === "POST") {
+        try {
+          await this.options.runtimes.unloadSession(runtime);
+          sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        } catch (error) {
+          sendJson(res, 409, { error: error instanceof Error ? error.message : "卸载会话失败。" });
+        }
         return;
       }
 
@@ -1252,7 +1297,9 @@ export class PiWebHttpServer {
             ? body.streamingBehavior
             : undefined;
         const clientRequestId = typeof body.clientRequestId === "string" ? body.clientRequestId : undefined;
-        const result = await runtime.sendPrompt({ message, images, streamingBehavior, clientRequestId });
+        const result = await runtime.sendPrompt({
+          message, images, streamingBehavior, clientRequestId, promotableFollowUp: body.promotableFollowUp === true
+        });
         sendJson(res, 200, result);
         return;
       }
@@ -1260,6 +1307,21 @@ export class PiWebHttpServer {
       if (action === "abort" && method === "POST") {
         const cleared = await runtime.abortAndClearQueue();
         sendJson(res, 200, { ok: true, cleared });
+        return;
+      }
+
+      if (action === "promote-follow-up" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "无效的追问。" });
+          return;
+        }
+        try {
+          await runtime.promoteFollowUp(body.id);
+          sendJson(res, 200, { ok: true });
+        } catch (error) {
+          sendJson(res, 409, { error: error instanceof Error ? error.message : "引导消息发送失败。" });
+        }
         return;
       }
 

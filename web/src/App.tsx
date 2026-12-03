@@ -1,4 +1,4 @@
-import { uiText, useLanguage } from "./lib/i18n";
+import { serverText, uiText, useLanguage } from "./lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   ExtensionDialogResponsePayload,
@@ -60,6 +60,7 @@ import {
   fetchProviderQuotas,
   manageSession,
   openProjectDefault,
+  promoteFollowUp,
   recoverSession,
   removeProjectFolder,
   renameSession,
@@ -71,7 +72,8 @@ import {
   setApiErrorListeners,
   startTuiTakeover,
   updateModelContextWindow,
-  updateProject
+  updateProject,
+  unloadSession
 } from "./lib/api";
 import { workspaceFile } from "@shared/workspace-path";
 import { matchAppShortcut } from "./lib/shortcuts";
@@ -665,7 +667,18 @@ export function App() {
           leaveRemovedSession(msg.sessionKey, currentProjectId);
           return;
         }
+        if (msg.type === "session_status") {
+          setSessionsByProject((current) => {
+            const sessions = current[msg.projectId];
+            if (!sessions?.some(session => session.sessionId === msg.sessionId)) return current;
+            return { ...current, [msg.projectId]: sessions.map(session => session.sessionId === msg.sessionId
+              ? { ...session, isActiveInWeb: msg.isActiveInWeb, activeStatus: msg.activeStatus, activeSessionKey: msg.sessionKey }
+              : session) };
+          });
+          return;
+        }
         if (msg.type === "task_finished") {
+          if (msg.sessionKey !== activeSessionKey) void refreshSessionsList(msg.projectId);
           notifyTask(msg, () => {
             if (msg.sessionKey !== displayedSessionKey.current && msg.sessionId) {
               void handleResumeSession(msg.projectId, msg.sessionId);
@@ -679,7 +692,7 @@ export function App() {
         } else if (msg.type === "extension_ui") {
           if (msg.action === "notify") {
             const p = msg.payload as unknown as ExtensionNotification;
-            pushToast(p.message, p.notifyType);
+            pushToast(serverText(p.message), p.notifyType);
           } else if (msg.action === "setTitle" && msg.sessionKey === activeSessionKey) {
             const title = String(msg.payload.title || "").trim();
             setExtensionTitle(title || null);
@@ -792,6 +805,15 @@ export function App() {
       return;
     }
     try {
+      if (action === "unload") {
+        const sessionKey = snapshot?.sessionFile === session.filePath ? snapshot.sessionKey : session.activeSessionKey;
+        if (!sessionKey) return;
+        const { snapshot: next } = await unloadSession(sessionKey);
+        acceptSessionSnapshot(next);
+        await refreshSessionsList(project.projectId);
+        pushToast(uiText("已卸载会话，再次打开或发送消息即可恢复。"), "info");
+        return;
+      }
       if (action === "archive") {
         await manageSession(project.projectId, session, "active", "archive");
         handleSessionMoved(project.projectId, session, "active");
@@ -808,7 +830,7 @@ export function App() {
         returnToConversation();
       }
     } catch (error) {
-      const fallback = action === "archive" ? uiText("会话操作失败。") : uiText("创建会话副本失败。");
+      const fallback = action === "clone" ? uiText("创建会话副本失败。") : uiText("会话操作失败。");
       pushToast(error instanceof Error ? error.message : fallback, "error");
     }
   };
@@ -892,14 +914,26 @@ export function App() {
     }
   };
 
-  const handleAbort = async (): Promise<string[]> => {
-    if (!snapshot) return [];
+  const handleAbort = async (): Promise<{ messages: string[]; images?: ImageContent[] }> => {
+    if (!snapshot) return { messages: [] };
     try {
       const res = await abortSession(snapshot.sessionKey);
-      return [...(res.cleared?.steering || []), ...(res.cleared?.followUp || [])];
+      return {
+        messages: [...(res.cleared?.steering || []), ...(res.cleared?.followUp || [])],
+        images: res.cleared?.images
+      };
     } catch (err) {
       pushToast(err instanceof Error ? err.message : uiText("停止失败"), "error");
-      return [];
+      return { messages: [] };
+    }
+  };
+
+  const handlePromoteFollowUp = async (id: string) => {
+    if (!snapshot) return;
+    try {
+      await promoteFollowUp(snapshot.sessionKey, id);
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : uiText("引导消息发送失败。"), "error");
     }
   };
 
@@ -1139,6 +1173,8 @@ export function App() {
   }
 
   const currentTurn = snapshot.turns.at(-1);
+  const activeSessionStatus = snapshot.statusLabel === "等待输入" ? "waiting_input"
+    : snapshot.statusLabel === "运行中" ? "running" : undefined;
   const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
   const extEntries = Object.entries(snapshot.extensionStatuses).filter(([key]) => key !== "pi-studio-image" || !imageCommandRunning);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
@@ -1177,8 +1213,10 @@ export function App() {
         sessionsByProject={sessionsByProject}
         activeSessionKey={snapshot.sessionKey}
         activeSessionFile={snapshot.sessionFile}
+        activeSessionStatus={activeSessionStatus}
+        activeSessionCanUnload={!activeSessionStatus && !snapshot.tuiTerminalId && !snapshot.queue.followUp.length
+          && (snapshot.processState === "ready" || snapshot.processState === "crashed")}
         loadingSessions={loadingSessions}
-        resolvedTheme={resolvedTheme}
         focusSearchSeq={focusSearchSeq}
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
@@ -1190,7 +1228,6 @@ export function App() {
         onOpenManageProject={(proj) =>
           setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
         }
-        onToggleTheme={toggleQuickTheme}
         onOpenSettings={() => setSettingsModal({ open: true, tab: "appearance" })}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
@@ -1354,6 +1391,7 @@ export function App() {
           }
           onSend={handleSend}
           onAbort={handleAbort}
+          onPromoteFollowUp={handlePromoteFollowUp}
           onRespondDialog={handleRespondDialog}
           onChangeModel={(provider, modelId) => {
             void changeModel(snapshot.sessionKey, provider, modelId).catch((err) =>
@@ -1427,6 +1465,7 @@ export function App() {
           <WorkbenchPane key={snapshot.projectId}
             project={currentProject}
             snapshot={snapshot}
+            onError={(message) => pushToast(message, "error")}
             openRequest={wbOpenReq}
             onRequestHandled={consumeWorkbenchRequest}
             terminalDockMode={terminalDockMode}

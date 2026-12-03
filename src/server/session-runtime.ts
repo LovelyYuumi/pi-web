@@ -10,6 +10,7 @@ import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptTok
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
+  type ClearedSessionQueue,
   type ExtensionDialogRequest,
   type ExtensionDialogResponsePayload,
   type ExtensionNotification,
@@ -53,6 +54,20 @@ const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antig
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
 const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
 
+interface PromptRequest {
+  message: string;
+  images?: ImageContent[];
+  streamingBehavior?: "steer" | "followUp";
+  promotableFollowUp?: boolean;
+  clientRequestId?: string;
+}
+
+class SteeringWindowClosed extends Error {
+  constructor() {
+    super("当前任务已结束，追问仍按原顺序发送。");
+  }
+}
+
 export interface SessionRuntimeEvents {
   broadcast: [msg: WsServerMessage];
   activity: [sessionKey: string];
@@ -90,7 +105,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private isCompacting = false;
   private isRetrying = false;
   private antigravityPolicyReady = false;
-  private queue: SessionQueueState = { steering: [], followUp: [] };
+  private nativeQueue: SessionQueueState = { steering: [], followUp: [] };
+  // Keep unsent Web follow-ups here so an individual message can be promoted with its attachments.
+  private followUps = new Map<string, PromptRequest & { failed?: boolean }>();
+  private followUpDelivery: Promise<{ disposition: string }> | null = null;
+  private aborting = false;
   private pendingDialogs = new Map<string, ExtensionDialogRequest>();
   private dialogTimers = new Map<string, NodeJS.Timeout>();
   private extensionStatuses: Record<string, string> = {};
@@ -98,10 +117,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private notifications: ExtensionNotification[] = [];
 
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
-  private inFlightRequests = new Map<string, Promise<{ disposition: string; deduplicated?: boolean }>>();
+  private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
   private seq = 0;
   private runEpoch = 0;
   private startPromise: Promise<void> | null = null;
+  private stopPromise: Promise<void> | null = null;
   private disposed = false;
   private pendingReloadAfterIdle = false;
   private tuiTerminalId: string | undefined;
@@ -123,6 +143,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get isBusy(): boolean {
+    return this.isExecuting || this.followUps.size > 0 || this.aborting;
+  }
+
+  private get isExecuting(): boolean {
     return Boolean(this.tuiTerminalId || this.extensionStatuses["pi-studio-image"]) || this.isStreaming || this.aggregator.isImageCommandRunning
       || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
   }
@@ -132,7 +156,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get canMoveSession(): boolean {
-    return !this.isBusy && !this.startPromise && !this.inFlightRequests.size;
+    return !this.isBusy && !this.startPromise && !this.stopPromise && !this.inFlightRequests.size;
   }
 
   get isUnusedDraft(): boolean {
@@ -153,14 +177,23 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.processState;
   }
 
+  get isActiveInWeb(): boolean {
+    return this.processState !== "reclaimed" && (this.processState !== "stopped" || Boolean(this.tuiTerminalId));
+  }
+
+  get listStatus(): "idle" | "running" | "waiting_input" {
+    if (this.waitingInput) return "waiting_input";
+    return this.isExecuting || this.followUpDelivery ? "running" : "idle";
+  }
+
   touch(): void {
     this.lastActivityAt = Date.now();
     this.emit("activity", this.sessionKey);
   }
 
-  async attachViewer(): Promise<void> {
+  async attachViewer(startReclaimed = true): Promise<void> {
     this.touch();
-    if (!this.tuiTerminalId) await this.ensureStarted();
+    if (!this.tuiTerminalId && (startReclaimed || this.processState !== "reclaimed")) await this.ensureStarted();
   }
 
   async ensureStarted(): Promise<void> {
@@ -170,16 +203,27 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.tuiTerminalId) {
       throw new Error("当前会话正由工作台 Pi TUI 接管，请先归还 Web 控制权");
     }
-    if (this.rpc?.isAlive && this.processState === "ready") {
-      return;
-    }
     if (this.startPromise) {
       return this.startPromise;
     }
-    this.startPromise = this.spawnAndSync().finally(() => {
+    if (this.rpc?.isAlive && this.processState === "ready" && !this.stopPromise) return;
+    return this.startPiProcess();
+  }
+
+  private startPiProcess(): Promise<void> {
+    if (this.startPromise) return this.startPromise;
+    this.startPromise = this.replacePiProcess().finally(() => {
       this.startPromise = null;
     });
     return this.startPromise;
+  }
+
+  private async replacePiProcess(): Promise<void> {
+    if (this.stopPromise) await this.stopPromise;
+    if (this.disposed) throw new Error("会话已关闭");
+    if (this.rpc?.isAlive) await this.rpc.shutdown(1500);
+    if (this.disposed) throw new Error("会话已关闭");
+    await this.spawnAndSync();
   }
 
   private async spawnAndSync(): Promise<void> {
@@ -189,6 +233,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isStreaming = false;
     this.isCompacting = false;
     this.isRetrying = false;
+    this.nativeQueue = { steering: [], followUp: [] };
     this.antigravityPolicyReady = false;
     delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
@@ -224,10 +269,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     try {
       await rpc.start();
       await this.syncInitialState(rpc);
+      if (this.disposed) throw new Error("会话已关闭");
       this.processState = "ready";
       this.touch();
       this.broadcastSnapshot();
     } catch (err) {
+      if (this.disposed) throw err;
       const msg = err instanceof Error ? err.message : String(err);
       this.processState = "crashed";
       this.processError = msg;
@@ -351,10 +398,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       isRetrying: this.isRetrying,
       statusLabel: this.computeStatusLabel(),
       turns: this.aggregator.getTurns(),
-      queue: {
-        steering: [...this.queue.steering],
-        followUp: [...this.queue.followUp]
-      },
+      queue: this.getQueue(),
       pendingDialogs: Array.from(this.pendingDialogs.values()),
       extensionStatuses: { ...this.extensionStatuses },
       extensionWidgets: Array.from(this.extensionWidgets.values()),
@@ -390,6 +434,23 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     });
   }
 
+  private getQueue(): SessionQueueState {
+    const pending = Array.from(this.followUps.entries());
+    const failed = pending.filter(([, prompt]) => prompt.failed).map(([id]) => id);
+    return {
+      steering: [...this.nativeQueue.steering],
+      followUp: [...this.nativeQueue.followUp, ...pending.map(([, prompt]) => prompt.message)],
+      ...(pending.length > 0 && {
+        followUpIds: [...this.nativeQueue.followUp.map(() => null), ...pending.map(([id]) => id)]
+      }),
+      ...(failed.length > 0 && { failedFollowUpIds: failed })
+    };
+  }
+
+  private broadcastQueue(): void {
+    this.emitWs({ type: "queue_update", sessionKey: this.sessionKey, seq: this.nextSeq(), queue: this.getQueue() });
+  }
+
   private handlePiEvent(event: Record<string, unknown>): void {
     this.touch();
     const type = typeof event.type === "string" ? event.type : "";
@@ -420,19 +481,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         this.isRetrying = false;
       }
     } else if (type === "queue_update") {
-      this.queue = {
+      this.nativeQueue = {
         steering: Array.isArray(event.steering) ? event.steering.map(String) : [],
         followUp: Array.isArray(event.followUp) ? event.followUp.map(String) : []
       };
-      this.emitWs({
-        type: "queue_update",
-        sessionKey: this.sessionKey,
-        seq: this.nextSeq(),
-        queue: {
-          steering: [...this.queue.steering],
-          followUp: [...this.queue.followUp]
-        }
-      });
+      this.broadcastQueue();
     } else if (type === "session_info_changed") {
       this.sessionName = typeof event.name === "string" && event.name.trim() ? event.name.trim() : undefined;
       this.emitWs({
@@ -499,6 +552,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         projectName: this.projectName, finishedAt: finished.completedAt, outcome: finished.status
       });
     }
+    if (type === "agent_settled" && !event.aborted) this.dispatchNextFollowUp();
   }
 
   private async refreshStateAndStatsAfterSettle(): Promise<void> {
@@ -543,6 +597,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const method = req.method;
 
     if (KNOWN_DIALOG_METHODS.has(method)) {
+      if (this.aborting) {
+        this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+        return;
+      }
       const now = Date.now();
       let dialog: ExtensionDialogRequest;
       if (method === "select") {
@@ -773,6 +831,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       canRecover: true
     });
     this.emitStatusPatch();
+    this.nativeQueue = { steering: [], followUp: [] };
+    this.broadcastQueue();
   }
 
   private clearAllDialogs(): void {
@@ -783,12 +843,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.pendingDialogs.clear();
   }
 
-  async sendPrompt(params: {
-    message: string;
-    images?: ImageContent[];
-    streamingBehavior?: "steer" | "followUp";
-    clientRequestId?: string;
-  }): Promise<{ disposition: string; deduplicated?: boolean }> {
+  async sendPrompt(params: PromptRequest): Promise<{ disposition: string; deduplicated?: boolean }> {
     this.touch();
     if (params.clientRequestId && this.requestDedupe.has(params.clientRequestId)) {
       const prev = this.requestDedupe.get(params.clientRequestId)!;
@@ -799,25 +854,26 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return { disposition: existing.disposition, deduplicated: true };
     }
 
+    const key = params.clientRequestId || Symbol();
     const work = this.executeSendPrompt(params);
-    if (params.clientRequestId) {
-      this.inFlightRequests.set(params.clientRequestId, work);
-    }
+    this.inFlightRequests.set(key, work);
     try {
       return await work;
     } finally {
-      if (params.clientRequestId) {
-        this.inFlightRequests.delete(params.clientRequestId);
-      }
+      this.inFlightRequests.delete(key);
     }
   }
 
-  private async executeSendPrompt(params: {
-    message: string;
-    images?: ImageContent[];
-    streamingBehavior?: "steer" | "followUp";
-    clientRequestId?: string;
-  }): Promise<{ disposition: string; deduplicated?: boolean }> {
+  private rememberPrompt(id: string | undefined, disposition: string, turnId?: string): void {
+    if (!id) return;
+    this.requestDedupe.set(id, { disposition, turnId });
+    if (this.requestDedupe.size > MAX_REQUEST_CACHE) {
+      const firstKey = this.requestDedupe.keys().next().value;
+      if (firstKey) this.requestDedupe.delete(firstKey);
+    }
+  }
+
+  private async executeSendPrompt(params: PromptRequest, steerRun?: number): Promise<{ disposition: string }> {
     await this.ensureStarted();
     const rpc = this.rpc!;
     const description = imageCommandPrompt(params.message);
@@ -846,7 +902,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (/^\/(?:antigravity-acp|gemini-acp)\s+(?:setup|qualify|permissions)(?=\s|$)/.test(msg.trim())) {
       throw new Error("Pi Studio 的 Antigravity 会话使用普通审批模式。");
     }
-    if (!imageCommand) await this.assertActiveModelPolicy(rpc);
+    const state = !imageCommand ? await this.assertActiveModelPolicy(rpc) : undefined;
+    if (this.aborting) throw new Error("正在停止当前任务，请稍后重试。");
+    if (steerRun !== undefined && (steerRun !== this.runEpoch || !this.isStreaming || state?.isStreaming === false)) {
+      throw new SteeringWindowClosed();
+    }
+
+    if (params.promotableFollowUp && !isSlash && params.streamingBehavior !== "steer"
+      && (this.isStreaming || this.followUpDelivery || this.followUps.size > 0)) {
+      this.followUps.set(crypto.randomUUID(), { message: params.message, images: params.images });
+      this.rememberPrompt(params.clientRequestId, "queued");
+      this.broadcastQueue();
+      this.dispatchNextFollowUp();
+      return { disposition: "queued" };
+    }
 
     let effectiveBehavior = params.streamingBehavior;
     if (this.isStreaming && !isSlash && !effectiveBehavior) {
@@ -877,26 +946,21 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     try {
       const data = await rpc.sendCommand<{ disposition: "started" | "queued" | "handled" }>({
-        type: "prompt",
+        type: steerRun === undefined ? "prompt" : "steer",
         message: msg,
         ...(params.images?.length ? { images: params.images } : {}),
-        ...(effectiveBehavior ? { streamingBehavior: effectiveBehavior } : {})
+        ...(steerRun === undefined && effectiveBehavior ? { streamingBehavior: effectiveBehavior } : {})
       });
 
       const disposition = data?.disposition || "started";
-      if (params.clientRequestId) {
-        this.requestDedupe.set(params.clientRequestId, { disposition, turnId: optimisticTurnId });
-        if (this.requestDedupe.size > MAX_REQUEST_CACHE) {
-          const firstKey = this.requestDedupe.keys().next().value;
-          if (firstKey) this.requestDedupe.delete(firstKey);
-        }
-      }
+      this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
       if (disposition === "handled" && !imageCommand) {
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
-        const feedback = newNotes.length > 0 ? newNotes.join("\n") : `已执行扩展命令 ${msg.trim()}`;
-        const cmdTurn = this.aggregator.recordHandledCommand(msg.trim(), feedback);
+        const feedback = newNotes.length > 0 ? newNotes.join("\n") : isSlash ? `已执行扩展命令 ${msg.trim()}` : "消息已由扩展处理。";
+        if (optimisticTurnId) this.isStreaming = beforeStreaming;
+        const cmdTurn = this.aggregator.recordHandledCommand(msg.trim(), feedback, optimisticTurnId);
         this.emitWs({
           type: "turn_upsert",
           sessionKey: this.sessionKey,
@@ -934,48 +998,82 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
-  async abortAndClearQueue(): Promise<{ steering: string[]; followUp: string[] }> {
-    this.touch();
-    if (!this.rpc?.isAlive) {
-      throw new Error("Pi 进程未运行");
+  async promoteFollowUp(id: string): Promise<void> {
+    const prompt = this.followUps.get(id);
+    if (!prompt) throw new Error("该追问已离开队列。");
+    if (!this.isStreaming && !prompt.failed) {
+      this.dispatchNextFollowUp();
+      throw new SteeringWindowClosed();
     }
+    await this.deliverFollowUp(id, this.isStreaming ? this.runEpoch : undefined);
+  }
+
+  private dispatchNextFollowUp(): void {
+    if (this.isExecuting || this.aborting || this.followUpDelivery || this.processState !== "ready" || !this.rpc?.isAlive) return;
+    const id = Array.from(this.followUps).find(([, prompt]) => !prompt.failed)?.[0];
+    if (id) void this.deliverFollowUp(id).catch((error: Error) => this.pushNotification(error.message, "error"));
+  }
+
+  private async deliverFollowUp(id: string, steerRun?: number): Promise<void> {
+    this.touch();
+    const prompt = this.followUps.get(id);
+    if (!prompt) throw new Error("该追问已离开队列。");
+    if (this.followUpDelivery || this.aborting) throw new Error("正在处理队列，请稍后重试。");
+    const delivery = this.executeSendPrompt(prompt, steerRun);
+    this.followUpDelivery = delivery;
+    try {
+      await delivery;
+      this.followUps.delete(id);
+    } catch (error) {
+      if (!this.aborting && !(error instanceof SteeringWindowClosed)) prompt.failed = true;
+      throw error;
+    } finally {
+      this.followUpDelivery = null;
+      this.broadcastQueue();
+      this.dispatchNextFollowUp();
+    }
+  }
+
+  async abortAndClearQueue(): Promise<ClearedSessionQueue> {
+    this.touch();
+    if (!this.rpc?.isAlive && !this.followUps.size) throw new Error("Pi 进程未运行");
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
-      await this.rpc.sendCommand({ type: "prompt", message: "/cancel-image" });
+      await this.rpc?.sendCommand({ type: "prompt", message: "/cancel-image" });
       return { steering: [], followUp: [] };
     }
-    const cleared = await this.rpc.sendCommand<{ steering?: string[]; followUp?: string[] }>({
-      type: "clear_queue"
-    });
-    const steering = Array.isArray(cleared?.steering) ? cleared.steering : [];
-    const followUp = Array.isArray(cleared?.followUp) ? cleared.followUp : [];
-    this.queue = { steering: [], followUp: [] };
-    this.emitWs({
-      type: "queue_update",
-      sessionKey: this.sessionKey,
-      seq: this.nextSeq(),
-      queue: { steering: [], followUp: [] }
-    });
-
-    // Resolve any pending dialogs on abort by cancelling them so abort isn't blocked
-    for (const dialogId of Array.from(this.pendingDialogs.keys())) {
-      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: dialogId, cancelled: true });
-      const timer = this.dialogTimers.get(dialogId);
-      if (timer) clearTimeout(timer);
-      this.dialogTimers.delete(dialogId);
-      this.pendingDialogs.delete(dialogId);
-      this.emitWs({
-        type: "dialog_resolved",
-        sessionKey: this.sessionKey,
-        seq: this.nextSeq(),
-        dialogId
-      });
+    if (this.aborting) throw new Error("正在停止当前任务，请稍后重试。");
+    this.aborting = true;
+    try {
+      return await this.stopAndClearQueue();
+    } finally {
+      this.aborting = false;
     }
+  }
 
-    await this.rpc.sendCommand({ type: "abort" }, 15_000);
+  private async stopAndClearQueue(): Promise<ClearedSessionQueue> {
+    const rpc = this.rpc?.isAlive ? this.rpc : undefined;
+    const clear = () => rpc?.sendCommand<{ steering?: string[]; followUp?: string[] }>({ type: "clear_queue" });
+    const clearing = clear();
+    const delivery = this.followUpDelivery;
+    for (const dialogId of Array.from(this.pendingDialogs.keys())) {
+      this.respondExtensionDialog(dialogId, { cancelled: true });
+    }
+    const cleared = await clearing;
+    await delivery?.catch(() => {});
+    const late = delivery ? await clear() : undefined;
+    const steering = [...(cleared?.steering ?? []), ...(late?.steering ?? [])];
+    const followUp = [...(cleared?.followUp ?? []), ...(late?.followUp ?? []),
+      ...Array.from(this.followUps.values(), (prompt) => prompt.message)];
+    const images = Array.from(this.followUps.values()).flatMap(prompt => prompt.images ?? []);
+    this.followUps.clear();
+    this.nativeQueue = { steering: [], followUp: [] };
+    this.broadcastQueue();
+
+    await rpc?.sendCommand({ type: "abort" }, 15_000);
     this.runEpoch++;
     this.isStreaming = false;
     this.isRetrying = false;
-    return { steering, followUp };
+    return { steering, followUp, ...(images.length > 0 && { images }) };
   }
 
   respondExtensionDialog(dialogId: string, response: ExtensionDialogResponsePayload): boolean {
@@ -1107,9 +1205,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (model.provider === ANTIGRAVITY_PROVIDER && !this.antigravityPolicyReady) throw new Error(ANTIGRAVITY_PERMISSION_ERROR);
   }
 
-  private async assertActiveModelPolicy(rpc: PiRpcProcess): Promise<void> {
-    const state = await rpc.sendCommand<{ model?: RawPiModel }>({ type: "get_state" });
+  private async assertActiveModelPolicy(rpc: PiRpcProcess): Promise<{ model?: RawPiModel; isStreaming?: boolean } | undefined> {
+    const state = await rpc.sendCommand<{ model?: RawPiModel; isStreaming?: boolean }>({ type: "get_state" });
     if (state?.model) this.assertModelPolicy(state.model);
+    return state;
   }
 
   applyEnabledModels(enabledModels: string[]): void {
@@ -1130,14 +1229,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.disposed || this.processState !== "ready") {
       return "skipped";
     }
-    if (this.isBusy || this.waitingInput) {
+    if (!this.canMoveSession) {
       this.pendingReloadAfterIdle = true;
       return "deferred";
     }
     this.pendingReloadAfterIdle = false;
     const prevModel = this.model;
     const prevThinking = this.thinkingLevel;
-    await this.recover();
+    await this.startPiProcess();
 
     // Preserve active model/thinking selection across hot-reloads on both draft and persisted sessions
     if (prevModel) {
@@ -1175,6 +1274,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.tuiTerminalId) throw new Error("当前会话已由 Pi TUI 接管");
     if (this.isBusy) throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换为 Pi TUI");
     await this.ensureStarted();
+    if (!this.canMoveSession) throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换为 Pi TUI");
     const meta = {
       sessionFile: this.sessionFile,
       sessionId: this.sessionId,
@@ -1222,25 +1322,29 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.tuiTerminalId) {
       throw new Error("当前会话正由工作台 Pi TUI 接管，请先归还 Web 控制权");
     }
-    if (this.rpc?.isAlive) {
-      await this.rpc.shutdown(1500);
-    }
-    this.rpc = null;
-    await this.spawnAndSync();
+    await this.ensureStarted();
+    this.dispatchNextFollowUp();
     return this.getSnapshot();
   }
 
   async shutdown(reason: "reclaimed" | "stopped" = "stopped"): Promise<void> {
-    this.disposed = reason === "stopped";
+    if (reason === "stopped") {
+      this.disposed = true;
+      this.processState = reason;
+    }
+    if (this.stopPromise) return this.stopPromise;
     this.tuiTerminalId = undefined;
     this.clearAllDialogs();
     this.processState = reason;
-    if (this.rpc) {
-      await this.rpc.shutdown();
+    const stopped = this.rpc?.shutdown() ?? Promise.resolve();
+    this.stopPromise = stopped.finally(() => {
       this.rpc = null;
-    }
-    this.isStreaming = false;
-    this.isCompacting = false;
-    this.isRetrying = false;
+      this.stopPromise = null;
+      this.isStreaming = false;
+      this.isCompacting = false;
+      this.isRetrying = false;
+      if (this.processState === "reclaimed") this.emitStatusPatch();
+    });
+    await this.stopPromise;
   }
 }

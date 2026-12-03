@@ -1,0 +1,323 @@
+import type { Language } from "../lib/i18n";
+import type { GuideScreenshot } from "./screenshots";
+
+export const GUIDE_TOPICS = ["quick-start", "chats", "images", "workbench", "settings"] as const;
+
+interface GuideEntry {
+  title: string;
+  text: string;
+  example?: string;
+  screenshot?: GuideScreenshot;
+}
+
+interface GuideTopic {
+  title: string;
+  entries: GuideEntry[];
+}
+
+export interface GuideGalleryCopy {
+  enlarge: string;
+  original: string;
+  close: string;
+  screenshots: Record<GuideScreenshot, { title: string; alt: string; caption: string }>;
+}
+
+interface GuideCopy {
+  intro: string;
+  startLink: string;
+  launchTitle: string;
+  launchHint: string;
+  copyFailed: string;
+  index: string;
+  backToIndex: string;
+  shortcutsHint: string;
+  gallery: GuideGalleryCopy;
+  topics: Record<(typeof GUIDE_TOPICS)[number], GuideTopic>;
+}
+
+export const GUIDE_COPY: Record<Language, GuideCopy> = {
+  "zh-CN": {
+    intro: "从终端打开项目，和 Pi 对话，在右侧工作台查看文件、改动和生成的图片。",
+    startLink: "开始第一个会话",
+    launchTitle: "在项目目录的终端中运行",
+    launchHint: "Pi Studio 会在默认浏览器中打开。",
+    copyFailed: "请选中命令，手动复制。",
+    index: "查阅目录",
+    backToIndex: "回到目录",
+    shortcutsHint: "侧栏底部的键盘按钮也能打开快捷键速查。",
+    gallery: {
+      enlarge: "放大截图",
+      original: "查看原图",
+      close: "关闭截图",
+      screenshots: {
+        overview: {
+          title: "工作台总览",
+          alt: "Tide Notes 示例项目，左侧是会话列表，中间是对话，右侧打开了 README.md。",
+          caption: "在对话里点击 README.md，文件会在右侧工作台打开。"
+        },
+        skill: {
+          title: "输入框中的 Skill 标签",
+          alt: "输入框里的普通文字后面有一个可移除的 review-notes 标签。",
+          caption: "选定的 Skill 会显示在输入的位置。点标签右侧的叉可移除它。"
+        },
+        image: {
+          title: "工作台中的图片预览",
+          alt: "工作台预览了一张插图，顶部显示 .pi-studio-images 下的文件路径和「复制完整路径」按钮。",
+          caption: "右侧预览栏显示相对路径。点「复制完整路径」可定位磁盘上的原文件。"
+        }
+      }
+    },
+    topics: {
+      "quick-start": {
+        title: "快速开始",
+        entries: [
+          {
+            title: "打开项目目录",
+            text: "在终端进入项目目录后运行上方命令。如果浏览器提示配对，用下面的命令获取一次性配对码，并在 60 秒内输入。",
+            example: "piw --no-open"
+          },
+          {
+            title: "写下一个具体任务",
+            text: "点击侧栏的「新建会话」，在输入框说明目标。可以先试试「读一下 README，告诉我怎么启动这个项目、怎么运行测试。」"
+          },
+          {
+            title: "查看结果",
+            text: "展开回答上方的运行过程查看工具输出。点击回答中的项目文件链接，可在右侧工作台预览文件。"
+          }
+        ]
+      },
+      chats: {
+        title: "项目、对话与 Skill",
+        entries: [
+          {
+            title: "继续之前的会话",
+            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。当前会话有底色，正在运行或等待输入的会话会在右侧显示状态。"
+          },
+          {
+            title: "释放空闲会话占用",
+            text: "在会话行的「···」中选择「卸载会话」，即可退出这条会话的 Pi 进程并保留记录。再次打开或发送消息即可恢复。运行中、等待确认和交给 Pi TUI 的会话需先回到空闲状态。"
+          },
+          {
+            title: "把排队追问插入当前任务",
+            text: "Pi 工作时可以继续发送追问。想提前处理某条时，点击它旁边的「引导」。Pi 会在当前一批工具调用结束后读取消息及附件。发送失败的追问会保留在队列里，方便重试或撤回。"
+          },
+          {
+            title: "把 Skill 加到正文",
+            text: "在输入框输入斜杠查找命令，也可以在正文里输入已安装的 Skill。选中后会显示为可移除的行内标签。",
+            example: "/skill:名称",
+            screenshot: "skill"
+          },
+          {
+            title: "调整模型并查看本轮用量",
+            text: "用输入框底部的模型选择器切换模型和思考强度。运行中可以排队追问或停止。回答下方的详情会显示本轮实际使用的模型和已采集的参数。"
+          }
+        ]
+      },
+      images: {
+        title: "生成和查找图片",
+        entries: [
+          {
+            title: "选择生图模型",
+            text: "打开「设置 → 图片生成」，用自动选择，或指定一个已检测到的模型。Qoder 的 ImageGen 需要登录 Qoder CLI 后手动选择。"
+          },
+          {
+            title: "描述画面",
+            text: "在对话里直接描述要生成的图，或用生图按钮、斜杠命令添加「生成图片」标签。工具出错时可展开过程查看服务返回的原因。",
+            example: "/generate-image 山间湖畔的秋日晨光"
+          },
+          {
+            title: "预览、下载或定位原文件",
+            text: "点击回答中的图片或文件路径，在右侧工作台预览。图片卡片提供下载，预览栏可复制完整路径。生成文件位于当前会话工作目录下的这个文件夹。",
+            example: ".pi-studio-images/",
+            screenshot: "image"
+          }
+        ]
+      },
+      workbench: {
+        title: "工作台与终端",
+        entries: [
+          {
+            title: "检查文件和 Git 改动",
+            text: "打开顶栏「工作台」，从「文件」浏览项目目录，或在「变更」查看 Git 差异。回答下方有「本轮修改」时，可直接定位这轮编辑的文件。"
+          },
+          {
+            title: "在访达中打开项目文件",
+            text: "在 macOS 上，从工作台的「文件」右键点击一项，或点该行的「···」，选择「在访达中打开」。文件会在访达中选中，文件夹会在访达中打开。"
+          },
+          {
+            title: "在工作台阅读网页",
+            text: "点击回答中的公开网页链接，可在工作台阅读正文。需要登录或操作原网页时，使用预览页的「在浏览器中打开」。"
+          },
+          {
+            title: "使用 Shell 或 Pi TUI",
+            text: "在工作台的「终端」可打开交互 Shell。空闲会话可以用「Pi TUI 接管」接着操作，再点「归还 Web」继续原会话。"
+          }
+        ]
+      },
+      settings: {
+        title: "设置与本地服务",
+        entries: [
+          {
+            title: "切换语言和外观",
+            text: "用会话顶栏的日月按钮切换浅色和深色。到「设置 → 外观与排版」可选择跟随系统、调整字体和配色，或切换界面语言。"
+          },
+          {
+            title: "登录或添加服务商",
+            text: "在「设置 → Provider 认证」登录，用「模型管理」维护常用列表。自定义 API 在「自定义端点」添加，Qoder 与 Antigravity 在「第三方 Agent」配置。"
+          },
+          {
+            title: "按需启用网页工具",
+            text: "在「设置 → 网页工具」启用网页搜索和阅读。要用现有 Chrome，请安装 Playwright 扩展并授权一个标签页。也可选择隔离的 Chromium。"
+          },
+          {
+            title: "检查服务状态",
+            text: "打开「设置 → 本地服务」查看运行状态和通知。终端也可用下面的命令检查服务，更新后可在任务空闲时运行 piw restart。",
+            example: "piw status"
+          }
+        ]
+      }
+    }
+  },
+  en: {
+    intro: "Open a project from your terminal, chat with Pi, and inspect files, changes, and generated images in the workbench.",
+    startLink: "Start your first chat",
+    launchTitle: "Run in your project directory",
+    launchHint: "Pi Studio opens in your default browser.",
+    copyFailed: "Select the command and copy it manually.",
+    index: "On this page",
+    backToIndex: "Back to contents",
+    shortcutsHint: "Use the keyboard button at the bottom of the sidebar to open the shortcut reference anytime.",
+    gallery: {
+      enlarge: "Enlarge screenshot",
+      original: "View original",
+      close: "Close screenshot",
+      screenshots: {
+        overview: {
+          title: "Workbench overview",
+          alt: "The Tide Notes example shows its chat list on the left, a conversation in the center, and README.md on the right.",
+          caption: "Select README.md in a reply to open the file in the workbench on the right."
+        },
+        skill: {
+          title: "An inline skill tag",
+          alt: "A removable review-notes tag follows the text in the composer.",
+          caption: "The selected skill appears where you entered it. Use the cross on the tag to remove it."
+        },
+        image: {
+          title: "An image preview in the workbench",
+          alt: "The workbench shows an illustration, its path under .pi-studio-images, and the Copy full path button.",
+          caption: "The preview shows the relative path. Select Copy full path to locate the original on disk."
+        }
+      }
+    },
+    topics: {
+      "quick-start": {
+        title: "Quick start",
+        entries: [
+          {
+            title: "Open your project directory",
+            text: "Run the command above in your project directory. If your browser asks you to pair, use the command below to get a fresh one-time code and enter it within 60 seconds.",
+            example: "piw --no-open"
+          },
+          {
+            title: "Give Pi a specific task",
+            text: "Choose New chat in the sidebar and describe what you want to do. Try “Read the README and tell me how to start this project and run its tests.”"
+          },
+          {
+            title: "Inspect the result",
+            text: "Expand the activity above the reply to see tool output. Select a project file link in the reply to preview it in the workbench."
+          }
+        ]
+      },
+      chats: {
+        title: "Projects, chats, and skills",
+        entries: [
+          {
+            title: "Continue an earlier chat",
+            text: "Search projects and chats in the sidebar, including your Pi CLI history. The current chat is highlighted. Running chats and chats awaiting input show their status on the right."
+          },
+          {
+            title: "Unload an idle chat",
+            text: "Choose Unload chat from the chat’s menu to close its Pi process and keep its history. Open it again or send a message to resume. A running chat, a pending interaction, or a Pi TUI takeover must finish first."
+          },
+          {
+            title: "Steer with a queued follow-up",
+            text: "Keep sending follow-ups while Pi is working. Select Steer beside a queued message to send it and its attachments after the current batch of tool calls. If delivery fails, you can retry or return the message to the composer."
+          },
+          {
+            title: "Add a skill to your message",
+            text: "Type a slash to browse commands, or mention an installed skill anywhere in your message. Once selected, it appears as a removable inline tag.",
+            example: "/skill:name",
+            screenshot: "skill"
+          },
+          {
+            title: "Change models and inspect the reply",
+            text: "Use the model picker below the composer to change the model or thinking level. Queue a follow-up or stop while Pi is running. Open the reply details to see the model and settings recorded for that turn."
+          }
+        ]
+      },
+      images: {
+        title: "Generate and find images",
+        entries: [
+          {
+            title: "Choose an image model",
+            text: "Open Settings → Image generation and choose automatic selection or a detected model. For Qoder ImageGen, sign in to the Qoder CLI and select it manually."
+          },
+          {
+            title: "Describe your image",
+            text: "Ask for an image in chat, or add the Generate image tag with the image button or slash command. If generation fails, expand the activity to see the error returned by the provider.",
+            example: "/generate-image Morning light on a mountain lake in autumn"
+          },
+          {
+            title: "Preview, download, or locate the file",
+            text: "Select the image or its path in the reply to preview it in the workbench. The image card has a download link, and the preview can copy the full path. Find generated files in this folder inside the chat’s working directory.",
+            example: ".pi-studio-images/",
+            screenshot: "image"
+          }
+        ]
+      },
+      workbench: {
+        title: "Workbench and terminal",
+        entries: [
+          {
+            title: "Inspect files and Git changes",
+            text: "Open Workbench in the header. Browse the project under Files or open Changes to inspect the Git diff. When a reply lists files changed in that turn, select one to jump straight to it."
+          },
+          {
+            title: "Open a project item in Finder",
+            text: "On macOS, right-click an item in Workbench → Files or open its row menu, then choose Open in Finder. Finder selects files and opens folders."
+          },
+          {
+            title: "Read a web page in the workbench",
+            text: "Select a public web link in a reply to read the page in the workbench. To sign in or interact with the original page, select Open in browser."
+          },
+          {
+            title: "Use a shell or Pi TUI",
+            text: "Open an interactive shell from the Terminal tab. Hand an idle chat to Pi TUI, then return it to the web UI and continue the same chat."
+          }
+        ]
+      },
+      settings: {
+        title: "Settings and local service",
+        entries: [
+          {
+            title: "Change language or appearance",
+            text: "Use the sun or moon in the chat header to switch between light and dark. In Settings → Appearance & language, you can follow the system theme and change the fonts, colors, or language."
+          },
+          {
+            title: "Sign in or add a provider",
+            text: "Sign in from Settings → Provider sign-in and manage your favorites in Models. Add custom APIs under Custom endpoints, or connect Qoder and Antigravity under Third-party agents."
+          },
+          {
+            title: "Enable web tools when you need them",
+            text: "Enable search and page reading in Settings → Web tools. To use your existing Chrome, install the Playwright extension and authorize a tab. You can also use isolated Chromium."
+          },
+          {
+            title: "Check the service",
+            text: "See service status and notification options in Settings → Local service. Use the command below to check status from your terminal. After an update, run piw restart when your tasks are idle.",
+            example: "piw status"
+          }
+        ]
+      }
+    }
+  }
+};

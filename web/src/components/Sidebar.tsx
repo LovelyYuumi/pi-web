@@ -159,7 +159,7 @@ export function Sidebar({
       <div class="sidebar-top">
         <div class="brand-row">
           <div class="brand-title">
-            <img class="brand-mark" src="/favicon.svg" width="26" height="26" alt="" />
+            <img class="brand-mark" src="/favicon.svg" width="24" height="24" alt="" />
             <span>Pi Studio</span>
           </div>
           <button
@@ -348,13 +348,17 @@ export function Sidebar({
                               data-tooltip={`${title}\n${statusLabel}`}
                             >
                               <span class="tree-session-left">
+                                <span class="tree-session-dot" data-status={rowStatus} aria-hidden="true" />
                                 <span class="tree-session-title">{title}</span>
+                                <span class="sr-only">{statusLabel}</span>
                                 {showFolderTag ? (
                                   <span class="tree-session-folder-tag">{s.folderName}</span>
                                 ) : null}
                               </span>
                               <span class="tree-session-meta">
-                                <span class="tree-session-status" data-status={rowStatus}>{statusLabel}</span>
+                                {rowStatus === "running" || rowStatus === "waiting_input" ? (
+                                  <span class="tree-session-status" data-status={rowStatus}>{statusLabel}</span>
+                                ) : null}
                                 <time class="tree-session-time" dateTime={s.modifiedAt}>{formatCompactTime(s.modifiedAt)}</time>
                               </span>
                             </button>

@@ -2,7 +2,7 @@ import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import { ConversationRail } from "./ConversationRail";
-import { ChevronRightIcon, FileCodeIcon, FolderIcon, GitBranchIcon, ProjectFolderIcon, TerminalIcon } from "./Icons";
+import { ChevronRightIcon, FileCodeIcon, FolderIcon, GitBranchIcon, TerminalIcon } from "./Icons";
 import { TurnItem } from "./TurnItem";
 import type { AnswerLink } from "../lib/answer-links";
 
@@ -239,32 +239,38 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
         <div class="feed-column">
           {turns.length === 0 ? (
             <section class="empty-hero" aria-labelledby="workspace-title">
-              <div class="workspace-heading">
-                <ProjectFolderIcon />
-                <div class="workspace-identity">
-                  <h1 id="workspace-title">{projectName}</h1>
-                  <p class="workspace-path" data-tooltip={cwd}>
-                    <FolderIcon size={14} />
-                    <span class="sr-only">{uiText("工作目录 ")}</span>
-                    <span class="workspace-path-text" dir="rtl"><bdi dir="ltr">{cwd}</bdi></span>
-                  </p>
+              <header class="workspace-heading">
+                <p class="workspace-path" data-tooltip={cwd}>
+                  <FolderIcon size={13} />
+                  <span class="sr-only">{uiText("工作目录 ")}</span>
+                  <span class="workspace-path-text" dir="rtl"><bdi dir="ltr">{cwd}</bdi></span>
+                </p>
+                <h1 id="workspace-title">{projectName}</h1>
+              </header>
+              <div class="starter-section">
+                <div class="starter-head">
+                  <h2 class="starter-heading">{uiText("从哪里开始？")}</h2>
+                  <p class="starter-hint" id="starter-hint">{uiText("选择一个任务填入草稿，也可以直接输入问题。")}</p>
                 </div>
-              </div>
-              <h2 class="starter-heading">{uiText("从哪里开始？")}</h2>
-              <p class="starter-hint" id="starter-hint">{uiText("选择一个任务填入草稿，也可以直接输入问题。")}</p>
-              <div class="starter-actions" role="group" aria-describedby="starter-hint" aria-label={uiText("起草任务")}>
-                {STARTER_PROMPTS.map(({ title, detail, prompt, Icon }) => (
-                  <button
-                    key={title}
-                    type="button"
-                    class="starter-action"
-                    onClick={() => onPickStarterPrompt(uiText(prompt))}
-                  >
-                    <span class="starter-icon"><Icon size={18} /></span>
-                    <span class="starter-copy"><strong>{uiText(title)}</strong><span>{uiText(detail)}</span></span>
-                    <ChevronRightIcon class="starter-chevron" />
-                  </button>
-                ))}
+                <div class="starter-actions" role="group" aria-describedby="starter-hint" aria-label={uiText("起草任务")}>
+                  {STARTER_PROMPTS.map(({ title, detail, prompt, Icon }) => (
+                    <button
+                      key={title}
+                      type="button"
+                      class="starter-action"
+                      onClick={() => onPickStarterPrompt(uiText(prompt))}
+                    >
+                      <span class="starter-action-top">
+                        <span class="starter-icon"><Icon size={16} /></span>
+                        <ChevronRightIcon size={14} class="starter-chevron" />
+                      </span>
+                      <span class="starter-copy">
+                        <strong>{uiText(title)}</strong>
+                        <span>{uiText(detail)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </section>
           ) : (

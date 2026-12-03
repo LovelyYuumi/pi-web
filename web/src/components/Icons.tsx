@@ -19,7 +19,7 @@ function svgBase(size: number, cls?: string): JSX.SVGAttributes<SVGSVGElement> {
 
 export function SidebarIcon({ size = 16, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="2.5" width="12" height="11" rx="2" />
       <path d="M6 2.5v11" />
     </svg>
@@ -28,7 +28,7 @@ export function SidebarIcon({ size = 16, class: cls }: IconProps) {
 
 export function PanelRightIcon({ size = 16, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="2.5" width="12" height="11" rx="2" />
       <path d="M10 2.5v11" />
     </svg>
@@ -37,7 +37,7 @@ export function PanelRightIcon({ size = 16, class: cls }: IconProps) {
 
 export function PlusIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 3.2v9.6M3.2 8h9.6" />
     </svg>
   );
@@ -45,7 +45,7 @@ export function PlusIcon({ size = 15, class: cls }: IconProps) {
 
 export function FolderIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
     </svg>
   );
@@ -53,7 +53,7 @@ export function FolderIcon({ size = 15, class: cls }: IconProps) {
 
 export function FolderPlusIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5H12.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
       <path d="M8 7v3.4M6.3 8.7h3.4" />
     </svg>
@@ -62,19 +62,19 @@ export function FolderPlusIcon({ size = 15, class: cls }: IconProps) {
 
 export function ChevronDownIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M4.2 6.2 8 10l3.8-3.8" />
     </svg>
   );
 }
 
 export function ChevronLeftIcon({ size = 14, class: cls }: IconProps) {
-  return <svg {...svgBase(size, cls)}><path d="m10 4-4 4 4 4" /></svg>;
+  return <svg aria-hidden="true" {...svgBase(size, cls)}><path d="m10 4-4 4 4 4" /></svg>;
 }
 
 export function ArchiveIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="2" width="12" height="3.4" rx="1" />
       <path d="M3.2 5.4v7.2c0 .7.5 1.2 1.2 1.2h7.2c.7 0 1.2-.5 1.2-1.2V5.4M6.3 8.5h3.4" />
     </svg>
@@ -83,7 +83,7 @@ export function ArchiveIcon({ size = 14, class: cls }: IconProps) {
 
 export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M6.2 4.2 10 8l-3.8 3.8" />
     </svg>
   );
@@ -91,7 +91,7 @@ export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
 
 export function CheckIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
     </svg>
   );
@@ -99,7 +99,7 @@ export function CheckIcon({ size = 14, class: cls }: IconProps) {
 
 export function SearchIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="7" cy="7" r="4.5" />
       <path d="m10.5 10.5 3 3" />
     </svg>
@@ -108,7 +108,7 @@ export function SearchIcon({ size = 14, class: cls }: IconProps) {
 
 export function SparklesIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 2 9.2 5.8 13 7 9.2 8.2 8 12 6.8 8.2 3 7 6.8 5.8z" />
       <path d="M12.5 11.2v2M11.5 12.2h2" />
     </svg>
@@ -117,7 +117,7 @@ export function SparklesIcon({ size = 14, class: cls }: IconProps) {
 
 export function GaugeIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3 11.5a5.5 5.5 0 1 1 10 0" />
       <path d="M8 8.5 10.6 5.9" />
     </svg>
@@ -126,7 +126,7 @@ export function GaugeIcon({ size = 14, class: cls }: IconProps) {
 
 export function SunIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="8" cy="8" r="2.8" />
       <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" />
     </svg>
@@ -135,7 +135,7 @@ export function SunIcon({ size = 15, class: cls }: IconProps) {
 
 export function MoonIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.4 5.4 0 1 0 6.6 6.6z" />
     </svg>
   );
@@ -143,7 +143,7 @@ export function MoonIcon({ size = 15, class: cls }: IconProps) {
 
 export function MonitorIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="2.8" width="12" height="8.2" rx="1.4" />
       <path d="M5.5 13.5h5M8 11v2.5" />
     </svg>
@@ -152,7 +152,7 @@ export function MonitorIcon({ size = 15, class: cls }: IconProps) {
 
 export function ServerIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2.2" y="2.5" width="11.6" height="4.4" rx="1.2" />
       <rect x="2.2" y="9.1" width="11.6" height="4.4" rx="1.2" />
       <path d="M4.6 4.7h.2M4.6 11.3h.2" />
@@ -162,7 +162,7 @@ export function ServerIcon({ size = 14, class: cls }: IconProps) {
 
 export function ImageIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="3" width="12" height="10" rx="1.8" />
       <circle cx="5.5" cy="6.2" r="1" />
       <path d="m3.2 11.5 3.3-3.2 2.4 2.2 1.8-1.6 2.1 2.6" />
@@ -172,7 +172,7 @@ export function ImageIcon({ size = 15, class: cls }: IconProps) {
 
 export function SendIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 12.8V3.2M4.2 6.8 8 3l3.8 3.8" />
     </svg>
   );
@@ -180,7 +180,7 @@ export function SendIcon({ size = 14, class: cls }: IconProps) {
 
 export function StopIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.6" fill="currentColor" stroke="none" />
     </svg>
   );
@@ -188,7 +188,7 @@ export function StopIcon({ size = 13, class: cls }: IconProps) {
 
 export function RefreshIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M13 4.5A5.5 5.5 0 0 0 3.4 6M3 11.5A5.5 5.5 0 0 0 12.6 10" />
       <path d="M10.5 4.8H13V2.3M5.5 11.2H3v2.5" />
     </svg>
@@ -197,7 +197,7 @@ export function RefreshIcon({ size = 14, class: cls }: IconProps) {
 
 export function AlertIcon({ size = 15, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="8" cy="8" r="5.8" />
       <path d="M8 5.2v3.3M8 10.9h.01" />
     </svg>
@@ -206,7 +206,7 @@ export function AlertIcon({ size = 15, class: cls }: IconProps) {
 
 export function CloseIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="m4 4 8 8M12 4l-8 8" />
     </svg>
   );
@@ -214,7 +214,7 @@ export function CloseIcon({ size = 14, class: cls }: IconProps) {
 
 export function SlashIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="m10 3-4 10" />
     </svg>
   );
@@ -222,7 +222,7 @@ export function SlashIcon({ size = 14, class: cls }: IconProps) {
 
 export function PencilIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="m10.8 2.8 2.4 2.4-7.6 7.6H3.2v-2.4z" />
     </svg>
   );
@@ -230,7 +230,7 @@ export function PencilIcon({ size = 13, class: cls }: IconProps) {
 
 export function FolderTreeIcon({ size = 16, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M2 5V3.5a1 1 0 0 1 1-1h3L7.6 4H13a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5Z" />
       <path d="M5.5 6.5v4h4m-4-2.5H11" />
     </svg>
@@ -239,7 +239,7 @@ export function FolderTreeIcon({ size = 16, class: cls }: IconProps) {
 
 export function StarIcon({ size = 13, filled = false, class: cls }: IconProps & { filled?: boolean }) {
   return (
-    <svg {...svgBase(size, cls)} fill={filled ? "currentColor" : "none"}>
+    <svg aria-hidden="true" {...svgBase(size, cls)} fill={filled ? "currentColor" : "none"}>
       <path d="m8 2.2 1.8 3.6 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6z" />
     </svg>
   );
@@ -247,7 +247,7 @@ export function StarIcon({ size = 13, filled = false, class: cls }: IconProps & 
 
 export function TrashIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3 4.2h10M6 4.2V2.8h4v1.4M4.4 4.2l.6 8.8h6l.6-8.8" />
     </svg>
   );
@@ -255,7 +255,7 @@ export function TrashIcon({ size = 14, class: cls }: IconProps) {
 
 export function GitBranchIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="5" cy="4" r="1.5" />
       <circle cx="5" cy="12" r="1.5" />
       <circle cx="11.5" cy="6" r="1.5" />
@@ -266,7 +266,7 @@ export function GitBranchIcon({ size = 14, class: cls }: IconProps) {
 
 export function FileCodeIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1z" />
       <path d="M9 2.2V5.8h3.5" />
     </svg>
@@ -275,7 +275,7 @@ export function FileCodeIcon({ size = 14, class: cls }: IconProps) {
 
 export function BookOpenIcon({ size = 16, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 4.2C6.4 3 4.3 2.8 1.8 3.3v8.8C4.3 11.6 6.4 11.8 8 13c1.6-1.2 3.7-1.4 6.2-.9V3.3C11.7 2.8 9.6 3 8 4.2V13" />
     </svg>
   );
@@ -283,7 +283,7 @@ export function BookOpenIcon({ size = 16, class: cls }: IconProps) {
 
 export function OverviewIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2.3" y="2.3" width="4.8" height="4.8" rx="1" />
       <rect x="8.9" y="2.3" width="4.8" height="4.8" rx="1" />
       <rect x="2.3" y="8.9" width="4.8" height="4.8" rx="1" />
@@ -294,7 +294,7 @@ export function OverviewIcon({ size = 14, class: cls }: IconProps) {
 
 export function CompressIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3.5 3.5h9M3.5 12.5h9M8 4.8v2.5M6.2 5.8 8 7.6l1.8-1.8M8 11.2V8.7M6.2 10.2 8 8.4l1.8 1.8" />
     </svg>
   );
@@ -302,7 +302,7 @@ export function CompressIcon({ size = 14, class: cls }: IconProps) {
 
 export function CopyIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.4" />
       <path d="M10.5 5.5V4a1.2 1.2 0 0 0-1.2-1.2H4A1.2 1.2 0 0 0 2.8 4v5.3A1.2 1.2 0 0 0 4 10.5h1.5" />
     </svg>
@@ -311,7 +311,7 @@ export function CopyIcon({ size = 14, class: cls }: IconProps) {
 
 export function KeyIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="5.4" cy="8" r="2.7" />
       <path d="M8.1 8h5.7M11.6 8v2.2M13.6 8v1.6" />
     </svg>
@@ -320,7 +320,7 @@ export function KeyIcon({ size = 14, class: cls }: IconProps) {
 
 export function GlobeIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="8" cy="8" r="5.6" />
       <path d="M2.4 8h11.2M8 2.4c1.6 1.5 2.4 3.4 2.4 5.6s-.8 4.1-2.4 5.6c-1.6-1.5-2.4-3.4-2.4-5.6s.8-4.1 2.4-5.6z" />
     </svg>
@@ -329,7 +329,7 @@ export function GlobeIcon({ size = 14, class: cls }: IconProps) {
 
 export function ArrowUpIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 12.5V3.5M4.5 7 8 3.5 11.5 7" />
     </svg>
   );
@@ -337,7 +337,7 @@ export function ArrowUpIcon({ size = 13, class: cls }: IconProps) {
 
 export function ArrowUpToLineIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3.5 3h9M8 13V5.4M4.8 8.6 8 5.4l3.2 3.2" />
     </svg>
   );
@@ -345,7 +345,7 @@ export function ArrowUpToLineIcon({ size = 13, class: cls }: IconProps) {
 
 export function ArrowDownIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 3.5v9M4.5 9 8 12.5 11.5 9" />
     </svg>
   );
@@ -353,7 +353,7 @@ export function ArrowDownIcon({ size = 13, class: cls }: IconProps) {
 
 export function SlidersIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M2.5 4.5h11M2.5 11.5h11" />
       <circle cx="5.5" cy="4.5" r="1.6" fill="var(--bg-surface, #fff)" />
       <circle cx="10.5" cy="11.5" r="1.6" fill="var(--bg-surface, #fff)" />
@@ -363,7 +363,7 @@ export function SlidersIcon({ size = 14, class: cls }: IconProps) {
 
 export function PaletteIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M8 2.2a5.8 5.8 0 1 0 0 11.6h1.1a1.5 1.5 0 0 0 1.4-2.1 1.4 1.4 0 0 1 1.3-1.9h.7A1.5 1.5 0 0 0 14 8.3 5.9 5.9 0 0 0 8 2.2z" />
       <circle cx="5.2" cy="6.6" r="0.7" fill="currentColor" stroke="none" />
       <circle cx="7.9" cy="4.9" r="0.7" fill="currentColor" stroke="none" />
@@ -375,7 +375,7 @@ export function PaletteIcon({ size = 14, class: cls }: IconProps) {
 
 export function BoltIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M9.2 1.8 4 8.8h4l-1.2 5.4L12 7.2H8z" />
     </svg>
   );
@@ -383,7 +383,7 @@ export function BoltIcon({ size = 13, class: cls }: IconProps) {
 
 export function InfoIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <circle cx="8" cy="8" r="5.6" />
       <path d="M8 7.3v3.5M8 5.2h.01" />
     </svg>
@@ -392,7 +392,7 @@ export function InfoIcon({ size = 13, class: cls }: IconProps) {
 
 export function ActivityIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M1.8 8.5h2.7l1.7-4.5 3.2 8 1.9-3.5h2.9" />
     </svg>
   );
@@ -400,7 +400,7 @@ export function ActivityIcon({ size = 14, class: cls }: IconProps) {
 
 export function TerminalIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2" y="2.6" width="12" height="10.8" rx="2" />
       <path d="M4.6 6.2 7 8.2 4.6 10.2M8.2 10.2h3" />
     </svg>
@@ -409,7 +409,7 @@ export function TerminalIcon({ size = 14, class: cls }: IconProps) {
 
 export function PinIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M5.2 2.8h5.6l-.8 3.6 1.8 1.8v1.2H8.5v3.8l-.5.6-.5-.6V9.4H4.2V8.2L6 6.4z" />
     </svg>
   );
@@ -417,7 +417,7 @@ export function PinIcon({ size = 13, class: cls }: IconProps) {
 
 export function UnpinIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="2.4" y="3.2" width="11.2" height="9.6" rx="1.6" />
       <path d="M6.8 6.4h4v4M10.6 6.6 6.4 10.8" />
     </svg>
@@ -426,7 +426,7 @@ export function UnpinIcon({ size = 13, class: cls }: IconProps) {
 
 export function KeyboardIcon({ size = 14, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <rect x="1.8" y="3.6" width="12.4" height="8.8" rx="1.8" />
       <path d="M4.3 6.5h1M7 6.5h1M9.7 6.5h1M4.3 9h7.4" />
     </svg>
@@ -435,23 +435,8 @@ export function KeyboardIcon({ size = 14, class: cls }: IconProps) {
 
 export function MinusIcon({ size = 13, class: cls }: IconProps) {
   return (
-    <svg {...svgBase(size, cls)}>
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
       <path d="M3.5 8h9" />
-    </svg>
-  );
-}
-
-export function ProjectFolderIcon() {
-  return (
-    <svg class="project-folder-icon" viewBox="0 0 106 84" fill="none" aria-hidden="true">
-      <path d="M9 20a5 5 0 0 1 5-5h23l8 8h37a5 5 0 0 1 5 5v41H14a5 5 0 0 1-5-5Z" fill="var(--folder-back)" />
-      <g transform="rotate(-8 50 39)">
-        <rect x="28" y="8" width="46" height="54" rx="3" fill="var(--bg-canvas)" stroke="var(--border-strong)" />
-        <path d="M37 18h23M37 23h14" stroke="var(--folder-back)" stroke-width="2" stroke-linecap="round" />
-      </g>
-      <path d="M12 37a5 5 0 0 1 5-4h73a4 4 0 0 1 4 5l-7 28a6 6 0 0 1-6 5H16a6 6 0 0 1-6-7Z" fill="var(--folder-front)" />
-      <path d="m24 45 5 4-6 4m9 0h7" stroke="white" stroke-opacity=".92" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-      <path d="M64 61h13" stroke="white" stroke-opacity=".5" stroke-width="2" stroke-linecap="round" />
     </svg>
   );
 }

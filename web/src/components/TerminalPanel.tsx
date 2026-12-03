@@ -8,6 +8,7 @@ import type { RegisteredProject, SessionSnapshot, TerminalSessionInfo, Turn } fr
 import type { PaletteId } from "../lib/appearance";
 import { connectTerminalWs, createTerminal, deleteTerminal } from "../lib/api";
 import {
+  BoltIcon,
   CloseIcon,
   MinusIcon,
   PinIcon,
@@ -160,7 +161,7 @@ function renderConsoleTurn(turn: Turn) {
 
       {turn.metrics?.decodeTps !== undefined ? (
         <div class="term-con-meta">
-          ⚡ {turn.metrics.decodeTps.toFixed(1)} tok/s · out {turn.metrics.outputTokens}
+          <BoltIcon size={12} /> {turn.metrics.decodeTps.toFixed(1)} tok/s · out {turn.metrics.outputTokens}
         </div>
       ) : null}
     </div>

@@ -1,8 +1,8 @@
 .guide-page {
-  --console-surface: #163a35;
-  --console-ink: #effaf6;
-  --console-secondary: #bddbd3;
-  --console-line: rgb(239 250 246 / 20%);
+  --console-surface: var(--guide-console-surface);
+  --console-ink: var(--guide-console-ink);
+  --console-secondary: var(--guide-console-secondary);
+  --console-line: var(--guide-console-line);
   margin: 0;
   background: var(--bg-canvas);
   color: var(--text-ink);
@@ -97,10 +97,10 @@
 
 .guide-intro h1 {
   margin: 0;
-  font-size: clamp(2.5rem, 1.65rem + 3.4vw, 4.25rem);
+  font-size: clamp(2rem, 1.5rem + 2.4vw, 3.25rem);
   font-weight: 700;
   line-height: 1.08;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.04em;
 }
 
 .guide-intro p {
@@ -129,7 +129,7 @@
   border-radius: 0.9rem;
   background: var(--console-surface);
   color: var(--console-ink);
-  box-shadow: 0 16px 32px -22px rgb(14 42 37 / 68%);
+  box-shadow: var(--guide-console-shadow);
 }
 
 .guide-console-header {
@@ -157,7 +157,7 @@
 }
 
 .guide-command-prompt {
-  color: #8fe0c8;
+  color: var(--guide-console-prompt);
   font: 1.1rem var(--font-mono);
 }
 
@@ -182,7 +182,7 @@
 }
 
 .guide-command button:hover {
-  background: rgb(239 250 246 / 12%);
+  background: var(--guide-console-hover);
 }
 
 .guide-command button:focus-visible {
@@ -419,7 +419,7 @@ ol.guide-entries li {
 .guide-image-dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgb(12 24 28 / 67%);
+  background: var(--guide-dialog-backdrop);
 }
 
 .guide-image-head {

@@ -83,7 +83,7 @@ function QuotaProgressFill({ remaining }: { remaining: number }) {
 
   useEffect(() => {
     if (fillRef.current) {
-      fillRef.current.style.setProperty("--quota-pct", `${pct}%`);
+      fillRef.current.style.setProperty("--quota-scale", String(pct / 100));
     }
   }, [pct]);
 
@@ -165,7 +165,7 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
         <span class="quota-reset-right">
           {nearestText ? <span class="quota-reset-exp mono">{nearestText}</span> : null}
           <span class={`quota-reset-chevron ${open ? "is-open" : ""}`} aria-hidden="true">
-            ›
+            <ChevronRightIcon size={12} />
           </span>
         </span>
       </button>

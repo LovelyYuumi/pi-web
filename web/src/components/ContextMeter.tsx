@@ -47,7 +47,7 @@ export function ContextMeter({
       progressRef.current.style.setProperty("--value", String(clampedPercent));
     }
     if (barRef.current) {
-      barRef.current.style.setProperty("--fill-pct", `${clampedPercent}%`);
+      barRef.current.style.setProperty("--fill-scale", String(clampedPercent / 100));
     }
   }, [clampedPercent, open]);
 
@@ -179,36 +179,31 @@ export function ContextMeter({
 
           <div class="ctx-stats-list">
             <div class="ctx-stats-row">
-              <span class="ctx-stats-label">
-                <i class="ctx-dot dot-accent" />{uiText(" 输入 / 输出 Tokens")}</span>
+              <span class="ctx-stats-label">{uiText(" 输入 / 输出 Tokens")}</span>
               <span class="ctx-stats-val">
                 {formatTokenCount(stats?.tokens.input)} / {formatTokenCount(stats?.tokens.output)}
               </span>
             </div>
             <div class="ctx-stats-row">
-              <span class="ctx-stats-label">
-                <i class="ctx-dot dot-muted" />{uiText(" 缓存读取 / 写入")}</span>
+              <span class="ctx-stats-label">{uiText(" 缓存读取 / 写入")}</span>
               <span class="ctx-stats-val">
                 {formatTokenCount(stats?.tokens.cacheRead)} / {formatTokenCount(stats?.tokens.cacheWrite)}
               </span>
             </div>
             <div class="ctx-stats-row">
-              <span class="ctx-stats-label">
-                <i class="ctx-dot dot-soft" />{uiText(" 消息 / 工具调用")}</span>
+              <span class="ctx-stats-label">{uiText(" 消息 / 工具调用")}</span>
               <span class="ctx-stats-val">
                 {stats?.totalMessages ?? 0}{uiText(" 条 · ")}{stats?.toolCalls ?? 0}{uiText(" 次")}</span>
             </div>
             {latestTurnMetrics?.decodeTps !== undefined ? (
               <div class="ctx-stats-row">
-                <span class="ctx-stats-label">
-                  <i class="ctx-dot dot-accent" />{uiText(" 最近输出速度")}</span>
+                <span class="ctx-stats-label">{uiText(" 最近输出速度")}</span>
                 <span class="ctx-stats-val">{latestTurnMetrics.decodeTps.toFixed(1)} tok/s</span>
               </div>
             ) : null}
             {stats && stats.cost > 0 ? (
               <div class="ctx-stats-row">
-                <span class="ctx-stats-label">
-                  <i class="ctx-dot dot-soft" />{uiText(" 会话累计估算")}</span>
+                <span class="ctx-stats-label">{uiText(" 会话累计估算")}</span>
                 <span class="ctx-stats-val">${stats.cost.toFixed(4)}</span>
               </div>
             ) : null}

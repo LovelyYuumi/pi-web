@@ -1,57 +1,72 @@
-/* Each miniature uses the same ink, paper and accent as the full workspace. */
+/* Restrained architectural palettes sharing neutral hierarchy and oklab surface mixes. */
 [data-swatch="jade"] {
-  --canvas-light: #fff; --ink-light: #14181d; --accent-light: #136b62;
-  --canvas-dark: #0e1116; --ink-dark: #e8edf2; --accent-dark: #45beb0;
+  --canvas-light: var(--pal-jade-canvas-light);
+  --ink-light: var(--pal-jade-ink-light);
+  --accent-light: var(--pal-jade-accent-light);
+  --canvas-dark: var(--pal-jade-canvas-dark);
+  --ink-dark: var(--pal-jade-ink-dark);
+  --accent-dark: var(--pal-jade-accent-dark);
 }
 
-[data-palette="blueprint"], [data-swatch="blueprint"] {
-  --canvas-light: #f3f7fc; --ink-light: #172c46; --accent-light: #315999;
-  --canvas-dark: #121d30; --ink-dark: #e3edff; --accent-dark: #96bdff;
+[data-palette="blueprint"],
+[data-swatch="blueprint"] {
+  --canvas-light: var(--pal-blueprint-canvas-light);
+  --ink-light: var(--pal-blueprint-ink-light);
+  --accent-light: var(--pal-blueprint-accent-light);
+  --canvas-dark: var(--pal-blueprint-canvas-dark);
+  --ink-dark: var(--pal-blueprint-ink-dark);
+  --accent-dark: var(--pal-blueprint-accent-dark);
 }
 
-[data-palette="amber"], [data-swatch="amber"] {
-  --canvas-light: #fbf6e9; --ink-light: #382c20; --accent-light: #88511d;
-  --canvas-dark: #241e19; --ink-dark: #f4e9d7; --accent-dark: #edba75;
+[data-palette="amber"],
+[data-swatch="amber"] {
+  --canvas-light: var(--pal-amber-canvas-light);
+  --ink-light: var(--pal-amber-ink-light);
+  --accent-light: var(--pal-amber-accent-light);
+  --canvas-dark: var(--pal-amber-canvas-dark);
+  --ink-dark: var(--pal-amber-ink-dark);
+  --accent-dark: var(--pal-amber-accent-dark);
 }
 
-[data-palette="iris"], [data-swatch="iris"] {
-  --canvas-light: #f8f5fc; --ink-light: #31283f; --accent-light: #765293;
-  --canvas-dark: #211b2b; --ink-dark: #f0e5f9; --accent-dark: #cda5ef;
+[data-palette="iris"],
+[data-swatch="iris"] {
+  --canvas-light: var(--pal-iris-canvas-light);
+  --ink-light: var(--pal-iris-ink-light);
+  --accent-light: var(--pal-iris-accent-light);
+  --canvas-dark: var(--pal-iris-canvas-dark);
+  --ink-dark: var(--pal-iris-ink-dark);
+  --accent-dark: var(--pal-iris-accent-dark);
 }
 
+/* Mix using oklab to avoid neutral chroma drift across themed surfaces */
 :root[data-palette] {
-  --rail-light: color-mix(in srgb, var(--canvas-light), var(--accent-light) 7%);
-  --rail-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 5%);
-  --surface-light: color-mix(in srgb, var(--canvas-light), white 52%);
-  --surface-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 8%);
+  --rail-light: color-mix(in oklab, var(--canvas-light), var(--ink-light) 3.5%);
+  --rail-dark: color-mix(in oklab, var(--canvas-dark), var(--ink-dark) 3.5%);
+  --surface-light: color-mix(in oklab, var(--canvas-light), white 60%);
+  --surface-dark: color-mix(in oklab, var(--canvas-dark), var(--ink-dark) 5%);
   --elevated-light: var(--surface-light);
-  --elevated-dark: color-mix(in srgb, var(--canvas-dark), var(--accent-dark) 13%);
-  --surface-subtle-light: color-mix(in srgb, var(--canvas-light), var(--accent-light) 10%);
-  --surface-subtle-dark: var(--elevated-dark);
-  --muted-light: color-mix(in srgb, var(--ink-light) 73%, var(--canvas-light));
-  --muted-dark: color-mix(in srgb, var(--ink-dark) 69%, var(--canvas-dark));
-  --accent-hover-light: color-mix(in srgb, var(--accent-light), black 16%);
-  --accent-hover-dark: color-mix(in srgb, var(--accent-dark), white 16%);
+  --elevated-dark: color-mix(in oklab, var(--canvas-dark), var(--ink-dark) 8%);
+  --surface-subtle-light: color-mix(in oklab, var(--canvas-light), var(--ink-light) 6%);
+  --surface-subtle-dark: color-mix(in oklab, var(--canvas-dark), var(--ink-dark) 7%);
+  --muted-light: color-mix(in oklab, var(--ink-light) 68%, var(--canvas-light));
+  --muted-dark: color-mix(in oklab, var(--ink-dark) 66%, var(--canvas-dark));
+  --accent-hover-light: color-mix(in oklab, var(--accent-light), black 14%);
+  --accent-hover-dark: color-mix(in oklab, var(--accent-dark), white 14%);
   --accent-ink-dark: var(--canvas-dark);
-  --accent-soft-light: color-mix(in srgb, var(--accent-light) 10%, transparent);
-  --accent-soft-dark: color-mix(in srgb, var(--accent-dark) 14%, transparent);
-  --focus-border-light: color-mix(in srgb, var(--accent-light) 64%, transparent);
-  --focus-border-dark: color-mix(in srgb, var(--accent-dark) 64%, transparent);
-  --focus-halo-light: var(--accent-soft-light);
-  --focus-halo-dark: var(--accent-soft-dark);
+  --accent-soft-light: color-mix(in oklab, var(--accent-light) 10%, transparent);
+  --accent-soft-dark: color-mix(in oklab, var(--accent-dark) 14%, transparent);
+  --focus-border-light: color-mix(in oklab, var(--accent-light) 55%, transparent);
+  --focus-border-dark: color-mix(in oklab, var(--accent-dark) 58%, transparent);
+  --focus-halo-light: color-mix(in oklab, var(--accent-light) 14%, transparent);
+  --focus-halo-dark: color-mix(in oklab, var(--accent-dark) 16%, transparent);
   --code-bg-light: var(--rail-light);
-  --code-bg-dark: color-mix(in srgb, var(--canvas-dark), black 10%);
-  --user-bubble-light: var(--surface-subtle-light);
-  --user-bubble-dark: var(--surface-subtle-dark);
+  --code-bg-dark: color-mix(in oklab, var(--canvas-dark), black 14%);
+  --user-bubble-light: color-mix(in oklab, var(--canvas-light), var(--ink-light) 7%);
+  --user-bubble-dark: var(--elevated-dark);
   --tok-keyword-light: var(--accent-light);
   --tok-keyword-dark: var(--accent-dark);
   --tok-comment-light: var(--muted-light);
   --tok-comment-dark: var(--muted-dark);
-}
-
-:root[data-palette] .project-folder-icon {
-  --folder-front: var(--accent-light);
-  --folder-back: color-mix(in srgb, var(--accent-light) 42%, white);
 }
 
 .palette-grid {
@@ -60,19 +75,30 @@
   gap: 8px;
 }
 
-.palette-choice, .mode-option {
+.palette-choice,
+.mode-option {
   position: relative;
   cursor: pointer;
   min-width: 0;
 }
 
 .palette-choice {
-  padding: 5px;
+  padding: 4px;
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 9px;
+  background: var(--bg-surface);
   --sample-paper: var(--canvas-light);
   --sample-ink: var(--ink-light);
   --sample-accent: var(--accent-light);
+  transition: border-color var(--dur-micro) ease, background-color var(--dur-micro) ease, transform var(--dur-micro) ease;
+}
+
+.palette-choice:hover {
+  border-color: var(--border-strong);
+}
+
+.palette-choice:active {
+  transform: scale(0.985);
 }
 
 .palette-grid[data-mode="dark"] .palette-choice {
@@ -81,7 +107,8 @@
   --sample-accent: var(--accent-dark);
 }
 
-.palette-choice input, .mode-option input {
+.palette-choice input,
+.mode-option input {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -93,34 +120,106 @@
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.palette-choice:has(:focus-visible), .mode-option:has(:focus-visible) {
+.palette-choice:has(:focus-visible),
+.mode-option:has(:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 .palette-sample {
   display: grid;
-  grid-template-columns: 21% 1fr;
+  grid-template-columns: 22% 1fr;
   background: var(--sample-paper);
-  border: 1px solid color-mix(in srgb, var(--sample-ink) 17%, transparent);
-  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--sample-ink) 16%, transparent);
+  border-radius: 5px;
   overflow: hidden;
   height: 38px;
 }
 
-.sample-rail { background: color-mix(in srgb, var(--sample-paper), var(--sample-accent) 23%); }
-.sample-lines { display: grid; align-content: center; gap: 3px; padding-inline: 12%; }
-.sample-lines i { width: 72%; height: 2px; background: color-mix(in srgb, var(--sample-paper), var(--sample-ink) 52%); }
-.sample-lines i:first-child { width: 35%; height: 4px; background: var(--sample-accent); }
-.sample-lines i:last-child { width: 51%; }
-.palette-caption { display: flex; justify-content: space-between; align-items: center; padding: 5px 3px 0; font-size: .8rem; }
-.palette-caption svg { color: var(--accent); }
+.sample-rail {
+  background: color-mix(in oklab, var(--sample-paper), var(--sample-ink) 8%);
+  border-right: 1px solid color-mix(in oklab, var(--sample-ink) 10%, transparent);
+}
 
-.appearance-mode { margin: 12px 0 0; padding: 0; border: 0; }
-.appearance-mode legend { margin-bottom: 5px; font-size: .77rem; color: var(--text-muted); }
-.mode-options { display: inline-flex; gap: 3px; padding: 3px; background: var(--bg-subtle); border-radius: 7px; }
-.mode-option { padding: 4px 11px; border-radius: 5px; font-size: .8rem; }
-.mode-option:has(:checked) { color: var(--accent); background: var(--bg-surface); box-shadow: var(--shadow-sm); }
+.sample-lines {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding-inline: 12%;
+}
+
+.sample-lines i {
+  width: 72%;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--sample-paper), var(--sample-ink) 45%);
+}
+
+.sample-lines i:first-child {
+  width: 36%;
+  height: 3px;
+  background: var(--sample-accent);
+}
+
+.sample-lines i:last-child {
+  width: 52%;
+}
+
+.palette-caption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 4px 2px;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.palette-caption svg {
+  color: var(--accent);
+}
+
+.appearance-mode {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.appearance-mode legend {
+  margin-bottom: 6px;
+  font-size: 0.77rem;
+  color: var(--text-muted);
+}
+
+.mode-options {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+.mode-option {
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  transition: color var(--dur-micro) ease, background-color var(--dur-micro) ease;
+}
+
+.mode-option:hover {
+  color: var(--text-ink);
+}
+
+.mode-option:has(:checked) {
+  color: var(--accent);
+  background: var(--bg-surface);
+  font-weight: 580;
+  box-shadow: var(--shadow-sm);
+}
+
 @media (max-width: 560px) {
-  .palette-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .palette-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

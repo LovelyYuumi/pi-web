@@ -401,7 +401,7 @@ export function ProjectModal({
 
         {browserOpen ? (
           <div class="dir-browser">
-            <div class="dir-browser-bar">
+            <div class="dir-path-bar">
               <div class="modal-field-box dir-path-box">
                 <input
                   type="text"

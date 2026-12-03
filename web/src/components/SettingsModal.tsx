@@ -837,7 +837,7 @@ export function SettingsModal({
                   </fieldset>
                 </div>
 
-                <div class="settings-card">
+                <section class="settings-section">
                   <div class="settings-card-head">
                     <span class="settings-card-title">{uiText("界面与正文字体")}</span>
                   </div>
@@ -867,9 +867,9 @@ export function SettingsModal({
                       );
                     })}
                   </div>
-                </div>
+                </section>
 
-                <div class="settings-card">
+                <section class="settings-section">
                   <div class="settings-card-head">
                     <span class="settings-card-title">{uiText("代码与终端等宽字体")}</span>
                   </div>
@@ -900,7 +900,7 @@ export function SettingsModal({
                       );
                     })}
                   </div>
-                </div>
+                </section>
 
                 <div class="settings-card">
                   <div class="settings-card-head">
@@ -1466,7 +1466,7 @@ export function SettingsModal({
                 </div>
 
                 {customProviders.length > 0 ? (
-                  <div class="settings-card">
+                  <section class="settings-section">
                     <div class="settings-card-head">
                       <span class="settings-card-title">{uiText("已配置的自定义端点 (")}{customProviders.length})</span>
                     </div>
@@ -1508,7 +1508,7 @@ export function SettingsModal({
                         </div>
                       ))}
                     </div>
-                  </div>
+                  </section>
                 ) : null}
 
                 <div class="settings-card">

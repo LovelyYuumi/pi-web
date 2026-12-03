@@ -1,3 +1,6 @@
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: brand · modes: light+dark · redesign: full · v2.0.0 */
+/* Pre-emit critique: sidebar residency pills crushed titles to 5 chars; HeaderBar fixed 108px clipped Workbench; cartoon folder hero misaligned EN/ZH starters; dark mode leaned on heavy shadows instead of stepped lightness + hairlines; palettes over-tinted neutral surfaces. */
+
 :root {
   color-scheme: light dark;
 
@@ -7,37 +10,49 @@
   --ui-line-height: 1.62;
   --code-font-size: 0.8125rem;
 
-  /* Quiet Editorial Workbench palette (Qoder-clean light + Antigravity obsidian dark) */
+  /* Motion grammar */
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --dur-long: 380ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Architectural Jade tokens (restrained editorial light + stepped obsidian dark) */
   --canvas-light: #FFFFFF;
-  --canvas-dark: #0E1116;
-  --rail-light: #F5F6F7;
-  --rail-dark: #13171E;
+  --canvas-dark: #0C0F14;
+  --rail-light: #F6F7F8;
+  --rail-dark: #11151C;
   --surface-light: #FFFFFF;
-  --surface-dark: #171C24;
+  --surface-dark: #161B23;
   --elevated-light: #FFFFFF;
-  --elevated-dark: #1D232D;
-  --surface-subtle-light: #EFF1F2;
-  --surface-subtle-dark: #1A2029;
-  --border-light: rgba(16, 24, 32, 0.09);
+  --elevated-dark: #1C222C;
+  --surface-subtle-light: #EFF1F3;
+  --surface-subtle-dark: #1B212B;
+  --hover-tint-light: rgba(15, 23, 32, 0.045);
+  --hover-tint-dark: rgba(255, 255, 255, 0.055);
+  --backdrop-scrim-light: rgba(12, 18, 26, 0.36);
+  --backdrop-scrim-dark: rgba(0, 0, 0, 0.62);
+  --drawer-backdrop-light: rgba(10, 22, 26, 0.32);
+  --drawer-backdrop-dark: rgba(0, 0, 0, 0.58);
+  --border-light: rgba(15, 23, 32, 0.085);
   --border-dark: rgba(255, 255, 255, 0.08);
-  --border-strong-light: rgba(16, 24, 32, 0.18);
-  --border-strong-dark: rgba(255, 255, 255, 0.16);
-  --ink-light: #14181D;
-  --ink-dark: #E8EDF2;
-  --muted-light: #646E78;
-  --muted-dark: #8E9AA6;
-  --accent-light: #136B62;
-  --accent-dark: #45BEB0;
-  --accent-hover-light: #0F5850;
-  --accent-hover-dark: #5AD0C2;
+  --border-strong-light: rgba(15, 23, 32, 0.16);
+  --border-strong-dark: rgba(255, 255, 255, 0.15);
+  --ink-light: #13171C;
+  --ink-dark: #EAEFF4;
+  --muted-light: #5E6873;
+  --muted-dark: #8D99A6;
+  --accent-light: #0F6E64;
+  --accent-dark: #45C4B5;
+  --accent-hover-light: #0B5951;
+  --accent-hover-dark: #5AD6C7;
   --accent-ink-light: #FFFFFF;
   --accent-ink-dark: #071A18;
-  --accent-soft-light: rgba(19, 107, 98, 0.09);
-  --accent-soft-dark: rgba(69, 190, 176, 0.14);
-  --focus-border-light: rgba(19, 107, 98, 0.45);
-  --focus-border-dark: rgba(69, 190, 176, 0.5);
-  --focus-halo-light: rgba(19, 107, 98, 0.11);
-  --focus-halo-dark: rgba(69, 190, 176, 0.14);
+  --accent-soft-light: rgba(15, 110, 100, 0.09);
+  --accent-soft-dark: rgba(69, 196, 181, 0.13);
+  --focus-border-light: rgba(15, 110, 100, 0.48);
+  --focus-border-dark: rgba(69, 196, 181, 0.52);
+  --focus-halo-light: rgba(15, 110, 100, 0.12);
+  --focus-halo-dark: rgba(69, 196, 181, 0.15);
   --warn-light: #9A4E04;
   --warn-dark: #E6A44E;
   --warn-soft-light: #FDF4E8;
@@ -46,10 +61,10 @@
   --danger-dark: #F0756D;
   --danger-soft-light: #FDECEB;
   --danger-soft-dark: #341A1A;
-  --code-bg-light: #F4F6F6;
-  --code-bg-dark: #12161C;
-  --user-bubble-light: #E7ECEF;
-  --user-bubble-dark: #1E242E;
+  --code-bg-light: #F4F6F8;
+  --code-bg-dark: #10141A;
+  --user-bubble-light: #EAEFF2;
+  --user-bubble-dark: #1C232D;
   --tok-string-light: #1F7A4C;
   --tok-string-dark: #6EE7B7;
   --tok-number-light: #B45309;
@@ -72,9 +87,48 @@
   --diff-del-bg-light: rgba(239, 68, 68, 0.1);
   --diff-del-bg-dark: rgba(248, 113, 113, 0.13);
 
+  /* Palette seed tokens consumed by palettes.css */
+  --pal-jade-canvas-light: #FFFFFF;
+  --pal-jade-ink-light: #13171C;
+  --pal-jade-accent-light: #0F6E64;
+  --pal-jade-canvas-dark: #0C0F14;
+  --pal-jade-ink-dark: #EAEFF4;
+  --pal-jade-accent-dark: #45C4B5;
+
+  --pal-blueprint-canvas-light: #F8FAFD;
+  --pal-blueprint-ink-light: #15243A;
+  --pal-blueprint-accent-light: #28559A;
+  --pal-blueprint-canvas-dark: #0E1522;
+  --pal-blueprint-ink-dark: #E6EEFA;
+  --pal-blueprint-accent-dark: #7FB0FF;
+
+  --pal-amber-canvas-light: #FCF9F2;
+  --pal-amber-ink-light: #2D2318;
+  --pal-amber-accent-light: #935316;
+  --pal-amber-canvas-dark: #17130F;
+  --pal-amber-ink-dark: #F2E9DB;
+  --pal-amber-accent-dark: #E8B268;
+
+  --pal-iris-canvas-light: #FAF8FC;
+  --pal-iris-ink-light: #261E33;
+  --pal-iris-accent-light: #6F4B91;
+  --pal-iris-canvas-dark: #15111D;
+  --pal-iris-ink-dark: #EFE7F8;
+  --pal-iris-accent-dark: #C69EEB;
+
+  /* Guide surface console tokens */
+  --guide-console-surface: #132F2B;
+  --guide-console-ink: #EFFAF6;
+  --guide-console-secondary: #B8D8CF;
+  --guide-console-line: rgba(239, 250, 246, 0.18);
+  --guide-console-prompt: #7DE0C6;
+  --guide-console-hover: rgba(239, 250, 246, 0.12);
+  --guide-console-shadow: 0 16px 32px -22px rgba(14, 42, 37, 0.52);
+  --guide-dialog-backdrop: rgba(12, 24, 28, 0.62);
+
   --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
   --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
-  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
+  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.13), 0 2px 8px rgba(12, 18, 26, 0.05);
 
   /* Fallback defaults */
   --bg-canvas: var(--canvas-light);
@@ -82,6 +136,9 @@
   --bg-surface: var(--surface-light);
   --bg-elevated: var(--elevated-light);
   --bg-subtle: var(--surface-subtle-light);
+  --hover-tint: var(--hover-tint-light);
+  --backdrop-scrim: var(--backdrop-scrim-light);
+  --drawer-backdrop: var(--drawer-backdrop-light);
   --border-color: var(--border-light);
   --border-strong: var(--border-strong-light);
   --text-ink: var(--ink-light);
@@ -117,6 +174,9 @@
     --bg-surface: var(--surface-dark);
     --bg-elevated: var(--elevated-dark);
     --bg-subtle: var(--surface-subtle-dark);
+    --hover-tint: var(--hover-tint-dark);
+    --backdrop-scrim: var(--backdrop-scrim-dark);
+    --drawer-backdrop: var(--drawer-backdrop-dark);
     --border-color: var(--border-dark);
     --border-strong: var(--border-strong-dark);
     --text-ink: var(--ink-dark);
@@ -143,9 +203,9 @@
     --scrollbar-thumb: var(--scroll-thumb-dark);
     --diff-add-bg: var(--diff-add-bg-dark);
     --diff-del-bg: var(--diff-del-bg-dark);
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-    --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
-    --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
   @supports (color: light-dark(white, black)) {
@@ -154,6 +214,9 @@
     --bg-surface: light-dark(var(--surface-light), var(--surface-dark));
     --bg-elevated: light-dark(var(--elevated-light), var(--elevated-dark));
     --bg-subtle: light-dark(var(--surface-subtle-light), var(--surface-subtle-dark));
+    --hover-tint: light-dark(var(--hover-tint-light), var(--hover-tint-dark));
+    --backdrop-scrim: light-dark(var(--backdrop-scrim-light), var(--backdrop-scrim-dark));
+    --drawer-backdrop: light-dark(var(--drawer-backdrop-light), var(--drawer-backdrop-dark));
     --border-color: light-dark(var(--border-light), var(--border-dark));
     --border-strong: light-dark(var(--border-strong-light), var(--border-strong-dark));
     --text-ink: light-dark(var(--ink-light), var(--ink-dark));
@@ -185,16 +248,16 @@
   /* Reflect <meta name="color-scheme"> override back onto CSS color-scheme */
   &:has(> head > meta[name="color-scheme"][content="dark"]) {
     color-scheme: dark;
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-    --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
-    --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
   &:has(> head > meta[name="color-scheme"][content="light"]) {
     color-scheme: light;
     --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
     --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
-    --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
+    --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.13), 0 2px 8px rgba(12, 18, 26, 0.05);
   }
 }
 
@@ -205,6 +268,9 @@
   --bg-surface: var(--surface-light);
   --bg-elevated: var(--elevated-light);
   --bg-subtle: var(--surface-subtle-light);
+  --hover-tint: var(--hover-tint-light);
+  --backdrop-scrim: var(--backdrop-scrim-light);
+  --drawer-backdrop: var(--drawer-backdrop-light);
   --border-color: var(--border-light);
   --border-strong: var(--border-strong-light);
   --text-ink: var(--ink-light);
@@ -233,7 +299,7 @@
   --diff-del-bg: var(--diff-del-bg-light);
   --shadow-sm: 0 1px 2px rgba(12, 18, 26, 0.05);
   --shadow-composer: 0 2px 10px rgba(12, 18, 26, 0.05), 0 1px 2px rgba(12, 18, 26, 0.04);
-  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.14), 0 2px 8px rgba(12, 18, 26, 0.06);
+  --shadow-popover: 0 12px 36px rgba(12, 18, 26, 0.13), 0 2px 8px rgba(12, 18, 26, 0.05);
 }
 
 :root[data-theme="dark"] {
@@ -243,6 +309,9 @@
   --bg-surface: var(--surface-dark);
   --bg-elevated: var(--elevated-dark);
   --bg-subtle: var(--surface-subtle-dark);
+  --hover-tint: var(--hover-tint-dark);
+  --backdrop-scrim: var(--backdrop-scrim-dark);
+  --drawer-backdrop: var(--drawer-backdrop-dark);
   --border-color: var(--border-dark);
   --border-strong: var(--border-strong-dark);
   --text-ink: var(--ink-dark);
@@ -269,9 +338,36 @@
   --scrollbar-thumb: var(--scroll-thumb-dark);
   --diff-add-bg: var(--diff-add-bg-dark);
   --diff-del-bg: var(--diff-del-bg-dark);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --shadow-composer: 0 4px 18px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.25);
-  --shadow-popover: 0 18px 46px rgba(0, 0, 0, 0.55), 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-composer: 0 2px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Forced colors / high contrast accessibility fallbacks */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme="light"],
+  :root[data-theme="dark"] {
+    --bg-canvas: Canvas;
+    --bg-rail: Canvas;
+    --bg-surface: Canvas;
+    --bg-elevated: Canvas;
+    --bg-subtle: Canvas;
+    --text-ink: CanvasText;
+    --text-muted: GrayText;
+    --border-color: ButtonBorder;
+    --border-strong: ButtonBorder;
+    --accent: Highlight;
+    --accent-hover: Highlight;
+    --accent-ink: HighlightText;
+    --accent-soft: Canvas;
+    --focus-border: Highlight;
+    --user-bubble: Canvas;
+    --code-bg: Canvas;
+    --shadow-sm: none;
+    --shadow-composer: none;
+    --shadow-popover: none;
+  }
 }
 
 /* Configurable code / terminal monospace font presets */
@@ -332,4 +428,15 @@
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-ink);
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  caret-color: var(--accent);
 }

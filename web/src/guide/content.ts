@@ -23,11 +23,15 @@ export interface GuideGalleryCopy {
 }
 
 interface GuideCopy {
+  eyebrow: string;
   intro: string;
   startLink: string;
   launchTitle: string;
   launchHint: string;
   copyFailed: string;
+  copyExample: string;
+  themeToDark: string;
+  themeToLight: string;
   index: string;
   backToIndex: string;
   shortcutsHint: string;
@@ -37,11 +41,15 @@ interface GuideCopy {
 
 export const GUIDE_COPY: Record<Language, GuideCopy> = {
   "zh-CN": {
+    eyebrow: "本地工作台文档",
     intro: "从终端打开项目，和 Pi 对话，在右侧工作台查看文件、改动和生成的图片。",
     startLink: "开始第一个会话",
     launchTitle: "在项目目录的终端中运行",
     launchHint: "Pi Studio 会在默认浏览器中打开。",
     copyFailed: "请选中命令，手动复制。",
+    copyExample: "复制示例命令",
+    themeToDark: "切换到深色阅读模式",
+    themeToLight: "切换到浅色阅读模式",
     index: "查阅目录",
     backToIndex: "回到目录",
     shortcutsHint: "侧栏底部的键盘按钮也能打开快捷键速查。",
@@ -91,7 +99,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "继续之前的会话",
-            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。底色表示当前查看的会话。右侧标签显示「已加载」「未加载」「运行中」或「等待输入」。"
+            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。底色表示当前查看的会话；标题前的圆点区分已加载（实心）与未加载（空心），运行中或等待输入时右侧会显示状态标签。"
           },
           {
             title: "加载或卸载会话",
@@ -183,11 +191,15 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
     }
   },
   en: {
+    eyebrow: "Local Workbench Guide",
     intro: "Open a project from your terminal, chat with Pi, and inspect files, changes, and generated images in the workbench.",
     startLink: "Start your first chat",
     launchTitle: "Run in your project directory",
     launchHint: "Pi Studio opens in your default browser.",
     copyFailed: "Select the command and copy it manually.",
+    copyExample: "Copy example command",
+    themeToDark: "Switch to dark reading mode",
+    themeToLight: "Switch to light reading mode",
     index: "On this page",
     backToIndex: "Back to contents",
     shortcutsHint: "Use the keyboard button at the bottom of the sidebar to open the shortcut reference anytime.",
@@ -237,7 +249,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Continue an earlier chat",
-            text: "Search projects and chats in the sidebar, including your Pi CLI history. The highlight shows which chat you’re viewing. The label on the right shows whether it’s loaded, unloaded, running, or awaiting input."
+            text: "Search projects and chats in the sidebar, including your Pi CLI history. The highlight shows which chat you’re viewing. A dot before the title shows whether a chat is loaded (solid) or unloaded (hollow), and a right-side badge appears while running or awaiting input."
           },
           {
             title: "Load or unload a chat",

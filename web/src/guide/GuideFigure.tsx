@@ -32,8 +32,20 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <img src={src} alt={alt} width={width} height={height} loading={isOverview ? undefined : "lazy"} fetchpriority={isOverview ? "high" : undefined} />
-        <span class="guide-figure-action" aria-hidden="true"><SearchIcon />{copy.enlarge}</span>
+        <span class="guide-figure-stage">
+          <img
+            src={src}
+            alt={alt}
+            width={width}
+            height={height}
+            loading={isOverview ? undefined : "lazy"}
+            fetchpriority={isOverview ? "high" : undefined}
+          />
+        </span>
+        <span class="guide-figure-bar" aria-hidden="true">
+          <span class="guide-figure-title">{title}</span>
+          <span class="guide-figure-action"><SearchIcon size={13} />{copy.enlarge}</span>
+        </span>
       </button>
       <figcaption>{caption}</figcaption>
 
@@ -43,19 +55,26 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
           class="guide-image-dialog"
           aria-labelledby={titleId}
           {...({ closedby: "any" } as Record<string, string>)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) e.currentTarget.close();
+          }}
           onClose={() => setOpen(false)}
         >
-          <div class="guide-image-head">
-            <h1 id={titleId}>{title}</h1>
-            <div class="guide-image-actions">
-              <a href={src} target="_blank" rel="noopener noreferrer">{copy.original}</a>
-              <form method="dialog">
-                <button type="submit" aria-label={copy.close} autofocus><CloseIcon size={16} /></button>
-              </form>
+          <div class="guide-image-shell">
+            <div class="guide-image-head">
+              <h1 id={titleId}>{title}</h1>
+              <div class="guide-image-actions">
+                <a href={src} target="_blank" rel="noopener noreferrer">{copy.original}</a>
+                <form method="dialog">
+                  <button type="submit" aria-label={copy.close} autofocus><CloseIcon size={15} /></button>
+                </form>
+              </div>
             </div>
+            <div class="guide-image-frame">
+              <img src={src} alt={alt} width={width} height={height} />
+            </div>
+            <p>{caption}</p>
           </div>
-          <img src={src} alt={alt} width={width} height={height} />
-          <p>{caption}</p>
         </dialog>
       ) : null}
     </figure>

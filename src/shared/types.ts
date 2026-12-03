@@ -458,6 +458,7 @@ export type WsServerMessage =
   | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
       finishedAt: number; outcome: "completed" | "error" | "interrupted" }
   | { type: "service_stopping"; reason: string }
+  | { type: "config_updated"; scope: ConfigScope; resource: string; reloaded: number; deferred: number }
   | { type: "pong" };
 
 export interface DaemonInfo {
@@ -743,3 +744,306 @@ export type WsTerminalClientMessage =
   | { type: "input"; dataBase64: string }
   | { type: "resize"; cols: number; rows: number }
   | { type: "ping" };
+
+// === Configuration Control Plane (M2–M4) ===
+
+export type ConfigScope = "global" | "project";
+export type ConfigOrigin = "global" | "project" | "default";
+export type DefaultProjectTrust = "ask" | "always" | "never";
+
+export interface DualScopeSettingsPayload {
+  agentDir: string;
+  projectCwd?: string;
+  globalPath: string;
+  projectPath?: string;
+  global: Record<string, unknown>;
+  project: Record<string, unknown>;
+  effective: Record<string, unknown>;
+  sourceMap: Record<string, ConfigOrigin>;
+  trustStatus?: ProjectTrustNotice;
+  schemaInfo: {
+    source: "pi-install" | "bundled";
+    schemaVersion: string;
+    connectedPiVersion?: string;
+  };
+}
+
+export interface RawConfigPayload {
+  file: "settings" | "mcp" | "models" | "keybindings" | "theme";
+  scope: ConfigScope;
+  path: string;
+  exists: boolean;
+  rawText: string;
+  redacted: boolean;
+  schemaSource: "pi-install" | "bundled";
+  schemaVersion: string;
+  connectedPiVersion?: string;
+  errors: Array<{ path: string; message: string; code: string; severity: "error" | "warning" }>;
+  warnings: Array<{ path: string; message: string; code: string; severity: "error" | "warning" }>;
+}
+
+export interface TrustEntryRecord {
+  path: string;
+  decision: boolean;
+}
+
+export interface TrustStoreState {
+  entries: TrustEntryRecord[];
+  defaultProjectTrust: DefaultProjectTrust;
+}
+
+export interface RestoreInheritancePreview {
+  kind: "inherit_trusted" | "inherit_denied" | "fallback_default";
+  ancestorPath?: string;
+  defaultProjectTrust: DefaultProjectTrust;
+}
+
+export interface TrustAuditResource {
+  relPath: string;
+  kind: "file" | "dir";
+  preview?: string;
+  truncated?: boolean;
+  risks: string[];
+}
+
+export interface TrustStoreAudit {
+  projectPath: string;
+  ownDecision: boolean | null;
+  inheritedDecision: boolean | null;
+  inheritedFrom?: string;
+  effectiveDecision: "trusted" | "denied" | "untrusted";
+  defaultProjectTrust: DefaultProjectTrust;
+  restoreInheritancePreview: RestoreInheritancePreview;
+  resources: TrustAuditResource[];
+  truncatedResources?: boolean;
+}
+
+export interface ContextFileEntry {
+  id: string;
+  kind: "agents" | "system";
+  scope: "global" | "ancestor" | "project";
+  name: string;
+  path: string;
+  exists: boolean;
+  effective: boolean;
+  sizeBytes: number;
+  trustGated: boolean;
+  note?: string;
+}
+
+export interface ContextFilesPayload {
+  agentDir: string;
+  projectCwd?: string;
+  files: ContextFileEntry[];
+}
+
+export interface ContextFileContent {
+  entry: ContextFileEntry;
+  content: string;
+}
+
+export interface PackageResourceFilters {
+  extensions?: string[];
+  skills?: string[];
+  prompts?: string[];
+  themes?: string[];
+}
+
+export interface PackageEntryInfo {
+  source: string;
+  identity: string;
+  scope: ConfigScope;
+  kind: "npm" | "git" | "local" | "builtin";
+  installed: boolean;
+  installPath?: string;
+  version?: string;
+  filters: PackageResourceFilters;
+  discoveredResources?: {
+    extensions: string[];
+    skills: string[];
+    prompts: string[];
+    themes: string[];
+  };
+}
+
+export interface BuiltinPackageStatus {
+  id: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  scope: ConfigScope;
+}
+
+export interface PackagesOverviewPayload {
+  agentDir: string;
+  projectCwd?: string;
+  packages: PackageEntryInfo[];
+  builtins: BuiltinPackageStatus[];
+}
+
+export interface PackageRegistryItem {
+  name: string;
+  version: string;
+  description: string;
+  author?: string;
+  updatedAt?: string;
+  npmUrl?: string;
+  repoUrl?: string;
+}
+
+export interface PackageRegistryResult {
+  offline: boolean;
+  query: string;
+  page: number;
+  total: number;
+  packages: PackageRegistryItem[];
+}
+
+export type McpExposureMode = "codemode" | "deferred" | "direct" | "hidden" | "codemode-deferred";
+
+export interface McpServerEntryInfo {
+  name: string;
+  canonicalName: string;
+  scope: ConfigScope;
+  transport: "stdio" | "http" | "project_override";
+  enabled: boolean;
+  exposure: McpExposureMode;
+  managedPreset: boolean;
+  config: Record<string, unknown>;
+}
+
+export interface McpServersPayload {
+  agentDir: string;
+  projectCwd?: string;
+  globalAutoEnableCodemode: boolean;
+  projectAutoEnableCodemode?: boolean;
+  trustStatus?: ProjectTrustNotice;
+  servers: McpServerEntryInfo[];
+}
+
+export interface McpServerTestResult {
+  name: string;
+  ok: boolean;
+  state: string;
+  tools: Array<{ name: string; description?: string }>;
+  errors: string[];
+  durationMs: number;
+}
+
+export interface McpOAuthFlowState {
+  flowId: string;
+  serverName: string;
+  status: "running" | "waiting_input" | "completed" | "failed" | "cancelled";
+  authUrl?: string;
+  promptMessage?: string;
+  logLines: string[];
+  error?: string;
+}
+
+export type McpImportSourceKind =
+  | "claude-desktop"
+  | "claude-code"
+  | "cursor"
+  | "vscode"
+  | "codex"
+  | "opencode";
+
+export interface McpImportCandidate {
+  id: string;
+  source: McpImportSourceKind;
+  sourcePath: string;
+  name: string;
+  transport: "stdio" | "http" | "sse";
+  unsupportedSse: boolean;
+  needsManualReview: boolean;
+  collisionWith?: string;
+  detectedSecrets: Array<{ location: "env" | "headers"; key: string; suggestedEnvVar: string }>;
+  warnings: string[];
+  config: Record<string, unknown>;
+}
+
+export interface McpImportScanPayload {
+  sources: Array<{ source: McpImportSourceKind; label: string; path: string; found: boolean; count: number }>;
+  candidates: McpImportCandidate[];
+}
+
+export interface McpImportApplyItem {
+  id: string;
+  targetName?: string;
+  conflictPolicy: "skip" | "overwrite" | "rename";
+  convertSecretsToEnvRef: boolean;
+}
+
+export interface SkillEntryInfo {
+  id: string;
+  name: string;
+  description: string;
+  disableModelInvocation: boolean;
+  source: "global-pi" | "global-agents" | "project-pi" | "project-agents" | "package";
+  path: string;
+  dirName: string;
+  editable: boolean;
+  trustGated: boolean;
+  shadowedBy?: string;
+  validationWarnings: string[];
+  body: string;
+}
+
+export interface SkillsOverviewPayload {
+  agentDir: string;
+  projectCwd?: string;
+  skills: SkillEntryInfo[];
+  trustStatus?: ProjectTrustNotice;
+}
+
+export interface PromptTemplateEntry {
+  id: string;
+  fileName: string;
+  commandName: string;
+  description: string;
+  argumentHint?: string;
+  source: "global" | "project" | "package";
+  path: string;
+  editable: boolean;
+  trustGated: boolean;
+  body: string;
+}
+
+export interface PromptsOverviewPayload {
+  agentDir: string;
+  projectCwd?: string;
+  prompts: PromptTemplateEntry[];
+  trustStatus?: ProjectTrustNotice;
+}
+
+export interface KeybindingActionSchema {
+  id: string;
+  description: string;
+  defaultKeys?: string[];
+}
+
+export interface KeybindingsPayload {
+  agentDir: string;
+  path: string;
+  schemaSource: "pi-install" | "bundled";
+  schemaVersion: string;
+  actions: KeybindingActionSchema[];
+  bindings: Record<string, string | string[]>;
+}
+
+export interface ThemeSummary {
+  id: string;
+  name: string;
+  appearance?: string;
+  scope: ConfigScope;
+  path: string;
+  trustGated: boolean;
+  rawText: string;
+}
+
+export interface ThemesOverviewPayload {
+  agentDir: string;
+  projectCwd?: string;
+  themes: ThemeSummary[];
+  trustStatus?: ProjectTrustNotice;
+}

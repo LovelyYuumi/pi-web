@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
  * Windows paths are compared case-insensitively and with `/` separators.
  */
 export function normalizePathForCompare(p: string, platform: NodeJS.Platform = process.platform): string {
-  let out = p.replaceAll("\\", "/");
+  let out = platform === "win32" ? p.replaceAll("\\", "/") : p;
   // Collapse duplicate separators but keep a leading UNC `//`.
   const unc = out.startsWith("//");
   out = out.replace(/\/{2,}/g, "/");

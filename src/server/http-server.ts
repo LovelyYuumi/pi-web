@@ -27,7 +27,9 @@ import {
   upsertCustomProvider,
   writePiModelSettings
 } from "../pi/settings-store.js";
+import { McpAuthFlowManager } from "../pi/mcp-manager.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
+import { handleConfigRoute } from "./config-routes.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
 import { getPlatformCapabilities } from "../platform/index.js";
 import { pathsEqual } from "../platform/paths.js";
@@ -136,6 +138,7 @@ export class PiWebHttpServer {
   private readonly webTools: WebToolsManager;
   private readonly images: ImageGenerationManager;
   private readonly terminals: TerminalManager;
+  private readonly mcpAuthFlows: McpAuthFlowManager;
   private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
@@ -182,6 +185,10 @@ export class PiWebHttpServer {
     });
     this.terminals = options.terminals ?? new TerminalManager();
     this.images = new ImageGenerationManager(options.piBin, options.runtimes.options.agentDirOverride, options.runtimes.options.offline);
+    this.mcpAuthFlows = new McpAuthFlowManager({
+      piBin: options.piBin,
+      agentDirOverride: options.runtimes.options.agentDirOverride
+    });
     this.wsServer = new PiWebWsServer(
       options.auth,
       options.runtimes,
@@ -250,6 +257,7 @@ export class PiWebHttpServer {
     this.agents.cancel();
     this.webTools.cancel();
     this.images.cancel();
+    this.mcpAuthFlows.cancelAll();
     this.wsServer.closeAll();
     const s = this.server as http.Server & {
       closeIdleConnections?: () => void;
@@ -1488,6 +1496,27 @@ export class PiWebHttpServer {
         return;
       }
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (
+      await handleConfigRoute(
+        {
+          piBin: this.options.piBin,
+          piVersion: this.options.piVersion,
+          runtimes: this.options.runtimes,
+          wsServer: this.wsServer,
+          mcpAuthFlows: this.mcpAuthFlows,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        url,
+        path,
+        method
+      )
+    ) {
       return;
     }
 

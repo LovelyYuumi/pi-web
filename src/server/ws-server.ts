@@ -141,11 +141,18 @@ export class PiWebWsServer {
     });
   }
 
-  private broadcast(msg: WsServerMessage): void {
+  broadcast(msg: WsServerMessage): void {
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
-      if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.type !== "task_finished"
-        && msg.type !== "session_status" && msg.type !== "sessions_changed" && msg.sessionKey !== conn.sessionKey) {
+      if (
+        msg.type !== "service_stopping"
+        && msg.type !== "pong"
+        && msg.type !== "task_finished"
+        && msg.type !== "session_status"
+        && msg.type !== "sessions_changed"
+        && msg.type !== "config_updated"
+        && msg.sessionKey !== conn.sessionKey
+      ) {
         continue;
       }
 

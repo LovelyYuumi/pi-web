@@ -30,6 +30,7 @@
   },
   "files": [
     "dist",
+    "schemas/pi-1.8.0/*.schema.json",
     "extensions/agent-setup.js",
     "extensions/antigravity-policy.mjs",
     "extensions/image-generation.js",

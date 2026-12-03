@@ -4,6 +4,7 @@ import "./styles/app.css";
 import "./styles/navigation.css";
 import "./styles/palettes.css";
 import "./styles/tooltip.css";
+import "./styles/config.css";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { App } from "./App";
 

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
+import { inspectProjectTrust } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
 import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptToken } from "../shared/prompt-invocations.js";
 import {
@@ -1244,6 +1245,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return "deferred";
     }
     this.pendingReloadAfterIdle = false;
+    this.options.trustNotice = inspectProjectTrust(this.cwd, this.options.agentDir);
     const prevModel = this.model;
     const prevThinking = this.thinkingLevel;
     await this.startPiProcess();

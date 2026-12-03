@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload } from "@shared/types";
+import type { AppearancePrefs } from "../../lib/appearance";
+import { fetchMcpServers, fetchProjectTrustAudit } from "../../lib/config-api";
+import { uiText } from "../../lib/i18n";
+import { ImageGenerationSettings } from "../ImageGenerationSettings";
+import { ConfigNav } from "./ConfigNav";
+import { ContextFilesPanel } from "./ContextFilesPanel";
+import { CoreSettingsPanel } from "./CoreSettingsPanel";
+import { McpPanel } from "./McpPanel";
+import { CustomEndpointsPanel, ModelsPanel, ProvidersPanel } from "./ModelAuthPanels";
+import { PackagesPanel } from "./PackagesPanel";
+import { PromptsPanel } from "./PromptsPanel";
+import { ScopeBar } from "./ScopeBar";
+import { SkillsPanel } from "./SkillsPanel";
+import { AppearancePanel, ServicePanel } from "./StudioPanels";
+import { TrustPanel } from "./TrustPanel";
+import { TuiAdvancedPanel } from "./TuiAdvancedPanel";
+import {
+  CONFIG_PANELS,
+  type ActiveProjectSummary,
+  type ConfigPanelId,
+  type NotifyFn
+} from "./types";
+
+interface ConfigWorkspaceProps {
+  open: boolean;
+  activePanel: ConfigPanelId;
+  onSelectPanel: (panel: ConfigPanelId) => void;
+  onClose: () => void;
+  appearance: AppearancePrefs;
+  osDark: boolean;
+  quotas?: ProviderQuotasPayload | null;
+  onRefreshQuotas?: (force?: boolean) => void;
+  onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
+  onResetAppearance: () => void;
+  onConfigSynced: (payload?: ModelConfigPayload) => void;
+  onServiceStopped: () => void;
+  onRestartService?: (force: boolean) => Promise<void>;
+  serviceRestarting?: boolean;
+  activeProject: ActiveProjectSummary | null;
+  projectTrustStatus?: ProjectTrustNotice | null;
+  onNotify: NotifyFn;
+}
+
+const PANELS_WITH_JSON_MODE = new Set<ConfigPanelId>(["core", "mcp", "custom", "tui"]);
+
+export function ConfigWorkspace({
+  open,
+  activePanel,
+  onSelectPanel,
+  onClose,
+  appearance,
+  osDark,
+  quotas,
+  onRefreshQuotas,
+  onChangeAppearance,
+  onResetAppearance,
+  onConfigSynced,
+  onServiceStopped,
+  onRestartService,
+  serviceRestarting = false,
+  activeProject,
+  projectTrustStatus,
+  onNotify
+}: ConfigWorkspaceProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [scope, setScope] = useState<ConfigScope>("global");
+  const [editorMode, setEditorMode] = useState<"form" | "json">("form");
+  const [mcpCount, setMcpCount] = useState(0);
+  const [trustSummary, setTrustSummary] = useState<ProjectTrustNotice | null | undefined>(projectTrustStatus);
+
+  useEffect(() => {
+    setTrustSummary(projectTrustStatus);
+  }, [projectTrustStatus]);
+
+  // Reset scope to global if the active project disappears
+  useEffect(() => {
+    if (!activeProject && scope === "project") {
+      setScope("global");
+    }
+  }, [activeProject, scope]);
+
+  // Esc from workspace returns to Chat unless a nested <dialog> or text input has focus
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector("dialog[open]")) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      e.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  const activeProjectId = activeProject?.projectId ?? null;
+  const badgeSeqRef = useRef(0);
+  const [visitedPanels, setVisitedPanels] = useState(() => new Set<ConfigPanelId>([activePanel]));
+
+  useEffect(() => {
+    setVisitedPanels((prev) => {
+      if (prev.has(activePanel)) return prev;
+      const next = new Set(prev);
+      next.add(activePanel);
+      return next;
+    });
+  }, [activePanel]);
+
+  const refreshBadges = useCallback(async () => {
+    const seq = ++badgeSeqRef.current;
+    try {
+      const mcp = await fetchMcpServers(activeProjectId);
+      if (seq !== badgeSeqRef.current) return;
+      setMcpCount(mcp.servers.length);
+      if (mcp.trustStatus) setTrustSummary(mcp.trustStatus);
+      else if (activeProjectId) {
+        const audit = await fetchProjectTrustAudit(activeProjectId);
+        if (seq !== badgeSeqRef.current) return;
+        setTrustSummary({
+          status:
+            audit.effectiveDecision === "trusted"
+              ? "saved_approved"
+              : audit.effectiveDecision === "denied"
+                ? "saved_denied"
+                : "untrusted_skipped",
+          hasProtectedResources: audit.resources.length > 0,
+          resources: audit.resources.map((r) => r.relPath)
+        });
+      }
+    } catch {
+      // keep existing badges
+    }
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    if (open) void refreshBadges();
+  }, [open, refreshBadges]);
+
+  const panelMeta = useMemo(
+    () => CONFIG_PANELS.find((p) => p.id === activePanel) ?? CONFIG_PANELS[0]!,
+    [activePanel]
+  );
+
+  const supportsJsonToggle = PANELS_WITH_JSON_MODE.has(activePanel);
+  const effectiveScope: ConfigScope =
+    panelMeta.scopeMode === "dual-scope" && activeProject ? scope : "global";
+
+  const projectUntrusted = Boolean(
+    activeProject &&
+      trustSummary?.hasProtectedResources &&
+      trustSummary.status !== "saved_approved" &&
+      trustSummary.status !== "global_always"
+  );
+
+  const handleTrustRequired = () => {
+    void refreshBadges();
+    onConfigSynced();
+  };
+
+  return (
+    <div class="config-ws-shell config-ws-host" hidden={!open}>
+      <div class="config-workspace" role="region" aria-label={uiText("Pi Studio 配置中心")}>
+      <ConfigNav
+        activePanel={activePanel}
+        searchQuery={searchQuery}
+        onChangeSearch={setSearchQuery}
+        onSelectPanel={(id) => {
+          onSelectPanel(id);
+          setEditorMode("form");
+        }}
+        onBackToChat={onClose}
+        projectUntrusted={projectUntrusted}
+        mcpCount={mcpCount}
+      />
+
+      <div class="cfg-main-col">
+        <header class="cfg-header">
+          <div class="cfg-header-title-wrap">
+            <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
+            <p class="cfg-header-sub">{uiText(panelMeta.subtitle)}</p>
+          </div>
+
+          <ScopeBar
+            scopeMode={panelMeta.scopeMode}
+            scope={effectiveScope}
+            project={activeProject}
+            trustStatus={trustSummary}
+            onChangeScope={setScope}
+            onOpenTrustAudit={() => onSelectPanel("trust")}
+            editorMode={supportsJsonToggle ? editorMode : undefined}
+            onChangeEditorMode={supportsJsonToggle ? setEditorMode : undefined}
+          />
+        </header>
+
+        <div class="cfg-scroll-body">
+          {visitedPanels.has(activePanel) || open ? (
+            <>
+              <div hidden={activePanel !== "appearance"}>
+                {(activePanel === "appearance" || visitedPanels.has("appearance")) ? (
+                  <AppearancePanel
+                    appearance={appearance}
+                    osDark={osDark}
+                    onChangeAppearance={onChangeAppearance}
+                    onResetAppearance={onResetAppearance}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "service"}>
+                {(activePanel === "service" || visitedPanels.has("service")) ? (
+                  <ServicePanel
+                    serviceRestarting={serviceRestarting}
+                    onRestartService={onRestartService}
+                    onServiceStopped={onServiceStopped}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "images"}>
+                {(activePanel === "images" || visitedPanels.has("images")) ? (
+                  <div class="cfg-panel-inner">
+                    <ImageGenerationSettings onOpenProviders={() => onSelectPanel("providers")} />
+                  </div>
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "models"}>
+                {(activePanel === "models" || visitedPanels.has("models")) ? (
+                  <ModelsPanel
+                    onConfigSynced={onConfigSynced}
+                    onNotify={onNotify}
+                    onOpenProviders={() => onSelectPanel("providers")}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "providers"}>
+                {(activePanel === "providers" || visitedPanels.has("providers")) ? (
+                  <ProvidersPanel
+                    quotas={quotas}
+                    onRefreshQuotas={onRefreshQuotas}
+                    onConfigSynced={onConfigSynced}
+                    onNotify={onNotify}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "custom"}>
+                {(activePanel === "custom" || visitedPanels.has("custom")) ? (
+                  <CustomEndpointsPanel
+                    editorMode={editorMode}
+                    onRefreshQuotas={onRefreshQuotas}
+                    onConfigSynced={onConfigSynced}
+                    onNotify={onNotify}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "core"}>
+                {(activePanel === "core" || visitedPanels.has("core")) ? (
+                  <CoreSettingsPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    editorMode={editorMode}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                    onConfigChanged={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "trust"}>
+                {(activePanel === "trust" || visitedPanels.has("trust")) ? (
+                  <TrustPanel
+                    project={activeProject}
+                    onNotify={onNotify}
+                    onTrustUpdated={() => {
+                      void refreshBadges();
+                      onConfigSynced();
+                    }}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "context"}>
+                {(activePanel === "context" || visitedPanels.has("context")) ? (
+                  <ContextFilesPanel
+                    project={activeProject}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "packages"}>
+                {(activePanel === "packages" || visitedPanels.has("packages")) ? (
+                  <PackagesPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                    onOpenModels={() => onSelectPanel("models")}
+                    onConfigSynced={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "mcp"}>
+                {(activePanel === "mcp" || visitedPanels.has("mcp")) ? (
+                  <McpPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    editorMode={editorMode}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                    onServersLoaded={setMcpCount}
+                    onConfigChanged={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "skills"}>
+                {(activePanel === "skills" || visitedPanels.has("skills")) ? (
+                  <SkillsPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                    onConfigChanged={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "prompts"}>
+                {(activePanel === "prompts" || visitedPanels.has("prompts")) ? (
+                  <PromptsPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                    onConfigChanged={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "tui"}>
+                {(activePanel === "tui" || visitedPanels.has("tui")) ? (
+                  <TuiAdvancedPanel
+                    scope={effectiveScope}
+                    project={activeProject}
+                    editorMode={editorMode}
+                    onNotify={onNotify}
+                    onTrustRequired={handleTrustRequired}
+                  />
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+      </div>
+    </div>
+  );
+}

@@ -723,6 +723,12 @@ export class RuntimeManager {
   }
 
   async refreshAfterAuthOrModelsChange(): Promise<{ reloaded: number; deferred: number }> {
+    for (const record of this.projects.values()) {
+      for (const fr of record.folderRecords.values()) {
+        fr.folder.trustNotice = inspectProjectTrust(fr.folder.path, this.options.agentDirOverride);
+      }
+      this.syncProjectPrimaryFolder(record);
+    }
     let reloaded = 0;
     let deferred = 0;
     const tasks = Array.from(this.runtimes.values()).map(async (rt) => {

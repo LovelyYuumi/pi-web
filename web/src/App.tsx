@@ -1,5 +1,5 @@
 import { serverText, uiText, useLanguage } from "./lib/i18n";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isSessionLoaded } from "@shared/types";
 import type {
   ExtensionDialogResponsePayload,
@@ -19,7 +19,8 @@ import { Composer } from "./components/Composer";
 import { HeaderBar } from "./components/HeaderBar";
 import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
-import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { ConfigWorkspace } from "./components/config/ConfigWorkspace";
+import type { ConfigPanelId } from "./components/config/types";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -56,6 +57,7 @@ import {
   createProject,
   deleteProject,
   exchangeAuthCode,
+  fetchModelConfig,
   fetchProjects,
   fetchProjectSessions,
   fetchProviderQuotas,
@@ -152,10 +154,13 @@ export function App() {
     open: false,
     mode: "create"
   });
-  const [settingsModal, setSettingsModal] = useState<{ open: boolean; tab: SettingsTab }>({
-    open: false,
-    tab: "appearance"
-  });
+  const [workspaceView, setWorkspaceView] = useState<"chat" | "config">("chat");
+  const [configPanel, setConfigPanel] = useState<ConfigPanelId>("appearance");
+  const openConfigPanel = (panel: ConfigPanelId) => {
+    closeDrawer();
+    setConfigPanel(panel);
+    setWorkspaceView("config");
+  };
   const [serviceStopped, setServiceStopped] = useState(false);
   const [staleService, setStaleService] = useState<{ detected: boolean; canRestart: boolean }>({
     detected: false,
@@ -440,7 +445,11 @@ export function App() {
       } else if (action === "new_session") {
         void handleNewSession();
       } else if (action === "open_settings") {
-        setSettingsModal({ open: true, tab: "appearance" });
+        if (workspaceView === "config") {
+          setWorkspaceView("chat");
+        } else {
+          openConfigPanel(configPanel);
+        }
       } else if (action === "toggle_theme") {
         toggleQuickTheme();
       } else if (action === "show_shortcuts") {
@@ -695,6 +704,24 @@ export function App() {
         if (msg.type === "sessions_changed") {
           if (msg.projectId) void refreshSessionsList(msg.projectId);
           else void refreshAllProjectsAndSessions();
+          return;
+        }
+        if (msg.type === "config_updated") {
+          void fetchModelConfig()
+            .then((payload) =>
+              setSnapshot((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      enabledModels: payload.settings.enabledModels,
+                      availableModels: payload.availableModels
+                    }
+                  : prev
+              )
+            )
+            .catch(() => {});
+          void refreshAllProjectsAndSessions();
+          if (currentProjectId) void refreshSessionsList(currentProjectId);
           return;
         }
         if (msg.type === "session_status") {
@@ -1029,7 +1056,7 @@ export function App() {
       const msg = err instanceof Error ? err.message : uiText("重启服务失败");
       pushToast(msg, "error");
       if (err instanceof ApiError && err.status === 409) {
-        setSettingsModal({ open: true, tab: "service" });
+        openConfigPanel("service");
       }
     } finally {
       restartingRef.current = false;
@@ -1168,6 +1195,13 @@ export function App() {
   }
 
   const currentProject = projects.find((p) => p.projectId === currentProjectId);
+  const activeProjectSummary = useMemo(
+    () =>
+      currentProject
+        ? { projectId: currentProject.projectId, name: currentProject.name, cwd: currentProject.cwd }
+        : null,
+    [currentProject?.projectId, currentProject?.name, currentProject?.cwd]
+  );
   const modalProject =
     projectModal.mode === "manage"
       ? projects.find((p) => p.projectId === projectModal.projectId) || currentProject || null
@@ -1236,7 +1270,8 @@ export function App() {
   const shellClasses = [
     "app-shell",
     !sidebarOpen ? "sidebar-collapsed" : "",
-    workbenchOpen ? "workbench-open" : "workbench-closed"
+    workbenchOpen ? "workbench-open" : "workbench-closed",
+    workspaceView === "config" ? "config-open" : ""
   ]
     .filter(Boolean)
     .join(" ");
@@ -1267,7 +1302,7 @@ export function App() {
         onOpenManageProject={(proj) =>
           setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
         }
-        onOpenSettings={() => setSettingsModal({ open: true, tab: "appearance" })}
+        onOpenSettings={() => openConfigPanel("appearance")}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
       />
@@ -1295,7 +1330,7 @@ export function App() {
           quotasLoading={quotasLoading}
           onEnsureFreshQuotas={ensureFreshQuotas}
           onRefreshQuotas={() => void refreshQuotas(true)}
-          onOpenProviderSettings={() => setSettingsModal({ open: true, tab: "providers" })}
+          onOpenProviderSettings={() => openConfigPanel("providers")}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleWorkbench={toggleWorkbench}
           onToggleTheme={toggleQuickTheme}
@@ -1307,7 +1342,7 @@ export function App() {
               pushToast(err instanceof Error ? err.message : uiText("重命名失败"), "error");
             }
           }}
-          onOpenServiceDialog={() => setSettingsModal({ open: true, tab: "service" })}
+          onOpenServiceDialog={() => openConfigPanel("service")}
         />
 
         {staleService.detected ? (
@@ -1491,7 +1526,7 @@ export function App() {
               pushToast(err instanceof Error ? err.message : uiText("压缩上下文失败"), "error");
             }
           }}
-          onOpenModelSettings={() => setSettingsModal({ open: true, tab: "models" })}
+          onOpenModelSettings={() => openConfigPanel("models")}
         />
       </main>
 
@@ -1625,31 +1660,49 @@ export function App() {
         onDeleteProject={handleDeleteProject}
       />
 
-      <SettingsModal
-        open={settingsModal.open}
-        initialTab={settingsModal.tab}
+      <ConfigWorkspace
+        open={workspaceView === "config"}
+        activePanel={configPanel}
+        onSelectPanel={setConfigPanel}
+        onClose={() => setWorkspaceView("chat")}
         appearance={appearance}
         osDark={osDark}
         quotas={quotas}
         onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
         onChangeAppearance={updateAppearance}
         onResetAppearance={resetAppearance}
-        onClose={() => setSettingsModal((prev) => ({ ...prev, open: false }))}
         onConfigSynced={(payload) => {
-          if (!payload) return;
-          setSnapshot((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  enabledModels: payload.settings.enabledModels,
-                  availableModels: payload.availableModels
-                }
-              : prev
-          );
+          if (payload) {
+            setSnapshot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    enabledModels: payload.settings.enabledModels,
+                    availableModels: payload.availableModels
+                  }
+                : prev
+            );
+            return;
+          }
+          void fetchModelConfig()
+            .then((next) =>
+              setSnapshot((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      enabledModels: next.settings.enabledModels,
+                      availableModels: next.availableModels
+                    }
+                  : prev
+              )
+            )
+            .catch(() => {});
         }}
         onServiceStopped={() => setServiceStopped(true)}
         onRestartService={handleRestartService}
         serviceRestarting={serviceRestarting}
+        activeProject={activeProjectSummary}
+        projectTrustStatus={currentProject?.trustNotice}
         onNotify={pushToast}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

@@ -1,0 +1,798 @@
+/* Pi Studio M2–M4 Full-Width Configuration Workspace (Architectural Jade + @container responsiveness) */
+
+/* Keep Chat DOM mounted (preserving drafts, scroll & WS state) while ConfigWorkspace owns viewport */
+.app-shell.config-open {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.app-shell.config-open > .sidebar,
+.app-shell.config-open > .main-pane,
+.app-shell.config-open > .workbench-resizer,
+.app-shell.config-open > .workbench-pane {
+  display: none !important;
+}
+
+.app-shell.config-open > .config-ws-host {
+  grid-column: 1;
+  grid-row: 1;
+  height: 100dvh;
+  container-type: inline-size;
+  container-name: config-ws;
+  min-width: 0;
+}
+
+.config-ws-host[hidden] {
+  display: none !important;
+}
+
+.config-workspace {
+  position: relative;
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-ink);
+  overflow: hidden;
+}
+
+.config-workspace[hidden] {
+  display: none !important;
+}
+
+/* Left Navigation Rail */
+.cfg-nav-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border-color);
+  padding: 14px 12px 16px;
+  gap: 12px;
+}
+
+.cfg-nav-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cfg-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-micro), border-color var(--dur-micro);
+}
+
+.cfg-back-btn:hover {
+  background: var(--hover-tint);
+  border-color: var(--border-strong);
+}
+
+.cfg-nav-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+}
+
+.cfg-nav-search:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+.cfg-nav-search input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-ink);
+  font-size: 13px;
+  outline: none;
+}
+
+.cfg-nav-groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-right: 2px;
+}
+
+.cfg-nav-group-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0 8px 4px;
+  letter-spacing: 0.01em;
+}
+
+.cfg-nav-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cfg-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-ink);
+  font-size: 13.5px;
+  font-weight: 450;
+  cursor: pointer;
+  transition: background var(--dur-micro), color var(--dur-micro);
+}
+
+.cfg-nav-btn:hover {
+  background: var(--hover-tint);
+}
+
+.cfg-nav-btn[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.cfg-nav-btn-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cfg-nav-btn-left span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cfg-nav-badge {
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cfg-nav-badge.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+/* Main Workspace Content Column */
+.cfg-main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-canvas);
+}
+
+/* Workspace Header + Fixed 3-Tier Contextual Scope Slot */
+.cfg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 28px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-canvas);
+  flex-shrink: 0;
+  min-height: 68px;
+}
+
+.cfg-header-title-wrap {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cfg-header-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.cfg-header-sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* Contextual Scope Slot stays visually stable across all 14 panels & locales */
+.cfg-scope-slot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-shrink: 0;
+  min-height: 38px;
+}
+
+.cfg-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cfg-scope-segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  gap: 2px;
+}
+
+.cfg-scope-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 185px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--dur-micro), color var(--dur-micro);
+}
+
+.cfg-scope-seg-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cfg-scope-seg-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+.cfg-scope-seg-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.cfg-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-rail);
+  gap: 2px;
+}
+
+.cfg-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cfg-mode-btn.is-active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Body Scroller */
+.cfg-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 28px 36px;
+}
+
+.cfg-panel-inner {
+  max-width: 980px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Trust & Status Banners */
+.cfg-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--border-color);
+  background: var(--bg-rail);
+}
+
+.cfg-banner.is-warn {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 32%, transparent);
+  color: var(--warn);
+}
+
+.cfg-banner.is-danger {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 32%, transparent);
+  color: var(--danger);
+}
+
+.cfg-banner.is-accent {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+
+.cfg-banner-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.cfg-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Calm Flat Sections */
+.cfg-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cfg-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.cfg-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cfg-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 620;
+  color: var(--text-ink);
+}
+
+.cfg-section-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+/* Field Grids & Source Badges */
+.cfg-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+
+.cfg-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+.cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cfg-field.is-span-2 {
+  grid-column: span 2;
+}
+
+.cfg-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.cfg-field-label {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--text-ink);
+}
+
+.cfg-field-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.cfg-origin-pill {
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  white-space: nowrap;
+}
+
+.cfg-origin-pill.is-project {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.cfg-origin-pill.is-global {
+  background: var(--bg-rail);
+  color: var(--text-ink);
+}
+
+.cfg-origin-pill.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.cfg-input,
+.cfg-textarea,
+.cfg-select {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 8px 10px;
+  outline: none;
+  transition: border-color var(--dur-micro), box-shadow var(--dur-micro);
+}
+
+.cfg-input.is-mono,
+.cfg-textarea.is-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.cfg-input:focus,
+.cfg-textarea:focus,
+.cfg-select:focus {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+/* Modern Web Guidance: validate only after interaction */
+.cfg-input:user-invalid,
+.cfg-textarea:user-invalid {
+  border-color: var(--danger);
+}
+
+.cfg-input[aria-invalid="true"],
+.cfg-textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.cfg-field-error {
+  font-size: 12.5px;
+  color: var(--danger);
+  line-height: 1.4;
+}
+
+.cfg-field-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.cfg-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+/* Flat Resource List & Split Master-Detail */
+.cfg-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.cfg-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cfg-list-row:last-child {
+  border-bottom: none;
+}
+
+.cfg-list-row.is-selected {
+  background: var(--accent-soft);
+}
+
+.cfg-list-row-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cfg-list-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 580;
+}
+
+.cfg-list-row-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cfg-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.cfg-split {
+  display: grid;
+  grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* Code / JSON / Markdown Monospaced Box */
+.cfg-code-editor {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 340px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--code-bg);
+  color: var(--text-ink);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  tab-size: 2;
+  outline: none;
+}
+
+.cfg-code-editor:focus {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+.cfg-pre-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--code-bg);
+  color: var(--text-ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  max-height: 220px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Sticky Save Footer inside panels */
+.cfg-sticky-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  z-index: 4;
+}
+
+/* Native <dialog> Modal (McpImportModal etc.) */
+dialog.cfg-import-dialog {
+  max-width: min(840px, 94vw);
+  width: 100%;
+  max-height: 88dvh;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  color: var(--text-ink);
+  box-shadow: var(--shadow-popover);
+  overscroll-behavior: contain;
+  overflow: hidden;
+}
+
+dialog.cfg-import-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.cfg-import-dialog::backdrop {
+  background: var(--backdrop-scrim);
+}
+
+.cfg-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.cfg-dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cfg-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-rail);
+}
+
+/* Narrow Container Responsiveness (768px–960px + mobile) */
+@container config-ws (max-width: 960px) {
+  .config-workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .cfg-nav-rail {
+    border-right: none;
+    border-bottom: 1px solid var(--border-color);
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .cfg-nav-groups {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 8px;
+    padding-bottom: 2px;
+  }
+
+  .cfg-nav-group-label {
+    display: none;
+  }
+
+  .cfg-nav-items {
+    flex-direction: row;
+    gap: 4px;
+  }
+
+  .cfg-nav-btn {
+    width: auto;
+    white-space: nowrap;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+
+  .cfg-header {
+    padding: 12px 18px;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .cfg-scope-slot {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .cfg-scroll-body {
+    padding: 16px 18px 28px;
+  }
+
+  .cfg-grid-2,
+  .cfg-grid-3,
+  .cfg-split {
+    grid-template-columns: 1fr;
+  }
+
+  .cfg-field.is-span-2 {
+    grid-column: span 1;
+  }
+}

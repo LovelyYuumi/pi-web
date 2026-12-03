@@ -20,7 +20,7 @@
 
 Pi 继续负责 Agent 循环、模型调用、工具运行、上下文管理和原生 JSONL 会话。Pi Studio 通过官方 `pi --mode rpc` 驱动 Pi，把对话、会话历史和项目文件放进本机浏览器。你已配置的模型、账号、技能、扩展与会话可以继续使用。想直接使用 Pi 时，照常运行 `pi`。 [Pi RPC 文档](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md)
 
-工作台带来的常驻开销是一个本地 Node.js 守护进程和浏览器界面。会话按需启动 Pi RPC 子进程，空闲进程默认 15 分钟后回收。正常 Web 会话还会加载随包提供的生图和 Antigravity 策略扩展。额外的 CLI、MCP 和浏览器组件从各自的设置入口启用。
+工作台带来的常驻开销是一个本地 Node.js 守护进程和浏览器界面。会话按需启动 Pi RPC 子进程，空闲进程默认 15 分钟后回收。正常 Web 会话还会加载随包提供的生图和 Antigravity 策略扩展。全屏**配置中心**（`⌘,`）统一管理 Pi 的全局与项目配置、项目信任审计、`AGENTS.md` 上下文链、Pi 包与 `builtin:*` 能力开关、通用 MCP 控制中心（含多工具一键导入与单服测试）、Skill、提示词模板、快捷键与主题。额外的 CLI、MCP 和浏览器组件均按需安装或启用。
 
 | 使用方式 | 会加载或安装什么 |
 | --- | --- |

@@ -9,6 +9,13 @@
 - 开始支持 macOS、Linux 和 Windows 三个系统：新增 `install.ps1`（PowerShell 一行命令安装），CI 在三个系统和 Node 20、22 上运行。
 - 交互终端和登录流程改用可选依赖 `@lydell/node-pty`（含 Windows ConPTY，无需 Python）。macOS 和 Linux 上它不可用时回退到 `python3`，都不可用时终端入口会说明原因，对话和工作台不受影响。「设置 → 本地服务」显示当前运行环境和终端后端。
 - 文件树的「在访达中打开」扩展到 Windows 和 Linux，菜单按系统显示为「在资源管理器中显示」或「在文件管理器中打开」。添加项目目录时，Windows 和 Linux 也可使用系统的目录选择框，Windows 的网页目录选择器会列出各盘符。
+- 新增 **全屏配置控制中心**（按 `工作台 / 模型与认证 / Pi 核心与安全 / 扩展与生态` 四组 14 个面板组织，保留对话输入草稿与滚动位置）：
+  - **上下文作用域栏与双作用域管理**：支持 `全局 ~/.pi` 与 `当前项目 (.pi/*)` 双向读取与局部覆写，标注配置来源并支持一键「恢复继承全局」。
+  - **Pi `1.8.0` JSON Schema 校验与脱敏**：内置 Pi `1.8.0` 五套官方 Schema（`settings` / `mcp` / `models` / `keybindings` / `theme`），严格锁定 `auth.json`/`mcp-auth.json`（403），`models.json` 与 `mcp.json` 凭据脱敏为占位符并在保存时原位回填。
+  - **项目信任可视化审计**：展示 `.pi/*` 与 `.agents/skills` 风险标签及脱敏内容预览，支持「信任 / 拒绝信任 / 恢复继承（含继承结果实时预览）」与 `defaultProjectTrust` 管理。
+  - **上下文与系统提示词链**：查看与编辑 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 祖先链路及全局/项目 `SYSTEM.md`、`APPEND_SYSTEM.md`。
+  - **包管理、MCP 控制中心与六端迁移**：支持 `pi install/remove/update`、`builtin:*` 开关、`pi config` 资源筛选与 npm 社区搜索；支持全局/项目 `mcp.json`、单服隔离「测试连接」、OAuth PTY 登录、`mcp.log` 查看及从 Claude Desktop / Claude Code / Cursor / VS Code / Codex / OpenCode 一键迁移（默认 `enabled: false` 与 Pi `1.8.0` `command`/`args` 自动拆分）。
+  - **Skills、提示词模板与 TUI 高级设置**：支持多来源 `SKILL.md` Frontmatter 校验与遮蔽提示、`prompts/*.md` 参数展开实时预览、`keybindings.json` 及 `themes/*.json` 编辑器。
 - 新增 `GET /api/platform/capabilities`，返回服务端系统、终端后端、文件管理器类型以及随 Pi 版本变化的功能开关。
 
 ### 改进

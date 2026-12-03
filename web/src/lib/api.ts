@@ -46,17 +46,19 @@ export class ApiError extends Error {
   readonly status: number;
   readonly isRouteNotFound: boolean;
   readonly isUnauthorized: boolean;
+  readonly payload?: unknown;
 
   constructor(
     message: string,
     status: number,
-    opts?: { isRouteNotFound?: boolean; isUnauthorized?: boolean }
+    opts?: { isRouteNotFound?: boolean; isUnauthorized?: boolean; payload?: unknown }
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.isRouteNotFound = Boolean(opts?.isRouteNotFound);
     this.isUnauthorized = Boolean(opts?.isUnauthorized);
+    this.payload = opts?.payload;
   }
 }
 
@@ -72,7 +74,7 @@ export function setApiErrorListeners(listeners: {
   apiErrorListeners = listeners;
 }
 
-async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
     ...(init.headers as Record<string, string> | undefined)
@@ -92,14 +94,19 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
       throw new ApiError(
         uiText("本地后台服务版本过旧（缺少该接口），请在终端运行 piw restart 重启服务后刷新页面"),
         404,
-        { isRouteNotFound: true }
+        { isRouteNotFound: true, payload: data }
       );
     }
     if (res.status === 401 && url !== "/api/auth/exchange") {
       apiErrorListeners.onUnauthorized?.();
-      throw new ApiError(serverText(rawErr) || uiText("访问凭证已失效，请重新连接"), 401, { isUnauthorized: true });
+      throw new ApiError(serverText(rawErr) || uiText("访问凭证已失效，请重新连接"), 401, {
+        isUnauthorized: true,
+        payload: data
+      });
     }
-    throw new ApiError(serverText(rawErr) || uiText("请求失败 ({0})", res.status), res.status);
+    throw new ApiError(serverText(rawErr) || uiText("请求失败 ({0})", res.status), res.status, {
+      payload: data
+    });
   }
   return data as T;
 }

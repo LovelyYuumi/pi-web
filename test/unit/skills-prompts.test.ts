@@ -1,0 +1,118 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  deletePromptTemplate,
+  expandPromptTemplate,
+  listPromptsOverview,
+  tokenizePromptArgs,
+  upsertPromptTemplate
+} from "../../src/pi/prompts-store.js";
+import { deleteSkill, listSkillsOverview, upsertSkill, validateSkillFrontmatter } from "../../src/pi/skills-store.js";
+import { listPackagesOverview, updatePackageFilters } from "../../src/pi/package-manager.js";
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()!();
+});
+
+describe("Skills & Prompt Templates stores", () => {
+  it("validates skill frontmatter and tracks global vs project shadowing", () => {
+    expect(validateSkillFrontmatter("Bad_Name", "desc")).toHaveLength(1);
+    expect(validateSkillFrontmatter("good-skill", "")).toHaveLength(1);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skills-unit-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const agentDir = path.join(tmp, "agent");
+    const projectCwd = path.join(tmp, "proj");
+    fs.mkdirSync(projectCwd, { recursive: true });
+
+    upsertSkill({
+      scope: "global",
+      dirName: "audit-auth",
+      name: "audit-auth",
+      description: "Global skill",
+      body: "# Global Body",
+      agentDirOverride: agentDir
+    });
+    const afterProj = upsertSkill({
+      scope: "project",
+      dirName: "audit-auth",
+      name: "audit-auth",
+      description: "Project override skill",
+      disableModelInvocation: true,
+      body: "# Project Body",
+      agentDirOverride: agentDir,
+      projectCwd
+    });
+
+    expect(afterProj.trustRequired).toBe(true);
+    const overview = listSkillsOverview(agentDir, projectCwd);
+    const globalItem = overview.skills.find((s) => s.source === "global-pi")!;
+    const projItem = overview.skills.find((s) => s.source === "project-pi")!;
+    expect(globalItem.dirName).toBe("audit-auth");
+    expect(globalItem.id).toContain("audit-auth");
+    expect(globalItem.shadowedBy).toBeUndefined();
+    expect(projItem.dirName).toBe("audit-auth");
+    expect(projItem.shadowedBy).toBe(globalItem.path);
+    expect(projItem.disableModelInvocation).toBe(true);
+
+    const afterDel = deleteSkill({ scope: "project", dirName: "audit-auth", agentDirOverride: agentDir, projectCwd });
+    expect(afterDel.skills.some((s) => s.source === "project-pi")).toBe(false);
+  });
+
+  it("tokenizes quotes safely without breaking apostrophes and expands prompt arguments", () => {
+    expect(tokenizePromptArgs(`Button "with spaces" it's`)).toEqual(["Button", "with spaces", "it's"]);
+    const rendered = expandPromptTemplate(
+      "Comp=$1 Focus=${2:-style} Slice=${@:3:1} Rest=${@:2} All=$ARGUMENTS DefaultEmpty=${@:-none}",
+      `Card "a11y check" src/Card.tsx extra`
+    );
+    expect(rendered).toBe(
+      "Comp=Card Focus=a11y check Slice=src/Card.tsx Rest=a11y check src/Card.tsx extra All=Card a11y check src/Card.tsx extra DefaultEmpty=Card a11y check src/Card.tsx extra"
+    );
+    expect(expandPromptTemplate("Comp=$1 Focus=${2:-style} Empty=${@:-none}", "Card")).toBe("Comp=Card Focus=style Empty=Card");
+    expect(expandPromptTemplate("Empty=${@:-none} Args=${ARGUMENTS:-none}", "")).toBe("Empty=none Args=none");
+    // Must not recursively expand `$2` contained inside substituted `$1`
+    expect(expandPromptTemplate("First=$1 Second=$2 Args=$ARGUMENTS", `"$2" literal`)).toBe(
+      "First=$2 Second=literal Args=$2 literal"
+    );
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-prompts-unit-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const agentDir = path.join(tmp, "agent");
+    upsertPromptTemplate({
+      scope: "global",
+      fileName: "check",
+      description: "Check target",
+      argumentHint: "<target>",
+      body: "Check $1 carefully.",
+      agentDirOverride: agentDir
+    });
+    expect(listPromptsOverview(agentDir).prompts.map((p) => p.commandName)).toEqual(["check"]);
+    expect(deletePromptTemplate({ scope: "global", fileName: "check.md", agentDirOverride: agentDir }).prompts).toHaveLength(0);
+  });
+
+  it("writes builtin:mcp toggle to settings.extensions (-builtin:mcp)", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-builtin-pkg-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const agentDir = path.join(tmp, "agent");
+    fs.mkdirSync(agentDir, { recursive: true });
+
+    const overview = updatePackageFilters({
+      source: "builtin:mcp",
+      scope: "global",
+      agentDirOverride: agentDir,
+      builtinEnabled: false
+    });
+    expect(overview.builtins.find((b) => b.id === "builtin:mcp")?.enabled).toBe(false);
+    const settingsDisk = JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8")) as {
+      extensions?: string[];
+      packages?: unknown[];
+    };
+    expect(settingsDisk.extensions).toContain("-builtin:mcp");
+    expect(settingsDisk.packages).toBeUndefined();
+    expect(listPackagesOverview(agentDir).builtins.find((b) => b.id === "builtin:mcp")?.enabled).toBe(false);
+  });
+});

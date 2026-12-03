@@ -167,23 +167,27 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         ]
       },
       settings: {
-        title: "设置与本地服务",
+        title: "配置中心、生态与本地服务",
         entries: [
           {
-            title: "切换语言和外观",
-            text: "用会话顶栏的日月按钮切换浅色和深色。到「设置 → 外观与排版」可选择跟随系统、调整字体和配色，或切换界面语言。"
+            title: "全屏配置中心与作用域切换",
+            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。"
           },
           {
-            title: "登录或添加服务商",
-            text: "在「设置 → Provider 认证」登录，用「模型管理」维护常用列表。自定义 API 在「自定义端点」添加，Qoder 与 Antigravity 在「第三方 Agent」配置。"
+            title: "外观、模型、认证与核心参数",
+            text: "在「工作台 → 外观与排版」切换语言与配色；在「模型与认证」管理常用模型、Provider 登录与 models.json 自定义端点；在「Pi 核心与安全 → 核心参数」调整内置工具、Codemode、上下文压缩、重试与代理，并支持切换到 Schema 校验 JSON 源码视图。"
           },
           {
-            title: "按需启用网页工具",
-            text: "在「设置 → 网页工具」启用网页搜索和阅读。要用现有 Chrome，请安装 Playwright 扩展并授权一个标签页。也可选择隔离的 Chromium。"
+            title: "项目信任审计与上下文链路",
+            text: "在「项目信任」可视化查看 .pi/* 资源与风险标签，执行信任、拒绝信任或「恢复继承」（预览上级继承与 defaultProjectTrust 结果）。在「上下文与提示词」查看并编辑 AGENTS.md 祖先链、SYSTEM.md 与 APPEND_SYSTEM.md。"
+          },
+          {
+            title: "包、MCP 一键导入、Skill 与模板",
+            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；也可管理多来源 SKILL.md、prompts/*.md 与 CLI 快捷键/主题。"
           },
           {
             title: "检查服务状态",
-            text: "打开「设置 → 本地服务」查看运行状态和通知。终端也可用下面的命令检查服务，更新后可在任务空闲时运行 piw restart。",
+            text: "打开「工作台 → 本地服务」查看运行状态、构建指纹与通知授权。终端也可用下面的命令检查服务，更新后可在任务空闲时运行 piw restart。",
             example: "piw status"
           }
         ]
@@ -317,23 +321,27 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         ]
       },
       settings: {
-        title: "Settings and local service",
+        title: "Configuration Center, Ecosystem & Local Service",
         entries: [
           {
-            title: "Change language or appearance",
-            text: "Use the sun or moon in the chat header to switch between light and dark. In Settings → Appearance & language, you can follow the system theme and change the fonts, colors, or language."
+            title: "Full-width Configuration Center & Contextual Scope",
+            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center without losing composer drafts or chat state. The header scope slot adapts to the active panel: This browser, Current Pi config, or the Global / Current project switcher."
           },
           {
-            title: "Sign in or add a provider",
-            text: "Sign in from Settings → Provider sign-in and manage your favorites in Models. Add custom APIs under Custom endpoints, or connect Qoder and Antigravity under Third-party agents."
+            title: "Appearance, Models, Auth & Core Settings",
+            text: "Customize theme and typography under Appearance; manage default models, OAuth/API keys, and models.json custom endpoints under Models & Auth; and tune built-in tools, Codemode, compaction, retries, and proxy under Core Settings (with a Schema-validated JSON toggle)."
           },
           {
-            title: "Enable web tools when you need them",
-            text: "Enable search and page reading in Settings → Web tools. To use your existing Chrome, install the Playwright extension and authorize a tab. You can also use isolated Chromium."
+            title: "Project Trust Audit & Context Chain",
+            text: "Inspect protected .pi/* and .agents/skills files in Project Trust before choosing Trust Project, Deny Trust, or Restore Inheritance (previewing ancestor or defaultProjectTrust fallback). View and edit the AGENTS.md chain plus SYSTEM.md files in Context & Prompts."
+          },
+          {
+            title: "Packages, MCP Import, Skills, Prompts & TUI",
+            text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents, and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and edit Skills, Prompt Templates, Keybindings, and Themes."
           },
           {
             title: "Check the service",
-            text: "See service status and notification options in Settings → Local service. Use the command below to check status from your terminal. After an update, run piw restart when your tasks are idle.",
+            text: "See daemon status, build fingerprint, and notification options in Studio → Local service. Use the command below from your terminal and run piw restart when tasks are idle.",
             example: "piw status"
           }
         ]

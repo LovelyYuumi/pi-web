@@ -440,3 +440,72 @@ export function MinusIcon({ size = 13, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function ShieldIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M8 1.9 13 4v4.1c0 3-2.1 5.1-5 6-2.9-.9-5-3-5-6V4z" />
+      <path d="m5.8 8.1 1.5 1.5 3-3.1" />
+    </svg>
+  );
+}
+
+export function PlugIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.4a3.5 3.5 0 0 1-7 0zM8 11.4v2.6" />
+    </svg>
+  );
+}
+
+export function PackageIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M8 2 13.4 5v6L8 14l-5.4-3V5z" />
+      <path d="M2.6 5 8 8l5.4-3M8 8v6" />
+    </svg>
+  );
+}
+
+export function FileTextIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M4 2h5.5L13 5.5V14H4z" />
+      <path d="M9.5 2v3.5H13M6 8.2h4M6 10.8h4" />
+    </svg>
+  );
+}
+
+export function WarningIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M8 2.4 14 13H2z" />
+      <path d="M8 6.4v3.1M8 11.4h.01" />
+    </svg>
+  );
+}
+
+export function CodeIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="m5.5 4.8-3 3.2 3 3.2M10.5 4.8l3 3.2-3 3.2M9 3.6 7 12.4" />
+    </svg>
+  );
+}
+
+export function UndoIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M3.5 6.5H10a3.5 3.5 0 1 1 0 7H6.5" />
+      <path d="M5.8 4 3.2 6.5 5.8 9" />
+    </svg>
+  );
+}
+
+export function DownloadIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M8 2.5v7.8M4.8 7.5 8 10.6l3.2-3.1M2.8 13.2h10.4" />
+    </svg>
+  );
+}

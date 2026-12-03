@@ -1,0 +1,796 @@
+import { useCallback, useEffect, useState } from "preact/hooks";
+import type {
+  ConfigScope,
+  McpExposureMode,
+  McpOAuthFlowState,
+  McpServerEntryInfo,
+  McpServerTestResult,
+  McpServersPayload
+} from "@shared/types";
+import {
+  cancelMcpLoginApi,
+  deleteMcpServerApi,
+  fetchMcpLogApi,
+  fetchMcpServers,
+  logoutMcpServerApi,
+  pollMcpLoginApi,
+  setMcpAutoEnableCodemodeApi,
+  startMcpLoginApi,
+  submitMcpLoginInputApi,
+  testSingleMcpServerApi,
+  upsertMcpServerApi
+} from "../../lib/config-api";
+import { uiText } from "../../lib/i18n";
+import { BoltIcon, CheckIcon, DownloadIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { WebToolsSettings } from "../WebToolsSettings";
+import { McpImportModal } from "./McpImportModal";
+import { SchemaJsonEditor } from "./SchemaJsonEditor";
+import type { ActiveProjectSummary, NotifyFn } from "./types";
+
+interface McpPanelProps {
+  scope: ConfigScope;
+  project: ActiveProjectSummary | null;
+  editorMode: "form" | "json";
+  onNotify: NotifyFn;
+  onTrustRequired?: () => void;
+  onServersLoaded?: (count: number) => void;
+  onConfigChanged?: () => void;
+}
+
+export function McpPanel({
+  scope,
+  project,
+  editorMode,
+  onNotify,
+  onTrustRequired,
+  onServersLoaded,
+  onConfigChanged
+}: McpPanelProps) {
+  const [data, setData] = useState<McpServersPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testingName, setTestingName] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, McpServerTestResult>>({});
+  const [importOpen, setImportOpen] = useState(false);
+  const [showWebTools, setShowWebTools] = useState(false);
+  const [showLog, setShowLog] = useState(false);
+  const [mcpLogText, setMcpLogText] = useState("");
+  const [oauthFlow, setOauthFlow] = useState<McpOAuthFlowState | null>(null);
+  const [oauthInput, setOauthInput] = useState("");
+  const [errMsg, setErrMsg] = useState("");
+
+  // Form state for adding/editing a server
+  const [editingOriginal, setEditingOriginal] = useState<McpServerEntryInfo | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [srvName, setSrvName] = useState("");
+  const [srvKind, setSrvKind] = useState<"stdio" | "http" | "project_override">("stdio");
+  const [srvCommand, setSrvCommand] = useState("");
+  const [srvArgsText, setSrvArgsText] = useState("");
+  const [srvCwd, setSrvCwd] = useState("");
+  const [srvUrl, setSrvUrl] = useState("");
+  const [srvExposure, setSrvExposure] = useState<McpExposureMode>("codemode");
+  const [srvEnabled, setSrvEnabled] = useState(true);
+  const [srvEnvText, setSrvEnvText] = useState("");
+  const [srvHeadersText, setSrvHeadersText] = useState("");
+  const [srvAuthProvider, setSrvAuthProvider] = useState("");
+  const [srvDescription, setSrvDescription] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErrMsg("");
+    try {
+      const res = await fetchMcpServers(project?.projectId);
+      setData(res);
+      onServersLoaded?.(res.servers.length);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("读取 MCP 配置失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [project?.projectId, onServersLoaded]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!oauthFlow || (oauthFlow.status !== "running" && oauthFlow.status !== "waiting_input")) return;
+    const timer = window.setInterval(() => {
+      void pollMcpLoginApi(oauthFlow.flowId)
+        .then((flow) => {
+          setOauthFlow(flow);
+          if (flow.status === "completed") {
+            onNotify(uiText("已完成 MCP 服务 {0} 的 OAuth 登录", flow.serverName), "info");
+            void load();
+          }
+        })
+        .catch(() => {});
+    }, 900);
+    return () => window.clearInterval(timer);
+  }, [oauthFlow?.flowId, oauthFlow?.status, load, onNotify]);
+
+  if (editorMode === "json") {
+    return (
+      <SchemaJsonEditor
+        file="mcp"
+        scope={scope}
+        projectId={project?.projectId}
+        onNotify={onNotify}
+        onSaved={() => {
+          void load();
+          onConfigChanged?.();
+        }}
+      />
+    );
+  }
+
+  const resetForm = () => {
+    setEditingOriginal(null);
+    setSrvName("");
+    setSrvKind("stdio");
+    setSrvCommand("");
+    setSrvArgsText("");
+    setSrvCwd("");
+    setSrvUrl("");
+    setSrvExposure("codemode");
+    setSrvEnabled(true);
+    setSrvEnvText("");
+    setSrvHeadersText("");
+    setSrvAuthProvider("");
+    setSrvDescription("");
+  };
+
+  const openEditForm = (entry: McpServerEntryInfo) => {
+    const c = entry.config;
+    setEditingOriginal(entry);
+    setFormOpen(true);
+    setSrvName(entry.name);
+    setSrvKind(entry.transport);
+    setSrvCommand(typeof c.command === "string" ? c.command : "");
+    setSrvArgsText(Array.isArray(c.args) ? c.args.map(String).join("\n") : "");
+    setSrvCwd(typeof c.cwd === "string" ? c.cwd : "");
+    setSrvUrl(typeof c.url === "string" ? c.url : "");
+    setSrvExposure(entry.exposure);
+    setSrvEnabled(entry.enabled);
+    setSrvDescription(typeof c.description === "string" ? c.description : "");
+    const envObj = typeof c.env === "object" && c.env ? (c.env as Record<string, string>) : {};
+    setSrvEnvText(Object.entries(envObj).map(([k, v]) => `${k}=${v}`).join("\n"));
+    const hdrObj = typeof c.headers === "object" && c.headers ? (c.headers as Record<string, string>) : {};
+    setSrvHeadersText(Object.entries(hdrObj).map(([k, v]) => `${k}: ${v}`).join("\n"));
+    const authObj = typeof c.auth === "object" && c.auth ? (c.auth as Record<string, string>) : {};
+    setSrvAuthProvider(typeof authObj.provider === "string" ? authObj.provider : "");
+  };
+
+  const parseKvLines = (text: string, sep: "=" | ":"): Record<string, string> | undefined => {
+    const out: Record<string, string> = {};
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const idx = line.indexOf(sep);
+      if (idx <= 0) continue;
+      const k = line.slice(0, idx).trim();
+      const v = line.slice(idx + 1).trim();
+      if (k) out[k] = v;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  };
+
+  const handleSaveForm = async () => {
+    if (!srvName.trim()) {
+      setErrMsg(uiText("请填写 MCP 服务名称"));
+      return;
+    }
+    const targetScope: ConfigScope = editingOriginal ? editingOriginal.scope : scope;
+    const cfg: Record<string, unknown> = {
+      enabled: srvEnabled,
+      exposure: srvExposure
+    };
+    if (srvDescription.trim()) cfg.description = srvDescription.trim();
+
+    if (srvKind === "stdio") {
+      cfg.type = "stdio";
+      cfg.command = srvCommand.trim();
+      const args = srvArgsText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      cfg.args = args.length > 0 ? args : null;
+      cfg.cwd = srvCwd.trim() || null;
+      cfg.env = parseKvLines(srvEnvText, "=") ?? null;
+      // Clear stale HTTP fields when switching from Streamable HTTP to stdio.
+      cfg.url = null;
+      cfg.headers = null;
+      cfg.auth = null;
+    } else if (srvKind === "http") {
+      cfg.type = "streamable-http";
+      cfg.url = srvUrl.trim();
+      cfg.headers = parseKvLines(srvHeadersText, ":") ?? null;
+      cfg.auth = targetScope === "global" && srvAuthProvider.trim()
+        ? { type: "oauth", provider: srvAuthProvider.trim() }
+        : null;
+      // Clear stale stdio fields when switching from stdio to Streamable HTTP.
+      cfg.command = null;
+      cfg.args = null;
+      cfg.cwd = null;
+      cfg.env = null;
+    } else {
+      // Project partial override only overrides enabled / exposure / description.
+      cfg.type = null;
+      cfg.command = null;
+      cfg.args = null;
+      cfg.cwd = null;
+      cfg.env = null;
+      cfg.url = null;
+      cfg.headers = null;
+      cfg.auth = null;
+    }
+
+    setSaving(true);
+    setErrMsg("");
+    try {
+      const res = await upsertMcpServerApi({
+        scope: targetScope,
+        projectId: project?.projectId,
+        name: srvName.trim(),
+        config: cfg
+      });
+      setData(res);
+      onServersLoaded?.(res.servers.length);
+      setFormOpen(false);
+      resetForm();
+      if (res.trustRequired) {
+        onTrustRequired?.();
+        onNotify(uiText("已保存项目 MCP 服务（需在「项目信任」中批准后加载）"), "warning");
+      } else {
+        onNotify(uiText("已保存 MCP 服务 {0}", srvName.trim()), "info");
+      }
+      onConfigChanged?.();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("保存 MCP 服务失败"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleEnabled = async (srv: McpServerEntryInfo) => {
+    setSaving(true);
+    setErrMsg("");
+    try {
+      const res = await upsertMcpServerApi({
+        scope: srv.scope,
+        projectId: project?.projectId,
+        name: srv.name,
+        config: { enabled: !srv.enabled }
+      });
+      setData(res);
+      if (res.trustRequired) onTrustRequired?.();
+      onConfigChanged?.();
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("切换启用状态失败"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const autoVal = scope === "project" ? data?.projectAutoEnableCodemode : data?.globalAutoEnableCodemode;
+
+  return (
+    <div class="cfg-panel-inner">
+      {errMsg ? (
+        <div class="cfg-banner is-danger" role="alert">
+          <span>{errMsg}</span>
+        </div>
+      ) : null}
+
+      <section class="cfg-section">
+        <div class="cfg-section-head">
+          <div>
+            <h3 class="cfg-section-title">{uiText("MCP 服务列表 (mcp.json)")}</h3>
+            <p class="cfg-section-desc">
+              {uiText("兼容 Pi 1.8.0 stdio（command 与 args 分离）与 Streamable HTTP；支持单服务隔离测试连接。")}
+            </p>
+          </div>
+          <div class="cfg-row-actions">
+            <button type="button" class="btn-secondary" disabled={loading} onClick={() => void load()}>
+              <RefreshIcon size={13} />
+              <span>{uiText("刷新")}</span>
+            </button>
+            <button type="button" class="btn-secondary" onClick={() => setImportOpen(true)}>
+              <DownloadIcon size={13} />
+              <span>{uiText("从其他工具导入")}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-secondary"
+              onClick={async () => {
+                if (!showLog) {
+                  try {
+                    const log = await fetchMcpLogApi();
+                    setMcpLogText(log.exists ? log.content : uiText("暂无 ~/.pi/agent/mcp.log 日志。"));
+                  } catch {
+                    setMcpLogText(uiText("读取 mcp.log 失败"));
+                  }
+                }
+                setShowLog((v) => !v);
+              }}
+            >
+              <span>{showLog ? uiText("隐藏 mcp.log") : uiText("查看 mcp.log")}</span>
+            </button>
+            <button
+              type="button"
+              class="btn-primary"
+              onClick={() => {
+                resetForm();
+                setFormOpen(true);
+              }}
+            >
+              <PlusIcon size={13} />
+              <span>{uiText("新增 MCP 服务")}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="cfg-banner">
+          <div class="cfg-banner-content">
+            <strong>{uiText("自动启用 Codemode (autoEnableCodemode)")}</strong>
+            <span class="cfg-field-hint">
+              {scope === "project"
+                ? uiText("项目未单独设置时继承全局设置（全局默认开启）。")
+                : uiText("开启后将 MCP 工具以轻量脚本沙箱暴露，降低长会话上下文占用。")}
+            </span>
+          </div>
+          <select
+            class="cfg-select"
+            style={{ width: "auto", minWidth: "150px" }}
+            disabled={saving}
+            value={autoVal === undefined ? "" : String(autoVal)}
+            onChange={async (e) => {
+              const raw = e.currentTarget.value;
+              const value = raw === "" ? null : raw === "true";
+              setSaving(true);
+              try {
+                const res = await setMcpAutoEnableCodemodeApi({
+                  scope,
+                  projectId: project?.projectId,
+                  autoEnableCodemode: value
+                });
+                setData(res);
+                onConfigChanged?.();
+              } catch (err) {
+                setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
+              } finally {
+                setSaving(false);
+              }
+            }}
+          >
+            {scope === "project" ? <option value="">{uiText("继承全局")}</option> : null}
+            <option value="true">{uiText("启用")}</option>
+            <option value="false">{uiText("关闭")}</option>
+          </select>
+        </div>
+
+        {showLog ? <pre class="cfg-pre-preview">{mcpLogText}</pre> : null}
+
+        {oauthFlow ? (
+          <div class="oauth-flow-box">
+            <div class="oauth-flow-head">
+              <strong>
+                {uiText("MCP OAuth 登录 · ")}
+                {oauthFlow.serverName} ({oauthFlow.status})
+              </strong>
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                onClick={async () => {
+                  await cancelMcpLoginApi(oauthFlow.flowId).catch(() => {});
+                  setOauthFlow(null);
+                }}
+              >
+                {uiText("关闭")}
+              </button>
+            </div>
+            {oauthFlow.authUrl ? (
+              <div class="oauth-url-row">
+                <a href={oauthFlow.authUrl} target="_blank" rel="noopener noreferrer" class="btn-primary" style={{ textDecoration: "none" }}>
+                  {uiText("打开授权页面")}
+                </a>
+              </div>
+            ) : null}
+            {oauthFlow.status === "waiting_input" ? (
+              <form
+                class="modal-input-row"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const next = await submitMcpLoginInputApi(oauthFlow.flowId, oauthInput);
+                  setOauthFlow(next);
+                  setOauthInput("");
+                }}
+              >
+                <div class="modal-field-box" style={{ flex: 1 }}>
+                  <input
+                    type="text"
+                    class="clean-input modal-text-input mono"
+                    placeholder={oauthFlow.promptMessage || uiText("输入回调 URL 或授权码…")}
+                    value={oauthInput}
+                    onInput={(e) => setOauthInput(e.currentTarget.value)}
+                  />
+                </div>
+                <button type="submit" class="btn-primary">
+                  {uiText("提交")}
+                </button>
+              </form>
+            ) : null}
+            {oauthFlow.logLines.length > 0 ? <pre class="oauth-log-pre">{oauthFlow.logLines.join("\n")}</pre> : null}
+          </div>
+        ) : null}
+
+        {formOpen ? (
+          <div class="settings-card">
+            <div class="settings-card-head">
+              <span class="settings-card-title">
+                {editingOriginal
+                  ? uiText("编辑 MCP 服务 · {0} ({1})", editingOriginal.name, editingOriginal.scope)
+                  : uiText("新增 MCP 服务 ({0})", scope === "project" ? uiText("项目") : uiText("全局"))}
+              </span>
+            </div>
+
+            <div class="cfg-grid-2">
+              <div class="cfg-field">
+                <label class="cfg-field-label">{uiText("服务名称 *")}</label>
+                <input
+                  type="text"
+                  class="cfg-input is-mono"
+                  required
+                  pattern="[A-Za-z0-9_-]+"
+                  disabled={Boolean(editingOriginal)}
+                  placeholder="context7 / github-mcp"
+                  value={srvName}
+                  onInput={(e) => setSrvName(e.currentTarget.value)}
+                />
+              </div>
+              <div class="cfg-field">
+                <label class="cfg-field-label">{uiText("传输类型")}</label>
+                <select
+                  class="cfg-select"
+                  value={srvKind}
+                  onChange={(e) => setSrvKind(e.currentTarget.value as "stdio" | "http" | "project_override")}
+                >
+                  <option value="stdio">{uiText("stdio（本地子进程）")}</option>
+                  <option value="http">{uiText("Streamable HTTP（远程/本地 URL）")}</option>
+                  {(editingOriginal?.scope ?? scope) === "project" ? (
+                    <option value="project_override">{uiText("项目局部覆写（仅修改启用/暴露策略）")}</option>
+                  ) : null}
+                </select>
+              </div>
+              <div class="cfg-field">
+                <label class="cfg-field-label">{uiText("暴露策略 (exposure)")}</label>
+                <select
+                  class="cfg-select"
+                  value={srvExposure}
+                  onChange={(e) => setSrvExposure(e.currentTarget.value as McpExposureMode)}
+                >
+                  <option value="codemode">{uiText("codemode — 通过 Codemode 编排（省上下文）")}</option>
+                  <option value="direct">{uiText("direct — 直接注入系统工具列表")}</option>
+                  <option value="deferred">{uiText("deferred — 配合 tool_search 按需检索")}</option>
+                  <option value="codemode-deferred">{uiText("codemode-deferred — Codemode 延迟加载")}</option>
+                  <option value="hidden">{uiText("hidden — 对模型隐藏（仅手动调试）")}</option>
+                </select>
+              </div>
+              <div class="cfg-field" style={{ justifyContent: "flex-end" }}>
+                <label class="cfg-check-row">
+                  <input type="checkbox" checked={srvEnabled} onChange={(e) => setSrvEnabled(e.currentTarget.checked)} />
+                  <span>{uiText("启用此 MCP 服务 (enabled)")}</span>
+                </label>
+              </div>
+
+              {srvKind === "stdio" ? (
+                <>
+                  <div class="cfg-field">
+                    <label class="cfg-field-label">{uiText("可执行命令 (command · 不含参数)")}</label>
+                    <input
+                      type="text"
+                      class="cfg-input is-mono"
+                      required
+                      placeholder="npx"
+                      value={srvCommand}
+                      onInput={(e) => setSrvCommand(e.currentTarget.value)}
+                    />
+                  </div>
+                  <div class="cfg-field">
+                    <label class="cfg-field-label">{uiText("工作目录 (cwd · 可选)")}</label>
+                    <input
+                      type="text"
+                      class="cfg-input is-mono"
+                      placeholder="/path/to/cwd"
+                      value={srvCwd}
+                      onInput={(e) => setSrvCwd(e.currentTarget.value)}
+                    />
+                  </div>
+                  <div class="cfg-field">
+                    <label class="cfg-field-label">{uiText("命令参数 (args · 每行一个)")}</label>
+                    <textarea
+                      rows={3}
+                      class="cfg-textarea is-mono"
+                      placeholder={"-y\n@modelcontextprotocol/server-filesystem"}
+                      value={srvArgsText}
+                      onInput={(e) => setSrvArgsText(e.currentTarget.value)}
+                    />
+                  </div>
+                  <div class="cfg-field">
+                    <label class="cfg-field-label">{uiText("环境变量 (KEY=VALUE · 支持 ${ENV_VAR})")}</label>
+                    <textarea
+                      rows={3}
+                      class="cfg-textarea is-mono"
+                      placeholder="GITHUB_TOKEN=${GITHUB_TOKEN}"
+                      value={srvEnvText}
+                      onInput={(e) => setSrvEnvText(e.currentTarget.value)}
+                    />
+                  </div>
+                </>
+              ) : srvKind === "http" ? (
+                <>
+                  <div class="cfg-field is-span-2">
+                    <label class="cfg-field-label">{uiText("Streamable HTTP URL *")}</label>
+                    <input
+                      type="url"
+                      class="cfg-input is-mono"
+                      required
+                      placeholder="https://mcp.example.com/mcp"
+                      value={srvUrl}
+                      onInput={(e) => setSrvUrl(e.currentTarget.value)}
+                    />
+                  </div>
+                  <div class="cfg-field">
+                    <label class="cfg-field-label">{uiText("请求头 (Header: Value · 每行一条)")}</label>
+                    <textarea
+                      rows={3}
+                      class="cfg-textarea is-mono"
+                      placeholder="Authorization: Bearer ${API_TOKEN}"
+                      value={srvHeadersText}
+                      onInput={(e) => setSrvHeadersText(e.currentTarget.value)}
+                    />
+                  </div>
+                  {(editingOriginal?.scope ?? scope) === "global" ? (
+                    <div class="cfg-field">
+                      <label class="cfg-field-label">{uiText("OAuth Provider 透传 (auth.provider · 仅全局)")}</label>
+                      <input
+                        type="text"
+                        class="cfg-input is-mono"
+                        placeholder={uiText("留空或填入 auth.json 中的 provider ID")}
+                        value={srvAuthProvider}
+                        onInput={(e) => setSrvAuthProvider(e.currentTarget.value)}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+
+              <div class="cfg-field is-span-2">
+                <label class="cfg-field-label">{uiText("服务说明 (description · 可选)")}</label>
+                <input
+                  type="text"
+                  class="cfg-input"
+                  value={srvDescription}
+                  onInput={(e) => setSrvDescription(e.currentTarget.value)}
+                />
+              </div>
+            </div>
+
+            <div class="cfg-row-actions" style={{ justifyContent: "flex-end", marginTop: "12px" }}>
+              <button
+                type="button"
+                class="btn-secondary"
+                onClick={() => {
+                  setFormOpen(false);
+                  resetForm();
+                }}
+              >
+                {uiText("取消")}
+              </button>
+              <button type="button" class="btn-primary" disabled={saving} onClick={() => void handleSaveForm()}>
+                <CheckIcon size={13} />
+                <span>{saving ? uiText("保存中…") : uiText("保存服务配置")}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {loading && !data ? (
+          <div class="wb-empty-note">{uiText("正在加载 MCP 服务列表…")}</div>
+        ) : !data || data.servers.length === 0 ? (
+          <div class="wb-empty-note">{uiText("暂未配置任何 MCP 服务；你可以点击右上角「新增 MCP 服务」或从其他工具一键导入。")}</div>
+        ) : (
+          <div class="cfg-list">
+            {data.servers.map((srv) => {
+              const probe = testResults[`${srv.scope}:${srv.name}`];
+              const isTesting = testingName === `${srv.scope}:${srv.name}`;
+              return (
+                <div
+                  key={`${srv.scope}:${srv.name}`}
+                  class="cfg-list-row"
+                  style={{ flexDirection: "column", alignItems: "stretch", gap: "8px" }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                    <div class="cfg-list-row-main">
+                      <div class="cfg-list-row-title">
+                        <PlugIcon size={13} />
+                        <span>{srv.name}</span>
+                        <span class={`cfg-origin-pill ${srv.scope === "project" ? "is-project" : ""}`}>
+                          {srv.scope === "project" ? uiText("项目") : uiText("全局")}
+                        </span>
+                        <span class="mini-tag">{srv.transport}</span>
+                        <span class="mini-tag">{srv.exposure}</span>
+                        {srv.managedPreset ? <span class="primary-badge">{uiText("内置预设")}</span> : null}
+                        {!srv.enabled ? <span class="cfg-origin-pill is-warn">{uiText("已停用")}</span> : null}
+                      </div>
+                      <div class="cfg-list-row-sub mono">
+                        {typeof srv.config.command === "string"
+                          ? `${srv.config.command} ${Array.isArray(srv.config.args) ? srv.config.args.join(" ") : ""}`
+                          : typeof srv.config.url === "string"
+                            ? srv.config.url
+                            : uiText("继承自全局定义")}
+                      </div>
+                    </div>
+
+                    <div class="cfg-row-actions">
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        disabled={isTesting}
+                        onClick={async () => {
+                          const key = `${srv.scope}:${srv.name}`;
+                          setTestingName(key);
+                          try {
+                            const r = await testSingleMcpServerApi({
+                              name: srv.name,
+                              scope: srv.scope,
+                              projectId: project?.projectId
+                            });
+                            setTestResults((prev) => ({ ...prev, [key]: r }));
+                          } catch (err) {
+                            setErrMsg(err instanceof Error ? err.message : uiText("测试连接失败"));
+                          } finally {
+                            setTestingName(null);
+                          }
+                        }}
+                      >
+                        <BoltIcon size={12} />
+                        <span>{isTesting ? uiText("探测中…") : uiText("测试连接")}</span>
+                      </button>
+
+                      {srv.transport === "http" ? (
+                        <>
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            onClick={async () => {
+                              try {
+                                const flow = await startMcpLoginApi({
+                                  name: srv.name,
+                                  scope: srv.scope,
+                                  projectId: project?.projectId
+                                });
+                                setOauthFlow(flow);
+                              } catch (err) {
+                                setErrMsg(err instanceof Error ? err.message : uiText("启动 OAuth 登录失败"));
+                              }
+                            }}
+                          >
+                            OAuth
+                          </button>
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            onClick={async () => {
+                              try {
+                                await logoutMcpServerApi({
+                                  name: srv.name,
+                                  scope: srv.scope,
+                                  projectId: project?.projectId
+                                });
+                                onNotify(uiText("已清除 {0} OAuth 凭据", srv.name), "info");
+                              } catch (err) {
+                                setErrMsg(err instanceof Error ? err.message : uiText("清除 OAuth 凭据失败"));
+                              }
+                            }}
+                          >
+                            {uiText("登出")}
+                          </button>
+                        </>
+                      ) : null}
+
+                      <label class="cfg-check-row">
+                        <input
+                          type="checkbox"
+                          checked={srv.enabled}
+                          disabled={saving}
+                          onChange={() => void handleToggleEnabled(srv)}
+                        />
+                        <span>{srv.enabled ? uiText("启用") : uiText("停用")}</span>
+                      </label>
+
+                      <button type="button" class="btn-ghost-sm" onClick={() => openEditForm(srv)}>
+                        {uiText("编辑")}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-ghost-sm danger"
+                        disabled={saving}
+                        onClick={async () => {
+                          setSaving(true);
+                          try {
+                            const res = await deleteMcpServerApi({
+                              scope: srv.scope,
+                              projectId: project?.projectId,
+                              name: srv.name
+                            });
+                            setData(res);
+                            onServersLoaded?.(res.servers.length);
+                            onConfigChanged?.();
+                          } finally {
+                            setSaving(false);
+                          }
+                        }}
+                        aria-label={uiText("删除 MCP {0}", srv.name)}
+                      >
+                        <TrashIcon size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {probe ? (
+                    <div
+                      class={`cfg-banner ${probe.ok ? "is-accent" : "is-danger"}`}
+                      style={{ padding: "8px 12px" }}
+                    >
+                      <div class="cfg-banner-content">
+                        <strong>
+                          {probe.ok
+                            ? uiText("单服连接正常 ({0} ms · 发现 {1} 个工具)", probe.durationMs, probe.tools.length)
+                            : uiText("连接失败：{0}", probe.state)}
+                        </strong>
+                        {probe.tools.length > 0 ? (
+                          <div class="cfg-field-hint mono">
+                            {probe.tools.slice(0, 12).map((t) => t.name).join(", ")}
+                            {probe.tools.length > 12 ? ` … (+${probe.tools.length - 12})` : ""}
+                          </div>
+                        ) : null}
+                        {probe.errors.length > 0 ? (
+                          <div class="cfg-field-hint">{probe.errors.join(" | ")}</div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section class="cfg-section">
+        <div class="cfg-section-head">
+          <div>
+            <h3 class="cfg-section-title">{uiText("网页搜索与浏览器 MCP 预设")}</h3>
+            <p class="cfg-section-desc">{uiText("Pi Studio 一键部署的 Web Fetch / Search 与无头浏览器 MCP 开关。")}</p>
+          </div>
+          <button type="button" class="btn-secondary" onClick={() => setShowWebTools((v) => !v)}>
+            {showWebTools ? uiText("收起网页工具预设") : uiText("展开网页工具预设")}
+          </button>
+        </div>
+        {showWebTools ? <WebToolsSettings /> : null}
+      </section>
+
+      <McpImportModal
+        open={importOpen}
+        scope={scope}
+        project={project}
+        onClose={() => setImportOpen(false)}
+        onNotify={onNotify}
+        onImported={(payload, trustReq) => {
+          setData(payload);
+          onServersLoaded?.(payload.servers.length);
+          if (trustReq) onTrustRequired?.();
+          onConfigChanged?.();
+        }}
+      />
+    </div>
+  );
+}

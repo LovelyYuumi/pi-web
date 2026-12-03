@@ -7,12 +7,38 @@
   padding: 12px;
 }
 
-.composer-textarea {
-  field-sizing: content;
+.composer-editor {
+  inline-size: 100%;
+  min-block-size: 46px;
+  max-block-size: 180px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 2px 4px;
+  line-height: 1.6;
+  outline: none;
+  cursor: text;
 }
 
-.composer-textarea::placeholder {
-  opacity: 1;
+.composer-editor[data-placeholder]::after {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  pointer-events: none;
+  user-select: none;
+}
+
+.composer-inline-tag {
+  display: inline-block;
+  max-inline-size: 100%;
+  margin-inline: 0.12em;
+  vertical-align: middle;
+  user-select: none;
+}
+
+.composer-inline-tag .prompt-tag {
+  padding-block: 0;
+  padding-inline: 6px 3px;
+  white-space: normal;
 }
 
 .composer-file-feedback {
@@ -112,7 +138,7 @@
     display: none;
   }
 
-  .composer-textarea {
+  .composer-editor {
     font-size: max(1rem, 16px);
   }
 

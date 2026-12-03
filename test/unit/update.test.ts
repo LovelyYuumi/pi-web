@@ -3,7 +3,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkLatestRelease, compareSemver, detectInstallMethod } from "../../src/cli/update.js";
+import { renderHelp } from "../../src/cli/format.js";
+import { checkLatestRelease, compareSemver, detectInstallMethod, getPackageRoot } from "../../src/cli/update.js";
 import { inspectProjectTrust } from "../../src/pi/discovery.js";
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -15,6 +16,18 @@ afterEach(async () => {
 });
 
 describe("CLI update & trust inspection", () => {
+  it("documents piw and packages both terminal commands through the same entry point", () => {
+    const root = getPackageRoot();
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    const lockfile = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
+    expect(manifest.bin).toMatchObject({ piw: "./dist/cli.js", "pi-web": "./dist/cli.js" });
+    expect(lockfile.packages[""].bin).toMatchObject({ piw: "dist/cli.js", "pi-web": "dist/cli.js" });
+    const help = renderHelp(manifest.version);
+    expect(help).toContain("Pi Studio");
+    for (const command of ["setup", "status", "restart", "stop", "update"]) expect(help).toContain(`piw ${command}`);
+    expect(help).not.toContain("pi-web");
+  });
+
   it("compares semver versions accurately", () => {
     expect(compareSemver("0.2.0", "0.1.0")).toBeGreaterThan(0);
     expect(compareSemver("v1.0.0", "0.9.9")).toBeGreaterThan(0);

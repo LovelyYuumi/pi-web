@@ -117,7 +117,7 @@ export async function pickNativeDirectory(): Promise<NativeDirectoryPickResult> 
   try {
     const { stdout } = await execFileAsync(
       "osascript",
-      ["-e", 'POSIX path of (choose folder with prompt "选择要添加到 pi-web 项目的本地目录")'],
+      ["-e", 'POSIX path of (choose folder with prompt "选择要添加到 Pi Studio 项目的本地目录")'],
       { timeout: 120_000, maxBuffer: 64 * 1024 }
     );
     const trimmed = stdout.trim().replace(/\/+$/, "");

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalPiUsageScanner } from "../../src/pi/local-usage.js";
 import { parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
 import {
@@ -20,6 +20,7 @@ import {
   selectPrimaryQuotaWindow
 } from "../../src/pi/provider-quota.js";
 import type { ProviderAuthManager } from "../../src/pi/provider-auth.js";
+import { normalizeQoderQuota, readQoderQuota } from "../../src/pi/qoder-quota.js";
 
 const tempDirs: string[] = [];
 
@@ -30,6 +31,47 @@ afterEach(() => {
 });
 
 describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching", () => {
+  it("reads Qoder account Credits without a model prompt and drops account identifiers", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-qoder-quota-"));
+    tempDirs.push(tmp);
+    const marker = path.join(tmp, "account-marker");
+    fs.writeFileSync(marker, "connected");
+    fs.writeFileSync(path.join(tmp, "qoder"), "#!/usr/bin/env node\n" +
+      fs.readFileSync(new URL("../fixtures/fake-qoder.mjs", import.meta.url), "utf8"), { mode: 0o700 });
+    vi.stubEnv("PATH", `${tmp}${path.delimiter}${process.env.PATH}`);
+    vi.stubEnv("PI_WEB_FAKE_QODER_ACCOUNT", marker);
+    try {
+      expect(await readQoderQuota(tmp)).toEqual({
+        balanceText: "剩余 699.78 Credits",
+        windows: [{ id: "qoder-addOnQuota", label: "个人资源包", detail: "已用 0.22 / 700 Credits" }]
+      });
+      await vi.waitFor(() => {
+        expect(fs.readFileSync(`${marker}.quota-requests`, "utf8")).toEqual(
+          "daemon.initialize\ndaemon.get_usage_info\ndaemon.shutdown\n"
+        );
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps plan, add-on, and organization Credits independent", () => {
+    expect(normalizeQoderQuota({
+      userQuota: { total: 100, used: 100, unit: "credits" },
+      addOnQuota: { total: 25, remaining: 15 },
+      orgResourcePackage: { cap: 50, remaining: 3.5 },
+    })).toEqual({
+      balanceText: undefined,
+      windows: [
+        { id: "qoder-userQuota", label: "订阅额度", detail: "剩余 0 / 100 Credits" },
+        { id: "qoder-addOnQuota", label: "个人资源包", detail: "剩余 15 / 25 Credits" },
+        { id: "qoder-orgResourcePackage", label: "组织资源包", detail: "剩余 3.5 / 50 Credits" }
+      ]
+    });
+    expect(normalizeQoderQuota({ session: { total_credits: 0.22 } })).toBeNull();
+    expect(normalizeQoderQuota({ userQuota: { total: 1000, unit: "tokens" } })).toBeNull();
+  });
+
   it("parses Antigravity ACP quota text into grouped percentage windows", () => {
     const raw = [
       "Antigravity quota:",

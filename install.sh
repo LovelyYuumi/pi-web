@@ -4,6 +4,7 @@ set -euo pipefail
 PI_WEB_REPO="${PI_WEB_REPO:-LovelyYuumi/pi-web}"
 PI_WEB_REF="${PI_WEB_REF:-main}"
 PI_WEB_VERSION="${PI_WEB_VERSION:-}"
+RELEASE_TAG="${PI_WEB_VERSION:+v${PI_WEB_VERSION#v}}"
 
 info() {
   printf "\033[1;36m==>\033[0m %s\n" "$*"
@@ -37,27 +38,18 @@ NODE_OK="$(node -e '
   process.stdout.write((maj > 20 || (maj === 20 && min >= 11)) ? "1" : "0");
 ')"
 if [ "$NODE_OK" != "1" ]; then
-  fail "Node.js v${NODE_VERSION} detected, but pi-web requires Node.js >= 20.11.0."
+  fail "Node.js v${NODE_VERSION} detected, but Pi Studio requires Node.js >= 20.11.0."
 fi
 info "Node.js v${NODE_VERSION} detected."
 
-if ! command -v pi >/dev/null 2>&1; then
-  warn "Pi CLI ('pi') was not found on PATH yet. Install Pi CLI (e.g. Pi 1.7.0) before running pi-web."
-fi
-
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-web-install.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-studio-install.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 TARBALL_URL=""
-if [ -n "$PI_WEB_VERSION" ] || [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && [ "$PI_WEB_REF" = "main" ]; then
+if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_WEB_REF" = "main" ]; }; then
   API_URL="https://api.github.com/repos/${PI_WEB_REPO}/releases/latest"
-  if [ -n "$PI_WEB_VERSION" ]; then
-    TAG="$PI_WEB_VERSION"
-    case "$TAG" in
-      v*) ;;
-      *) TAG="v${TAG}" ;;
-    esac
-    API_URL="https://api.github.com/repos/${PI_WEB_REPO}/releases/tags/${TAG}"
+  if [ -n "$RELEASE_TAG" ]; then
+    API_URL="https://api.github.com/repos/${PI_WEB_REPO}/releases/tags/${RELEASE_TAG}"
   fi
 
   RELEASE_JSON="${TMP_DIR}/release.json"
@@ -76,15 +68,28 @@ if [ -n "$PI_WEB_VERSION" ] || [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && [ "$PI_
   fi
 fi
 
+TARBALL_PATH=""
 if [ -n "$TARBALL_URL" ]; then
   TARBALL_PATH="${TMP_DIR}/pi-web.tgz"
   info "Downloading release package from ${TARBALL_URL}..."
   curl -fL --progress-bar "$TARBALL_URL" -o "$TARBALL_PATH"
-  info "Installing pi-web globally via npm..."
+  if [ -z "$RELEASE_TAG" ] && ! tar -xOzf "$TARBALL_PATH" package/package.json | node -e '
+    try {
+      const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      process.exitCode = typeof pkg.bin?.piw === "string" ? 0 : 1;
+    } catch { process.exitCode = 1; }
+  '; then
+    info "Building from source to install the piw command."
+    TARBALL_PATH=""
+  fi
+fi
+
+if [ -n "$TARBALL_PATH" ]; then
+  info "Installing Pi Studio globally via npm..."
   npm install -g "$TARBALL_PATH" --no-audit --no-fund
 else
-  if [ -n "$PI_WEB_VERSION" ]; then
-    SRC_URL="https://github.com/${PI_WEB_REPO}/archive/refs/tags/${PI_WEB_VERSION}.tar.gz"
+  if [ -n "$RELEASE_TAG" ]; then
+    SRC_URL="https://github.com/${PI_WEB_REPO}/archive/refs/tags/${RELEASE_TAG}.tar.gz"
   else
     SRC_URL="https://github.com/${PI_WEB_REPO}/archive/refs/heads/${PI_WEB_REF}.tar.gz"
   fi
@@ -92,7 +97,7 @@ else
   SRC_EXTRACT="${TMP_DIR}/src"
   mkdir -p "$SRC_EXTRACT"
 
-  info "No matching release tarball found; building from source (${PI_WEB_REPO}@${PI_WEB_VERSION:-$PI_WEB_REF})..."
+  info "Building Pi Studio from source (${PI_WEB_REPO}@${RELEASE_TAG:-$PI_WEB_REF})..."
   curl -fL --progress-bar "$SRC_URL" -o "$SRC_ARCHIVE"
   tar -xzf "$SRC_ARCHIVE" -C "$SRC_EXTRACT" --strip-components=1
 
@@ -106,23 +111,29 @@ else
   popd >/dev/null
 fi
 
-if command -v pi-web >/dev/null 2>&1; then
-  INSTALLED_VER="$(pi-web --version 2>/dev/null || echo 'installed')"
-  info "pi-web (${INSTALLED_VER}) is ready!"
+PACKAGE_DIR="$(npm root -g)/pi-web"
+CLI_NAME="$(node -p 'require(process.argv[1]).bin?.piw ? "piw" : "pi-web"' "${PACKAGE_DIR}/package.json")"
+CLI_ENTRY="${PACKAGE_DIR}/dist/cli.js"
+INSTALLED_VER="$(node "$CLI_ENTRY" --version)"
+info "Pi Studio (${INSTALLED_VER}) is installed. Command: ${CLI_NAME}"
 
-  STATE_DIR="${PI_WEB_STATE_DIR:-$HOME/.pi-web}"
-  if [ -f "${STATE_DIR}/daemon.json" ]; then
-    info "Detected an existing pi-web daemon; attempting graceful restart..."
-    if ! pi-web restart </dev/null; then
-      warn "Could not auto-restart the running daemon (it may have active tasks). Run 'pi-web restart' once finished."
-    fi
+if ! node "$CLI_ENTRY" setup; then
+  warn "Pi CLI setup could not finish. Run '${CLI_NAME} setup' to retry, or pass '--pi-bin' to use an existing Pi CLI."
+fi
+
+STATE_DIR="${PI_WEB_STATE_DIR:-$HOME/.pi-web}"
+if [ -f "${STATE_DIR}/daemon.json" ]; then
+  info "Detected an existing Pi Studio daemon. Attempting a graceful restart..."
+  if ! node "$CLI_ENTRY" restart </dev/null; then
+    warn "Could not restart the running daemon. Run '${CLI_NAME} restart' after active tasks finish."
   fi
-else
+fi
+if ! command -v "$CLI_NAME" >/dev/null 2>&1; then
+  warn "The '${CLI_NAME}' command is not on PATH."
   NPM_PREFIX="$(npm prefix -g 2>/dev/null || true)"
-  warn "pi-web was installed, but 'pi-web' is not currently on PATH."
   if [ -n "$NPM_PREFIX" ]; then
     warn "Add \"${NPM_PREFIX}/bin\" to your shell PATH and re-open your terminal."
   fi
 fi
 
-printf "\nQuick start:\n  cd /path/to/your-project\n  pi-web\n\n"
+printf '\nQuick start:\n  cd /path/to/your-project\n  %s\n\n' "$CLI_NAME"

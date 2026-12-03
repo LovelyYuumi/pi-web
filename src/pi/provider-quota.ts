@@ -20,6 +20,8 @@ import {
   type HttpJsonRequestOptions
 } from "./net-proxy.js";
 import type { ProviderAuthManager } from "./provider-auth.js";
+import { QODER_PROVIDER } from "../../extensions/qoder/cli.mjs";
+import { readQoderQuota } from "./qoder-quota.js";
 
 const LIVE_TTL_MS = 2 * 60_000;
 const FAILURE_BACKOFF_MS = 5 * 60_000;
@@ -719,10 +721,12 @@ export interface ProviderQuotaManagerOptions {
   providerAuth: ProviderAuthManager;
   httpRequest?: (url: string, opts?: HttpJsonRequestOptions) => Promise<{ status: number; data: unknown; rawText: string }>;
   runAntigravityQuota?: () => Promise<string>;
+  runQoderQuota?: typeof readQoderQuota;
 }
 
 const LIVE_CAPABLE_PROVIDERS = new Set([
   "antigravity-acp",
+  QODER_PROVIDER,
   "openai-codex",
   "openai",
   "kimi-coding",
@@ -761,6 +765,7 @@ export class ProviderQuotaManager {
   private readonly providerAuth: ProviderAuthManager;
   private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
   private readonly customAntigravityRunner?: () => Promise<string>;
+  private readonly runQoderQuota: typeof readQoderQuota;
   private readonly usageScanner: LocalPiUsageScanner;
 
   private cache = new Map<string, CacheSlot>();
@@ -776,6 +781,7 @@ export class ProviderQuotaManager {
     this.providerAuth = options.providerAuth;
     this.httpRequest = options.httpRequest ?? httpsJsonRequest;
     this.customAntigravityRunner = options.runAntigravityQuota;
+    this.runQoderQuota = options.runQoderQuota ?? readQoderQuota;
     this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
   }
 
@@ -1096,6 +1102,10 @@ export class ProviderQuotaManager {
           throw new Error("未能解析 Antigravity 额度输出");
         }
         partial = { category: "live", status: "ok", windows };
+      } else if (provider.id === QODER_PROVIDER) {
+        const quota = await this.runQoderQuota(this.agentDirOverride);
+        if (!quota) throw new Error("暂无法读取 Qoder Credits");
+        partial = { ...quota, status: "ok" };
       } else if (provider.id === "openai-codex" || provider.id === "openai") {
         if (provider.authType !== "oauth" && provider.authType !== "codex_cli") {
           return {

@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pi Studio — Local-first AI coding agent web workbench for Pi CLI with multi-folder workspace, AST Markdown, live provider quotas, and a dockable PTY terminal",
   "keywords": [
     "pi",
@@ -25,14 +25,25 @@
     "node": ">=20.11.0"
   },
   "bin": {
+    "piw": "./dist/cli.js",
     "pi-web": "./dist/cli.js"
   },
   "files": [
     "dist",
+    "extensions/agent-setup.js",
+    "extensions/antigravity-policy.mjs",
+    "extensions/image-generation.js",
+    "extensions/image-mcp.mjs",
+    "extensions/codex-image.mjs",
+    "extensions/qoder/*.mjs",
+    "extensions/qoder/index.js",
     "README.md",
     "README.en.md",
     "CHANGELOG.md",
     "ARCHITECTURE.md",
+    "PI-INTEGRATION.md",
+    "docs/images/pi-studio-workbench.jpg",
+    "docs/images/pi-studio-integration.jpg",
     "LICENSE"
   ],
   "scripts": {
@@ -44,6 +55,8 @@
     "dev:web": "vite"
   },
   "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "linkedom": "0.18.12",
     "ws": "^8.18.1"
   },
   "devDependencies": {

@@ -1,8 +1,9 @@
-import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { compactSkillPrompt } from "../shared/prompt-invocations.js";
 import { stripPiImageDimensionNotes } from "../server/turn-aggregator.js";
-import type { HistoricalSessionMeta } from "../shared/types.js";
+import type { HistoricalSessionMeta, SessionLocation } from "../shared/types.js";
 
 const READ_BUFFER_SIZE = 256 * 1024;
 
@@ -24,22 +25,23 @@ function extractTextFromUserContent(content: unknown): string {
 }
 
 function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "isActiveInWeb"> | null {
-  if (!existsSync(filePath)) return null;
-  let stat;
+  let fd: number;
   try {
-    stat = statSync(filePath);
+    if (!lstatSync(filePath).isFile()) return null;
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch {
     return null;
   }
-  if (!stat.isFile()) return null;
+  let stat;
 
   let header: { id: string; timestamp?: string; cwd?: string } | null = null;
   let sessionName: string | undefined;
   let firstMessage = "";
   let messageCount = 0;
 
-  const fd = openSync(filePath, "r");
   try {
+    stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
     const decoder = new StringDecoder("utf8");
     const buffer = Buffer.allocUnsafe(READ_BUFFER_SIZE);
     let pending = "";
@@ -77,7 +79,7 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
         if (role === "user" || role === "assistant") {
           messageCount++;
           if (role === "user" && !firstMessage) {
-            const text = stripPiImageDimensionNotes(extractTextFromUserContent(msg.content))
+            const text = compactSkillPrompt(stripPiImageDimensionNotes(extractTextFromUserContent(msg.content)))
               .replace(/\s+/g, " ")
               .trim();
             if (text) {
@@ -124,14 +126,42 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
   };
 }
 
+function sessionLocationDir(root: string, location: SessionLocation): string {
+  if (location === "active") return resolve(root);
+  const directory = join(resolve(root), location === "archive" ? ".pi-studio-archive" : ".pi-studio-trash");
+  const info = lstatSync(directory, { throwIfNoEntry: false });
+  if (info && !info.isDirectory()) throw new Error("会话存放目录不可用。");
+  return directory;
+}
+
+export function moveSessionFile(root: string, filename: string, from: SessionLocation, to: SessionLocation | "purge"): void {
+  if (basename(filename) !== filename || !filename.endsWith(".jsonl")) throw new Error("无效的会话文件。");
+  const source = join(sessionLocationDir(root, from), filename);
+  if (!lstatSync(source).isFile()) throw new Error("找不到可操作的会话文件。");
+  if (to === "purge") {
+    unlinkSync(source);
+    return;
+  }
+  const directory = sessionLocationDir(root, to);
+  mkdirSync(directory, { mode: 0o700, recursive: true });
+  const destination = join(directory, filename);
+  if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error("目标位置已有同名会话。");
+  renameSync(source, destination);
+}
+
 function isInsideDir(dir: string, candidateFile: string): boolean {
   const rel = relative(resolve(dir), resolve(candidateFile));
-  return rel !== "" && !rel.startsWith("..") && !rel.includes(`..${sep}`) && !resolve(rel).startsWith(resolve(dir));
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function pathsEqual(a: string, b: string): boolean {
   if (!a || !b) return false;
-  return resolve(a) === resolve(b);
+  if (resolve(a) === resolve(b)) return true;
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -141,13 +171,15 @@ function pathsEqual(a: string, b: string): boolean {
 export function listProjectSessions(
   cwd: string,
   sessionDir: string,
-  isCustomSharedDir = false
+  isCustomSharedDir = false,
+  location: SessionLocation = "active"
 ): Omit<HistoricalSessionMeta, "isActiveInWeb">[] {
-  const resolvedDir = resolve(sessionDir);
-  if (!existsSync(resolvedDir)) return [];
+  let resolvedDir: string;
 
   let files: string[];
   try {
+    resolvedDir = sessionLocationDir(sessionDir, location);
+    if (!existsSync(resolvedDir)) return [];
     files = readdirSync(resolvedDir).filter((f) => f.endsWith(".jsonl"));
   } catch {
     return [];
@@ -177,13 +209,14 @@ export function resolveAuthorizedSessionFile(
   cwd: string,
   sessionDir: string,
   sessionIdOrFile: string,
-  isCustomSharedDir = false
+  isCustomSharedDir = false,
+  location: SessionLocation = "active"
 ): Omit<HistoricalSessionMeta, "isActiveInWeb"> | null {
   if (!sessionIdOrFile || sessionIdOrFile.includes("/") || sessionIdOrFile.includes("\\") || sessionIdOrFile.includes("..")) {
     return null;
   }
 
-  const sessions = listProjectSessions(cwd, sessionDir, isCustomSharedDir);
+  const sessions = listProjectSessions(cwd, sessionDir, isCustomSharedDir, location);
   return (
     sessions.find((s) => s.sessionId === sessionIdOrFile || s.fileName === sessionIdOrFile) ?? null
   );

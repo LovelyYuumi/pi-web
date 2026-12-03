@@ -120,6 +120,15 @@ describe("Local HTTP & WebSocket security boundaries", () => {
     });
     expect(noCsrf.status).toBe(403);
 
+    const previewBody = JSON.stringify({ url: `${origin}/api/projects` });
+    const previewUrl = `${server.url}/api/workbench/page-preview`;
+    const previewHeaders = { "Content-Type": "application/json", Origin: origin, Cookie: cookieVal };
+    expect((await fetch(previewUrl, { method: "POST", headers: previewHeaders, body: previewBody })).status).toBe(403);
+    const blockedPreview = await fetch(previewUrl, {
+      method: "POST", headers: { ...previewHeaders, "x-pi-web-csrf": csrfToken }, body: previewBody
+    });
+    expect(await blockedPreview.json()).toEqual({ status: "blocked" });
+
     // 7. Unknown projectId -> 404
     const unknownProj = await fetch(`${server.url}/api/projects/deadbeefcafe/open`, {
       method: "POST",

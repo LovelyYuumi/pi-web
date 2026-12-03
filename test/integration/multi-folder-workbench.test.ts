@@ -210,6 +210,13 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     const headers2 = await authenticate(server2, created.projectId);
 
     // 5. File tree & preview inside authorized folders
+    const generatedDir = ".pi-studio-images";
+    const generatedName = "84ba8b6a-9b48-4926-8196-8f3a94100700.png";
+    const generatedPath = `${generatedDir}/${generatedName}`;
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmKkAAAAASUVORK5CYII=";
+    fs.mkdirSync(path.join(dirA, generatedDir));
+    fs.writeFileSync(path.join(dirA, generatedPath), Buffer.from(png, "base64"));
+    fs.writeFileSync(path.join(dirA, ".fixture-hidden"), "private fixture");
     const treeRes = await fetch(
       `${server2.url}/api/projects/${created.projectId}/tree?folderId=${folderA.folderId}`,
       { headers: headers2 }
@@ -217,6 +224,15 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(treeRes.status).toBe(200);
     const treeData = (await treeRes.json()) as { entries: Array<{ name: string; relPath: string }> };
     expect(treeData.entries.some((e) => e.name === "README.md")).toBe(true);
+    expect(treeData.entries).toContainEqual(expect.objectContaining({ name: generatedDir, kind: "dir" }));
+    expect(treeData.entries).not.toContainEqual(expect.objectContaining({ name: ".fixture-hidden" }));
+
+    const imageRes = await fetch(
+      `${server2.url}/api/projects/${created.projectId}/file?folderId=${folderA.folderId}&relPath=${encodeURIComponent(generatedPath)}`,
+      { headers: headers2 }
+    );
+    expect(imageRes.status).toBe(200);
+    expect(await imageRes.json()).toMatchObject({ kind: "image", relPath: generatedPath, dataUrl: `data:image/png;base64,${png}` });
 
     const fileRes = await fetch(
       `${server2.url}/api/projects/${created.projectId}/file?folderId=${folderA.folderId}&relPath=${encodeURIComponent("src/index.ts")}`,

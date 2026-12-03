@@ -143,7 +143,7 @@ export class PiWebWsServer {
   private broadcast(msg: WsServerMessage): void {
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
-      if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.sessionKey !== conn.sessionKey) {
+      if (msg.type !== "service_stopping" && msg.type !== "pong" && msg.type !== "task_finished" && msg.sessionKey !== conn.sessionKey) {
         continue;
       }
 

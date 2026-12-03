@@ -1,8 +1,9 @@
-<h1 align="center">Pi Studio (pi-web)</h1>
+<h1 align="center">Pi Studio</h1>
 
 <p align="center">
   <strong>Local-first AI Coding Agent Web Workbench for Pi CLI</strong><br>
-  <sub>Official Pi RPC · Chat, Files, Git Diff &amp; Dockable PTY Terminal · Live Provider Quotas · Loopback-Only Zero Telemetry</sub>
+  <sub>Official Pi RPC · Chat, Files, Git Diff &amp; Dockable PTY Terminal · Live Provider Quotas · Loopback-Only Zero Telemetry</sub><br>
+  Run <code>piw</code> from your terminal
 </p>
 
 <p align="center">
@@ -21,9 +22,9 @@
 
 ---
 
-## Why Pi Studio (pi-web)?
+## Why Pi Studio?
 
-Pi is fast and capable in the terminal, but real engineering workflows span long architectural answers, multi-folder file & Git diff reviews, live shell runs, and multi-provider subscription tracking. **Pi Studio (`pi-web`)** turns local **Pi `1.7.0` `--mode rpc`** into a cohesive, zero-Electron local-first AI coding agent web workbench:
+Pi Studio runs the official Pi CLI in `--mode rpc` and brings its conversations, project files, and Git diffs into a local browser workspace. The integration uses Pi `1.7.0` as its compatibility baseline.
 
 - **Responsive workspace**. On desktop, view the project navigator, conversation, and workbench side by side. Search by project, folder, session title, or first message. On tablets, open navigation in a drawer while keeping the conversation and inspector side by side. On phones, open directly to the conversation and switch to a full-width workbench when needed.
 - **Rich AST Markdown & Syntax Highlighting**: Zero-`innerHTML` rendering using `marked.lexer` + `lowlight` HAST VNodes, framed code blocks (language label, soft-wrap toggle, copy button, and inline `Preview / Source` toggle for fenced `markdown` blocks), scrollable responsive GFM tables, GitHub callout alerts, and task lists.
@@ -32,7 +33,7 @@ Pi is fast and capable in the terminal, but real engineering workflows span long
 - **Keyboard Workflow & Cheatsheet (`⌘/`)**: `⌘B` sidebar, `⌥⌘B` / `⌘\` workbench, `⌘J` / ``Ctrl+` `` terminal, `⌘K` focus filter, `⌥⌘N` new session, `⌘,` settings, `⌥⌘T` theme, and `⌘/` native shortcuts modal (with PTY-safe Ctrl guards).
 - **Unified Model / Thinking / Context Selector & Settings Center**: Searchable upward selector combining model switching (synced bidirectionally with `enabledModels` in `~/.pi/agent/settings.json` plus a "Show all" toggle), thinking depth pills, and quick context window overrides (`Default / 128K / 200K / 256K / 500K / 1M` or custom `K`, written to `~/.pi/agent/models.json`); bottom-right circular `<progress>` context meter with upward token breakdown & compaction; plus a full Settings Center for Appearance & Typography (Jade, Blueprint, Amber, and Iris palettes, each with System/Light/Dark modes, 6 offline UI/prose fonts, 6 monospace code fonts, 3 rem-based reading densities with live preview), curated model pinning/ordering, default model/thinking level, official `pi auth` provider check/API-key/OAuth login/logout, and `~/.pi/agent/models.json` custom endpoints.
 - **Zero reconfiguration**: Reuses your existing local Pi models, subscriptions, API keys, extensions, and native JSONL sessions. Sibling folders in multi-folder projects are automatically passed to Pi via `--append-system-prompt`.
-- **One daemon across projects**: Running `pi-web` in repo A and later in repo B reuses the same per-user local daemon while keeping each workspace and session list strictly isolated. Closing a browser tab never kills background tasks.
+- **One daemon across projects**. Running `piw` in repo A and later in repo B reuses the same per-user local daemon while keeping each workspace and session list strictly isolated. Closing a browser tab never kills background tasks.
 
 ---
 
@@ -40,7 +41,7 @@ Pi is fast and capable in the terminal, but real engineering workflows span long
 
 ### Prerequisites
 - **Node.js** `>= 20.11.0` (verified on macOS + Node `v24.14.1`)
-- **Pi CLI** installed on `PATH` (target & verified version: **Pi `1.7.0`**)
+- **Pi CLI**. Pi Studio reuses an existing Pi 1.x or downloads and verifies the official Pi 1.7.0 binary.
 
 ### Install
 
@@ -50,13 +51,18 @@ Pi is fast and capable in the terminal, but real engineering workflows span long
 curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash
 ```
 
-Checks `Node.js >= 20.11.0`, prefers the latest GitHub Release tarball, and automatically falls back to building from `main` in a temporary directory if no Release is published yet.
+The installer checks for Node.js 20.11.0 or newer. It uses the latest GitHub Release tarball when it contains `piw` and builds from `main` otherwise.
 
 #### From a GitHub Release tarball
 
+Download a release that includes `piw` and substitute its filename for `pi-web-X.Y.Z.tgz`. [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases)
+
 ```sh
-npm install -g ./pi-web-0.2.0.tgz
+npm install -g ./pi-web-X.Y.Z.tgz
+piw setup
 ```
+
+The first launch also checks for Pi CLI. The managed installation lives in Pi Studio's local data directory.
 
 #### Build from source
 
@@ -68,33 +74,50 @@ npm run build
 npm link
 ```
 
+Pi Studio's terminal command is `piw`. The repository and npm package are named `pi-web`, which is also available as a compatibility command. Earlier release packages use `pi-web`. If you installed from source with `npm link`, rebuild and rerun `npm link` to add `piw`.
+
+### Chrome, chats, and images
+
+- **Use existing Chrome**. Select existing Google Chrome under Settings → Web tools. Install the official Playwright extension in your usual Chrome profile and approve the tab when Chrome prompts you. Read public pages in the workbench or open the original in your browser. [Playwright extension](https://playwright.dev/mcp/configuration/browser-extension#connect-via-browser-extension)
+- **Manage chats**. Use the menu next to a chat to duplicate, archive, or move it to the trash. The archive button next to a project opens its archive and trash for restoring chats or confirming permanent deletion.
+- **Generate images**. Detect available models under Settings → Image generation. Automatic mode prefers a configured Pi image model and falls back to a locally signed-in Codex CLI when it supports image generation. Select Qoder · ImageGen manually to use Credits from a signed-in Qoder CLI 1.1.74 or newer. The image button or `/generate-image` adds a removable tag to the composer. Enter a description to generate an image. Adding an installed `/skill:name` lets the agent load the skill and call the image tool. Outputs are saved under `.pi-studio-images` in the project.
+- **Background notifications**. Turn on background task notifications under Settings → Local service and keep a Pi Studio tab connected.
+
 ### Usage
 
 ```sh
 # Open current project directory in default browser (starts or reuses local daemon)
-pi-web
+piw
 
 # Open another repository
-pi-web /path/to/another-repo
+piw /path/to/another-repo
 
 # Print URL and 60s one-time pairing code without opening browser
-pi-web --no-open
+piw --no-open
 
 # Inspect daemon status, registered projects, and active/busy sessions
-pi-web status
+piw status
 
 # Restart local daemon cleanly (applied automatically on updates when idle)
-pi-web restart
-pi-web restart --force
+piw restart
+piw restart --force
 
 # Stop local daemon (prompts for confirmation when tasks are running)
-pi-web stop
-pi-web stop --force
+piw stop
+piw stop --force
 
 # Check for or install updates from GitHub Releases
-pi-web update --check
-pi-web update
+piw update --check
+piw update
 ```
+
+### Connecting Antigravity and Qoder International
+
+1. Go to **Settings → Third-party agents**, then choose **Install and connect** or **Connect account**. Pi Studio reuses existing components. If Qoder CLI is missing, Pi Studio installs the official npm-compatible build in the current Pi profile.
+2. Complete sign-in with Google or Qoder in your system browser. An existing Qoder CLI login can be reused, and credentials stay under the official CLI's management. If desktop sign-in cannot open, run `/login antigravity-acp` or `/login qoder-acp` in the interactive Pi terminal.
+3. Once the card shows available models, choose the provider in the composer model picker. With favorites enabled, use **Show all** or add the models in **Model settings**. Use `/model` in the Pi terminal.
+
+The official Qoder CLI handles turns via ACP using your international account Credits. It receives your current request and recent Pi conversation text on follow-up turns. Pi Studio displays confirmation when Qoder requests tool permission. Use **Workbench → Changes** to inspect files changed by Qoder. The vendors determine account entitlements and usage. [Qoder ACP documentation](https://docs.qoder.com/cli/acp) · [Antigravity Pi extension](https://github.com/zacbemis/pi-antigravity-acp-provider)
 
 ### Resuming CLI Sessions & Built-in TUI Takeover
 - Select any past session in the left sidebar to resume it; Pi native JSONL remains the single source of truth.
@@ -127,14 +150,14 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.2.0** adds per-turn file review, Simplified Chinese and English interfaces, four color palettes, and themed selection menus. It also restores unsent drafts across chats and fixes stale updates during rapid navigation. [Full changelog](CHANGELOG.md)
+**v0.3.0** introduces `piw` as the primary command and adds third-party agent integrations, chat archiving, an in-workbench web reader, and image generation. Image generation commands and installed skills appear as inline tags in the composer. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):
   - **Patch (`0.1.x`)**: bug fixes, UI/quota refinements, docs, and test updates.
   - **Minor (`0.x.0`)**: backward-compatible features and new capabilities.
   - **Major (`x.0.0`)**: breaking CLI, HTTP/WS protocol, or state format changes.
-- **Releasing**: Bump both `package.json` and `package-lock.json`, commit to `main`, then push an annotated tag (`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`) to trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) (`typecheck`, `build`, tests, `npm pack`, and GitHub Release). Never overwrite an existing `v*` tag. Locally, `buildId` (`src/server/build-fingerprint.ts`) still detects uncommitted/rebuild drift for `pi-web restart`.
+- **Releasing**. Bump both `package.json` and `package-lock.json`, commit to `main`, then push an annotated tag (`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`). The workflow typechecks, builds, tests, packs, and publishes the GitHub Release. Published tags are immutable. The local `buildId` detects when the running daemon needs a `piw restart`. [Release workflow](.github/workflows/release.yml)
 
 ## License
 

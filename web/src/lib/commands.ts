@@ -1,3 +1,5 @@
+import { IMAGE_COMMAND, findSkillInvocation, imageCommand } from "../../../src/shared/prompt-invocations";
+
 /**
  * Built-in Pi interactive TUI commands documented in docs/slash-commands.md and docs/rpc-commands.md:
  * These are NOT included in RPC `get_commands` and do not execute via RPC `prompt`.
@@ -40,12 +42,12 @@ export interface SlashTriggerMatch {
   query: string;
 }
 
-const SLASH_QUERY_CHAR_RE = /[A-Za-z0-9:_-]/;
+const SLASH_QUERY_CHAR_RE = /[A-Za-z0-9.:_-]/;
 const ASCII_PATH_OR_URL_CHAR_RE = /[A-Za-z0-9._~:/\\-]/;
 
 /**
  * Finds an active `/query` slash-command trigger ending at `cursorPos`.
- * Works anywhere in the textarea (start of text, after whitespace/newline, or after CJK text like `"额/"`)
+ * Works anywhere in the editor (start of text, after whitespace/newline, or after CJK text like `"额/"`)
  * while avoiding false triggers inside URLs (`https://...`) or ASCII paths (`src/app.ts`, `./run.sh`).
  */
 export function findSlashTrigger(text: string, cursorPos: number): SlashTriggerMatch | null {
@@ -89,6 +91,90 @@ export function applySlashCommand(
     text: `${before}${inserted}${after}`,
     cursorPos: before.length + inserted.length
   };
+}
+
+export type ComposerTag = { kind: "image" } | { kind: "skill"; name: string };
+export type ComposerPrompt = readonly (string | ComposerTag)[];
+export interface PromptRange {
+  start: number;
+  end: number;
+}
+
+// Count an inline tag as one editing position, regardless of its label or command name.
+export function editorPromptText(prompt: ComposerPrompt): string {
+  return prompt.map((part) => typeof part === "string" ? part : " ").join("");
+}
+
+export function slicePrompt(prompt: ComposerPrompt, start = 0, end = Infinity): ComposerPrompt {
+  if (end <= start) return [];
+  const slice: Array<ComposerPrompt[number]> = [];
+  let offset = 0;
+  for (const part of prompt) {
+    const next = offset + (typeof part === "string" ? part.length : 1);
+    if (end <= offset) break;
+    if (start < next) {
+      if (typeof part !== "string") slice.push(part);
+      else if (part.length) slice.push(part.slice(Math.max(0, start - offset), end - offset));
+    }
+    offset = next;
+  }
+  return slice;
+}
+
+export function replacePrompt(prompt: ComposerPrompt, { start, end }: PromptRange, text: string): ComposerPrompt {
+  return [...slicePrompt(prompt, 0, start), ...(text ? [text] : []), ...slicePrompt(prompt, end)];
+}
+
+export function insertPromptTag(prompt: ComposerPrompt, { start, end }: PromptRange, tag: ComposerTag, caret = end) {
+  const keep = (parts: ComposerPrompt) => parts.filter((part) => typeof part === "string" || part.kind !== tag.kind);
+  const before = keep(slicePrompt(prompt, 0, start));
+  const after = keep(slicePrompt(prompt, end));
+  const caretPrefix = caret < start ? keep(slicePrompt(prompt, 0, caret)) :
+    [...before, tag, ...keep(slicePrompt(prompt, end, Math.max(end, caret)))];
+  return { prompt: [...before, tag, ...after], caret: editorPromptText(caretPrefix).length };
+}
+
+export function recognizePromptTags(prompt: ComposerPrompt, caret: number, skills: ReadonlySet<string>) {
+  const addImage = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!imageCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(IMAGE_COMMAND);
+    return insertPromptTag(next, { start, end: start + IMAGE_COMMAND.length }, { kind: "image" }, offset);
+  };
+  const image = addImage(prompt, caret);
+  const skill = findSkillInvocation(editorPromptText(image.prompt), (name, atEnd) => skills.has(name) &&
+    (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
+  if (!skill) return image;
+  const tagged = insertPromptTag(image.prompt, skill, { kind: "skill", name: skill.name }, image.caret);
+  return image.prompt === prompt ? addImage(tagged.prompt, tagged.caret) : tagged;
+}
+
+export function promptCommand(tag: ComposerTag): string {
+  return tag.kind === "image" ? IMAGE_COMMAND : `/skill:${tag.name}`;
+}
+
+export function describePrompt(prompt: ComposerPrompt) {
+  let image = false;
+  let skill: string | undefined;
+  let body = "";
+  let followsTag = false;
+  for (const part of prompt) {
+    if (typeof part === "string") {
+      body += followsTag && /\s$/.test(body) ? part.replace(/^[ \t]/, "") : part;
+      followsTag = false;
+    } else {
+      if (part.kind === "image") image = true;
+      else skill = part.name;
+      followsTag = true;
+    }
+  }
+  return { image, skill, body };
+}
+
+export function promptMessage(prompt: ComposerPrompt): string {
+  const { image, skill, body } = describePrompt(prompt);
+  if (!image && !skill) return body;
+  return [image ? IMAGE_COMMAND : "", skill ? `/skill:${skill}` : "", body.trim()].filter(Boolean).join(" ");
 }
 
 export function detectTuiOnlyCommand(

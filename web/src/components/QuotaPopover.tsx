@@ -6,7 +6,7 @@ import type {
   ProviderQuotasPayload,
   ProviderQuotaWindow
 } from "@shared/types";
-import { ActivityIcon, RefreshIcon } from "./Icons";
+import { ActivityIcon, ChevronRightIcon, RefreshIcon } from "./Icons";
 
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return "0";
@@ -416,6 +416,11 @@ export function QuotaPopover({
                           <div class="quota-local-meta">{uiText("本机 Pi：今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
                             {formatCompactTokens(entry.localUsage.weekTokens)} tokens
                           </div>
+                        ) : null}
+                        {entry.providerId === "qoder-acp" ? (
+                          <a class="quota-details-link" href="https://qoder.com/account/usage" target="_blank" rel="noreferrer">
+                            {uiText("Qoder 用量明细")} <ChevronRightIcon size={12} />
+                          </a>
                         ) : null}
                       </div>
                     );

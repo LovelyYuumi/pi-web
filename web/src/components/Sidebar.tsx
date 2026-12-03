@@ -2,7 +2,9 @@ import { uiText, currentLanguage } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoricalSessionMeta, RegisteredProject } from "@shared/types";
 import { formatShortcutHint } from "../lib/shortcuts";
+import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
+  ArchiveIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
@@ -32,6 +34,8 @@ interface SidebarProps {
   onSelectProject: (projectId: string) => void;
   onNewSession: (projectId?: string, folderId?: string) => void;
   onResumeSession: (projectId: string, sessionId: string) => void;
+  onOpenSessionLibrary: (project: RegisteredProject) => void;
+  onSessionAction: (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => Promise<void>;
   onRefreshAll: () => void;
   onOpenCreateProject: () => void;
   onOpenManageProject: (project: RegisteredProject) => void;
@@ -68,6 +72,8 @@ export function Sidebar({
   onSelectProject,
   onNewSession,
   onResumeSession,
+  onOpenSessionLibrary,
+  onSessionAction,
   onRefreshAll,
   onOpenCreateProject,
   onOpenManageProject,
@@ -279,6 +285,10 @@ export function Sidebar({
                   </button>
 
                   <div class="tree-project-actions">
+                    <button type="button" class="tree-action-btn" onClick={() => onOpenSessionLibrary(project)}
+                      data-tooltip={uiText("归档与回收站")} aria-label={uiText("{0} 的归档与回收站", project.name)}>
+                      <ArchiveIcon />
+                    </button>
                     <button
                       type="button"
                       class="tree-action-btn"
@@ -323,8 +333,8 @@ export function Sidebar({
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
 
                         return (
+                          <div class="tree-session-row" key={s.filePath}>
                           <button
-                            key={s.sessionId}
                             type="button"
                             class={`tree-session-item ${isCurrentSession ? "active" : ""}`}
                             onClick={() => onResumeSession(project.projectId, s.sessionId)}
@@ -340,6 +350,8 @@ export function Sidebar({
                             </span>
                             <span class="tree-session-time">{formatCompactTime(s.modifiedAt)}</span>
                           </button>
+                          <SessionActionMenu title={title} onAction={(action) => onSessionAction(project, s, action)} />
+                          </div>
                         );
                       })
                     )}

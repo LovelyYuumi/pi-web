@@ -1,11 +1,16 @@
-import { uiText, useLanguage, serverText } from "../lib/i18n";
+import { serverText, thinkingLevelText, uiText, useLanguage, type Language } from "../lib/i18n";
 import { TurnFiles } from "./TurnFiles";
 import { memo } from "preact/compat";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { Turn } from "@shared/types";
+import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import type { Turn, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
+import type { AnswerLink } from "../lib/answer-links";
+import { turnSequence } from "../lib/turn-sequence";
 import { BoltIcon, CheckIcon, CopyIcon, InfoIcon } from "./Icons";
 import { TurnProcessPanel } from "./TurnProcessPanel";
+import { generatedImageUrl } from "../lib/api";
+import { imageCommandPrompt, skillCommand } from "@shared/prompt-invocations";
+import { PromptTag } from "./PromptTag";
 
 interface TurnItemProps {
   cwd: string;
@@ -15,6 +20,7 @@ interface TurnItemProps {
   highlighted?: boolean;
   onOpenChanges: () => void;
   onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
+  onOpenAnswerLink?: (link: AnswerLink) => void;
 }
 
 const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", string> = {
@@ -28,20 +34,82 @@ function formatDurationMs(ms: number): string {
   return `${Math.round(ms)} ms`;
 }
 
-export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile, onOpenChanges }: TurnItemProps) {
+function processDuration(turn: Turn): string | undefined {
+  if (!turn.completedAt || turn.completedAt <= turn.startedAt || (!turn.toolCalls.length && !turn.thinkingBlocks.length)) return;
+  const seconds = Math.max(1, Math.round((turn.completedAt - turn.startedAt) / 1000));
+  if (seconds < 60) return uiText("用时 {0} 秒", seconds);
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? uiText("用时 {0} 分 {1} 秒", minutes, remainder) : uiText("用时 {0} 分钟", minutes);
+}
+
+function GeneratedImage({ sessionKey, path, index, onOpen }: {
+  sessionKey: string; path: string; index: number; onOpen?: () => void;
+}) {
+  const [missing, setMissing] = useState(false);
+  const url = generatedImageUrl(sessionKey, path);
+  const label = uiText("生成的图片 {0}", index + 1);
+  const image = <img src={url} alt={label} loading="lazy" onError={() => setMissing(true)} />;
+  return (
+    <figure class="generated-image">
+      {missing ? <p class="wb-empty-note">{uiText("图片文件已移动或删除。")}</p>
+        : onOpen ? <button type="button" onClick={onOpen} aria-label={uiText("在工作台打开生成的图片")}>{image}</button> : image}
+      <figcaption>
+        {!missing && onOpen ? (
+          <button type="button" class="generated-image-path md-workbench-link" onClick={onOpen}
+            aria-label={uiText("在工作台预览 {0}", path)}>{path}</button>
+        ) : <span class="generated-image-path">{path}</span>}
+        {!missing ? <a href={url} download={path.split("/").at(-1)}>{uiText("下载图片")}</a> : null}
+      </figcaption>
+    </figure>
+  );
+}
+
+function ReplyModelDetails({ model, language }: { model: TurnModelInfo; language: Language }) {
+  return (
+    <dl class="tps-tooltip-grid tps-model-fields">
+      {model.name && model.name !== model.id ? (
+        <div class="tps-tooltip-row"><dt>{uiText("模型名称")}</dt><dd>{model.name}</dd></div>
+      ) : null}
+      <div class="tps-tooltip-row"><dt>{uiText("模型 ID")}</dt><dd class="mono">{model.id}</dd></div>
+      <div class="tps-tooltip-row"><dt>{uiText("供应商")}</dt><dd class="mono">{model.provider}</dd></div>
+      {model.thinkingLevel ? (
+        <div class="tps-tooltip-row"><dt>{uiText("思考强度")}</dt><dd>{thinkingLevelText(model.thinkingLevel)}</dd></div>
+      ) : null}
+      {model.contextWindow !== undefined ? (
+        <div class="tps-tooltip-row"><dt>{uiText("上下文窗口")}</dt><dd class="mono">{model.contextWindow.toLocaleString(language)}</dd></div>
+      ) : null}
+      {model.maxTokens !== undefined ? (
+        <div class="tps-tooltip-row"><dt>{uiText("模型输出上限")}</dt><dd class="mono">{model.maxTokens.toLocaleString(language)}</dd></div>
+      ) : null}
+    </dl>
+  );
+}
+
+export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile, onOpenAnswerLink, onOpenChanges }: TurnItemProps) {
   const language = useLanguage();
   const [copied, setCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
-  const [tpsDirDown, setTpsDirDown] = useState(false);
+  const [tpsPlacement, setTpsPlacement] = useState<{ down: boolean; maxHeight?: number; left?: number }>({ down: false });
   const copyTimerRef = useRef<number | null>(null);
   const tpsWrapRef = useRef<HTMLDivElement>(null);
+  const tpsPanelRef = useRef<HTMLDivElement>(null);
+  const tpsId = useId();
+  const tpsVisible = tpsTipOpen || tpsHover;
 
-  const updateTpsDirection = () => {
+  const positionTpsPanel = () => {
     const rect = tpsWrapRef.current?.getBoundingClientRect();
-    if (rect) {
-      setTpsDirDown(rect.top < 310);
-    }
+    const panel = tpsPanelRef.current;
+    if (!rect || !panel) return;
+    const above = rect.top - 16;
+    const below = window.innerHeight - rect.bottom - 16;
+    const down = above < panel.scrollHeight && below > above;
+    setTpsPlacement({
+      down,
+      maxHeight: Math.max(60, down ? below : above),
+      left: Math.min(0, window.innerWidth - rect.left - panel.offsetWidth - 12)
+    });
   };
 
   useEffect(() => {
@@ -53,28 +121,43 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
   }, []);
 
   useEffect(() => {
-    if (!tpsTipOpen) return;
+    if (!tpsVisible) return;
+    const close = () => {
+      setTpsTipOpen(false);
+      setTpsHover(false);
+    };
     const onPointerDown = (e: PointerEvent) => {
       if (tpsWrapRef.current && !tpsWrapRef.current.contains(e.target as Node)) {
-        setTpsTipOpen(false);
+        close();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setTpsTipOpen(false);
-      }
+      if (e.key === "Escape") close();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", positionTpsPanel);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", positionTpsPanel);
     };
-  }, [tpsTipOpen]);
+  }, [tpsVisible]);
 
   const kind = turn.userMessage.kind;
+  const imageDescription = kind === "command" ? imageCommandPrompt(turn.userMessage.text) : undefined;
+  const skill = kind === "user" || kind === undefined ? skillCommand(turn.userMessage.text) : undefined;
+  const argumentsText = turn.userMessage.text.slice(skill?.argumentsStart ?? 0);
+  const imageWithSkill = skill ? imageCommandPrompt(argumentsText) : undefined;
+  const promptTag = imageDescription !== undefined ? <PromptTag kind="image" /> : skill ? (
+    <div class="turn-prompt-tags">
+      {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
+      <PromptTag kind="skill" name={skill.name} />
+    </div>
+  ) : null;
+  const userText = imageDescription ?? imageWithSkill ?? argumentsText;
   const isSystemEntry =
-    kind === "command" || kind === "compaction" || kind === "branch_summary";
+    (kind === "command" && imageDescription === undefined) || kind === "compaction" || kind === "branch_summary";
 
   const handleCopyReply = async () => {
     if (!turn.assistantText) return;
@@ -93,11 +176,15 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
     }
   };
 
-  const canShowCopy = Boolean(turn.assistantText) && turn.status !== "running";
-  const answer = useMemo(() => <SafeMarkdown text={turn.assistantText} />, [turn.assistantText, language]);
+  const settled = turn.status !== "running" && turn.status !== "waiting_input";
+  const canShowCopy = Boolean(turn.assistantText) && settled;
+  const sequence = useMemo(() => turnSequence(turn), [turn]);
   const metrics = turn.metrics;
-  const hasDecodeTps = metrics?.decodeTps !== undefined && turn.status !== "running";
-  const shouldDefer = deferOffscreen && !tpsTipOpen && !tpsHover;
+  const decodeTps = metrics?.decodeTps?.toFixed(1);
+  const modelsUsed = turn.modelsUsed;
+  const hasDetails = settled && Boolean(decodeTps || modelsUsed?.length);
+  const duration = processDuration(turn);
+  const shouldDefer = deferOffscreen && !tpsVisible;
 
   return (
     <article
@@ -121,118 +208,138 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
               ))}
             </div>
           ) : null}
-          {turn.userMessage.text ? (
-            <div class="turn-user-bubble">{turn.userMessage.text}</div>
-          ) : null}
+          {userText ? (
+            <div class={`turn-user-bubble${promptTag ? " has-prompt-tag" : ""}`}>
+              {promptTag}{promptTag ? <span class="turn-user-prompt">{userText}</span> : userText}
+            </div>
+          ) : promptTag}
         </div>
       )}
 
-      <TurnProcessPanel sessionKey={sessionKey} turn={turn} onOpenFile={onOpenFile} />
+      {sequence.map((part) => part.kind === "text" ? (
+        <div class="turn-assistant-wrap" key={`text-${part.offset}`}>
+          <SafeMarkdown text={imageDescription !== undefined ? uiText(part.text) : part.text}
+            onOpenLink={onOpenAnswerLink} />
+        </div>
+      ) : (
+        <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}
+          liveStatus={part.liveStatus} onOpenFile={onOpenFile} />
+      ))}
 
-      {turn.assistantText ? (
+      {turn.generatedImages?.length ? (
+        <div class="generated-images">
+          {turn.generatedImages.map((path, index) => <GeneratedImage key={path} sessionKey={sessionKey} path={path}
+            index={index} onOpen={onOpenFile ? () => onOpenFile(path, "file") : undefined} />)}
+        </div>
+      ) : null}
+
+      {(canShowCopy || hasDetails || duration) ? (
         <div class="turn-assistant-wrap">
-          {answer}
-          {(canShowCopy || hasDecodeTps) ? (
-            <div class="turn-assistant-actions">
-              {canShowCopy ? (
-                <button
-                  type="button"
-                  class="turn-action-icon-btn"
-                  onClick={() => void handleCopyReply()}
-                  data-tooltip={copied ? uiText("已复制回答") : uiText("复制回答内容")}
-                  aria-label={copied ? uiText("已复制回答") : uiText("复制回答内容")}
-                >
-                  {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                  <span>{copied ? uiText("已复制") : uiText("复制")}</span>
-                </button>
-              ) : null}
+          <div class="turn-assistant-actions">
+            {canShowCopy ? (
+              <button
+                type="button"
+                class="turn-action-icon-btn"
+                onClick={() => void handleCopyReply()}
+                data-tooltip={copied ? uiText("已复制回答") : uiText("复制回答内容")}
+                aria-label={copied ? uiText("已复制回答") : uiText("复制回答内容")}
+              >
+                {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                <span>{copied ? uiText("已复制") : uiText("复制")}</span>
+              </button>
+            ) : null}
+            {duration ? <span class="turn-work-duration">{duration}</span> : null}
 
-              {hasDecodeTps && metrics ? (
-                <div
-                  ref={tpsWrapRef}
-                  class={`turn-tps-wrap ${tpsTipOpen ? "is-open" : ""}`}
-                  onMouseEnter={() => {
-                    updateTpsDirection();
-                    setTpsHover(true);
-                  }}
-                  onMouseLeave={() => setTpsHover(false)}
-                  onFocusIn={updateTpsDirection}
-                >
-                  <span class="turn-tps-pill" aria-label={uiText("输出速度 {0} tokens 每秒", metrics.decodeTps!.toFixed(1))}>
+            {hasDetails ? (
+              <div
+                ref={tpsWrapRef}
+                class={`turn-tps-wrap ${tpsVisible ? "is-open" : ""}`}
+                onMouseEnter={() => {
+                  positionTpsPanel();
+                  setTpsHover(true);
+                }}
+                onMouseLeave={() => setTpsHover(false)}
+              >
+                {decodeTps ? (
+                  <span class="turn-tps-pill" aria-label={uiText("输出速度 {0} tokens 每秒", decodeTps)}>
                     <BoltIcon size={12} />
-                    <span class="mono">{metrics.decodeTps!.toFixed(1)}</span>
+                    <span class="mono">{decodeTps}</span>
                     <span>tok/s</span>
                   </span>
-                  <button
-                    type="button"
-                    class="turn-tps-info-btn"
-                    aria-label={uiText("查看 TPS 计算说明")}
-                    aria-expanded={tpsTipOpen}
-                    onClick={() => {
-                      updateTpsDirection();
-                      setTpsTipOpen((v) => !v);
-                    }}
-                  >
-                    <InfoIcon size={13} />
-                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class={`turn-tps-info-btn ${decodeTps ? "" : "turn-reply-details-btn"}`}
+                  aria-label={decodeTps ? uiText("查看输出速度和模型参数") : uiText("查看回答详情")}
+                  aria-expanded={tpsVisible}
+                  aria-controls={tpsId}
+                  onClick={() => {
+                    positionTpsPanel();
+                    if (tpsTipOpen) setTpsHover(false);
+                    setTpsTipOpen(!tpsTipOpen);
+                  }}
+                >
+                  <InfoIcon size={13} />
+                  {decodeTps ? null : uiText("回答详情")}
+                </button>
 
-                  <div class={`tps-tooltip ${tpsDirDown ? "dir-down" : ""}`} role="tooltip">
-                    <div class="tps-tooltip-head">
-                      <span>{uiText("输出速度（Decode TPS）")}</span>
-                      <span class="tps-tooltip-value mono">{metrics.decodeTps!.toFixed(1)} tok/s</span>
-                    </div>
-                    <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。")}</p>
-                    <div class="tps-tooltip-grid">
-                      <div class="tps-tooltip-row">
-                        <span>{uiText("输出 Tokens")}</span>
-                        <span class="mono">
-                          {metrics.outputTokens.toLocaleString(language)}
-                          {metrics.reasoningTokens ? uiText("（含思考 {0}）", metrics.reasoningTokens.toLocaleString(language)) : ""}
-                        </span>
-                      </div>
-                      {metrics.decodeDurationMs ? (
-                        <div class="tps-tooltip-row">
-                          <span>{uiText("纯生成耗时")}</span>
-                          <span class="mono">{formatDurationMs(metrics.decodeDurationMs)}</span>
-                        </div>
-                      ) : null}
-                      {metrics.ttftMs !== undefined ? (
-                        <div class="tps-tooltip-row">
-                          <span>{uiText("首字延迟 (TTFT)")}</span>
-                          <span class="mono">{formatDurationMs(metrics.ttftMs)}</span>
-                        </div>
-                      ) : null}
-                      {metrics.e2eTps !== undefined ? (
-                        <div class="tps-tooltip-row">
-                          <span>{uiText("含首字均速 (E2E)")}</span>
-                          <span class="mono">{metrics.e2eTps.toFixed(1)} tok/s</span>
-                        </div>
-                      ) : null}
-                      {metrics.llmCallCount > 1 ? (
-                        <div class="tps-tooltip-row">
-                          <span>{uiText("模型调用步数")}</span>
-                          <span class="mono">{metrics.llmCallCount}{uiText(" 次")}</span>
-                        </div>
-                      ) : null}
-                    </div>
+                <div id={tpsId} ref={tpsPanelRef} class={`tps-tooltip ${tpsPlacement.down ? "dir-down" : ""}`}
+                  style={{ left: tpsPlacement.left, maxHeight: tpsPlacement.maxHeight }} role="region" aria-labelledby={`${tpsId}-title`}>
+                  <div class="tps-tooltip-head">
+                    <span id={`${tpsId}-title`}>{decodeTps ? uiText("输出速度（Decode TPS）") : uiText("回答详情")}</span>
+                    {decodeTps ? <span class="tps-tooltip-value mono">{decodeTps} tok/s</span> : null}
                   </div>
+                  {decodeTps ? <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。")}</p> : null}
+                  {metrics ? <div class="tps-tooltip-grid">
+                    <div class="tps-tooltip-row">
+                      <span>{uiText("输出 Tokens")}</span>
+                      <span class="mono">
+                        {metrics.outputTokens.toLocaleString(language)}
+                        {metrics.reasoningTokens ? uiText("（含思考 {0}）", metrics.reasoningTokens.toLocaleString(language)) : ""}
+                      </span>
+                    </div>
+                    {metrics.decodeDurationMs ? (
+                      <div class="tps-tooltip-row">
+                        <span>{uiText("纯生成耗时")}</span>
+                        <span class="mono">{formatDurationMs(metrics.decodeDurationMs)}</span>
+                      </div>
+                    ) : null}
+                    {metrics.ttftMs !== undefined ? (
+                      <div class="tps-tooltip-row">
+                        <span>{uiText("首字延迟 (TTFT)")}</span>
+                        <span class="mono">{formatDurationMs(metrics.ttftMs)}</span>
+                      </div>
+                    ) : null}
+                    {metrics.e2eTps !== undefined ? (
+                      <div class="tps-tooltip-row">
+                        <span>{uiText("含首字均速 (E2E)")}</span>
+                        <span class="mono">{metrics.e2eTps.toFixed(1)} tok/s</span>
+                      </div>
+                    ) : null}
+                    {metrics.llmCallCount > 1 ? (
+                      <div class="tps-tooltip-row">
+                        <span>{uiText("模型调用步数")}</span>
+                        <span class="mono">{metrics.llmCallCount}{uiText(" 次")}</span>
+                      </div>
+                    ) : null}
+                  </div> : null}
+                  {modelsUsed?.length ? (
+                    <div class="tps-model-details">
+                      <div class="tps-tooltip-head">{uiText("本轮模型参数")}</div>
+                      {modelsUsed.map((model, index) => <ReplyModelDetails key={index} model={model} language={language} />)}
+                    </div>
+                  ) : null}
                 </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : turn.status === "running" || turn.status === "waiting_input" ? (
-        turn.thinkingBlocks.length === 0 && turn.toolCalls.length === 0 ? null : (
-          <div class="turn-live-wait">
-            {serverText(turn.liveStatusText) || uiText("正在生成回复…")}
+              </div>
+            ) : null}
           </div>
-        )
+        </div>
       ) : null}
 
       {turn.errorMessage || turn.status === "error" ? (
         <div class="turn-error-box">
           {turn.status === "interrupted" ? uiText("任务已中断：") : uiText("执行出错：")}
-          {turn.errorMessage || uiText("模型请求失败")}
+          {serverText(turn.errorMessage) || uiText("模型请求失败")}
         </div>
       ) : null}
       {turn.status !== "running" && turn.status !== "waiting_input" && (

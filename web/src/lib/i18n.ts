@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "preact/compat";
+import type { ThinkingLevel } from "@shared/types";
 import { serverPatterns } from "./server-messages.en";
 
 export type Language = "zh-CN" | "en";
@@ -61,6 +62,14 @@ function format(message: string, values: unknown[]) {
 /** Only call with app-owned copy. Interpolated names, paths and message content stay verbatim. */
 export function uiText(source: string, ...values: unknown[]): string {
   return format(language === "en" && english && Object.hasOwn(english, source) ? english[source]! : source, values);
+}
+
+const thinkingLabels: Record<ThinkingLevel, string> = {
+  off: "关", minimal: "极简", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大"
+};
+
+export function thinkingLevelText(level: ThinkingLevel): string {
+  return uiText(thinkingLabels[level] ?? level);
 }
 
 const patterns = Object.entries(serverPatterns).map(([key, translation]) => {

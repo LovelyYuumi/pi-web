@@ -1,11 +1,11 @@
-# pi-web 架构说明
+# Pi Studio 架构说明
 
 ## 总体拓扑
 
 ```text
-  [Terminal A: pi-web /proj-a] ──┐
+  [Terminal A: piw /proj-a] ─────┐
                                  ├─▶ (/internal/* + 0600 control.token)
-  [Terminal B: pi-web /proj-b] ──┘              │
+  [Terminal B: piw /proj-b] ─────┘              │
                                                 ▼
                                   [Single Per-User Daemon]
                                   (127.0.0.1:4721 + dist/web)
@@ -22,6 +22,7 @@
 ## 核心模块与职责边界
 
 1. **CLI 与单用户守护进程管理（`src/cli.ts`, `src/cli/format.ts`, `src/cli/update.ts`, `src/daemon.ts`, `src/server/state-files.ts`）**
+   - npm 包 `pi-web` 将 `piw` 与兼容命令 `pi-web` 指向同一个 `dist/cli.js`。两条命令共用状态目录与守护进程。
    - 使用原子 `O_EXCL` 锁文件（`daemon.lock`）防止两个终端并发启动竞态。
    - 通过携带高熵 `control.token` 的 `GET /internal/health` 校验 `instanceId` 判断守护进程真实存活；**绝不**仅凭 `daemon.json` 中的 PID 杀进程。
    - 提供TTY 自适应卡片渲染（`src/cli/format.ts`，非 TTY 下保持干净可解析输出）与 GitHub Release 检查/更新（`src/cli/update.ts`）。

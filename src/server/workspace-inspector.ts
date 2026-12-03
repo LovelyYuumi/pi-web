@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import type {
   GitChangedFile,
   GitFileDiffResponse,
@@ -185,7 +186,8 @@ export function listFolderTree(
 
   for (const entry of entries) {
     if (IGNORED_TREE_NAMES.has(entry.name)) continue;
-    if (!showHidden && entry.name.startsWith(".")) continue;
+    const generatedImagesDir = targetReal === rootReal && entry.name === GENERATED_IMAGE_DIRECTORY && entry.isDirectory();
+    if (!showHidden && entry.name.startsWith(".") && !generatedImagesDir) continue;
 
     const childPath = join(targetReal, entry.name);
     let childReal: string;
@@ -240,7 +242,8 @@ export function readFolderFilePreview(
   const mime = IMAGE_MIME[ext];
 
   if (mime) {
-    if (st.size > MAX_IMAGE_BYTES) {
+    const limit = isGeneratedImagePath(normalizedRel) ? 16 * 1024 * 1024 : MAX_IMAGE_BYTES;
+    if (st.size > limit) {
       return {
         kind: "binary",
         folderId,
@@ -251,7 +254,7 @@ export function readFolderFilePreview(
         truncated: true
       };
     }
-    const buf = readHeadBytes(targetReal, MAX_IMAGE_BYTES);
+    const buf = readHeadBytes(targetReal, limit);
     return {
       kind: "image",
       folderId,

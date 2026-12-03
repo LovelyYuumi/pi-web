@@ -3,7 +3,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
-import { listProjectSessions, resolveAuthorizedSessionFile } from "../pi/session-store.js";
+import { listProjectSessions, moveSessionFile, resolveAuthorizedSessionFile } from "../pi/session-store.js";
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -12,8 +12,12 @@ import {
   type RawPiModel,
   type RegisteredProject,
   type SafeModelInfo,
+  type SessionLibrary,
+  type SessionLibraryAction,
+  type SessionLocation,
   type WsServerMessage
 } from "../shared/types.js";
+import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import { hashProjectId } from "./auth.js";
 import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
 import { SessionRuntime } from "./session-runtime.js";
@@ -50,8 +54,10 @@ interface InternalProjectRecord {
  */
 export class RuntimeManager {
   private projects = new Map<string, InternalProjectRecord>();
+  private removedProjectFolders = new Set<string>();
   private runtimes = new Map<string, SessionRuntime>();
   private sessionFileIndex = new Map<string, string>(); // `${projectId}:${filePath}` -> sessionKey
+  private movingFiles = new Set<string>();
   private listeners = new Set<(msg: WsServerMessage) => void>();
   private idleTimer: NodeJS.Timeout | null = null;
   private draftCounter = 0;
@@ -61,7 +67,8 @@ export class RuntimeManager {
     this.options = options;
     if (options.projectsFilePath) {
       const persisted = loadPersistedProjects(options.projectsFilePath);
-      for (const item of persisted) {
+      this.removedProjectFolders = new Set(persisted.removedProjectFolders);
+      for (const item of persisted.projects) {
         const folderRecords = new Map<string, InternalFolderRecord>();
         const hydratedFolders: ProjectFolder[] = [];
         for (const f of item.folders) {
@@ -108,7 +115,7 @@ export class RuntimeManager {
   private persistProjects(): void {
     if (!this.options.projectsFilePath) return;
     try {
-      savePersistedProjects(this.options.projectsFilePath, this.getProjects());
+      savePersistedProjects(this.options.projectsFilePath, this.getProjects(), this.removedProjectFolders);
     } catch {
       // Do not fail runtime operations on non-fatal persistence errors
     }
@@ -171,7 +178,9 @@ export class RuntimeManager {
     return lines.join("\n");
   }
 
-  registerProject(rawDir: string): RegisteredProject {
+  registerProject(rawDir: string): RegisteredProject;
+  registerProject(rawDir: string, implicit: boolean): RegisteredProject | null;
+  registerProject(rawDir: string, implicit = false): RegisteredProject | null {
     const canonical = this.validateDirectory(rawDir);
     const now = Date.now();
 
@@ -189,6 +198,8 @@ export class RuntimeManager {
       }
     }
 
+    if (implicit && this.removedProjectFolders.has(canonical)) return null;
+
     const projectId = hashProjectId(canonical);
     const folderRecord = this.buildFolderRecord(canonical, now, hashProjectId(canonical));
     const folderRecords = new Map<string, InternalFolderRecord>([[folderRecord.folder.folderId, folderRecord]]);
@@ -203,6 +214,7 @@ export class RuntimeManager {
       trustNotice: folderRecord.folder.trustNotice
     };
     this.projects.set(projectId, { project, folderRecords });
+    this.removedProjectFolders.delete(canonical);
     this.persistProjects();
     return project;
   }
@@ -263,6 +275,7 @@ export class RuntimeManager {
     };
 
     this.projects.set(projectId, { project, folderRecords });
+    for (const folder of folders) this.removedProjectFolders.delete(folder.path);
     this.persistProjects();
     return project;
   }
@@ -309,6 +322,7 @@ export class RuntimeManager {
 
     const fr = this.buildFolderRecord(canonical, Date.now());
     record.folderRecords.set(fr.folder.folderId, fr);
+    this.removedProjectFolders.delete(canonical);
     if (makeDefault) {
       record.project.defaultFolderId = fr.folder.folderId;
     }
@@ -350,18 +364,27 @@ export class RuntimeManager {
     if (busy.length > 0) {
       throw new Error("该项目仍有运行中或等待确认的会话，请先停止生成后再移除项目。");
     }
-    const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
-    for (const rt of toClose) {
-      await rt.shutdown("stopped");
-      this.runtimes.delete(rt.sessionKey);
+    const removedProjectFolders = new Set(this.removedProjectFolders);
+    for (const folder of record.project.folders) removedProjectFolders.add(folder.path);
+    if (this.options.projectsFilePath) {
+      const remaining = this.getProjects().filter((project) => project.projectId !== projectId);
+      try {
+        savePersistedProjects(this.options.projectsFilePath, remaining, removedProjectFolders);
+      } catch {
+        throw new Error("无法保存项目移除状态，请检查 Pi Studio 数据目录的写入权限。");
+      }
     }
+    this.removedProjectFolders = removedProjectFolders;
+    this.projects.delete(projectId);
+
+    const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
+    for (const rt of toClose) this.runtimes.delete(rt.sessionKey);
     for (const key of Array.from(this.sessionFileIndex.keys())) {
       if (key.startsWith(`${projectId}:`)) {
         this.sessionFileIndex.delete(key);
       }
     }
-    this.projects.delete(projectId);
-    this.persistProjects();
+    await Promise.all(toClose.map((rt) => rt.shutdown("stopped")));
   }
 
   getProjects(): RegisteredProject[] {
@@ -384,7 +407,7 @@ export class RuntimeManager {
     return rec.folderRecords.get(rec.project.defaultFolderId) ?? rec.folderRecords.values().next().value;
   }
 
-  listSessionsForProject(projectId: string): HistoricalSessionMeta[] {
+  listSessionsForProject(projectId: string, location: SessionLocation = "active"): HistoricalSessionMeta[] {
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -400,11 +423,11 @@ export class RuntimeManager {
 
     const dedup = new Map<string, HistoricalSessionMeta>();
     for (const fr of record.folderRecords.values()) {
-      const rawList = listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir);
+      const rawList = listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir, location);
       for (const meta of rawList) {
         const canonicalFile = resolve(meta.filePath);
         if (dedup.has(canonicalFile)) continue;
-        const active = activeByFile.get(canonicalFile) || activeById.get(meta.sessionId);
+        const active = location === "active" ? activeByFile.get(canonicalFile) || activeById.get(meta.sessionId) : undefined;
         const summary = active?.getSummary();
         dedup.set(canonicalFile, {
           ...meta,
@@ -426,6 +449,80 @@ export class RuntimeManager {
     }
 
     return Array.from(dedup.values()).sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
+  }
+
+  getSessionLibrary(projectId: string): SessionLibrary {
+    return {
+      archive: this.listSessionsForProject(projectId, "archive"),
+      trash: this.listSessionsForProject(projectId, "trash")
+    };
+  }
+
+  async manageSession(
+    projectId: string, folderId: string, sessionId: string, from: SessionLocation, action: SessionLibraryAction
+  ): Promise<void> {
+    const destination = action === "archive" && from === "active" ? "archive"
+      : action === "trash" && from !== "trash" ? "trash"
+      : action === "restore" && from !== "active" ? "active"
+      : action === "purge" && from === "trash" ? "purge"
+      : undefined;
+    if (!destination) throw new Error("此位置不支持该会话操作。");
+    const folder = this.getProjectFolder(projectId, folderId);
+    const meta = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, from);
+    if (!folder || !meta) throw new Error("在当前项目中找不到指定的会话。");
+
+    const file = realpathSync(meta.filePath);
+    if (this.movingFiles.has(file)) throw new Error("会话正在移动，请稍后重试。");
+    const runtimes = [...this.runtimes.values()].filter((runtime) => runtime.currentSessionFile
+      && (runtime.currentSessionFile === meta.filePath || (existsSync(runtime.currentSessionFile)
+        && realpathSync(runtime.currentSessionFile) === file)));
+    if (runtimes.some((runtime) => !runtime.canMoveSession)) {
+      throw new Error("请等当前任务结束并关闭会话的 Pi 终端后再操作。");
+    }
+    this.movingFiles.add(file);
+    try {
+      await Promise.all(runtimes.map(async (runtime) => {
+        this.runtimes.delete(runtime.sessionKey);
+        for (const [index, key] of this.sessionFileIndex) {
+          if (key === runtime.sessionKey) this.sessionFileIndex.delete(index);
+        }
+        await runtime.shutdown();
+      }));
+      moveSessionFile(folder.sessionDir, meta.fileName, from, destination);
+    } finally {
+      this.movingFiles.delete(file);
+      for (const runtime of runtimes) {
+        this.emitBroadcast({ type: "session_closed", sessionKey: runtime.sessionKey });
+      }
+    }
+  }
+
+  async cloneSession(projectId: string, folderId: string, sessionId: string): Promise<SessionRuntime> {
+    const folder = this.getProjectFolder(projectId, folderId);
+    const source = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true);
+    if (!folder || !source) throw new Error("在当前项目中找不到指定的会话。");
+    const file = realpathSync(source.filePath);
+    if (this.movingFiles.has(file)) throw new Error("会话正在移动，请稍后重试。");
+    this.movingFiles.add(file);
+    const rpc = new PiRpcProcess({
+      piBin: this.options.piBin,
+      cwd: folder.folder.path, sessionFile: source.filePath, sessionDir: folder.sessionDir,
+      agentDir: this.options.agentDirOverride, offline: true,
+      extraArgs: ["--no-extensions", "--no-mcp"]
+    });
+    let clonedId: string | undefined;
+    try {
+      await rpc.start();
+      const cloned = await rpc.sendCommand<{ cancelled: boolean }>({ type: "clone" });
+      if (cloned.cancelled) throw new Error("Pi 已取消创建会话副本。");
+      const state = await rpc.sendCommand<{ sessionId?: string }>({ type: "get_state" });
+      if (!state.sessionId || state.sessionId === source.sessionId) throw new Error("Pi 未返回新的会话。");
+      clonedId = state.sessionId;
+    } finally {
+      await rpc.shutdown();
+      this.movingFiles.delete(file);
+    }
+    return this.resumeSession(projectId, clonedId);
   }
 
   /**
@@ -538,6 +635,7 @@ export class RuntimeManager {
     }
 
     const file = resolve(matchedMeta.filePath);
+    if (this.movingFiles.has(realpathSync(file))) throw new Error("会话正在移动，请稍后重试。");
     const fileKey = `${projectId}:${file}`;
     const indexedKey = this.sessionFileIndex.get(fileKey);
     // A draft may receive its native file after the first prompt, after registration.
@@ -627,7 +725,7 @@ export class RuntimeManager {
       await rpc.start();
       const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
       return Array.isArray(res?.models)
-        ? res.models.map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
+        ? res.models.filter(allowsStudioModel).map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
         : [];
     } catch {
       return [];
@@ -656,7 +754,7 @@ export class RuntimeManager {
     }
     this.emitBroadcast({
       type: "service_stopping",
-      reason: "本地 pi-web 服务正在停止"
+      reason: "本地 Pi Studio 服务正在停止"
     });
     await Promise.allSettled(
       Array.from(this.runtimes.values()).map((rt) => rt.shutdown("stopped"))

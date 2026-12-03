@@ -1,0 +1,78 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it, vi } from "vitest";
+import { startPiWebServer } from "../../src/daemon.js";
+import type { ThirdPartyAgentStatus } from "../../src/shared/types.js";
+
+const fakePi = fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url));
+const cleanup: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanup.length) await cleanup.pop()!();
+});
+
+async function serverFor(offline: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), "pi-web-agent-test-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const server = await startPiWebServer({
+    preferredPort: 0,
+    strictPort: true,
+    piBin: fakePi,
+    agentDirOverride: join(dir, "agent"),
+    offline,
+    writeStateFiles: false,
+    idleTimeoutMs: 0
+  });
+  cleanup.push(() => server.stop());
+  const { handoffCode } = server.auth.mintHandoff(server.runtimes.registerProject(dir).projectId);
+  const exchange = await fetch(`${server.url}/api/auth/exchange`, {
+    method: "POST",
+    headers: { Origin: server.url, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: handoffCode })
+  });
+  const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrfToken } = await exchange.json() as { csrfToken: string };
+  const headers = { Cookie: cookie, Origin: server.url, "x-pi-web-csrf": csrfToken };
+  const request = (path = "", method = "GET") => fetch(`${server.url}/api/agents${path}`, { headers, method });
+  const list = async () => {
+    const response = await request();
+    const raw = await response.text();
+    expect(raw).not.toContain("fixture-local-secret");
+    return (JSON.parse(raw) as { agents: ThirdPartyAgentStatus[] }).agents;
+  };
+  return { server, cookie, request, list };
+}
+
+it("installs the known Antigravity package and publishes only the safe model projection", async () => {
+  const { server, cookie, request, list } = await serverFor(false);
+  expect((await fetch(`${server.url}/api/agents`)).status).toBe(401);
+  const rejected = await fetch(`${server.url}/api/agents/antigravity/connect`, {
+    method: "POST",
+    headers: { Origin: server.url, Cookie: cookie }
+  });
+  expect(rejected.status).toBe(403);
+  expect((await request("/external/connect", "POST")).status).toBe(404);
+  expect((await list())[0]?.extensionInstalled).toBe(false);
+  expect((await request("/antigravity/connect", "POST")).status).toBe(202);
+  expect((await request("/qoder/check", "POST")).status).toBe(409);
+  await vi.waitFor(async () => {
+    expect((await list())[0]).toMatchObject({
+      extensionInstalled: true,
+      setup: { phase: "ready" },
+      models: [{ id: "gemini-fixture", name: "Mock Gemini" }]
+    });
+  }, { timeout: 5_000 });
+});
+
+it("refuses a setup that would install components or sign in from offline mode", async () => {
+  const { request, list } = await serverFor(true);
+  expect((await request("/antigravity/connect", "POST")).status).toBe(202);
+  await vi.waitFor(async () => {
+    expect((await list())[0]).toMatchObject({
+      extensionInstalled: false,
+      setup: { phase: "failed", error: "offline" }
+    });
+  });
+});

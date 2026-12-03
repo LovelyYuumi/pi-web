@@ -9,7 +9,17 @@ const SERVER_FILES = [
   "server/runtime-manager",
   "server/session-runtime",
   "server/turn-aggregator",
-  "pi/settings-store"
+  "server/web-page-preview",
+  "pi/provider-quota",
+  "pi/qoder-quota",
+  "pi/third-party-agents",
+  "pi/setup-process",
+  "pi/install",
+  "pi/image-generation",
+  "pi/session-store",
+  "pi/web-tools",
+  "pi/settings-store",
+  "shared/prompt-invocations"
 ] as const;
 
 /**
@@ -41,6 +51,19 @@ export function computeServerBuildId(): string {
       hash.update(readFileSync(target));
       hashedCount++;
     }
+  }
+
+  for (const relative of [
+    "extensions/agent-setup.js", "extensions/antigravity-policy.mjs",
+    "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs",
+    "extensions/qoder/index.js", "extensions/qoder/cli.mjs",
+    "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs"
+  ]) {
+    const target = join(pkgRoot, relative);
+    if (!existsSync(target)) continue;
+    hash.update(`${relative}\0`);
+    hash.update(readFileSync(target));
+    hashedCount++;
   }
 
   const htmlCandidates = [

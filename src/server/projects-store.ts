@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import type { ProjectFolder, RegisteredProject } from "../shared/types.js";
 import { writeAtomicSecure } from "./state-files.js";
 
@@ -19,30 +19,31 @@ export interface PersistedProjectRecord {
   lastOpenedAt: number;
 }
 
-interface PersistedProjectsFile {
-  version: 1;
+interface PersistedProjectsState {
   projects: PersistedProjectRecord[];
+  removedProjectFolders: string[];
 }
 
 /**
  * Load persisted projects from disk, skipping invalid or missing directories cleanly.
  */
-export function loadPersistedProjects(filePath: string): PersistedProjectRecord[] {
-  if (!existsSync(filePath)) return [];
+export function loadPersistedProjects(filePath: string): PersistedProjectsState {
+  const empty: PersistedProjectsState = { projects: [], removedProjectFolders: [] };
+  if (!existsSync(filePath)) return empty;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(filePath, "utf8"));
   } catch {
-    return [];
+    return empty;
   }
-  if (!parsed || typeof parsed !== "object") return [];
-  const rawList = (parsed as { projects?: unknown }).projects;
-  if (!Array.isArray(rawList)) return [];
+  if (!parsed || typeof parsed !== "object") return empty;
+  const state = parsed as Partial<Record<keyof PersistedProjectsState, unknown>>;
+  if (!Array.isArray(state.projects)) return empty;
 
   const result: PersistedProjectRecord[] = [];
   const seenProjects = new Set<string>();
 
-  for (const item of rawList) {
+  for (const item of state.projects) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Partial<PersistedProjectRecord>;
     if (typeof rec.projectId !== "string" || !/^[a-f0-9]+$/.test(rec.projectId)) continue;
@@ -88,15 +89,18 @@ export function loadPersistedProjects(filePath: string): PersistedProjectRecord[
     });
   }
 
-  return result;
+  const removedProjectFolders = Array.isArray(state.removedProjectFolders)
+    ? state.removedProjectFolders.filter((path): path is string => typeof path === "string" && isAbsolute(path))
+    : [];
+  return { projects: result, removedProjectFolders };
 }
 
-export function savePersistedProjects(filePath: string, projects: RegisteredProject[]): void {
+export function savePersistedProjects(filePath: string, projects: RegisteredProject[], removedProjectFolders: ReadonlySet<string>): void {
   const dir = dirname(filePath);
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  const payload: PersistedProjectsFile = {
+  const payload: PersistedProjectsState & { version: 1 } = {
     version: 1,
     projects: projects.map((p) => ({
       projectId: p.projectId,
@@ -110,7 +114,8 @@ export function savePersistedProjects(filePath: string, projects: RegisteredProj
       })),
       addedAt: p.addedAt,
       lastOpenedAt: p.lastOpenedAt
-    }))
+    })),
+    removedProjectFolders: Array.from(removedProjectFolders)
   };
   writeAtomicSecure(filePath, JSON.stringify(payload, null, 2) + "\n");
 }

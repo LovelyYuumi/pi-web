@@ -7,6 +7,7 @@ import type {
   ImageContent,
   ProviderQuotasPayload,
   RegisteredProject,
+  SessionLocation,
   SessionSnapshot,
   ThinkingLevel,
   WsServerMessage
@@ -15,9 +16,11 @@ import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, CheckIcon, CloseIcon } from "./components/Icons";
+import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import { SettingsModal, type SettingsTab } from "./components/SettingsModal";
+import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
+import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { Sidebar } from "./components/Sidebar";
 import {
@@ -27,6 +30,7 @@ import {
 } from "./components/TerminalPanel";
 import { TurnList } from "./components/TurnList";
 import { WorkbenchPane, type WorkbenchOpenRequest } from "./components/WorkbenchPane";
+import type { AnswerLink } from "./lib/answer-links";
 import {
   APPEARANCE_STORAGE_KEYS,
   type AppearancePrefs,
@@ -44,6 +48,7 @@ import {
   changeModel,
   changeThinkingLevel,
   checkAuthSession,
+  cloneProjectSession,
   compactSession,
   connectSessionWs,
   createNewSession,
@@ -53,6 +58,7 @@ import {
   fetchProjects,
   fetchProjectSessions,
   fetchProviderQuotas,
+  manageSession,
   openProjectDefault,
   recoverSession,
   removeProjectFolder,
@@ -71,9 +77,18 @@ import { workspaceFile } from "@shared/workspace-path";
 import { matchAppShortcut } from "./lib/shortcuts";
 import { applySessionEvent, applySessionSnapshot } from "./lib/session-updates";
 import { useWorkspaceLayout } from "./lib/workspace-layout";
+import { notifyTask } from "./lib/task-notification";
 
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
+const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
+
+interface ArchivedChat {
+  project: RegisteredProject;
+  session: HistoricalSessionMeta;
+}
+
+type Toast = ExtensionNotification & { archivedChat?: ArchivedChat };
 
 function readStoredTerminalDock(): TerminalDockMode {
   try {
@@ -116,6 +131,9 @@ export function App() {
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string>("");
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
+  const [sessionLibrary, setSessionLibrary] = useState<{ project: RegisteredProject; trashTarget?: HistoricalSessionMeta }>();
+  const removedSessionKey = useRef("");
+  const displayedSessionKey = useRef("");
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
@@ -142,7 +160,8 @@ export function App() {
   const [serviceRestarting, setServiceRestarting] = useState(false);
   const [quotas, setQuotas] = useState<ProviderQuotasPayload | null>(null);
   const [quotasLoading, setQuotasLoading] = useState(false);
-  const [toasts, setToasts] = useState<ExtensionNotification[]>([]);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [restoringArchive, setRestoringArchive] = useState<ReadonlySet<string>>(new Set());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; seq: number; append?: boolean } | null>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
@@ -166,6 +185,7 @@ export function App() {
 
   const shellRef = useRef<HTMLDivElement>(null);
   const toastPopoverRef = useRef<HTMLDivElement>(null);
+  const toastReturnFocusRef = useRef<HTMLElement | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
   const lastPromotedToastIdRef = useRef<string>("");
   const draftSeqRef = useRef(0);
@@ -207,6 +227,14 @@ export function App() {
       window.clearTimeout(timer);
       toastTimersRef.current.delete(id);
     }
+    const focusedToast = document.activeElement?.closest<HTMLElement>("[data-toast-id]");
+    if (focusedToast?.dataset.toastId === id) {
+      const sibling = focusedToast.nextElementSibling ?? focusedToast.previousElementSibling;
+      const previous = toastReturnFocusRef.current;
+      const target = sibling?.querySelector<HTMLButtonElement>(".toast-close-btn")
+        ?? (previous?.isConnected ? previous : shellRef.current?.querySelector<HTMLElement>("[aria-controls='workspace-navigation']"));
+      target?.focus({ preventScroll: true });
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
@@ -234,17 +262,25 @@ export function App() {
   }, []);
 
   const pushToast = useCallback(
-    (message: string, notifyType: "info" | "warning" | "error" = "info") => {
+    (message: string, notifyType: "info" | "warning" | "error" = "info", archivedChat?: ArchivedChat) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, notifyType, timestamp: Date.now() }]);
-      scheduleToastDismiss(id, notifyType === "error" ? 6500 : 4800);
+      setToasts((prev) => {
+        const next = [...prev, { id, message, notifyType, timestamp: Date.now(), archivedChat }];
+        if (next.length > 4) {
+          const oldestTimed = prev.findIndex((toast) => !toast.archivedChat);
+          next.splice(Math.max(0, oldestTimed), 1);
+        }
+        return next;
+      });
+      if (!archivedChat) scheduleToastDismiss(id, notifyType === "error" ? 6500 : 4800);
 
+      const announcement = archivedChat ? uiText("{0} 有可用操作。", message) : message;
       const docWithNotify = document as Document & { ariaNotify?: (text: string) => void };
       if (typeof docWithNotify.ariaNotify === "function") {
-        docWithNotify.ariaNotify(message);
+        docWithNotify.ariaNotify(announcement);
       } else {
         setLiveAnnouncement("");
-        window.setTimeout(() => setLiveAnnouncement(message), 20);
+        window.setTimeout(() => setLiveAnnouncement(announcement), 20);
       }
     },
     [scheduleToastDismiss]
@@ -269,7 +305,7 @@ export function App() {
         const isOpen = typeof el.matches === "function" ? el.matches(":popover-open") : false;
         if (!isOpen) {
           el.showPopover();
-        } else if (latestId && latestId !== lastPromotedToastIdRef.current) {
+        } else if (latestId && latestId !== lastPromotedToastIdRef.current && !el.contains(document.activeElement)) {
           // Re-promote above any currently open modal <dialog>
           el.hidePopover();
           el.showPopover();
@@ -460,6 +496,8 @@ export function App() {
   }, []);
 
   const showSession = useCallback((next: SessionSnapshot) => {
+    if (displayedSessionKey.current !== next.sessionKey) removedSessionKey.current = "";
+    displayedSessionKey.current = next.sessionKey;
     setCurrentProjectId(next.projectId);
     setSnapshot(current => current?.sessionKey === next.sessionKey ? applySessionSnapshot(current, next) : next);
     history.replaceState(null, "", `#project=${encodeURIComponent(next.projectId)}`);
@@ -549,7 +587,7 @@ export function App() {
               canRestart: Boolean(st.canRestart)
             });
             if (!st.authenticated && !restartingRef.current) {
-              setAuthError(uiText("本地后台服务已重启或会话已失效，请在终端运行 pi-web 或输入新配对码重新连接。"));
+              setAuthError(uiText("本地后台服务已重启或会话已失效，请在终端运行 piw 或输入新配对码重新连接。"));
               setAuthState("unauthenticated");
             }
           })
@@ -620,6 +658,19 @@ export function App() {
           setServiceStopped(true);
           setConnectionState("disconnected");
           pushToast(msg.reason, "warning");
+          return;
+        }
+        if (msg.type === "session_closed") {
+          disconnect();
+          leaveRemovedSession(msg.sessionKey, currentProjectId);
+          return;
+        }
+        if (msg.type === "task_finished") {
+          notifyTask(msg, () => {
+            if (msg.sessionKey !== displayedSessionKey.current && msg.sessionId) {
+              void handleResumeSession(msg.projectId, msg.sessionId);
+            }
+          });
           return;
         }
         setSnapshot((current) => applySessionEvent(current, msg));
@@ -696,6 +747,72 @@ export function App() {
   const handleResumeSession = (projectId: string, sessionId: string) =>
     navigateToSession(projectId, () => resumeProjectSession(projectId, sessionId), uiText("恢复会话失败"));
 
+  const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string) => {
+    if (displayedSessionKey.current !== sessionKey || removedSessionKey.current === sessionKey) return;
+    removedSessionKey.current = sessionKey;
+    void handleNewSession(projectId, folderId);
+  };
+
+  const handleSessionMoved = (projectId: string, session: HistoricalSessionMeta, from: SessionLocation) => {
+    void refreshSessionsList(projectId);
+    if (from === "archive") {
+      setToasts((prev) => prev.filter(({ archivedChat }) => !archivedChat
+        || archivedChat.project.projectId !== projectId
+        || archivedChat.session.folderId !== session.folderId
+        || archivedChat.session.sessionId !== session.sessionId));
+    }
+    if (from === "active" && snapshot?.projectId === projectId
+      && (snapshot.sessionFile === session.filePath || snapshot.sessionId === session.sessionId)) {
+      leaveRemovedSession(snapshot.sessionKey, projectId, session.folderId);
+    }
+  };
+
+  const handleUndoArchive = async (id: string, { project, session }: ArchivedChat) => {
+    if (restoringArchive.has(id)) return;
+    setRestoringArchive((prev) => new Set(prev).add(id));
+    try {
+      await manageSession(project.projectId, session, "archive", "restore");
+      dismissToast(id);
+      handleSessionMoved(project.projectId, session, "archive");
+      pushToast(uiText("已撤销归档"));
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : uiText("撤销归档失败。"), "error");
+    } finally {
+      setRestoringArchive((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const handleSessionAction = async (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => {
+    if (action === "trash") {
+      setSessionLibrary({ project, trashTarget: session });
+      return;
+    }
+    try {
+      if (action === "archive") {
+        await manageSession(project.projectId, session, "active", "archive");
+        handleSessionMoved(project.projectId, session, "active");
+        closeDrawer();
+        pushToast(uiText("已归档「{0}」", session.name || session.firstMessage || uiText("未命名会话")),
+          "info", { project, session });
+        return;
+      }
+      const seq = ++navigationSeqRef.current;
+      const { snapshot: cloned } = await cloneProjectSession(project.projectId, session);
+      void refreshSessionsList(project.projectId);
+      if (seq === navigationSeqRef.current) {
+        showSession(cloned);
+        returnToConversation();
+      }
+    } catch (error) {
+      const fallback = action === "archive" ? uiText("会话操作失败。") : uiText("创建会话副本失败。");
+      pushToast(error instanceof Error ? error.message : fallback, "error");
+    }
+  };
+
   const handleCreateProject = async (payload: {
     name?: string;
     folders: string[];
@@ -757,7 +874,7 @@ export function App() {
         setSnapshot(null);
       }
     }
-    pushToast(uiText("已从 pi-web 移除项目（本地文件与会话未受影响）"), "info");
+    pushToast(uiText("已从 Pi Studio 移除项目（本地文件与会话未受影响）"), "info");
   };
 
   const handleSend = async (params: {
@@ -833,7 +950,7 @@ export function App() {
       if (reconnected) {
         window.location.reload();
       } else {
-        setAuthError(uiText("后台服务已重启，请在终端运行 pi-web 或输入一次性配对码重新连接。"));
+        setAuthError(uiText("后台服务已重启，请在终端运行 piw 或输入一次性配对码重新连接。"));
         setAuthState("unauthenticated");
       }
     } catch (err) {
@@ -850,7 +967,7 @@ export function App() {
 
   const sessionCwd = snapshot?.cwd;
   const openFileInWorkbench = useCallback(
-    (rawFilePath: string, type: "file" | "diff" = "file") => {
+    (rawFilePath: string, type: "file" | "diff" = "file", line?: number) => {
       const currentProj = projects.find((p) => p.projectId === currentProjectId);
       if (!currentProj || !sessionCwd) return;
 
@@ -865,11 +982,21 @@ export function App() {
         projectId: currentProj.projectId,
         folderId: target.folder.folderId,
         relPath: target.relPath,
+        line,
         seq: ++wbReqSeqRef.current
       });
     },
     [projects, currentProjectId, sessionCwd, pushToast, setWorkbenchOpen]
   );
+
+  const openAnswerLink = useCallback((link: AnswerLink) => {
+    if (link.type === "file") {
+      openFileInWorkbench(link.path, "file", link.line);
+      return;
+    }
+    setWorkbenchOpen(true);
+    setWbOpenReq({ ...link, seq: ++wbReqSeqRef.current });
+  }, [openFileInWorkbench, setWorkbenchOpen]);
 
   const openWorkspaceChanges = useCallback(() => {
     setWorkbenchOpen(true);
@@ -960,8 +1087,8 @@ export function App() {
     return (
       <main class="auth-gate">
         <section class="auth-card">
-          <h1>{uiText("pi-web 本地服务已停止")}</h1>
-          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>{uiText("已保存的会话历史仍在 Pi 原生目录中保留。需要继续工作时，请在任意项目目录重新运行 ")}<code>pi-web</code>。
+          <h1>{uiText("Pi Studio 本地服务已停止")}</h1>
+          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>{uiText("已保存的会话历史仍在 Pi 原生目录中保留。需要继续工作时，请在任意项目目录重新运行 ")}<code>piw</code>。
           </p>
         </section>
       </main>
@@ -1011,7 +1138,9 @@ export function App() {
     );
   }
 
-  const extEntries = Object.entries(snapshot.extensionStatuses);
+  const currentTurn = snapshot.turns.at(-1);
+  const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
+  const extEntries = Object.entries(snapshot.extensionStatuses).filter(([key]) => key !== "pi-studio-image" || !imageCommandRunning);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
   const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
   const histMatch = (sessionsByProject[currentProjectId] || []).find(
@@ -1054,6 +1183,8 @@ export function App() {
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
         onResumeSession={(pid, sid) => void handleResumeSession(pid, sid)}
+        onOpenSessionLibrary={(project) => setSessionLibrary({ project })}
+        onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
         onOpenCreateProject={() => setProjectModal({ open: true, mode: "create" })}
         onOpenManageProject={(proj) =>
@@ -1064,6 +1195,12 @@ export function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
       />
+
+      {sessionLibrary ? (
+        <SessionLibraryDialog project={sessionLibrary.project} trashTarget={sessionLibrary.trashTarget}
+          onClose={() => setSessionLibrary(undefined)}
+          onChanged={(session, from) => handleSessionMoved(sessionLibrary.project.projectId, session, from)} />
+      ) : null}
 
       <main class="main-pane">
         <HeaderBar
@@ -1100,8 +1237,8 @@ export function App() {
               <AlertIcon />
               <span>
                 {staleService.canRestart
-                  ? uiText("检测到本地 pi-web 已更新，当前后台进程仍在运行旧版本（可能导致新功能接口不可用）。")
-                  : uiText("当前后台进程仍在运行旧版本；请在终端执行 pi-web restart（或 pi-web stop && pi-web）后刷新页面。")}
+                  ? uiText("检测到本地 Pi Studio 已更新，当前后台进程仍在运行旧版本（可能导致新功能接口不可用）。")
+                  : uiText("当前后台进程仍在运行旧版本；请在终端执行 piw restart 后刷新页面。")}
               </span>
             </span>
             <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
@@ -1150,7 +1287,7 @@ export function App() {
           <div class="ext-status-strip">
             {extEntries.map(([k, v]) => (
               <span key={k}>
-                <strong>{k}</strong>：{v}
+                {k === "pi-studio-image" ? uiText(v) : <><strong>{k}</strong>：{v}</>}
               </span>
             ))}
           </div>
@@ -1187,12 +1324,14 @@ export function App() {
           turns={snapshot.turns}
           onPickStarterPrompt={(text) => setExternalDraft({ sessionKey: snapshot.sessionKey, text, seq: ++draftSeqRef.current, append: true })}
           onOpenFile={openFileInWorkbench}
+          onOpenAnswerLink={openAnswerLink}
           onOpenChanges={openWorkspaceChanges}
         />
 
         <Composer
           sessionKey={snapshot.sessionKey}
           isStreaming={snapshot.isStreaming}
+          isGeneratingImage={imageCommandRunning || Boolean(snapshot.extensionStatuses["pi-studio-image"])}
           isCompacting={snapshot.isCompacting}
           supportsImages={supportsImages}
           model={snapshot.model}
@@ -1335,38 +1474,62 @@ export function App() {
 
       <div
         ref={toastPopoverRef}
-        class={`toast-stack ${toasts.length > 0 ? "has-toasts" : ""}`}
+        class={`toast-stack ${toasts.length > 0 ? "has-toasts" : ""}${toasts.some((toast) => toast.archivedChat) ? " has-archive-toast" : ""}`}
         role="region"
         aria-label={uiText("通知")}
-        {...({ popover: "manual" } as Record<string, string>)}
+        popover={supportsToastPopover ? "manual" : undefined}
+        onFocusIn={(event) => {
+          const previous = event.relatedTarget;
+          if (previous instanceof HTMLElement && !event.currentTarget.contains(previous)) {
+            toastReturnFocusRef.current = previous;
+          }
+        }}
       >
-        {toasts.map((t) => (
-          <div
-            key={t.id}
-            class={`toast-item ${t.notifyType}`}
-            onMouseEnter={() => pauseToastDismiss(t.id)}
-            onMouseLeave={() => scheduleToastDismiss(t.id, 2400)}
-            onFocusIn={() => pauseToastDismiss(t.id)}
-            onFocusOut={(e) => {
-              if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) {
-                scheduleToastDismiss(t.id, 2400);
-              }
-            }}
-          >
-            <span class={`toast-badge ${t.notifyType}`} aria-hidden="true">
-              {t.notifyType === "info" ? <CheckIcon size={13} /> : <AlertIcon size={13} />}
-            </span>
-            <span class="toast-message">{t.message}</span>
-            <button
-              type="button"
-              class="toast-close-btn"
-              onClick={() => dismissToast(t.id)}
-              aria-label={uiText("关闭通知")}
+        {toasts.map((t) => {
+          const archivedChat = t.archivedChat;
+          const restoring = restoringArchive.has(t.id);
+          const messageId = `toast-message-${t.id}`;
+          return (
+            <div
+              key={t.id}
+              data-toast-id={t.id}
+              class={`toast-item ${t.notifyType}`}
+              onMouseEnter={() => pauseToastDismiss(t.id)}
+              onMouseLeave={() => { if (!archivedChat) scheduleToastDismiss(t.id, 2400); }}
+              onFocusIn={() => pauseToastDismiss(t.id)}
+              onFocusOut={(e) => {
+                if (!archivedChat && !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  scheduleToastDismiss(t.id, 2400);
+                }
+              }}
             >
-              <CloseIcon size={12} />
-            </button>
-          </div>
-        ))}
+              <span class={`toast-badge ${t.notifyType}`} aria-hidden="true">
+                {archivedChat ? <ArchiveIcon size={14} /> : t.notifyType === "info" ? <CheckIcon size={13} /> : <AlertIcon size={13} />}
+              </span>
+              <div class="toast-content">
+                <span id={messageId} class="toast-message">{t.message}</span>
+                {archivedChat ? (
+                  <div class="toast-actions">
+                    <button type="button" class="btn-secondary" disabled={restoring} aria-describedby={messageId}
+                      onClick={() => setSessionLibrary({ project: archivedChat.project })}>{uiText("查看")}</button>
+                    <button type="button" class="btn-primary" aria-disabled={restoring} aria-describedby={messageId}
+                      onClick={() => void handleUndoArchive(t.id, archivedChat)}>
+                      {uiText(restoring ? "正在撤销…" : "撤销")}
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                class="toast-close-btn"
+                onClick={() => dismissToast(t.id)}
+                aria-label={uiText("关闭通知")}
+              >
+                <CloseIcon size={12} />
+              </button>
+            </div>
+          );
+        })}
       </div>
 
       <ProjectModal

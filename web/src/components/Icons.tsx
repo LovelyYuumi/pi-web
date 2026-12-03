@@ -68,6 +68,19 @@ export function ChevronDownIcon({ size = 14, class: cls }: IconProps) {
   );
 }
 
+export function ChevronLeftIcon({ size = 14, class: cls }: IconProps) {
+  return <svg {...svgBase(size, cls)}><path d="m10 4-4 4 4 4" /></svg>;
+}
+
+export function ArchiveIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2" y="2" width="12" height="3.4" rx="1" />
+      <path d="M3.2 5.4v7.2c0 .7.5 1.2 1.2 1.2h7.2c.7 0 1.2-.5 1.2-1.2V5.4M6.3 8.5h3.4" />
+    </svg>
+  );
+}
+
 export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
   return (
     <svg {...svgBase(size, cls)}>

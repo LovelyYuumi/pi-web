@@ -1,0 +1,86 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ImageGenerationSettings, ImageGenerationModel } from "../shared/types.js";
+import { writeAtomicSecure } from "../server/state-files.js";
+import { resolveAgentDir } from "./discovery.js";
+import { runSetupProcess } from "./setup-process.js";
+
+export const imageGenerationExtension = fileURLToPath(new URL("../../extensions/image-generation.js", import.meta.url));
+
+type Catalog = Pick<ImageGenerationSettings, "models" | "automatic" | "status">;
+
+export class ImageGenerationManager {
+  private readonly agentDir: string;
+  private readonly file: string;
+  private cached?: { at: number; catalog: Catalog };
+  private inFlight?: Promise<Catalog>;
+  private controller?: AbortController;
+
+  constructor(private readonly piBin: string, agentDir?: string, private readonly offline?: boolean) {
+    this.agentDir = resolveAgentDir(agentDir);
+    this.file = join(this.agentDir, "pi-studio", "image-generation.json");
+  }
+
+  async settings(refresh = false): Promise<ImageGenerationSettings> {
+    let model = "auto";
+    try {
+      const data = JSON.parse(readFileSync(this.file, "utf8"));
+      if (typeof data.model === "string") model = data.model;
+    } catch {
+      // Old profiles use automatic selection.
+    }
+    if (this.offline) return { model, models: [], automatic: null, status: "offline" };
+    if (!this.inFlight && (refresh || !this.cached || Date.now() - this.cached.at > 30_000)) {
+      this.controller = new AbortController();
+      this.inFlight = this.probe(this.controller.signal).catch((): Catalog => ({ models: [], automatic: null, status: "unavailable" }))
+        .then((catalog) => { this.cached = { at: Date.now(), catalog }; return catalog; })
+        .finally(() => { this.inFlight = undefined; this.controller = undefined; });
+    }
+    return { model, ...(this.inFlight ? await this.inFlight : this.cached!.catalog) };
+  }
+
+  async select(model: string): Promise<ImageGenerationSettings> {
+    const settings = await this.settings();
+    if (model !== "auto" && model !== "off" && !settings.models.some((item) => item.id === model)) {
+      throw new Error("该生图模型当前不可用。");
+    }
+    mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+    writeAtomicSecure(this.file, JSON.stringify({ model }) + "\n");
+    return { ...settings, model };
+  }
+
+  cancel(): void { this.controller?.abort(); }
+
+  private async probe(signal: AbortSignal): Promise<Catalog> {
+    const cwd = await mkdtemp(join(tmpdir(), "pi-studio-image-catalog-"));
+    let catalog: Catalog | undefined;
+    try {
+      const success = await runSetupProcess(this.piBin, [
+        "--mode", "rpc", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
+      ], cwd, AbortSignal.any([signal, AbortSignal.timeout(17_000)]), {
+        env: { PI_STUDIO_IMAGE_CATALOG: "1" },
+        onResultLine: (line) => {
+          try {
+            const value = JSON.parse(line);
+            if (value.type !== "pi_studio_image_catalog" || !Array.isArray(value.models)) return;
+            const models: ImageGenerationModel[] = [];
+            for (const row of value.models.slice(0, 500)) {
+              if (typeof row.id === "string" && typeof row.name === "string" && typeof row.provider === "string") {
+                models.push({ id: row.id, name: row.name, provider: row.provider });
+              }
+            }
+            catalog = { models, automatic: models.find((item) => item.id === value.automatic)?.id ?? null, status: "ready" };
+          } catch {
+            // Ignore unrelated extension output.
+          }
+        }
+      });
+      return success && catalog ? catalog : { models: [], automatic: null, status: "unavailable" };
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  }
+}

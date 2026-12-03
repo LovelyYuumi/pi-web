@@ -1,12 +1,14 @@
-# AGENTS.md — Pi Studio (`pi-web`) Engineering & Release Rules
+# AGENTS.md — Pi Studio Engineering & Release Rules
 
 This file defines mandatory conventions for contributors and coding agents working in this repository.
+
+Use **Pi Studio** for the product and `piw` in command examples and UI instructions. `pi-web` identifies the repository, the npm package, and the compatibility command.
 
 ## 1. Versioning & Release Rules (SemVer)
 
 - **Baseline First Release**: **`v0.1.0`** (tagged first release).
 - **Two-Layer Version Model**:
-  1. **Semantic Version (`package.json` + Git Tag `vX.Y.Z`)**: The authoritative distribution version reported by `pi-web --version`, `pi-web status`, and checked by `pi-web update` against GitHub Releases.
+  1. **Semantic Version (`package.json` + Git Tag `vX.Y.Z`)**: The authoritative distribution version reported by `piw --version` and `piw status`. `piw update` checks it against GitHub Releases.
   2. **Local Build Fingerprint (`buildId`)**: Deterministic 16-char SHA-256 fingerprint computed by `src/server/build-fingerprint.ts` from `package.json`, core compiled server entrypoints, and `dist/web/index.html`, used locally to detect stale running daemons across rebuilds without requiring a SemVer bump on every local iteration.
 - **When Publishing Any New Release After `v0.1.0`**:
   - Always bump SemVer consistently in **both** `package.json` and `package-lock.json` (`"version"` and `packages[""].version`):
@@ -21,11 +23,12 @@ This file defines mandatory conventions for contributors and coding agents worki
 
 ## 2. Architecture & Security Invariants
 
+- Update [PI-INTEGRATION.md](PI-INTEGRATION.md) in the same change when adding, changing, or removing a Pi integration, extension, or workbench capability. Record ownership, defaults, activation, dependencies, and effects on processes, configuration, and data.
 - **Loopback & Auth**: Bind HTTP/WS strictly to `127.0.0.1`; enforce `Host` / `Origin` checks, `HttpOnly; SameSite=Strict` cookies, `x-pi-web-csrf`, and 60s single-use `#code=...` handoff URLs.
 - **No Secret Leakage**: Never send `apiKey`, OAuth tokens, `accountId`, `headers`, or raw auth/credit IDs to the browser (`GET /api/providers/quotas`, `/api/models`, etc. must strip credentials server-side).
 - **CSP & Zero CDN**: Keep `script-src 'self'` strict (`style-src 'self' 'unsafe-inline'` is allowed only for runtime libraries like `@xterm/xterm`), bundle all frontend dependencies via Vite, and load zero external CDN scripts/fonts.
 - **Safe Markdown**: Render Markdown exclusively via `marked.lexer` + `lowlight` into Preact VDOM in `web/src/lib/markdown.tsx` — never use `innerHTML` or `dangerouslySetInnerHTML`, and block `javascript:` / `data:` links.
-- **Pi RPC & Daemon Safety**: Frame Pi `--mode rpc` stdin/stdout strictly with LF (`\n`), never force-kill a daemon with active busy sessions (check `node dist/cli.js status` first), and keep `~/.pi/agent/sessions/*.jsonl` as the single source of truth.
+- **Pi RPC & Daemon Safety**: Frame Pi `--mode rpc` stdin/stdout strictly with LF (`\n`), never force-kill a daemon with active busy sessions (check `piw status` or `node dist/cli.js status` first), and keep `~/.pi/agent/sessions/*.jsonl` as the single source of truth.
 
 ## 3. Pre-Commit & Pre-Tag Verification
 

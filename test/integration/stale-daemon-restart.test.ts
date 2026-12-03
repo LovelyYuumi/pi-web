@@ -125,7 +125,7 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     expect(restartCalledWith?.projectId).toBe(reg.projectId);
   });
 
-  it("handles CLI `pi-web restart` and delivers single-bubble image turns plus accurate live TPS over WS", async () => {
+  it("handles CLI `piw restart` and delivers single-bubble image turns plus accurate live TPS over WS", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cli-restart-"));
     const stateDir = path.join(tmp, "state");
     const agentDir = path.join(tmp, "agent");
@@ -254,7 +254,7 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     expect(snapRes.snapshot.turns[0]!.metrics?.ttftMs).toBeGreaterThanOrEqual(25);
   });
 
-  it("auto-restarts an idle stale daemon on `pi-web` CLI startup but preserves a busy stale daemon", async () => {
+  it("auto-restarts an idle stale daemon on `piw` startup but preserves a busy stale daemon", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cli-stale-"));
     const stateDir = path.join(tmp, "state");
     const agentDir = path.join(tmp, "agent");

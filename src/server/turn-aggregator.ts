@@ -1,12 +1,17 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
+import { isGeneratedImagePath } from "../shared/generated-images.js";
+import { compactSkillPrompt, imageCommandPrompt } from "../shared/prompt-invocations.js";
 import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type {
   ImageContent,
+  SafeModelInfo,
+  ThinkingLevel,
   Turn,
   TurnMetrics,
+  TurnModelInfo,
   TurnStatus,
   TurnThinkingBlock,
   TurnToolCall
@@ -14,6 +19,10 @@ import type {
 
 const MAX_TOOL_BUFFER_BYTES = 256 * 1024;
 const PREVIEW_BYTES = 4 * 1024;
+
+type CallModel = Pick<SafeModelInfo, "provider" | "id" | "name" | "contextWindow" | "maxTokens">;
+
+const KNOWN_THINKING_LEVELS: ReadonlySet<unknown> = new Set<ThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 const PI_IMAGE_DIM_NOTE_RE =
   /\r?\n?\[Image:\s*original\s+\d+x\d+,\s*displayed\s+at\s+\d+x\d+\.\s*Multiply\s+coordinates\s+by\s+[\d.]+\s+to\s+map\s+to\s+original\s+image\.\]/g;
@@ -37,6 +46,24 @@ function extractUsageNumbers(rawUsage: unknown): { output: number; reasoning: nu
       ? Math.round(rec.reasoning)
       : 0;
   return { output: rawOut, reasoning: rawReas };
+}
+
+function addReplyModel(turn: Turn, message: Record<string, unknown>, configured?: CallModel): void {
+  const { provider, model: id, thinkingLevel } = message;
+  if (typeof provider !== "string" || !provider || typeof id !== "string" || !id) return;
+
+  const info: TurnModelInfo = { provider, id };
+  if (KNOWN_THINKING_LEVELS.has(thinkingLevel)) info.thinkingLevel = thinkingLevel as ThinkingLevel;
+  if (configured?.provider === provider && configured.id === id) {
+    info.name = configured.name;
+    if (Number.isSafeInteger(configured.contextWindow) && configured.contextWindow > 0) info.contextWindow = configured.contextWindow;
+    if (Number.isSafeInteger(configured.maxTokens) && configured.maxTokens > 0) info.maxTokens = configured.maxTokens;
+  }
+
+  const recorded = turn.modelsUsed ?? [];
+  if (recorded.some(item => item.provider === provider && item.id === id && item.thinkingLevel === info.thinkingLevel
+    && item.contextWindow === info.contextWindow && item.maxTokens === info.maxTokens)) return;
+  turn.modelsUsed = [...recorded, info];
 }
 
 function extractTextContent(content: unknown): string {
@@ -113,6 +140,8 @@ export function describeToolAction(toolName: string, args?: unknown): string {
       return "正在运行命令";
     case "grep":
       return "正在搜索代码";
+    case "generate_image":
+      return "正在生成图片";
     case "find":
     case "ls":
       return "正在浏览目录";
@@ -128,6 +157,18 @@ function clipUtf8(str: string, maxBytes: number): { text: string; totalBytes: nu
   }
   const sliced = buf.subarray(0, maxBytes).toString("utf8");
   return { text: sliced, totalBytes: buf.byteLength, truncated: true };
+}
+
+function imageOutputs(details: unknown): string[] {
+  if (!details || typeof details !== "object" || !("piStudioImages" in details) || !Array.isArray(details.piStudioImages)) return [];
+  return details.piStudioImages.filter((item): item is string => typeof item === "string" && isGeneratedImagePath(item)).slice(0, 4);
+}
+
+function addGeneratedImages(turn: Turn, details: unknown): boolean {
+  const outputs = imageOutputs(details);
+  if (!outputs.length) return false;
+  turn.generatedImages = [...new Set([...(turn.generatedImages ?? []), ...outputs])];
+  return true;
 }
 
 /** Pi's display diff prefixes changed lines with a sign, a line number and a space. */
@@ -202,7 +243,12 @@ export class TurnAggregator {
   private turnSeq = 0;
   private activeTurnId: string | null = null;
   private awaitingOptimisticUserMessage = false;
-  private activeStepTiming: { startMs: number; firstTokenMs: number | null; lastTokenMs: number | null } | null = null;
+  private activeStepTiming: {
+    startMs: number;
+    firstTokenMs: number | null;
+    lastTokenMs: number | null;
+    model?: CallModel;
+  } | null = null;
   private turnTimingAccum = new Map<
     string,
     {
@@ -215,7 +261,8 @@ export class TurnAggregator {
     }
   >();
   private streamingTextBlocks = new Map<number, string>();
-  private streamingThinkingBlocks = new Map<number, string>();
+  private currentThinking = new Map<number, TurnThinkingBlock>();
+  private declaredToolOffsets = new Map<string, number>();
   private completedTextPrefix = "";
   private activeMessageHasFinalized = false;
 
@@ -226,6 +273,12 @@ export class TurnAggregator {
 
   get hasTurns(): boolean {
     return this.turns.length > 0;
+  }
+
+  get isImageCommandRunning(): boolean {
+    const turn = this.getActiveTurn();
+    return turn?.status === "running" && turn.userMessage.kind === "command"
+      && imageCommandPrompt(turn.userMessage.text) !== undefined;
   }
 
   getTurns(): Turn[] {
@@ -307,7 +360,8 @@ export class TurnAggregator {
     this.activeStepTiming = null;
     this.turnTimingAccum.clear();
     this.streamingTextBlocks.clear();
-    this.streamingThinkingBlocks.clear();
+    this.currentThinking.clear();
+    this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.turnSeq = 0;
 
@@ -330,7 +384,7 @@ export class TurnAggregator {
       if (role === "user") {
         finalizePrevious();
         current = this.createTurn(
-          stripPiImageDimensionNotes(extractTextContent(msg.content)),
+          compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))),
           extractImagesContent(msg.content),
           ts,
           "user"
@@ -367,6 +421,20 @@ export class TurnAggregator {
 
       if (role === "custom") {
         if (msg.display === false) continue;
+        if (msg.customType === "pi-studio-image-result") {
+          if (current) addGeneratedImages(current, msg.details);
+          continue;
+        }
+        if (msg.customType === "pi-studio-image") {
+          finalizePrevious();
+          const image = this.imageCommandTurn(msg, ts);
+          if (current?.userMessage.text === image.userMessage.text && !current.assistantText && !current.toolCalls.length) {
+            this.turns.pop();
+          }
+          this.turns.push(image);
+          current = null;
+          continue;
+        }
         if (!current) {
           current = this.createTurn("扩展消息", undefined, ts, "custom");
           current.status = "completed";
@@ -400,25 +468,27 @@ export class TurnAggregator {
           current.status = "completed";
           this.turns.push(current);
         }
+        addReplyModel(current, msg);
         const blocks = Array.isArray(msg.content) ? msg.content : [];
-        const textParts: string[] = [];
+        let firstText = true;
         for (const block of blocks) {
           if (!block || typeof block !== "object") continue;
           const b = block as Record<string, unknown>;
           if (b.type === "text" && typeof b.text === "string" && b.text) {
-            textParts.push(b.text);
+            if (firstText && current.assistantText && !current.assistantText.endsWith("\n")) {
+              current.assistantText += "\n\n";
+            }
+            current.assistantText += b.text;
+            firstText = false;
           } else if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim() && !b.redacted) {
             current.thinkingBlocks.push({
               index: current.thinkingBlocks.length,
-              text: b.thinking
+              text: b.thinking,
+              position: { offset: current.assistantText.length, order: current.thinkingBlocks.length + current.toolCalls.length }
             });
           } else if (b.type === "toolCall" && typeof b.id === "string" && typeof b.name === "string") {
             this.addToolCall(current, b.id, b.name, b.arguments, "completed");
           }
-        }
-        if (textParts.length > 0) {
-          const joined = textParts.join("");
-          current.assistantText = current.assistantText ? `${current.assistantText}\n\n${joined}` : joined;
         }
         const { output: histOut, reasoning: histReas } = extractUsageNumbers(msg.usage);
         if (histOut > 0) {
@@ -491,7 +561,8 @@ export class TurnAggregator {
     return turn;
   }
 
-  private addToolCall(turn: Turn, id: string, name: string, args: unknown, status: TurnToolCall["status"]) {
+  private addToolCall(turn: Turn, id: string, name: string, args: unknown, status: TurnToolCall["status"],
+    offset = turn.assistantText.length) {
     // Some providers reuse IDs across assistant steps. Keep their original ID for
     // correlation and reserve a separate lookup key only when an ID collides.
     let outputKey = id;
@@ -500,6 +571,7 @@ export class TurnAggregator {
     const call: TurnToolCall = {
       toolCallId: id, ...(outputKey !== id && { outputKey }), toolName: name, status,
       argsPreview: formatArgsPreview(args), filePath: extractFilePath(args),
+      position: { offset, order: turn.thinkingBlocks.length + turn.toolCalls.length },
       previewText: "", totalBytes: 0, bufferedBytes: 0, truncated: false, isError: false
     };
     turn.toolCalls.push(call);
@@ -533,6 +605,9 @@ export class TurnAggregator {
     tc.bufferedBytes = Buffer.byteLength(buffered.text, "utf8");
     tc.truncated = buffered.truncated;
     tc.isError = isError;
+    if (!isError && (toolName === "generate_image" || toolName.endsWith("_generate_image"))) {
+      addGeneratedImages(turn, details);
+    }
     if (durationMs !== undefined) tc.durationMs = durationMs;
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
@@ -577,7 +652,7 @@ export class TurnAggregator {
   /**
    * Ensure an active running turn exists when prompt() is started.
    */
-  beginOptimisticTurn(promptText: string, images?: ImageContent[]): Turn {
+  beginOptimisticTurn(promptText: string, images?: ImageContent[], kind: "user" | "command" = "user"): Turn {
     const existing = this.getActiveTurn();
     if (
       existing &&
@@ -588,13 +663,18 @@ export class TurnAggregator {
       return existing;
     }
     const now = Date.now();
-    const turn = this.createTurn(promptText, images, now, "user");
+    const turn = this.createTurn(promptText, images, now, kind);
+    if (kind === "command") {
+      turn.liveStatusText = "正在生成图片";
+      recomputeStats(turn);
+    }
     this.turns.push(turn);
     this.activeTurnId = turn.id;
     this.awaitingOptimisticUserMessage = true;
     this.activeStepTiming = null;
     this.streamingTextBlocks.clear();
-    this.streamingThinkingBlocks.clear();
+    this.currentThinking.clear();
+    this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.activeMessageHasFinalized = false;
     return turn;
@@ -632,7 +712,7 @@ export class TurnAggregator {
    * Process one Pi `JsonAgentSessionEvent`. Returns an optional incremental delta, updated turn,
    * and/or finalized previous turn when a mid-run steer/followUp starts a new turn.
    */
-  applyPiEvent(event: Record<string, unknown>): {
+  applyPiEvent(event: Record<string, unknown>, configuredModel?: CallModel): {
     textDelta?: { turnId: string; delta: string };
     updatedTurn?: Turn;
     finalizedTurn?: Turn;
@@ -642,7 +722,7 @@ export class TurnAggregator {
     if (type === "message_start" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
       if (msg.role === "user") {
-        const cleanedText = stripPiImageDimensionNotes(extractTextContent(msg.content));
+        const cleanedText = compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content)));
         const images = extractImagesContent(msg.content);
         const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
         const active = this.getActiveTurn();
@@ -686,23 +766,25 @@ export class TurnAggregator {
         this.activeTurnId = turn.id;
         this.activeStepTiming = null;
         this.streamingTextBlocks.clear();
-        this.streamingThinkingBlocks.clear();
+        this.currentThinking.clear();
+        this.declaredToolOffsets.clear();
         this.completedTextPrefix = "";
         this.activeMessageHasFinalized = false;
         return { finalizedTurn, updatedTurn: turn };
       }
 
       if (msg.role === "assistant") {
+        const turn = this.getActiveTurn() ?? this.beginOptimisticTurn("(恢复的运行)");
         this.awaitingOptimisticUserMessage = false;
         this.activeStepTiming = {
           startMs: this.nowMs(),
           firstTokenMs: null,
-          lastTokenMs: null
+          lastTokenMs: null,
+          model: configuredModel
         };
-        const turn = this.getActiveTurn() ?? this.beginOptimisticTurn("(恢复的运行)");
-        this.awaitingOptimisticUserMessage = false;
         this.streamingTextBlocks.clear();
-        this.streamingThinkingBlocks.clear();
+        this.currentThinking.clear();
+        this.declaredToolOffsets.clear();
         this.completedTextPrefix = turn.assistantText;
         this.activeMessageHasFinalized = false;
         turn.liveStatusText = "正在生成回复";
@@ -718,6 +800,9 @@ export class TurnAggregator {
       const ame = event.assistantMessageEvent as Record<string, unknown>;
       const subType = typeof ame.type === "string" ? ame.type : "";
       const contentIndex = typeof ame.contentIndex === "number" ? ame.contentIndex : 0;
+      const partial = ame.partial && typeof ame.partial === "object" && "content" in ame.partial
+        && Array.isArray(ame.partial.content) ? ame.partial.content[contentIndex] : undefined;
+      const redacted = Boolean(ame.redacted || partial?.redacted);
 
       const isTokenArrival =
         (subType === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
@@ -743,9 +828,10 @@ export class TurnAggregator {
         turn.assistantText = this.completedTextPrefix
           ? `${this.completedTextPrefix}${prefixSep}${combinedStream}`
           : combinedStream;
+        const statusChanged = turn.liveStatusText !== "正在输出正文";
         turn.liveStatusText = "正在输出正文";
-        // If this is the first char after a prefix, we emit full upsert once; otherwise delta
-        if (prefixSep && prev === "" && this.streamingTextBlocks.size === 1) {
+        // Publish a new layout before streaming append-only text into it.
+        if (statusChanged || prev === "" || contentIndex < Math.max(...this.streamingTextBlocks.keys())) {
           return { updatedTurn: turn };
         }
         return { textDelta: { turnId: turn.id, delta: ame.delta } };
@@ -771,15 +857,14 @@ export class TurnAggregator {
       }
 
       if (subType === "thinking_delta" && typeof ame.delta === "string") {
-        const next = (this.streamingThinkingBlocks.get(contentIndex) ?? "") + ame.delta;
-        this.streamingThinkingBlocks.set(contentIndex, next);
+        if (redacted) return {};
+        const next = (this.currentThinking.get(contentIndex)?.text ?? "") + ame.delta;
         this.upsertThinkingBlock(turn, contentIndex, next);
         return { updatedTurn: turn };
       }
 
       if (subType === "thinking_end" && typeof ame.content === "string") {
-        this.streamingThinkingBlocks.set(contentIndex, ame.content);
-        this.upsertThinkingBlock(turn, contentIndex, ame.content);
+        if (!redacted) this.upsertThinkingBlock(turn, contentIndex, ame.content);
         return { updatedTurn: turn };
       }
 
@@ -794,33 +879,54 @@ export class TurnAggregator {
 
     if (type === "message_end" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
+      if (msg.role === "custom" && msg.customType === "pi-studio-image-result" && msg.display !== false) {
+        const turn = this.getActiveTurn();
+        return turn && addGeneratedImages(turn, msg.details) ? { updatedTurn: turn } : {};
+      }
+      if (msg.role === "custom" && msg.customType === "pi-studio-image" && msg.display !== false) {
+        const pending = this.isImageCommandRunning ? this.getActiveTurn() : undefined;
+        const turn = this.imageCommandTurn(msg, typeof msg.timestamp === "number" ? msg.timestamp : Date.now(), pending);
+        if (pending) {
+          this.activeTurnId = null;
+          this.awaitingOptimisticUserMessage = false;
+        } else {
+          this.turns.push(turn);
+        }
+        return { updatedTurn: turn };
+      }
       if (msg.role !== "assistant") return {};
       const endMs = this.nowMs();
       const timing = this.activeStepTiming;
       this.activeStepTiming = null;
       const turn = this.getActiveTurn();
       if (!turn) return {};
+      addReplyModel(turn, msg, timing?.model);
 
       const blocks = Array.isArray(msg.content) ? msg.content : [];
       const finalTexts: string[] = [];
-      for (const block of blocks) {
+      let offset = this.completedTextPrefix.length;
+      const prefixSep = this.completedTextPrefix && !this.completedTextPrefix.endsWith("\n") ? "\n\n" : "";
+      for (const [index, block] of blocks.entries()) {
         if (!block || typeof block !== "object") continue;
         const b = block as Record<string, unknown>;
         if (b.type === "text" && typeof b.text === "string" && b.text) {
+          offset += b.text.length + (finalTexts.length ? 0 : prefixSep.length);
           finalTexts.push(b.text);
-        } else if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim() && !b.redacted) {
-          if (!turn.thinkingBlocks.some((tb) => tb.text === b.thinking)) {
-            turn.thinkingBlocks.push({
-              index: turn.thinkingBlocks.length,
-              text: b.thinking
-            });
+        } else if (b.type === "thinking" && b.redacted) {
+          const existing = this.currentThinking.get(index);
+          if (existing) {
+            turn.thinkingBlocks = turn.thinkingBlocks.filter((item) => item !== existing);
+            this.currentThinking.delete(index);
           }
+        } else if (b.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim()) {
+          this.upsertThinkingBlock(turn, index, b.thinking, offset);
+        } else if (b.type === "toolCall" && typeof b.id === "string") {
+          this.declaredToolOffsets.set(b.id, offset);
         }
       }
 
       if (finalTexts.length > 0 && !this.activeMessageHasFinalized) {
         const joined = finalTexts.join("");
-        const prefixSep = this.completedTextPrefix && !this.completedTextPrefix.endsWith("\n") ? "\n\n" : "";
         turn.assistantText = this.completedTextPrefix
           ? `${this.completedTextPrefix}${prefixSep}${joined}`
           : joined;
@@ -895,7 +1001,8 @@ export class TurnAggregator {
       const toolName = String(event.toolName || "tool");
       const args = event.args;
       const previous = this.callsByTurn.get(turn)?.get(toolCallId);
-      const call = previous?.status === "running" ? previous : this.addToolCall(turn, toolCallId, toolName, args, "running");
+      const call = previous?.status === "running" ? previous
+        : this.addToolCall(turn, toolCallId, toolName, args, "running", this.declaredToolOffsets.get(toolCallId));
       if (toolName === "edit" && call.filePath) {
         const target = this.resolveEditTarget?.(call.filePath);
         if (target) this.startedEditTargets.set(call, target);
@@ -979,14 +1086,33 @@ export class TurnAggregator {
     return {};
   }
 
-  private upsertThinkingBlock(turn: Turn, contentIndex: number, text: string): void {
-    if (!text.trim()) return;
-    const existing = turn.thinkingBlocks.find((b) => b.index === contentIndex);
+  private upsertThinkingBlock(turn: Turn, contentIndex: number, text: string, offset?: number): void {
+    const existing = this.currentThinking.get(contentIndex);
     if (existing) {
       existing.text = text;
+      if (offset !== undefined) existing.position = { offset, order: existing.position!.order };
     } else {
-      turn.thinkingBlocks.push({ index: contentIndex, text });
+      if (!text) return;
+      const order = turn.thinkingBlocks.length + turn.toolCalls.length;
+      const block = { index: order, text, position: { offset: offset ?? turn.assistantText.length, order } };
+      this.currentThinking.set(contentIndex, block);
+      turn.thinkingBlocks.push(block);
     }
     recomputeStats(turn);
+  }
+
+  private imageCommandTurn(message: Record<string, unknown>, timestamp: number, pending?: Turn): Turn {
+    const details = message.details && typeof message.details === "object" ? message.details as Record<string, unknown> : {};
+    const prompt = typeof details.prompt === "string" ? details.prompt : "";
+    const turn = pending ?? this.createTurn(prompt ? `/generate-image ${prompt}` : "/generate-image", undefined, timestamp, "command");
+    turn.assistantText = extractTextContent(message.content);
+    turn.generatedImages = imageOutputs(details);
+    turn.liveStatusText = "";
+    turn.completedAt = timestamp;
+    turn.errorMessage = typeof details.imageError === "string" ? details.imageError : undefined;
+    turn.status = details.imageAborted === true ? "interrupted" : turn.errorMessage !== undefined ? "error" : "completed";
+    if (details.imageAborted === true) turn.assistantText = "图片生成已中断。";
+    recomputeStats(turn);
+    return turn;
   }
 }

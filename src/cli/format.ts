@@ -96,22 +96,23 @@ export function renderCard(title: string, rows: CardRow[]): string {
 }
 
 export function renderBanner(version: string): string {
-  return `${c.brand(c.bold("π pi-web"))} ${c.dim(`v${version}`)} ${c.muted("· 本地 Pi CLI 桌面浏览器客户端")}`;
+  return `${c.brand(c.bold("π Pi Studio"))} ${c.dim(`v${version}`)} ${c.muted("· Pi CLI 的本地浏览器工作台")}`;
 }
 
 export function renderHelp(version: string): string {
   const cmdRows: Array<[string, string]> = [
-    ["pi-web [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
-    ["pi-web status", "查看本地服务状态、已打开项目与活跃会话"],
-    ["pi-web restart [--force]", "重启本地后台服务以应用最新版本或配置"],
-    ["pi-web stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
-    ["pi-web update [--check]", "检查或更新 pi-web 到最新 GitHub Release"]
+    ["piw [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
+    ["piw setup", "检测 Pi CLI，缺失时安装并校验官方发布包"],
+    ["piw status", "查看本地服务状态、已打开项目与活跃会话"],
+    ["piw restart [--force]", "重启本地后台服务以应用最新版本或配置"],
+    ["piw stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
+    ["piw update [--check]", "检查或安装 Pi Studio 的最新 GitHub Release"]
   ];
 
   const optRows: Array<[string, string]> = [
     ["--no-open", "仅打印访问地址与 60s 一次性配对码，不自动打开浏览器"],
     ["--port <端口号>", "指定首选端口（默认 4721；显式指定时不做端口回退）"],
-    ["--pi-bin <路径>", "显式指定 Pi 可执行文件路径（默认从 PATH 查找）"],
+    ["--pi-bin <路径>", "显式指定 Pi 可执行文件路径（默认查找 PATH 和已托管的 Pi）"],
     ["--idle-timeout <分钟>", "空闲 Pi 子进程回收时间，0 表示禁用（默认 15 分钟）"],
     ["--foreground", "在前台运行服务（便于调试，按 Ctrl+C 停止）"],
     ["--approve / --no-approve", "显式向 Pi 传递项目信任覆盖参数"],

@@ -1,0 +1,258 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
+import { checkQoderAccess, QoderAuthRequired } from "../../extensions/qoder/acp.mjs";
+import { findQoder, QODER_PACKAGE, QODER_PROVIDER, qoderInstallDir, qoderScript } from "../../extensions/qoder/cli.mjs";
+import { writeAtomicSecure } from "../server/state-files.js";
+import type {
+  AgentSetupAction,
+  AgentSetupError,
+  AgentSetupState,
+  ThirdPartyAgentId,
+  ThirdPartyAgentStatus
+} from "../shared/types.js";
+import { resolveAgentDir } from "./discovery.js";
+import { npmCommand, runSetupProcess } from "./setup-process.js";
+
+const PROVIDERS = {
+  antigravity: ANTIGRAVITY_PROVIDER,
+  qoder: QODER_PROVIDER
+} as const;
+const ANTIGRAVITY_PACKAGE = "pi-antigravity-acp-provider";
+const ANTIGRAVITY_SOURCE = `npm:${ANTIGRAVITY_PACKAGE}@0.1.23`;
+const QODER_CORE_FILES = ["cli.mjs", "acp.mjs", "index.js"] as const;
+const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs"] as const;
+const QODER_FILES = ["cli.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
+const AGENTS = ["antigravity", "qoder"] as const;
+
+function qoderExtensionSource(file: typeof QODER_FILES[number]): string {
+  return readFileSync(new URL(`../../extensions/qoder/${file}`, import.meta.url), "utf8");
+}
+
+interface AgentSetupOptions {
+  piBin: string;
+  agentDirOverride?: string;
+  offline?: boolean;
+  onReady: () => Promise<unknown>;
+}
+
+class SetupFailure extends Error {
+  constructor(readonly code: AgentSetupError) {
+    super(code);
+  }
+}
+
+async function runInstaller(file: string, args: string[], cwd: string, signal: AbortSignal): Promise<void> {
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(180_000)]);
+  if (!(await runSetupProcess(file, args, cwd, deadline, { env: { npm_config_ignore_scripts: "true" } }))) {
+    throw new SetupFailure("install_failed");
+  }
+}
+
+async function installQoderCli(agentDir: string, signal: AbortSignal): Promise<void> {
+  const destination = qoderInstallDir(agentDir);
+  mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+  const staging = mkdtempSync(join(dirname(destination), ".qoder-install-"));
+  try {
+    const args = [
+      "install", "--prefix", staging, "--registry=https://registry.npmjs.org",
+      "--ignore-scripts", "--no-audit", "--no-fund", "--save-exact", QODER_PACKAGE
+    ];
+    const npm = npmCommand(args);
+    await runInstaller(npm.file, npm.args, agentDir, signal);
+    signal.throwIfAborted();
+    if (!existsSync(qoderScript(staging))) throw new SetupFailure("install_failed");
+    try {
+      renameSync(staging, destination);
+    } catch (error) {
+      if (!existsSync(qoderScript(destination))) throw error;
+      // Another instance finished installing into the same profile first.
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+type CheckResult = { status: "ready"; models: ThirdPartyAgentStatus["models"] }
+  | { status: "sign_in_required" | "failed" | "provider_missing" };
+
+function parseCheck(line: string): CheckResult | undefined {
+  try {
+    const data = JSON.parse(line);
+    if (data?.type !== "pi_studio_agent_setup") return undefined;
+    if (data.status === "ready" && Array.isArray(data.models)) {
+      const models: ThirdPartyAgentStatus["models"] = [];
+      for (const model of data.models) {
+        if (typeof model?.id === "string" && model.id.length <= 200 && typeof model.name === "string") {
+          models.push({ id: model.id, name: model.name.slice(0, 200) });
+        }
+      }
+      return { status: "ready", models };
+    }
+    if (data.status === "provider_missing" || data.status === "sign_in_required") return { status: data.status };
+    return { status: "failed" };
+  } catch {
+    return undefined;
+  }
+}
+
+export class ThirdPartyAgentManager {
+  private readonly agentDir: string;
+  private readonly qoderExtensionDir: string;
+  private readonly setup = new Map<ThirdPartyAgentId, AgentSetupState>();
+  private readonly models = new Map<ThirdPartyAgentId, ThirdPartyAgentStatus["models"]>();
+  private active?: { id: ThirdPartyAgentId; controller: AbortController };
+
+  constructor(private readonly options: AgentSetupOptions) {
+    this.agentDir = resolveAgentDir(options.agentDirOverride);
+    this.qoderExtensionDir = join(this.agentDir, "extensions", "pi-studio-qoder");
+  }
+
+  private hasExtension(id: ThirdPartyAgentId): boolean {
+    if (id === "qoder") return QODER_CORE_FILES.every((file) => existsSync(join(this.qoderExtensionDir, file)));
+    return existsSync(join(this.agentDir, "npm", "node_modules", ANTIGRAVITY_PACKAGE, "package.json"))
+      || existsSync(join(this.agentDir, "git", "github.com", "zacbemis", ANTIGRAVITY_PACKAGE, "package.json"));
+  }
+
+  needsQoderExtensionUpdate(): boolean {
+    if (!this.hasExtension("qoder")) return false;
+    return QODER_FILES.some((file) => {
+      const path = join(this.qoderExtensionDir, file);
+      return !existsSync(path) || readFileSync(path, "utf8") !== qoderExtensionSource(file);
+    });
+  }
+
+  updateInstalledQoder(): void {
+    if (this.hasExtension("qoder")) this.syncQoderExtension();
+  }
+
+  private syncQoderExtension(): void {
+    mkdirSync(this.qoderExtensionDir, { recursive: true, mode: 0o700 });
+    // Write the entry point last so Pi sees the helpers when it loads the extension.
+    for (const file of QODER_FILES) {
+      const path = join(this.qoderExtensionDir, file);
+      const content = qoderExtensionSource(file);
+      if (!existsSync(path) || readFileSync(path, "utf8") !== content) writeAtomicSecure(path, content);
+    }
+  }
+
+  list(): ThirdPartyAgentStatus[] {
+    return AGENTS.map((id) => {
+      const state = this.setup.get(id);
+      const extensionInstalled = this.hasExtension(id);
+      const cliInstalled = id === "qoder" ? Boolean(findQoder(this.agentDir)) : undefined;
+      return {
+        id,
+        extensionInstalled,
+        cliInstalled,
+        setup: state && { ...state },
+        models: extensionInstalled && cliInstalled !== false ? this.models.get(id) ?? [] : []
+      };
+    });
+  }
+
+  start(id: ThirdPartyAgentId, action: AgentSetupAction): boolean {
+    if (this.active) return false;
+    const controller = new AbortController();
+    const state: AgentSetupState = { action, phase: "checking" };
+    this.active = { id, controller };
+    this.setup.set(id, state);
+    this.models.delete(id);
+    void this.run(id, state, controller.signal).catch((error: unknown) => {
+      if (controller.signal.aborted) state.phase = "cancelled";
+      else {
+        state.error = error instanceof SetupFailure ? error.code
+          : state.phase === "installing" ? "install_failed"
+          : state.phase === "signing_in" ? "sign_in_failed"
+          : "check_failed";
+        state.phase = "failed";
+      }
+    }).finally(() => { this.active = undefined; });
+    return true;
+  }
+
+  cancel(id?: ThirdPartyAgentId): void {
+    if (this.active && (!id || id === this.active.id)) this.active.controller.abort();
+  }
+
+  private async install(id: ThirdPartyAgentId, signal: AbortSignal): Promise<void> {
+    if (id === "antigravity") {
+      if (!this.hasExtension(id)) {
+        await runInstaller(this.options.piBin, ["--agent-dir", this.agentDir, "install", ANTIGRAVITY_SOURCE], this.agentDir, signal);
+      }
+      return;
+    }
+
+    if (!findQoder(this.agentDir)) {
+      await installQoderCli(this.agentDir, signal);
+    }
+    signal.throwIfAborted();
+    if (!findQoder(this.agentDir)) throw new SetupFailure("install_failed");
+    this.syncQoderExtension();
+  }
+
+  private async runPiSetup(id: ThirdPartyAgentId, action: "check" | "login", signal: AbortSignal): Promise<CheckResult> {
+    signal.throwIfAborted();
+    const worker = fileURLToPath(new URL("../../extensions/agent-setup.js", import.meta.url));
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(action === "login" ? 5 * 60_000 : 35_000)]);
+    let result: CheckResult = { status: "failed" };
+    const exited = await runSetupProcess(this.options.piBin, [
+      "--agent-dir", this.agentDir, "--mode", "rpc", "--no-session", "--extension", worker
+    ], this.agentDir, deadline, {
+      env: { PI_STUDIO_SETUP_PROVIDER: PROVIDERS[id], PI_STUDIO_SETUP_ACTION: action },
+      onResultLine: (line) => { result = parseCheck(line) ?? result; }
+    });
+    signal.throwIfAborted();
+    return exited ? result : { status: "failed" };
+  }
+
+  private async validateQoder(result: CheckResult, signal: AbortSignal): Promise<CheckResult> {
+    if (result.status !== "ready") return result;
+    const command = findQoder(this.agentDir);
+    if (!command) return { status: "failed" };
+    try {
+      await checkQoderAccess(command, this.agentDir, signal);
+      return result;
+    } catch (error) {
+      if (error instanceof QoderAuthRequired) return { status: "sign_in_required" };
+      throw error;
+    }
+  }
+
+  private async run(id: ThirdPartyAgentId, state: AgentSetupState, signal: AbortSignal): Promise<void> {
+    if (this.options.offline) throw new SetupFailure("offline");
+    mkdirSync(this.agentDir, { recursive: true, mode: 0o700 });
+    if (!this.hasExtension(id) || (id === "qoder" && !findQoder(this.agentDir))) {
+      if (state.action === "check") throw new SetupFailure("install_required");
+      state.phase = "installing";
+      await this.install(id, signal);
+      if (!this.hasExtension(id)) throw new SetupFailure("install_failed");
+    } else if (id === "qoder") {
+      this.syncQoderExtension();
+    }
+    state.phase = "checking";
+    let outcome = await this.runPiSetup(id, "check", signal);
+    if (id === "qoder") outcome = await this.validateQoder(outcome, signal);
+    if (outcome.status === "sign_in_required") {
+      if (state.action === "check") throw new SetupFailure("sign_in_required");
+      signal.throwIfAborted();
+      state.phase = "signing_in";
+      outcome = await this.runPiSetup(id, "login", signal);
+      if (outcome.status !== "ready") throw new SetupFailure("sign_in_failed");
+    }
+    state.phase = "checking";
+    signal.throwIfAborted();
+    if (outcome.status !== "ready") throw new SetupFailure("check_failed");
+    const models = outcome.models.filter(({ id: modelId }) => allowsStudioModel({ provider: PROVIDERS[id], id: modelId }));
+    if (models.length === 0) throw new SetupFailure("no_models");
+    await this.options.onReady();
+    signal.throwIfAborted();
+    this.models.set(id, models);
+    state.phase = "ready";
+  }
+}
+
+export function isThirdPartyAgentId(value: string): value is ThirdPartyAgentId {
+  return AGENTS.some((id) => id === value);
+}

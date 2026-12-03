@@ -1,10 +1,14 @@
 // Existing Pi Studio wire messages with dynamic values. Raw provider output passes through.
 export const serverPatterns: Readonly<Record<string, string>> = {
+  "未知的第三方 Agent": "Unknown third-party agent",
+  "已有一个 Agent 接入流程在运行": "An agent setup is already running",
+  "网页工具正在更新，请稍后重试。": "A web tool update is in progress. Try again shortly.",
   "已通过 Pi auth 保存 {0} 凭据": "Credentials saved for {0} using Pi auth",
   "已登出 {0}": "Signed out of {0}",
   "余额 {0}": "Balance {0}",
   "剩余 {0}": "{0} remaining",
   "已用 {0}": "{0} used",
+  "总额度 {0}": "{0} total",
   "{0} · 周额度": "{0} · weekly quota",
   "{0} · 5小时": "{0} · 5h quota",
   "{0}/{1} 次": "{0}/{1} requests",

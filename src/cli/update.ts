@@ -187,7 +187,7 @@ export async function runUpdateCommand(options: {
   );
 
   if (options.checkOnly) {
-    process.stdout.write(`运行 ${c.brand("pi-web update")} 可立即升级。\n`);
+    process.stdout.write(`运行 ${c.brand("piw update")} 可立即升级。\n`);
     return 0;
   }
 
@@ -211,7 +211,7 @@ export async function runUpdateCommand(options: {
     if (dirty.status === 0 && dirty.stdout.trim()) {
       process.stderr.write(
         c.err("检测到本地源码目录有未提交修改，为避免冲突已中止自动更新。\n") +
-          `请先在 ${rootDir} 提交或暂存修改后再运行 \`pi-web update\`。\n`
+          `请先在 ${rootDir} 提交或暂存修改后再运行 \`piw update\`。\n`
       );
       return 1;
     }
@@ -222,7 +222,7 @@ export async function runUpdateCommand(options: {
     if (install.status !== 0) return 1;
     const build = spawnSync("npm", ["run", "build"], { cwd: rootDir, stdio: "inherit", shell: process.platform === "win32" });
     if (build.status !== 0) return 1;
-    process.stdout.write(c.ok("已成功更新并重新构建 pi-web。\n"));
+    process.stdout.write(c.ok("已成功更新并重新构建 Pi Studio。\n"));
     return 0;
   }
 

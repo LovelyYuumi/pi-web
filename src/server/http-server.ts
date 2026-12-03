@@ -13,8 +13,12 @@ import type {
   ThinkingLevel
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
+import { isGeneratedImagePath } from "../shared/generated-images.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
+import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
+import { WebToolsManager } from "../pi/web-tools.js";
+import { ImageGenerationManager } from "../pi/image-generation.js";
 import {
   deleteCustomProvider,
   readCustomProvidersSafe,
@@ -28,13 +32,15 @@ import { computeServerBuildId } from "./build-fingerprint.js";
 import { browseLocalDirectories, pickNativeDirectory } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
+import { readWebPagePreview } from "./web-page-preview.js";
 import {
   ForbiddenPathError,
   recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
   listFolderTree,
-  readFolderFilePreview
+  readFolderFilePreview,
+  resolveConfinedPath
 } from "./workspace-inspector.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
@@ -47,6 +53,8 @@ const MIME_TYPES: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8"
 };
@@ -122,6 +130,9 @@ export class PiWebHttpServer {
   private readonly webDistDir: string;
   private readonly providerAuth: ProviderAuthManager;
   private readonly providerQuota: ProviderQuotaManager;
+  private readonly agents: ThirdPartyAgentManager;
+  private readonly webTools: WebToolsManager;
+  private readonly images: ImageGenerationManager;
   private readonly terminals: TerminalManager;
   private readonly startupBuildId: string;
 
@@ -143,7 +154,32 @@ export class PiWebHttpServer {
         offline: options.runtimes.options.offline,
         providerAuth: this.providerAuth
       });
+    this.agents = new ThirdPartyAgentManager({
+      piBin: options.piBin,
+      agentDirOverride: options.runtimes.options.agentDirOverride,
+      offline: options.runtimes.options.offline,
+      onReady: () => {
+        this.providerAuth.invalidateCache();
+        return options.runtimes.refreshAfterAuthOrModelsChange();
+      }
+    });
+    if (!options.runtimes.options.offline) {
+      try {
+        if (this.agents.needsQoderExtensionUpdate()) this.agents.updateInstalledQoder();
+      } catch {
+        console.warn("无法更新 Pi Studio 管理的 Qoder 扩展，可在第三方 Agent 设置中重试。");
+      }
+    }
+    this.webTools = new WebToolsManager({
+      piBin: options.piBin,
+      agentDirOverride: options.runtimes.options.agentDirOverride,
+      offline: options.runtimes.options.offline,
+      qoderNeedsUpdate: () => this.agents.needsQoderExtensionUpdate(),
+      prepareQoder: () => this.agents.updateInstalledQoder(),
+      refreshRuntimes: () => options.runtimes.refreshAfterAuthOrModelsChange()
+    });
     this.terminals = options.terminals ?? new TerminalManager();
+    this.images = new ImageGenerationManager(options.piBin, options.runtimes.options.agentDirOverride, options.runtimes.options.offline);
     this.wsServer = new PiWebWsServer(
       options.auth,
       options.runtimes,
@@ -209,6 +245,9 @@ export class PiWebHttpServer {
   }
 
   async close(): Promise<void> {
+    this.agents.cancel();
+    this.webTools.cancel();
+    this.images.cancel();
     this.wsServer.closeAll();
     const s = this.server as http.Server & {
       closeIdleConnections?: () => void;
@@ -354,8 +393,8 @@ export class PiWebHttpServer {
         sendJson(res, 400, { error: "缺少 cwd" });
         return;
       }
-      const project = this.options.runtimes.registerProject(cwd);
-      const handoff = this.options.auth.mintHandoff(project.projectId);
+      const project = this.options.runtimes.registerProject(cwd, body.implicit === true);
+      const handoff = this.options.auth.mintHandoff(project?.projectId);
       sendJson(res, 200, {
         project,
         handoffCode: handoff.handoffCode,
@@ -399,7 +438,7 @@ export class PiWebHttpServer {
     const cookies = parseCookieHeader(req.headers.cookie);
     const session = this.options.auth.getBrowserSession(cookies.pi_web_sid);
     if (!session) {
-      return { status: 401, error: "未授权访问，请通过本机终端运行 pi-web 或输入一次性配对码。" };
+      return { status: 401, error: "未授权访问，请通过本机终端运行 piw 或输入一次性配对码。" };
     }
 
     if (method !== "GET" && method !== "HEAD") {
@@ -428,7 +467,7 @@ export class PiWebHttpServer {
       const code = typeof body.code === "string" ? body.code : "";
       const exchanged = this.options.auth.exchangeCode(code);
       if (!exchanged) {
-        sendJson(res, 401, { error: "授权码无效或已过期，请在终端重新运行 pi-web 获取新链接或配对码。" });
+        sendJson(res, 401, { error: "授权码无效或已过期，请在终端重新运行 piw 获取新链接或配对码。" });
         return;
       }
       const cookie = `pi_web_sid=${encodeURIComponent(exchanged.session.sessionId)}; HttpOnly; SameSite=Strict; Path=/`;
@@ -509,7 +548,7 @@ export class PiWebHttpServer {
       }
       if (!this.options.onRequestRestart) {
         sendJson(res, 409, {
-          error: "当前运行模式不支持页面内重启，请在终端运行 pi-web restart。"
+          error: "当前运行模式不支持页面内重启，请在终端运行 piw restart。"
         });
         return;
       }
@@ -600,6 +639,83 @@ export class PiWebHttpServer {
         });
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : "设置上下文窗口失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/agents" && method === "GET") {
+      sendJson(res, 200, { agents: this.agents.list() });
+      return;
+    }
+
+    const agentAction = /^\/api\/agents\/([^/]+)\/(connect|check|cancel)$/.exec(path);
+    if (agentAction && method === "POST") {
+      const [, id, action] = agentAction;
+      if (!isThirdPartyAgentId(id)) {
+        sendJson(res, 404, { error: "未知的第三方 Agent" });
+        return;
+      }
+      if (action === "cancel") {
+        this.agents.cancel(id);
+      } else if (!this.agents.start(id, action === "connect" ? "connect" : "check")) {
+        sendJson(res, 409, { error: "已有一个 Agent 接入流程在运行" });
+        return;
+      }
+      sendJson(res, 202, { agents: this.agents.list() });
+      return;
+    }
+
+    if (path === "/api/web-tools" && method === "GET") {
+      sendJson(res, 200, this.webTools.status());
+      return;
+    }
+
+    if (path === "/api/images/settings" && (method === "GET" || method === "PUT")) {
+      if (method === "GET") {
+        sendJson(res, 200, await this.images.settings(url.searchParams.get("refresh") === "1"));
+      } else {
+        const { model } = await readJsonBody(req);
+        if (typeof model !== "string" || model.length > 260) {
+          sendJson(res, 400, { error: "无效的生图模型。" });
+          return;
+        }
+        try {
+          sendJson(res, 200, await this.images.select(model));
+        } catch (error) {
+          sendJson(res, 400, { error: error instanceof Error ? error.message : "保存生图设置失败。" });
+        }
+      }
+      return;
+    }
+
+    if (path === "/api/workbench/page-preview" && method === "POST") {
+      if (this.options.runtimes.options.offline) {
+        sendJson(res, 200, { status: "offline" });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
+      try {
+        const result = await readWebPagePreview(body.url, controller.signal);
+        if (!res.destroyed) sendJson(res, 200, result);
+      } finally {
+        res.off("close", cancel);
+      }
+      return;
+    }
+
+    if (method === "POST" && (path === "/api/web-tools/enable" || path === "/api/web-tools/disable")) {
+      const { browserMode } = await readJsonBody(req);
+      if (browserMode !== undefined && browserMode !== "chrome" && browserMode !== "isolated") {
+        sendJson(res, 400, { error: "无效的浏览器模式。" });
+        return;
+      }
+      if (!this.webTools.start(path.endsWith("/enable"), browserMode)) {
+        sendJson(res, 409, { error: "网页工具正在更新，请稍后重试。" });
+      } else {
+        sendJson(res, 202, this.webTools.status());
       }
       return;
     }
@@ -970,6 +1086,33 @@ export class PiWebHttpServer {
       return;
     }
 
+    const libraryMatch = /^\/api\/projects\/([a-f0-9]+)\/session-library$/.exec(path);
+    if (libraryMatch && (method === "GET" || method === "POST")) {
+      const projectId = libraryMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: "找不到项目。" });
+        return;
+      }
+      if (method === "GET") {
+        sendJson(res, 200, this.options.runtimes.getSessionLibrary(projectId));
+        return;
+      }
+      const { folderId, sessionId, from, action } = await readJsonBody(req);
+      if (typeof folderId !== "string" || !folderId || typeof sessionId !== "string"
+        || (from !== "active" && from !== "archive" && from !== "trash")
+        || (action !== "archive" && action !== "trash" && action !== "restore" && action !== "purge")) {
+        sendJson(res, 400, { error: "无效的会话操作。" });
+        return;
+      }
+      try {
+        await this.options.runtimes.manageSession(projectId, folderId, sessionId, from, action);
+        sendJson(res, 200, this.options.runtimes.getSessionLibrary(projectId));
+      } catch (error) {
+        sendJson(res, 409, { error: error instanceof Error ? error.message : "会话操作失败。" });
+      }
+      return;
+    }
+
     const projectOpenMatch = /^\/api\/projects\/([a-f0-9]+)\/open$/.exec(path);
     if (projectOpenMatch && method === "POST") {
       const projectId = projectOpenMatch[1]!;
@@ -1009,7 +1152,7 @@ export class PiWebHttpServer {
       return;
     }
 
-    const projectResumeMatch = /^\/api\/projects\/([a-f0-9]+)\/sessions\/resume$/.exec(path);
+    const projectResumeMatch = /^\/api\/projects\/([a-f0-9]+)\/sessions\/(resume|clone)$/.exec(path);
     if (projectResumeMatch && method === "POST") {
       const projectId = projectResumeMatch[1]!;
       if (!this.options.runtimes.getProject(projectId)) {
@@ -1019,7 +1162,9 @@ export class PiWebHttpServer {
       const body = await readJsonBody(req);
       const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
       try {
-        const runtime = await this.options.runtimes.resumeSession(projectId, sessionId);
+        const runtime = projectResumeMatch[2] === "clone"
+          ? await this.options.runtimes.cloneSession(projectId, typeof body.folderId === "string" ? body.folderId : "", sessionId)
+          : await this.options.runtimes.resumeSession(projectId, sessionId);
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
       } catch (err) {
         sendJson(res, 404, { error: err instanceof Error ? err.message : "恢复会话失败" });
@@ -1041,6 +1186,26 @@ export class PiWebHttpServer {
       if (action === "snapshot" && method === "GET") {
         await runtime.attachViewer().catch(() => {});
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "generated-image" && method === "GET") {
+        const relPath = url.searchParams.get("path") || "";
+        if (!isGeneratedImagePath(relPath)) {
+          sendJson(res, 404, { error: "找不到生成的图片。" });
+          return;
+        }
+        try {
+          const { targetReal } = resolveConfinedPath(runtime.cwd, relPath);
+          const image = statSync(targetReal);
+          if (!image.isFile() || image.size > 16 * 1024 * 1024) throw new Error();
+          const content = readFileSync(targetReal);
+          res.writeHead(200, { "Content-Type": MIME_TYPES[extname(relPath)] ?? "application/octet-stream", "Content-Length": content.length,
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          res.end(content);
+        } catch {
+          sendJson(res, 404, { error: "找不到生成的图片。" });
+        }
         return;
       }
 
@@ -1284,7 +1449,7 @@ export class PiWebHttpServer {
 
     if (!existsSync(filePath)) {
       res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("pi-web frontend build missing. Run `npm run build`.");
+      res.end("Pi Studio frontend build missing. Run `npm run build`.");
       return;
     }
 

@@ -1,0 +1,103 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+
+export const WEB_VERSION = "0.48.0";
+export const BROWSER_VERSION = "0.0.86";
+export const SEARCH_ENTRY = "node_modules/pi-web-access/dist/mcp-cli.js";
+export const BROWSER_LAUNCHER = "playwright-mcp.cjs";
+
+const browserTools = {
+  browser_navigate: "direct",
+  browser_snapshot: "direct",
+  browser_click: "direct",
+  browser_type: "deferred",
+  browser_fill_form: "deferred",
+  browser_press_key: "deferred",
+  browser_select_option: "deferred",
+  browser_hover: "deferred",
+  browser_tabs: "deferred",
+  browser_close: "deferred",
+  browser_navigate_back: "deferred",
+  browser_wait_for: "deferred",
+  browser_take_screenshot: "deferred"
+};
+
+export function webToolsBundle(agentDir) {
+  return join(agentDir, "pi-studio", "web-tools", `${WEB_VERSION}-${BROWSER_VERSION}`);
+}
+
+export function managedWebTools(agentDir, mode = "isolated") {
+  const bundle = webToolsBundle(agentDir);
+  const chrome = mode === "chrome";
+  return {
+    "pi-studio-web": {
+      command: process.execPath,
+      args: [join(bundle, SEARCH_ENTRY)],
+      env: { PI_CODING_AGENT_DIR: join(bundle, "search"), EXA_API_KEY: "", EXA_BASE_URL: "" },
+      exposure: "hidden",
+      toolExposure: { web_search: "direct", fetch_content: "direct" },
+      description: "Search the public web and fetch readable content from URLs."
+    },
+    "pi-studio-browser": {
+      command: process.execPath,
+      args: [join(bundle, BROWSER_LAUNCHER), ...(chrome
+        ? ["--browser", "chrome", "--extension", "--session-name", "Pi Studio"]
+        : ["--browser", "chromium", "--headless", "--isolated", "--sandbox"]), "--no-webmcp"],
+      env: { PLAYWRIGHT_BROWSERS_PATH: join(bundle, "browsers") },
+      exposure: "hidden",
+      // ACP bridges project the tool list at the start of the turn.
+      toolExposure: Object.fromEntries(Object.keys(browserTools).map((name) => [name, "direct"])),
+      description: chrome
+        ? "Navigate and interact with Chrome tabs explicitly connected through Playwright Extension."
+        : "Navigate, inspect and interact with pages in an isolated Chromium browser."
+    }
+  };
+}
+
+export function managedWebToolState(name, entry, expected) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+  const { enabled, ...definition } = entry;
+  if (enabled !== undefined && typeof enabled !== "boolean") return;
+  if (isDeepStrictEqual(definition, expected)) return { enabled: enabled !== false, legacy: false };
+  if (name === "pi-studio-browser" && isDeepStrictEqual(definition, { ...expected, toolExposure: browserTools })) {
+    return { enabled: enabled !== false, legacy: true };
+  }
+}
+
+export function configuredWebTool(agentDir, name, entry) {
+  for (const mode of name === "pi-studio-browser" ? ["isolated", "chrome"] : ["isolated"]) {
+    const definition = managedWebTools(agentDir, mode)[name];
+    const state = definition && managedWebToolState(name, entry, definition);
+    if (state) return { ...state, mode, definition };
+  }
+}
+
+export function enabledWebTools(agentDir) {
+  try {
+    const config = join(agentDir, "mcp.json");
+    if (!statSync(config).isFile()) return [];
+    const entries = JSON.parse(readFileSync(config, "utf8").replace(/^\uFEFF/, "")).mcpServers;
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) return [];
+    const names = Object.keys(entries);
+    return Object.keys(managedWebTools(agentDir)).flatMap((name) => {
+      const alias = name.replaceAll("-", "_");
+      if (names.some((key) => key !== name && key.replaceAll("-", "_") === alias)) return [];
+      const current = configuredWebTool(agentDir, name, entries[name]);
+      return current?.enabled && existsSync(current.definition.args[0]) ? [[name, current.definition]] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function qoderWebMcpServers(agentDir) {
+  const launcher = fileURLToPath(new URL("./filtered-web-mcp.mjs", import.meta.url));
+  return enabledWebTools(agentDir).map(([name]) => ({
+    name,
+    command: process.execPath,
+    args: [launcher, agentDir, name],
+    env: []
+  }));
+}

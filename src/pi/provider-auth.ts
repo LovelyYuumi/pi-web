@@ -80,6 +80,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   "qwen-token-plan-individual": "Qwen Token Plan Individual",
   "qwen-token-plan-individual-cn": "Qwen Token Plan Individual (CN)",
   "antigravity-acp": "Google Antigravity (ACP)",
+  "qoder-acp": "Qoder",
   zai: "ZAI Coding Plan",
   "zai-coding-cn": "ZAI Coding Plan (CN)",
   together: "Together AI",

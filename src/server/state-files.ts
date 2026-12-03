@@ -162,7 +162,7 @@ export async function withStartupLock<T>(
       }
 
       if (Date.now() >= deadline) {
-        throw new Error("等待另一个 pi-web 启动锁超时，请稍后重试。");
+        throw new Error("等待另一个 Pi Studio 进程释放启动锁超时，请稍后重试。");
       }
       await new Promise((r) => setTimeout(r, 80));
     }

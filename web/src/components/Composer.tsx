@@ -1,6 +1,7 @@
 import { uiText } from "../lib/i18n";
-import type { RefObject } from "preact";
+import { render, type RefObject } from "preact";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { IMAGE_COMMAND } from "@shared/prompt-invocations";
 import type {
   ExtensionDialogRequest,
   ExtensionDialogResponsePayload,
@@ -13,17 +14,24 @@ import type {
   ThinkingLevel,
   TurnMetrics
 } from "@shared/types";
-import { applySlashCommand, detectTuiOnlyCommand, findSlashTrigger } from "../lib/commands";
-import { type ComposerDrafts, joinDraftText, useComposerDrafts } from "../lib/composer-drafts";
+import {
+  applySlashCommand, describePrompt, detectTuiOnlyCommand, editorPromptText, findSlashTrigger, insertPromptTag,
+  promptCommand, promptMessage, recognizePromptTags, replacePrompt, slicePrompt,
+  type ComposerPrompt, type ComposerTag, type PromptRange
+} from "../lib/commands";
+import { type ComposerDrafts, joinDraftPrompts, useComposerDrafts } from "../lib/composer-drafts";
+import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
 import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
-import { CloseIcon, ImageIcon, SendIcon, SlashIcon, StopIcon } from "./Icons";
+import { PromptTag } from "./PromptTag";
+import { CloseIcon, ImageIcon, SendIcon, SlashIcon, SparklesIcon, StopIcon } from "./Icons";
 import "../styles/composer.css";
 
 interface ComposerProps {
   sessionKey: string;
   isStreaming: boolean;
+  isGeneratingImage?: boolean;
   isCompacting: boolean;
   supportsImages: boolean;
   model?: SafeModelInfo;
@@ -56,32 +64,42 @@ interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const drafts = useComposerDrafts();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const injection = props.externalDraftInjection;
+  const skills = useMemo(() => new Set(props.commands.filter(command => command.source === "skill" && command.name.startsWith("skill:"))
+    .map(command => command.name.slice("skill:".length))), [props.commands]);
 
   useLayoutEffect(() => {
     if (!injection) return;
-    const current = drafts.get(injection.sessionKey);
-    const text = injection.append ? joinDraftText(current.text, injection.text) : injection.text;
-    drafts.update(injection.sessionKey, { text });
+    const current = drafts.get(injection.sessionKey).prompt;
+    const incoming = recognizePromptTags(injection.text ? [injection.text] : [], injection.text.length, skills).prompt;
+    const prompt = injection.append ? joinDraftPrompts(current, incoming) : incoming;
+    drafts.update(injection.sessionKey, { prompt });
     if (injection.sessionKey === props.sessionKey) {
-      const input = textareaRef.current;
-      if (input) {
-        input.value = text;
-        input.focus();
-        input.setSelectionRange(text.length, text.length);
-      }
+      const editor = editorRef.current;
+      requestAnimationFrame(() => {
+        if (!editor?.isConnected || editor !== editorRef.current || !editor.isContentEditable) return;
+        const end = editorPromptText(prompt).length;
+        selectPromptEditor(editor, { start: end, end });
+      });
     }
   }, [injection]);
 
-  return <SessionComposer key={props.sessionKey} {...props} drafts={drafts} textareaRef={textareaRef} />;
+  return <SessionComposer key={props.sessionKey} {...props} drafts={drafts} skills={skills} editorRef={editorRef} />;
+}
+
+interface PromptEdit {
+  prompt: ComposerPrompt;
+  selection: PromptRange;
 }
 
 function SessionComposer({
   sessionKey,
   drafts,
-  textareaRef,
+  skills,
+  editorRef,
   isStreaming,
+  isGeneratingImage = false,
   isCompacting,
   supportsImages,
   model,
@@ -105,30 +123,63 @@ function SessionComposer({
   onChangeContextWindow,
   onCompact,
   onOpenModelSettings
-}: ComposerProps & { drafts: ComposerDrafts; textareaRef: RefObject<HTMLTextAreaElement> }) {
-  const { text, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
+}: ComposerProps & { drafts: ComposerDrafts; skills: ReadonlySet<string>; editorRef: RefObject<HTMLDivElement> }) {
+  const { prompt, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
+  const draft = describePrompt(prompt);
+  const editorText = editorPromptText(prompt);
   const imagePreviews = useMemo(() => images.map((img) => `data:${img.mimeType};base64,${img.data}`), [images]);
-  const setText = (value: string) => drafts.update(sessionKey, { text: value });
-  const [cursorPos, setCursorPos] = useState(text.length);
+  const selection = useRef<PromptRange>({ start: editorText.length, end: editorText.length });
+  const restoreSelection = useRef<PromptRange>();
+  const renderedPrompt = useRef<ComposerPrompt>();
+  const removeTag = useRef<(kind: ComposerTag["kind"]) => void>();
+  const history = useRef({ undo: [] as PromptEdit[], redo: [] as PromptEdit[], group: undefined as { kind: string; caret: number; time: number } | undefined });
+  const [cursorPos, setCursorPos] = useState<number | null>(editorText.length);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [streamingMode, setStreamingMode] = useState<"followUp" | "steer">("followUp");
   const [aborting, setAborting] = useState(false);
   const [selectedCmdIdx, setSelectedCmdIdx] = useState(0);
-  const composingRef = useRef(false);
+  const composition = useRef<PromptEdit>();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const commandsId = useId();
   const keyboardHintId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Keep auto-sizing for browsers without native field-sizing support.
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || CSS.supports("field-sizing", "content")) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(180, Math.max(46, el.scrollHeight))}px`;
-  }, [text]);
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (renderedPrompt.current !== prompt) {
+      fillPromptEditor(editor, prompt, (tag) => {
+        const inline = editor.ownerDocument.createElement("span");
+        inline.className = "composer-inline-tag";
+        inline.contentEditable = "false";
+        inline.dataset.promptTag = tag.kind;
+        if (tag.kind === "skill") inline.dataset.skill = tag.name;
+        render(<PromptTag {...tag} onRemove={() => removeTag.current?.(tag.kind)} disabled={disabled} />, inline);
+        return inline;
+      });
+      renderedPrompt.current = prompt;
+    }
+    for (const button of editor.querySelectorAll<HTMLButtonElement>("button.prompt-tag-remove")) button.disabled = disabled;
+    if (restoreSelection.current) {
+      if (!disabled) selectPromptEditor(editor, restoreSelection.current);
+      restoreSelection.current = undefined;
+    }
+  }, [prompt, disabled]);
 
-  const slashMatch = useMemo(() => findSlashTrigger(text, cursorPos), [text, cursorPos]);
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const updateSelection = () => {
+      const current = readPromptSelection(editor);
+      if (!current) return;
+      selection.current = current;
+      setCursorPos(!composition.current && current.start === current.end ? current.start : null);
+    };
+    editor.ownerDocument.addEventListener("selectionchange", updateSelection);
+    return () => editor.ownerDocument.removeEventListener("selectionchange", updateSelection);
+  }, []);
+
+  const slashMatch = useMemo(() => cursorPos === null ? null : findSlashTrigger(editorText, cursorPos), [editorText, cursorPos]);
   const triggerKey = slashMatch ? `${slashMatch.start}:${slashMatch.query}` : null;
 
   useEffect(() => {
@@ -161,47 +212,112 @@ function SessionComposer({
   }, [filteredCommands.length, selectedCmdIdx]);
 
   const commandNames = useMemo(() => commands.map((c) => c.name), [commands]);
-  const tuiOnlyCmd = useMemo(() => detectTuiOnlyCommand(text, commandNames), [text, commandNames]);
+  const tuiOnlyCmd = detectTuiOnlyCommand(promptMessage(prompt), commandNames);
+  const currentSelection = () => (editorRef.current && readPromptSelection(editorRef.current)) ?? selection.current;
+  const snapshot = (range = currentSelection()): PromptEdit => ({ prompt: drafts.get(sessionKey).prompt, selection: range });
+
+  const rememberEdit = (before: PromptEdit, caret: number, inputType?: string) => {
+    const state = history.current;
+    const time = Date.now();
+    const groupable = inputType === "insertText" || inputType === "deleteContentBackward" || inputType === "deleteContentForward";
+    const group = state.group;
+    if (!groupable || group?.kind !== inputType || group.caret !== before.selection.start
+      || before.selection.start !== before.selection.end || time - group.time > 750) {
+      state.undo.push(before);
+      if (state.undo.length > 60) state.undo.shift();
+    }
+    state.group = groupable ? { kind: inputType, caret, time } : undefined;
+    state.redo.length = 0;
+  };
+
+  const savePrompt = (next: ComposerPrompt, range: PromptRange, focus = false) => {
+    selection.current = range;
+    setCursorPos(!composition.current && range.start === range.end ? range.start : null);
+    setDismissedTriggerKey(null);
+    setSelectedCmdIdx(0);
+    if (focus && next !== renderedPrompt.current) restoreSelection.current = range;
+    else if (focus && editorRef.current) selectPromptEditor(editorRef.current, range);
+    drafts.update(sessionKey, { prompt: next });
+  };
+
+  const replaceDraftAndFocus = (next: ComposerPrompt, caret: number) => {
+    rememberEdit(snapshot(), caret);
+    savePrompt(next, { start: caret, end: caret }, true);
+  };
+
+  const restoreEdit = (undoing: boolean) => {
+    const { undo, redo } = history.current;
+    const previous = (undoing ? undo : redo).pop();
+    if (!previous) return;
+    (undoing ? redo : undo).push(snapshot());
+    history.current.group = undefined;
+    savePrompt(previous.prompt, previous.selection, true);
+  };
 
   const selectSlashCommand = (cmdName: string) => {
     if (!slashMatch) return;
-    const applied = applySlashCommand(text, slashMatch, cmdName);
-    setText(applied.text);
-    setCursorPos(applied.cursorPos);
-    setDismissedTriggerKey(null);
-    setSelectedCmdIdx(0);
-    const el = textareaRef.current;
-    requestAnimationFrame(() => {
-      if (el?.isConnected) {
-        el.focus();
-        el.setSelectionRange(applied.cursorPos, applied.cursorPos);
-      }
-    });
+    const image = `/${cmdName}` === IMAGE_COMMAND;
+    const skill = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : undefined;
+    if (image || (skill && skills.has(skill))) {
+      const next = insertPromptTag(prompt, slashMatch, image ? { kind: "image" } : { kind: "skill", name: skill! });
+      replaceDraftAndFocus(next.prompt, next.caret);
+      return;
+    }
+    const applied = applySlashCommand(editorText, slashMatch, cmdName);
+    replaceDraftAndFocus(replacePrompt(prompt, slashMatch, applied.text.slice(slashMatch.start, applied.cursorPos)), applied.cursorPos);
   };
 
   const insertSlashAtCursor = () => {
-    const el = textareaRef.current;
-    const pos = el ? (el.selectionStart ?? text.length) : text.length;
-    if (findSlashTrigger(text, pos)) {
+    const range = currentSelection();
+    const { start, end } = range;
+    if (start === end && findSlashTrigger(editorText, start)) {
       setDismissedTriggerKey(null);
-      setCursorPos(pos);
-      el?.focus();
+      setCursorPos(start);
+      if (editorRef.current) selectPromptEditor(editorRef.current, range);
       return;
     }
-    const before = text.slice(0, pos);
-    const after = text.slice(pos);
-    const nextText = `${before}/${after}`;
-    const nextPos = before.length + 1;
-    setText(nextText);
-    setCursorPos(nextPos);
-    setDismissedTriggerKey(null);
-    setSelectedCmdIdx(0);
-    requestAnimationFrame(() => {
-      if (el?.isConnected) {
-        el.focus();
-        el.setSelectionRange(nextPos, nextPos);
+    const inserted = findSlashTrigger(`${editorText.slice(0, start)}/`, start + 1) ? "/" : " /";
+    replaceDraftAndFocus(replacePrompt(prompt, range, inserted), start + inserted.length);
+  };
+
+  removeTag.current = (kind) => {
+    if (disabled) return;
+    let index = 0;
+    for (const part of prompt) {
+      if (typeof part !== "string" && part.kind === kind) {
+        const { start } = currentSelection();
+        replaceDraftAndFocus(replacePrompt(prompt, { start: index, end: index + 1 }, ""), start > index ? start - 1 : start);
+        return;
       }
-    });
+      index += typeof part === "string" ? part.length : 1;
+    }
+  };
+
+  const updateEditor = (editor: HTMLElement, eventType?: string, before = snapshot(selection.current)) => {
+    const entered = readPromptEditor(editor);
+    const end = editorPromptText(entered).length;
+    const range = readPromptSelection(editor) ?? { start: end, end };
+    if (composition.current) {
+      renderedPrompt.current = entered;
+      savePrompt(entered, range);
+      return;
+    }
+    const next = recognizePromptTags(entered, range.end, skills);
+    rememberEdit(before, next.caret, eventType);
+    const hasEmptyLinePlaceholder = !entered.length && editor.childNodes.length > 0;
+    if (next.prompt === entered && !hasEmptyLinePlaceholder) {
+      renderedPrompt.current = entered;
+      savePrompt(entered, range);
+    } else {
+      history.current.group = undefined;
+      savePrompt(next.prompt, { start: next.caret, end: next.caret }, true);
+    }
+  };
+
+  const insertEditorText = (value: string) => {
+    const range = currentSelection();
+    const next = recognizePromptTags(replacePrompt(prompt, range, value), range.start + value.length, skills);
+    replaceDraftAndFocus(next.prompt, next.caret);
   };
 
   const addImageFiles = async (files: FileList | File[]) => {
@@ -246,15 +362,18 @@ function SessionComposer({
     });
   };
 
+  const canSubmitPrompt = !draft.image || (Boolean(draft.body.trim()) && (!isStreaming || Boolean(draft.skill)));
   const handleSubmit = async () => {
-    if (disabled || (!supportsImages && drafts.get(sessionKey).images.length > 0)) return;
+    if (!canSend || composition.current) return;
+    history.current = { undo: [], redo: [], group: undefined };
+    selection.current = { start: 0, end: 0 };
     setCursorPos(0);
     setDismissedTriggerKey(null);
     await drafts.send(sessionKey, (message, attached) =>
       onSend({
         message,
         images: attached.length > 0 ? attached : undefined,
-        streamingBehavior: isStreaming && !message.trim().startsWith("/") ? streamingMode : undefined
+        streamingBehavior: isStreaming && (draft.skill || !message.trim().startsWith("/")) ? streamingMode : undefined
       })
     );
   };
@@ -262,27 +381,45 @@ function SessionComposer({
   const handleAbortClick = async () => {
     if (aborting) return;
     setAborting(true);
+    const editor = editorRef.current;
     try {
       const restored = await onAbort();
       if (restored.length > 0) {
-        const next = joinDraftText(drafts.get(sessionKey).text, restored.join("\n"));
-        setText(next);
-        setCursorPos(next.length);
+        const text = restored.join("\n");
+        const returned = recognizePromptTags([text], text.length, skills).prompt;
+        const next = joinDraftPrompts(drafts.get(sessionKey).prompt, returned);
+        if (editor === editorRef.current) replaceDraftAndFocus(next, editorPromptText(next).length);
+        else drafts.update(sessionKey, { prompt: next });
       }
     } finally {
       setAborting(false);
     }
   };
 
-  const syncCaret = (target: HTMLTextAreaElement) => {
-    setCursorPos(target.selectionStart ?? target.value.length);
+  const handleEnter = () => {
+    const chosen = filteredCommands[selectedCmdIdx] ?? filteredCommands[0];
+    if (chosen && slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()) selectSlashCommand(chosen.name);
+    else void handleSubmit().catch(() => {});
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.isComposing || composingRef.current || e.keyCode === 229) {
+    if (e.target !== editorRef.current || e.isComposing || composition.current || e.keyCode === 229) return;
+    const key = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || key === "y")) {
+      e.preventDefault();
+      restoreEdit(key === "z" && !e.shiftKey);
       return;
     }
-
+    if (e.key === "Backspace" || e.key === "Delete") {
+      const { start, end } = currentSelection();
+      const from = start === end && e.key === "Backspace" ? Math.max(0, start - 1) : start;
+      const to = start === end && e.key === "Delete" ? end + 1 : end;
+      if (slicePrompt(prompt, from, to).some((part) => typeof part !== "string")) {
+        e.preventDefault();
+        replaceDraftAndFocus(replacePrompt(prompt, { start: from, end: to }, ""), from);
+        return;
+      }
+    }
     if (filteredCommands.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -308,21 +445,30 @@ function SessionComposer({
       }
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter") {
       e.preventDefault();
-      const chosen = filteredCommands[selectedCmdIdx] ?? filteredCommands[0];
-      if (chosen && slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()) {
-        selectSlashCommand(chosen.name);
-        return;
-      }
-      void handleSubmit().catch(() => {});
+      if (e.shiftKey) insertEditorText("\n");
+      else handleEnter();
     }
+  };
+
+  const copyPrompt = (event: ClipboardEvent, cut = false) => {
+    const range = currentSelection();
+    if (!event.clipboardData || range.start === range.end) return;
+    const chosen = slicePrompt(prompt, range.start, range.end);
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", chosen.map((part) => typeof part === "string" ? part : ` ${promptCommand(part)} `).join(""));
+    if (cut && !disabled) replaceDraftAndFocus(replacePrompt(prompt, range, ""), range.start);
   };
 
   const aboveWidgets = widgets.filter((w) => w.widgetPlacement === "aboveEditor");
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
-  const canSend = !disabled && !reading && !sending && !modelMismatch && (Boolean(text.trim()) || images.length > 0);
+  const canSend = !disabled && !isGeneratingImage && !reading && !sending && !modelMismatch && canSubmitPrompt
+    && (draft.image || Boolean(draft.skill || draft.body.trim()) || images.length > 0);
+  const placeholder = draft.image ? uiText("描述想生成的图片…") : draft.skill ? uiText("补充技能要求…") : isStreaming
+    ? uiText("继续追问或补充任务要求…")
+    : commands.length ? uiText("描述任务，或输入 / 查找命令…") : uiText("描述你想完成的任务…");
   const attachmentStatus = modelMismatch
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
     : attachmentNotice || (reading ? uiText("正在读取图片…") : "");
@@ -408,45 +554,53 @@ function SessionComposer({
             </div>
           ) : null}
 
-          <textarea
-            ref={textareaRef}
-            class="composer-textarea clean-input"
-            rows={2}
+          <div
+            ref={editorRef}
+            class="composer-editor"
+            role="textbox"
+            contentEditable={disabled ? "false" : "plaintext-only"}
+            aria-disabled={disabled || undefined}
+            aria-multiline="true"
             aria-label={uiText("消息内容")}
             aria-describedby={keyboardHintId}
+            aria-placeholder={placeholder}
             aria-autocomplete={filteredCommands.length ? "list" : undefined}
             aria-controls={filteredCommands.length ? commandsId : undefined}
             aria-activedescendant={filteredCommands[selectedCmdIdx] ? `${commandsId}-${selectedCmdIdx}` : undefined}
-            disabled={disabled}
-            placeholder={
-              isStreaming
-                ? uiText("继续追问或补充任务要求…")
-                : commands.length ? uiText("描述任务，或输入 / 查找命令…") : uiText("描述你想完成的任务…")
-            }
-            value={text}
+            data-placeholder={!draft.body && !composition.current ? placeholder : undefined}
             onCompositionStart={() => {
-              composingRef.current = true;
+              composition.current = snapshot();
+              setCursorPos(null);
             }}
             onCompositionEnd={(e) => {
-              composingRef.current = false;
-              syncCaret(e.target as HTMLTextAreaElement);
+              const before = composition.current;
+              composition.current = undefined;
+              updateEditor(e.currentTarget, undefined, before);
             }}
-            onInput={(e) => {
-              const target = e.target as HTMLTextAreaElement;
-              setText(target.value);
-              syncCaret(target);
-              setDismissedTriggerKey(null);
-              setSelectedCmdIdx(0);
-            }}
-            onClick={(e) => syncCaret(e.target as HTMLTextAreaElement)}
-            onKeyUp={(e) => syncCaret(e.target as HTMLTextAreaElement)}
-            onSelect={(e) => syncCaret(e.target as HTMLTextAreaElement)}
-            onKeyDown={handleKeyDown}
-            onPaste={(e) => {
-              const files = e.clipboardData?.files;
-              if (files && files.length > 0) {
-                void addImageFiles(files);
+            onBeforeInput={(e) => {
+              if (!e.cancelable || e.isComposing || composition.current) return;
+              if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+                e.preventDefault();
+                restoreEdit(e.inputType === "historyUndo");
+              } else if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") {
+                e.preventDefault();
+                if (e.inputType === "insertLineBreak") insertEditorText("\n");
+                else handleEnter();
+              } else {
+                selection.current = currentSelection();
               }
+            }}
+            onInput={(e) => updateEditor(e.currentTarget, e.inputType)}
+            onKeyDown={handleKeyDown}
+            onCopy={copyPrompt}
+            onCut={(e) => copyPrompt(e, true)}
+            onPaste={(e) => {
+              e.preventDefault();
+              if (disabled) return;
+              const files = e.clipboardData?.files;
+              if (files?.length) void addImageFiles(files);
+              const text = e.clipboardData?.getData("text/plain");
+              if (text) insertEditorText(text.replace(/\r\n?/g, "\n"));
             }}
           />
 
@@ -493,6 +647,22 @@ function SessionComposer({
                 </button>
               ) : null}
 
+              {commands.some((command) => command.name === "generate-image") ? (
+                <button type="button" class="composer-pill composer-pill-icon" disabled={disabled || isStreaming || isGeneratingImage}
+                  aria-label={uiText("生成图片")} data-tooltip={uiText("生成图片")}
+                  aria-pressed={draft.image}
+                  onClick={() => {
+                    if (draft.image) removeTag.current?.("image");
+                    else {
+                      const { start } = currentSelection();
+                      const next = insertPromptTag(prompt, { start, end: start }, { kind: "image" });
+                      replaceDraftAndFocus(next.prompt, next.caret);
+                    }
+                  }}>
+                  <SparklesIcon />
+                </button>
+              ) : null}
+
               <div class="composer-divider" aria-hidden="true" />
 
               <ModelControlPicker
@@ -501,7 +671,7 @@ function SessionComposer({
                 enabledModels={enabledModels}
                 thinkingLevel={thinkingLevel}
                 availableThinkingLevels={availableThinkingLevels}
-                disabled={isStreaming}
+                disabled={isStreaming || isGeneratingImage}
                 updatingContextWindow={updatingContextWindow}
                 direction="up"
                 onSelectModel={onChangeModel}
@@ -532,7 +702,7 @@ function SessionComposer({
                 onCompact={onCompact}
               />
 
-              {isStreaming ? (
+              {(isStreaming || isGeneratingImage) ? (
                 <button
                   type="button"
                   class="composer-circle-btn is-stop"
@@ -545,7 +715,7 @@ function SessionComposer({
                 </button>
               ) : null}
 
-              {(!isStreaming || canSend) ? (
+              {(!isGeneratingImage && (!isStreaming || canSend)) ? (
                 <button
                   type="button"
                   class={`composer-circle-btn ${canSend ? "is-send" : "is-idle"}`}

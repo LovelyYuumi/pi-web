@@ -1,7 +1,113 @@
 import { describe, expect, it } from "vitest";
 import { stripPiImageDimensionNotes, TurnAggregator } from "../../src/server/turn-aggregator.js";
+import { turnSequence } from "../../web/src/lib/turn-sequence.js";
 
 describe("TurnAggregator", () => {
+  it("retains a skill's name and arguments in live and restored turns", () => {
+    const aggregator = new TurnAggregator();
+    const expanded = '<skill name="review-changes" location="/private/skills/review-changes/SKILL.md">\n'
+      + 'References are relative to /private/skills/review-changes.\n\nPrivate instructions\n</skill>\n\n检查最近的改动\n保留两行。';
+    const user = { role: "user", content: [{ type: "text", text: expanded }] };
+    const expected = "/skill:review-changes 检查最近的改动\n保留两行。";
+    expect(aggregator.applyPiEvent({ type: "message_start", message: user }).updatedTurn?.userMessage.text).toBe(expected);
+    aggregator.loadFromAgentMessages([user]);
+    expect(aggregator.getTurns()[0]?.userMessage.text).toBe(expected);
+  });
+
+  it("completes the same running image-command turn and restores one history entry", () => {
+    const aggregator = new TurnAggregator();
+    const command = "/generate-image A blue circle";
+    const pending = aggregator.beginOptimisticTurn(command, undefined, "command");
+    expect(pending).toMatchObject({ status: "running", userMessage: { text: command }, liveStatusText: "正在生成图片" });
+    const result = { role: "custom", customType: "pi-studio-image", display: true, content: "图片已生成。",
+      details: { prompt: "A blue circle", piStudioImages: [".pi-studio-images/84ba8b6a-9b48-4926-8196-8f3a94100700.png"] } };
+    expect(aggregator.applyPiEvent({ type: "message_end", message: result }).updatedTurn).toMatchObject({ id: pending.id, status: "completed" });
+    expect(aggregator.isImageCommandRunning).toBe(false);
+    expect(aggregator.getTurns()).toHaveLength(1);
+
+    aggregator.loadFromAgentMessages([{ role: "user", content: command }, result]);
+    expect(aggregator.getTurns()).toMatchObject([{ status: "completed", userMessage: { text: command, kind: "command" } }]);
+  });
+
+  it("associates each model with the assistant message that actually used it", () => {
+    const aggregator = new TurnAggregator();
+    const configured = {
+      provider: "local-models", id: "first-model", name: "First Model", contextWindow: 128_000,
+      maxTokens: 4096, reasoning: true, input: ["text" as const], apiKey: "private"
+    };
+    const first = {
+      role: "assistant", provider: configured.provider, model: configured.id, thinkingLevel: "high",
+      content: [{ type: "text", text: "I checked." }], usage: { output: 3 }
+    };
+    const fallback = { ...first, provider: "other", model: "fallback-model", thinkingLevel: "off" };
+    const next = { ...first, thinkingLevel: "low" };
+    const before = { provider: configured.provider, id: configured.id, thinkingLevel: "high" };
+    const fallbackInfo = { provider: "other", id: "fallback-model", thinkingLevel: "off" };
+    const after = { ...before, thinkingLevel: "low" };
+    const modelLimits = { name: configured.name, contextWindow: configured.contextWindow, maxTokens: configured.maxTokens };
+
+    aggregator.beginOptimisticTurn("Check");
+    for (const message of [first, first, fallback]) {
+      aggregator.applyPiEvent({ type: "message_start", message: { role: "assistant" } }, configured);
+      aggregator.applyPiEvent({ type: "message_end", message }, { ...configured, maxTokens: 8080 });
+    }
+    aggregator.applyPiEvent({ type: "agent_settled" });
+    aggregator.beginOptimisticTurn("Continue");
+    aggregator.applyPiEvent({ type: "message_start", message: { role: "assistant" } }, configured);
+    aggregator.applyPiEvent({ type: "message_end", message: next });
+    aggregator.applyPiEvent({ type: "agent_settled" });
+    expect(aggregator.getTurns().map(turn => turn.modelsUsed)).toEqual([
+      [{ ...before, ...modelLimits }, fallbackInfo], [{ ...after, ...modelLimits }]
+    ]);
+
+    aggregator.loadFromAgentMessages([
+      { role: "user", content: "Check" }, first, first, fallback, { role: "user", content: "Continue" }, next,
+      { role: "user", content: "Older" }, { role: "assistant", content: first.content }
+    ]);
+    expect(aggregator.getTurns().map(turn => turn.modelsUsed)).toEqual([[before, fallbackInfo], [after], undefined]);
+  });
+
+  it("keeps work after partial replies next to the subsequent reply in live and historical turns", () => {
+    const aggregator = new TurnAggregator();
+    aggregator.beginOptimisticTurn("Check the project");
+    const first = [{ type: "thinking", thinking: "First thought" }, { type: "text", text: "I found the entry point." }];
+    const second = [{ type: "thinking", thinking: "Second thought" }, { type: "toolCall", id: "check", name: "bash" }];
+    const last = [{ type: "text", text: "The tests passed." }];
+    for (const content of [first, second, last]) {
+      aggregator.applyPiEvent({ type: "message_start", message: { role: "assistant" } });
+      if (content === second) {
+        aggregator.applyPiEvent({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Second" } });
+      }
+      aggregator.applyPiEvent({ type: "message_end", message: { role: "assistant", content } });
+      if (content === second) {
+        aggregator.applyPiEvent({ type: "tool_execution_start", toolCallId: "check", toolName: "bash" });
+        const running = turnSequence(aggregator.getTurns()[0]!);
+        expect(running.filter((entry) => "liveStatus" in entry)).toHaveLength(1);
+        expect(running.at(-1)).toMatchObject({ kind: "process", liveStatus: "正在运行命令" });
+        aggregator.applyPiEvent({ type: "tool_execution_end", toolCallId: "check", toolName: "bash" });
+      }
+    }
+    aggregator.applyPiEvent({ type: "agent_settled" });
+    const check = () => {
+      const sequence = turnSequence(aggregator.getTurns()[0]!);
+      expect(sequence).toMatchObject([
+        { kind: "process", items: [{ kind: "thinking", block: { text: "First thought" } }] },
+        { kind: "text", text: "I found the entry point." },
+        { kind: "process", items: [{ kind: "thinking", block: { text: "Second thought" } }, { kind: "tool" }] },
+        { kind: "text", text: "\n\nThe tests passed." }
+      ]);
+    };
+    check();
+    aggregator.loadFromAgentMessages([
+      { role: "user", content: "Check the project" },
+      { role: "assistant", content: first },
+      { role: "assistant", content: second },
+      { role: "toolResult", toolCallId: "check", toolName: "bash" },
+      { role: "assistant", content: last }
+    ]);
+    check();
+  });
+
   it("groups tool calls and thinking blocks into the turn, caps output, and supports chunked slicing", () => {
     const agg = new TurnAggregator();
     agg.beginOptimisticTurn("检查 README");

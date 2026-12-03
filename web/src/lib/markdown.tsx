@@ -1,4 +1,5 @@
 import { uiText } from "./i18n";
+import { generatedImageAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
@@ -173,29 +174,41 @@ export function isSafeHref(rawHref: string | undefined | null): string | null {
   }
 }
 
-function renderInline(tokens: Token[] | undefined, keyPrefix: string): ComponentChildren {
+function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink?: (link: AnswerLink) => void): ComponentChildren {
   if (!tokens || tokens.length === 0) return null;
   return tokens.map((tok, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (tok.type) {
       case "text": {
         const t = tok as Tokens.Text;
-        return t.tokens ? renderInline(t.tokens, key) : t.text;
+        return t.tokens ? renderInline(t.tokens, key, onOpenLink) : t.text;
       }
       case "escape":
         return (tok as Tokens.Escape).text;
       case "strong":
-        return <strong key={key}>{renderInline((tok as Tokens.Strong).tokens, key)}</strong>;
+        return <strong key={key}>{renderInline((tok as Tokens.Strong).tokens, key, onOpenLink)}</strong>;
       case "em":
-        return <em key={key}>{renderInline((tok as Tokens.Em).tokens, key)}</em>;
+        return <em key={key}>{renderInline((tok as Tokens.Em).tokens, key, onOpenLink)}</em>;
       case "del":
-        return <del key={key}>{renderInline((tok as Tokens.Del).tokens, key)}</del>;
-      case "codespan":
-        return <code key={key} class="md-inline-code">{(tok as Tokens.Codespan).text}</code>;
+        return <del key={key}>{renderInline((tok as Tokens.Del).tokens, key, onOpenLink)}</del>;
+      case "codespan": {
+        const text = (tok as Tokens.Codespan).text;
+        const file = onOpenLink && generatedImageAnswerLink(text);
+        const code = <code key={key} class="md-inline-code">{text}</code>;
+        return file ? (
+          <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>{code}</button>
+        ) : code;
+      }
       case "br":
         return <br key={key} />;
       case "link": {
         const link = tok as Tokens.Link;
+        const file = onOpenLink && workspaceAnswerLink(link.href);
+        if (file) {
+          return <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>
+            {renderInline(link.tokens, key)}
+          </button>;
+        }
         const safe = isSafeHref(link.href);
         if (!safe) {
           return (
@@ -204,8 +217,13 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string): Component
             </span>
           );
         }
+        const previewable = onOpenLink && /^https?:\/\//i.test(safe);
         return (
-          <a key={key} href={safe} target="_blank" rel="noopener noreferrer">
+          <a key={key} href={safe} target="_blank" rel="noopener noreferrer" onClick={previewable ? (event) => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onOpenLink?.({ type: "page", url: safe, label: link.text });
+          } : undefined}>
             {renderInline(link.tokens, key)}
           </a>
         );
@@ -251,7 +269,7 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   };
 }
 
-function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
+function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void): ComponentChildren {
   return tokens.map((tok, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (tok.type) {
@@ -259,14 +277,14 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
         return null;
       case "heading": {
         const h = tok as Tokens.Heading;
-        const children = renderInline(h.tokens, key);
+        const children = renderInline(h.tokens, key, onOpenLink);
         if (h.depth === 1) return <h2 key={key}>{children}</h2>;
         if (h.depth === 2) return <h3 key={key}>{children}</h3>;
         if (h.depth === 3) return <h4 key={key}>{children}</h4>;
         return <h5 key={key}>{children}</h5>;
       }
       case "paragraph":
-        return <p key={key}>{renderInline((tok as Tokens.Paragraph).tokens, key)}</p>;
+        return <p key={key}>{renderInline((tok as Tokens.Paragraph).tokens, key, onOpenLink)}</p>;
       case "code": {
         const c = tok as Tokens.Code;
         return <MdCodeBlock key={key} lang={c.lang} code={c.text} />;
@@ -278,11 +296,11 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
           return (
             <aside key={key} class={`md-callout is-${callout.kind}`}>
               <div class="md-callout-title">{uiText(callout.title)}</div>
-              <div class="md-callout-body">{renderBlocks(callout.restTokens, key)}</div>
+              <div class="md-callout-body">{renderBlocks(callout.restTokens, key, onOpenLink)}</div>
             </aside>
           );
         }
-        return <blockquote key={key}>{renderBlocks(bq.tokens, key)}</blockquote>;
+        return <blockquote key={key}>{renderBlocks(bq.tokens, key, onOpenLink)}</blockquote>;
       }
       case "list": {
         const l = tok as Tokens.List;
@@ -290,7 +308,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
         const items = l.items.map((item, j) => (
           <li key={`${key}-li-${j}`} class={item.task ? "md-task-item" : undefined}>
             {item.task ? <input type="checkbox" checked={Boolean(item.checked)} disabled /> : null}
-            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`)}</div>
+            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`, onOpenLink)}</div>
           </li>
         ));
         return l.ordered ? (
@@ -318,7 +336,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
                         key={`${key}-th-${ci}`}
                         style={align ? { textAlign: align } : undefined}
                       >
-                        {renderInline(cell.tokens, `${key}-th-${ci}`)}
+                        {renderInline(cell.tokens, `${key}-th-${ci}`, onOpenLink)}
                       </th>
                     );
                   })}
@@ -334,7 +352,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
                           key={`${key}-td-${ri}-${ci}`}
                           style={align ? { textAlign: align } : undefined}
                         >
-                          {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`)}
+                          {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, onOpenLink)}
                         </td>
                       );
                     })}
@@ -352,7 +370,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
         return <pre key={key} class="md-raw-html">{(tok as Tokens.HTML).raw}</pre>;
       case "text": {
         const tx = tok as Tokens.Text;
-        return tx.tokens ? <span key={key}>{renderInline(tx.tokens, key)}</span> : <span key={key}>{tx.text}</span>;
+        return tx.tokens ? <span key={key}>{renderInline(tx.tokens, key, onOpenLink)}</span> : <span key={key}>{tx.text}</span>;
       }
       default:
         return "raw" in tok && typeof tok.raw === "string" ? <p key={key}>{tok.raw}</p> : null;
@@ -364,8 +382,8 @@ function renderBlocks(tokens: Token[], keyPrefix: string): ComponentChildren {
  * Render untrusted Markdown safely into Preact VDOM via `marked.lexer` + `lowlight` HAST.
  * Zero `innerHTML` / `dangerouslySetInnerHTML`. Raw HTML is rendered as literal text.
  */
-export function SafeMarkdown({ text, nested = false }: { text: string; nested?: boolean }) {
+export function SafeMarkdown({ text, nested = false, onOpenLink }: { text: string; nested?: boolean; onOpenLink?: (link: AnswerLink) => void }) {
   if (!text) return null;
   const tokens = marked.lexer(text, { gfm: true, breaks: true });
-  return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{renderBlocks(tokens, "md")}</div>;
+  return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{renderBlocks(tokens, "md", onOpenLink)}</div>;
 }

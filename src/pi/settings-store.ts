@@ -35,7 +35,7 @@ function readJsonObject(filePath: string): Record<string, unknown> {
   }
 }
 
-function readJsonObjectForWrite(filePath: string, label: string): Record<string, unknown> {
+export function readJsonObjectForWrite(filePath: string, label: string): Record<string, unknown> {
   if (!existsSync(filePath)) return {};
   const raw = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
   if (!raw.trim()) return {};

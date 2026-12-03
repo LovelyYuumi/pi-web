@@ -279,7 +279,7 @@ if (isMain) {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      process.stderr.write(`[pi-web daemon restart] ${msg}\n`);
+      process.stderr.write(`[Pi Studio daemon restart] ${msg}\n`);
     } finally {
       setTimeout(() => process.exit(0), 60).unref();
     }
@@ -318,7 +318,7 @@ if (isMain) {
       if (typeof process.send === "function") {
         process.send({ type: "error", error: msg });
       }
-      process.stderr.write(`[pi-web daemon] ${msg}\n`);
+      process.stderr.write(`[Pi Studio daemon] ${msg}\n`);
       process.exit(1);
     });
 }

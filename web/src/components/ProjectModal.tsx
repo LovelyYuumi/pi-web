@@ -530,7 +530,7 @@ export function ProjectModal({
                       setBusy(false);
                     }
                   }}
-                >{uiText("确认从 pi-web 移除（不删本地文件）")}</button>
+                >{uiText("确认从 Pi Studio 移除（不删本地文件）")}</button>
               ) : (
                 <button
                   type="button"

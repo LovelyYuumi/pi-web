@@ -4,6 +4,7 @@ import type { Turn } from "@shared/types";
 import { ConversationRail } from "./ConversationRail";
 import { ChevronRightIcon, FileCodeIcon, FolderIcon, GitBranchIcon, ProjectFolderIcon, TerminalIcon } from "./Icons";
 import { TurnItem } from "./TurnItem";
+import type { AnswerLink } from "../lib/answer-links";
 
 interface TurnListProps {
   sessionKey: string;
@@ -13,6 +14,7 @@ interface TurnListProps {
   onPickStarterPrompt: (text: string) => void;
   onOpenChanges: () => void;
   onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
+  onOpenAnswerLink?: (link: AnswerLink) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -48,7 +50,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   });
 }
 
-export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile, onOpenChanges }: TurnListProps) {
+export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile, onOpenAnswerLink, onOpenChanges }: TurnListProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -275,6 +277,7 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
                 deferOffscreen={idx < deferCutoff}
                 highlighted={turn.id === highlightedTurnId}
                 onOpenFile={onOpenFile}
+                onOpenAnswerLink={onOpenAnswerLink}
                 onOpenChanges={onOpenChanges}
               />
             ))

@@ -1,5 +1,6 @@
 import { uiText, useLanguage } from "../lib/i18n";
-import { workspaceFile } from "@shared/workspace-path";
+import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
+import { toolPath, workspaceFile } from "@shared/workspace-path";
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
@@ -19,6 +20,7 @@ import {
 } from "../lib/api";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
+import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -27,6 +29,7 @@ import {
   FileCodeIcon,
   FolderIcon,
   GitBranchIcon,
+  GlobeIcon,
   OverviewIcon,
   PinIcon,
   PlusIcon,
@@ -37,16 +40,18 @@ import {
 } from "./Icons";
 
 export type WorkbenchOpenRequest =
-  | { type: "file"; projectId: string; folderId: string; relPath: string; seq: number }
-  | { type: "diff"; projectId: string; folderId: string; relPath: string; seq: number }
+  | { type: "file" | "diff"; projectId: string; folderId: string; relPath: string; line?: number; seq: number }
+  | { type: "page"; url: string; label: string; seq: number }
   | { type: "terminal" | "changes"; seq: number };
 
 export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff";
+  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff" | "page";
   label: string;
   folderId?: string;
   relPath?: string;
+  line?: number;
+  url?: string;
 }
 
 interface WorkbenchPaneProps {
@@ -84,8 +89,12 @@ function formatBytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const FilePreview = memo(function FilePreview({ file, sourceMode }: { file: WorkspaceFilePreview; sourceMode: boolean }) {
+const FilePreview = memo(function FilePreview({ file, sourceMode, line }: { file: WorkspaceFilePreview; sourceMode: boolean; line?: number }) {
   useLanguage();
+  const target = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [file, line, sourceMode]);
   return (
     <div class="wb-preview-scroll">
       {file.truncated ? (
@@ -104,10 +113,10 @@ const FilePreview = memo(function FilePreview({ file, sourceMode }: { file: Work
         </div>
       ) : (
         <div class="wb-code-viewer" role="region" aria-label={file.name}>
-          {(file.content || "").split("\n").map((line, i) => (
-            <div key={i} class="wb-code-line">
+          {(file.content || "").split("\n").map((text, i) => (
+            <div key={i} ref={line === i + 1 ? target : undefined} class={`wb-code-line${line === i + 1 ? " is-reference-line" : ""}`}>
               <span class="wb-line-no">{i + 1}</span>
-              <span class="wb-line-code">{renderSyntaxLine(line, file.language)}</span>
+              <span class="wb-line-code">{renderSyntaxLine(text, file.language)}</span>
             </div>
           ))}
         </div>
@@ -185,6 +194,8 @@ export function WorkbenchPane({
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
   const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState("");
+  const latestImage = snapshot.turns.at(-1)?.generatedImages?.at(-1);
+  const lastTreeImage = useRef(latestImage);
 
   const loadTreeNode = useCallback(async (projectId: string, folderId: string, relPath: string) => {
     const key = `${folderId}:${relPath}`;
@@ -201,6 +212,18 @@ export function WorkbenchPane({
     setExpandedDirs(prev => ({ ...prev, [`${project.defaultFolderId}:`]: true }));
     void loadTreeNode(project.projectId, project.defaultFolderId, "");
   }, [project?.projectId, project?.defaultFolderId, loadTreeNode]);
+
+  useEffect(() => {
+    if (!project || !latestImage || latestImage === lastTreeImage.current) return;
+    lastTreeImage.current = latestImage;
+    const target = workspaceFile(project, snapshot.cwd, latestImage);
+    if (!target) return;
+    const { folderId } = target.folder;
+    void loadTreeNode(project.projectId, folderId, "");
+    if (treeCache[`${folderId}:${GENERATED_IMAGE_DIRECTORY}`]) {
+      void loadTreeNode(project.projectId, folderId, GENERATED_IMAGE_DIRECTORY);
+    }
+  }, [project, latestImage, snapshot.cwd, treeCache, loadTreeNode]);
 
   const refreshGit = useCallback(async (projectId: string) => {
     const request = ++gitRequest.current;
@@ -224,15 +247,16 @@ export function WorkbenchPane({
   }, [project?.projectId, snapshot.isStreaming, refreshGit]);
 
   const openFileTab = useCallback(
-    async (folderId: string, relPath: string) => {
+    async (folderId: string, relPath: string, line?: number) => {
       if (!project) return;
       const tabId = `file:${folderId}:${relPath}`;
       const label = relPath.split("/").pop() || relPath;
       setDynamicTabs((prev) =>
         prev.some((t) => t.id === tabId)
-          ? prev
-          : [...prev, { id: tabId, kind: "file" as const, label, folderId, relPath }].slice(-8)
+          ? prev.map((t) => t.id === tabId ? { ...t, line } : t)
+          : [...prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line }].slice(-8)
       );
+      if (line && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
@@ -289,8 +313,15 @@ export function WorkbenchPane({
       if (openRequest.type === "changes" && project) void refreshGit(project.projectId);
       return;
     }
-    if (openRequest.type === "file") {
-      void openFileTab(openRequest.folderId, openRequest.relPath);
+    if (openRequest.type === "page") {
+      const { url } = openRequest;
+      const tabId = `page:${url}`;
+      const label = openRequest.label.trim().slice(0, 120) || new URL(url).hostname;
+      const next: WorkbenchTab = { id: tabId, kind: "page", label, url };
+      setDynamicTabs((tabs) => tabs.some((tab) => tab.id === tabId) ? tabs : [...tabs, next].slice(-8));
+      setActiveTabId(tabId);
+    } else if (openRequest.type === "file") {
+      void openFileTab(openRequest.folderId, openRequest.relPath, openRequest.line);
     } else if (openRequest.type === "diff") {
       void openDiffTab(openRequest.folderId, openRequest.relPath);
     }
@@ -435,6 +466,9 @@ export function WorkbenchPane({
   }, [activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
 
   const activeFile = activeTab.kind === "file" ? filePreviews[activeTab.id] : undefined;
+  const fileFolder = activeFile ? project?.folders.find(folder => folder.folderId === activeFile.folderId) : undefined;
+  const absoluteImagePath = activeFile?.kind === "image" && fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined;
+  const copyableFileValue = absoluteImagePath ?? activeFile?.content;
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
 
   return (
@@ -491,7 +525,7 @@ export function WorkbenchPane({
         <div ref={openStripRef} class="wb-open-tabs-strip" role="tablist" aria-label={uiText("已打开的预览标签")}>
           {dynamicTabs.map((tab) => {
             const isActive = activeTab.id === tab.id;
-            const { stem, ext } = splitFilenameExt(tab.label);
+            const { stem, ext } = tab.kind === "page" ? { stem: tab.label, ext: "" } : splitFilenameExt(tab.label);
             return (
               <div
                 key={tab.id}
@@ -509,8 +543,9 @@ export function WorkbenchPane({
                       closeDynamicTab(tab.id);
                     }
                   }}
-                  data-tooltip={tab.relPath}
+                  data-tooltip={tab.relPath ?? tab.label}
                 >
+                  {tab.kind === "page" ? <GlobeIcon size={12} /> : null}
                   <span class="wb-tab-filename">
                     <span class="wb-tab-stem">{stem}</span>
                     {ext ? <span class="wb-tab-ext">{ext}</span> : null}
@@ -531,6 +566,9 @@ export function WorkbenchPane({
       ) : null}
 
       <div class="wb-body">
+        {dynamicTabs.map((tab) => tab.kind === "page" && tab.url ? (
+          <WorkbenchPagePreview key={tab.id} url={tab.url} active={activeTabId === tab.id} />
+        ) : null)}
         {activeTab.kind === "overview" && project ? (
           <div class="wb-overview">
             <section class="wb-section">
@@ -646,7 +684,12 @@ export function WorkbenchPane({
                 type="button"
                 class="btn-ghost btn-icon-xs"
                 onClick={() => {
-                  project.folders.forEach((f) => void loadTreeNode(project.projectId, f.folderId, ""));
+                  for (const { folderId } of project.folders) {
+                    void loadTreeNode(project.projectId, folderId, "");
+                    if (treeCache[`${folderId}:${GENERATED_IMAGE_DIRECTORY}`]) {
+                      void loadTreeNode(project.projectId, folderId, GENERATED_IMAGE_DIRECTORY);
+                    }
+                  }
                 }}
                 aria-label={uiText("刷新目录树")}
                 data-tooltip={uiText("刷新目录树")}
@@ -740,8 +783,9 @@ export function WorkbenchPane({
         {activeTab.kind === "file" ? (
           <div class="wb-preview-view">
             <div class="wb-preview-bar">
-              <span class="wb-preview-path" data-tooltip={activeTab.relPath}>
+              <span class="wb-preview-path" data-tooltip={absoluteImagePath ?? activeTab.relPath}>
                 {activeFile ? `${activeFile.folderName} / ${activeFile.relPath}` : activeTab.relPath}
+                {activeTab.line ? ` · ${uiText("第 {0} 行", activeTab.line)}` : ""}
               </span>
               <div class="wb-preview-actions">
                 {activeFile?.kind === "markdown" ? (
@@ -755,18 +799,18 @@ export function WorkbenchPane({
                     {mdSourceMode[activeTab.id] ? uiText("渲染预览") : uiText("查看源码")}
                   </button>
                 ) : null}
-                {activeFile?.content !== undefined ? (
+                {copyableFileValue !== undefined ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(activeFile.content || "").then(() => {
+                      void navigator.clipboard?.writeText(copyableFileValue).then(() => {
                         setCopiedId(activeTab.id);
-                        setTimeout(() => setCopiedId(""), 1500);
-                      });
+                        setTimeout(() => setCopiedId(current => current === activeTab.id ? "" : current), 1500);
+                      }).catch(() => { /* Clipboard access is optional. */ });
                     }}
                   >
-                    <CopyIcon size={12} /> {copiedId === activeTab.id ? uiText("已复制") : uiText("复制")}
+                    <CopyIcon size={12} /> {copiedId === activeTab.id ? uiText("已复制") : uiText(absoluteImagePath ? "复制完整路径" : "复制")}
                   </button>
                 ) : null}
               </div>
@@ -777,7 +821,7 @@ export function WorkbenchPane({
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeFile ? (
-              <FilePreview file={activeFile} sourceMode={Boolean(mdSourceMode[activeTab.id])} />
+              <FilePreview file={activeFile} sourceMode={Boolean(mdSourceMode[activeTab.id])} line={activeTab.line} />
             ) : null}
           </div>
         ) : null}

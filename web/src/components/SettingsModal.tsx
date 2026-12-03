@@ -44,9 +44,12 @@ import {
   ArrowUpIcon,
   ArrowUpToLineIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   CopyIcon,
   GlobeIcon,
+  ImageIcon,
   KeyIcon,
   PaletteIcon,
   PlusIcon,
@@ -55,11 +58,16 @@ import {
   ServerIcon,
   SparklesIcon,
   StarIcon,
+  TerminalIcon,
   TrashIcon
 } from "./Icons";
 import { InlineProviderQuota } from "./QuotaPopover";
+import { ThirdPartyAgents } from "./ThirdPartyAgents";
+import { WebToolsSettings } from "./WebToolsSettings";
+import { ImageGenerationSettings } from "./ImageGenerationSettings";
+import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../lib/task-notification";
 
-export type SettingsTab = "appearance" | "models" | "providers" | "custom" | "service";
+export type SettingsTab = "appearance" | "models" | "agents" | "web-tools" | "images" | "providers" | "custom" | "service";
 
 interface SettingsModalProps {
   open: boolean;
@@ -81,6 +89,9 @@ interface SettingsModalProps {
 const TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: "appearance", label: "外观与排版" },
   { id: "models", label: "模型管理" },
+  { id: "agents", label: "第三方 Agent" },
+  { id: "web-tools", label: "网页工具" },
+  { id: "images", label: "图片生成" },
   { id: "providers", label: "Provider 认证" },
   { id: "custom", label: "自定义端点" },
   { id: "service", label: "本地服务" }
@@ -149,6 +160,8 @@ export function SettingsModal({
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [taskAlerts, setTaskAlerts] = useState(taskNotificationsEnabled);
+  const [taskAlertError, setTaskAlertError] = useState(false);
 
   // Models tab state
   const [modelCfg, setModelCfg] = useState<ModelConfigPayload | null>(null);
@@ -158,6 +171,8 @@ export function SettingsModal({
   const [draftDefaultThinking, setDraftDefaultThinking] = useState<ThinkingLevel | "">("");
   const [modelSearch, setModelSearch] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
+  const [expandedModelGroups, setExpandedModelGroups] = useState(() => new Set<string>());
+  const [collapsedFilteredGroups, setCollapsedFilteredGroups] = useState(() => new Set<string>());
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsSaving, setModelsSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState("");
@@ -263,6 +278,21 @@ export function SettingsModal({
     }
   }, [open, initialTab, loadModels, loadProviders, loadService]);
 
+  useEffect(() => {
+    if (!open) return;
+    const tab = tabRefs.current[TABS.findIndex((item) => item.id === activeTab)];
+    const list = tab?.parentElement;
+    if (!tab || !list) return;
+    const reveal = () => {
+      if (list.scrollWidth > list.clientWidth) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    const observer = new ResizeObserver(reveal);
+    observer.observe(list);
+    observer.observe(tab);
+    reveal();
+    return () => observer.disconnect();
+  }, [open, activeTab]);
+
   // Poll active OAuth login flow
   useEffect(() => {
     if (!open || !loginFlow) return;
@@ -367,6 +397,24 @@ export function SettingsModal({
     }
     return Array.from(groups.entries());
   }, [availableModels, modelSearch, providerFilter]);
+
+  const filteringCatalog = modelSearch.trim() !== "" || providerFilter !== "all";
+
+  const filterModelProvider = (provider: string) => {
+    if (providerFilter === provider) return;
+    setProviderFilter(provider);
+    setCollapsedFilteredGroups(new Set());
+  };
+
+  const toggleModelGroup = (provider: string) => {
+    const update = filteringCatalog ? setCollapsedFilteredGroups : setExpandedModelGroups;
+    update((current) => {
+      const next = new Set(current);
+      if (next.has(provider)) next.delete(provider);
+      else next.add(provider);
+      return next;
+    });
+  };
 
   const isModelsDirty = useMemo(() => {
     if (!modelCfg) return false;
@@ -673,6 +721,12 @@ export function SettingsModal({
                     <PaletteIcon size={14} />
                   ) : tab.id === "models" ? (
                     <SparklesIcon size={14} />
+                  ) : tab.id === "agents" ? (
+                    <TerminalIcon size={14} />
+                  ) : tab.id === "web-tools" ? (
+                    <SearchIcon size={14} />
+                  ) : tab.id === "images" ? (
+                    <ImageIcon size={14} />
                   ) : tab.id === "providers" ? (
                     <KeyIcon size={14} />
                   ) : tab.id === "custom" ? (
@@ -690,19 +744,25 @@ export function SettingsModal({
         <div class="settings-content-col">
           <div class="settings-content-head">
             <div>
-              <div class="settings-panel-heading">
+              <h2 class="settings-panel-heading">
                 {uiText(TABS.find((t) => t.id === activeTab)?.label ?? "")}
-              </div>
+              </h2>
               <p class="settings-panel-sub">
                 {activeTab === "appearance"
                   ? uiText("选择工作台配色、明暗模式、界面与代码字体，以及阅读字号。")
                   : activeTab === "models"
                     ? uiText("与本机 Pi ~/.pi/agent/settings.json 双向同步常用模型清单（enabledModels）与默认启动模型。")
+                  : activeTab === "agents"
+                    ? uiText("安装 Pi 扩展，使用厂商的官方登录，并在 Pi 模型菜单中使用账号可用的模型。")
+                    : activeTab === "web-tools"
+                      ? uiText("为 Pi 原生模型、Qoder 和 Antigravity 启用搜索、网页抓取和浏览器操作。")
+                    : activeTab === "images"
+                      ? uiText("检测已登录的生图模型，为对话和 /generate-image 选择默认模型。")
                     : activeTab === "providers"
                       ? uiText("复用官方 pi auth CLI 检查就绪状态、配置 API Key、完成 OAuth 账号登录或登出，绝不向浏览器回传密钥。")
                       : activeTab === "custom"
                         ? uiText("可视化管理 ~/.pi/agent/models.json 中的 Ollama、本地路由与自定义兼容端点。")
-                        : uiText("查看当前本机 pi-web 守护进程、活跃会话状态与安全停止控制。")}
+                        : uiText("查看当前本机 Pi Studio 守护进程、活跃会话状态与安全停止控制。")}
               </p>
             </div>
             <button
@@ -878,7 +938,10 @@ export function SettingsModal({
                       class="clean-input modal-text-input"
                       placeholder={uiText("搜索模型名称、ID 或供应商…")}
                       value={modelSearch}
-                      onInput={(e) => setModelSearch((e.target as HTMLInputElement).value)}
+                      onInput={(e) => {
+                        setModelSearch(e.currentTarget.value);
+                        setCollapsedFilteredGroups(new Set());
+                      }}
                     />
                   </div>
                   <div class="settings-thinking">
@@ -894,7 +957,7 @@ export function SettingsModal({
                     <button
                       type="button"
                       class={`dir-quick-chip ${providerFilter === "all" ? "active" : ""}`}
-                      onClick={() => setProviderFilter("all")}
+                      onClick={() => filterModelProvider("all")}
                     >{uiText("全部 (")}{availableModels.length})
                     </button>
                     {modelProviders.map((prov) => (
@@ -902,7 +965,7 @@ export function SettingsModal({
                         key={prov}
                         type="button"
                         class={`dir-quick-chip ${providerFilter === prov ? "active" : ""}`}
-                        onClick={() => setProviderFilter(prov)}
+                        onClick={() => filterModelProvider(prov)}
                       >
                         {prov}
                       </button>
@@ -991,63 +1054,76 @@ export function SettingsModal({
                   <div class="wb-empty-note">{uiText("没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。")}</div>
                 ) : (
                   <div class="settings-catalog">
-                    {filteredCatalog.map(([prov, items]) => (
-                      <div key={prov} class="settings-group-block">
-                        <div class="settings-group-head">
-                          <span>{prov}</span>
-                          <span>{items.length}</span>
-                        </div>
-                        <div class="settings-model-grid">
-                          {items.map((m) => {
-                            const checked = scopedKeySet.has(modelKey(m).toLowerCase());
-                            const isDefault =
-                              draftDefaultProvider === m.provider && draftDefaultModel === m.id;
-                            return (
-                              <div
-                                key={modelKey(m)}
-                                class={`settings-model-row ${checked ? "is-checked" : ""}`}
-                              >
-                                <label class="settings-model-checklabel">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => toggleModelEnabled(m)}
-                                  />
-                                  <div class="settings-model-info">
-                                    <div class="settings-model-name">
-                                      <span>{m.name}</span>
-                                      <span class="settings-model-id">{m.id}</span>
-                                    </div>
-                                    <div class="picker-option-meta">
-                                      {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
-                                      {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
-                                      {m.contextWindow ? <span>{formatContext(m.contextWindow)}</span> : null}
-                                    </div>
-                                  </div>
-                                </label>
-                                <button
-                                  type="button"
-                                  class={`btn-ghost-sm ${isDefault ? "is-default-star" : ""}`}
-                                  onClick={() => {
-                                    if (isDefault) {
-                                      setDraftDefaultProvider("");
-                                      setDraftDefaultModel("");
-                                    } else {
-                                      setDraftDefaultProvider(m.provider);
-                                      setDraftDefaultModel(m.id);
-                                    }
-                                  }}
-                                  data-tooltip={isDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
+                    {filteredCatalog.map(([prov, items]) => {
+                      const expanded = filteringCatalog ? !collapsedFilteredGroups.has(prov) : expandedModelGroups.has(prov);
+                      const groupId = `settings-models-${encodeURIComponent(prov)}`;
+                      return (
+                        <div key={prov} class="settings-group-block">
+                          <h3 class="settings-model-group-title">
+                            <button
+                              type="button"
+                              class="settings-model-group-toggle"
+                              aria-expanded={expanded}
+                              aria-controls={groupId}
+                              onClick={() => toggleModelGroup(prov)}
+                            >
+                              <span class="settings-model-group-name">{prov}</span>
+                              <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
+                              {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                            </button>
+                          </h3>
+                          <div id={groupId} class="settings-model-grid" hidden={!expanded}>
+                            {expanded && items.map((m) => {
+                              const checked = scopedKeySet.has(modelKey(m).toLowerCase());
+                              const isDefault =
+                                draftDefaultProvider === m.provider && draftDefaultModel === m.id;
+                              return (
+                                <div
+                                  key={modelKey(m)}
+                                  class={`settings-model-row ${checked ? "is-checked" : ""}`}
                                 >
-                                  <StarIcon size={12} filled={isDefault} />
-                                  <span>{isDefault ? uiText("默认") : uiText("设为默认")}</span>
-                                </button>
-                              </div>
-                            );
-                          })}
+                                  <label class="settings-model-checklabel">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleModelEnabled(m)}
+                                    />
+                                    <div class="settings-model-info">
+                                      <div class="settings-model-name">
+                                        <span>{m.name}</span>
+                                        <span class="settings-model-id">{m.id}</span>
+                                      </div>
+                                      <div class="picker-option-meta">
+                                        {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
+                                        {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
+                                        {m.contextWindow ? <span>{formatContext(m.contextWindow)}</span> : null}
+                                      </div>
+                                    </div>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    class={`btn-ghost-sm ${isDefault ? "is-default-star" : ""}`}
+                                    onClick={() => {
+                                      if (isDefault) {
+                                        setDraftDefaultProvider("");
+                                        setDraftDefaultModel("");
+                                      } else {
+                                        setDraftDefaultProvider(m.provider);
+                                        setDraftDefaultModel(m.id);
+                                      }
+                                    }}
+                                    data-tooltip={isDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
+                                  >
+                                    <StarIcon size={12} filled={isDefault} />
+                                    <span>{isDefault ? uiText("默认") : uiText("设为默认")}</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1085,6 +1161,25 @@ export function SettingsModal({
                 </div>
               </div>
             ) : null}
+
+            {open && activeTab === "agents" ? (
+              <ThirdPartyAgents
+                onOpenModels={() => {
+                  selectTab("models");
+                  tabRefs.current[TABS.findIndex((item) => item.id === "models")]?.focus({ preventScroll: true });
+                }}
+                onModelsReady={() => {
+                  void fetchModelConfig().then((payload) => {
+                    setModelCfg(payload);
+                    onConfigSynced(payload);
+                  }).catch(() => {});
+                  onRefreshQuotas?.();
+                }}
+              />
+            ) : null}
+
+            {open && activeTab === "web-tools" ? <WebToolsSettings /> : null}
+            {open && activeTab === "images" ? <ImageGenerationSettings onOpenProviders={() => selectTab("providers")} /> : null}
 
             {activeTab === "providers" ? (
               <div class="settings-stack">
@@ -1602,6 +1697,27 @@ export function SettingsModal({
 
             {activeTab === "service" ? (
               <div class="settings-stack">
+                {canShowTaskNotifications() ? (
+                  <div class="settings-card agent-setup-card">
+                    <label class="field-label">
+                      <input type="checkbox" checked={taskAlerts} onChange={async (event) => {
+                        const checkbox = event.currentTarget;
+                        const requested = checkbox.checked;
+                        try {
+                          const enabled = await setTaskNotifications(requested);
+                          setTaskAlerts(enabled);
+                          setTaskAlertError(requested && !enabled);
+                          checkbox.checked = enabled;
+                        } catch {
+                          setTaskAlertError(true);
+                          checkbox.checked = taskAlerts;
+                        }
+                      }} /> {uiText("后台任务完成通知")}
+                    </label>
+                    <p class="wb-empty-note">{uiText("保留 Pi Studio 标签页。切到其他应用或标签页后，任务结束时会收到桌面通知。")}</p>
+                    {taskAlertError ? <p class="agent-setup-status is-error" role="alert">{uiText("浏览器未授权通知。")}</p> : null}
+                  </div>
+                ) : null}
                 <ul class="dialog-desc-list">
                   <li><strong>{uiText("关闭浏览器标签页")}</strong>{uiText("：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}</li>
                   <li><strong>{uiText("停止生成")}</strong>{uiText("：仅中止当前会话正在进行的回复与排队。")}</li>
@@ -1622,7 +1738,7 @@ export function SettingsModal({
 
                     {serviceStatus.staleBuild ? (
                       <div class="top-notice warn" role="status" style={{ borderRadius: "8px", marginTop: "4px" }}>
-                        <span class="top-notice-content">{uiText("检测到磁盘上的 pi-web 代码已更新（当前构建：")}<code>{serviceStatus.currentBuildId}</code>{uiText("），建议重启后台服务使新接口与功能生效。")}</span>
+                        <span class="top-notice-content">{uiText("检测到磁盘上的 Pi Studio 构建已更新（当前构建：")}<code>{serviceStatus.currentBuildId}</code>{uiText("），建议重启后台服务使新接口与功能生效。")}</span>
                       </div>
                     ) : null}
 

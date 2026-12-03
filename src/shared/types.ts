@@ -57,11 +57,70 @@ export interface SafeModelInfo {
   };
 }
 
+export type ThirdPartyAgentId = "antigravity" | "qoder";
+export type AgentSetupAction = "connect" | "check";
+export type AgentSetupError = "install_required" | "install_failed" | "sign_in_required" | "sign_in_failed" | "check_failed" | "no_models" | "offline";
+
+export interface AgentSetupState {
+  action: AgentSetupAction;
+  phase: "installing" | "signing_in" | "checking" | "ready" | "failed" | "cancelled";
+  error?: AgentSetupError;
+}
+
+export interface ThirdPartyAgentStatus {
+  id: ThirdPartyAgentId;
+  extensionInstalled: boolean;
+  cliInstalled?: boolean;
+  models: Array<Pick<SafeModelInfo, "id" | "name">>;
+  setup?: AgentSetupState;
+}
+
+export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | "config_conflict"
+  | "install_failed" | "check_failed" | "save_failed";
+
+export type WebBrowserMode = "chrome" | "isolated";
+
+export interface WebToolsStatus {
+  installed: boolean;
+  enabledCount: number;
+  browserMode?: WebBrowserMode;
+  updateAvailable?: boolean;
+  pending?: "installing" | "checking" | "disabling";
+  error?: WebToolsError;
+  deferredSessions?: number;
+}
+
+export interface ImageGenerationModel {
+  id: string;
+  provider: string;
+  name: string;
+}
+
+export interface ImageGenerationSettings {
+  model: string;
+  automatic: string | null;
+  models: ImageGenerationModel[];
+  status: "ready" | "offline" | "unavailable";
+}
+
+export type WebPreviewNode = string | {
+  tag: "p" | "h2" | "h3" | "h4" | "ul" | "ol" | "li" | "blockquote" | "pre" | "code"
+    | "strong" | "em" | "a" | "br" | "hr" | "table" | "thead" | "tbody" | "tr" | "td" | "th";
+  children: WebPreviewNode[];
+  href?: string;
+  anchor?: string;
+};
+
+export type WebPagePreviewResult =
+  | { status: "ready"; url: string; title: string; text: string; truncated: boolean; content?: WebPreviewNode[] }
+  | { status: "blocked" | "unavailable" | "offline" };
+
 export interface RawPiModel {
   id: string;
   name?: string;
   provider: string;
   reasoning?: boolean;
+  thinkingLevelMap?: Record<string, string | null>;
   input?: Array<string>;
   contextWindow?: number;
   maxTokens?: number;
@@ -132,6 +191,11 @@ export interface SafeSessionStats {
 
 export type TurnStatus = "running" | "waiting_input" | "completed" | "interrupted" | "error";
 
+export interface TurnActivityPosition {
+  offset: number;
+  order: number;
+}
+
 export interface TurnToolCall {
   toolCallId: string;
   /** Unique output lookup key when the provider has reused its call ID. */
@@ -148,11 +212,13 @@ export interface TurnToolCall {
   truncated: boolean;
   isError: boolean;
   durationMs?: number;
+  position?: TurnActivityPosition;
 }
 
 export interface TurnThinkingBlock {
   index: number;
   text: string;
+  position?: TurnActivityPosition;
 }
 
 export interface TurnStats {
@@ -172,6 +238,16 @@ export interface TurnMetrics {
   llmCallCount: number;
 }
 
+/** Model identity from the assistant message and matching settings observed when the call started. */
+export interface TurnModelInfo {
+  provider: string;
+  id: string;
+  name?: string;
+  thinkingLevel?: ThinkingLevel;
+  contextWindow?: number;
+  maxTokens?: number;
+}
+
 export interface Turn {
   id: string;
   userMessage: {
@@ -182,6 +258,7 @@ export interface Turn {
   };
   status: TurnStatus;
   assistantText: string;
+  generatedImages?: string[];
   thinkingBlocks: TurnThinkingBlock[];
   toolCalls: TurnToolCall[];
   summaryLabel: string;
@@ -191,6 +268,7 @@ export interface Turn {
   completedAt?: number;
   stats: TurnStats;
   metrics?: TurnMetrics;
+  modelsUsed?: TurnModelInfo[];
 }
 
 export type ExtensionDialogRequest =
@@ -287,6 +365,13 @@ export interface HistoricalSessionMeta {
   activeStatus?: TurnStatus | "idle";
 }
 
+export type SessionLocation = "active" | "archive" | "trash";
+export type SessionLibraryAction = "archive" | "trash" | "restore" | "purge";
+export interface SessionLibrary {
+  archive: HistoricalSessionMeta[];
+  trash: HistoricalSessionMeta[];
+}
+
 export interface ActiveSessionSummary {
   sessionKey: string;
   projectId: string;
@@ -350,6 +435,9 @@ export type WsServerMessage =
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
   | { type: "process_crashed"; sessionKey: string; seq: number; message: string; canRecover: boolean }
   | { type: "resync_required"; sessionKey: string; reason: string }
+  | { type: "session_closed"; sessionKey: string }
+  | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
+      finishedAt: number; outcome: "completed" | "error" | "interrupted" }
   | { type: "service_stopping"; reason: string }
   | { type: "pong" };
 

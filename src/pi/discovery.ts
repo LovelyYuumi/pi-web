@@ -14,6 +14,8 @@ export interface PiBinaryInfo {
   warning?: string;
 }
 
+export class PiBinaryNotFoundError extends Error {}
+
 const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
 
 function parseSemver(raw: string): { major: number; minor: number; patch: number; version: string } | null {
@@ -68,11 +70,11 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
   if (versionRes.error) {
     const err = versionRes.error as NodeJS.ErrnoException;
     if (err.code === "ENOENT") {
-      throw new Error(
+      throw new PiBinaryNotFoundError(
         `未在 PATH 中找到 Pi CLI (${candidate})。\n` +
           `修复方法：\n` +
           `  1. 确认已安装 Pi CLI（例如运行 \`which pi\` 或安装 \`@earendil-works/pi-coding-agent\`）\n` +
-          `  2. 将 pi 所在目录加入 PATH，或通过 \`pi-web --pi-bin /path/to/pi\` 显式指定`
+          `  2. 将 pi 所在目录加入 PATH，或通过 \`piw --pi-bin /path/to/pi\` 显式指定`
       );
     }
     throw new Error(
@@ -93,13 +95,13 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
   if (!parsed) {
     throw new Error(
       `无法识别 Pi CLI (${candidate}) 的版本号输出：${JSON.stringify((versionRes.stdout || "").trim())}。\n` +
-        `pi-web 需要官方 Pi CLI 1.x（支持 --mode rpc）。`
+        `Pi Studio 需要官方 Pi CLI 1.x（支持 --mode rpc）。`
     );
   }
 
   if (!isAtLeastVersion(parsed, MIN_PI_VERSION) || parsed.major >= 2) {
     throw new Error(
-      `检测到 Pi 版本为 ${parsed.version}，当前 pi-web 目标兼容 Pi 1.x（参考版本 1.7.0）。\n` +
+      `检测到 Pi 版本为 ${parsed.version}，当前 Pi Studio 兼容 Pi 1.x（参考版本 1.7.0）。\n` +
         `请升级或切换到兼容的 Pi 1.x 版本后重试。`
     );
   }

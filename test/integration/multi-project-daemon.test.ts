@@ -80,7 +80,7 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
     expect(statusOut.stdout).toContain("project-alpha");
     expect(statusOut.stdout).toContain("project-beta");
 
-    // Open project-alpha via browser API and hold it in waiting_input state to verify `pi-web stop` guard
+    // Open project-alpha via browser API and hold it in waiting_input state to verify `piw stop` guard
     const handoffRes = await fetch(`http://127.0.0.1:${info!.port}/internal/open-project`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-pi-web-control": token! },
@@ -113,7 +113,7 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
     });
     await new Promise((r) => setTimeout(r, 150));
 
-    // Non-TTY `pi-web stop` without --force MUST refuse to stop busy tasks
+    // Non-TTY `piw stop` without --force must refuse to stop busy tasks
     await expect(execFileAsync(process.execPath, [DIST_CLI, "stop"], { env })).rejects.toThrow();
     expect(readDaemonInfo(stateDir)).not.toBeNull();
 
@@ -170,4 +170,61 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
     const dialogId = busyRt.getSnapshot().pendingDialogs[0]!.id;
     busyRt.respondExtensionDialog(dialogId, { confirmed: true });
   });
+
+  it("keeps removed project folders out of implicit CLI launches across daemon restarts", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-removed-project-"));
+    const cwd = path.join(tmp, "removed");
+    const sibling = path.join(tmp, "linked");
+    const stateDir = path.join(tmp, "state");
+    const agentDir = path.join(tmp, "agent");
+    for (const dir of [cwd, sibling, agentDir]) fs.mkdirSync(dir);
+    const original = path.join(cwd, "keep.txt");
+    fs.writeFileSync(original, "project file");
+    const env = { ...process.env, PI_WEB_STATE_DIR: stateDir, PI_CODING_AGENT_DIR: agentDir, PI_WEB_PI_BIN: FAKE_PI };
+    const cli = (args: string[], dir = cwd) => execFileAsync(process.execPath, [DIST_CLI, ...args], { cwd: dir, env });
+    cleanups.push(async () => {
+      await cli(["stop"]).catch(() => {});
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const opened = await cli(["--no-open", "--port", "0"]);
+    const origin = `http://127.0.0.1:${readDaemonInfo(stateDir)!.port}`;
+    const first = await fetch(`${origin}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ code: opened.stdout.match(/60 秒内有效）：(\S+)/)?.[1] })
+    });
+    expect(first.status).toBe(200);
+    const { projectId, csrfToken } = await first.json() as { projectId: string; csrfToken: string };
+    const headers = {
+      "Content-Type": "application/json", Origin: origin,
+      Cookie: first.headers.get("set-cookie")!.split(";")[0]!, "x-pi-web-csrf": csrfToken
+    };
+    const linked = await fetch(`${origin}/api/projects/${projectId}/folders`, {
+      method: "POST", headers, body: JSON.stringify({ path: sibling })
+    });
+    expect(linked.status).toBe(200);
+    const removed = await fetch(`${origin}/api/projects/${projectId}`, { method: "DELETE", headers });
+    expect(removed.status).toBe(200);
+    await cli(["stop"]);
+
+    const reopened = await cli(["--no-open", "--port", "0"]);
+    expect(reopened.stdout).not.toContain("#project=");
+    const nextOrigin = `http://127.0.0.1:${readDaemonInfo(stateDir)!.port}`;
+    const paired = await fetch(`${nextOrigin}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: nextOrigin },
+      body: JSON.stringify({ code: reopened.stdout.match(/60 秒内有效）：(\S+)/)?.[1] })
+    });
+    expect(paired.status).toBe(200);
+    const browserHeaders = { Cookie: paired.headers.get("set-cookie")!.split(";")[0]! };
+    const projects = async () => (await (await fetch(`${nextOrigin}/api/projects`, { headers: browserHeaders })).json()).projects;
+    expect(await projects()).toEqual([]);
+    await cli(["--no-open"], sibling);
+    expect(await projects()).toEqual([]);
+    expect(fs.readFileSync(original, "utf8")).toBe("project file");
+
+    await cli([".", "--no-open"]);
+    expect(await projects()).toMatchObject([{ projectId, name: "removed" }]);
+  }, 20_000);
 });

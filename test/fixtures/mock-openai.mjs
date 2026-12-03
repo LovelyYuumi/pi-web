@@ -52,17 +52,23 @@ export function startMockOpenAiServer() {
         ? rawUserContent.map((p) => (p && typeof p.text === "string" ? p.text : "")).join(" ")
         : String(rawUserContent ?? "");
 
-      if (!hasToolResult && userPrompt.includes("USE_READ_TOOL")) {
+      const requestedTool = userPrompt.includes("USE_READ_TOOL")
+        ? { name: "read", args: { path: "hello.txt" } }
+        : userPrompt === "Generate an image of a red kite on a white background"
+            || userPrompt.endsWith("</skill>\n\n/generate-image Draw an origami boat")
+          ? { name: "generate_image", args: { prompt: "A red kite on a white background" } }
+          : undefined;
+      if (!hasToolResult && requestedTool && body.tools?.some((tool) => tool.function?.name === requestedTool.name)) {
         sendChunk({ role: "assistant", content: "" });
         sendChunk({
           tool_calls: [
             {
               index: 0,
-              id: "call_local_read_1",
+              id: `call_local_${requestedTool.name}_1`,
               type: "function",
               function: {
-                name: "read",
-                arguments: JSON.stringify({ path: "hello.txt" })
+                name: requestedTool.name,
+                arguments: JSON.stringify(requestedTool.args)
               }
             }
           ]
@@ -75,7 +81,7 @@ export function startMockOpenAiServer() {
 
       const toolText = hasToolResult ? String(lastMsg.content ?? "") : "";
       const replyText = hasToolResult
-        ? `Mock provider confirmed file content: ${toolText.trim()}`
+        ? `Mock provider confirmed ${requestedTool?.name === "generate_image" ? "image generation" : "file content"}: ${toolText.trim()}`
         : `Mock provider reply to: ${userPrompt.trim()}`;
 
       sendChunk({ role: "assistant", content: "" });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { VNode } from "preact";
 import { SafeMarkdown, isSafeHref } from "../../web/src/lib/markdown.js";
+import { workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
 
 function serializeVNode(node: unknown): string {
   if (node === null || node === undefined || typeof node === "boolean") return "";
@@ -57,6 +58,33 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain("&lt;script&gt;window.__xss=1&lt;/script&gt;");
     expect(html).toContain('&lt;img src="x" onerror="alert(1)"&gt;');
     expect(html).toContain('href="https://example.com/"');
+  });
+
+  it("routes answer file links with line numbers into a button while retaining web anchors", () => {
+    const html = serializeVNode(SafeMarkdown({
+      text: "[File](CHANGELOG.md:12) · [Docs](https://example.com/docs) · [Blocked](javascript:alert(1))",
+      onOpenLink: () => {}
+    }));
+    expect(html).toContain('class="md-workbench-link"');
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).not.toContain('href="javascript:');
+    expect(workspaceAnswerLink("CHANGELOG.md:12")).toEqual({ type: "file", path: "CHANGELOG.md", line: 12 });
+    expect(workspaceAnswerLink("./docs/Foo%20Bar.md#L7-L10")).toEqual({ type: "file", path: "./docs/Foo Bar.md", line: 7 });
+    expect(workspaceAnswerLink("file:///C:/My%20Repo/a.ts#L4")).toEqual({ type: "file", path: "C:/My Repo/a.ts", line: 4 });
+    expect(workspaceAnswerLink("file://external-host/share/file.ts")).toBeUndefined();
+    expect(workspaceAnswerLink("javascript%3Aalert(1)")).toBeUndefined();
+  });
+
+  it("makes inline generated-image paths openable while preserving ordinary inline code", () => {
+    const image = ".pi-studio-images/84ba8b6a-9b48-4926-8196-8f3a94100700.png";
+    const paths = [image, `/Users/example/Project #1/${image}`, `C:\\My Repo\\${image.replaceAll("/", "\\")}`];
+    const text = paths.map((path) => `文件 \`${path}\``).join("\n\n") +
+      `\n\n\`https://example.com/${image}\` · \`git status\` · \`ls /tmp/${image}\``;
+    const html = serializeVNode(SafeMarkdown({ text, onOpenLink: () => {} }));
+    expect(html.match(/<button /g) ?? []).toHaveLength(paths.length);
+    expect(html).toContain(`<code class="md-inline-code">https://example.com/${image}</code>`);
+    expect(html).toContain('<code class="md-inline-code">git status</code>');
+    expect(serializeVNode(SafeMarkdown({ text }))).not.toContain("<button ");
   });
 
   it("renders syntax-highlighted code blocks, accessible GFM tables, and GitHub callouts safely", () => {

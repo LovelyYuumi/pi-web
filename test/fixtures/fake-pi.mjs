@@ -43,6 +43,29 @@ function writeFakeAuth(map) {
   fs.writeFileSync(fakeAuthPath, JSON.stringify(map, null, 2), "utf8");
 }
 
+if (args.includes("install") && args.includes("npm:pi-antigravity-acp-provider@0.1.23")) {
+  const installDir = path.join(agentDir, "npm", "node_modules", "pi-antigravity-acp-provider");
+  fs.mkdirSync(installDir, { recursive: true });
+  fs.writeFileSync(path.join(installDir, "package.json"), "{}");
+  process.exit(0);
+}
+
+if (args.includes("--extension") && process.env.PI_STUDIO_SETUP_PROVIDER === "antigravity-acp") {
+  const recorded = readFakeAuth();
+  if (process.env.PI_STUDIO_SETUP_ACTION === "login") {
+    recorded["antigravity-acp"] = { status: "ready", authType: "oauth" };
+    writeFakeAuth(recorded);
+  }
+  const result = recorded["antigravity-acp"]?.status === "ready"
+    ? { status: "ready", models: [
+        { id: "gemini-fixture", name: "Mock Gemini", apiKey: "fixture-local-secret" },
+        { id: "claude-fixture", name: "Mock Claude" }
+      ] }
+    : { status: "sign_in_required" };
+  fs.writeSync(3, JSON.stringify({ type: "pi_studio_agent_setup", ...result, headers: { secret: "fixture-local-secret" } }) + "\n");
+  process.exit(0);
+}
+
 const authIdx = args.indexOf("auth");
 if (authIdx !== -1) {
   const sub = args[authIdx + 1];

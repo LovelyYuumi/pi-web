@@ -1,10 +1,12 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
+import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptToken } from "../shared/prompt-invocations.js";
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -25,6 +27,8 @@ import {
   type WsServerMessage
 } from "../shared/types.js";
 import { TurnAggregator } from "./turn-aggregator.js";
+import { imageGenerationExtension } from "../pi/image-generation.js";
+import { ANTIGRAVITY_POLICY_STATUS, ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 
 export interface SessionRuntimeOptions {
   sessionKey: string;
@@ -45,6 +49,9 @@ const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 const KNOWN_FIRE_AND_FORGET_METHODS = new Set(["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"]);
 const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
+const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
+const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
+const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
 
 export interface SessionRuntimeEvents {
   broadcast: [msg: WsServerMessage];
@@ -82,6 +89,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private isStreaming = false;
   private isCompacting = false;
   private isRetrying = false;
+  private antigravityPolicyReady = false;
   private queue: SessionQueueState = { steering: [], followUp: [] };
   private pendingDialogs = new Map<string, ExtensionDialogRequest>();
   private dialogTimers = new Map<string, NodeJS.Timeout>();
@@ -115,11 +123,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get isBusy(): boolean {
-    return Boolean(this.tuiTerminalId) || this.isStreaming || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
+    return Boolean(this.tuiTerminalId || this.extensionStatuses["pi-studio-image"]) || this.isStreaming || this.aggregator.isImageCommandRunning
+      || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
   }
 
   get waitingInput(): boolean {
     return this.pendingDialogs.size > 0;
+  }
+
+  get canMoveSession(): boolean {
+    return !this.isBusy && !this.startPromise && !this.inFlightRequests.size;
   }
 
   get isUnusedDraft(): boolean {
@@ -176,6 +189,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isStreaming = false;
     this.isCompacting = false;
     this.isRetrying = false;
+    this.antigravityPolicyReady = false;
+    delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
 
     const rpc = new PiRpcProcess({
@@ -184,9 +199,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       sessionFile: this.sessionFile,
       sessionDir: this.options.sessionDir,
       agentDir: this.options.agentDir,
-      extraArgs: this.options.extraSystemPrompt
-        ? ["--append-system-prompt", this.options.extraSystemPrompt]
-        : undefined,
+      extraArgs: [
+        ...(this.options.extraSystemPrompt ? ["--append-system-prompt", this.options.extraSystemPrompt] : []),
+        ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
+      ],
       offline: this.options.offline,
       approveMode: this.options.approveMode
     });
@@ -237,6 +253,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     if (modelsRes.status === "fulfilled" && Array.isArray(modelsRes.value?.models)) {
       this.availableModels = modelsRes.value.models
+        .filter(allowsStudioModel)
         .map((m) => sanitizeModelInfo(m))
         .filter((m): m is SafeModelInfo => Boolean(m));
     }
@@ -244,7 +261,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.availableThinkingLevels = levelsRes.value.levels;
     }
     if (commandsRes.status === "fulfilled" && Array.isArray(commandsRes.value?.commands)) {
-      this.commands = commandsRes.value.commands.map((c) => ({
+      this.commands = commandsRes.value.commands.filter((c) => c.name !== "cancel-image").map((c) => ({
         name: String(c.name || ""),
         description: typeof c.description === "string" ? c.description : undefined,
         source: (c.source === "prompt" || c.source === "skill" ? c.source : "extension") as SafeCommandInfo["source"],
@@ -280,7 +297,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private computeStatusLabel(): SessionSnapshot["statusLabel"] {
     if (this.processState === "crashed") return "已中断";
     if (this.pendingDialogs.size > 0) return "等待输入";
-    if (this.isStreaming || this.isCompacting || this.isRetrying) return "运行中";
+    if (this.isStreaming || this.isCompacting || this.isRetrying || this.extensionStatuses["pi-studio-image"]
+      || this.aggregator.isImageCommandRunning) return "运行中";
     const turns = this.aggregator.getTurns();
     const last = turns[turns.length - 1];
     if (!last) return "空闲";
@@ -438,7 +456,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.pushNotification(errText, "error");
     }
 
-    const res = this.aggregator.applyPiEvent(event);
+    const res = this.aggregator.applyPiEvent(event, this.model);
     if (res.finalizedTurn) {
       this.emitWs({
         type: "turn_upsert",
@@ -470,6 +488,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         isStreaming: this.isStreaming,
         isCompacting: this.isCompacting,
         isRetrying: this.isRetrying
+      });
+    }
+    const finished = res.updatedTurn;
+    if ((type === "agent_settled" || (type === "message_end" && finished?.userMessage.kind === "command"))
+      && finished?.completedAt && (finished.status === "completed" || finished.status === "error" || finished.status === "interrupted")) {
+      if (type === "message_end") void this.refreshStateAndStatsAfterSettle();
+      this.emitWs({
+        type: "task_finished", sessionKey: this.sessionKey, sessionId: this.sessionId, projectId: this.projectId,
+        projectName: this.projectName, finishedAt: finished.completedAt, outcome: finished.status
       });
     }
   }
@@ -605,6 +632,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         );
       } else if (method === "setStatus") {
         const key = String(req.statusKey || "ext");
+        if (key === ANTIGRAVITY_POLICY_STATUS) {
+          this.antigravityPolicyReady = req.statusText === "ready";
+          return;
+        }
         if (typeof req.statusText === "string" && req.statusText.length > 0) {
           this.extensionStatuses[key] = req.statusText;
         } else {
@@ -617,6 +648,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           action: "setStatus",
           payload: { statusKey: key, statusText: req.statusText }
         });
+        if (key === "pi-studio-image") this.emitStatusPatch();
       } else if (method === "setWidget") {
         const key = String(req.widgetKey || "widget");
         if (Array.isArray(req.widgetLines)) {
@@ -717,6 +749,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isStreaming = false;
     this.isCompacting = false;
     this.isRetrying = false;
+    delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
 
     const interruptedTurn = this.aggregator.markProcessCrashed(msg);
@@ -787,8 +820,33 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }): Promise<{ disposition: string; deduplicated?: boolean }> {
     await this.ensureStarted();
     const rpc = this.rpc!;
-    const msg = params.message;
-    const isSlash = msg.trim().startsWith("/");
+    const description = imageCommandPrompt(params.message);
+    const body = description ?? params.message;
+    const skill = findSkillInvocation(body, (name) => this.commands.some((command) =>
+      command.source === "skill" && command.name === `skill:${name}`));
+    const imageCommand = description !== undefined && !skill;
+    let msg = params.message;
+    if (skill) {
+      const args = removePromptToken(body, skill).body.trim();
+      if (description !== undefined && !args) throw new Error("图片描述须为 1–4000 个字符。");
+      const skillArgs = description === undefined ? args : `${IMAGE_COMMAND} ${args}`;
+      msg = `/skill:${skill.name}${skillArgs ? ` ${skillArgs}` : ""}`;
+    } else if (imageCommand) {
+      msg = description ? `${IMAGE_COMMAND} ${description}` : IMAGE_COMMAND;
+    }
+    const isSlash = !skill && msg.trim().startsWith("/");
+    if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
+      throw new Error("请等当前图片生成结束。");
+    }
+    if (description !== undefined && !this.commands.some((command) => command.name === "generate-image")) {
+      throw new Error("此会话未启用图片生成。");
+    }
+    if (imageCommand && params.images?.length) throw new Error("直接生图命令只接收文字描述。");
+    if (imageCommand && this.isBusy) throw new Error("请等当前任务结束后再生成图片。");
+    if (/^\/(?:antigravity-acp|gemini-acp)\s+(?:setup|qualify|permissions)(?=\s|$)/.test(msg.trim())) {
+      throw new Error("Pi Studio 的 Antigravity 会话使用普通审批模式。");
+    }
+    if (!imageCommand) await this.assertActiveModelPolicy(rpc);
 
     let effectiveBehavior = params.streamingBehavior;
     if (this.isStreaming && !isSlash && !effectiveBehavior) {
@@ -798,20 +856,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const beforeNotifications = this.notifications.length;
     const beforeStreaming = this.isStreaming;
 
-    // Optimistic turn only when starting a fresh run for non-slash prompts
+    // Show an immediate turn for normal prompts and the image-only command.
     let optimisticTurnId: string | undefined;
-    if (!beforeStreaming && !isSlash) {
-      const turn = this.aggregator.beginOptimisticTurn(msg, params.images);
+    if (!beforeStreaming && (!isSlash || imageCommand)) {
+      const turn = this.aggregator.beginOptimisticTurn(msg, params.images, imageCommand ? "command" : "user");
       optimisticTurnId = turn.id;
       this.runEpoch++;
-      this.isStreaming = true;
+      if (!imageCommand) this.isStreaming = true;
       this.emitWs({
         type: "turn_upsert",
         sessionKey: this.sessionKey,
         seq: this.nextSeq(),
         turn,
         statusLabel: "运行中",
-        isStreaming: true,
+        isStreaming: this.isStreaming,
         isCompacting: this.isCompacting,
         isRetrying: this.isRetrying
       });
@@ -834,7 +892,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         }
       }
 
-      if (disposition === "handled") {
+      if (disposition === "handled" && !imageCommand) {
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
         const feedback = newNotes.length > 0 ? newNotes.join("\n") : `已执行扩展命令 ${msg.trim()}`;
@@ -880,6 +938,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.touch();
     if (!this.rpc?.isAlive) {
       throw new Error("Pi 进程未运行");
+    }
+    if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
+      await this.rpc.sendCommand({ type: "prompt", message: "/cancel-image" });
+      return { steering: [], followUp: [] };
     }
     const cleared = await this.rpc.sendCommand<{ steering?: string[]; followUp?: string[] }>({
       type: "clear_queue"
@@ -959,6 +1021,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async setModel(provider: string, modelId: string): Promise<SafeModelInfo> {
     this.touch();
     await this.ensureStarted();
+    this.assertModelPolicy({ provider, id: modelId });
     const raw = await this.rpc!.sendCommand<RawPiModel>({ type: "set_model", provider, modelId });
     this.model = sanitizeModelInfo(raw);
     const levelsRes = await this.rpc!.sendCommand<{ levels?: ThinkingLevel[] }>({
@@ -1018,6 +1081,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async compact(customInstructions?: string): Promise<void> {
     this.touch();
     await this.ensureStarted();
+    await this.assertActiveModelPolicy(this.rpc!);
     this.isCompacting = true;
     this.emitStatusPatch();
     try {
@@ -1036,6 +1100,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isCompacting = false;
       this.broadcastSnapshot();
     }
+  }
+
+  private assertModelPolicy(model: RawPiModel): void {
+    if (!allowsStudioModel(model)) throw new Error(ANTIGRAVITY_MODEL_ERROR);
+    if (model.provider === ANTIGRAVITY_PROVIDER && !this.antigravityPolicyReady) throw new Error(ANTIGRAVITY_PERMISSION_ERROR);
+  }
+
+  private async assertActiveModelPolicy(rpc: PiRpcProcess): Promise<void> {
+    const state = await rpc.sendCommand<{ model?: RawPiModel }>({ type: "get_state" });
+    if (state?.model) this.assertModelPolicy(state.model);
   }
 
   applyEnabledModels(enabledModels: string[]): void {

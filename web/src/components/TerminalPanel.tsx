@@ -1,4 +1,5 @@
 import { type ComposerDrafts, useComposerDrafts } from "../lib/composer-drafts";
+import { promptMessage } from "../lib/commands";
 import { uiText, serverText } from "../lib/i18n";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
@@ -202,8 +203,9 @@ function SessionTerminal({
   floatRectRef.current = floatRect;
 
   // Live Console state
-  const { text: consoleInput, sending: sendingConsole } = drafts.get(snapshot.sessionKey);
-  const setConsoleInput = (text: string) => drafts.update(snapshot.sessionKey, { text });
+  const { prompt, sending: sendingConsole } = drafts.get(snapshot.sessionKey);
+  const consoleInput = promptMessage(prompt);
+  const setConsoleInput = (text: string) => drafts.update(snapshot.sessionKey, { prompt: text ? [text] : [] });
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
   const consoleScrollRef = useRef<HTMLDivElement>(null);

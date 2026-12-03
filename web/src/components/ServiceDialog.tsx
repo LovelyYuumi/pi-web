@@ -86,7 +86,7 @@ export function ServiceDialog({ open, onClose, onServiceStopped }: ServiceDialog
       onClose={handleClose}
     >
       <div class="dialog-inner">
-        <h1 id="service-dialog-title" class="dialog-title">{uiText("本地 pi-web 服务状态")}</h1>
+        <h1 id="service-dialog-title" class="dialog-title">{uiText("本地 Pi Studio 服务状态")}</h1>
 
         <ul class="dialog-desc-list">
           <li><strong>{uiText("关闭浏览器标签页")}</strong>{uiText("：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}</li>

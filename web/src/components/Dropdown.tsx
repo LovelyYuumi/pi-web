@@ -1,4 +1,4 @@
-import { uiText } from "../lib/i18n";
+import { thinkingLevelText, uiText } from "../lib/i18n";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
@@ -71,16 +71,6 @@ export function formatContextWindow(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
   return `${Math.round(tokens / 1000)}K`;
 }
-
-const THINKING_SHORT: Record<ThinkingLevel, string> = {
-  off: "关",
-  minimal: "极简",
-  low: "低",
-  medium: "中",
-  high: "高",
-  xhigh: "极高",
-  max: "最大"
-};
 
 const CONTEXT_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: "默认", value: null },
@@ -204,7 +194,7 @@ export function ModelControlPicker({
           onClick={() => setOpen((v) => !v)}
           data-tooltip={
             model
-              ? `${model.provider}/${model.id}${showThinking ? uiText(" · 思考：{0}", uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)) : ""}${ctxText ? uiText(" · 窗口：{0}", ctxText) : ""}`
+              ? `${model.provider}/${model.id}${showThinking ? uiText(" · 思考：{0}", thinkingLevelText(thinkingLevel)) : ""}${ctxText ? uiText(" · 窗口：{0}", ctxText) : ""}`
               : uiText("选择模型与参数")
           }
         >
@@ -215,7 +205,7 @@ export function ModelControlPicker({
               <span class="picker-trigger-dot" aria-hidden="true">·</span>
               <span class="picker-trigger-badge">
                 <GaugeIcon size={11} />
-                <span>{uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)}</span>
+                <span>{thinkingLevelText(thinkingLevel)}</span>
               </span>
             </>
           ) : null}
@@ -287,7 +277,7 @@ export function ModelControlPicker({
             <div class="picker-config-section">
               <div class="picker-config-head">
                 <span class="picker-config-label">{uiText("思考强度")}</span>
-                <span class="picker-config-val">{uiText(THINKING_SHORT[thinkingLevel] || thinkingLevel)}</span>
+                <span class="picker-config-val">{thinkingLevelText(thinkingLevel)}</span>
               </div>
               <div class="picker-seg-row" role="group" aria-label={uiText("思考强度")}>
                 {availableThinkingLevels.map((lvl) => {
@@ -300,7 +290,7 @@ export function ModelControlPicker({
                       aria-pressed={isActive}
                       onClick={() => onSelectThinking(lvl)}
                     >
-                      {uiText(THINKING_SHORT[lvl] || lvl)}
+                      {thinkingLevelText(lvl)}
                     </button>
                   );
                 })}

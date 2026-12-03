@@ -1,5 +1,6 @@
 import { uiText, serverText } from "./i18n";
 import type {
+  AgentSetupAction,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
   ExtensionDialogResponsePayload,
@@ -8,6 +9,7 @@ import type {
   GitFolderStatus,
   HistoricalSessionMeta,
   ImageContent,
+  ImageGenerationSettings,
   ModelConfigPayload,
   NativeDirectoryPickResult,
   ProviderLoginFlowState,
@@ -16,8 +18,16 @@ import type {
   RegisteredProject,
   SafeCustomProviderConfig,
   SessionSnapshot,
+  SessionLibrary,
+  SessionLibraryAction,
+  SessionLocation,
   TerminalSessionInfo,
   ThinkingLevel,
+  ThirdPartyAgentId,
+  ThirdPartyAgentStatus,
+  WebPagePreviewResult,
+  WebBrowserMode,
+  WebToolsStatus,
   WorkspaceFilePreview,
   WorkspaceTreeEntry,
   WsServerMessage,
@@ -78,7 +88,7 @@ async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
     if (res.status === 404 && rawErr === "API route not found") {
       apiErrorListeners.onRouteNotFound?.();
       throw new ApiError(
-        uiText("本地后台服务版本过旧（缺少该接口），请在终端运行 pi-web restart 重启服务后刷新页面"),
+        uiText("本地后台服务版本过旧（缺少该接口），请在终端运行 piw restart 重启服务后刷新页面"),
         404,
         { isRouteNotFound: true }
       );
@@ -137,6 +147,22 @@ export function createProject(payload: {
   return apiFetch("/api/projects", {
     method: "POST",
     body: JSON.stringify(payload)
+  });
+}
+
+export function fetchSessionLibrary(projectId: string, signal?: AbortSignal): Promise<SessionLibrary> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, { signal });
+}
+
+export function manageSession(projectId: string, session: HistoricalSessionMeta, from: SessionLocation, action: SessionLibraryAction): Promise<SessionLibrary> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, {
+    method: "POST", body: JSON.stringify({ folderId: session.folderId, sessionId: session.sessionId, from, action })
+  });
+}
+
+export function cloneProjectSession(projectId: string, session: HistoricalSessionMeta): Promise<{ snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/clone`, {
+    method: "POST", body: JSON.stringify({ folderId: session.folderId, sessionId: session.sessionId })
   });
 }
 
@@ -217,6 +243,10 @@ export function fetchProjectFile(
 ): Promise<WorkspaceFilePreview> {
   const params = new URLSearchParams({ folderId, relPath });
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`);
+}
+
+export function fetchWebPagePreview(url: string, signal?: AbortSignal): Promise<WebPagePreviewResult> {
+  return apiFetch("/api/workbench/page-preview", { method: "POST", body: JSON.stringify({ url }), signal });
 }
 
 export function fetchProjectGit(projectId: string): Promise<{ folders: GitFolderStatus[] }> {
@@ -397,6 +427,38 @@ export function updateModelContextWindow(params: {
     method: "PUT",
     body: JSON.stringify(params)
   });
+}
+
+export function fetchThirdPartyAgents(signal?: AbortSignal): Promise<{ agents: ThirdPartyAgentStatus[] }> {
+  return apiFetch("/api/agents", { signal });
+}
+
+export function updateThirdPartyAgent(
+  agent: ThirdPartyAgentId,
+  action: AgentSetupAction | "cancel",
+  signal?: AbortSignal
+): Promise<{ agents: ThirdPartyAgentStatus[] }> {
+  return apiFetch(`/api/agents/${agent}/${action}`, { method: "POST", signal });
+}
+
+export function fetchWebTools(signal?: AbortSignal): Promise<WebToolsStatus> {
+  return apiFetch("/api/web-tools", { signal });
+}
+
+export function setWebToolsEnabled(enabled: boolean, browserMode?: WebBrowserMode): Promise<WebToolsStatus> {
+  return apiFetch(`/api/web-tools/${enabled ? "enable" : "disable"}`, { method: "POST", body: JSON.stringify({ browserMode }) });
+}
+
+export function fetchImageSettings(refresh = false, signal?: AbortSignal): Promise<ImageGenerationSettings> {
+  return apiFetch(`/api/images/settings${refresh ? "?refresh=1" : ""}`, { signal });
+}
+
+export function setImageModel(model: string): Promise<ImageGenerationSettings> {
+  return apiFetch("/api/images/settings", { method: "PUT", body: JSON.stringify({ model }) });
+}
+
+export function generatedImageUrl(sessionKey: string, path: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionKey)}/generated-image?path=${encodeURIComponent(path)}`;
 }
 
 export function fetchProviders(refresh = false): Promise<{

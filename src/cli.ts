@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
-import { resolvePiBinary } from "./pi/discovery.js";
+import { ensurePiBinary } from "./pi/install.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
   getDaemonLogPath,
@@ -32,8 +32,9 @@ function readPackageVersion(): string {
 }
 
 interface ParsedCli {
-  command: "open" | "status" | "restart" | "stop" | "update" | "help" | "version";
+  command: "open" | "setup" | "status" | "restart" | "stop" | "update" | "help" | "version";
   targetDir: string;
+  implicitTargetDir: boolean;
   noOpen: boolean;
   port?: number;
   preferredPort?: number;
@@ -80,6 +81,9 @@ function parseCliArgs(argv: string[]): ParsedCli {
   } else if (args[0] === "update") {
     command = "update";
     args.shift();
+  } else if (args[0] === "setup") {
+    command = "setup";
+    args.shift();
   }
 
   for (let i = 0; i < args.length; i++) {
@@ -125,17 +129,18 @@ function parseCliArgs(argv: string[]): ParsedCli {
     } else if (a === "--agent-dir") {
       agentDirOverride = args[++i];
     } else if (a.startsWith("-")) {
-      throw new Error(`未知参数：${a}（运行 \`pi-web --help\` 查看支持的选项）`);
+      throw new Error(`未知参数：${a}（运行 \`piw --help\` 查看支持的选项）`);
     } else if (!positionalDir) {
       positionalDir = a;
     } else {
-      throw new Error(`多余的位置参数：${a}（pi-web 一次只接受一个项目目录）`);
+      throw new Error(`多余的位置参数：${a}（piw 一次只接受一个项目目录）`);
     }
   }
 
   return {
     command,
     targetDir: resolve(positionalDir || process.cwd()),
+    implicitTargetDir: !positionalDir,
     noOpen,
     port,
     piBin,
@@ -422,7 +427,7 @@ async function handleStatus(stateDir: string): Promise<number> {
     process.stdout.write(
       renderCard("服务状态", [
         { label: "状态", value: c.muted("未运行") },
-        { label: "启动命令", value: c.brand("pi-web") }
+        { label: "启动命令", value: c.brand("piw") }
       ])
     );
     return 0;
@@ -457,10 +462,10 @@ async function handleStatus(stateDir: string): Promise<number> {
   if (isStale) {
     rows.push({
       label: "版本差异",
-      value: `${c.warn(runningBuildId || "unknown")} → ${c.ok(currentBuildId)}（运行 ${c.brand("pi-web restart")}）`
+      value: `${c.warn(runningBuildId || "unknown")} → ${c.ok(currentBuildId)}（运行 ${c.brand("piw restart")}）`
     });
   }
-  process.stdout.write(renderCard("pi-web 本地服务运行中", rows));
+  process.stdout.write(renderCard("Pi Studio 本地服务运行中", rows));
   if (s.projects.length > 0) {
     process.stdout.write(`${c.bold("项目列表")}\n`);
     for (const p of s.projects) {
@@ -488,7 +493,7 @@ async function handleStop(stateDir: string, force: boolean): Promise<number> {
   const live = await probeLiveDaemon(stateDir);
   if (!live) {
     removeDaemonFiles(undefined, stateDir);
-    process.stdout.write(`${c.muted("pi-web 本地服务当前未运行（已清理残留状态文件）。")}\n`);
+    process.stdout.write(`${c.muted("Pi Studio 本地服务当前未运行（已清理残留状态文件）。")}\n`);
     return 0;
   }
 
@@ -507,7 +512,7 @@ async function handleStop(stateDir: string, force: boolean): Promise<number> {
       process.stdout.write(`  - [${item.status}] ${item.sessionName || item.sessionId}\n`);
     }
     if (!process.stdin.isTTY) {
-      process.stderr.write("停止服务将中断上述任务。非交互终端请使用 `pi-web stop --force` 确认停止。\n");
+      process.stderr.write("停止服务将中断上述任务。非交互终端请使用 `piw stop --force` 确认停止。\n");
       return 1;
     }
     const ok = await promptConfirm("停止服务将中断这些 Pi 任务，确定停止吗？[y/N] ");
@@ -523,7 +528,7 @@ async function handleStop(stateDir: string, force: boolean): Promise<number> {
     process.stderr.write(`${c.err(`停止服务失败：${stopRes.error}`)}\n`);
     return 1;
   }
-  process.stdout.write(`${c.ok("✓")} pi-web 本地服务已停止。\n`);
+  process.stdout.write(`${c.ok("✓")} Pi Studio 本地服务已停止。\n`);
   return 0;
 }
 
@@ -546,7 +551,7 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
         process.stdout.write(`  - [${item.status}] ${item.sessionName || item.sessionId}\n`);
       }
       if (!process.stdin.isTTY) {
-        process.stderr.write("重启服务将中断上述任务。非交互终端请使用 `pi-web restart --force` 确认重启。\n");
+        process.stderr.write("重启服务将中断上述任务。非交互终端请使用 `piw restart --force` 确认重启。\n");
         return 1;
       }
       const ok = await promptConfirm("重启服务将中断这些 Pi 任务，确定重启吗？[y/N] ");
@@ -561,6 +566,7 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
   const nextLive = await withStartupLock(stateDir, async () => {
     const cur = await probeLiveDaemon(stateDir);
     const merged = cur ? mergeParsedWithDaemonInfo(parsed, cur.info) : parsed;
+    if (!cur || parsed.piBin) merged.piBin = (await preparePi(stateDir, merged)).path;
     if (cur) {
       const stopRes = await stopDaemonAndWait(cur, stateDir, effectiveForce);
       if (!stopRes.ok) {
@@ -573,14 +579,14 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
 
   if (!process.stdout.isTTY) {
     process.stdout.write(
-      `pi-web 本地服务已重启（PID ${nextLive.info.pid}，地址：http://127.0.0.1:${nextLive.info.port}）。\n`
+      `Pi Studio 本地服务已重启（PID ${nextLive.info.pid}，地址：http://127.0.0.1:${nextLive.info.port}）。\n`
     );
     return 0;
   }
 
   process.stdout.write(`${renderBanner(version)}\n`);
   process.stdout.write(
-    renderCard(live ? "已重启 pi-web 本地服务" : "已启动 pi-web 本地服务", [
+    renderCard(live ? "已重启 Pi Studio 本地服务" : "已启动 Pi Studio 本地服务", [
       { label: "状态", value: c.ok("● 运行中") },
       { label: "地址", value: c.brand(`http://127.0.0.1:${nextLive.info.port}`) },
       { label: "PID", value: String(nextLive.info.pid) },
@@ -592,7 +598,7 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
 
 function printOpenReady(
   version: string,
-  project: RegisteredProject,
+  project: RegisteredProject | null,
   cleanUrl: string,
   pairingCode: string,
   opts: { openedBrowser: boolean; noOpen: boolean; foreground: boolean }
@@ -600,11 +606,13 @@ function printOpenReady(
   if (!process.stdout.isTTY) {
     // Keep clean parseable output in scripts / non-TTY tests
     if (opts.noOpen) {
-      process.stdout.write(`pi-web 已就绪（项目：${project.name} -> ${project.cwd}）\n`);
+      const detail = project ? `（项目：${project.name} -> ${project.cwd}）` : "";
+      process.stdout.write(`Pi Studio 已就绪${detail}\n`);
       process.stdout.write(`访问地址：${cleanUrl}\n`);
       process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
     } else if (opts.openedBrowser) {
-      process.stdout.write(`已在浏览器打开 pi-web：${cleanUrl}（项目：${project.name}）\n`);
+      const detail = project ? `（项目：${project.name}）` : "";
+      process.stdout.write(`已在浏览器打开 Pi Studio：${cleanUrl}${detail}\n`);
     } else {
       process.stdout.write(`未能自动打开浏览器，请手动访问：${cleanUrl}\n`);
       process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
@@ -613,18 +621,19 @@ function printOpenReady(
   }
 
   process.stdout.write(`${renderBanner(version)}\n`);
+  const projectRows = project ? [{ label: "项目", value: `${c.bold(project.name)} ${c.dim(`(${project.cwd})`)}` }] : [];
   if (opts.openedBrowser) {
     process.stdout.write(
-      renderCard(opts.foreground ? "前台服务已就绪" : "已在浏览器打开项目", [
-        { label: "项目", value: `${c.bold(project.name)} ${c.dim(`(${project.cwd})`)}` },
+      renderCard(opts.foreground ? "前台服务已就绪" : "已在浏览器打开 Pi Studio", [
+        ...projectRows,
         { label: "访问地址", value: c.brand(cleanUrl) },
-        { label: "管理命令", value: c.dim("pi-web status · pi-web stop") }
+        { label: "管理命令", value: c.dim("piw status · piw stop") }
       ])
     );
   } else {
     process.stdout.write(
       renderCard(opts.noOpen ? "服务已就绪（手动访问）" : "未能自动打开浏览器", [
-        { label: "项目", value: `${c.bold(project.name)} ${c.dim(`(${project.cwd})`)}` },
+        ...projectRows,
         { label: "访问地址", value: c.brand(cleanUrl) },
         { label: "一次性配对码", value: `${c.ok(c.bold(pairingCode))} ${c.dim("（60 秒内有效）")}` }
       ])
@@ -632,17 +641,25 @@ function printOpenReady(
   }
 }
 
+function workspaceUrls(url: string, handoffCode: string, projectId?: string) {
+  const project = projectId ? `project=${projectId}` : "";
+  return {
+    cleanUrl: project ? `${url}/#${project}` : `${url}/`,
+    openUrl: `${url}/#code=${encodeURIComponent(handoffCode)}${project ? `&${project}` : ""}`
+  };
+}
+
 async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> {
   const version = readPackageVersion();
   if (!existsSync(parsed.targetDir) || !statSync(parsed.targetDir).isDirectory()) {
     process.stderr.write(
       `${c.err(`错误：目录不存在或不是文件夹：${parsed.targetDir}`)}\n` +
-        `请切换到有效的项目目录或传入正确的路径：${c.brand("pi-web /path/to/project")}\n`
+        `请切换到有效的项目目录或传入正确的路径：${c.brand("piw /path/to/project")}\n`
     );
     return 1;
   }
 
-  const piInfo = resolvePiBinary(parsed.piBin);
+  const piInfo = await preparePi(stateDir, parsed);
   if (piInfo.warning) {
     process.stderr.write(`${c.warn(`提示：${piInfo.warning}`)}\n`);
   }
@@ -660,10 +677,9 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
       stateDir,
       writeStateFiles: true
     });
-    const project = started.runtimes.registerProject(parsed.targetDir);
-    const handoff = started.auth.mintHandoff(project.projectId);
-    const cleanUrl = `${started.url}/#project=${project.projectId}`;
-    const openUrl = `${started.url}/#code=${encodeURIComponent(handoff.handoffCode)}&project=${project.projectId}`;
+    const project = started.runtimes.registerProject(parsed.targetDir, parsed.implicitTargetDir);
+    const handoff = started.auth.mintHandoff(project?.projectId);
+    const { cleanUrl, openUrl } = workspaceUrls(started.url, handoff.handoffCode, project?.projectId);
 
     const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
     printOpenReady(version, project, cleanUrl, handoff.pairingCode, {
@@ -713,37 +729,37 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
       return existing;
     }
     removeDaemonFiles(undefined, stateDir);
-    return spawnDetachedDaemon(parsed, stateDir);
+    return spawnDetachedDaemon({ ...parsed, piBin: piInfo.path }, stateDir);
   });
 
   if (autoRestarted) {
-    process.stdout.write(`${c.ok("✓")} 检测到本地 pi-web 代码已更新，已自动重启后台服务。\n`);
+    process.stdout.write(`${c.ok("✓")} 检测到本地 Pi Studio 构建已更新，已自动重启后台服务。\n`);
   } else if (deferredUpdateBusyCount > 0) {
     process.stdout.write(
-      `${c.warn(`提示：检测到本地 pi-web 代码已更新，但当前仍有 ${deferredUpdateBusyCount} 个运行中任务，暂保留旧后台服务；任务完成后请运行 \`pi-web restart\`。`)}\n`
+      `${c.warn(`提示：检测到本地 Pi Studio 构建已更新，但当前仍有 ${deferredUpdateBusyCount} 个运行中任务，暂保留旧后台服务；任务完成后请运行 \`piw restart\`。`)}\n`
     );
   }
 
   const openRes = await internalRequest<{
-    project: RegisteredProject;
+    project: RegisteredProject | null;
     handoffCode: string;
     pairingCode: string;
     url: string;
     error?: string;
   }>(live.info.port, live.token, "POST", "/internal/open-project", {
-    cwd: parsed.targetDir
+    cwd: parsed.targetDir,
+    implicit: parsed.implicitTargetDir
   });
 
-  if (openRes.status !== 200 || !openRes.data?.project) {
+  if (openRes.status !== 200 || !openRes.data?.handoffCode) {
     process.stderr.write(`${c.err(`打开项目失败：${openRes.data?.error || openRes.status}`)}\n`);
     return 1;
   }
 
   const { project, handoffCode, pairingCode, url } = openRes.data;
-  const cleanUrl = `${url}/#project=${project.projectId}`;
-  const openUrl = `${url}/#code=${encodeURIComponent(handoffCode)}&project=${project.projectId}`;
+  const { cleanUrl, openUrl } = workspaceUrls(url, handoffCode, project?.projectId);
 
-  if (project.trustNotice?.status === "untrusted_skipped") {
+  if (project?.trustNotice?.status === "untrusted_skipped") {
     process.stdout.write(`${c.warn(`提示：${project.trustNotice.message}`)}\n`);
   }
 
@@ -754,6 +770,13 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
     foreground: false
   });
   return 0;
+}
+
+function preparePi(stateDir: string, { piBin, offline }: ParsedCli) {
+  return ensurePiBinary(stateDir, {
+    piBin, offline,
+    onInstall: () => process.stderr.write("未安装 Pi CLI，正在下载并校验官方 Pi 发布包…\n")
+  });
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
@@ -792,7 +815,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
             await handleRestart({ ...parsed, force: false }, stateDir);
           } else {
             process.stdout.write(
-              `${c.warn(`提示：当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`pi-web restart\`。`)}\n`
+              `${c.warn(`提示：当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`piw restart\`。`)}\n`
             );
           }
         }
@@ -802,6 +825,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
 
   const stateDir = resolveStateDir();
+  if (parsed.command === "setup") {
+    const pi = await preparePi(stateDir, parsed);
+    process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);
+    return 0;
+  }
   if (parsed.command === "status") {
     return handleStatus(stateDir);
   }

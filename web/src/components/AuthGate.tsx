@@ -31,7 +31,7 @@ export function AuthGate({ initialError, onExchange }: AuthGateProps) {
       <section class="auth-card" aria-labelledby="auth-heading">
         <div class="brand-title auth-brand"><img class="brand-mark" src="/favicon.svg" alt="" />Pi Studio</div>
         <h1 id="auth-heading">{uiText("连接本机工作台")}</h1>
-        <p>{uiText("在项目目录的终端中运行 ")}<code>pi-web</code>{uiText("。浏览器会自动打开，也可以在这里输入终端显示的配对码。")}</p>
+        <p>{uiText("在项目目录的终端中运行 ")}<code>piw</code>{uiText("。浏览器会自动打开，也可以在这里输入终端显示的配对码。")}</p>
         <LanguageSelect />
         <form onSubmit={submit} class="pair-form">
           <label for="pair-code">{uiText("一次性配对码")}</label>

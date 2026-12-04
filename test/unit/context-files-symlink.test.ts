@@ -38,7 +38,9 @@ describe("context-files safe global symlink handling", () => {
     mkdirSync(agentDir, { recursive: true });
     mkdirSync(dotfilesDir, { recursive: true });
     writeFileSync(realAgents, "# Initial Rule\nAlways verify.", "utf8");
-    chmodSync(realAgents, 0o644);
+    if (process.platform !== "win32") {
+      chmodSync(realAgents, 0o644);
+    }
     symlinkSync(realAgents, linkAgents);
 
     const payload = listContextFiles(agentDir);
@@ -57,7 +59,9 @@ describe("context-files safe global symlink handling", () => {
     expect(updated.content).toBe("# Updated Rule\nBe thorough.");
     expect(readFileSync(realAgents, "utf8")).toBe("# Updated Rule\nBe thorough.");
     expect(lstatSync(linkAgents).isSymbolicLink()).toBe(true);
-    expect(statSync(realAgents).mode & 0o777).toBe(0o644);
+    if (process.platform !== "win32") {
+      expect(statSync(realAgents).mode & 0o777).toBe(0o644);
+    }
   });
 
   it("does not mark AGENTS.md as effective when AGENTS.override.md exists as a blocked symlink", () => {

@@ -70,10 +70,15 @@ describe("session-export parser, redaction, workspace save, and extension behavi
     const disk = readFileSync(saved.absPath, "utf8");
     expect(disk).not.toContain("sk-1234567890abcdefghijklmnop");
     expect(disk).toContain("[REDACTED]");
-    expect(statSync(saved.absPath).mode & 0o777).toBe(0o644);
-    chmodSync(saved.absPath, 0o640);
+    if (process.platform !== "win32") {
+      expect(statSync(saved.absPath).mode & 0o777).toBe(0o644);
+      chmodSync(saved.absPath, 0o640);
+    }
     saveExportMarkdownToWorkspace(ws, "# Handoff 2");
-    expect(statSync(saved.absPath).mode & 0o777).toBe(0o640);
+    expect(readFileSync(saved.absPath, "utf8")).toBe("# Handoff 2");
+    if (process.platform !== "win32") {
+      expect(statSync(saved.absPath).mode & 0o777).toBe(0o640);
+    }
 
     const custom = saveExportMarkdownToWorkspace(ws, "# Custom", "notes/next.md");
     expect(custom.relPath).toBe("notes/next.md");

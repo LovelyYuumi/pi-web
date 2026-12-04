@@ -172,7 +172,7 @@ export function DirtySaveBar({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         const el = barRef.current;
-        if (!el || el.closest("[hidden]") || document.querySelector("dialog[open]")) return;
+        if (!el || el.closest("[hidden]") || document.querySelector("dialog[open]:not(.askq-dock)")) return;
         e.preventDefault();
         if (!saving) onSave();
       }

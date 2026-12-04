@@ -1,4 +1,5 @@
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
+import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isSessionLoaded } from "@shared/types";
 import type {
@@ -20,7 +21,6 @@ import { Composer } from "./components/Composer";
 import { HeaderBar } from "./components/HeaderBar";
 import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
-import { ConfigWorkspace } from "./components/config/ConfigWorkspace";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
@@ -87,7 +87,8 @@ import {
 } from "./lib/api";
 import { workspaceFile } from "@shared/workspace-path";
 import { matchAppShortcut } from "./lib/shortcuts";
-import { applySessionEvent, applySessionSnapshot } from "./lib/session-updates";
+import { applySessionSnapshot } from "./lib/session-updates";
+import { SessionViewStore } from "./lib/session-view-store";
 import { deriveSessionFileChanges } from "./lib/turn-file-ui";
 import { useWorkspaceLayout } from "./lib/workspace-layout";
 import { notifyTask } from "./lib/task-notification";
@@ -163,7 +164,10 @@ export function App() {
   const removedSessionKey = useRef("");
   const displayedSessionKey = useRef("");
   const [loadingSessions, setLoadingSessions] = useState(false);
-  const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
+  const [sessionView] = useState(() => new SessionViewStore());
+  const snapshot = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace);
+  const setSnapshot = sessionView.setSnapshot;
+  useLayoutEffect(() => () => sessionView.dispose(), [sessionView]);
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const {
     sidebarIsDrawer, phoneLayout, sidebarOpen, setSidebarOpen, closeDrawer,
@@ -178,6 +182,7 @@ export function App() {
     mode: "create"
   });
   const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">("chat");
+  const [configModule, setConfigModule] = useState<typeof import("./components/config/ConfigWorkspace")>();
   const [configPanel, setConfigPanel] = useState<ConfigPanelId>("appearance");
   const openConfigPanel = (panel: ConfigPanelId) => {
     closeDrawer();
@@ -331,6 +336,20 @@ export function App() {
   );
 
   useEffect(() => {
+    if (workspaceView !== "config" || configModule) return;
+    let active = true;
+    void import("./components/config/ConfigWorkspace").then(module => {
+      if (active) setConfigModule(module);
+    }, () => {
+      if (active) {
+        setWorkspaceView("chat");
+        pushToast(uiText("配置中心加载失败，请重试。"), "error");
+      }
+    });
+    return () => { active = false; };
+  }, [workspaceView, configModule, pushToast]);
+
+  useEffect(() => {
     const timers = toastTimersRef.current;
     return () => {
       for (const t of timers.values()) {
@@ -467,20 +486,20 @@ export function App() {
       const isInsideTerminal = Boolean(target?.closest(".terminal-host"));
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (phoneLayout && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
-          !document.querySelector("dialog[open]") && !target?.matches("input, textarea")) {
+          !document.querySelector("dialog[open]:not(.askq-dock)") && !target?.matches("input, textarea")) {
         e.preventDefault();
-        setWorkbenchOpen(false);
+        if (confirmDiscardWorkbenchEdits()) setWorkbenchOpen(false);
         return;
       }
       const action = matchAppShortcut(e, { isInsideTerminal });
       if (!action) return;
-      if (action !== "show_shortcuts" && document.querySelector("dialog[open]:not(.navigation-drawer)")) return;
+      if (action !== "show_shortcuts" && document.querySelector("dialog[open]:not(.navigation-drawer):not(.askq-dock)")) return;
 
       e.preventDefault();
       if (action === "toggle_sidebar") {
         setSidebarOpen((prev) => !prev);
       } else if (action === "toggle_workbench") {
-        setWorkbenchOpen(!workbenchOpen);
+        if (!workbenchOpen || confirmDiscardWorkbenchEdits()) setWorkbenchOpen(!workbenchOpen);
       } else if (action === "maximize_workbench") {
         toggleWorkbenchMaximize();
       } else if (action === "toggle_terminal") {
@@ -488,7 +507,7 @@ export function App() {
           setTerminalMinimized((m) => !m);
         } else {
           if (workbenchOpen && wbTerminalActive) {
-            setWorkbenchOpen(false);
+            if (confirmDiscardWorkbenchEdits()) setWorkbenchOpen(false);
           } else {
             setWorkbenchOpen(true);
             setWbOpenReq({ type: "terminal", seq: ++wbReqSeqRef.current });
@@ -513,7 +532,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark]);
+  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel]);
 
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
@@ -524,7 +543,16 @@ export function App() {
     });
   }, [osDark]);
 
-  const toggleWorkbench = () => setWorkbenchOpen(!workbenchOpen);
+  const workbenchDirtyRef = useRef(false);
+  const confirmDiscardWorkbenchEdits = useCallback((): boolean => {
+    if (!workbenchDirtyRef.current) return true;
+    return window.confirm(uiText("右侧工作台有未保存的文件修改，确定放弃修改并继续吗？"));
+  }, []);
+
+  const toggleWorkbench = () => {
+    if (workbenchOpen && !confirmDiscardWorkbenchEdits()) return;
+    setWorkbenchOpen(!workbenchOpen);
+  };
 
   const refreshAllProjectsAndSessions = useCallback(async () => {
     setLoadingSessions(true);
@@ -801,7 +829,7 @@ export function App() {
           });
           return;
         }
-        setSnapshot((current) => applySessionEvent(current, msg));
+        sessionView.applyEvent(msg);
         if (msg.type === "state_patch" && !msg.patch.isStreaming && currentProjectId) {
           void refreshSessionsList(currentProjectId);
         } else if (msg.type === "extension_ui") {
@@ -844,6 +872,7 @@ export function App() {
     open: () => Promise<{ snapshot: SessionSnapshot }>,
     errorMessage: string
   ) => {
+    if (projectId !== currentProjectId && !confirmDiscardWorkbenchEdits()) return;
     const seq = ++navigationSeqRef.current;
     try {
       const { snapshot: next } = await open();
@@ -1315,18 +1344,30 @@ export function App() {
 
   const startResizeWorkbench = (e: PointerEvent) => {
     e.preventDefault();
+    const shell = shellRef.current;
+    if (!shell) return;
     const startX = e.clientX;
-    const startW = shellRef.current?.querySelector(".workbench-pane")?.getBoundingClientRect().width ?? workbenchWidth;
+    const startW = shell.querySelector(".workbench-pane")?.getBoundingClientRect().width ?? workbenchWidth;
     const handle = e.currentTarget as HTMLElement;
     let width = startW;
+    let frame: number | undefined;
+    const renderWidth = () => {
+      frame = undefined;
+      shell.style.setProperty("--wb-width", `${width}px`);
+    };
     handle.setPointerCapture(e.pointerId);
     const onMove = (ev: PointerEvent) => {
       width = Math.round(Math.max(280, Math.min(740, startW + startX - ev.clientX)));
-      setWorkbenchWidth(width);
+      frame ??= requestAnimationFrame(renderWidth);
     };
     const onEnd = () => {
       handle.removeEventListener("pointermove", onMove);
       handle.removeEventListener("lostpointercapture", onEnd);
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        renderWidth();
+      }
+      setWorkbenchWidth(width);
       try {
         localStorage.setItem(WB_WIDTH_STORAGE_KEY, String(width));
       } catch {
@@ -1676,7 +1717,7 @@ export function App() {
           projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
           projectFolders={currentProject?.folders}
-          turns={snapshot.turns}
+          sessionView={sessionView}
           hasExpandedOverview={showFloatingOverview && !overviewHidden}
           overviewSlot={showFloatingOverview ? (
             <SessionOverviewCard
@@ -1829,16 +1870,30 @@ export function App() {
               setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
             }
             onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
+            onAddToChat={(refText) => {
+              if (!snapshot?.sessionKey) return;
+              setExternalDraft({
+                sessionKey: snapshot.sessionKey,
+                text: refText,
+                seq: ++draftSeqRef.current,
+                append: true
+              });
+              pushToast(uiText("已添加到聊天输入框"), "info");
+            }}
             maximized={workbenchMaximized && !phoneLayout}
             canMaximize={!phoneLayout}
             onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
+            onDirtyStateChange={(dirty) => {
+              workbenchDirtyRef.current = dirty;
+            }}
             onPreviewImages={openImageLightbox}
           />
         </>
       ) : null}
 
       <TerminalPanel
+        sessionView={sessionView}
         palette={appearance.palette}
         project={currentProject}
         snapshot={snapshot}
@@ -1940,7 +1995,7 @@ export function App() {
         onDeleteProject={handleDeleteProject}
       />
 
-      <ConfigWorkspace
+      {configModule ? <configModule.ConfigWorkspace
         open={workspaceView === "config"}
         activePanel={configPanel}
         onSelectPanel={setConfigPanel}
@@ -1985,7 +2040,7 @@ export function App() {
         activeProject={activeProjectSummary}
         projectTrustStatus={currentProject?.trustNotice}
         onNotify={pushToast}
-      />
+      /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <ImageLightbox state={lightbox} onClose={() => setLightbox(null)} onNotify={pushToast} />
     </div>

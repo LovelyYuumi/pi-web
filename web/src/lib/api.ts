@@ -258,6 +258,43 @@ export function fetchProjectFile(
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`);
 }
 
+export async function pollProjectFile(
+  projectId: string,
+  folderId: string,
+  relPath: string,
+  sinceMtimeMs: number,
+  sinceSize?: number
+): Promise<WorkspaceFilePreview | null> {
+  const params = new URLSearchParams({
+    folderId,
+    relPath,
+    sinceMtimeMs: String(sinceMtimeMs),
+    ...(typeof sinceSize === "number" && Number.isFinite(sinceSize) ? { sinceSize: String(sinceSize) } : {})
+  });
+  const res = await apiFetch<WorkspaceFilePreview | { unchanged: true; mtimeMs: number; size?: number }>(
+    `/api/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`
+  );
+  if ("unchanged" in res && res.unchanged) return null;
+  return res as WorkspaceFilePreview;
+}
+
+export function saveProjectFile(
+  projectId: string,
+  payload: {
+    folderId: string;
+    relPath: string;
+    content: string;
+    expectedMtimeMs?: number;
+    expectedSize?: number;
+    force?: boolean;
+  }
+): Promise<WorkspaceFilePreview> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file`, {
+    method: "PUT",
+    body: JSON.stringify(payload)
+  });
+}
+
 export function createProjectPreviewSession(
   projectId: string,
   folderId: string,

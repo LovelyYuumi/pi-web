@@ -321,14 +321,33 @@ function ensureSessionFile() {
   fs.mkdirSync(sessionDir, { recursive: true });
   const ts = new Date().toISOString().replace(/[:.]/g, "-");
   sessionFile = sessionFile || path.join(sessionDir, `${ts}_${sessionId}.jsonl`);
+  const nowIso = new Date().toISOString();
   const header = {
     type: "session",
     version: 3,
     id: sessionId,
-    timestamp: new Date().toISOString(),
+    timestamp: nowIso,
     cwd
   };
-  fs.writeFileSync(sessionFile, `${JSON.stringify(header)}\n`, "utf8");
+  let initialLines = `${JSON.stringify(header)}\n`;
+  const scopeProjectId =
+    typeof process.env.PI_STUDIO_PROJECT_ID === "string"
+      ? process.env.PI_STUDIO_PROJECT_ID.trim()
+      : "";
+  if (scopeProjectId) {
+    const scopeId = crypto.randomUUID().slice(0, 8);
+    leafId = scopeId;
+    const scopeEntry = {
+      type: "custom",
+      customType: "pi-studio:project",
+      id: scopeId,
+      parentId: null,
+      timestamp: nowIso,
+      data: { projectId: scopeProjectId }
+    };
+    initialLines += `${JSON.stringify(scopeEntry)}\n`;
+  }
+  fs.writeFileSync(sessionFile, initialLines, "utf8");
   persisted = true;
 }
 
@@ -991,6 +1010,32 @@ async function handleCommand(cmd) {
       if (persisted) appendSessionEntry({ type: "session_info", name });
       out({ type: "session_info_changed", name });
       return ok();
+    }
+    case "clone": {
+      const clonedId = crypto.randomUUID();
+      const ts = new Date().toISOString().replace(/[:.]/g, "-");
+      const targetFile = path.join(sessionDir, `${ts}_${clonedId}.jsonl`);
+      fs.mkdirSync(sessionDir, { recursive: true });
+      const existingLines =
+        sessionFile && fs.existsSync(sessionFile)
+          ? fs.readFileSync(sessionFile, "utf8").split("\n").filter((l) => l.trim())
+          : [];
+      const rewritten = existingLines.map((raw, idx) => {
+        if (idx === 0) {
+          try {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.type === "session") {
+              return JSON.stringify({ ...parsed, id: clonedId, timestamp: new Date().toISOString() });
+            }
+          } catch {}
+        }
+        return raw;
+      });
+      fs.writeFileSync(targetFile, rewritten.length ? `${rewritten.join("\n")}\n` : "", "utf8");
+      sessionId = clonedId;
+      sessionFile = targetFile;
+      persisted = true;
+      return ok({ cancelled: false });
     }
     case "compact": {
       isCompacting = true;

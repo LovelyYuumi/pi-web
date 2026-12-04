@@ -113,6 +113,7 @@ it("restores archived and legacy trash sessions, and permanently deletes only th
   expect(existsSync(join(nativeDir, "copy.jsonl"))).toBe(false);
   expect(existsSync(join(nativeDir, "record.jsonl"))).toBe(true);
   expect(server.runtimes.getRuntime(record.sessionKey)).toBeDefined();
-  expect(invalidations).toEqual([project.projectId, sharedProject.projectId]);
-  expect(server.runtimes.listSessionsForProject(sharedProject.projectId)).toMatchObject([{ fileName: "record.jsonl", isLoaded: false }]);
+  expect(invalidations).toEqual([project.projectId]);
+  expect(server.runtimes.listSessionsForProject(sharedProject.projectId)).toEqual([]);
+  expect(server.runtimes.listSessionsForProject(project.projectId)).toMatchObject([{ fileName: "record.jsonl", isLoaded: true }]);
 });

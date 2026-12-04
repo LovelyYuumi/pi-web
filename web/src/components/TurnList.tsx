@@ -1,7 +1,9 @@
 import type { ComponentChildren } from "preact";
+import { useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
-import { useEffect, useRef, useState } from "preact/hooks";
-import type { Turn, TurnFileChangeSummary } from "@shared/types";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { TurnFileChangeSummary } from "@shared/types";
+import type { SessionViewStore } from "../lib/session-view-store";
 import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
@@ -13,7 +15,7 @@ interface TurnListProps {
   projectName: string;
   cwd: string;
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
-  turns: Turn[];
+  sessionView: SessionViewStore;
   overviewSlot?: ComponentChildren;
   hasExpandedOverview?: boolean;
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
@@ -57,7 +59,7 @@ export function TurnList({
   projectName,
   cwd,
   projectFolders,
-  turns,
+  sessionView,
   overviewSlot,
   hasExpandedOverview = false,
   onOpenFile,
@@ -68,6 +70,7 @@ export function TurnList({
   onOpenAnswerLink,
   onPreviewImages
 }: TurnListProps) {
+  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getTurns);
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -145,32 +148,31 @@ export function TurnList({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    const column = el?.firstElementChild;
+    if (!el || !column || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!programmaticScrollRef.current && nearBottomRef.current && el.querySelector("[data-turn-id]")) {
+      if (!programmaticScrollRef.current && nearBottomRef.current && column.firstElementChild?.hasAttribute("data-turn-id")) {
         el.scrollTop = el.scrollHeight;
       }
     });
     ro.observe(el);
+    ro.observe(column);
     return () => ro.disconnect();
   }, []);
 
   const lastTurn = turns[turns.length - 1];
-  const lastFileSig = lastTurn?.fileChanges?.map((f) => `${f.path}:${f.reverted ? 1 : 0}`).join(",") ?? "";
-  const lastSignature = lastTurn
-    ? `${lastTurn.id}:${lastTurn.assistantText.length}:${lastTurn.status}:${lastTurn.toolCalls.length}:${lastTurn.liveStatusText}:${lastFileSig}`
-    : "empty";
+  const needsScrollFallback = typeof ResizeObserver === "undefined";
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !lastTurn) return;
     if (!programmaticScrollRef.current && nearBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
+      if (needsScrollFallback) el.scrollTop = el.scrollHeight;
       setActiveTurnId(lastTurn.id);
     } else if (!activeTurnId) {
       setActiveTurnId(lastTurn.id);
     }
-  }, [turns.length, lastSignature]);
+  }, [turns.length, lastTurn?.id, needsScrollFallback ? lastTurn : null]);
 
   const scrollToLatest = async () => {
     const el = scrollRef.current;
@@ -189,7 +191,7 @@ export function TurnList({
     checkNearBottom();
   };
 
-  const jumpToTurn = async (turnId: string) => {
+  const jumpToTurn = useCallback(async (turnId: string) => {
     const el = scrollRef.current;
     if (!el) return;
     const findTarget = () => el.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
@@ -227,7 +229,7 @@ export function TurnList({
     programmaticScrollRef.current = false;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottomRef.current = distance <= 72;
-    setShowJumpBtn(!nearBottomRef.current && turns.length > 0);
+    setShowJumpBtn(!nearBottomRef.current);
     setActiveTurnId(turnId);
 
     setHighlightedTurnId(turnId);
@@ -238,7 +240,7 @@ export function TurnList({
       setHighlightedTurnId("");
       highlightTimerRef.current = null;
     }, 1100);
-  };
+  }, []);
 
   const deferCutoff = Math.max(0, turns.length - 6);
   const showRail = railAllowed && turns.length >= 2;
@@ -251,9 +253,9 @@ export function TurnList({
     >
       {showRail ? (
         <ConversationRail
-          turns={turns}
+          sessionView={sessionView}
           activeTurnId={activeTurnId || (lastTurn?.id ?? "")}
-          onJumpToTurn={(id) => void jumpToTurn(id)}
+          onJumpToTurn={jumpToTurn}
         />
       ) : null}
 

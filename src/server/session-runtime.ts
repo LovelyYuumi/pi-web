@@ -89,6 +89,7 @@ const MAX_REQUEST_CACHE = 200;
 const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
 const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", import.meta.url));
+const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
 const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
@@ -348,11 +349,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         "--extension",
         grillMeExtension,
         "--extension",
+        projectSessionScopeExtension,
+        "--extension",
         turnFileTrackerExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
       ],
       extraEnv: {
         PI_STUDIO_ASK_QUESTION: "1",
+        PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch)

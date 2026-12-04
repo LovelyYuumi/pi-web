@@ -125,6 +125,31 @@ textarea.clean-input:focus-visible {
   display: none;
 }
 
+/* Keep Chat DOM mounted (preserving drafts, scroll & WS state) while ConfigWorkspace owns viewport */
+.app-shell.config-open {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.app-shell.config-open > .sidebar,
+.app-shell.config-open > .main-pane,
+.app-shell.config-open > .workbench-resizer,
+.app-shell.config-open > .workbench-pane {
+  display: none !important;
+}
+
+.app-shell.config-open > .config-ws-host {
+  grid-column: 1;
+  grid-row: 1;
+  height: 100dvh;
+  container-type: inline-size;
+  container-name: config-ws;
+  min-width: 0;
+}
+
+.config-ws-host[hidden] {
+  display: none !important;
+}
+
 .app-shell.archive-open {
   grid-template-columns: 268px minmax(0, 1fr);
 }
@@ -4524,12 +4549,49 @@ progress.ctx-progress-ring::-moz-progress-bar {
 
 .wb-tree-menu {
   margin: 0;
+  min-width: 178px;
+  padding: 5px;
 }
 
-.wb-tree-menu > button {
+.wb-tree-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-tree-menu-group > button {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wb-tree-menu-group > button:hover {
+  background: var(--bg-subtle);
+  color: var(--text-ink);
+}
+
+.wb-tree-menu-group > button:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: -1px;
+  background: var(--bg-subtle);
+  color: var(--text-ink);
+}
+
+.wb-tree-menu-group > hr.wb-menu-sep {
+  border: 0;
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-color);
 }
 
 .wb-tree-root-btn {
@@ -4903,6 +4965,106 @@ progress.ctx-progress-ring::-moz-progress-bar {
   min-width: max-content;
   width: 100%;
   padding: 8px 16px 8px 0;
+}
+
+.wb-editor-wrap {
+  display: flex;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--code-bg);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: 1.52;
+}
+
+.wb-editor-gutter {
+  flex: 0 0 auto;
+  min-width: 48px;
+  padding: 10px 8px 10px 6px;
+  border-right: 1px solid var(--border-color);
+  background: var(--code-bg);
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-editor-gutter-line {
+  height: calc(var(--code-font-size) * 1.52);
+  line-height: calc(var(--code-font-size) * 1.52);
+}
+
+.wb-code-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 100%;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-ink);
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: calc(var(--code-font-size) * 1.52);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+.wb-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.wb-edit-banner.is-warn {
+  background: var(--warn-soft);
+  color: var(--text-ink);
+}
+
+.wb-edit-banner.is-info {
+  background: var(--accent-soft);
+  color: var(--text-ink);
+}
+
+.wb-edit-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wb-dirty-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+  flex-shrink: 0;
+}
+
+.wb-tab-dirty-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  margin-left: 4px;
+  vertical-align: middle;
 }
 
 .wb-code-line,
@@ -8605,36 +8767,27 @@ dialog.image-lightbox[open]:where(:not([data-closing]))::backdrop {
 }
 
 /* ============================================================================
-   Ask Question Modal (<dialog> + Accessible Radio/Checkbox Form)
+   Ask Question Non-Modal Above-Composer Dock (<dialog> + Radio/Checkbox Form)
    ============================================================================ */
-dialog.askq-modal {
-  margin: auto;
+dialog.askq-dock {
+  position: static;
+  inset: auto;
+  width: min(100%, 700px);
+  max-width: 100%;
+  margin: 0 auto 10px;
   padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-strong));
+  border-radius: 14px;
   background: var(--bg-surface);
   color: var(--text-main);
-  width: min(560px, calc(100vw - 28px));
-  max-width: calc(100vw - 28px);
-  max-height: min(680px, calc(100dvh - 32px));
-  box-shadow: var(--shadow-lg);
+  max-height: min(420px, 48dvh);
+  box-shadow: var(--shadow-popover);
 }
 
-dialog.askq-modal[open] {
+dialog.askq-dock[open] {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-dialog.askq-modal:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.askq-modal::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: color-mix(in srgb, #0f172a 42%, transparent);
-  backdrop-filter: blur(4px);
 }
 
 .askq-header {
@@ -8642,7 +8795,7 @@ dialog.askq-modal::backdrop {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 16px 18px 12px;
+  padding: 12px 16px 10px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-canvas);
 }
@@ -8650,7 +8803,7 @@ dialog.askq-modal::backdrop {
 .askq-header-main {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -8665,7 +8818,7 @@ dialog.askq-modal::backdrop {
 
 .askq-title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
   color: var(--text-ink);
@@ -8684,7 +8837,7 @@ dialog.askq-modal::backdrop {
 }
 
 .askq-progress {
-  padding: 8px 18px;
+  padding: 7px 16px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-rail);
   overflow-x: auto;
@@ -8750,7 +8903,7 @@ dialog.askq-modal::backdrop {
 }
 
 .askq-body {
-  padding: 16px 18px 8px;
+  padding: 12px 16px 6px;
   overflow-y: auto;
   flex: 1 1 auto;
   overscroll-behavior: contain;
@@ -8914,8 +9067,8 @@ dialog.askq-modal::backdrop {
 }
 
 .askq-error {
-  min-height: 20px;
-  padding: 2px 18px 6px;
+  min-height: 18px;
+  padding: 2px 16px 4px;
   font-size: 12.5px;
   color: var(--danger);
 }
@@ -8925,7 +9078,7 @@ dialog.askq-modal::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 18px;
+  padding: 10px 16px;
   border-top: 1px solid var(--border-color);
   background: var(--bg-canvas);
 }
@@ -9022,10 +9175,8 @@ dialog.askq-modal::backdrop {
 }
 
 @media (max-width: 600px) {
-  dialog.askq-modal {
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    max-height: calc(100dvh - 16px);
-    border-radius: 14px;
+  dialog.askq-dock {
+    max-height: min(380px, 52dvh);
+    border-radius: 12px;
   }
 }

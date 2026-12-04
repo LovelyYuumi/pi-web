@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
 import { applySessionEvent, applySessionSnapshot } from "../../web/src/lib/session-updates.js";
+import { SessionViewStore } from "../../web/src/lib/session-view-store.js";
 
 const current: SessionSnapshot = {
   sessionKey: "a", sessionId: "a", projectId: "p", projectName: "project", cwd: "/project",
@@ -50,5 +51,101 @@ describe("session snapshots and ordered updates", () => {
     });
     for (const event of updates) expect(applySessionEvent(latest, event)).toBe(latest);
     expect(applySessionEvent(latest, { type: "state_patch", seq: 11, sessionKey: "a", patch: { processState: "ready" } })).toBe(latest);
+  });
+});
+
+describe("streaming view notifications", () => {
+  let paint: (() => void) | undefined;
+  beforeEach(() => {
+    paint = undefined;
+    vi.stubGlobal("requestAnimationFrame", vi.fn((callback: () => void) => { paint = callback; return 1; }));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn(() => { paint = undefined; }));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const delta = (seq: number, text: string, turnId = "turn"): WsServerMessage => ({
+    type: "turn_delta", sessionKey: "a", seq, turnId, field: "assistantText", delta: text
+  });
+
+  it("paints a burst once and keeps unrelated workspace state and turns stable", () => {
+    const store = new SessionViewStore();
+    const older = { ...current.turns[0]!, id: "older" };
+    const initial = { ...current, turns: [older, ...current.turns] };
+    store.setSnapshot(initial);
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+
+    for (let seq = 11; seq <= 50; seq++) store.applyEvent(delta(seq, "."));
+    store.applyEvent(delta(49, "duplicate"));
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+    paint!();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getTurns()[1]?.assistantText).toBe("ab" + ".".repeat(40));
+    expect(store.getWorkspace()).toBe(initial);
+    expect(store.getTurns()[0]).toBe(older);
+
+    store.applyEvent(delta(51, " update", "older"));
+    expect(store.getTurns()[0]?.assistantText).toBe("ab update");
+    unsubscribe();
+    paint!();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("orders HTTP snapshots, control events and session switches even with a suspended frame", () => {
+    const store = new SessionViewStore();
+    store.setSnapshot(current);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.applyEvent(delta(11, "c"));
+    store.setSnapshot(latest => applySessionSnapshot(latest, current));
+    expect(listener).not.toHaveBeenCalled();
+    store.applyEvent({ type: "dialog_request", sessionKey: "a", seq: 12,
+      dialog: { id: "q", method: "confirm", title: "Continue?", message: "Ready?", createdAt: 0 } });
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getWorkspace()?.turns[0]?.assistantText).toBe("abc");
+    expect(store.getWorkspace()?.pendingDialogs[0]?.id).toBe("q");
+    expect(paint).toBeUndefined();
+
+    store.applyEvent(delta(13, "d"));
+    const enriched = { ...current, seq: 13, turns: store.getTurns(), sessionName: "Updated" };
+    store.applyEvent({ type: "snapshot", sessionKey: "a", snapshot: enriched });
+    expect(store.getWorkspace()).toBe(enriched);
+    expect(paint).toBeUndefined();
+    store.applyEvent(delta(14, "e"));
+    const other = { ...current, sessionKey: "b", turns: [] };
+    store.setSnapshot(other);
+    store.applyEvent(delta(15, "old session"));
+    expect(store.getWorkspace()).toBe(other);
+    expect(store.getTurns()).toBe(other.turns);
+    expect(paint).toBeUndefined();
+
+    store.setSnapshot(current);
+    store.applyEvent(delta(16, "f"));
+    store.dispose();
+    expect(paint).toBeUndefined();
+  });
+
+  it("coalesces live tool updates and immediately delivers the finished state", () => {
+    const store = new SessionViewStore();
+    store.setSnapshot(current);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const upsert = {
+      type: "turn_upsert", sessionKey: "a", seq: 11, turn: current.turns[0]!,
+      statusLabel: "运行中", isStreaming: true, isCompacting: false, isRetrying: false
+    } as const;
+    store.applyEvent(upsert);
+    store.applyEvent({ ...upsert, seq: 12, turn: { ...upsert.turn, liveStatusText: "Writing" } });
+    expect(requestAnimationFrame).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+    paint!();
+    expect(store.getWorkspace()?.turns[0]?.liveStatusText).toBe("Writing");
+    store.applyEvent(delta(13, "c"));
+    store.applyEvent({ ...upsert, seq: 14, turn: { ...upsert.turn, status: "completed", assistantText: "abc" },
+      statusLabel: "已完成", isStreaming: false, sessionFileChanges: [] });
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(store.getWorkspace()).toMatchObject({ seq: 14, isStreaming: false, sessionFileChanges: [] });
+    expect(paint).toBeUndefined();
   });
 });

@@ -1,3 +1,4 @@
+import "../../styles/config.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload } from "@shared/types";
 import type { AppearancePrefs } from "../../lib/appearance";
@@ -99,7 +100,7 @@ export function ConfigWorkspace({
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open]:not(.askq-dock)")) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       e.preventDefault();

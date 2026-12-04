@@ -3,7 +3,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
-import { listProjectSessions, moveSessionFile, resolveAuthorizedSessionFile } from "../pi/session-store.js";
+import { listProjectSessions, moveSessionFile } from "../pi/session-store.js";
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -43,6 +43,10 @@ interface InternalProjectRecord {
   folderRecords: Map<string, InternalFolderRecord>;
 }
 
+function sessionOwnerKey(meta: { sessionId: string; fileName: string }): string {
+  return `${meta.sessionId}:${meta.fileName}`;
+}
+
 /**
  * Multi-project daemon runtime manager:
  * - Supports multi-folder Projects with an explicit default/primary folder (`cwd`)
@@ -55,6 +59,7 @@ interface InternalProjectRecord {
 export class RuntimeManager {
   private projects = new Map<string, InternalProjectRecord>();
   private removedProjectFolders = new Set<string>();
+  private sessionOwners = new Map<string, string>(); // `${sessionId}:${fileName}` -> owner projectId
   private runtimes = new Map<string, SessionRuntime>();
   private sessionFileIndex = new Map<string, string>(); // `${projectId}:${filePath}` -> sessionKey
   private movingFiles = new Set<string>();
@@ -68,6 +73,9 @@ export class RuntimeManager {
     if (options.projectsFilePath) {
       const persisted = loadPersistedProjects(options.projectsFilePath);
       this.removedProjectFolders = new Set(persisted.removedProjectFolders);
+      for (const [key, ownerId] of Object.entries(persisted.sessionOwners)) {
+        this.sessionOwners.set(key, ownerId);
+      }
       for (const item of persisted.projects) {
         const folderRecords = new Map<string, InternalFolderRecord>();
         const hydratedFolders: ProjectFolder[] = [];
@@ -112,6 +120,18 @@ export class RuntimeManager {
     }
   }
 
+  private recordSessionOwner(
+    projectId: string,
+    sessionId?: string | null,
+    sessionFile?: string | null
+  ): void {
+    if (!sessionId || !sessionFile) return;
+    const ownerKey = sessionOwnerKey({ sessionId, fileName: basename(sessionFile) });
+    if (this.sessionOwners.get(ownerKey) === projectId) return;
+    this.sessionOwners.set(ownerKey, projectId);
+    this.persistProjects();
+  }
+
   private observeRuntime(runtime: SessionRuntime): void {
     let previous = "";
     runtime.on("broadcast", (msg) => {
@@ -122,6 +142,10 @@ export class RuntimeManager {
       const sessionFile = runtime.currentSessionFile && resolve(runtime.currentSessionFile);
       const status = runtime.libraryStatus;
       const signature = `${sessionId}:${sessionFile}:${status.isActiveInWeb}:${status.isLoaded}:${status.canUnload}:${status.activeStatus}`;
+      if (sessionFile) {
+        this.sessionFileIndex.set(`${runtime.projectId}:${sessionFile}`, runtime.sessionKey);
+        this.recordSessionOwner(runtime.projectId, sessionId, sessionFile);
+      }
       if (!sessionId || previous === signature) return;
       previous = signature;
       this.emitBroadcast({ type: "session_status", sessionKey: runtime.sessionKey, projectId: runtime.projectId,
@@ -132,10 +156,121 @@ export class RuntimeManager {
   private persistProjects(): void {
     if (!this.options.projectsFilePath) return;
     try {
-      savePersistedProjects(this.options.projectsFilePath, this.getProjects(), this.removedProjectFolders);
+      savePersistedProjects(
+        this.options.projectsFilePath,
+        this.getProjects(),
+        this.removedProjectFolders,
+        this.sessionOwners
+      );
     } catch {
       // Do not fail runtime operations on non-fatal persistence errors
     }
+  }
+
+  private findProjectsWithFolder(
+    folderPath: string
+  ): Array<{ record: InternalProjectRecord; folderRecord: InternalFolderRecord }> {
+    const matches: Array<{ record: InternalProjectRecord; folderRecord: InternalFolderRecord }> = [];
+    for (const record of this.projects.values()) {
+      for (const folderRecord of record.folderRecords.values()) {
+        if (folderRecord.folder.path === folderPath) {
+          matches.push({ record, folderRecord });
+          break;
+        }
+      }
+    }
+    return matches;
+  }
+
+  private pickFallbackOwnerProjectId(
+    folderPath: string,
+    candidates: InternalProjectRecord[]
+  ): string | undefined {
+    if (candidates.length === 0) return undefined;
+    if (candidates.length === 1) return candidates[0]!.project.projectId;
+    const sorted = [...candidates].sort((a, b) => {
+      const aPrimary = a.project.cwd === folderPath ? 0 : 1;
+      const bPrimary = b.project.cwd === folderPath ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      if (a.project.addedAt !== b.project.addedAt) return a.project.addedAt - b.project.addedAt;
+      return a.project.projectId.localeCompare(b.project.projectId);
+    });
+    return sorted[0]?.project.projectId;
+  }
+
+  private isSessionOwnedByProject(
+    projectId: string,
+    folderPath: string,
+    meta: Pick<HistoricalSessionMeta, "sessionId" | "fileName" | "projectId">
+  ): boolean {
+    if (meta.projectId) {
+      return meta.projectId === projectId;
+    }
+    const recordedOwner = this.sessionOwners.get(sessionOwnerKey(meta));
+    if (recordedOwner) {
+      return recordedOwner === projectId;
+    }
+    const sharingProjects = this.findProjectsWithFolder(folderPath).map((m) => m.record);
+    return this.pickFallbackOwnerProjectId(folderPath, sharingProjects) === projectId;
+  }
+
+  private claimUnownedSessionsForFolders(folderPaths: string[]): void {
+    for (const folderPath of folderPaths) {
+      const matching = this.findProjectsWithFolder(folderPath);
+      if (matching.length === 0) continue;
+      const ownerProjectId = this.pickFallbackOwnerProjectId(
+        folderPath,
+        matching.map((m) => m.record)
+      );
+      const ownerFolder = matching.find((m) => m.record.project.projectId === ownerProjectId)?.folderRecord;
+      if (!ownerProjectId || !ownerFolder) continue;
+
+      for (const location of ["active", "archive", "trash"] as const) {
+        const list = listProjectSessions(
+          folderPath,
+          ownerFolder.sessionDir,
+          ownerFolder.isCustomSharedDir,
+          location
+        );
+        for (const meta of list) {
+          if (meta.projectId) continue;
+          const key = sessionOwnerKey(meta);
+          if (!this.sessionOwners.has(key)) {
+            this.sessionOwners.set(key, ownerProjectId);
+          }
+        }
+      }
+    }
+  }
+
+  private resolveAuthorizedSessionForProject(
+    projectId: string,
+    folder: InternalFolderRecord,
+    sessionIdOrFile: string,
+    location: SessionLocation,
+    fileName?: string
+  ): Omit<HistoricalSessionMeta, "isActiveInWeb"> | null {
+    if (
+      !sessionIdOrFile ||
+      sessionIdOrFile.includes("/") ||
+      sessionIdOrFile.includes("\\") ||
+      sessionIdOrFile.includes("..")
+    ) {
+      return null;
+    }
+    const owned = listProjectSessions(
+      folder.folder.path,
+      folder.sessionDir,
+      folder.isCustomSharedDir,
+      location
+    ).filter((s) => this.isSessionOwnedByProject(projectId, folder.folder.path, s));
+    return (
+      owned.find(
+        fileName === undefined
+          ? (s) => s.sessionId === sessionIdOrFile || s.fileName === sessionIdOrFile
+          : (s) => s.sessionId === sessionIdOrFile && s.fileName === fileName
+      ) ?? null
+    );
   }
 
   private validateDirectory(rawDir: string): string {
@@ -302,6 +437,7 @@ export class RuntimeManager {
 
     const record: InternalProjectRecord = { project, folderRecords };
     this.syncProjectPrimaryFolder(record);
+    this.claimUnownedSessionsForFolders(canonicalList);
     this.projects.set(projectId, record);
     for (const folder of record.project.folders) this.removedProjectFolders.delete(folder.path);
     this.persistProjects();
@@ -324,6 +460,9 @@ export class RuntimeManager {
       if (!record.folderRecords.has(patch.defaultFolderId)) {
         throw new Error(`指定的默认目录不在该项目中：${patch.defaultFolderId}`);
       }
+      if (patch.defaultFolderId !== record.project.defaultFolderId) {
+        this.claimUnownedSessionsForFolders(record.project.folders.map((f) => f.path));
+      }
       record.project.defaultFolderId = patch.defaultFolderId;
     }
     record.project.lastOpenedAt = Date.now();
@@ -340,7 +479,8 @@ export class RuntimeManager {
     const canonical = this.validateDirectory(rawDir);
     const existing = Array.from(record.folderRecords.values()).find((fr) => fr.folder.path === canonical);
     if (existing) {
-      if (makeDefault) {
+      if (makeDefault && existing.folder.folderId !== record.project.defaultFolderId) {
+        this.claimUnownedSessionsForFolders(record.project.folders.map((f) => f.path));
         record.project.defaultFolderId = existing.folder.folderId;
       }
       this.syncProjectPrimaryFolder(record);
@@ -348,6 +488,7 @@ export class RuntimeManager {
       return record.project;
     }
 
+    this.claimUnownedSessionsForFolders([canonical]);
     const fr = this.buildFolderRecord(canonical, Date.now());
     record.folderRecords.set(fr.folder.folderId, fr);
     this.removedProjectFolders.delete(canonical);
@@ -374,8 +515,12 @@ export class RuntimeManager {
     if (!record.folderRecords.has(folderId)) {
       throw new Error(`目录不存在于当前项目中：${folderId}`);
     }
+    this.claimUnownedSessionsForFolders([record.folderRecords.get(folderId)!.folder.path]);
     record.folderRecords.delete(folderId);
     if (record.project.defaultFolderId === folderId) {
+      this.claimUnownedSessionsForFolders(
+        Array.from(record.folderRecords.values()).map((r) => r.folder.path)
+      );
       const nextPrimary = record.folderRecords.values().next().value!;
       record.project.defaultFolderId = nextPrimary.folder.folderId;
     }
@@ -400,15 +545,44 @@ export class RuntimeManager {
     }
     const removedProjectFolders = new Set(this.removedProjectFolders);
     for (const folder of record.project.folders) removedProjectFolders.add(folder.path);
+    const remainingFolderPaths = new Set<string>();
+    for (const [id, other] of this.projects) {
+      if (id === projectId) continue;
+      for (const fr of other.folderRecords.values()) {
+        remainingFolderPaths.add(fr.folder.path);
+      }
+    }
+    const sessionKeysToKeep = new Set<string>();
+    if (remainingFolderPaths.size > 0) {
+      for (const fr of record.folderRecords.values()) {
+        if (!remainingFolderPaths.has(fr.folder.path)) continue;
+        for (const location of ["active", "archive", "trash"] as const) {
+          const list = listProjectSessions(
+            fr.folder.path,
+            fr.sessionDir,
+            fr.isCustomSharedDir,
+            location
+          );
+          for (const meta of list) {
+            sessionKeysToKeep.add(sessionOwnerKey(meta));
+          }
+        }
+      }
+    }
+    const nextSessionOwners = new Map(this.sessionOwners);
+    for (const [key, ownerId] of nextSessionOwners) {
+      if (ownerId === projectId && !sessionKeysToKeep.has(key)) nextSessionOwners.delete(key);
+    }
     if (this.options.projectsFilePath) {
       const remaining = this.getProjects().filter((project) => project.projectId !== projectId);
       try {
-        savePersistedProjects(this.options.projectsFilePath, remaining, removedProjectFolders);
+        savePersistedProjects(this.options.projectsFilePath, remaining, removedProjectFolders, nextSessionOwners);
       } catch {
         throw new Error("无法保存项目移除状态，请检查 Pi Studio 数据目录的写入权限。");
       }
     }
     this.removedProjectFolders = removedProjectFolders;
+    this.sessionOwners = nextSessionOwners;
     this.projects.delete(projectId);
 
     const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
@@ -448,15 +622,24 @@ export class RuntimeManager {
     }
 
     const activeByFile = new Map<string, SessionRuntime>();
+    const activeById = new Map<string, SessionRuntime>();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId !== projectId) continue;
       if (rt.currentSessionFile) activeByFile.set(resolve(rt.currentSessionFile), rt);
+      if (rt.currentSessionId) activeById.set(rt.currentSessionId, rt);
     }
 
     const dedup = new Map<string, HistoricalSessionMeta>();
     for (const fr of record.folderRecords.values()) {
       const rawList = listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir, location);
       for (const meta of rawList) {
+        if (
+          activeById.get(meta.sessionId)?.projectId === projectId &&
+          !this.sessionOwners.has(sessionOwnerKey(meta))
+        ) {
+          this.recordSessionOwner(projectId, meta.sessionId, meta.filePath);
+        }
+        if (!this.isSessionOwnedByProject(projectId, fr.folder.path, meta)) continue;
         const canonicalFile = resolve(meta.filePath);
         if (dedup.has(canonicalFile)) continue;
         const active = location === "active" ? activeByFile.get(canonicalFile) : undefined;
@@ -491,7 +674,15 @@ export class RuntimeManager {
       : undefined;
     if (!destination) throw new Error("此位置不支持该会话操作。");
     const folder = this.getProjectFolder(projectId, folderId);
-    const meta = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, from, fileName);
+    const meta =
+      folder &&
+      this.resolveAuthorizedSessionForProject(
+        projectId,
+        folder,
+        sessionId,
+        from,
+        fileName
+      );
     if (!folder || !meta) throw new Error("在当前项目中找不到指定的会话。");
 
     const file = realpathSync(meta.filePath);
@@ -519,22 +710,31 @@ export class RuntimeManager {
         }
       }
       moveSessionFile(folder.sessionDir, meta.fileName, from, destination);
+      if (destination === "purge") {
+        if (this.sessionOwners.delete(sessionOwnerKey(meta))) {
+          this.persistProjects();
+        }
+      }
     } finally {
       this.movingFiles.delete(file);
       for (const runtime of runtimes) {
         this.emitBroadcast({ type: "session_closed", sessionKey: runtime.sessionKey });
       }
     }
-    for (const [id, record] of this.projects) {
-      if (record.project.folders.some((entry) => entry.path === folder.folder.path)) {
-        this.emitBroadcast({ type: "sessions_changed", projectId: id });
-      }
-    }
+    this.emitBroadcast({ type: "sessions_changed", projectId });
   }
 
   async cloneSession(projectId: string, folderId: string, sessionId: string, fileName?: string): Promise<SessionRuntime> {
     const folder = this.getProjectFolder(projectId, folderId);
-    const source = folder && resolveAuthorizedSessionFile(folder.folder.path, folder.sessionDir, sessionId, true, "active", fileName);
+    const source =
+      folder &&
+      this.resolveAuthorizedSessionForProject(
+        projectId,
+        folder,
+        sessionId,
+        "active",
+        fileName
+      );
     if (!folder || !source) throw new Error("在当前项目中找不到指定的会话。");
     const file = realpathSync(source.filePath);
     if (this.movingFiles.has(file)) throw new Error("会话正在移动，请稍后重试。");
@@ -550,9 +750,17 @@ export class RuntimeManager {
       await rpc.start();
       const cloned = await rpc.sendCommand<{ cancelled: boolean }>({ type: "clone" });
       if (cloned.cancelled) throw new Error("Pi 已取消创建会话副本。");
-      const state = await rpc.sendCommand<{ sessionId?: string }>({ type: "get_state" });
+      const state = await rpc.sendCommand<{ sessionId?: string; sessionFile?: string }>({ type: "get_state" });
       if (!state.sessionId || state.sessionId === source.sessionId) throw new Error("Pi 未返回新的会话。");
       clonedId = state.sessionId;
+      const clonedFileName = state.sessionFile
+        ? basename(state.sessionFile)
+        : listProjectSessions(folder.folder.path, folder.sessionDir, folder.isCustomSharedDir, "active")
+            .find((s) => s.sessionId === clonedId)?.fileName;
+      if (clonedFileName) {
+        this.sessionOwners.set(sessionOwnerKey({ sessionId: clonedId, fileName: clonedFileName }), projectId);
+        this.persistProjects();
+      }
     } finally {
       await rpc.shutdown();
       this.movingFiles.delete(file);
@@ -636,6 +844,7 @@ export class RuntimeManager {
     await runtime.ensureStarted();
     if (runtime.currentSessionFile) {
       this.sessionFileIndex.set(`${projectId}:${resolve(runtime.currentSessionFile)}`, sessionKey);
+      this.recordSessionOwner(projectId, runtime.currentSessionId, runtime.currentSessionFile);
     }
     return runtime;
   }
@@ -650,16 +859,15 @@ export class RuntimeManager {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
 
-    let matchedMeta: ReturnType<typeof resolveAuthorizedSessionFile> = null;
+    let matchedMeta: Omit<HistoricalSessionMeta, "isActiveInWeb"> | null = null;
     let ownerFolder: InternalFolderRecord | undefined;
     const folders = selection ? [record.folderRecords.get(selection.folderId)] : record.folderRecords.values();
     for (const fr of folders) {
       if (!fr) continue;
-      const candidate = resolveAuthorizedSessionFile(
-        fr.folder.path,
-        fr.sessionDir,
+      const candidate = this.resolveAuthorizedSessionForProject(
+        projectId,
+        fr,
         sessionIdOrFile,
-        fr.isCustomSharedDir,
         "active",
         selection?.fileName
       );

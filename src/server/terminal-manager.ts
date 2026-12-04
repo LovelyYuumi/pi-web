@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { resolvePiInvocation } from "../platform/pi-spawn.js";
 import { spawnPtyProcess, type PtyProcessHandle } from "../platform/pty.js";
 import { resolveInteractiveShell } from "../platform/shell.js";
@@ -9,6 +10,42 @@ import type { TerminalKind, TerminalSessionInfo } from "../shared/types.js";
 
 const MAX_ACTIVE_TERMINALS = 6;
 const REPLAY_BUFFER_BYTES = 64 * 1024;
+const projectSessionScopeExtension = fileURLToPath(
+  new URL("../../extensions/project-session-scope.mjs", import.meta.url)
+);
+
+export function buildPiTuiLaunchSpec(opts: {
+  projectId: string;
+  sessionFile?: string;
+  sessionId?: string;
+  sessionDir?: string;
+  agentDir?: string;
+  offline?: boolean;
+  approveMode?: "approve" | "no-approve";
+}): { args: string[]; extraEnv: Record<string, string> } {
+  const args: string[] = [];
+  if (opts.sessionFile && existsSync(opts.sessionFile)) {
+    args.push("--session", opts.sessionFile);
+  } else if (opts.sessionId) {
+    args.push("--session-id", opts.sessionId);
+  }
+  if (opts.sessionDir) {
+    args.push("--session-dir", opts.sessionDir);
+  }
+  if (opts.agentDir) {
+    args.push("--agent-dir", opts.agentDir);
+  }
+  if (opts.offline) {
+    args.push("--offline");
+  }
+  if (opts.approveMode === "approve") {
+    args.push("--approve");
+  } else if (opts.approveMode === "no-approve") {
+    args.push("--no-approve");
+  }
+  args.push("--extension", projectSessionScopeExtension);
+  return { args, extraEnv: { PI_STUDIO_PROJECT_ID: opts.projectId } };
+}
 
 function clampDims(cols?: number, rows?: number): { cols: number; rows: number } {
   const c = typeof cols === "number" && Number.isFinite(cols) ? Math.round(cols) : 100;
@@ -87,6 +124,7 @@ export class TerminalManager {
     title: string;
     kind: TerminalKind;
     cmd: string[];
+    extraEnv?: Record<string, string>;
     sessionKey?: string;
     cols?: number;
     rows?: number;
@@ -101,6 +139,7 @@ export class TerminalManager {
     const terminalId = crypto.randomBytes(8).toString("hex");
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...opts.extraEnv,
       TERM: "xterm-256color",
       COLORTERM: "truecolor"
     };
@@ -227,26 +266,7 @@ export class TerminalManager {
       }
     }
 
-    const args: string[] = [];
-    if (opts.sessionFile && existsSync(opts.sessionFile)) {
-      args.push("--session", opts.sessionFile);
-    } else if (opts.sessionId) {
-      args.push("--session-id", opts.sessionId);
-    }
-    if (opts.sessionDir) {
-      args.push("--session-dir", opts.sessionDir);
-    }
-    if (opts.agentDir) {
-      args.push("--agent-dir", opts.agentDir);
-    }
-    if (opts.offline) {
-      args.push("--offline");
-    }
-    if (opts.approveMode === "approve") {
-      args.push("--approve");
-    } else if (opts.approveMode === "no-approve") {
-      args.push("--no-approve");
-    }
+    const { args, extraEnv } = buildPiTuiLaunchSpec(opts);
 
     return this.spawnPty({
       projectId: opts.projectId,
@@ -254,6 +274,7 @@ export class TerminalManager {
       title: "Pi TUI",
       kind: "pi_tui",
       cmd: [opts.piBin, ...args],
+      extraEnv,
       sessionKey: opts.sessionKey,
       cols: opts.cols,
       rows: opts.rows,

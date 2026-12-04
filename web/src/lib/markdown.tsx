@@ -1,7 +1,8 @@
-import { uiText } from "./i18n";
+import { uiText, useLanguage } from "./i18n";
 import { generatedImageAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
+import { memo } from "preact/compat";
 import { useEffect, useMemo, useState } from "preact/hooks";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
@@ -378,12 +379,23 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
   });
 }
 
+interface MarkdownProps {
+  text: string;
+  nested?: boolean;
+  onOpenLink?: (link: AnswerLink) => void;
+}
+
 /**
  * Render untrusted Markdown safely into Preact VDOM via `marked.lexer` + `lowlight` HAST.
  * Zero `innerHTML` / `dangerouslySetInnerHTML`. Raw HTML is rendered as literal text.
  */
-export function SafeMarkdown({ text, nested = false, onOpenLink }: { text: string; nested?: boolean; onOpenLink?: (link: AnswerLink) => void }) {
+function renderMarkdown({ text, nested = false, onOpenLink }: MarkdownProps) {
   if (!text) return null;
   const tokens = marked.lexer(text, { gfm: true, breaks: true });
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{renderBlocks(tokens, "md", onOpenLink)}</div>;
 }
+
+export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: MarkdownProps) {
+  useLanguage();
+  return renderMarkdown(props);
+}) : renderMarkdown;

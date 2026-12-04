@@ -22,13 +22,14 @@ export interface PersistedProjectRecord {
 interface PersistedProjectsState {
   projects: PersistedProjectRecord[];
   removedProjectFolders: string[];
+  sessionOwners: Record<string, string>;
 }
 
 /**
  * Load persisted projects from disk, skipping invalid or missing directories cleanly.
  */
 export function loadPersistedProjects(filePath: string): PersistedProjectsState {
-  const empty: PersistedProjectsState = { projects: [], removedProjectFolders: [] };
+  const empty: PersistedProjectsState = { projects: [], removedProjectFolders: [], sessionOwners: {} };
   if (!existsSync(filePath)) return empty;
   let parsed: unknown;
   try {
@@ -96,13 +97,33 @@ export function loadPersistedProjects(filePath: string): PersistedProjectsState 
   const removedProjectFolders = Array.isArray(state.removedProjectFolders)
     ? state.removedProjectFolders.filter((path): path is string => typeof path === "string" && isAbsolute(path))
     : [];
-  return { projects: result, removedProjectFolders };
+  const sessionOwners: Record<string, string> = {};
+  if (state.sessionOwners && typeof state.sessionOwners === "object" && !Array.isArray(state.sessionOwners)) {
+    for (const [key, value] of Object.entries(state.sessionOwners)) {
+      if (typeof key === "string" && key.includes(":") && typeof value === "string" && /^[a-f0-9]+$/.test(value)) {
+        sessionOwners[key] = value;
+      }
+    }
+  }
+  return { projects: result, removedProjectFolders, sessionOwners };
 }
 
-export function savePersistedProjects(filePath: string, projects: RegisteredProject[], removedProjectFolders: ReadonlySet<string>): void {
+export function savePersistedProjects(
+  filePath: string,
+  projects: RegisteredProject[],
+  removedProjectFolders: ReadonlySet<string>,
+  sessionOwners?: ReadonlyMap<string, string>
+): void {
   const dir = dirname(filePath);
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  const ownerEntries: Record<string, string> = {};
+  if (sessionOwners && sessionOwners.size > 0) {
+    for (const key of Array.from(sessionOwners.keys()).sort()) {
+      const ownerId = sessionOwners.get(key);
+      if (ownerId) ownerEntries[key] = ownerId;
+    }
   }
   const payload: PersistedProjectsState & { version: 1 } = {
     version: 1,
@@ -119,7 +140,8 @@ export function savePersistedProjects(filePath: string, projects: RegisteredProj
       addedAt: p.addedAt,
       lastOpenedAt: p.lastOpenedAt
     })),
-    removedProjectFolders: Array.from(removedProjectFolders)
+    removedProjectFolders: Array.from(removedProjectFolders),
+    sessionOwners: ownerEntries
   };
   writeAtomicSecure(filePath, JSON.stringify(payload, null, 2) + "\n");
 }

@@ -1,10 +1,26 @@
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeSync
+} from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { isPathInsideDir } from "../platform/paths.js";
+import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
+import { renameAtomicWithRetry } from "./state-files.js";
+import { isBlockedSecretFile, redactFileTextForBrowser } from "./turn-file-store.js";
 import type {
   GitChangedFile,
   GitFileDiffResponse,
@@ -18,6 +34,7 @@ const execFileAsync = promisify(execFile);
 
 const MAX_TREE_ENTRIES = 500;
 const MAX_PREVIEW_BYTES = 512 * 1024;
+export const MAX_EDIT_BYTES = MAX_PREVIEW_BYTES;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_DIFF_BYTES = 512 * 1024;
 
@@ -65,6 +82,14 @@ export class ForbiddenPathError extends Error {
   readonly status = 403;
 }
 
+export class FileConflictError extends Error {
+  readonly status = 409;
+}
+
+export class FileNotFoundError extends Error {
+  readonly status = 404;
+}
+
 function isInsideRoot(rootReal: string, candidate: string): boolean {
   return isPathInsideDir(rootReal, candidate);
 }
@@ -91,7 +116,7 @@ export function resolveConfinedPath(folderRoot: string, relPath: string): {
     throw new ForbiddenPathError("拒绝访问：路径越界");
   }
   if (!existsSync(joined)) {
-    throw new Error(`文件或目录不存在：${relPath || "."}`);
+    throw new FileNotFoundError(`文件或目录不存在：${relPath || "."}`);
   }
   const targetReal = realpathSync(joined);
   if (!isInsideRoot(rootReal, targetReal)) {
@@ -228,16 +253,41 @@ export function listFolderTree(
   return results.slice(0, MAX_TREE_ENTRIES);
 }
 
+function isRedactedConfigFile(absPath: string): boolean {
+  const name = basename(absPath).toLowerCase();
+  return name === "models.json" || name === "mcp.json";
+}
+
+function hasSymlinkSegment(rootReal: string, relPath: string): boolean {
+  const joined = resolve(rootReal, relPath);
+  const rel = relative(rootReal, joined);
+  if (rel) {
+    let cur = rootReal;
+    for (const seg of rel.split(/[\\/]+/).filter(Boolean)) {
+      cur = resolve(cur, seg);
+      if (lstatSync(cur).isSymbolicLink()) return true;
+    }
+  }
+  return !pathsEqual(joined, realpathSync(joined));
+}
+
 export function readFolderFilePreview(
   folderId: string,
   folderName: string,
   folderRoot: string,
-  relPath: string
+  relPath: string,
+  options?: { enforcePinnedRoot?: boolean }
 ): WorkspaceFilePreview {
   if (!relPath) {
     throw new Error("请提供要预览的相对文件路径");
   }
-  const { targetReal, normalizedRel } = resolveConfinedPath(folderRoot, relPath);
+  const { rootReal, targetReal, normalizedRel } = resolveConfinedPath(folderRoot, relPath);
+  if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
+  if (isBlockedSecretFile(targetReal)) {
+    throw new ForbiddenPathError("拒绝访问：禁止读取认证凭据文件 auth.json / mcp-auth.json");
+  }
   const st = statSync(targetReal);
   if (!st.isFile()) {
     throw new Error("只能预览文件，无法以文件内容打开目录");
@@ -257,6 +307,7 @@ export function readFolderFilePreview(
         relPath: normalizedRel,
         name,
         size: st.size,
+        mtimeMs: st.mtimeMs,
         truncated: true
       };
     }
@@ -268,6 +319,7 @@ export function readFolderFilePreview(
       relPath: normalizedRel,
       name,
       size: st.size,
+      mtimeMs: st.mtimeMs,
       truncated: false,
       mimeType: mime,
       dataUrl: `data:${mime};base64,${buf.toString("base64")}`
@@ -286,12 +338,15 @@ export function readFolderFilePreview(
         relPath: normalizedRel,
         name,
         size: st.size,
+        mtimeMs: st.mtimeMs,
         truncated: false
       };
     }
   }
 
-  const content = buf.toString("utf8");
+  const rawContent = buf.toString("utf8");
+  const redacted = isRedactedConfigFile(targetReal);
+  const content = redacted ? (redactFileTextForBrowser(targetReal, rawContent) ?? rawContent) : rawContent;
   const lineCount = content.length === 0 ? 0 : content.split("\n").length;
   const language = EXT_TO_LANG[ext] || "text";
   const kind: WorkspaceFilePreview["kind"] =
@@ -300,6 +355,11 @@ export function readFolderFilePreview(
       : ext === ".html" || ext === ".htm"
         ? "html"
         : "text";
+  const readOnlyReason = redacted
+    ? "包含敏感凭据的 Pi 配置文件请在「配置中心」中编辑。"
+    : hasSymlinkSegment(rootReal, relPath)
+      ? "不支持在工作台中直接编辑符号链接文件。"
+      : undefined;
 
   return {
     kind,
@@ -308,11 +368,139 @@ export function readFolderFilePreview(
     relPath: normalizedRel,
     name,
     size: st.size,
+    mtimeMs: st.mtimeMs,
     truncated: st.size > MAX_PREVIEW_BYTES,
+    ...(readOnlyReason ? { readOnlyReason } : {}),
     content,
     language,
     lineCount
   };
+}
+
+export function statFolderFileMeta(
+  folderRoot: string,
+  relPath: string,
+  options?: { enforcePinnedRoot?: boolean }
+): { rootReal: string; mtimeMs: number; size: number } {
+  if (!relPath) {
+    throw new Error("请提供要检查的文件路径");
+  }
+  const { rootReal, targetReal } = resolveConfinedPath(folderRoot, relPath);
+  if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
+  if (isBlockedSecretFile(targetReal)) {
+    throw new ForbiddenPathError("拒绝访问：禁止读取认证凭据文件 auth.json / mcp-auth.json");
+  }
+  const st = statSync(targetReal);
+  if (!st.isFile()) {
+    throw new Error("目标路径不是文件");
+  }
+  return { rootReal, mtimeMs: st.mtimeMs, size: st.size };
+}
+
+export function statFolderFileMtime(folderRoot: string, relPath: string): number {
+  return statFolderFileMeta(folderRoot, relPath).mtimeMs;
+}
+
+export function writeFolderFile(
+  folderId: string,
+  folderName: string,
+  folderRoot: string,
+  relPath: string,
+  content: string,
+  options?: { expectedMtimeMs?: number; expectedSize?: number; force?: boolean; enforcePinnedRoot?: boolean }
+): WorkspaceFilePreview {
+  if (!relPath) {
+    throw new Error("请提供要保存的相对文件路径");
+  }
+  const { rootReal, targetReal, normalizedRel } = resolveConfinedPath(folderRoot, relPath);
+  if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
+  if (hasSymlinkSegment(rootReal, relPath)) {
+    throw new ForbiddenPathError("拒绝通过符号链接写入文件");
+  }
+  if (isBlockedSecretFile(targetReal)) {
+    throw new ForbiddenPathError("拒绝修改认证凭据文件 auth.json / mcp-auth.json");
+  }
+  if (isRedactedConfigFile(targetReal)) {
+    throw new ForbiddenPathError("包含敏感凭据的 Pi 配置文件请在「配置中心」中编辑。");
+  }
+  const initialLstat = lstatSync(targetReal, { bigint: true });
+  const st = statSync(targetReal);
+  if (!initialLstat.isFile() || initialLstat.isSymbolicLink() || !st.isFile()) {
+    throw new Error("只能编辑普通文件，无法将目录作为文件保存");
+  }
+
+  const ext = extname(targetReal).toLowerCase();
+  if (IMAGE_MIME[ext]) {
+    throw new Error("暂不支持在工作台中编辑二进制或图片文件");
+  }
+  const sample = readHeadBytes(targetReal, Math.min(st.size, 8192));
+  for (let i = 0; i < sample.length; i++) {
+    if (sample[i] === 0) {
+      throw new Error("暂不支持在工作台中编辑二进制或图片文件");
+    }
+  }
+  if (st.size > MAX_EDIT_BYTES) {
+    throw new Error("原文件超过 512 KB 编辑上限，请使用终端编辑器修改");
+  }
+  const outBuf = Buffer.from(content, "utf8");
+  if (outBuf.byteLength > MAX_EDIT_BYTES) {
+    throw new Error("文件内容超过 512 KB 编辑上限");
+  }
+  if (!options?.force) {
+    const mtimeChanged =
+      typeof options?.expectedMtimeMs === "number" &&
+      Number.isFinite(options.expectedMtimeMs) &&
+      Math.abs(st.mtimeMs - options.expectedMtimeMs) > 1;
+    const sizeChanged =
+      typeof options?.expectedSize === "number" &&
+      Number.isFinite(options.expectedSize) &&
+      st.size !== options.expectedSize;
+    if (mtimeChanged || sizeChanged) {
+      throw new FileConflictError("文件已在磁盘上被其他操作修改，请先刷新后再保存或选择覆盖保存。");
+    }
+  }
+
+  const mode = process.platform === "win32" ? 0o644 : Number(initialLstat.mode & 0o777n);
+  const tmpPath = join(dirname(targetReal), `.pi-wb-edit-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmpPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, mode);
+    let offset = 0;
+    while (offset < outBuf.byteLength) {
+      offset += writeSync(fd, outBuf, offset, outBuf.byteLength - offset);
+    }
+    closeSync(fd);
+    fd = undefined;
+    if (process.platform !== "win32") {
+      try {
+        chmodSync(tmpPath, mode);
+      } catch {
+        // Ignore on filesystems without POSIX chmod
+      }
+    }
+    const preRenameLstat = lstatSync(targetReal, { bigint: true });
+    if (preRenameLstat.isSymbolicLink() || !preRenameLstat.isFile()) {
+      throw new ForbiddenPathError("拒绝通过符号链接写入文件");
+    }
+    if (!options?.force && (preRenameLstat.dev !== initialLstat.dev || preRenameLstat.ino !== initialLstat.ino)) {
+      throw new FileConflictError("文件已在磁盘上被其他操作修改，请先刷新后再保存或选择覆盖保存。");
+    }
+    renameAtomicWithRetry(tmpPath, targetReal);
+  } catch (err) {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+    try { unlinkSync(tmpPath); } catch {}
+    throw err;
+  }
+
+  return readFolderFilePreview(folderId, folderName, folderRoot, normalizedRel, {
+    enforcePinnedRoot: options?.enforcePinnedRoot
+  });
 }
 
 function readHeadBytes(filePath: string, maxBytes: number): Buffer {

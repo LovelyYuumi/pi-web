@@ -1,4 +1,9 @@
-import type { SessionSnapshot, WsServerMessage } from "@shared/types";
+import type { SessionSnapshot, Turn, WsServerMessage } from "@shared/types";
+
+function indexOfTurn(turns: Turn[], id: string) {
+  const last = turns.length - 1;
+  return turns[last]?.id === id ? last : turns.findIndex(turn => turn.id === id);
+}
 
 /** A full snapshot can enrich the current revision. A delta must advance it. */
 export function applySessionSnapshot(current: SessionSnapshot | null, next: SessionSnapshot) {
@@ -12,12 +17,14 @@ export function applySessionEvent(current: SessionSnapshot | null, event: WsServ
   }
   const seq = event.seq;
   switch (event.type) {
-    case "turn_delta":
-      return {
-        ...current, seq,
-        turns: current.turns.map((turn) => turn.id === event.turnId
-          ? { ...turn, assistantText: turn.assistantText + event.delta } : turn)
-      };
+    case "turn_delta": {
+      const index = indexOfTurn(current.turns, event.turnId);
+      if (index < 0) return { ...current, seq };
+      const turn = current.turns[index]!;
+      const turns = current.turns.slice();
+      turns[index] = { ...turn, assistantText: turn.assistantText + event.delta };
+      return { ...current, seq, turns };
+    }
     case "turns_sync":
     case "turn_upsert": {
       let turns;
@@ -25,7 +32,7 @@ export function applySessionEvent(current: SessionSnapshot | null, event: WsServ
         turns = event.turns;
       } else {
         turns = current.turns.slice();
-        const index = turns.findIndex((turn) => turn.id === event.turn.id);
+        const index = indexOfTurn(turns, event.turn.id);
         if (index < 0) turns.push(event.turn);
         else turns[index] = event.turn;
       }

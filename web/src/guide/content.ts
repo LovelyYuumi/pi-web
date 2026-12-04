@@ -106,8 +106,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "打开会话或在「···」里点「加载会话」，即可启动它的 Pi 进程。空闲时点「卸载会话」可释放进程并保留记录。运行中、等待确认或由 Pi TUI 接管的会话需先空闲。"
           },
           {
-            title: "归档或永久删除",
-            text: "想暂时收起会话，可点「归档会话」，之后点击侧栏项目右侧的归档图标进入全屏「已归档的会话」视图，按关键词或目录筛选并一键恢复；选「删除会话」或删除归档条目并确认后，会永久移除本地会话记录。管理项目目录时可通过访达多选添加目录，设为默认的主目录会自动置顶。"
+            title: "归档、永久删除与项目会话隔离",
+            text: "不同项目即便关联了同一个默认主目录或附加目录，会话列表、归档与恢复/删除操作也会按所属项目严格隔离；新建项目或添加已有项目的重叠目录时不会自动带走原有会话。想暂时收起会话可点「归档会话」，再从侧栏项目右侧归档图标打开「已归档的会话」视图按关键词或目录筛选并一键恢复；确认永久删除则会移除本地会话记录。管理项目目录时支持访达多选添加，默认主目录自动置顶。"
           },
           {
             title: "运行中「排队追问 / 立即发送」与队列引导",
@@ -120,8 +120,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             screenshot: "skill"
           },
           {
-            title: "Agent 结构化单选/多选提问弹窗与 /grill-me 深度访谈",
-            text: "输入 /grill-me 可进入深度需求访谈模式：Agent 会先梳理设计树分支并优先读取代码验证已知细节，再每次只通过内置 ask_question 工具抛出 1 个带推荐选项的问题，直至达成共识。ask_question 弹窗支持单选、多选、推荐标记及自定义「其他」补充说明；填写中途可点「收起查看对话」查阅上下文后再继续提交，回答摘要会保留在过程记录中。",
+            title: "Agent 结构化单选/多选提问与 /grill-me 深度访谈",
+            text: "输入 /grill-me 可进入深度需求访谈模式：Agent 会先梳理设计树分支并优先读取代码验证已知细节，再每次只通过内置 ask_question 工具抛出 1 个带推荐选项的问题，直至达成共识。ask_question 会直接在输入框上方以非遮挡面板展示单选、多选、推荐标记及自定义「其他」补充说明，无需遮盖对话页面即可对照上下文作答（也可点击「收起」临时折叠），回答摘要会保留在过程记录中。",
             example: "/grill-me 优化文件预览与导出流程"
           },
           {
@@ -158,12 +158,12 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅（项目内支持上/下一个文件切换、切回 Git 工作区差异，并对 write / edit 修改按冲突校验安全撤销，多轮汇总模式下支持撤销最近一轮；纯 Shell Git 变更及标为「项目外」的文件仅作只读记录而不读取磁盘源码；工作台「变更」对项目外文件会显示清晰的安全边界说明并提供一键「管理项目目录」入口，将其加入授权目录后即可直接审阅 Diff）。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
           {
-            title: "在文件管理器中打开项目文件",
-            text: "在工作台的「文件」中右键点击一项，或点该行的「···」，选择打开命令。macOS 显示「在访达中打开」，Windows 显示「在资源管理器中显示」，Linux 显示「在文件管理器中打开」。文件会被选中，文件夹会直接打开。"
+            title: "文件树右键操作：打开、编辑、复制路径与添加到聊天",
+            text: "在工作台「文件」中右键点击任意目录或文件，或点击行末「···」，可直接选择系统文件管理器打开（macOS 显示「在访达中打开」）、编辑文件、复制路径（完整路径 / 相对路径）或「添加到聊天」（自动将 @相对路径 或完整路径追加到输入框）。"
           },
           {
-            title: "项目文件预览、HTML 沙箱实时渲染与最大化工作台",
-            text: "在「文件」浏览源码、Markdown 或 .html 页面：打开 HTML 文件时工作台默认以隔离沙箱实时预览页面（代码变更后自动刷新），顶部可随时切换「查看源码」或「在浏览器中打开」；点击工作台右上角扩展按钮（或按 ⌥⌘M / ⇧⌘M）可将右侧工作台最大化到全屏除侧栏外区域，再按一次还原分栏。"
+            title: "文件源码编辑、实时自动更新、HTML 沙箱预览与最大化工作台",
+            text: "在「文件」浏览源码、Markdown 或 .html 页面时，预览状态会自动监听磁盘修改及时刷新（同时顶部提供手动刷新按钮）；点击「编辑」即可直接修改文本源码（支持 ⌘S / Ctrl+S 保存及外部修改冲突提示）。打开 HTML 文件默认在隔离沙箱实时渲染，支持切回源码、保存后自动刷新预览或「在浏览器中打开」；点击右上角扩展按钮（或按 ⌥⌘M / ⇧⌘M）可最大化右侧工作台。"
           },
           {
             title: "在工作台阅读网页",
@@ -269,8 +269,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Open a chat or choose Load chat from its row menu to start its Pi process. Unload chat closes an idle process and keeps its history. Wait for running work, pending interactions, and Pi TUI takeovers to finish first."
           },
           {
-            title: "Archive or permanently delete a chat",
-            text: "Choose Archive chat to tuck a conversation away, then open the dedicated Archived chats view beside any project to search, filter by folder, and restore with one click. Choose Delete chat and confirm permanent deletion to remove its local record. When managing project folders, Finder multi-select lets you add several directories at once and setting a primary folder pins it to the top."
+            title: "Archive, permanently delete, and project isolation",
+            text: "Each project’s chats, archives, and restore/delete actions remain strictly isolated even when two projects share the same primary or secondary folder—creating a new project or adding an overlapping directory never inherits existing chats. Choose Archive chat to tuck a conversation away, open the dedicated Archived chats view beside any project to search or filter by folder and restore with one click, or confirm Delete chat to remove its local record. Multi-select folder pickers and pinned primary folders keep directories organized."
           },
           {
             title: "Queue follow-ups, Send now & Steer",
@@ -283,8 +283,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             screenshot: "skill"
           },
           {
-            title: "Structured choice dialogs (ask_question) & /grill-me interviews",
-            text: "Type /grill-me to launch a guided design interview: the agent checks the codebase first for answerable facts, walks down each decision branch one question at a time with recommended options, and uses ask_question until you align on a plan. The multi-step ask_question dialog supports single-choice radios, multi-select checkboxes, recommended badges, a custom Other field, minimize-to-view-chat, and preserved Q&A summaries in the activity panel.",
+            title: "Inline structured choices (ask_question) & /grill-me interviews",
+            text: "Type /grill-me to launch a guided design interview: the agent checks the codebase first for answerable facts, walks down each decision branch one question at a time with recommended options, and uses ask_question until you align on a plan. ask_question renders a compact non-modal dock panel directly above the composer—without dimming or covering the conversation feed—supporting single-choice radios, multi-select checkboxes, recommended badges, a custom Other field, quick Collapse, and preserved Q&A summaries in the activity panel.",
             example: "/grill-me Refine the export and preview flow"
           },
           {
@@ -321,12 +321,12 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Expand it to inspect file type tags, basenames, paths, and quick revert actions, or click Review to open Workbench’s continuous session/turn diff viewer with previous/next stepping, Git working-tree switching, and conflict-checked atomic revert for in-project write/edit changes (reverting the latest turn in multi-turn session view; shell-only Git diffs and External files stay review/summary-only without reading disk content outside authorized folders, while Workbench → Changes explains the security boundary and offers a one-click Manage folders action if you want to authorize that directory for full diff review). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
           {
-            title: "Open a project item in your file manager",
-            text: "Right-click an item in Workbench → Files, or open its row menu, then choose the open command. It reads Open in Finder on macOS, Show in File Explorer on Windows, and Open in File Manager on Linux. Files are selected and folders are opened."
+            title: "File tree context menu: Reveal, Edit, Copy Path & Add to Chat",
+            text: "Right-click any folder or file in Workbench → Files (or click its row menu) to reveal it in Finder/Explorer/File Manager, open it directly for editing, copy its full or relative path, or Add to chat (appending @relative-path or full path to the composer)."
           },
           {
-            title: "HTML live preview, Open in Browser & Maximize Pane",
-            text: "Open any project .html/.htm file in Workbench → Files to render it live inside a strict sandboxed iframe (with auto-refresh on file edits, a View Source toggle, and Open in Browser in a new tab). Click the top-right maximize icon (or press ⌥⌘M / ⇧⌘M) to expand the Workbench across the main pane and click again to restore the split layout."
+            title: "Inline source editing, live preview auto-refresh & HTML sandbox",
+            text: "Open text, Markdown, or .html files in Workbench → Files: previews automatically refresh shortly after disk changes (and include a manual Refresh button anytime). Click Edit to modify source inline with ⌘S / Ctrl+S save and conflict detection. HTML files render live inside a strict sandboxed iframe (updating automatically on save) with View Source and Open in Browser, and ⌥⌘M / ⇧⌘M toggles Workbench maximize."
           },
           {
             title: "Read a web page in the workbench",

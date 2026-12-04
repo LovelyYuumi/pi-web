@@ -4,8 +4,10 @@ import { StringDecoder } from "node:string_decoder";
 import { compactSkillPrompt } from "../shared/prompt-invocations.js";
 import { stripPiImageDimensionNotes } from "../server/turn-aggregator.js";
 import type { HistoricalSessionMeta, SessionLocation } from "../shared/types.js";
+import { PROJECT_SCOPE_CUSTOM_TYPE } from "../../extensions/project-session-scope.mjs";
 
 const READ_BUFFER_SIZE = 256 * 1024;
+export { PROJECT_SCOPE_CUSTOM_TYPE };
 
 function extractTextFromUserContent(content: unknown): string {
   if (typeof content === "string") return content;
@@ -36,6 +38,7 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
 
   let header: { id: string; timestamp?: string; cwd?: string } | null = null;
   let sessionName: string | undefined;
+  let sessionProjectId: string | undefined;
   let firstMessage = "";
   let messageCount = 0;
 
@@ -70,6 +73,19 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
       if (entry.type === "session_info") {
         const name = typeof entry.name === "string" ? entry.name.trim() : "";
         sessionName = name || undefined;
+        return;
+      }
+
+      if (
+        entry.type === "custom" &&
+        entry.customType === PROJECT_SCOPE_CUSTOM_TYPE &&
+        entry.data &&
+        typeof entry.data === "object"
+      ) {
+        const pid = (entry.data as Record<string, unknown>).projectId;
+        if (typeof pid === "string" && pid.trim()) {
+          sessionProjectId = pid.trim();
+        }
         return;
       }
 
@@ -118,6 +134,7 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
     filePath: resolve(filePath),
     fileName: basename(filePath),
     cwd: h.cwd || "",
+    ...(sessionProjectId ? { projectId: sessionProjectId } : {}),
     name: sessionName,
     firstMessage: firstMessage || "(无消息文本)",
     messageCount,

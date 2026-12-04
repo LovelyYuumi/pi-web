@@ -32,7 +32,9 @@ import {
   fetchProjectTree,
   fetchSessionFileDiff,
   fetchTurnFileDiff,
-  revealProjectEntry
+  pollProjectFile,
+  revealProjectEntry,
+  saveProjectFile
 } from "../lib/api";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
@@ -40,6 +42,7 @@ import type { LightboxImageItem } from "../lib/image-lightbox";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
 import {
+  CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -54,6 +57,7 @@ import {
   GlobeIcon,
   MaximizePaneIcon,
   OverviewIcon,
+  PencilIcon,
   PinIcon,
   PlusIcon,
   RefreshIcon,
@@ -108,10 +112,12 @@ interface WorkbenchPaneProps {
   onTerminalSlotRectChange: (rect: { left: number; top: number; width: number; height: number } | null) => void;
   onManageProject: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
+  onAddToChat?: (referenceText: string) => void;
   maximized?: boolean;
   canMaximize?: boolean;
   onToggleMaximize?: () => void;
   onClosePane: () => void;
+  onDirtyStateChange?: (dirty: boolean) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -139,12 +145,12 @@ const FilePreview = memo(function FilePreview({
   file,
   sourceMode,
   line,
-  onPreviewImage
+  onPreviewImages
 }: {
   file: WorkspaceFilePreview;
   sourceMode: boolean;
   line?: number;
-  onPreviewImage?: (file: WorkspaceFilePreview) => void;
+  onPreviewImages?: WorkbenchPaneProps["onPreviewImages"];
 }) {
   useLanguage();
   const target = useRef<HTMLDivElement>(null);
@@ -161,11 +167,14 @@ const FilePreview = memo(function FilePreview({
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制或超大文件（")}{formatBytes(file.size)}{uiText("），无法在文本工作台预览。")}</div>
       ) : file.kind === "image" && file.dataUrl ? (
         <div class="wb-image-stage">
-          {onPreviewImage ? (
+          {onPreviewImages ? (
             <button
               type="button"
               class="wb-image-preview-btn"
-              onClick={() => onPreviewImage(file)}
+              onClick={() => onPreviewImages([{
+                src: file.dataUrl!, alt: file.name, title: file.name,
+                filename: file.name, workspacePath: file.relPath
+              }], 0)}
               aria-label={uiText("放大查看 {0}", file.name)}
               data-tooltip={uiText("点击放大查看")}
             >
@@ -190,6 +199,99 @@ const FilePreview = memo(function FilePreview({
           ))}
         </div>
       )}
+    </div>
+  );
+});
+
+const FileSourceEditor = memo(function FileSourceEditor({
+  fileName,
+  value,
+  focusLine,
+  disabled,
+  isDirty,
+  onChange,
+  onSave,
+  onCancel
+}: {
+  fileName: string;
+  value: string;
+  focusLine?: number;
+  disabled?: boolean;
+  isDirty: boolean;
+  onChange: (nextValue: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  useLanguage();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (focusLine && focusLine > 1) {
+      const lines = value.split("\n");
+      const targetLine = Math.min(focusLine, lines.length);
+      let charOffset = 0;
+      for (let i = 0; i < targetLine - 1; i++) {
+        charOffset += lines[i]!.length + 1;
+      }
+      el.setSelectionRange(charOffset, charOffset);
+      const computedLine = Number.parseFloat(getComputedStyle(el).lineHeight || "20") || 20;
+      el.scrollTop = Math.max(0, (targetLine - 4) * computedLine);
+      if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop;
+    }
+  }, [focusLine]);
+
+  const lineCount = useMemo(() => Math.max(1, value.split("\n").length), [value]);
+
+  const syncGutter = () => {
+    if (textareaRef.current && gutterRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  };
+
+  return (
+    <div class="wb-editor-wrap">
+      <div ref={gutterRef} class="wb-editor-gutter" aria-hidden="true">
+        {Array.from({ length: lineCount }, (_, i) => (
+          <div key={i} class="wb-editor-gutter-line">{i + 1}</div>
+        ))}
+      </div>
+      <textarea
+        ref={textareaRef}
+        class="wb-code-editor"
+        aria-label={uiText("编辑 {0}", fileName)}
+        value={value}
+        spellcheck={false}
+        disabled={disabled}
+        onScroll={syncGutter}
+        onInput={(e) => onChange((e.target as HTMLTextAreaElement).value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            e.preventDefault();
+            if (isDirty && !disabled) onSave();
+            return;
+          }
+          if (e.key === "Escape" && !e.isComposing && !isDirty && !disabled) {
+            e.preventDefault();
+            onCancel();
+            return;
+          }
+          if (e.key === "Tab" && !e.shiftKey) {
+            const el = e.currentTarget;
+            e.preventDefault();
+            const start = el.selectionStart ?? 0;
+            const end = el.selectionEnd ?? start;
+            const next = `${el.value.slice(0, start)}  ${el.value.slice(end)}`;
+            onChange(next);
+            requestAnimationFrame(() => {
+              el.setSelectionRange(start + 2, start + 2);
+            });
+          }
+        }}
+      />
     </div>
   );
 });
@@ -384,10 +486,12 @@ export function WorkbenchPane({
   onTerminalSlotRectChange,
   onManageProject,
   onNewSessionInFolder,
+  onAddToChat,
   maximized = false,
   canMaximize = false,
   onToggleMaximize,
   onClosePane,
+  onDirtyStateChange,
   onPreviewImages
 }: WorkbenchPaneProps) {
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
@@ -416,10 +520,30 @@ export function WorkbenchPane({
   const [htmlPreviewUrls, setHtmlPreviewUrls] = useState<Record<string, string>>({});
   const [htmlPreviewRev, setHtmlPreviewRev] = useState<Record<string, number>>({});
   const [htmlPreviewErrors, setHtmlPreviewErrors] = useState<Record<string, string>>({});
+  const [editingTabs, setEditingTabs] = useState<Record<string, boolean>>({});
+  const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
+  const [savingTabs, setSavingTabs] = useState<Record<string, boolean>>({});
+  const [editConflicts, setEditConflicts] = useState<Record<string, string>>({});
+  const [externalUpdatedTabs, setExternalUpdatedTabs] = useState<Record<string, boolean>>({});
+  const [refreshingTab, setRefreshingTab] = useState<Record<string, boolean>>({});
+  const [pendingDiscard, setPendingDiscard] = useState<{
+    tabId: string;
+    action: "refresh" | "cancel" | "close";
+  } | null>(null);
   const [revertingTabId, setRevertingTabId] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const latestImage = snapshot.turns.at(-1)?.generatedImages?.at(-1);
   const lastTreeImage = useRef(latestImage);
+  const projectIdRef = useRef(project?.projectId);
+  projectIdRef.current = project?.projectId;
+  const filePreviewsRef = useRef(filePreviews);
+  filePreviewsRef.current = filePreviews;
+  const editingTabsRef = useRef(editingTabs);
+  editingTabsRef.current = editingTabs;
+  const editDraftsRef = useRef(editDrafts);
+  editDraftsRef.current = editDrafts;
+  const savingTabsRef = useRef<Record<string, boolean>>({});
+  const refreshInFlightRef = useRef<Record<string, boolean>>({});
 
   // Continuous Review state inside the Changes tab
   const sessionChanges = useMemo(
@@ -603,34 +727,304 @@ export function WorkbenchPane({
     if (project && (projectChanged || !snapshot.isStreaming)) void refreshGit(project.projectId);
   }, [project?.projectId, snapshot.isStreaming, refreshGit]);
 
-  const openFileTab = useCallback(
-    async (folderId: string, relPath: string, line?: number) => {
+  const isTabDirty = useCallback((tabId: string): boolean => {
+    if (!editingTabsRef.current[tabId]) return false;
+    const prev = filePreviewsRef.current[tabId];
+    if (!prev) return false;
+    const draft = editDraftsRef.current[tabId];
+    return draft !== undefined && draft !== (prev.content ?? "");
+  }, []);
+
+  const hasAnyDirtyTab = useMemo(
+    () =>
+      dynamicTabs.some((tab) => {
+        if (tab.kind !== "file" || !editingTabs[tab.id]) return false;
+        const preview = filePreviews[tab.id];
+        if (!preview) return false;
+        const draft = editDrafts[tab.id];
+        return draft !== undefined && draft !== (preview.content ?? "");
+      }),
+    [dynamicTabs, editingTabs, filePreviews, editDrafts]
+  );
+
+  useEffect(() => {
+    onDirtyStateChange?.(hasAnyDirtyTab);
+  }, [hasAnyDirtyTab, onDirtyStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyStateChange?.(false);
+    };
+  }, [onDirtyStateChange]);
+
+  useEffect(() => {
+    if (!hasAnyDirtyTab) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasAnyDirtyTab]);
+
+  const appendDynamicTab = useCallback(
+    (prev: WorkbenchTab[], nextTab: WorkbenchTab): WorkbenchTab[] => {
+      if (prev.some((t) => t.id === nextTab.id)) return prev;
+      if (prev.length < 8) return [...prev, nextTab];
+      const evictIdx = prev.findIndex((t) => !isTabDirty(t.id));
+      const dropAt = evictIdx >= 0 ? evictIdx : 0;
+      return [...prev.slice(0, dropAt), ...prev.slice(dropAt + 1), nextTab];
+    },
+    [isTabDirty]
+  );
+
+  const applyFetchedFilePreview = useCallback((tabId: string, preview: WorkspaceFilePreview) => {
+    const prev = filePreviewsRef.current[tabId];
+    const isEditing = Boolean(editingTabsRef.current[tabId]);
+    const prevContent = prev?.content ?? "";
+    const curDraft = editDraftsRef.current[tabId];
+    const isDirty = isEditing && curDraft !== undefined && curDraft !== prevContent;
+
+    if (isDirty) {
+      if (
+        prev &&
+        (prev.mtimeMs !== preview.mtimeMs || prev.size !== preview.size || prev.content !== preview.content)
+      ) {
+        setExternalUpdatedTabs((m) => (m[tabId] ? m : { ...m, [tabId]: true }));
+      }
+      return;
+    }
+
+    setFilePreviews((m) => ({ ...m, [tabId]: preview }));
+    setTabErrors((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
+    setExternalUpdatedTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
+    setEditConflicts((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
+    if (isEditing && preview.content !== undefined && !preview.readOnlyReason) {
+      editDraftsRef.current[tabId] = preview.content;
+      setEditDrafts((m) => ({ ...m, [tabId]: preview.content! }));
+    } else if (isEditing && preview.readOnlyReason) {
+      editingTabsRef.current[tabId] = false;
+      delete editDraftsRef.current[tabId];
+      setEditingTabs((m) => ({ ...m, [tabId]: false }));
+      setEditDrafts((m) => {
+        if (!(tabId in m)) return m;
+        const next = { ...m };
+        delete next[tabId];
+        return next;
+      });
+    }
+    if (preview.kind === "html") {
+      setHtmlPreviewRev((m) => ({ ...m, [tabId]: (m[tabId] ?? 0) + 1 }));
+    }
+  }, []);
+
+  const refreshFileTab = useCallback(
+    async (
+      tabId: string,
+      folderId: string,
+      relPath: string,
+      opts?: { silent?: boolean; onlyIfChanged?: boolean; discardDraft?: boolean }
+    ) => {
       if (!project) return;
+      const capturedProjectId = project.projectId;
+      if (refreshInFlightRef.current[tabId] && opts?.silent) return;
+      refreshInFlightRef.current[tabId] = true;
+      const reqSeq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
+      if (!opts?.silent) {
+        setRefreshingTab((m) => ({ ...m, [tabId]: true }));
+      }
+      try {
+        const current = filePreviewsRef.current[tabId];
+        const next =
+          opts?.onlyIfChanged && current?.mtimeMs !== undefined && !opts?.discardDraft
+            ? await pollProjectFile(capturedProjectId, folderId, relPath, current.mtimeMs, current.size)
+            : await fetchProjectFile(capturedProjectId, folderId, relPath);
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId || !next) return;
+        if (opts?.discardDraft) {
+          editDraftsRef.current[tabId] = next.content ?? "";
+          setFilePreviews((m) => ({ ...m, [tabId]: next }));
+          setTabErrors((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
+          setEditDrafts((m) => ({ ...m, [tabId]: next.content ?? "" }));
+          setEditConflicts((m) => ({ ...m, [tabId]: "" }));
+          setExternalUpdatedTabs((m) => ({ ...m, [tabId]: false }));
+          setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
+          if (next.kind === "html") {
+            setHtmlPreviewRev((m) => ({ ...m, [tabId]: (m[tabId] ?? 0) + 1 }));
+          }
+          return;
+        }
+        applyFetchedFilePreview(tabId, next);
+      } catch (err) {
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
+        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+          if (isTabDirty(tabId)) {
+            setEditConflicts((m) => ({
+              ...m,
+              [tabId]: uiText("磁盘上的原文件已不存在或不可访问，已保留你的未保存修改。")
+            }));
+          } else {
+            editingTabsRef.current[tabId] = false;
+            delete editDraftsRef.current[tabId];
+            setEditingTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
+            setEditDrafts((m) => {
+              if (!(tabId in m)) return m;
+              const next = { ...m };
+              delete next[tabId];
+              return next;
+            });
+            setFilePreviews((m) => {
+              if (!(tabId in m)) return m;
+              const next = { ...m };
+              delete next[tabId];
+              return next;
+            });
+            setTabErrors((m) => ({ ...m, [tabId]: serverText(err.message) }));
+          }
+        } else if (!opts?.silent) {
+          setTabErrors((m) => ({
+            ...m,
+            [tabId]: err instanceof Error ? err.message : uiText("刷新文件失败")
+          }));
+        }
+      } finally {
+        if (tabRefreshSeqRef.current[tabId] === reqSeq) {
+          refreshInFlightRef.current[tabId] = false;
+          if (!opts?.silent) {
+            setRefreshingTab((m) => ({ ...m, [tabId]: false }));
+          }
+        }
+      }
+    },
+    [project, applyFetchedFilePreview, isTabDirty]
+  );
+
+  const exitEditMode = useCallback(
+    (tabId: string, folderId?: string, relPath?: string) => {
+      editingTabsRef.current[tabId] = false;
+      delete editDraftsRef.current[tabId];
+      setEditingTabs((m) => ({ ...m, [tabId]: false }));
+      setEditDrafts((m) => {
+        if (!(tabId in m)) return m;
+        const next = { ...m };
+        delete next[tabId];
+        return next;
+      });
+      setEditConflicts((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
+      setExternalUpdatedTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
+      setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
+      if (folderId && relPath) {
+        void refreshFileTab(tabId, folderId, relPath, {
+          silent: true,
+          onlyIfChanged: true
+        });
+      }
+    },
+    [refreshFileTab]
+  );
+
+  const openFileTab = useCallback(
+    async (folderId: string, relPath: string, line?: number, options?: { edit?: boolean }) => {
+      if (!project) return;
+      const capturedProjectId = project.projectId;
       const tabId = `file:${folderId}:${relPath}`;
       const label = relPath.split("/").pop() || relPath;
+      const reqSeq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
       setDynamicTabs((prev) =>
         prev.some((t) => t.id === tabId)
-          ? prev.map((t) => t.id === tabId ? { ...t, line } : t)
-          : [...prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line }].slice(-8)
+          ? prev.map((t) => (t.id === tabId ? { ...t, line } : t))
+          : appendDynamicTab(prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line })
       );
-      if (line && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
-      if (line && /\.html?$/i.test(relPath)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if ((line || options?.edit) && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if ((line || options?.edit) && /\.html?$/i.test(relPath)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
       try {
-        const preview = await fetchProjectFile(project.projectId, folderId, relPath);
-        setFilePreviews((prev) => ({ ...prev, [tabId]: preview }));
+        const preview = await fetchProjectFile(capturedProjectId, folderId, relPath);
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
+        applyFetchedFilePreview(tabId, preview);
+        if (
+          options?.edit &&
+          (preview.kind === "text" || preview.kind === "markdown" || preview.kind === "html") &&
+          !preview.truncated &&
+          !preview.readOnlyReason
+        ) {
+          editingTabsRef.current[tabId] = true;
+          if (editDraftsRef.current[tabId] === undefined) {
+            editDraftsRef.current[tabId] = preview.content ?? "";
+          }
+          setEditingTabs((prev) => ({ ...prev, [tabId]: true }));
+          setEditDrafts((prev) =>
+            prev[tabId] !== undefined ? prev : { ...prev, [tabId]: preview.content ?? "" }
+          );
+          setEditConflicts((prev) => ({ ...prev, [tabId]: "" }));
+        } else if (options?.edit && preview.readOnlyReason) {
+          onNotify?.(serverText(preview.readOnlyReason), "warning");
+        }
       } catch (err) {
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
         setTabErrors((prev) => ({
           ...prev,
           [tabId]: err instanceof Error ? err.message : uiText("加载文件失败")
         }));
       } finally {
-        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+        if (tabRefreshSeqRef.current[tabId] === reqSeq) {
+          setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+        }
       }
     },
-    [project]
+    [project, appendDynamicTab, applyFetchedFilePreview, onNotify]
+  );
+
+  const saveActiveFile = useCallback(
+    async (tabId: string, folderId: string, relPath: string, force = false) => {
+      if (!project || savingTabsRef.current[tabId]) return;
+      const capturedProjectId = project.projectId;
+      const current = filePreviewsRef.current[tabId];
+      const draft = editDraftsRef.current[tabId];
+      if (!current || draft === undefined) return;
+      const savedDraft = draft;
+      savingTabsRef.current[tabId] = true;
+      tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1;
+      setSavingTabs((m) => ({ ...m, [tabId]: true }));
+      setEditConflicts((m) => ({ ...m, [tabId]: "" }));
+      try {
+        const updated = await saveProjectFile(capturedProjectId, {
+          folderId,
+          relPath,
+          content: savedDraft,
+          expectedMtimeMs: current.mtimeMs,
+          expectedSize: current.size,
+          force
+        });
+        tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1;
+        if (projectIdRef.current !== capturedProjectId) return;
+        setFilePreviews((m) => ({ ...m, [tabId]: updated }));
+        if ((editDraftsRef.current[tabId] ?? savedDraft) === savedDraft) {
+          const synced = updated.content ?? savedDraft;
+          editDraftsRef.current[tabId] = synced;
+          setEditDrafts((m) => ({ ...m, [tabId]: synced }));
+        }
+        setExternalUpdatedTabs((m) => ({ ...m, [tabId]: false }));
+        setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
+        if (updated.kind === "html") {
+          setHtmlPreviewRev((m) => ({ ...m, [tabId]: (m[tabId] ?? 0) + 1 }));
+        }
+        void refreshGit(capturedProjectId);
+        onNotify?.(uiText("已保存 {0}", updated.name), "info");
+      } catch (err) {
+        if (projectIdRef.current !== capturedProjectId) return;
+        if (err instanceof ApiError && err.status === 409) {
+          setEditConflicts((m) => ({ ...m, [tabId]: serverText(err.message) }));
+        } else {
+          onError(err instanceof Error ? err.message : uiText("保存文件失败"));
+        }
+      } finally {
+        savingTabsRef.current[tabId] = false;
+        setSavingTabs((m) => ({ ...m, [tabId]: false }));
+      }
+    },
+    [project, refreshGit, onNotify, onError]
   );
 
   const openDiffTab = useCallback(
@@ -639,9 +1033,7 @@ export function WorkbenchPane({
       const tabId = `diff:${folderId}:${relPath}`;
       const baseName = relPath.split("/").pop() || relPath;
       setDynamicTabs((prev) =>
-        prev.some((t) => t.id === tabId)
-          ? prev
-          : [...prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath }].slice(-8)
+        appendDynamicTab(prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath })
       );
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
@@ -658,7 +1050,7 @@ export function WorkbenchPane({
         setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
       }
     },
-    [project]
+    [project, appendDynamicTab]
   );
 
   const openTurnDiffTab = useCallback(
@@ -667,19 +1059,14 @@ export function WorkbenchPane({
       const tabId = `turn-diff:${target.sessionKey}:${target.turnId}:${target.rawPath}`;
       const baseName = (target.relPath || target.rawPath).split("/").pop() || target.rawPath;
       setDynamicTabs((prev) =>
-        prev.some((t) => t.id === tabId)
-          ? prev
-          : [
-              ...prev,
-              {
-                id: tabId,
-                kind: "turn-diff" as const,
-                label: `${baseName} (${uiText("变更")})`,
-                folderId: target.folderId,
-                relPath: target.relPath,
-                turnDiff: target
-              }
-            ].slice(-8)
+        appendDynamicTab(prev, {
+          id: tabId,
+          kind: "turn-diff" as const,
+          label: `${baseName} (${uiText("变更")})`,
+          folderId: target.folderId,
+          relPath: target.relPath,
+          turnDiff: target
+        })
       );
       setActiveTabId(tabId);
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
@@ -726,29 +1113,7 @@ export function WorkbenchPane({
     }
     for (const tab of dynamicTabs) {
       if (tab.kind === "file" && tab.folderId && tab.relPath && (filePreviews[tab.id] || tabErrors[tab.id])) {
-        const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
-        void fetchProjectFile(project.projectId, tab.folderId, tab.relPath)
-          .then((preview) => {
-            if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
-            setFilePreviews((prev) => ({ ...prev, [tab.id]: preview }));
-            setTabErrors((prev) => (prev[tab.id] ? { ...prev, [tab.id]: "" } : prev));
-            if (preview.kind === "html") {
-              setHtmlPreviewRev((prev) => ({ ...prev, [tab.id]: (prev[tab.id] ?? 0) + 1 }));
-            }
-          })
-          .catch((err) => {
-            if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
-            setFilePreviews((prev) => {
-              if (!prev[tab.id]) return prev;
-              const next = { ...prev };
-              delete next[tab.id];
-              return next;
-            });
-            setTabErrors((prev) => ({
-              ...prev,
-              [tab.id]: err instanceof Error ? err.message : uiText("文件已删除或不可读取")
-            }));
-          });
+        void refreshFileTab(tab.id, tab.folderId, tab.relPath, { silent: true });
       } else if (tab.kind === "diff" && tab.folderId && tab.relPath && diffPreviews[tab.id]) {
         const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
         void fetchProjectGitDiff(project.projectId, tab.folderId, tab.relPath)
@@ -803,7 +1168,7 @@ export function WorkbenchPane({
       const tabId = `page:${url}`;
       const label = openRequest.label.trim().slice(0, 120) || new URL(url).hostname;
       const next: WorkbenchTab = { id: tabId, kind: "page", label, url };
-      setDynamicTabs((tabs) => tabs.some((tab) => tab.id === tabId) ? tabs : [...tabs, next].slice(-8));
+      setDynamicTabs((tabs) => appendDynamicTab(tabs, next));
       setActiveTabId(tabId);
     } else if (openRequest.type === "file") {
       void openFileTab(openRequest.folderId, openRequest.relPath, openRequest.line);
@@ -820,7 +1185,16 @@ export function WorkbenchPane({
     }
   }, [openRequest?.seq]);
 
-  const closeDynamicTab = (tabId: string) => {
+  const closeDynamicTab = (tabId: string, skipDirtyConfirm = false) => {
+    if (!skipDirtyConfirm && isTabDirty(tabId)) {
+      setActiveTabId(tabId);
+      setPendingDiscard({ tabId, action: "close" });
+      return;
+    }
+    editingTabsRef.current[tabId] = false;
+    delete editDraftsRef.current[tabId];
+    delete refreshInFlightRef.current[tabId];
+    delete tabRefreshSeqRef.current[tabId];
     setDynamicTabs((prev) => {
       const idx = prev.findIndex((t) => t.id === tabId);
       const next = prev.filter((t) => t.id !== tabId);
@@ -860,11 +1234,20 @@ export function WorkbenchPane({
       delete next[tabId];
       return next;
     });
+    for (const setter of [setEditingTabs, setEditDrafts, setSavingTabs, setEditConflicts, setExternalUpdatedTabs, setRefreshingTab] as const) {
+      setter((prev: Record<string, any>) => {
+        if (!(tabId in prev)) return prev;
+        const next = { ...prev };
+        delete next[tabId];
+        return next;
+      });
+    }
+    setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
   };
 
   // Extract unique file paths touched by tool calls in this session
   const touchedFiles = useMemo(() => {
-    if (!project) return [];
+    if (!project || activeTabId !== "overview") return [];
     const seen = new Map<string, { folderId: string; folderName: string; relPath: string; toolName: string }>();
     for (const turn of snapshot.turns) {
       for (const tc of turn.toolCalls) {
@@ -877,7 +1260,7 @@ export function WorkbenchPane({
       }
     }
     return Array.from(seen.values()).reverse().slice(0, 20);
-  }, [project, snapshot.cwd, snapshot.turns]);
+  }, [project, snapshot.cwd, snapshot.turns, activeTabId]);
 
   const totalGitChanges = useMemo(
     () => gitFolders.reduce((acc, g) => acc + g.changes.length, 0),
@@ -903,9 +1286,63 @@ export function WorkbenchPane({
     }
   };
 
+  const copyPath = useCallback(
+    async (value: string, mode: "absolute" | "relative") => {
+      let copied = false;
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(value);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof document !== "undefined") {
+        const textarea = document.createElement("textarea");
+        textarea.value = value;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.left = "-9999px";
+        textarea.style.top = "-9999px";
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+          copied = document.execCommand("copy");
+        } catch {
+          copied = false;
+        } finally {
+          textarea.remove();
+        }
+      }
+      if (copied) {
+        onNotify?.(uiText(mode === "absolute" ? "已复制路径" : "已复制相对路径"), "info");
+      } else {
+        onError(uiText("无法复制到剪贴板，请检查浏览器权限。"));
+      }
+    },
+    [onNotify, onError]
+  );
+
+  const addPathToChat = useCallback(
+    (folderId: string, relPath: string) => {
+      if (!project || !onAddToChat) return;
+      const folder = project.folders.find((f) => f.folderId === folderId);
+      if (!folder) return;
+      const refText =
+        folder.path === snapshot.cwd && relPath
+          ? `@${relPath}`
+          : relPath
+            ? toolPath(folder.path, relPath)
+            : folder.path;
+      onAddToChat(refText);
+    },
+    [project, snapshot.cwd, onAddToChat]
+  );
+
   const renderTreeEntries = (folderId: string, relPath: string, depth: number) => {
     const key = `${folderId}:${relPath}`;
     const entries = treeCache[key] || [];
+    const folderObj = project?.folders.find((f) => f.folderId === folderId);
     const q = treeFilter.trim().toLowerCase();
     const visible = q
       ? entries.filter((e) => e.kind === "dir" || e.name.toLowerCase().includes(q) || e.relPath.toLowerCase().includes(q))
@@ -915,11 +1352,20 @@ export function WorkbenchPane({
       const dirKey = `${folderId}:${entry.relPath}`;
       const isDirOpen = Boolean(expandedDirs[dirKey]);
       const indent = { paddingLeft: `${12 + depth * 14}px` };
+      const fullPath = folderObj ? toolPath(folderObj.path, entry.relPath) : entry.relPath;
 
       if (entry.kind === "dir") {
         return (
           <div key={entry.relPath}>
-            <WorkbenchFileRow name={entry.name} onReveal={() => reveal(folderId, entry.relPath)}>
+            <WorkbenchFileRow
+              name={entry.name}
+              kind="dir"
+              absolutePath={fullPath}
+              relPath={entry.relPath}
+              onReveal={() => reveal(folderId, entry.relPath)}
+              onCopyPath={copyPath}
+              onAddToChat={onAddToChat ? () => addPathToChat(folderId, entry.relPath) : undefined}
+            >
               <button
                 type="button"
                 class="wb-tree-row"
@@ -939,7 +1385,17 @@ export function WorkbenchPane({
 
       const isActiveFile = activeTabId === `file:${folderId}:${entry.relPath}`;
       return (
-        <WorkbenchFileRow key={entry.relPath} name={entry.name} onReveal={() => reveal(folderId, entry.relPath)}>
+        <WorkbenchFileRow
+          key={entry.relPath}
+          name={entry.name}
+          kind="file"
+          absolutePath={fullPath}
+          relPath={entry.relPath}
+          onReveal={() => reveal(folderId, entry.relPath)}
+          onCopyPath={copyPath}
+          onAddToChat={onAddToChat ? () => addPathToChat(folderId, entry.relPath) : undefined}
+          onEditFile={() => void openFileTab(folderId, entry.relPath, undefined, { edit: true })}
+        >
           <button
             type="button"
             class={`wb-tree-row ${isActiveFile ? "active" : ""}`}
@@ -1013,9 +1469,65 @@ export function WorkbenchPane({
   const activeHtmlError = activeFile?.kind === "html" ? htmlPreviewErrors[activeTab.id] : undefined;
   const fileFolder = activeFile ? project?.folders.find(folder => folder.folderId === activeFile.folderId) : undefined;
   const absoluteImagePath = activeFile?.kind === "image" && fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined;
-  const copyableFileValue = absoluteImagePath ?? activeFile?.content;
+  const isEditingActiveFile = Boolean(activeTab.kind === "file" && editingTabs[activeTab.id] && activeFile);
+  const activeEditDraft = isEditingActiveFile ? (editDrafts[activeTab.id] ?? activeFile?.content ?? "") : "";
+  const isDirtyActiveFile = Boolean(isEditingActiveFile && activeEditDraft !== (activeFile?.content ?? ""));
+  const canEditActiveFile = Boolean(
+    activeFile &&
+      (activeFile.kind === "text" || activeFile.kind === "markdown" || activeFile.kind === "html") &&
+      !activeFile.truncated &&
+      !activeFile.readOnlyReason
+  );
+  const copyableFileValue = absoluteImagePath ?? (isEditingActiveFile ? activeEditDraft : activeFile?.content);
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
   const activeTurnDiff = activeTab.kind === "turn-diff" ? turnDiffPreviews[activeTab.id] : undefined;
+  const activeSessionChangesSig = useMemo(
+    () =>
+      sessionChanges
+        .map((c) => `${c.path}:${c.added}:${c.removed}:${c.revision ?? 0}:${c.reverted ? 1 : 0}`)
+        .join("|"),
+    [sessionChanges]
+  );
+
+  // Timely auto-refresh for the open file tab: poll every 2s when visible, plus immediate check on focus/visibility.
+  useEffect(() => {
+    if (!project || activeTab.kind !== "file" || !activeTab.folderId || !activeTab.relPath) return;
+    if (loadingTab[activeTab.id]) return;
+    const { id: tabId, folderId, relPath } = activeTab;
+    const poll = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void refreshFileTab(tabId, folderId, relPath, { silent: true, onlyIfChanged: true });
+    };
+    const timer = window.setInterval(poll, 2000);
+    const onFocusOrVisible = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void refreshFileTab(tabId, folderId, relPath, { silent: true, onlyIfChanged: true });
+      }
+    };
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [project?.projectId, activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, loadingTab[activeTab.id], refreshFileTab]);
+
+  // Trigger an immediate refresh whenever streaming completes or session file changes update.
+  const prevStreamingRef = useRef(snapshot.isStreaming);
+  const prevChangesSigRef = useRef(activeSessionChangesSig);
+  useEffect(() => {
+    const settled = prevStreamingRef.current && !snapshot.isStreaming;
+    const changesUpdated = prevChangesSigRef.current !== activeSessionChangesSig;
+    prevStreamingRef.current = snapshot.isStreaming;
+    prevChangesSigRef.current = activeSessionChangesSig;
+    if (!settled && !changesUpdated) return;
+    if (!project || activeTab.kind !== "file" || !activeTab.folderId || !activeTab.relPath) return;
+    void refreshFileTab(activeTab.id, activeTab.folderId, activeTab.relPath, {
+      silent: true,
+      onlyIfChanged: true
+    });
+  }, [snapshot.isStreaming, activeSessionChangesSig, project?.projectId, activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, refreshFileTab]);
 
   const ensureHtmlPreviewUrl = useCallback(
     async (tabId: string, folderId: string, relPath: string): Promise<string | undefined> => {
@@ -1137,6 +1649,12 @@ export function WorkbenchPane({
                     <span class="wb-tab-stem">{stem}</span>
                     {ext ? <span class="wb-tab-ext">{ext}</span> : null}
                   </span>
+                  {tab.kind === "file" &&
+                  editingTabs[tab.id] &&
+                  filePreviews[tab.id] &&
+                  (editDrafts[tab.id] ?? filePreviews[tab.id]!.content ?? "") !== (filePreviews[tab.id]!.content ?? "") ? (
+                    <span class="wb-tab-dirty-dot" aria-label={uiText("有未保存修改")} />
+                  ) : null}
                 </button>
                 <button
                   type="button"
@@ -1237,8 +1755,8 @@ export function WorkbenchPane({
 
             <div
               class="wb-readonly-foot"
-              data-tooltip={uiText("文件树、预览与 Git Diff 均为只读视图，不写项目文件；命令行与 Pi TUI 接管请在「终端」页签使用。")}
-            >{uiText("仅只读预览 · 终端请见「终端」页签")}</div>
+              data-tooltip={uiText("可在工作台查看并编辑文本源码，命令行与 Pi TUI 接管请在「终端」页签使用。")}
+            >{uiText("支持文件源码编辑与预览 · 终端请见「终端」页签")}</div>
           </div>
         ) : null}
 
@@ -1271,10 +1789,16 @@ export function WorkbenchPane({
                 type="button"
                 class="btn-ghost btn-icon-xs"
                 onClick={() => {
+                  const seen = new Set<string>();
                   for (const { folderId } of project.folders) {
+                    seen.add(`${folderId}:`);
                     void loadTreeNode(project.projectId, folderId, "");
-                    if (treeCache[`${folderId}:${GENERATED_IMAGE_DIRECTORY}`]) {
-                      void loadTreeNode(project.projectId, folderId, GENERATED_IMAGE_DIRECTORY);
+                  }
+                  for (const key of Object.keys(treeCache)) {
+                    if (seen.has(key)) continue;
+                    const colon = key.indexOf(":");
+                    if (colon > 0) {
+                      void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1));
                     }
                   }
                 }}
@@ -1291,7 +1815,15 @@ export function WorkbenchPane({
                 const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;
                 return (
                   <div key={folder.folderId} class="wb-tree-root">
-                    <WorkbenchFileRow name={folder.name} onReveal={() => reveal(folder.folderId, "")}>
+                    <WorkbenchFileRow
+                      name={folder.name}
+                      kind="dir"
+                      absolutePath={folder.path}
+                      relPath=""
+                      onReveal={() => reveal(folder.folderId, "")}
+                      onCopyPath={copyPath}
+                      onAddToChat={onAddToChat ? () => addPathToChat(folder.folderId, "") : undefined}
+                    >
                       <button
                         type="button"
                         class="wb-tree-root-btn"
@@ -1620,10 +2152,13 @@ export function WorkbenchPane({
             <div class="wb-preview-bar">
               <span class="wb-preview-path" data-tooltip={absoluteImagePath ?? activeTab.relPath}>
                 {activeFile ? `${activeFile.folderName} / ${activeFile.relPath}` : activeTab.relPath}
-                {activeTab.line ? ` · ${uiText("第 {0} 行", activeTab.line)}` : ""}
+                {activeTab.line && !isEditingActiveFile ? ` · ${uiText("第 {0} 行", activeTab.line)}` : ""}
               </span>
+              {isDirtyActiveFile ? (
+                <span class="wb-dirty-badge">{uiText("未保存")}</span>
+              ) : null}
               <div class="wb-preview-actions">
-                {activeFile?.kind === "markdown" ? (
+                {activeFile?.kind === "markdown" && !isEditingActiveFile ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -1634,7 +2169,7 @@ export function WorkbenchPane({
                     {mdSourceMode[activeTab.id] ? uiText("渲染预览") : uiText("查看源码")}
                   </button>
                 ) : null}
-                {activeFile?.kind === "html" ? (
+                {activeFile?.kind === "html" && !isEditingActiveFile ? (
                   <>
                     <button
                       type="button"
@@ -1645,19 +2180,6 @@ export function WorkbenchPane({
                     >
                       {activeHtmlSource ? uiText("渲染预览") : uiText("查看源码")}
                     </button>
-                    {!activeHtmlSource && activeHtmlUrl ? (
-                      <button
-                        type="button"
-                        class="btn-ghost-sm"
-                        aria-label={uiText("刷新页面预览")}
-                        data-tooltip={uiText("刷新页面预览")}
-                        onClick={() =>
-                          setHtmlPreviewRev((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }))
-                        }
-                      >
-                        <RefreshIcon size={12} />
-                      </button>
-                    ) : null}
                     {activeHtmlUrl ? (
                       <a
                         class="btn-ghost-sm"
@@ -1682,6 +2204,93 @@ export function WorkbenchPane({
                     )}
                   </>
                 ) : null}
+                {isEditingActiveFile && activeTab.folderId && activeTab.relPath ? (
+                  <>
+                    <button
+                      type="button"
+                      class="btn-primary btn-xs"
+                      disabled={!isDirtyActiveFile || Boolean(savingTabs[activeTab.id])}
+                      data-tooltip="⌘S / Ctrl+S"
+                      onClick={() => void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!)}
+                    >
+                      <CheckIcon size={12} /> {savingTabs[activeTab.id] ? uiText("保存中…") : uiText("保存")}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost-sm"
+                      disabled={Boolean(savingTabs[activeTab.id])}
+                      onClick={() => {
+                        if (isDirtyActiveFile) {
+                          setPendingDiscard((cur) =>
+                            cur?.tabId === activeTab.id && cur.action === "cancel"
+                              ? null
+                              : { tabId: activeTab.id, action: "cancel" }
+                          );
+                          return;
+                        }
+                        exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath);
+                      }}
+                    >
+                      {isDirtyActiveFile ? uiText("取消") : uiText("完成")}
+                    </button>
+                  </>
+                ) : canEditActiveFile && activeFile ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => {
+                      const tabId = activeTab.id;
+                      if (activeFile.kind === "markdown") {
+                        setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
+                      } else if (activeFile.kind === "html") {
+                        setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
+                      }
+                      editingTabsRef.current[tabId] = true;
+                      editDraftsRef.current[tabId] = activeFile.content ?? "";
+                      setEditingTabs((prev) => ({ ...prev, [tabId]: true }));
+                      setEditDrafts((prev) => ({ ...prev, [tabId]: activeFile.content ?? "" }));
+                      setEditConflicts((prev) => ({ ...prev, [tabId]: "" }));
+                      setExternalUpdatedTabs((prev) => ({ ...prev, [tabId]: false }));
+                    }}
+                  >
+                    <PencilIcon size={12} /> {uiText("编辑")}
+                  </button>
+                ) : activeFile && (activeFile.readOnlyReason || activeFile.truncated) && (activeFile.kind === "text" || activeFile.kind === "markdown" || activeFile.kind === "html") ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    disabled
+                    data-tooltip={
+                      activeFile.readOnlyReason
+                        ? serverText(activeFile.readOnlyReason)
+                        : uiText("文件超过 512 KB，暂不支持在线编辑")
+                    }
+                  >
+                    <PencilIcon size={12} /> {uiText("编辑")}
+                  </button>
+                ) : null}
+                {activeTab.folderId && activeTab.relPath ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    disabled={Boolean(refreshingTab[activeTab.id])}
+                    aria-label={uiText("刷新文件内容")}
+                    data-tooltip={uiText("刷新文件内容")}
+                    onClick={() => {
+                      if (isDirtyActiveFile) {
+                        setPendingDiscard((cur) =>
+                          cur?.tabId === activeTab.id && cur.action === "refresh"
+                            ? null
+                            : { tabId: activeTab.id, action: "refresh" }
+                        );
+                        return;
+                      }
+                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!);
+                    }}
+                  >
+                    <RefreshIcon size={12} />
+                  </button>
+                ) : null}
                 {copyableFileValue !== undefined ? (
                   <button
                     type="button"
@@ -1699,10 +2308,114 @@ export function WorkbenchPane({
               </div>
             </div>
 
+            {editConflicts[activeTab.id] && activeTab.folderId && activeTab.relPath ? (
+              <div class="wb-edit-banner is-warn" role="status">
+                <span>{editConflicts[activeTab.id]}</span>
+                <div class="wb-edit-banner-actions">
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() =>
+                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                        discardDraft: true
+                      })
+                    }
+                  >
+                    {uiText("重新加载")}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-primary btn-xs"
+                    disabled={Boolean(savingTabs[activeTab.id])}
+                    onClick={() =>
+                      void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, true)
+                    }
+                  >
+                    {uiText("覆盖保存")}
+                  </button>
+                </div>
+              </div>
+            ) : externalUpdatedTabs[activeTab.id] && activeTab.folderId && activeTab.relPath ? (
+              <div class="wb-edit-banner is-info" role="status">
+                <span>{uiText("磁盘上的文件内容已更新，保留你的未保存修改。")}</span>
+                <div class="wb-edit-banner-actions">
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() =>
+                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                        discardDraft: true
+                      })
+                    }
+                  >
+                    {uiText("重新加载")}
+                  </button>
+                </div>
+              </div>
+            ) : pendingDiscard?.tabId === activeTab.id && activeTab.folderId && activeTab.relPath ? (
+              <div class="wb-edit-banner is-warn" role="status">
+                <span>
+                  {pendingDiscard.action === "refresh"
+                    ? uiText("当前有未保存修改，确定放弃修改并重新加载吗？")
+                    : pendingDiscard.action === "cancel"
+                      ? uiText("当前有未保存修改，确定放弃修改并退出编辑吗？")
+                      : uiText("当前有未保存修改，确定放弃修改并关闭标签页吗？")}
+                </span>
+                <div class="wb-edit-banner-actions">
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => setPendingDiscard(null)}
+                  >
+                    {uiText("保留编辑")}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-primary btn-xs"
+                    onClick={() => {
+                      if (pendingDiscard.action === "refresh") {
+                        void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                          discardDraft: true
+                        });
+                      } else if (pendingDiscard.action === "cancel") {
+                        exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath);
+                      } else {
+                        closeDynamicTab(activeTab.id, true);
+                      }
+                    }}
+                  >
+                    {pendingDiscard.action === "refresh"
+                      ? uiText("放弃并刷新")
+                      : pendingDiscard.action === "cancel"
+                        ? uiText("放弃修改")
+                        : uiText("放弃并关闭")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {loadingTab[activeTab.id] ? (
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在读取文件内容…")}</div>
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
+            ) : isEditingActiveFile && activeFile && activeTab.folderId && activeTab.relPath ? (
+              <FileSourceEditor
+                fileName={activeFile.name}
+                value={activeEditDraft}
+                focusLine={activeTab.line}
+                disabled={Boolean(savingTabs[activeTab.id])}
+                isDirty={isDirtyActiveFile}
+                onChange={(nextVal) => {
+                  editDraftsRef.current[activeTab.id] = nextVal;
+                  setEditDrafts((prev) => ({ ...prev, [activeTab.id]: nextVal }));
+                }}
+                onSave={() =>
+                  void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!)
+                }
+                onCancel={() =>
+                  exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath)
+                }
+              />
             ) : activeFile?.kind === "html" && !activeHtmlSource ? (
               <div class="wb-html-preview-stage">
                 {activeHtmlError ? (
@@ -1725,25 +2438,7 @@ export function WorkbenchPane({
                 file={activeFile}
                 sourceMode={activeFile.kind === "html" ? true : Boolean(mdSourceMode[activeTab.id])}
                 line={activeTab.line}
-                onPreviewImage={
-                  onPreviewImages
-                    ? (previewFile) => {
-                        if (!previewFile.dataUrl) return;
-                        onPreviewImages(
-                          [
-                            {
-                              src: previewFile.dataUrl,
-                              alt: previewFile.name,
-                              title: previewFile.name,
-                              filename: previewFile.name,
-                              workspacePath: previewFile.relPath
-                            }
-                          ],
-                          0
-                        );
-                      }
-                    : undefined
-                }
+                onPreviewImages={onPreviewImages}
               />
             ) : null}
           </div>

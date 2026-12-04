@@ -1,9 +1,11 @@
 import { uiText, useLanguage, serverText } from "../lib/i18n";
+import { memo, useSyncExternalStore } from "preact/compat";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
+import type { SessionViewStore } from "../lib/session-view-store";
 
 interface ConversationRailProps {
-  turns: Turn[];
+  sessionView: SessionViewStore;
   activeTurnId: string;
   onJumpToTurn: (turnId: string) => void;
 }
@@ -36,16 +38,22 @@ function describeTurnFallback(turn: Turn): string {
   return uiText("等待回答");
 }
 
-export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: ConversationRailProps) {
+function AnswerSnippet({ sessionView, index }: { sessionView: SessionViewStore; index: number }) {
+  const turn = useSyncExternalStore(sessionView.subscribe, () => sessionView.getTurns()[index]);
+  return turn ? <div class="conv-rail-card-a">{summarizeSnippet(turn.assistantText, 160) || describeTurnFallback(turn)}</div> : null;
+}
+
+export const ConversationRail = memo(function ConversationRail({ sessionView, activeTurnId, onJumpToTurn }: ConversationRailProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [cardTopPx, setCardTopPx] = useState(0);
   const railRef = useRef<HTMLDivElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
 
   const language = useLanguage();
+  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace)?.turns;
   const items = useMemo(
     () =>
-      turns.map((turn, idx) => ({
+      (turns ?? []).map((turn, idx) => ({
         turn,
         index: idx,
         question: summarizeSnippet(turn.userMessage.text, 100) || (turn.userMessage.images?.length ? uiText("（图片提问）") : uiText("第 {0} 轮对话", idx + 1))
@@ -149,9 +157,9 @@ export function ConversationRail({ turns, activeTurnId, onJumpToTurn }: Conversa
             <span class="conv-rail-card-idx mono">#{activeItem.index + 1}</span>
             <span class="conv-rail-card-q">{activeItem.question}</span>
           </div>
-          <div class="conv-rail-card-a">{summarizeSnippet(activeItem.turn.assistantText, 160) || describeTurnFallback(activeItem.turn)}</div>
+          <AnswerSnippet sessionView={sessionView} index={activeItem.index} />
         </button>
       ) : null}
     </nav>
   );
-}
+});

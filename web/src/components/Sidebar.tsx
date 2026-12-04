@@ -1,4 +1,4 @@
-import { uiText, currentLanguage } from "../lib/i18n";
+import { uiText, currentLanguage, type Language } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoricalSessionMeta, RegisteredProject } from "@shared/types";
 import { formatShortcutHint } from "../lib/shortcuts";
@@ -44,6 +44,8 @@ interface SidebarProps {
   onCloseMobileSidebar: () => void;
 }
 
+const compactDateFormatters: Partial<Record<Language, Intl.DateTimeFormat>> = {};
+
 function formatCompactTime(iso: string): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return "";
@@ -54,7 +56,9 @@ function formatCompactTime(iso: string): string {
   if (diffHour < 24) return `${diffHour}h`;
   const diffDay = Math.floor(diffHour / 24);
   if (diffDay < 7) return `${diffDay}d`;
-  return new Date(ts).toLocaleDateString(currentLanguage(), { month: "numeric", day: "numeric" });
+  const language = currentLanguage();
+  const formatter = compactDateFormatters[language] ??= new Intl.DateTimeFormat(language, { month: "numeric", day: "numeric" });
+  return formatter.format(ts);
 }
 
 const sessionStatusLabels = {

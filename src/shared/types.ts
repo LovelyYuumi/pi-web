@@ -452,6 +452,7 @@ export interface HistoricalSessionMeta {
   filePath: string;
   fileName: string;
   cwd: string;
+  projectId?: string;
   folderId?: string;
   folderName?: string;
   name?: string;
@@ -661,7 +662,9 @@ export interface WorkspaceFilePreview {
   relPath: string;
   name: string;
   size: number;
+  mtimeMs?: number;
   truncated: boolean;
+  readOnlyReason?: string;
   content?: string;
   language?: string;
   lineCount?: number;

@@ -38,7 +38,7 @@ function hasValidDraftAnswer(q: AskQuestionItem, draft: QuestionDraft | undefine
 }
 
 export function AskQuestionDialog({ dialog, queueRemaining, onRespond }: AskQuestionDialogProps) {
-  const modalRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLDialogElement>(null);
   const stepLegendRef = useRef<HTMLLegendElement>(null);
   const firstOptionRef = useRef<HTMLInputElement>(null);
   const customInputRef = useRef<HTMLInputElement>(null);
@@ -63,14 +63,16 @@ export function AskQuestionDialog({ dialog, queueRemaining, onRespond }: AskQues
   }, [dialog.id]);
 
   useEffect(() => {
-    const el = modalRef.current;
+    const el = panelRef.current;
     if (!el) return;
     if (!minimized) {
       if (!el.open) {
-        el.showModal();
+        if (typeof el.show === "function") el.show();
+        else el.setAttribute("open", "");
       }
     } else if (el.open) {
-      el.close();
+      if (typeof el.close === "function") el.close();
+      else el.removeAttribute("open");
     }
   }, [minimized, dialog.id]);
 
@@ -229,12 +231,15 @@ export function AskQuestionDialog({ dialog, queueRemaining, onRespond }: AskQues
 
   return (
     <dialog
-      ref={modalRef}
-      class="askq-modal"
+      ref={panelRef}
+      class="askq-dock"
       aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        void submitPayload({ cancelled: true });
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.isComposing && !busy) {
+          e.preventDefault();
+          e.stopPropagation();
+          void submitPayload({ cancelled: true });
+        }
       }}
     >
       <div class="askq-header">
@@ -243,9 +248,9 @@ export function AskQuestionDialog({ dialog, queueRemaining, onRespond }: AskQues
             <HelpCircleIcon size={13} />
             <span>{uiText("需要你的决策")}</span>
           </span>
-          <h1 id={titleId} class="askq-title">
+          <h2 id={titleId} class="askq-title">
             {dialog.title}
-          </h1>
+          </h2>
           {queueRemaining > 0 ? (
             <span class="askq-queue-note">
               {uiText("队列中还有 {0} 项", queueRemaining)}
@@ -259,7 +264,7 @@ export function AskQuestionDialog({ dialog, queueRemaining, onRespond }: AskQues
             disabled={busy}
             onClick={() => setMinimized(true)}
           >
-            {uiText("收起查看对话")}
+            {uiText("收起")}
           </button>
           <button
             type="button"

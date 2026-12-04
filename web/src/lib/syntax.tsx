@@ -29,9 +29,6 @@ export function renderSyntaxLine(line: string, language?: string): ComponentChil
   let match: RegExpExecArray | null;
   let keyIdx = 0;
   while ((match = TOKEN_RE.exec(line)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(line.slice(lastIndex, match.index));
-    }
     const token = match[0];
     let cls = "";
     if (token.startsWith("//") || token.startsWith("/*") || (token.startsWith("#") && (language === "python" || language === "bash" || language === "yaml"))) {
@@ -46,21 +43,16 @@ export function renderSyntaxLine(line: string, language?: string): ComponentChil
       cls = "tok-type";
     }
 
-    if (cls) {
-      nodes.push(
-        <span key={keyIdx++} class={cls}>
-          {token}
-        </span>
-      );
-    } else {
-      nodes.push(token);
-    }
+    if (!cls) continue;
+    if (match.index > lastIndex) nodes.push(line.slice(lastIndex, match.index));
+    nodes.push(<span key={keyIdx++} class={cls}>{token}</span>);
     lastIndex = match.index + token.length;
   }
 
+  if (!nodes.length) return line;
   if (lastIndex < line.length) {
     nodes.push(line.slice(lastIndex));
   }
 
-  return nodes.length > 0 ? nodes : "\u00A0";
+  return nodes;
 }

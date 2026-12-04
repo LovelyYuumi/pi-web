@@ -70,7 +70,7 @@ export function TooltipLayer() {
       if (!next?.dataset.tooltip) return;
       anchor = next;
       hint.textContent = next.dataset.tooltip;
-      (next.closest("dialog[open]") || document.body).append(hint);
+      (next.closest("dialog[open]:not(.askq-dock)") || document.body).append(hint);
       if (nativePopover) hint.showPopover();
       if ((next.getAttribute("aria-label") || next.textContent || "").trim() !== hint.textContent) {
         const ids = [next.getAttribute("aria-describedby"), hint.id].filter(Boolean);

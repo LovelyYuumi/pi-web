@@ -107,7 +107,7 @@ export function SessionArchiveView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open]:not(.askq-dock)")) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       e.preventDefault();

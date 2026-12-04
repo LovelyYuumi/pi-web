@@ -371,4 +371,300 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(cleanDelete.status).toBe(200);
     expect(fs.existsSync(path.join(dirA, "README.md"))).toBe(true);
   });
+
+  it("edits text files safely via PUT /api/projects/:id/file with CSRF, confinement, conflict detection, and fast sinceMtimeMs polling", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-edit-file-"));
+    const dirA = path.join(tmp, "proj");
+    const agentDir = path.join(tmp, "agent");
+    fs.mkdirSync(path.join(dirA, ".pi"), { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.writeFileSync(path.join(dirA, "hello.ts"), "export const v = 1;\n", "utf8");
+    fs.writeFileSync(path.join(dirA, "bin.dat"), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    fs.writeFileSync(path.join(dirA, ".pi", "auth.json"), '{"secret":"no"}\n', "utf8");
+    const outsideFile = path.join(tmp, "outside.txt");
+    fs.writeFileSync(outsideFile, "outside", "utf8");
+    fs.symlinkSync(outsideFile, path.join(dirA, "escape-link.txt"));
+
+    const server = await startPiWebServer({
+      piBin: FAKE_PI,
+      agentDirOverride: agentDir,
+      preferredPort: 0,
+      strictPort: true,
+      offline: true,
+      writeStateFiles: false,
+      idleTimeoutMs: 0
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    });
+
+    const project = server.runtimes.registerProject(dirA);
+    const headers = await authenticate(server, project.projectId);
+    const fileUrl = `${server.url}/api/projects/${project.projectId}/file`;
+
+    // 1. Read file includes numeric mtimeMs
+    const read1 = await fetch(`${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts`, {
+      headers: { Cookie: headers.Cookie }
+    });
+    expect(read1.status).toBe(200);
+    const preview1 = (await read1.json()) as { content: string; mtimeMs: number };
+    expect(preview1.content).toBe("export const v = 1;\n");
+    expect(typeof preview1.mtimeMs).toBe("number");
+
+    // 2. Fast polling with matching mtimeMs returns { unchanged: true }
+    const pollSame = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts&sinceMtimeMs=${preview1.mtimeMs}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(pollSame.status).toBe(200);
+    expect(await pollSame.json()).toMatchObject({ unchanged: true });
+
+    // 3. Rejects missing CSRF on PUT
+    const noCsrf = await fetch(fileUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Origin: server.url, Cookie: headers.Cookie },
+      body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "hello.ts", content: "x" })
+    });
+    expect(noCsrf.status).toBe(403);
+
+    // 4. Rejects path traversal, symlinks, auth.json, binary files, and oversized payloads
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "../outside.txt", content: "x" })
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "escape-link.txt", content: "x" })
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: ".pi/auth.json", content: "{}" })
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "bin.dat", content: "text" })
+        })
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({
+            folderId: project.defaultFolderId,
+            relPath: "hello.ts",
+            content: "a".repeat(600 * 1024)
+          })
+        })
+      ).status
+    ).toBe(400);
+
+    // 5. Saves valid edit and detects stale mtimeMs conflict unless force: true
+    const save1 = await fetch(fileUrl, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        folderId: project.defaultFolderId,
+        relPath: "hello.ts",
+        content: "export const v = 2;\n",
+        expectedMtimeMs: preview1.mtimeMs
+      })
+    });
+    expect(save1.status).toBe(200);
+    const updated1 = (await save1.json()) as { content: string; mtimeMs: number };
+    expect(updated1.content).toBe("export const v = 2;\n");
+    expect(fs.readFileSync(path.join(dirA, "hello.ts"), "utf8")).toBe("export const v = 2;\n");
+
+    // Stale expectedMtimeMs triggers 409; external modification triggers full refresh on poll
+    const bumpedTime = new Date(updated1.mtimeMs + 5000);
+    fs.writeFileSync(path.join(dirA, "hello.ts"), "export const v = 3;\n", "utf8");
+    fs.utimesSync(path.join(dirA, "hello.ts"), bumpedTime, bumpedTime);
+
+    const pollChanged = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts&sinceMtimeMs=${updated1.mtimeMs}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(pollChanged.status).toBe(200);
+    expect(await pollChanged.json()).toMatchObject({ content: "export const v = 3;\n" });
+
+    const conflictSave = await fetch(fileUrl, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        folderId: project.defaultFolderId,
+        relPath: "hello.ts",
+        content: "export const v = 4;\n",
+        expectedMtimeMs: updated1.mtimeMs
+      })
+    });
+    expect(conflictSave.status).toBe(409);
+
+    const forcedSave = await fetch(fileUrl, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        folderId: project.defaultFolderId,
+        relPath: "hello.ts",
+        content: "export const v = 4;\n",
+        expectedMtimeMs: updated1.mtimeMs,
+        force: true
+      })
+    });
+    expect(forcedSave.status).toBe(200);
+    expect(fs.readFileSync(path.join(dirA, "hello.ts"), "utf8")).toBe("export const v = 4;\n");
+
+    // 6. Auth credential files are permanently blocked (403) across GET, poll, and PUT;
+    //    models.json/mcp.json are redacted & readOnlyReason on GET and rejected on PUT;
+    //    intermediate symlink parent directories are rejected on PUT;
+    //    same-millisecond size changes are caught by sinceSize & expectedSize.
+    fs.writeFileSync(path.join(dirA, ".pi", "mcp-auth.json"), '{"token":"topsecret"}\n', "utf8");
+    fs.writeFileSync(
+      path.join(dirA, ".pi", "models.json"),
+      JSON.stringify({ providers: { custom: { apiKey: "sk-real-secret-123" } } }),
+      "utf8"
+    );
+    fs.writeFileSync(
+      path.join(dirA, ".pi", "mcp.json"),
+      JSON.stringify({ mcpServers: { srv: { headers: { Authorization: "Bearer secret-tok" } } } }),
+      "utf8"
+    );
+    const linkParentTarget = path.join(dirA, "real-sub");
+    fs.mkdirSync(linkParentTarget, { recursive: true });
+    fs.writeFileSync(path.join(linkParentTarget, "nested.txt"), "hello\n", "utf8");
+    fs.symlinkSync(linkParentTarget, path.join(dirA, "link-sub"));
+
+    for (const secretRel of [".pi/auth.json", ".pi/mcp-auth.json"]) {
+      expect(
+        (
+          await fetch(
+            `${fileUrl}?folderId=${project.defaultFolderId}&relPath=${encodeURIComponent(secretRel)}`,
+            { headers: { Cookie: headers.Cookie } }
+          )
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await fetch(
+            `${fileUrl}?folderId=${project.defaultFolderId}&relPath=${encodeURIComponent(secretRel)}&sinceMtimeMs=0`,
+            { headers: { Cookie: headers.Cookie } }
+          )
+        ).status
+      ).toBe(403);
+    }
+
+    const modelsGet = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=${encodeURIComponent(".pi/models.json")}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(modelsGet.status).toBe(200);
+    const modelsPreview = (await modelsGet.json()) as { content: string; readOnlyReason?: string };
+    expect(modelsPreview.content).not.toContain("sk-real-secret-123");
+    expect(modelsPreview.content).toContain("__PI_STUDIO_REDACTED__");
+    expect(modelsPreview.readOnlyReason).toBeTruthy();
+
+    const mcpGet = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=${encodeURIComponent(".pi/mcp.json")}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(mcpGet.status).toBe(200);
+    const mcpPreview = (await mcpGet.json()) as { content: string; readOnlyReason?: string };
+    expect(mcpPreview.content).not.toContain("secret-tok");
+    expect(mcpPreview.content).toContain("__PI_STUDIO_REDACTED__");
+    expect(mcpPreview.readOnlyReason).toBeTruthy();
+
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: ".pi/models.json", content: "{}" })
+        })
+      ).status
+    ).toBe(403);
+
+    const symlinkGet = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=${encodeURIComponent("link-sub/nested.txt")}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(symlinkGet.status).toBe(200);
+    expect(((await symlinkGet.json()) as { readOnlyReason?: string }).readOnlyReason).toBeTruthy();
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "link-sub/nested.txt", content: "hack" })
+        })
+      ).status
+    ).toBe(403);
+
+    const latestHello = (await (
+      await fetch(`${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts`, {
+        headers: { Cookie: headers.Cookie }
+      })
+    ).json()) as { mtimeMs: number; size: number };
+    const pollDiffSize = await fetch(
+      `${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts&sinceMtimeMs=${latestHello.mtimeMs}&sinceSize=${latestHello.size + 5}`,
+      { headers: { Cookie: headers.Cookie } }
+    );
+    expect(pollDiffSize.status).toBe(200);
+    expect(await pollDiffSize.json()).toMatchObject({ content: "export const v = 4;\n" });
+
+    const sizeConflict = await fetch(fileUrl, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        folderId: project.defaultFolderId,
+        relPath: "hello.ts",
+        content: "export const v = 5;\n",
+        expectedMtimeMs: latestHello.mtimeMs,
+        expectedSize: latestHello.size + 5
+      })
+    });
+    expect(sizeConflict.status).toBe(409);
+
+    // 7. Root folder replaced by symlink is rejected (403) on both GET and PUT
+    const realRoot = path.join(tmp, "proj-real");
+    const altRoot = path.join(tmp, "proj-alt");
+    fs.mkdirSync(altRoot, { recursive: true });
+    fs.writeFileSync(path.join(altRoot, "hello.ts"), "export const v = 'alt';\n", "utf8");
+    fs.renameSync(dirA, realRoot);
+    fs.symlinkSync(altRoot, dirA);
+    expect(
+      (
+        await fetch(`${fileUrl}?folderId=${project.defaultFolderId}&relPath=hello.ts`, {
+          headers: { Cookie: headers.Cookie }
+        })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await fetch(fileUrl, {
+          method: "PUT",
+          headers,
+          body: JSON.stringify({ folderId: project.defaultFolderId, relPath: "hello.ts", content: "x" })
+        })
+      ).status
+    ).toBe(403);
+  });
 });

@@ -1,6 +1,8 @@
 import { type ComposerDrafts, useComposerDrafts } from "../lib/composer-drafts";
 import { promptMessage } from "../lib/commands";
-import { uiText, serverText } from "../lib/i18n";
+import { uiText, serverText, useLanguage } from "../lib/i18n";
+import { memo, useSyncExternalStore } from "preact/compat";
+import type { SessionViewStore } from "../lib/session-view-store";
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -31,6 +33,7 @@ interface FloatingRect {
 }
 
 interface TerminalPanelProps {
+  sessionView: SessionViewStore;
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
   workbenchOpen: boolean;
@@ -112,10 +115,11 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-function renderConsoleTurn(turn: Turn) {
+const ConsoleTurn = memo(function ConsoleTurn({ turn }: { turn: Turn }) {
+  useLanguage();
   const latestThinking = turn.thinkingBlocks[turn.thinkingBlocks.length - 1]?.text || "";
   return (
-    <div key={turn.id} class="term-con-turn">
+    <div class="term-con-turn">
       <div class="term-con-prompt-line">
         <span class="term-con-sigil">❯</span>
         <span class="term-con-user">{turn.userMessage.text || uiText("（图片输入）")}</span>
@@ -166,6 +170,26 @@ function renderConsoleTurn(turn: Turn) {
       ) : null}
     </div>
   );
+});
+
+function ConsoleTranscript({ sessionView, cwd }: { sessionView: SessionViewStore; cwd: string }) {
+  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getTurns);
+  const scroller = useRef<HTMLDivElement>(null);
+  const last = turns.at(-1);
+  useEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [turns.length, last?.assistantText.length, last?.toolCalls.length, last?.status]);
+  return (
+    <div ref={scroller} class="term-con-scroll">
+      {turns.length ? turns.map(turn => <ConsoleTurn key={turn.id} turn={turn} />) : (
+        <div class="term-con-empty">
+          <div class="mono">Pi Session Console · {cwd}</div>
+          <p>{uiText("在此输入问题或 ")}<code>{uiText("/命令")}</code>{uiText("，左侧 Web 对话流会同步执行并实时镜像输出。")}</p>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function TerminalPanel(props: TerminalPanelProps) {
@@ -176,6 +200,7 @@ export function TerminalPanel(props: TerminalPanelProps) {
 
 function SessionTerminal({
   drafts,
+  sessionView,
   project,
   snapshot,
   workbenchOpen,
@@ -209,7 +234,6 @@ function SessionTerminal({
   const setConsoleInput = (text: string) => drafts.update(snapshot.sessionKey, { prompt: text ? [text] : [] });
   const [history, setHistory] = useState<string[]>([]);
   const [historyIdx, setHistoryIdx] = useState(-1);
-  const consoleScrollRef = useRef<HTMLDivElement>(null);
 
   // Interactive PTY state
   const [activeTerminal, setActiveTerminal] = useState<TerminalSessionInfo | null>(null);
@@ -248,17 +272,6 @@ function SessionTerminal({
   useEffect(() => {
     onActivePtyChange(Boolean((activeTerminal && activeTerminal.running) || snapshot.tuiTerminalId));
   }, [activeTerminal?.terminalId, activeTerminal?.running, snapshot.tuiTerminalId, onActivePtyChange]);
-
-  // Console auto-follow bottom
-  const lastTurn = snapshot.turns[snapshot.turns.length - 1];
-  const consoleSig = `${snapshot.turns.length}:${lastTurn?.assistantText.length ?? 0}:${lastTurn?.toolCalls.length ?? 0}:${lastTurn?.status ?? ""}`;
-  useEffect(() => {
-    if (subMode !== "console" || !isVisible) return;
-    const el = consoleScrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [consoleSig, subMode, isVisible]);
 
   const ptyVisible = isVisible && subMode === "pty";
   useEffect(() => {
@@ -732,16 +745,7 @@ function SessionTerminal({
 
         {/* Sub-mode 1: Two-way Live Session Console */}
         <div class={`term-body-console ${subMode === "console" ? "" : "is-hidden"}`}>
-          <div ref={consoleScrollRef} class="term-con-scroll">
-            {snapshot.turns.length === 0 ? (
-              <div class="term-con-empty">
-                <div class="mono">Pi Session Console · {snapshot.cwd}</div>
-                <p>{uiText("在此输入问题或 ")}<code>{uiText("/命令")}</code>{uiText("，左侧 Web 对话流会同步执行并实时镜像输出。")}</p>
-              </div>
-            ) : (
-              isVisible && subMode === "console" && snapshot.turns.map(renderConsoleTurn)
-            )}
-          </div>
+          {isVisible && subMode === "console" && <ConsoleTranscript sessionView={sessionView} cwd={snapshot.cwd} />}
 
           <div class="term-con-input-bar">
             <span class="term-con-cwd mono" data-tooltip={snapshot.cwd}>

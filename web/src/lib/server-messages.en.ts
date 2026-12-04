@@ -109,5 +109,22 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "只能预览常规 HTML 文件": "Only regular HTML files can be previewed.",
   "当前仅支持预览 HTML 页面文件": "Only HTML page files are supported for live preview.",
   "拒绝访问：禁止预览认证凭据文件": "Access denied: credential files cannot be previewed.",
-  "拒绝访问：禁止读取认证凭据文件": "Access denied: credential files cannot be read."
+  "拒绝访问：禁止读取认证凭据文件": "Access denied: credential files cannot be read.",
+  "请提供要检查的文件路径": "Missing file path to inspect.",
+  "目标路径不是文件": "Target path is not a file.",
+  "请提供要保存的相对文件路径": "Provide a relative file path to save.",
+  "拒绝写入符号链接文件": "Refusing to overwrite a symlink file.",
+  "拒绝修改认证凭据文件 auth.json / mcp-auth.json": "Refusing to modify credential files auth.json / mcp-auth.json.",
+  "只能编辑普通文件，无法将目录作为文件保存": "Only regular files can be saved.",
+  "暂不支持在工作台中编辑二进制或图片文件": "Binary and image files cannot be edited in Workbench.",
+  "原文件超过 512 KB 编辑上限，请使用终端编辑器修改": "File exceeds the 512 KB editor limit; edit it from Terminal instead.",
+  "文件内容超过 512 KB 编辑上限": "File content exceeds the 512 KB edit limit.",
+  "文件已在磁盘上被其他操作修改，请先刷新后再保存或选择覆盖保存。": "File was modified on disk by another process; reload before saving or overwrite.",
+  "请提供有效的文件路径与文本内容。": "Provide a valid file path and text content.",
+  "保存文件失败": "Failed to save file.",
+  "拒绝访问：禁止读取认证凭据文件 auth.json / mcp-auth.json": "Access denied: credential files auth.json / mcp-auth.json cannot be read.",
+  "拒绝通过符号链接写入文件": "Refusing to write through a symlink.",
+  "包含敏感凭据的 Pi 配置文件请在「配置中心」中编辑。": "Pi configuration files that may contain credentials must be edited in Settings.",
+  "不支持在工作台中直接编辑符号链接文件。": "Symbolic link files cannot be edited in Workbench.",
+  "项目目录已改变": "Project folder changed."
 };

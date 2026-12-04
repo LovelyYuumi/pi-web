@@ -1,30 +1,5 @@
 /* Pi Studio Full-Width Configuration Workspace — Architectural Jade Atelier */
 
-/* Keep Chat DOM mounted (preserving drafts, scroll & WS state) while ConfigWorkspace owns viewport */
-.app-shell.config-open {
-  grid-template-columns: minmax(0, 1fr) !important;
-}
-
-.app-shell.config-open > .sidebar,
-.app-shell.config-open > .main-pane,
-.app-shell.config-open > .workbench-resizer,
-.app-shell.config-open > .workbench-pane {
-  display: none !important;
-}
-
-.app-shell.config-open > .config-ws-host {
-  grid-column: 1;
-  grid-row: 1;
-  height: 100dvh;
-  container-type: inline-size;
-  container-name: config-ws;
-  min-width: 0;
-}
-
-.config-ws-host[hidden] {
-  display: none !important;
-}
-
 .config-workspace {
   position: relative;
   display: grid;

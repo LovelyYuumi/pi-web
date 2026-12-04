@@ -37,7 +37,7 @@
 3. **单写入者会话运行时、多目录项目与工作台终端（`src/server/session-runtime.ts`, `src/server/turn-aggregator.ts`, `src/server/projects-store.ts`, `src/server/fs-browse.ts`, `src/server/workspace-inspector.ts`, `src/server/terminal-manager.ts`）**
    - 每个活跃会话对应唯一的 `SessionRuntime`（single-writer），多个浏览器标签页通过 WebSocket 观察同一个 `seq` 状态流，刷新或断线通过权威 `SessionSnapshot` 恢复，不重发用户问题。
    - 认证或 `models.json` 变更后仅重载空闲会话进程，运行中或等待确认的会话延迟到 `agent_settled` 后安全热重载。
-   - `projects-store.ts` 支持跨工作区多文件夹项目与默认主目录；`workspace-inspector.ts` 与 `fs-browse.ts` 提供严格路径越界与符号链接逃逸校验的只读文件树、代码/图片预览与 Git Diff。
+   - `projects-store.ts` 支持跨工作区多文件夹项目、默认主目录与 `sessionOwners` 会话归属持久化；`workspace-inspector.ts` 与 `fs-browse.ts` 提供严格路径越界、完整链路符号链接与固定根目录校验的文件树、脱敏预览、同目录原子源码编辑（含 `mtimeMs`/`size` 并发保护）与 Git Diff。
    - `terminal-manager.ts` 与 `/ws/terminal` 提供受同一 `Host`/`Origin`/Cookie 鉴权保护的项目目录 PTY Shell（`python3` PTY + `64 KB` 回放环），并配合 `SessionRuntime.prepareTuiTakeover` / `resumeFromTui` 实现 Web RPC 与交互式 `pi` TUI 的安全互斥交接。
    - `TurnAggregator` 将流式事件与恢复后的 `AgentMessage[]` 归组为按用户提问划分的 `Turn`，工具输出在服务端内存按 `256 KB` 封顶、首屏预览 `4 KB`，支持按偏移分段加载。
    - 空闲进程回收定时器仅在 `!isBusy && !waitingInput` 时优雅关闭闲置 Pi 子进程，下次交互自动无缝拉起并 `--session` 续接。

@@ -41,13 +41,17 @@ import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
 import {
+  FileConflictError,
+  FileNotFoundError,
   ForbiddenPathError,
   recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
   listFolderTree,
   readFolderFilePreview,
-  resolveConfinedPath
+  resolveConfinedPath,
+  statFolderFileMeta,
+  writeFolderFile
 } from "./workspace-inspector.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
@@ -1169,22 +1173,84 @@ export class PiWebHttpServer {
       const projectId = projectFileMatch[1]!;
       const folderId = url.searchParams.get("folderId") || undefined;
       const relPath = url.searchParams.get("relPath") || "";
+      const sinceRaw = url.searchParams.get("sinceMtimeMs");
+      const sinceSizeRaw = url.searchParams.get("sinceSize");
+      const sinceSize =
+        sinceSizeRaw !== null && sinceSizeRaw !== "" && Number.isFinite(Number(sinceSizeRaw))
+          ? Number(sinceSizeRaw)
+          : undefined;
       const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
       if (!folderRec) {
         sendJson(res, 404, { error: "未找到指定的项目或目录" });
         return;
       }
       try {
+        if (sinceRaw !== null && sinceRaw !== "") {
+          const sinceMtimeMs = Number(sinceRaw);
+          if (Number.isFinite(sinceMtimeMs)) {
+            const meta = statFolderFileMeta(folderRec.folder.path, relPath, { enforcePinnedRoot: true });
+            if (
+              Math.abs(meta.mtimeMs - sinceMtimeMs) <= 1 &&
+              (sinceSize === undefined || meta.size === sinceSize)
+            ) {
+              sendJson(res, 200, { unchanged: true, mtimeMs: meta.mtimeMs, size: meta.size });
+              return;
+            }
+          }
+        }
         const preview = readFolderFilePreview(
           folderRec.folder.folderId,
           folderRec.folder.name,
           folderRec.folder.path,
-          relPath
+          relPath,
+          { enforcePinnedRoot: true }
         );
         sendJson(res, 200, preview);
       } catch (err) {
         if (err instanceof ForbiddenPathError) throw err;
         sendJson(res, 404, { error: err instanceof Error ? err.message : "读取文件失败" });
+      }
+      return;
+    }
+
+    if (projectFileMatch && method === "PUT") {
+      const projectId = projectFileMatch[1]!;
+      const body = await readJsonBody(req);
+      const folderId = typeof body.folderId === "string" ? body.folderId : undefined;
+      const relPath = typeof body.relPath === "string" ? body.relPath : "";
+      const content = typeof body.content === "string" ? body.content : null;
+      const expectedMtimeMs = typeof body.expectedMtimeMs === "number" ? body.expectedMtimeMs : undefined;
+      const expectedSize = typeof body.expectedSize === "number" ? body.expectedSize : undefined;
+      const force = body.force === true;
+      if (!relPath.trim() || content === null) {
+        sendJson(res, 400, { error: "请提供有效的文件路径与文本内容。" });
+        return;
+      }
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      try {
+        const updated = writeFolderFile(
+          folderRec.folder.folderId,
+          folderRec.folder.name,
+          folderRec.folder.path,
+          relPath,
+          content,
+          { expectedMtimeMs, expectedSize, force, enforcePinnedRoot: true }
+        );
+        sendJson(res, 200, updated);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) {
+          sendJson(res, 403, { error: err.message });
+        } else if (err instanceof FileConflictError) {
+          sendJson(res, 409, { error: err.message });
+        } else if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "保存文件失败" });
+        }
       }
       return;
     }

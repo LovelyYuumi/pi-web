@@ -196,6 +196,35 @@ export interface TurnActivityPosition {
   order: number;
 }
 
+export interface AskQuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface AskQuestionItem {
+  id: string;
+  header?: string;
+  question: string;
+  multiSelect?: boolean;
+  allowCustom?: boolean;
+  options: AskQuestionOption[];
+}
+
+export interface AskQuestionAnswer {
+  id: string;
+  question: string;
+  selected: string[];
+  customText?: string;
+}
+
+export interface AskQuestionSummary {
+  title?: string;
+  questions: AskQuestionItem[];
+  answers: AskQuestionAnswer[];
+  cancelled?: boolean;
+}
+
 export interface TurnToolCall {
   toolCallId: string;
   /** Unique output lookup key when the provider has reused its call ID. */
@@ -205,6 +234,8 @@ export interface TurnToolCall {
   filePath?: string;
   /** Set only when Pi confirms a successful edit or write. */
   fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
+  /** Structured interactive questionnaire result for the built-in ask_question tool. */
+  askQuestion?: AskQuestionSummary;
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;
@@ -264,6 +295,7 @@ export interface TurnFileChangeSummary {
   tooLarge?: boolean;
   revertible: boolean;
   reverted?: boolean;
+  external?: boolean;
   revision?: number;
 }
 
@@ -360,6 +392,14 @@ export type ExtensionDialogRequest =
       method: "editor";
       title: string;
       prefill?: string;
+      createdAt: number;
+    }
+  | {
+      id: string;
+      method: "ask_question";
+      title: string;
+      questions: AskQuestionItem[];
+      timeout?: number;
       createdAt: number;
     };
 
@@ -566,6 +606,11 @@ export interface DaemonStatusPayload {
   url?: string;
   piBin?: string;
   piVersion?: string;
+  piReferenceVersion?: string;
+  piWarning?: string;
+  piManagedInstalled?: boolean;
+  piUsingManaged?: boolean;
+  canInstallManagedPi?: boolean;
   startedAt?: string;
   idleTimeoutMs?: number;
   buildId?: string;
@@ -596,6 +641,8 @@ export interface NativeDirectoryPickResult {
   cancelled?: boolean;
   path?: string;
   name?: string;
+  paths?: string[];
+  folders?: Array<{ path: string; name: string }>;
 }
 
 export interface WorkspaceTreeEntry {
@@ -608,7 +655,7 @@ export interface WorkspaceTreeEntry {
 }
 
 export interface WorkspaceFilePreview {
-  kind: "text" | "markdown" | "image" | "binary";
+  kind: "text" | "markdown" | "html" | "image" | "binary";
   folderId: string;
   folderName: string;
   relPath: string;

@@ -67,5 +67,30 @@ describe("Keyboard shortcut matching & terminal focus guard", () => {
     expect(formatShortcutHint("toggle_sidebar", true)).toBe("⌘B");
     expect(formatShortcutHint("toggle_workbench", true)).toBe("⌥⌘B");
     expect(formatShortcutHint("toggle_workbench", false)).toBe("Alt+Ctrl+B");
+    expect(formatShortcutHint("maximize_workbench", true)).toBe("⌥⌘M");
+    expect(formatShortcutHint("maximize_workbench", false)).toBe("Alt+Ctrl+M");
+  });
+
+  it("matches maximize_workbench with Option/Alt+M and Shift+Cmd/Ctrl+M", () => {
+    expect(
+      matchAppShortcut(
+        { code: "KeyM", key: "µ", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("maximize_workbench");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyM", key: "M", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true },
+        { isMac: true }
+      )
+    ).toBe("maximize_workbench");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyM", key: "M", metaKey: false, ctrlKey: true, altKey: false, shiftKey: true },
+        { isMac: false }
+      )
+    ).toBe("maximize_workbench");
   });
 });

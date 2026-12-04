@@ -33,6 +33,27 @@ const SHA256 = MANAGED_PI_SHA256;
 
 const MAX_REDIRECTS = 5;
 
+function currentPiPlatform(): { platform: string; binary: string; windows: boolean } {
+  const windows = process.platform === "win32";
+  return {
+    platform: `${windows ? "windows" : process.platform}-${process.arch}`,
+    binary: windows ? "pi.exe" : "pi",
+    windows
+  };
+}
+
+/** Path where Pi Studio stores the SHA-256 verified standalone Pi CLI release binary. */
+export function getManagedPiBinaryPath(stateDir: string): string {
+  const { platform, binary } = currentPiPlatform();
+  return join(stateDir, "tools", "pi", `${VERSION}-${platform}`, binary);
+}
+
+/** Returns true if an official standalone Pi release binary checksum is available for this host platform. */
+export function canInstallManagedPi(): boolean {
+  const { platform } = currentPiPlatform();
+  return Boolean(SHA256[platform]);
+}
+
 /** HTTPS-only download with proxy support, used when curl is unavailable or fails. */
 export async function downloadHttpsToFile(
   url: string,
@@ -79,22 +100,18 @@ async function sha256(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-export async function ensurePiBinary(
+/**
+ * Downloads (if not already present) and verifies the standalone official Pi CLI binary
+ * into `<stateDir>/tools/pi/<VERSION>-<platform>/`. Bypasses npm registries completely.
+ */
+export async function installManagedPiBinary(
   stateDir: string,
-  options: { piBin?: string; offline?: boolean; onInstall?: () => void }
+  options: { offline?: boolean; onInstall?: () => void } = {}
 ): Promise<PiBinaryInfo> {
-  try {
-    return resolvePiBinary(options.piBin);
-  } catch (error) {
-    if (!(error instanceof PiBinaryNotFoundError) || options.piBin || process.env.PI_WEB_PI_BIN?.trim()) throw error;
-  }
-
-  const windows = process.platform === "win32";
-  const platform = `${windows ? "windows" : process.platform}-${process.arch}`;
+  const { platform, binary, windows } = currentPiPlatform();
   const checksum = SHA256[platform];
   const root = join(stateDir, "tools", "pi");
   const release = join(root, `${VERSION}-${platform}`);
-  const binary = windows ? "pi.exe" : "pi";
   const installed = join(release, binary);
   if (existsSync(installed)) return resolvePiBinary(installed);
   if (options.offline) throw new Error("离线模式下无法下载 Pi CLI。请先联网运行 piw setup，或使用 --pi-bin。");
@@ -146,4 +163,36 @@ export async function ensurePiBinary(
       rmSync(staging, { recursive: true, force: true });
     }
   }, 200_000, 210_000);
+}
+
+export async function ensurePiBinary(
+  stateDir: string,
+  options: { piBin?: string; offline?: boolean; preferManaged?: boolean; onInstall?: () => void }
+): Promise<PiBinaryInfo> {
+  const hasExplicit = Boolean(options.piBin?.trim() || process.env.PI_WEB_PI_BIN?.trim());
+  if (options.preferManaged && !hasExplicit) {
+    return installManagedPiBinary(stateDir, options);
+  }
+
+  try {
+    const resolved = resolvePiBinary(options.piBin);
+    // If the PATH Pi binary is older than the baseline (e.g., 1.7.0) and a managed 1.8.0
+    // binary has already been installed by the user, prefer the managed 1.8.0 binary automatically.
+    if (!hasExplicit && resolved.warning) {
+      const managedPath = getManagedPiBinaryPath(stateDir);
+      if (existsSync(managedPath)) {
+        try {
+          const managedInfo = resolvePiBinary(managedPath);
+          if (!managedInfo.warning) return managedInfo;
+        } catch {
+          // Fall back to resolved PATH binary if managed binary fails verification
+        }
+      }
+    }
+    return resolved;
+  } catch (error) {
+    if (!(error instanceof PiBinaryNotFoundError) || hasExplicit) throw error;
+  }
+
+  return installManagedPiBinary(stateDir, options);
 }

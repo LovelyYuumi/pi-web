@@ -14,9 +14,21 @@ export function windowsShellPath(path: string): string {
 }
 
 export function toolPath(cwd: string, path: string): string {
+  const cleaned = path.replace(/^@/, "").trim();
+  if (cleaned === "~" || cleaned === "~/" || cleaned === "~\\") {
+    return "~";
+  }
+  if (cleaned.startsWith("~/") || cleaned.startsWith("~\\")) {
+    const parts: string[] = [];
+    for (const piece of cleaned.slice(2).replaceAll("\\", "/").split("/")) {
+      if (piece === "..") parts.pop();
+      else if (piece && piece !== ".") parts.push(piece);
+    }
+    return parts.length > 0 ? `~/${parts.join("/")}` : "~";
+  }
   const windows = windowsPath(cwd);
   const base = windows ? cwd.replaceAll("\\", "/") : cwd;
-  const input = windows ? windowsShellPath(path).replaceAll("\\", "/") : path;
+  const input = windows ? windowsShellPath(cleaned).replaceAll("\\", "/") : cleaned;
   const winRoot = (value: string) => value.match(/^(?:[A-Za-z]:|\/\/[^/]+\/[^/]+)(?=\/|$)/)?.[0];
   const absolute = windows && winRoot(input) ? input
     : input.startsWith("/") ? (windows ? winRoot(base) ?? "" : "") + input : base + "/" + input;

@@ -6,7 +6,7 @@ import type {
   TurnFileChangeSummary,
   TurnRevertResponse
 } from "@shared/types";
-import { toolPath, workspacePathKey, workspaceRelative } from "@shared/workspace-path";
+import { toolPath, workspaceFile, workspacePathKey, workspaceRelative } from "@shared/workspace-path";
 import { ApiError, revertTurnFiles } from "./api";
 import { serverText, uiText } from "./i18n";
 
@@ -81,21 +81,36 @@ export function fileTypeTag(filePath: string): { label: string; tone: string } {
   }
 }
 
-export function normalizeLegacyTurnChanges(turn: Turn, cwd: string): TurnFileChangeSummary[] {
+export type AuthorizedFolderRef = { folderId?: string; path: string };
+
+export function normalizeLegacyTurnChanges(
+  turn: Turn,
+  cwd: string,
+  folders?: ReadonlyArray<AuthorizedFolderRef>
+): TurnFileChangeSummary[] {
   const files = new Map<string, TurnFileChangeSummary>();
   for (const call of turn.toolCalls) {
     if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
     const absPath = toolPath(cwd, call.fileChange.groupPath ?? call.filePath);
     const key = workspacePathKey(absPath);
+    const relInside = workspaceRelative(cwd, absPath);
+    const wf = folders && folders.length > 0 ? workspaceFile({ folders: [...folders] }, cwd, absPath) : undefined;
+    const isExternal =
+      !wf &&
+      relInside === undefined &&
+      (absPath === "~" || absPath.startsWith("~/") || /^(?:\/|[A-Za-z]:\/)/.test(absPath));
     const existing = files.get(key) ?? {
-      path: workspaceRelative(cwd, absPath) ?? absPath,
+      path: relInside ?? absPath,
+      ...(wf?.folder.folderId ? { folderId: wf.folder.folderId } : {}),
+      ...(wf?.relPath ? { relPath: wf.relPath } : {}),
       kind: call.toolName === "write" ? ("created" as const) : ("edited" as const),
       source: call.toolName === "write" ? ("write" as const) : ("edit" as const),
       added: 0,
       removed: 0,
       statsUnavailable: false,
       revertible: false,
-      reverted: false
+      reverted: false,
+      ...(isExternal ? { external: true } : {})
     };
     if (call.fileChange.lines) {
       if (call.toolName === "write") {
@@ -113,9 +128,13 @@ export function normalizeLegacyTurnChanges(turn: Turn, cwd: string): TurnFileCha
   return [...files.values()];
 }
 
-export function getTurnDisplayFileChanges(turn: Turn, cwd: string): TurnFileChangeSummary[] {
+export function getTurnDisplayFileChanges(
+  turn: Turn,
+  cwd: string,
+  folders?: ReadonlyArray<AuthorizedFolderRef>
+): TurnFileChangeSummary[] {
   if (turn.fileChanges !== undefined) return turn.fileChanges;
-  return normalizeLegacyTurnChanges(turn, cwd);
+  return normalizeLegacyTurnChanges(turn, cwd, folders);
 }
 
 export function summarizeChangeTotals(items: ReadonlyArray<TurnFileChangeSummary>): {
@@ -140,13 +159,16 @@ export function summarizeChangeTotals(items: ReadonlyArray<TurnFileChangeSummary
   return { totalAdded, totalRemoved, hasStats, activeCount };
 }
 
-export function deriveSessionFileChanges(snapshot: SessionSnapshot): SessionFileChangeSummary[] {
+export function deriveSessionFileChanges(
+  snapshot: SessionSnapshot,
+  folders?: ReadonlyArray<AuthorizedFolderRef>
+): SessionFileChangeSummary[] {
   if (snapshot.sessionFileChanges !== undefined) {
     return snapshot.sessionFileChanges;
   }
   const byKey = new Map<string, { order: number; item: SessionFileChangeSummary; seenTurns: Set<string> }>();
   snapshot.turns.forEach((turn, idx) => {
-    const items = getTurnDisplayFileChanges(turn, snapshot.cwd);
+    const items = getTurnDisplayFileChanges(turn, snapshot.cwd, folders);
     for (const item of items) {
       if (item.reverted) continue;
       const key = item.folderId && item.relPath

@@ -604,6 +604,96 @@ async function runAgentLoop(initialUserText, images) {
           blockIdx = 0;
           out({ type: "message_start", message: { ...pendingAssistant, content: [], stopReason: "pending" } });
         }
+      } else if (currentText.includes("[ASK_QUESTION]")) {
+        const {
+          ASK_QUESTION_PROTOCOL_PREFIX,
+          formatAskQuestionResult,
+          parseAskQuestionResponseValue
+        } = await import("../../extensions/ask-question.mjs");
+        const payload = {
+          title: "确认发布方案",
+          questions: [
+            {
+              id: "mode",
+              header: "发布策略",
+              question: "选择本次升级方式",
+              multiSelect: false,
+              allowCustom: true,
+              options: [
+                { label: "托管官方版 v1.8.0", description: "不依赖内网 npm 镜像", recommended: true },
+                { label: "仅检查配置" }
+              ]
+            },
+            {
+              id: "targets",
+              header: "目标系统",
+              question: "包含哪些平台？",
+              multiSelect: true,
+              allowCustom: true,
+              options: [
+                { label: "macOS" },
+                { label: "Windows" },
+                { label: "Linux" }
+              ]
+            }
+          ]
+        };
+        const toolCallId = `call_${crypto.randomUUID().slice(0, 6)}`;
+        const toolName = "ask_question";
+        const toolArgs = payload;
+
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_start", contentIndex: blockIdx, id: toolCallId, toolName } });
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_delta", contentIndex: blockIdx, delta: JSON.stringify(toolArgs) } });
+        const toolCallObj = { type: "toolCall", id: toolCallId, name: toolName, arguments: toolArgs };
+        out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_end", contentIndex: blockIdx, toolCall: toolCallObj } });
+        content.push(toolCallObj);
+
+        const assistantWithTool = { ...pendingAssistant, content: [...content], stopReason: "toolUse" };
+        messages.push(assistantWithTool);
+        appendSessionEntry({ type: "message", message: assistantWithTool });
+        out({ type: "message_end", message: assistantWithTool });
+
+        out({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
+        const resp = await askUi({
+          method: "input",
+          title: payload.title,
+          placeholder: `${ASK_QUESTION_PROTOCOL_PREFIX}${JSON.stringify(payload)}`,
+          timeout: 30000
+        });
+        const cancelled = Boolean(resp.cancelled || typeof resp.value !== "string");
+        const parsed = !cancelled ? parseAskQuestionResponseValue(payload.questions, resp.value) : null;
+        const answers = parsed ? parsed.answers : [];
+        const details = { askQuestion: { ...payload, answers, cancelled: !parsed } };
+        const resultText = formatAskQuestionResult(payload, answers, !parsed);
+
+        const toolResultMsg = {
+          role: "toolResult",
+          toolCallId,
+          toolName,
+          content: [{ type: "text", text: resultText }],
+          details,
+          isError: false,
+          timestamp: Date.now()
+        };
+        messages.push(toolResultMsg);
+        appendSessionEntry({ type: "message", message: toolResultMsg });
+        toolResults.push(toolResultMsg);
+
+        out({
+          type: "tool_execution_end",
+          toolCallId,
+          toolName,
+          args: toolArgs,
+          result: { content: [{ type: "text", text: resultText }], details },
+          isError: false,
+          durationMs: 18
+        });
+        out({ type: "turn_end", message: { ...assistantWithTool }, toolResults: [...toolResults] });
+        out({ type: "turn_start" });
+        content.length = 0;
+        toolResults = [];
+        blockIdx = 0;
+        out({ type: "message_start", message: { ...pendingAssistant, content: [], stopReason: "pending" } });
       } else if (currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
         const toolCallId = `call_${crypto.randomUUID().slice(0, 6)}`;
         const toolName = currentText.includes("[LONG_TOOL]") ? "bash" : "read";
@@ -870,6 +960,12 @@ async function handleCommand(cmd) {
             description: "Toggle fast mode",
             source: "extension",
             sourceInfo: { path: "/fake/ext/fast.ts", source: "local", scope: "user", origin: "top-level" }
+          },
+          {
+            name: "grill-me",
+            description: "深度需求访谈：逐分支提问与代码调研以厘清方案（配合 ask_question）",
+            source: "extension",
+            sourceInfo: { path: "/fake/ext/grill-me.mjs", source: "local", scope: "user", origin: "top-level" }
           }
         ]
       });
@@ -947,6 +1043,16 @@ async function handleCommand(cmd) {
           statusText: fastMode ? "Fast: ON" : undefined
         });
         return ok({ disposition: "handled" });
+      }
+      if (msg === "/grill-me" || msg.startsWith("/grill-me ")) {
+        if (isStreaming) {
+          followUpQueue.push(msg);
+          out({ type: "queue_update", ...getQueue() });
+          return ok({ disposition: "handled" });
+        }
+        ok({ disposition: "handled" });
+        activeLoopPromise = runAgentLoop(msg, cmd.images);
+        return;
       }
       if (isStreaming) {
         if (!cmd.streamingBehavior) {

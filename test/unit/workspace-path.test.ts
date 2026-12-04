@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { workspaceFile, workspacePathKey } from "../../src/shared/workspace-path.js";
+import { toolPath, workspaceFile, workspacePathKey } from "../../src/shared/workspace-path.js";
 
 it("opens the closest registered folder with host-native path semantics", () => {
   for (const [root, cwd, raw, expected] of [
@@ -16,4 +16,11 @@ it("opens the closest registered folder with host-native path semantics", () => 
   const folders = [{ path: "/repo" }, { path: "/repo/lib" }];
   expect(workspaceFile({ folders }, "/repo", "lib/deep.ts")).toEqual({ folder: folders[1], relPath: "deep.ts" });
   expect(workspaceFile({ folders }, "/repo", "../other/file")).toBeUndefined();
+});
+
+it("preserves tilde home paths instead of joining them onto the project cwd", () => {
+  expect(toolPath("/repo/proj", "~/.npmrc")).toBe("~/.npmrc");
+  expect(toolPath("C:\\Repo\\proj", "~\\.npmrc")).toBe("~/.npmrc");
+  expect(toolPath("/repo/proj", "@~/.npmrc")).toBe("~/.npmrc");
+  expect(workspaceFile({ folders: [{ path: "/repo/proj" }] }, "/repo/proj", "~/.npmrc")).toBeUndefined();
 });

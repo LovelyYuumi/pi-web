@@ -102,7 +102,7 @@ export function renderBanner(version: string): string {
 export function renderHelp(version: string): string {
   const cmdRows: Array<[string, string]> = [
     ["piw [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
-    ["piw setup", "检测 Pi CLI，缺失时安装并校验官方发布包"],
+    ["piw setup [--managed]", "检测 Pi CLI，缺失时（或传 --managed 时）安装官方发布包"],
     ["piw status", "查看本地服务状态、已打开项目与活跃会话"],
     ["piw restart [--force]", "重启本地后台服务以应用最新版本或配置"],
     ["piw stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
@@ -113,6 +113,7 @@ export function renderHelp(version: string): string {
     ["--no-open", "仅打印访问地址与 60s 一次性配对码，不自动打开浏览器"],
     ["--port <端口号>", "指定首选端口（默认 4721；显式指定时不做端口回退）"],
     ["--pi-bin <路径>", "显式指定 Pi 可执行文件路径（默认查找 PATH 和已托管的 Pi）"],
+    ["--managed", "优先安装并切换到 Pi Studio 托管的官方 Pi CLI 发布包"],
     ["--idle-timeout <分钟>", "空闲 Pi 子进程回收时间，0 表示禁用（默认 15 分钟）"],
     ["--foreground", "在前台运行服务（便于调试，按 Ctrl+C 停止）"],
     ["--approve / --no-approve", "显式向 Pi 传递项目信任覆盖参数"],

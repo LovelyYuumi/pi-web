@@ -43,7 +43,7 @@ export interface StartServerOptions {
   quotaOverrides?: Partial<
     Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota" | "codexHomeOverride">
   >;
-  onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
+  onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
 }
 
 export interface StartedServer {
@@ -117,6 +117,9 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     getCurrentBuildId: options.getCurrentBuildId,
     piBin: piInfo.path,
     piVersion: piInfo.version,
+    piWarning: piInfo.warning,
+    stateDir: resolvedStateDir,
+    offline: options.offline,
     auth,
     runtimes,
     providerAuth,
@@ -222,7 +225,7 @@ if (isMain) {
   let startedRef: StartedServer | null = null;
   let restarting = false;
 
-  opts.onRequestRestart = async ({ handoffCode, projectId }) => {
+  opts.onRequestRestart = async ({ handoffCode, projectId, piBin: overridePiBin }) => {
     if (restarting || !startedRef) return;
     restarting = true;
     try {
@@ -231,7 +234,21 @@ if (isMain) {
         const daemonScript = getDaemonScriptPath();
         const logPath = getDaemonLogPath(stateDir);
         const logFd = openSync(logPath, "a", 0o600);
-        const childArgs = [daemonScript, ...process.argv.slice(2)];
+        const rawArgs = process.argv.slice(2);
+        const nextArgs: string[] = [];
+        for (let i = 0; i < rawArgs.length; i++) {
+          const arg = rawArgs[i]!;
+          if (overridePiBin && arg === "--pi-bin") {
+            i++;
+            continue;
+          }
+          if (overridePiBin && arg.startsWith("--pi-bin=")) continue;
+          nextArgs.push(arg);
+        }
+        if (overridePiBin) {
+          nextArgs.push("--pi-bin", overridePiBin);
+        }
+        const childArgs = [daemonScript, ...nextArgs];
 
         await new Promise<void>((resolveSpawn, rejectSpawn) => {
           const child = spawn(process.execPath, childArgs, {

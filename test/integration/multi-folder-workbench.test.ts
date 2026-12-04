@@ -182,6 +182,7 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(created.name).toBe("Fullstack Workspace");
     expect(created.folders).toHaveLength(2);
     expect(created.cwd).toBe(fs.realpathSync(dirB));
+    expect(created.folders[0]?.path).toBe(fs.realpathSync(dirB));
 
     const folderA = created.folders.find((f: any) => f.path === fs.realpathSync(dirA));
     const folderB = created.folders.find((f: any) => f.path === fs.realpathSync(dirB));
@@ -201,6 +202,7 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(patchRes.status).toBe(200);
     const patched = ((await patchRes.json()) as { project: any }).project;
     expect(patched.cwd).toBe(fs.realpathSync(dirA));
+    expect(patched.folders[0]?.path).toBe(fs.realpathSync(dirA));
 
     // 4. Restart server from persisted stateDir -> project & folders must reload cleanly
     await server.stop();
@@ -216,7 +218,9 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     stopCurrent.fn = () => server2.stop();
 
     const reloadedProjects = server2.runtimes.getProjects();
-    expect(reloadedProjects.some((p) => p.projectId === created.projectId && p.folders.length === 2)).toBe(true);
+    const reloaded = reloadedProjects.find((p) => p.projectId === created.projectId);
+    expect(reloaded?.folders).toHaveLength(2);
+    expect(reloaded?.folders[0]?.path).toBe(fs.realpathSync(dirA));
 
     const headers2 = await authenticate(server2, created.projectId);
 

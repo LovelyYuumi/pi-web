@@ -87,9 +87,30 @@ export interface NativePickOutcome {
   supported: boolean;
   cancelled?: boolean;
   path?: string;
+  paths?: string[];
 }
 
 const PICK_PROMPT = "选择要添加到 Pi Studio 项目的本地目录";
+const PICK_PROMPT_MAC = "选择要添加到 Pi Studio 项目的本地目录（按住 ⌘ 可多选）";
+
+/** Parses newline-delimited directory paths returned by native multi-select folder dialogs. */
+export function parseNativePickedPaths(stdout: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    let p = rawLine.trim();
+    if (!p) continue;
+    if (p !== "/" && !/^[A-Za-z]:[\\/]$/.test(p)) {
+      p = p.replace(/[\\/]+$/, "");
+      if (!p) p = "/";
+    }
+    if (!seen.has(p)) {
+      seen.add(p);
+      out.push(p);
+    }
+  }
+  return out;
+}
 
 const WINDOWS_PICKER_SCRIPT = `
 Add-Type -AssemblyName System.Windows.Forms
@@ -105,16 +126,25 @@ if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [C
 /** Show the host's native "choose folder" dialog; resolves with `supported: false` when unavailable. */
 export async function pickDirectoryNative(platform: NodeJS.Platform = process.platform): Promise<NativePickOutcome> {
   if (!canUseNativeDirectoryPicker(platform)) return { supported: false };
-  const options = { timeout: 120_000, maxBuffer: 64 * 1024, windowsHide: true, encoding: "utf8" as const };
+  const options = { timeout: 120_000, maxBuffer: 256 * 1024, windowsHide: true, encoding: "utf8" as const };
   try {
     if (platform === "darwin") {
       const { stdout } = await execFileAsync(
         "osascript",
-        ["-e", `POSIX path of (choose folder with prompt "${PICK_PROMPT}")`],
+        [
+          "-e", `set picked to choose folder with prompt "${PICK_PROMPT_MAC}" with multiple selections allowed`,
+          "-e", 'set out to ""',
+          "-e", "repeat with f in picked",
+          "-e", "set out to out & POSIX path of f & linefeed",
+          "-e", "end repeat",
+          "-e", "return out"
+        ],
         options
       );
-      const trimmed = stdout.trim().replace(/\/+$/, "");
-      return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+      const paths = parseNativePickedPaths(stdout);
+      return paths.length > 0
+        ? { supported: true, cancelled: false, path: paths[0], paths }
+        : { supported: true, cancelled: true };
     }
     if (platform === "win32") {
       const { stdout } = await execFileAsync(
@@ -122,16 +152,20 @@ export async function pickDirectoryNative(platform: NodeJS.Platform = process.pl
         ["-NoProfile", "-NonInteractive", "-STA", "-WindowStyle", "Hidden", "-Command", WINDOWS_PICKER_SCRIPT],
         { ...options, windowsHide: true }
       );
-      const trimmed = stdout.trim();
-      return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+      const paths = parseNativePickedPaths(stdout);
+      return paths.length > 0
+        ? { supported: true, cancelled: false, path: paths[0], paths }
+        : { supported: true, cancelled: true };
     }
     const zenity = resolveCommandOnPath("zenity", platform);
     const [file, args] = zenity
-      ? [zenity, ["--file-selection", "--directory", `--title=${PICK_PROMPT}`]]
+      ? [zenity, ["--file-selection", "--directory", "--multiple", "--separator=\n", `--title=${PICK_PROMPT}`]]
       : [resolveCommandOnPath("kdialog", platform)!, ["--getexistingdirectory", ".", "--title", PICK_PROMPT]];
     const { stdout } = await execFileAsync(file, args, options);
-    const trimmed = stdout.trim().replace(/\/+$/, "");
-    return trimmed ? { supported: true, cancelled: false, path: trimmed } : { supported: true, cancelled: true };
+    const paths = parseNativePickedPaths(stdout);
+    return paths.length > 0
+      ? { supported: true, cancelled: false, path: paths[0], paths }
+      : { supported: true, cancelled: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const stderr = (err as { stderr?: string }).stderr || "";

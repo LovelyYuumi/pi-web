@@ -258,6 +258,17 @@ export function fetchProjectFile(
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`);
 }
 
+export function createProjectPreviewSession(
+  projectId: string,
+  folderId: string,
+  relPath: string
+): Promise<{ url: string }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/preview-session`, {
+    method: "POST",
+    body: JSON.stringify({ folderId, relPath })
+  });
+}
+
 export function fetchWebPagePreview(url: string, signal?: AbortSignal): Promise<WebPagePreviewResult> {
   return apiFetch("/api/workbench/page-preview", { method: "POST", body: JSON.stringify({ url }), signal });
 }
@@ -317,7 +328,7 @@ export function sendPrompt(
   payload: {
     message: string;
     images?: ImageContent[];
-    streamingBehavior?: "steer" | "followUp";
+    streamingBehavior?: "steer" | "followUp" | "interrupt";
     clientRequestId: string;
   }
 ): Promise<{ disposition: string; deduplicated?: boolean }> {
@@ -465,6 +476,24 @@ export function restartService(
   return apiFetch("/api/service/restart", {
     method: "POST",
     body: JSON.stringify({ confirm: true, force, projectId })
+  });
+}
+
+export function installManagedPi(options: {
+  force?: boolean;
+  projectId?: string;
+  restart?: boolean;
+} = {}): Promise<{
+  installed: boolean;
+  piVersion: string;
+  piBin: string;
+  restarting: boolean;
+  handoffCode?: string;
+  url?: string;
+}> {
+  return apiFetch("/api/service/install-managed-pi", {
+    method: "POST",
+    body: JSON.stringify(options)
   });
 }
 

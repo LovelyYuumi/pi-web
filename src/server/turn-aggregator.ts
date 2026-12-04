@@ -1,11 +1,13 @@
+import { normalizeAskQuestionAnswers, normalizeAskQuestionParams } from "../../extensions/ask-question.mjs";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
-import { compactSkillPrompt, imageCommandPrompt } from "../shared/prompt-invocations.js";
+import { compactSkillPrompt, imageCommandPrompt, normalizeGrillMeDisplayPrompt } from "../shared/prompt-invocations.js";
 import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type {
+  AskQuestionSummary,
   ImageContent,
   SafeModelInfo,
   ThinkingLevel,
@@ -143,6 +145,8 @@ export function describeToolAction(toolName: string, args?: unknown): string {
       return "正在搜索代码";
     case "generate_image":
       return "正在生成图片";
+    case "ask_question":
+      return "等待你的选择";
     case "find":
     case "ls":
       return "正在浏览目录";
@@ -170,6 +174,22 @@ function addGeneratedImages(turn: Turn, details: unknown): boolean {
   if (!outputs.length) return false;
   turn.generatedImages = [...new Set([...(turn.generatedImages ?? []), ...outputs])];
   return true;
+}
+
+function normalizeAskQuestionSummary(raw: unknown): AskQuestionSummary | undefined {
+  const base = normalizeAskQuestionParams(raw);
+  if (!base || !raw || typeof raw !== "object") return undefined;
+  const rec = raw as Record<string, unknown>;
+  const cancelled = Boolean(rec.cancelled);
+  const answers = cancelled
+    ? []
+    : normalizeAskQuestionAnswers(base.questions, rec.answers) ?? [];
+  return {
+    title: base.title,
+    questions: base.questions,
+    answers,
+    cancelled
+  };
 }
 
 function countTextLines(text: string): number {
@@ -525,7 +545,7 @@ export class TurnAggregator {
       if (role === "user") {
         finalizePrevious();
         current = this.createTurn(
-          compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))),
+          normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content)))),
           extractImagesContent(msg.content),
           ts,
           "user"
@@ -768,6 +788,10 @@ export class TurnAggregator {
     if (!isError && (toolName === "generate_image" || toolName.endsWith("_generate_image"))) {
       addGeneratedImages(turn, details);
     }
+    if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {
+      const aq = normalizeAskQuestionSummary((details as Record<string, unknown>).askQuestion);
+      if (aq) tc.askQuestion = aq;
+    }
     if (durationMs !== undefined) tc.durationMs = durationMs;
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
@@ -897,7 +921,7 @@ export class TurnAggregator {
     if (type === "message_start" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
       if (msg.role === "user") {
-        const cleanedText = compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content)));
+        const cleanedText = normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))));
         const images = extractImagesContent(msg.content);
         const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
         const active = this.getActiveTurn();

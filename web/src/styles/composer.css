@@ -100,7 +100,9 @@
 }
 
 .composer-box .queue-mode-pill {
-  width: 88px;
+  min-width: 88px;
+  width: auto;
+  padding-inline: 10px;
   justify-content: center;
 }
 

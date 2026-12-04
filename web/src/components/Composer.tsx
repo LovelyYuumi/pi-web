@@ -1,7 +1,7 @@
 import { uiText } from "../lib/i18n";
 import { render, type RefObject } from "preact";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { IMAGE_COMMAND } from "@shared/prompt-invocations";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { GRILL_ME_COMMAND, IMAGE_COMMAND } from "@shared/prompt-invocations";
 import type {
   ExtensionDialogRequest,
   ExtensionDialogResponsePayload,
@@ -20,12 +20,13 @@ import {
   type ComposerPrompt, type ComposerTag, type PromptRange
 } from "../lib/commands";
 import { type ComposerDrafts, joinDraftPrompts, useComposerDrafts } from "../lib/composer-drafts";
+import { readStreamingSendMode, writeStreamingSendMode, type StreamingSendMode } from "../lib/streaming-send-mode";
 import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
 import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
-import { ArrowDownIcon, ArrowUpToLineIcon, CloseIcon, ExpandIcon, ImageIcon, SendIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
+import { ArrowDownIcon, BoltIcon, CloseIcon, ExpandIcon, ImageIcon, SendIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
@@ -52,7 +53,7 @@ interface ComposerProps {
   onSend: (params: {
     message: string;
     images?: ImageContent[];
-    streamingBehavior?: "steer" | "followUp";
+    streamingBehavior?: "steer" | "followUp" | "interrupt";
   }) => Promise<void>;
   onAbort: () => Promise<{ messages: string[]; images?: ImageContent[] }>;
   onPromoteFollowUp: (id: string) => Promise<void>;
@@ -68,6 +69,14 @@ interface ComposerProps {
 export function Composer(props: ComposerProps) {
   const drafts = useComposerDrafts();
   const editorRef = useRef<HTMLDivElement>(null);
+  const [streamingMode, setStreamingMode] = useState<StreamingSendMode>(() => readStreamingSendMode());
+  const toggleStreamingMode = useCallback(() => {
+    setStreamingMode((prev) => {
+      const next: StreamingSendMode = prev === "followUp" ? "interrupt" : "followUp";
+      writeStreamingSendMode(next);
+      return next;
+    });
+  }, []);
   const injection = props.externalDraftInjection;
   const skills = useMemo(() => new Set(props.commands.filter(command => command.source === "skill" && command.name.startsWith("skill:"))
     .map(command => command.name.slice("skill:".length))), [props.commands]);
@@ -88,7 +97,17 @@ export function Composer(props: ComposerProps) {
     }
   }, [injection]);
 
-  return <SessionComposer key={props.sessionKey} {...props} drafts={drafts} skills={skills} editorRef={editorRef} />;
+  return (
+    <SessionComposer
+      key={props.sessionKey}
+      {...props}
+      drafts={drafts}
+      skills={skills}
+      editorRef={editorRef}
+      streamingMode={streamingMode}
+      onToggleStreamingMode={toggleStreamingMode}
+    />
+  );
 }
 
 interface PromptEdit {
@@ -127,8 +146,16 @@ function SessionComposer({
   onChangeContextWindow,
   onCompact,
   onOpenModelSettings,
-  onPreviewImages
-}: ComposerProps & { drafts: ComposerDrafts; skills: ReadonlySet<string>; editorRef: RefObject<HTMLDivElement> }) {
+  onPreviewImages,
+  streamingMode,
+  onToggleStreamingMode
+}: ComposerProps & {
+  drafts: ComposerDrafts;
+  skills: ReadonlySet<string>;
+  editorRef: RefObject<HTMLDivElement>;
+  streamingMode: StreamingSendMode;
+  onToggleStreamingMode: () => void;
+}) {
   const { prompt, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
   const draft = describePrompt(prompt);
   const editorText = editorPromptText(prompt);
@@ -150,7 +177,6 @@ function SessionComposer({
   const history = useRef({ undo: [] as PromptEdit[], redo: [] as PromptEdit[], group: undefined as { kind: string; caret: number; time: number } | undefined });
   const [cursorPos, setCursorPos] = useState<number | null>(editorText.length);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
-  const [streamingMode, setStreamingMode] = useState<"followUp" | "steer">("followUp");
   const [aborting, setAborting] = useState(false);
   const [promotingFollowUp, setPromotingFollowUp] = useState<string>();
   const [selectedCmdIdx, setSelectedCmdIdx] = useState(0);
@@ -273,9 +299,14 @@ function SessionComposer({
   const selectSlashCommand = (cmdName: string) => {
     if (!slashMatch) return;
     const image = `/${cmdName}` === IMAGE_COMMAND;
+    const grillMe = `/${cmdName}` === GRILL_ME_COMMAND;
     const skill = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : undefined;
-    if (image || (skill && skills.has(skill))) {
-      const next = insertPromptTag(prompt, slashMatch, image ? { kind: "image" } : { kind: "skill", name: skill! });
+    if (image || grillMe || (skill && skills.has(skill))) {
+      const next = insertPromptTag(
+        prompt,
+        slashMatch,
+        image ? { kind: "image" } : grillMe ? { kind: "grill-me" } : { kind: "skill", name: skill! }
+      );
       replaceDraftAndFocus(next.prompt, next.caret);
       return;
     }
@@ -389,7 +420,7 @@ function SessionComposer({
       onSend({
         message,
         images: attached.length > 0 ? attached : undefined,
-        streamingBehavior: isStreaming && (draft.skill || !message.trim().startsWith("/")) ? streamingMode : undefined
+        streamingBehavior: isStreaming && (draft.skill || draft.grillMe || !message.trim().startsWith("/")) ? streamingMode : undefined
       })
     );
   };
@@ -484,10 +515,18 @@ function SessionComposer({
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
   const canSend = !disabled && !isGeneratingImage && !reading && !sending && !modelMismatch && canSubmitPrompt
-    && (draft.image || Boolean(draft.skill || draft.body.trim()) || images.length > 0);
-  const placeholder = draft.image ? uiText("描述想生成的图片…") : draft.skill ? uiText("补充技能要求…") : isStreaming
-    ? uiText("继续追问或补充任务要求…")
-    : commands.length ? uiText("描述任务，或输入 / 查找命令…") : uiText("描述你想完成的任务…");
+    && (draft.image || Boolean(draft.grillMe || draft.skill || draft.body.trim()) || images.length > 0);
+  const placeholder = draft.image
+    ? uiText("描述想生成的图片…")
+    : draft.grillMe
+      ? uiText("描述你想澄清的需求或直接发送开始访谈…")
+      : draft.skill
+        ? uiText("补充技能要求…")
+        : isStreaming
+          ? uiText("继续追问或补充任务要求…")
+          : commands.length
+            ? uiText("描述任务，或输入 / 查找命令…")
+            : uiText("描述你想完成的任务…");
   const attachmentStatus = modelMismatch
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
     : attachmentNotice || (reading ? uiText("正在读取图片…") : "");
@@ -737,7 +776,8 @@ function SessionComposer({
                 enabledModels={enabledModels}
                 thinkingLevel={thinkingLevel}
                 availableThinkingLevels={availableThinkingLevels}
-                disabled={isStreaming || isGeneratingImage}
+                isStreaming={isStreaming}
+                disabled={disabled}
                 updatingContextWindow={updatingContextWindow}
                 direction="up"
                 onSelectModel={onChangeModel}
@@ -751,13 +791,17 @@ function SessionComposer({
               {isStreaming ? (
                 <button
                   type="button"
-                  class="composer-pill queue-mode-pill"
-                  onClick={() => setStreamingMode((m) => (m === "followUp" ? "steer" : "followUp"))}
-                  data-tooltip={uiText("切换执行中发送方式：排队追问 (Follow-up) / 插话引导 (Steer)")}
-                  aria-label={uiText(streamingMode === "steer" ? "插话引导" : "排队追问")}
+                  class={`composer-pill queue-mode-pill${streamingMode === "interrupt" ? " is-immediate" : ""}`}
+                  onClick={onToggleStreamingMode}
+                  data-tooltip={
+                    streamingMode === "interrupt"
+                      ? uiText("当前：立即发送（中止当前生成并立刻发送）。点击切换为「排队追问」")
+                      : uiText("当前：排队追问（等本轮完成后自动发送）。点击切换为「立即发送」")
+                  }
+                  aria-label={streamingMode === "interrupt" ? uiText("立即发送") : uiText("排队追问")}
                 >
-                  {streamingMode === "steer" ? <ArrowUpToLineIcon /> : <ArrowDownIcon />}
-                  <span>{streamingMode === "steer" ? uiText("插话引导") : uiText("排队追问")}</span>
+                  {streamingMode === "interrupt" ? <BoltIcon /> : <ArrowDownIcon />}
+                  <span>{streamingMode === "interrupt" ? uiText("立即发送") : uiText("排队追问")}</span>
                 </button>
               ) : null}
 
@@ -789,8 +833,8 @@ function SessionComposer({
                   class={`composer-circle-btn ${canSend ? "is-send" : "is-idle"}`}
                   disabled={!canSend}
                   onClick={() => void handleSubmit().catch(() => {})}
-                  data-tooltip={isStreaming ? (streamingMode === "steer" ? uiText("发送插话") : uiText("加入追问队列")) : uiText("发送 (Enter)")}
-                  aria-label={isStreaming ? (streamingMode === "steer" ? uiText("发送插话") : uiText("加入追问队列")) : uiText("发送消息")}
+                  data-tooltip={isStreaming ? (streamingMode === "interrupt" ? uiText("中止当前生成并立即发送") : uiText("加入追问队列")) : uiText("发送 (Enter)")}
+                  aria-label={isStreaming ? (streamingMode === "interrupt" ? uiText("中止当前生成并立即发送") : uiText("加入追问队列")) : uiText("发送消息")}
                 >
                   <SendIcon />
                 </button>

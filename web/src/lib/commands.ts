@@ -1,4 +1,4 @@
-import { IMAGE_COMMAND, findSkillInvocation, imageCommand } from "../../../src/shared/prompt-invocations";
+import { GRILL_ME_COMMAND, IMAGE_COMMAND, findSkillInvocation, grillMeCommand, imageCommand } from "../../../src/shared/prompt-invocations";
 
 /**
  * Built-in Pi interactive TUI commands documented in docs/slash-commands.md and docs/rpc-commands.md:
@@ -93,7 +93,7 @@ export function applySlashCommand(
   };
 }
 
-export type ComposerTag = { kind: "image" } | { kind: "skill"; name: string };
+export type ComposerTag = { kind: "image" } | { kind: "grill-me" } | { kind: "skill"; name: string };
 export type ComposerPrompt = readonly (string | ComposerTag)[];
 export interface PromptRange {
   start: number;
@@ -141,20 +141,31 @@ export function recognizePromptTags(prompt: ComposerPrompt, caret: number, skill
     const start = text.indexOf(IMAGE_COMMAND);
     return insertPromptTag(next, { start, end: start + IMAGE_COMMAND.length }, { kind: "image" }, offset);
   };
+  const addGrillMe = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!grillMeCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(GRILL_ME_COMMAND);
+    if (start < 0) return { prompt: next, caret: offset };
+    return insertPromptTag(next, { start, end: start + GRILL_ME_COMMAND.length }, { kind: "grill-me" }, offset);
+  };
   const image = addImage(prompt, caret);
-  const skill = findSkillInvocation(editorPromptText(image.prompt), (name, atEnd) => skills.has(name) &&
+  const grilled = addGrillMe(image.prompt, image.caret);
+  const skill = findSkillInvocation(editorPromptText(grilled.prompt), (name, atEnd) => skills.has(name) &&
     (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
-  if (!skill) return image;
-  const tagged = insertPromptTag(image.prompt, skill, { kind: "skill", name: skill.name }, image.caret);
-  return image.prompt === prompt ? addImage(tagged.prompt, tagged.caret) : tagged;
+  if (!skill) return grilled;
+  const tagged = insertPromptTag(grilled.prompt, skill, { kind: "skill", name: skill.name }, grilled.caret);
+  return grilled.prompt === prompt ? addGrillMe(addImage(tagged.prompt, tagged.caret).prompt, tagged.caret) : tagged;
 }
 
 export function promptCommand(tag: ComposerTag): string {
-  return tag.kind === "image" ? IMAGE_COMMAND : `/skill:${tag.name}`;
+  if (tag.kind === "image") return IMAGE_COMMAND;
+  if (tag.kind === "grill-me") return GRILL_ME_COMMAND;
+  return `/skill:${tag.name}`;
 }
 
 export function describePrompt(prompt: ComposerPrompt) {
   let image = false;
+  let grillMe = false;
   let skill: string | undefined;
   let body = "";
   let followsTag = false;
@@ -164,17 +175,25 @@ export function describePrompt(prompt: ComposerPrompt) {
       followsTag = false;
     } else {
       if (part.kind === "image") image = true;
+      else if (part.kind === "grill-me") grillMe = true;
       else skill = part.name;
       followsTag = true;
     }
   }
-  return { image, skill, body };
+  return { image, grillMe, skill, body };
 }
 
 export function promptMessage(prompt: ComposerPrompt): string {
-  const { image, skill, body } = describePrompt(prompt);
-  if (!image && !skill) return body;
-  return [image ? IMAGE_COMMAND : "", skill ? `/skill:${skill}` : "", body.trim()].filter(Boolean).join(" ");
+  const { image, grillMe, skill, body } = describePrompt(prompt);
+  if (!image && !grillMe && !skill) return body;
+  return [
+    image ? IMAGE_COMMAND : "",
+    grillMe ? GRILL_ME_COMMAND : "",
+    skill ? `/skill:${skill}` : "",
+    body.trim()
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function detectTuiOnlyCommand(

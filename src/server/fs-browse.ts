@@ -123,11 +123,27 @@ export function browseLocalDirectories(rawPath?: string, showHidden = false): Fs
 export async function pickNativeDirectory(): Promise<NativeDirectoryPickResult> {
   const outcome = await pickDirectoryNative();
   if (!outcome.supported) return { supported: false };
-  if (outcome.cancelled || !outcome.path) return { supported: true, cancelled: true };
-  try {
-    const canonical = realpathSync(outcome.path);
-    return { supported: true, cancelled: false, path: canonical, name: basename(canonical) || canonical };
-  } catch {
-    return { supported: true, cancelled: true };
+  const rawPaths = outcome.paths?.length ? outcome.paths : outcome.path ? [outcome.path] : [];
+  if (outcome.cancelled || rawPaths.length === 0) return { supported: true, cancelled: true };
+  const seen = new Set<string>();
+  const folders: Array<{ path: string; name: string }> = [];
+  for (const raw of rawPaths) {
+    try {
+      const canonical = realpathSync(raw);
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      folders.push({ path: canonical, name: basename(canonical) || canonical });
+    } catch {
+      // Skip invalid or vanished directory entry.
+    }
   }
+  if (folders.length === 0) return { supported: true, cancelled: true };
+  return {
+    supported: true,
+    cancelled: false,
+    path: folders[0]!.path,
+    name: folders[0]!.name,
+    paths: folders.map((f) => f.path),
+    folders
+  };
 }

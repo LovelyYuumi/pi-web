@@ -1,6 +1,7 @@
 export type AppShortcutAction =
   | "toggle_sidebar"
   | "toggle_workbench"
+  | "maximize_workbench"
   | "toggle_terminal"
   | "focus_search"
   | "new_session"
@@ -37,6 +38,13 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
     label: "显示 / 隐藏右侧工作台（兼容键）",
     macKeys: ["⌘", "\\"],
     otherKeys: ["Ctrl", "\\"]
+  },
+  {
+    action: "maximize_workbench",
+    group: "布局导航",
+    label: "最大化 / 还原右侧工作台",
+    macKeys: ["⌥", "⌘", "M"],
+    otherKeys: ["Alt", "Ctrl", "M"]
   },
   {
     action: "toggle_terminal",
@@ -148,8 +156,13 @@ export function matchAppShortcut(
 
   if (e.altKey && !e.shiftKey) {
     if (code === "KeyB" || lower === "b") return "toggle_workbench";
+    if (code === "KeyM" || lower === "m") return "maximize_workbench";
     if (code === "KeyN" || lower === "n") return "new_session";
     if (code === "KeyT" || lower === "t") return "toggle_theme";
+  }
+
+  if (!e.altKey && e.shiftKey) {
+    if (code === "KeyM" || lower === "m") return "maximize_workbench";
   }
 
   return null;

@@ -85,6 +85,7 @@ export function ModelControlPicker({
   enabledModels,
   thinkingLevel,
   availableThinkingLevels,
+  isStreaming = false,
   disabled,
   updatingContextWindow = false,
   direction = "up",
@@ -98,6 +99,7 @@ export function ModelControlPicker({
   enabledModels?: string[];
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
+  isStreaming?: boolean;
   disabled: boolean;
   updatingContextWindow?: boolean;
   direction?: "up" | "down";
@@ -217,6 +219,12 @@ export function ModelControlPicker({
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
         />
       </div>
+
+      {isStreaming ? (
+        <div class="picker-streaming-hint" role="status">
+          {uiText("生成中切换模型或思考强度，将在下一步或下一轮生效")}
+        </div>
+      ) : null}
 
       <div class="picker-list picker-list-unified">
         {grouped.length === 0 ? (

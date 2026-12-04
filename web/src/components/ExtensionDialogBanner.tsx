@@ -1,6 +1,7 @@
 import { uiText } from "../lib/i18n";
 import { useEffect, useState } from "preact/hooks";
 import type { ExtensionDialogRequest, ExtensionDialogResponsePayload } from "@shared/types";
+import { AskQuestionDialog } from "./AskQuestionDialog";
 
 interface ExtensionDialogBannerProps {
   dialogs: ExtensionDialogRequest[];
@@ -23,6 +24,9 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
   }, [active?.id]);
 
   if (!active) return null;
+  if (active.method === "ask_question") {
+    return <AskQuestionDialog dialog={active} queueRemaining={dialogs.length - 1} onRespond={onRespond} />;
+  }
 
   const submit = async (payload: ExtensionDialogResponsePayload) => {
     if (busy) return;

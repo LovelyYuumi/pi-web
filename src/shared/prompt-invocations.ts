@@ -1,4 +1,6 @@
 export const IMAGE_COMMAND = "/generate-image";
+export const GRILL_ME_COMMAND = "/grill-me";
+export const GRILL_ME_IMAGE_PREFIX = "[grill-me]";
 
 export function imageCommand(text: string): { argumentsStart: number } | undefined {
   const match = /^\s*\/generate-image(?=\s|$)[ \t]?/.exec(text);
@@ -8,6 +10,23 @@ export function imageCommand(text: string): { argumentsStart: number } | undefin
 export function imageCommandPrompt(text: string): string | undefined {
   const command = imageCommand(text);
   return command ? text.slice(command.argumentsStart).trim() : undefined;
+}
+
+export function grillMeCommand(text: string): { argumentsStart: number } | undefined {
+  const match = /^\s*(?:\/grill-me|\[grill-me\])(?=\s|$)[ \t]?/.exec(text);
+  return match ? { argumentsStart: match[0].length } : undefined;
+}
+
+export function grillMeCommandPrompt(text: string): string | undefined {
+  const command = grillMeCommand(text);
+  return command ? text.slice(command.argumentsStart).trim() : undefined;
+}
+
+export function normalizeGrillMeDisplayPrompt(text: string): string {
+  const match = /^\s*\[grill-me\](?=\s|$)[ \t]?/.exec(text);
+  if (!match) return text;
+  const rest = text.slice(match[0].length).trim();
+  return rest ? `${GRILL_ME_COMMAND} ${rest}` : GRILL_ME_COMMAND;
 }
 
 export function skillCommand(text: string): { name: string; argumentsStart: number } | undefined {

@@ -1,4 +1,4 @@
-import { serverText, uiText, useLanguage } from "./lib/i18n";
+import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isSessionLoaded } from "@shared/types";
 import type {
@@ -22,6 +22,7 @@ import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon } from "./components/Icons
 import { ProjectModal } from "./components/ProjectModal";
 import { ConfigWorkspace } from "./components/config/ConfigWorkspace";
 import type { ConfigPanelId } from "./components/config/types";
+import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -66,6 +67,7 @@ import {
   fetchProjectSessions,
   fetchProviderQuotas,
   fetchSessionSnapshot,
+  installManagedPi,
   manageSession,
   openProjectDefault,
   promoteFollowUp,
@@ -151,7 +153,13 @@ export function App() {
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
   const [currentProjectId, setCurrentProjectId] = useState<string>("");
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
-  const [sessionLibrary, setSessionLibrary] = useState<{ project: RegisteredProject; deleteTarget?: HistoricalSessionMeta }>();
+  const [archiveProjectId, setArchiveProjectId] = useState<string>("");
+  const [archiveRefreshSeq, setArchiveRefreshSeq] = useState(0);
+  const [deleteDialog, setDeleteDialog] = useState<{
+    project: RegisteredProject;
+    session: HistoricalSessionMeta;
+    from: SessionLocation;
+  }>();
   const removedSessionKey = useRef("");
   const displayedSessionKey = useRef("");
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -162,18 +170,24 @@ export function App() {
     workbenchOpen, setWorkbenchOpen
   } = useWorkspaceLayout();
   const [workbenchWidth, setWorkbenchWidth] = useState<number>(() => readStoredWorkbenchWidth());
+  const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
   const [wbOpenReq, setWbOpenReq] = useState<WorkbenchOpenRequest | null>(null);
 
   const [projectModal, setProjectModal] = useState<{ open: boolean; mode: "create" | "manage"; projectId?: string }>({
     open: false,
     mode: "create"
   });
-  const [workspaceView, setWorkspaceView] = useState<"chat" | "config">("chat");
+  const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">("chat");
   const [configPanel, setConfigPanel] = useState<ConfigPanelId>("appearance");
   const openConfigPanel = (panel: ConfigPanelId) => {
     closeDrawer();
     setConfigPanel(panel);
     setWorkspaceView("config");
+  };
+  const openArchiveView = (project: RegisteredProject) => {
+    closeDrawer();
+    setArchiveProjectId(project.projectId);
+    setWorkspaceView("archive");
   };
   const [serviceStopped, setServiceStopped] = useState(false);
   const [staleService, setStaleService] = useState<{ detected: boolean; canRestart: boolean }>({
@@ -419,6 +433,23 @@ export function App() {
 
   const resolvedTheme = resolveColorScheme(appearance.theme, osDark);
 
+  useEffect(() => {
+    if (!workbenchOpen || phoneLayout || workspaceView !== "chat") {
+      setWorkbenchMaximized(false);
+    }
+  }, [workbenchOpen, phoneLayout, workspaceView]);
+
+  const toggleWorkbenchMaximize = useCallback(() => {
+    if (phoneLayout || workspaceView !== "chat") return;
+    if (!workbenchOpen) {
+      setWorkbenchOpen(true);
+      setWorkbenchMaximized(true);
+      return;
+    }
+    setWorkbenchMaximized((v) => !v);
+    if (sidebarIsDrawer) closeDrawer();
+  }, [phoneLayout, workspaceView, workbenchOpen, setWorkbenchOpen, sidebarIsDrawer, closeDrawer]);
+
   const phoneWorkbenchShown = useRef(false);
   useEffect(() => {
     const shown = phoneLayout && workbenchOpen;
@@ -450,6 +481,8 @@ export function App() {
         setSidebarOpen((prev) => !prev);
       } else if (action === "toggle_workbench") {
         setWorkbenchOpen(!workbenchOpen);
+      } else if (action === "maximize_workbench") {
+        toggleWorkbenchMaximize();
       } else if (action === "toggle_terminal") {
         if (terminalDockMode === "unpinned") {
           setTerminalMinimized((m) => !m);
@@ -480,7 +513,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark]);
+  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark]);
 
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
@@ -802,6 +835,7 @@ export function App() {
 
   const returnToConversation = () => {
     closeDrawer();
+    setWorkspaceView("chat");
     if (phoneLayout) setWorkbenchOpen(false);
   };
 
@@ -837,6 +871,7 @@ export function App() {
   const handleNewSession = (projectId = currentProjectId, folderId?: string) => {
     const project = projects.find((p) => p.projectId === projectId);
     if (!project) return;
+    setWorkbenchMaximized(false);
     const cwd = folderId ? project.folders.find((f) => f.folderId === folderId)?.path : project.cwd;
     const previous = unfinishedByFolder.current.get(JSON.stringify([projectId, cwd]));
     return navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"));
@@ -886,7 +921,7 @@ export function App() {
 
   const handleSessionAction = async (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => {
     if (action === "delete") {
-      setSessionLibrary({ project, deleteTarget: session });
+      setDeleteDialog({ project, session, from: "active" });
       return;
     }
     if (action === "load") return handleResumeSession(project.projectId, session);
@@ -951,17 +986,50 @@ export function App() {
     pushToast(uiText("项目设置已更新（新会话将使用更新后的配置）"), "info");
   };
 
-  const handleAddFolder = async (projectId: string, path: string, makeDefault?: boolean) => {
-    const res = await addProjectFolder(projectId, path, makeDefault);
-    setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
+  const handleAddFolders = async (projectId: string, paths: string[], makeDefault?: boolean) => {
+    const clean = Array.from(new Set(paths.map((p) => p.trim()).filter(Boolean)));
+    if (clean.length === 0) return;
+    let latestProject: RegisteredProject | undefined;
+    const prevCount = projects.find((p) => p.projectId === projectId)?.folders.length ?? 0;
+    for (let i = 0; i < clean.length; i++) {
+      const res = await addProjectFolder(projectId, clean[i]!, i === 0 && makeDefault);
+      latestProject = res.project;
+    }
+    if (!latestProject) return;
+    setProjects((prev) => prev.map((p) => (p.projectId === projectId ? latestProject! : p)));
     await refreshSessionsList(projectId);
-    pushToast(uiText("已添加目录到项目"), "info");
+    if (snapshot?.projectId === projectId) {
+      try {
+        const { snapshot: fresh } = await fetchSessionSnapshot(snapshot.sessionKey);
+        acceptSessionSnapshot(fresh);
+      } catch {
+        // Ignore transient snapshot refresh failure after adding folder.
+      }
+      setWorkspaceRefreshSeq((prev) => prev + 1);
+    }
+    const addedCount = Math.max(0, latestProject.folders.length - prevCount);
+    if (addedCount > 1) {
+      pushToast(uiText("已添加 {0} 个目录到项目", addedCount), "info");
+    } else if (addedCount === 1 || !makeDefault) {
+      pushToast(uiText("已添加目录到项目"), "info");
+    } else {
+      pushToast(uiText("已更新项目默认主目录"), "info");
+    }
   };
 
   const handleRemoveFolder = async (projectId: string, folderId: string) => {
     const res = await removeProjectFolder(projectId, folderId);
     setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
     await refreshSessionsList(projectId);
+    if (snapshot?.projectId === projectId) {
+      try {
+        const { snapshot: fresh } = await fetchSessionSnapshot(snapshot.sessionKey);
+        acceptSessionSnapshot(fresh);
+      } catch {
+        // Ignore transient snapshot refresh failure after removing folder.
+      }
+      setWorkspaceRefreshSeq((prev) => prev + 1);
+    }
     pushToast(uiText("已从项目中移除目录"), "info");
   };
 
@@ -974,6 +1042,10 @@ export function App() {
       delete next[projectId];
       return next;
     });
+    if (archiveProjectId === projectId && workspaceView === "archive") {
+      setWorkspaceView("chat");
+      setArchiveProjectId("");
+    }
     if (currentProjectId === projectId) {
       const nextProject = remaining[0];
       if (nextProject) {
@@ -989,7 +1061,7 @@ export function App() {
   const handleSend = async (params: {
     message: string;
     images?: ImageContent[];
-    streamingBehavior?: "steer" | "followUp";
+    streamingBehavior?: "steer" | "followUp" | "interrupt";
   }) => {
     if (!snapshot) return;
     const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -1047,35 +1119,69 @@ export function App() {
     }
   };
 
+  const reconnectAfterRestart = async (handoffCode: string, toastText: string) => {
+    pushToast(toastText, "info");
+    await new Promise((r) => window.setTimeout(r, 400));
+
+    const deadline = Date.now() + 12_000;
+    let reconnected = false;
+    while (Date.now() < deadline) {
+      try {
+        await exchangeAuthCode(handoffCode);
+        reconnected = true;
+        break;
+      } catch {
+        await new Promise((r) => window.setTimeout(r, 250));
+      }
+    }
+
+    if (reconnected) {
+      window.location.reload();
+    } else {
+      setAuthError(uiText("后台服务已重启，请在终端运行 piw 或输入一次性配对码重新连接。"));
+      setAuthState("unauthenticated");
+    }
+  };
+
   const handleRestartService = async (force = false) => {
     if (restartingRef.current) return;
     restartingRef.current = true;
     setServiceRestarting(true);
     try {
       const res = await restartService(force, currentProjectId || undefined);
-      pushToast(uiText("正在重启本地后台服务，请稍候…"), "info");
-      await new Promise((r) => window.setTimeout(r, 400));
-
-      const deadline = Date.now() + 12_000;
-      let reconnected = false;
-      while (Date.now() < deadline) {
-        try {
-          await exchangeAuthCode(res.handoffCode);
-          reconnected = true;
-          break;
-        } catch {
-          await new Promise((r) => window.setTimeout(r, 250));
-        }
-      }
-
-      if (reconnected) {
-        window.location.reload();
-      } else {
-        setAuthError(uiText("后台服务已重启，请在终端运行 piw 或输入一次性配对码重新连接。"));
-        setAuthState("unauthenticated");
-      }
+      await reconnectAfterRestart(res.handoffCode, uiText("正在重启本地后台服务，请稍候…"));
     } catch (err) {
       const msg = err instanceof Error ? err.message : uiText("重启服务失败");
+      pushToast(msg, "error");
+      if (err instanceof ApiError && err.status === 409) {
+        openConfigPanel("service");
+      }
+    } finally {
+      restartingRef.current = false;
+      setServiceRestarting(false);
+    }
+  };
+
+  const handleInstallManagedPi = async (force = false) => {
+    if (restartingRef.current) return;
+    restartingRef.current = true;
+    setServiceRestarting(true);
+    try {
+      const res = await installManagedPi({
+        force,
+        projectId: currentProjectId || undefined,
+        restart: true
+      });
+      if (res.restarting && res.handoffCode) {
+        await reconnectAfterRestart(
+          res.handoffCode,
+          uiText("已切换到托管版 Pi CLI (v{0})，正在重启后台服务…", res.piVersion)
+        );
+      } else {
+        pushToast(uiText("已安装托管版 Pi CLI (v{0})。", res.piVersion), "info");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : uiText("安装并切换托管版 Pi CLI 失败");
       pushToast(msg, "error");
       if (err instanceof ApiError && err.status === 409) {
         openConfigPanel("service");
@@ -1333,7 +1439,8 @@ export function App() {
           onClose={() => setProjectModal((prev) => ({ ...prev, open: false }))}
           onCreateProject={handleCreateProject}
           onUpdateProject={handleUpdateProject}
-          onAddFolder={handleAddFolder}
+          onAddFolder={(pid, path, makeDefault) => handleAddFolders(pid, [path], makeDefault)}
+          onAddFolders={handleAddFolders}
           onRemoveFolder={handleRemoveFolder}
           onDeleteProject={handleDeleteProject}
         />
@@ -1354,7 +1461,7 @@ export function App() {
     : snapshot.statusLabel === "运行中" ? "running" : undefined;
   const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
   const extEntries = Object.entries(snapshot.extensionStatuses).filter(([key]) => key !== "pi-studio-image" || !imageCommandRunning);
-  const sessionChanges = deriveSessionFileChanges(snapshot);
+  const sessionChanges = deriveSessionFileChanges(snapshot, currentProject?.folders);
   const showFloatingOverview = !workbenchOpen && snapshot.turns.length > 0;
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
   const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
@@ -1374,11 +1481,16 @@ export function App() {
     }
     return undefined;
   })();
+  const archiveProject = archiveProjectId
+    ? projects.find((p) => p.projectId === archiveProjectId)
+    : undefined;
   const shellClasses = [
     "app-shell",
     !sidebarOpen ? "sidebar-collapsed" : "",
     workbenchOpen ? "workbench-open" : "workbench-closed",
-    workspaceView === "config" ? "config-open" : ""
+    workbenchOpen && workbenchMaximized && !phoneLayout ? "workbench-maximized" : "",
+    workspaceView === "config" ? "config-open" : "",
+    workspaceView === "archive" && archiveProject ? "archive-open" : ""
   ]
     .filter(Boolean)
     .join(" ");
@@ -1402,7 +1514,7 @@ export function App() {
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
         onResumeSession={(pid, session) => void handleResumeSession(pid, session)}
-        onOpenSessionLibrary={(project) => setSessionLibrary({ project })}
+        onOpenSessionLibrary={openArchiveView}
         onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
         onOpenCreateProject={() => setProjectModal({ open: true, mode: "create" })}
@@ -1414,13 +1526,34 @@ export function App() {
         onCloseMobileSidebar={closeDrawer}
       />
 
-      {sessionLibrary ? (
-        <SessionLibraryDialog project={sessionLibrary.project} deleteTarget={sessionLibrary.deleteTarget}
-          onClose={() => setSessionLibrary(undefined)}
+      {workspaceView === "archive" && archiveProject ? (
+        <SessionArchiveView
+          project={archiveProject}
+          sidebarCollapsed={!sidebarOpen}
+          refreshSeq={archiveRefreshSeq}
+          onToggleSidebar={() => setSidebarOpen((open) => !open)}
+          onClose={() => setWorkspaceView("chat")}
           onChanged={(session, from, action) => {
-            handleSessionMoved(sessionLibrary.project.projectId, session, from);
+            handleSessionMoved(archiveProject.projectId, session, from);
             if (action === "delete") pushToast(uiText("已删除会话"), "info");
-          }} />
+          }}
+          onRequestDelete={(proj, session, from) => setDeleteDialog({ project: proj, session, from })}
+          onNotify={pushToast}
+        />
+      ) : null}
+
+      {deleteDialog ? (
+        <SessionLibraryDialog
+          project={deleteDialog.project}
+          session={deleteDialog.session}
+          from={deleteDialog.from}
+          onClose={() => setDeleteDialog(undefined)}
+          onDeleted={(session, from) => {
+            handleSessionMoved(deleteDialog.project.projectId, session, from);
+            setArchiveRefreshSeq((n) => n + 1);
+            pushToast(uiText("已删除会话"), "info");
+          }}
+        />
       ) : null}
 
       <main class="main-pane">
@@ -1542,6 +1675,7 @@ export function App() {
           sessionKey={snapshot.sessionKey}
           projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
+          projectFolders={currentProject?.folders}
           turns={snapshot.turns}
           hasExpandedOverview={showFloatingOverview && !overviewHidden}
           overviewSlot={showFloatingOverview ? (
@@ -1594,14 +1728,28 @@ export function App() {
           onPromoteFollowUp={handlePromoteFollowUp}
           onRespondDialog={handleRespondDialog}
           onChangeModel={(provider, modelId) => {
-            void changeModel(snapshot.sessionKey, provider, modelId).catch((err) =>
-              pushToast(err instanceof Error ? err.message : uiText("切换模型失败"), "error")
-            );
+            const wasStreaming = snapshot.isStreaming;
+            void changeModel(snapshot.sessionKey, provider, modelId)
+              .then((res) => {
+                if (wasStreaming) {
+                  pushToast(uiText("已切换为 {0}，将在下一步或下一轮生效", res.model?.name || modelId), "info");
+                }
+              })
+              .catch((err) =>
+                pushToast(err instanceof Error ? err.message : uiText("切换模型失败"), "error")
+              );
           }}
           onChangeThinking={(level: ThinkingLevel) => {
-            void changeThinkingLevel(snapshot.sessionKey, level).catch((err) =>
-              pushToast(err instanceof Error ? err.message : uiText("切换思考档位失败"), "error")
-            );
+            const wasStreaming = snapshot.isStreaming;
+            void changeThinkingLevel(snapshot.sessionKey, level)
+              .then(() => {
+                if (wasStreaming) {
+                  pushToast(uiText("已调整思考强度为 {0}，将在下一步或下一轮生效", thinkingLevelText(level)), "info");
+                }
+              })
+              .catch((err) =>
+                pushToast(err instanceof Error ? err.message : uiText("切换思考档位失败"), "error")
+              );
           }}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;
@@ -1681,6 +1829,9 @@ export function App() {
               setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
             }
             onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
+            maximized={workbenchMaximized && !phoneLayout}
+            canMaximize={!phoneLayout}
+            onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
             onPreviewImages={openImageLightbox}
           />
@@ -1755,7 +1906,7 @@ export function App() {
                 {archivedChat ? (
                   <div class="toast-actions">
                     <button type="button" class="btn-secondary" disabled={restoring} aria-describedby={messageId}
-                      onClick={() => setSessionLibrary({ project: archivedChat.project })}>{uiText("查看")}</button>
+                      onClick={() => openArchiveView(archivedChat.project)}>{uiText("查看")}</button>
                     <button type="button" class="btn-primary" aria-disabled={restoring} aria-describedby={messageId}
                       onClick={() => void handleUndoArchive(t.id, archivedChat)}>
                       {uiText(restoring ? "正在撤销…" : "撤销")}
@@ -1783,7 +1934,8 @@ export function App() {
         onClose={() => setProjectModal((prev) => ({ ...prev, open: false }))}
         onCreateProject={handleCreateProject}
         onUpdateProject={handleUpdateProject}
-        onAddFolder={handleAddFolder}
+        onAddFolder={(pid, path, makeDefault) => handleAddFolders(pid, [path], makeDefault)}
+        onAddFolders={handleAddFolders}
         onRemoveFolder={handleRemoveFolder}
         onDeleteProject={handleDeleteProject}
       />
@@ -1828,6 +1980,7 @@ export function App() {
         }}
         onServiceStopped={() => setServiceStopped(true)}
         onRestartService={handleRestartService}
+        onInstallManagedPi={handleInstallManagedPi}
         serviceRestarting={serviceRestarting}
         activeProject={activeProjectSummary}
         projectTrustStatus={currentProject?.trustNotice}

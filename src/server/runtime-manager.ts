@@ -179,6 +179,15 @@ export class RuntimeManager {
     record.project.defaultFolderId = primary.folder.folderId;
     record.project.cwd = primary.folder.path;
     record.project.trustNotice = primary.folder.trustNotice;
+    // Keep the default primary folder pinned first while preserving relative order of the rest.
+    const rest = Array.from(record.folderRecords.values()).filter(
+      (r) => r.folder.folderId !== primary.folder.folderId
+    );
+    record.folderRecords.clear();
+    record.folderRecords.set(primary.folder.folderId, primary);
+    for (const r of rest) {
+      record.folderRecords.set(r.folder.folderId, r);
+    }
     record.project.folders = Array.from(record.folderRecords.values()).map((r) => r.folder);
   }
 
@@ -291,10 +300,12 @@ export class RuntimeManager {
       trustNotice: defaultFr.folder.trustNotice
     };
 
-    this.projects.set(projectId, { project, folderRecords });
-    for (const folder of folders) this.removedProjectFolders.delete(folder.path);
+    const record: InternalProjectRecord = { project, folderRecords };
+    this.syncProjectPrimaryFolder(record);
+    this.projects.set(projectId, record);
+    for (const folder of record.project.folders) this.removedProjectFolders.delete(folder.path);
     this.persistProjects();
-    return project;
+    return record.project;
   }
 
   updateProject(projectId: string, patch: { name?: string; defaultFolderId?: string }): RegisteredProject {

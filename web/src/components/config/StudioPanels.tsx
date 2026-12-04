@@ -249,12 +249,14 @@ export function AppearancePanel({
 interface ServicePanelProps {
   serviceRestarting?: boolean;
   onRestartService?: (force: boolean) => Promise<void>;
+  onInstallManagedPi?: (force: boolean) => Promise<void>;
   onServiceStopped: () => void;
 }
 
 export function ServicePanel({
   serviceRestarting = false,
   onRestartService,
+  onInstallManagedPi,
   onServiceStopped
 }: ServicePanelProps) {
   const [taskAlerts, setTaskAlerts] = useState(taskNotificationsEnabled);
@@ -262,6 +264,7 @@ export function ServicePanel({
   const [serviceStatus, setServiceStatus] = useState<DaemonStatusPayload | null>(null);
   const [serviceLoading, setServiceLoading] = useState(false);
   const [serviceStopping, setServiceStopping] = useState(false);
+  const [installingManagedPi, setInstallingManagedPi] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
   const loadService = useCallback(async () => {
@@ -324,6 +327,48 @@ export function ServicePanel({
         </div>
       ) : null}
 
+      {serviceStatus?.piWarning ? (
+        <div class="cfg-banner is-warn" role="status">
+          <div class="cfg-banner-content">
+            <strong>{uiText("Pi CLI 版本低于参考基线 v{0}", serviceStatus.piReferenceVersion || "1.8.0")}</strong>
+            <span>{serverText(serviceStatus.piWarning)}</span>
+            <span class="cfg-banner-hint">
+              {uiText("若全局 npm 镜像尚未同步新版本，可执行")}
+              {" "}
+              <code>npm install -g @earendil-works/pi-coding-agent@latest --registry=https://registry.npmjs.org</code>
+              {serviceStatus.canInstallManagedPi ? uiText("，或直接切换到 Pi Studio 托管的官方发布包。") : ""}
+            </span>
+          </div>
+          {onInstallManagedPi && serviceStatus.canInstallManagedPi && serviceStatus.canRestart !== false ? (
+            <div class="cfg-banner-actions">
+              <button
+                type="button"
+                class="btn-primary"
+                disabled={installingManagedPi || serviceRestarting || serviceStopping || serviceLoading}
+                onClick={async () => {
+                  if (installingManagedPi || serviceRestarting) return;
+                  setInstallingManagedPi(true);
+                  setErrMsg("");
+                  try {
+                    await onInstallManagedPi(busyCount > 0);
+                  } catch (err) {
+                    setErrMsg(err instanceof Error ? err.message : uiText("安装并切换托管版 Pi CLI 失败"));
+                  } finally {
+                    setInstallingManagedPi(false);
+                  }
+                }}
+              >
+                {installingManagedPi
+                  ? uiText("正在下载并切换…")
+                  : serviceStatus.piManagedInstalled
+                    ? uiText("切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.8.0")
+                    : uiText("安装并切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.8.0")}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {serviceLoading ? (
         <div class="wb-empty-note">{uiText("正在读取本地服务状态…")}</div>
       ) : serviceStatus ? (
@@ -340,7 +385,14 @@ export function ServicePanel({
           </div>
 
           <div class={`cfg-kpi-tile ${wideCount >= 2 ? "is-wide" : ""}`}>
-            <span class="cfg-kpi-label">{uiText("Pi CLI 内核")}</span>
+            <span class="cfg-kpi-label">
+              <span>{uiText("Pi CLI 内核")}</span>
+              {serviceStatus.piUsingManaged ? (
+                <span class="cfg-kpi-pill">{uiText("托管")}</span>
+              ) : serviceStatus.piWarning ? (
+                <span class="cfg-kpi-pill is-warn">{uiText("建议升级")}</span>
+              ) : null}
+            </span>
             <span class="cfg-kpi-value">v{serviceStatus.piVersion}</span>
             <span class="cfg-kpi-sub" title={serviceStatus.piBin}>
               {serviceStatus.piBin}

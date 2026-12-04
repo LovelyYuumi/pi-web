@@ -1,0 +1,248 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import WebSocket from "ws";
+import { afterEach, describe, expect, it } from "vitest";
+import { startPiWebServer } from "../../src/daemon.js";
+import type { SessionSnapshot, WorkspaceFilePreview, WsServerMessage } from "../../src/shared/types.js";
+
+const FAKE_PI = fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url));
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=";
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+async function authClient(baseUrl: string, handoffCode: string) {
+  const res = await fetch(`${baseUrl}/api/auth/exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: baseUrl },
+    body: JSON.stringify({ code: handoffCode })
+  });
+  const cookie = res.headers.get("set-cookie")!.split(";")[0]!;
+  const body = (await res.json()) as { csrfToken: string };
+  return {
+    cookie,
+    headers: {
+      "Content-Type": "application/json",
+      Origin: baseUrl,
+      Cookie: cookie,
+      "x-pi-web-csrf": body.csrfToken
+    }
+  };
+}
+
+async function waitFor(fn: () => boolean, label: string, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fn()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`Timed out waiting for: ${label}`);
+}
+
+describe("/grill-me flow, mid-stream model switching & sandboxed HTML preview", () => {
+  it("handles /grill-me with and without images, allows model & thinking changes mid-stream, and serves sandboxed HTML previews", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-grill-preview-"));
+    const proj = path.join(tmp, "proj");
+    const agentDir = path.join(tmp, "agent");
+    const sessionDir = path.join(tmp, "sessions");
+    fs.mkdirSync(path.join(proj, "demo"), { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(proj, "demo", "index.html"),
+      "<!doctype html><html><head><link rel=\"stylesheet\" href=\"./style.css\"></head><body><h1>Preview Works</h1></body></html>",
+      "utf8"
+    );
+    fs.writeFileSync(path.join(proj, "demo", "style.css"), "body { color: #0f172a; }", "utf8");
+    fs.writeFileSync(path.join(proj, "auth.json"), "{\"token\":\"secret\"}", "utf8");
+    fs.writeFileSync(path.join(tmp, "outside.txt"), "top-secret", "utf8");
+    fs.symlinkSync(path.join(tmp, "outside.txt"), path.join(proj, "demo", "escape.html"));
+
+    const server = await startPiWebServer({
+      preferredPort: 0,
+      strictPort: true,
+      piBin: FAKE_PI,
+      agentDirOverride: agentDir,
+      sessionDirOverride: sessionDir,
+      writeStateFiles: false,
+      idleTimeoutMs: 0
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    });
+
+    const p = server.runtimes.registerProject(proj);
+    const folderId = p.folders[0]!.folderId;
+    const client = await authClient(server.url, server.auth.mintHandoff(p.projectId).handoffCode);
+    const openRes = await fetch(`${server.url}/api/projects/${p.projectId}/open`, {
+      method: "POST",
+      headers: client.headers,
+      body: "{}"
+    });
+    const { snapshot } = (await openRes.json()) as { snapshot: SessionSnapshot };
+
+    const msgs: WsServerMessage[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?sessionKey=${encodeURIComponent(snapshot.sessionKey)}`, {
+      headers: { Origin: server.url, Cookie: client.cookie }
+    });
+    ws.on("message", (d) => msgs.push(JSON.parse(d.toString())));
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    cleanups.push(() => ws.close());
+
+    // 1a. /grill-me without images completes cleanly without duplicate fake handled command turn
+    const grillRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ message: "/grill-me 设计插件系统" })
+    });
+    expect(grillRes.status).toBe(200);
+
+    await waitFor(
+      () =>
+        msgs.some(
+          (m) =>
+            m.type === "turn_upsert" &&
+            m.turn.status === "completed" &&
+            m.turn.userMessage.text === "/grill-me 设计插件系统"
+        ),
+      "/grill-me turn completed"
+    );
+
+    const grillSnap = await (
+      await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+        headers: client.headers
+      })
+    ).json();
+    expect(grillSnap.snapshot.turns).toHaveLength(1);
+    expect(grillSnap.snapshot.turns[0].userMessage.text).toBe("/grill-me 设计插件系统");
+
+    // 1b. /grill-me WITH image uses [grill-me] prefix cleanly on wire and normalizes display text
+    msgs.length = 0;
+    const grillImgRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({
+        message: "/grill-me 看图设计",
+        images: [{ type: "image", data: TINY_PNG_BASE64, mimeType: "image/png" }]
+      })
+    });
+    expect(grillImgRes.status).toBe(200);
+
+    await waitFor(
+      () =>
+        msgs.some(
+          (m) =>
+            m.type === "turn_upsert" &&
+            m.turn.status === "completed" &&
+            m.turn.userMessage.text === "/grill-me 看图设计"
+        ),
+      "/grill-me image turn completed"
+    );
+
+    const grillImgSnap = await (
+      await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+        headers: client.headers
+      })
+    ).json();
+    expect(grillImgSnap.snapshot.turns[1].userMessage.text).toBe("/grill-me 看图设计");
+    expect(grillImgSnap.snapshot.turns[1].userMessage.images).toHaveLength(1);
+
+    // 2. Model & thinking switch during active streaming does not fail or clobber isStreaming
+    msgs.length = 0;
+    await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ message: "Slow streaming [SLOW]" })
+    });
+
+    await waitFor(
+      () => msgs.some((m) => m.type === "turn_delta" && m.delta.includes("分段1")),
+      "slow stream started"
+    );
+
+    const modelRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/model`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ provider: "fake-openai", modelId: "fake-fast" })
+    });
+    expect(modelRes.status).toBe(200);
+    const modelBody = (await modelRes.json()) as { model: { provider: string; id: string } };
+    expect(modelBody.model.id).toBe("fake-fast");
+
+    const thinkingRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/thinking`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ level: "off" })
+    });
+    expect(thinkingRes.status).toBe(200);
+
+    // Confirm streaming stayed alive right after switching
+    const midSnap = (await (
+      await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+        headers: client.headers
+      })
+    ).json()) as { snapshot: SessionSnapshot };
+    expect(midSnap.snapshot.isStreaming).toBe(true);
+    expect(midSnap.snapshot.model?.id).toBe("fake-fast");
+
+    await waitFor(
+      () => msgs.some((m) => m.type === "state_patch" && m.patch.isStreaming === false),
+      "slow stream settled"
+    );
+
+    // 3. File preview kind === "html" + sandboxed /preview/:token/ delivery & strict confinement
+    const fileRes = await fetch(
+      `${server.url}/api/projects/${p.projectId}/file?folderId=${encodeURIComponent(folderId)}&relPath=${encodeURIComponent("demo/index.html")}`,
+      { headers: client.headers }
+    );
+    expect(fileRes.status).toBe(200);
+    const filePreview = (await fileRes.json()) as WorkspaceFilePreview;
+    expect(filePreview.kind).toBe("html");
+    expect(filePreview.content).toContain("Preview Works");
+
+    const sessionRes = await fetch(`${server.url}/api/projects/${p.projectId}/preview-session`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ folderId, relPath: "demo/index.html" })
+    });
+    expect(sessionRes.status).toBe(200);
+    const { url: previewPath } = (await sessionRes.json()) as { url: string };
+    expect(previewPath).toMatch(/^\/preview\/[a-f0-9]{64}\/demo\/index\.html$/);
+
+    const htmlRes = await fetch(`${server.url}${previewPath}`);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get("content-type")).toContain("text/html");
+    const csp = htmlRes.headers.get("content-security-policy") || "";
+    expect(csp).toContain("sandbox");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).not.toContain("allow-same-origin");
+    expect(htmlRes.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+    expect(htmlRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(await htmlRes.text()).toContain("Preview Works");
+
+    // Sibling CSS resolves under the same token
+    const token = previewPath.split("/")[2]!;
+    const cssRes = await fetch(`${server.url}/preview/${token}/demo/style.css`);
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get("content-type")).toContain("text/css");
+    expect(await cssRes.text()).toContain("#0f172a");
+
+    // Secret files, encoded traversal & symlink escapes are blocked (403); invalid tokens are 404
+    const secretRes = await fetch(`${server.url}/preview/${token}/auth.json`);
+    expect(secretRes.status).toBe(403);
+    const traversalRes = await fetch(`${server.url}/preview/${token}/demo%2f..%2f..%2foutside.txt`);
+    expect(traversalRes.status).toBe(403);
+    const symlinkRes = await fetch(`${server.url}/preview/${token}/demo/escape.html`);
+    expect(symlinkRes.status).toBe(403);
+    const invalidTokenRes = await fetch(`${server.url}/preview/${"0".repeat(64)}/demo/index.html`);
+    expect(invalidTokenRes.status).toBe(404);
+  });
+});

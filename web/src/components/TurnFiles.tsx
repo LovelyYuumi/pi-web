@@ -3,6 +3,7 @@ import type { Turn, TurnFileChangeSummary } from "@shared/types";
 import { toolPath } from "@shared/workspace-path";
 import { uiText } from "../lib/i18n";
 import {
+  type AuthorizedFolderRef,
   executeTurnFileRevert,
   fileTypeTag,
   getTurnDisplayFileChanges,
@@ -16,6 +17,7 @@ type BusyRevertState = null | { kind: "all" } | { kind: "file"; path: string };
 
 export function TurnFiles({
   cwd,
+  projectFolders,
   sessionKey,
   turn,
   onOpenFile,
@@ -26,6 +28,7 @@ export function TurnFiles({
 }: {
   sessionKey: string;
   cwd: string;
+  projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   turn: Turn;
   onOpenFile?: (file: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
@@ -38,8 +41,8 @@ export function TurnFiles({
   const [confirmAll, setConfirmAll] = useState(false);
 
   const items = useMemo<TurnFileChangeSummary[]>(
-    () => getTurnDisplayFileChanges(turn, cwd),
-    [turn, cwd]
+    () => getTurnDisplayFileChanges(turn, cwd, projectFolders),
+    [turn, cwd, projectFolders]
   );
 
   if (items.length === 0) return null;
@@ -112,6 +115,7 @@ export function TurnFiles({
               <span class={`tf-type-badge ${singleTag.tone}`}>{singleTag.label}</span>
               <span class={`tf-head-title ${singleItem?.reverted ? "is-reverted" : ""}`}>{singleParts.fileName}</span>
               {singleParts.dirPath ? <span class="tf-head-dir">{singleParts.dirPath}</span> : null}
+              {singleItem?.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
               {singleBadge ? <span class={`file-badge ${singleBadge.cls}`}>{uiText(singleBadge.label)}</span> : null}
             </>
           ) : (
@@ -211,6 +215,7 @@ export function TurnFiles({
                     <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
                     <span class={`tf-file-name ${item.reverted ? "is-reverted" : ""}`}>{fileName}</span>
                     {dirPath ? <span class="tf-file-dir">{dirPath}</span> : null}
+                    {item.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
                     {badge ? <span class={`file-badge ${badge.cls}`}>{uiText(badge.label)}</span> : null}
                     {showStats ? (
                       <span class="file-totals">
@@ -224,7 +229,7 @@ export function TurnFiles({
                   </button>
 
                   <div class="tf-row-actions">
-                    {!(item.kind === "deleted" && !item.reverted) ? (
+                    {!item.external && !(item.kind === "deleted" && !item.reverted) ? (
                       <button
                         type="button"
                         class="tf-row-action-btn"

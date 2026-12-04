@@ -23,6 +23,12 @@ const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
 export const REFERENCE_PI_VERSION = "1.8.0";
 const REFERENCE_PI_MINOR = 8;
 
+export function isPiVersionBelowReference(rawVersion: string | undefined): boolean {
+  if (!rawVersion) return false;
+  const parsed = parseSemver(rawVersion);
+  return Boolean(parsed && parsed.major === 1 && parsed.minor < REFERENCE_PI_MINOR);
+}
+
 function parseSemver(raw: string): { major: number; minor: number; patch: number; version: string } | null {
   const match = /(\d+)\.(\d+)\.(\d+)/.exec(raw.trim());
   if (!match) return null;

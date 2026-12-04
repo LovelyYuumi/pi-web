@@ -78,12 +78,16 @@ export function loadPersistedProjects(filePath: string): PersistedProjectsState 
 
     const defaultFolder =
       validFolders.find((f) => f.folderId === rec.defaultFolderId) ?? validFolders[0]!;
+    const orderedFolders = [
+      defaultFolder,
+      ...validFolders.filter((f) => f.folderId !== defaultFolder.folderId)
+    ];
 
     result.push({
       projectId: rec.projectId,
       name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : defaultFolder.name,
       defaultFolderId: defaultFolder.folderId,
-      folders: validFolders,
+      folders: orderedFolders,
       addedAt: typeof rec.addedAt === "number" ? rec.addedAt : Date.now(),
       lastOpenedAt: typeof rec.lastOpenedAt === "number" ? rec.lastOpenedAt : Date.now()
     });

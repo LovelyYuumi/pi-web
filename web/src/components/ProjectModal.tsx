@@ -1,5 +1,5 @@
 import { uiText } from "../lib/i18n";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { FsBrowseResponse, RegisteredProject } from "@shared/types";
 import { browseFs, pickNativeDirectory } from "../lib/api";
 import { chooseFolderLabel, useFileManagerKind, usePlatformCapabilities } from "../lib/platform";
@@ -29,6 +29,7 @@ interface ProjectModalProps {
     patch: { name?: string; defaultFolderId?: string }
   ) => Promise<void>;
   onAddFolder: (projectId: string, path: string, makeDefault?: boolean) => Promise<void>;
+  onAddFolders?: (projectId: string, paths: string[], makeDefault?: boolean) => Promise<void>;
   onRemoveFolder: (projectId: string, folderId: string) => Promise<void>;
   onDeleteProject: (projectId: string) => Promise<void>;
 }
@@ -41,6 +42,7 @@ export function ProjectModal({
   onCreateProject,
   onUpdateProject,
   onAddFolder,
+  onAddFolders,
   onRemoveFolder,
   onDeleteProject
 }: ProjectModalProps) {
@@ -105,26 +107,44 @@ export function ProjectModal({
     }
   };
 
-  const handleAddFolderPath = async (folderPath: string, makeDefault = false) => {
-    const trimmed = folderPath.trim();
-    if (!trimmed) return;
+  const handleSetDraftDefault = (targetPath: string) => {
+    setDraftDefaultPath(targetPath);
+    setDraftFolders((prev) => {
+      const target = prev.find((f) => f.path === targetPath);
+      if (!target) return prev;
+      return [target, ...prev.filter((f) => f.path !== targetPath)];
+    });
+  };
+
+  const handleAddFolderPaths = async (folderPaths: string[], makeDefault = false) => {
+    const cleaned = Array.from(new Set(folderPaths.map((p) => p.trim()).filter(Boolean)));
+    if (cleaned.length === 0) return;
     setError("");
     if (mode === "create") {
       try {
-        // Validate path exists & resolve canonical path via browseFs
-        const info = await browseFs(trimmed);
-        const canonical = info.currentPath;
-        const folderName = canonical.split("/").filter(Boolean).pop() || canonical;
+        const resolved: Array<{ path: string; name: string }> = [];
+        for (const p of cleaned) {
+          const info = await browseFs(p);
+          const canonical = info.currentPath;
+          const folderName = canonical.split("/").filter(Boolean).pop() || canonical;
+          if (!resolved.some((r) => r.path === canonical)) {
+            resolved.push({ path: canonical, name: folderName });
+          }
+        }
+        if (resolved.length === 0) return;
+        const firstNew = resolved[0]!;
+        if (!projectName.trim()) {
+          setProjectName(firstNew.name);
+        }
+        const preferredDefault = makeDefault ? firstNew.path : draftDefaultPath || firstNew.path;
+        if (!draftDefaultPath || makeDefault) {
+          setDraftDefaultPath(preferredDefault);
+        }
         setDraftFolders((prev) => {
-          if (prev.some((f) => f.path === canonical)) return prev;
-          const next = [...prev, { path: canonical, name: folderName }];
-          if (!projectName.trim()) {
-            setProjectName(folderName);
-          }
-          if (!draftDefaultPath || makeDefault) {
-            setDraftDefaultPath(canonical);
-          }
-          return next;
+          const additions = resolved.filter((r) => !prev.some((f) => f.path === r.path));
+          const combined = [...prev, ...additions];
+          const primary = combined.find((f) => f.path === preferredDefault);
+          return primary ? [primary, ...combined.filter((f) => f.path !== primary.path)] : combined;
         });
       } catch (err) {
         setError(err instanceof Error ? err.message : uiText("无法添加该目录"));
@@ -135,7 +155,13 @@ export function ProjectModal({
     if (!project) return;
     setBusy(true);
     try {
-      await onAddFolder(project.projectId, trimmed, makeDefault);
+      if (onAddFolders) {
+        await onAddFolders(project.projectId, cleaned, makeDefault);
+      } else {
+        for (let i = 0; i < cleaned.length; i++) {
+          await onAddFolder(project.projectId, cleaned[i]!, i === 0 && makeDefault);
+        }
+      }
       setBrowserOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : uiText("添加目录失败"));
@@ -143,6 +169,28 @@ export function ProjectModal({
       setBusy(false);
     }
   };
+
+  const handleAddFolderPath = (folderPath: string, makeDefault = false) =>
+    handleAddFolderPaths([folderPath], makeDefault);
+
+  const handleSetManageDefault = async (folderId: string) => {
+    if (!project || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onUpdateProject(project.projectId, { defaultFolderId: folderId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : uiText("设置默认主目录失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const orderedProjectFolders = useMemo(() => {
+    if (!project) return [];
+    const primary = project.folders.find((f) => f.folderId === project.defaultFolderId);
+    return primary ? [primary, ...project.folders.filter((f) => f.folderId !== primary.folderId)] : project.folders;
+  }, [project]);
 
   const handleNativePick = async () => {
     setError("");
@@ -157,8 +205,9 @@ export function ProjectModal({
         }
         return;
       }
-      if (!res.cancelled && res.path) {
-        await handleAddFolderPath(res.path);
+      const picked = res.paths?.length ? res.paths : res.path ? [res.path] : [];
+      if (!res.cancelled && picked.length > 0) {
+        await handleAddFolderPaths(picked);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : uiText("调用系统目录选择框失败"));
@@ -291,6 +340,13 @@ export function ProjectModal({
                   class="btn-secondary"
                   disabled={busy}
                   onClick={() => void handleNativePick()}
+                  data-tooltip={
+                    fileManager === "finder"
+                      ? uiText("支持按住 ⌘ 或 Shift 一次选择多个目录")
+                      : fileManager === "file-manager"
+                        ? uiText("支持一次选择多个目录")
+                        : undefined
+                  }
                 >
                   <FolderPlusIcon size={14} />
                   <span>{chooseFolderLabel(fileManager)}</span>
@@ -334,7 +390,7 @@ export function ProjectModal({
                           <button
                             type="button"
                             class="btn-ghost-sm"
-                            onClick={() => setDraftDefaultPath(f.path)}
+                            onClick={() => handleSetDraftDefault(f.path)}
                           >
                             <StarIcon size={12} />{uiText(" 设为默认")}</button>
                         ) : null}
@@ -362,7 +418,7 @@ export function ProjectModal({
             </div>
           ) : project ? (
             <div class="modal-folder-list">
-              {project.folders.map((f) => {
+              {orderedProjectFolders.map((f) => {
                 const isDefault = project.defaultFolderId === f.folderId;
                 return (
                   <div key={f.folderId} class={`modal-folder-item ${isDefault ? "is-default" : ""}`}>
@@ -382,7 +438,7 @@ export function ProjectModal({
                           type="button"
                           class="btn-ghost-sm"
                           disabled={busy}
-                          onClick={() => void onUpdateProject(project.projectId, { defaultFolderId: f.folderId })}
+                          onClick={() => void handleSetManageDefault(f.folderId)}
                         >
                           <StarIcon size={12} />{uiText(" 设为默认")}</button>
                       ) : null}

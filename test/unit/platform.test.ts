@@ -4,6 +4,7 @@ import { getPlatformCapabilities, piAtLeast, resetPlatformCapabilitiesCache } fr
 import { isPathInsideDir, listWindowsDriveRoots, normalizePathForCompare, pathsEqual } from "../../src/platform/paths.js";
 import { parseNpmCmdShim, resolvePiInvocation } from "../../src/platform/pi-spawn.js";
 import { killPidTree } from "../../src/platform/process.js";
+import { parseNativePickedPaths } from "../../src/platform/fs-ui.js";
 import { getPtyCapability, resetPtyCapabilityCache, spawnPtyProcess } from "../../src/platform/pty.js";
 import { resolveInteractiveShell } from "../../src/platform/shell.js";
 import { MANAGED_PI_SHA256, MANAGED_PI_VERSION } from "../../src/pi/install.js";
@@ -282,5 +283,18 @@ describe("platform capabilities and managed Pi release", () => {
       "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"
     ]);
     for (const digest of Object.values(MANAGED_PI_SHA256)) expect(digest).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("parses and deduplicates multi-select directory paths from native pickers", () => {
+    expect(parseNativePickedPaths("")).toEqual([]);
+    expect(parseNativePickedPaths("/Users/demo/proj-a/\n/Users/demo/proj-b/\n/Users/demo/proj-a/\n")).toEqual([
+      "/Users/demo/proj-a",
+      "/Users/demo/proj-b"
+    ]);
+    expect(parseNativePickedPaths("/\r\nC:\\\r\nC:\\Work\\App\\\r\n")).toEqual([
+      "/",
+      "C:\\",
+      "C:\\Work\\App"
+    ]);
   });
 });

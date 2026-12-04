@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Turn, TurnFileChangeSummary } from "@shared/types";
 import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
+import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import type { AnswerLink } from "../lib/answer-links";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 
@@ -11,6 +12,7 @@ interface TurnListProps {
   sessionKey: string;
   projectName: string;
   cwd: string;
+  projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   turns: Turn[];
   overviewSlot?: ComponentChildren;
   hasExpandedOverview?: boolean;
@@ -54,6 +56,7 @@ export function TurnList({
   sessionKey,
   projectName,
   cwd,
+  projectFolders,
   turns,
   overviewSlot,
   hasExpandedOverview = false,
@@ -282,6 +285,7 @@ export function TurnList({
               <TurnItem
                 key={sessionKey + ":" + turn.id}
                 cwd={cwd}
+                projectFolders={projectFolders}
                 sessionKey={sessionKey}
                 turn={turn}
                 deferOffscreen={idx < deferCutoff}

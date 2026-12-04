@@ -37,6 +37,7 @@ interface ConfigWorkspaceProps {
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onServiceStopped: () => void;
   onRestartService?: (force: boolean) => Promise<void>;
+  onInstallManagedPi?: (force: boolean) => Promise<void>;
   serviceRestarting?: boolean;
   activeProject: ActiveProjectSummary | null;
   projectTrustStatus?: ProjectTrustNotice | null;
@@ -70,6 +71,7 @@ export function ConfigWorkspace({
   onConfigSynced,
   onServiceStopped,
   onRestartService,
+  onInstallManagedPi,
   serviceRestarting = false,
   activeProject,
   projectTrustStatus,
@@ -227,6 +229,7 @@ export function ConfigWorkspace({
                   <ServicePanel
                     serviceRestarting={serviceRestarting}
                     onRestartService={onRestartService}
+                    onInstallManagedPi={onInstallManagedPi}
                     onServiceStopped={onServiceStopped}
                   />
                 ) : null}

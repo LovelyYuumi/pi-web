@@ -50,13 +50,20 @@
    Navigation can be opened without taking width from either pane. */
 @media (max-width: 1180px) {
   .app-shell,
-  .app-shell.sidebar-collapsed {
+  .app-shell.sidebar-collapsed,
+  .app-shell.archive-open,
+  .app-shell.sidebar-collapsed.archive-open {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .app-shell.workbench-open,
   .app-shell.sidebar-collapsed.workbench-open {
     grid-template-columns: minmax(0, 1fr) 5px minmax(280px, min(40vw, var(--wb-width)));
+  }
+
+  .app-shell.workbench-open.workbench-maximized,
+  .app-shell.sidebar-collapsed.workbench-open.workbench-maximized {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .navigation-drawer {

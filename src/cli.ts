@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
-import { ensurePiBinary } from "./pi/install.js";
+import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
+import { ensurePiBinary, getManagedPiBinaryPath, MANAGED_PI_VERSION } from "./pi/install.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
   getDaemonLogPath,
@@ -49,6 +50,7 @@ interface ParsedCli {
   sessionDirOverride?: string;
   agentDirOverride?: string;
   offline: boolean;
+  preferManaged: boolean;
 }
 
 function parseCliArgs(argv: string[]): ParsedCli {
@@ -67,6 +69,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
   let sessionDirOverride: string | undefined;
   let agentDirOverride: string | undefined;
   let offline = false;
+  let preferManaged = false;
 
   const args = [...argv];
   if (args[0] === "status") {
@@ -104,6 +107,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
       yes = true;
     } else if (a === "--offline") {
       offline = true;
+    } else if (a === "--managed") {
+      preferManaged = true;
     } else if (a === "--approve") {
       approveMode = "approve";
     } else if (a === "--no-approve") {
@@ -153,7 +158,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
     approveMode,
     sessionDirOverride,
     agentDirOverride,
-    offline
+    offline,
+    preferManaged
   };
 }
 
@@ -454,11 +460,22 @@ async function handleStatus(stateDir: string): Promise<number> {
     { label: "状态", value: isStale ? c.warn("● 运行中（本地代码已更新，建议重启）") : c.ok("● 运行中") },
     { label: "地址", value: c.brand(s.url || "") },
     { label: "PID", value: String(s.pid || "") },
-    { label: "Pi CLI", value: `${s.piBin} (v${s.piVersion})` },
+    {
+      label: "Pi CLI",
+      value: `${s.piBin} (${s.piWarning ? c.warn(`v${s.piVersion}`) : `v${s.piVersion}`}${s.piUsingManaged ? " · 托管" : ""})`
+    },
     { label: "启动时间", value: s.startedAt || "" },
     { label: "已打开项目", value: `${s.projects.length} 个` },
     { label: "活跃会话", value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个）` }
   ];
+  if (s.piWarning) {
+    rows.push({
+      label: "Pi 升级建议",
+      value: c.warn(
+        `参考版本 v${s.piReferenceVersion || REFERENCE_PI_VERSION}；可运行 npm install -g @earendil-works/pi-coding-agent@latest --registry=https://registry.npmjs.org 或 piw setup --managed && piw restart`
+      )
+    });
+  }
   if (isStale) {
     rows.push({
       label: "版本差异",
@@ -566,7 +583,13 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
   const nextLive = await withStartupLock(stateDir, async () => {
     const cur = await probeLiveDaemon(stateDir);
     const merged = cur ? mergeParsedWithDaemonInfo(parsed, cur.info) : parsed;
-    if (!cur || parsed.piBin) merged.piBin = (await preparePi(stateDir, merged)).path;
+    if (parsed.preferManaged) {
+      merged.piBin = (await preparePi(stateDir, { ...merged, piBin: undefined, preferManaged: true })).path;
+    } else if (!cur || parsed.piBin) {
+      merged.piBin = (await preparePi(stateDir, merged)).path;
+    } else if (isPiVersionBelowReference(cur.info.piVersion) && existsSync(getManagedPiBinaryPath(stateDir))) {
+      merged.piBin = (await preparePi(stateDir, { ...merged, piBin: undefined })).path;
+    }
     if (cur) {
       const stopRes = await stopDaemonAndWait(cur, stateDir, effectiveForce);
       if (!stopRes.ok) {
@@ -772,10 +795,10 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
   return 0;
 }
 
-function preparePi(stateDir: string, { piBin, offline }: ParsedCli) {
+function preparePi(stateDir: string, { piBin, offline, preferManaged }: ParsedCli) {
   return ensurePiBinary(stateDir, {
-    piBin, offline,
-    onInstall: () => process.stderr.write("未安装 Pi CLI，正在下载并校验官方 Pi 发布包…\n")
+    piBin, offline, preferManaged,
+    onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`)
   });
 }
 
@@ -828,6 +851,13 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (parsed.command === "setup") {
     const pi = await preparePi(stateDir, parsed);
     process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);
+    if (pi.warning) {
+      process.stdout.write(
+        `${c.warn(`提示：${pi.warning}`)}\n` +
+          `  升级全局 npm 版：${c.brand("npm install -g @earendil-works/pi-coding-agent@latest --registry=https://registry.npmjs.org")}\n` +
+          `  或安装并使用官方独立托管版 (v${MANAGED_PI_VERSION})：${c.brand("piw setup --managed && piw restart")}\n`
+      );
+    }
     return 0;
   }
   if (parsed.command === "status") {

@@ -526,3 +526,49 @@ export function ExpandIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function HelpCircleIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M6.25 6.35a1.85 1.85 0 0 1 3.55.65c0 1.25-1.8 1.55-1.8 2.65" />
+      <circle cx="8" cy="11.75" r=".45" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function ClockIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.7v3.4l2.2 1.4" />
+    </svg>
+  );
+}
+
+export function MaximizePaneIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M9.75 2.5h3.75v3.75M13.5 2.5 9.25 6.75" />
+      <path d="M6.25 13.5H2.5V9.75M2.5 13.5l4.25-4.25" />
+    </svg>
+  );
+}
+
+export function RestorePaneIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M10 2.5v3.5h3.5M10 6l3.5-3.5" />
+      <path d="M6 13.5V10H2.5M6 10l-3.5 3.5" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 7 9" />
+      <path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3" />
+    </svg>
+  );
+}

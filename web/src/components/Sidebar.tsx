@@ -296,10 +296,6 @@ export function Sidebar({
                   </button>
 
                   <div class="tree-project-actions">
-                    <button type="button" class="tree-action-btn" onClick={() => onOpenSessionLibrary(project)}
-                      data-tooltip={uiText("已归档的会话")} aria-label={uiText("{0} 的归档会话", project.name)}>
-                      <ArchiveIcon />
-                    </button>
                     <button
                       type="button"
                       class="tree-action-btn"
@@ -310,7 +306,7 @@ export function Sidebar({
                       data-tooltip={uiText("在 {0} 中新建会话", project.name)}
                       aria-label={uiText("在 {0} 中新建会话", project.name)}
                     >
-                      <PlusIcon size={13} />
+                      <PlusIcon size={14} />
                     </button>
                     <button
                       type="button"
@@ -322,7 +318,19 @@ export function Sidebar({
                       data-tooltip={uiText("管理 {0} 的目录与默认主目录", project.name)}
                       aria-label={uiText("管理 {0}", project.name)}
                     >
-                      <FolderTreeIcon size={16} />
+                      <FolderTreeIcon size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      class="tree-action-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenSessionLibrary(project);
+                      }}
+                      data-tooltip={uiText("已归档的会话")}
+                      aria-label={uiText("{0} 的归档会话", project.name)}
+                    >
+                      <ArchiveIcon size={14} />
                     </button>
                   </div>
                 </div>

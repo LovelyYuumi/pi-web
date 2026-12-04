@@ -500,4 +500,111 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     );
     expect(missingRes.status).toBe(404);
   });
+
+  it("tracks out-of-project write changes as external summaries while keeping 403 isolation on diff and revert", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-tfc-ext-"));
+    const proj = path.join(tmp, "proj");
+    const outside = path.join(tmp, "outside-home");
+    const agentDir = path.join(tmp, "agent");
+    const sessionDir = path.join(tmp, "sessions");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const extNpmrc = path.join(outside, ".npmrc");
+
+    const server = await startPiWebServer({
+      preferredPort: 0,
+      strictPort: true,
+      piBin: FAKE_PI,
+      agentDirOverride: agentDir,
+      sessionDirOverride: sessionDir,
+      writeStateFiles: false,
+      idleTimeoutMs: 0
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    });
+
+    const p = server.runtimes.registerProject(proj);
+    const client = await authClient(server.url, server.auth.mintHandoff(p.projectId).handoffCode);
+    const openRes = await fetch(`${server.url}/api/projects/${p.projectId}/open`, {
+      method: "POST",
+      headers: client.headers,
+      body: "{}"
+    });
+    const { snapshot } = (await openRes.json()) as { snapshot: SessionSnapshot };
+
+    const msgs: WsServerMessage[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?sessionKey=${encodeURIComponent(snapshot.sessionKey)}`, {
+      headers: { Origin: server.url, Cookie: client.cookie }
+    });
+    ws.on("message", (d) => msgs.push(JSON.parse(d.toString())));
+    await new Promise<void>((r) => ws.on("open", () => r()));
+    cleanups.push(() => ws.close());
+
+    await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/prompt`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({
+        message: `[WRITE:relPath=${extNpmrc}:b64=${b64("registry=https://registry.npmjs.org/\n")}]`
+      })
+    });
+
+    await waitFor(
+      () =>
+        msgs.some(
+          (m) =>
+            m.type === "turn_upsert" &&
+            m.turn.status === "completed" &&
+            (m.turn.fileChanges?.length ?? 0) === 1
+        ),
+      "external write recorded on turn"
+    );
+
+    const snapAfter = (await (
+      await fetch(`${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/snapshot`, {
+        headers: { Cookie: client.cookie }
+      })
+    ).json()) as { snapshot: SessionSnapshot };
+
+    const extTurnItem = snapAfter.snapshot.turns[0]!.fileChanges![0]!;
+    expect(extTurnItem).toMatchObject({
+      kind: "created",
+      source: "write",
+      added: 1,
+      removed: 0,
+      revertible: false,
+      reverted: false,
+      external: true
+    });
+    expect(extTurnItem.path.replaceAll("\\", "/")).toContain(".npmrc");
+    expect(snapAfter.snapshot.sessionFileChanges).toHaveLength(1);
+    expect(snapAfter.snapshot.sessionFileChanges![0]!.external).toBe(true);
+
+    // Out-of-root diff, session-diff, and revert MUST still strictly fail with 403 Forbidden!
+    const turnId = snapAfter.snapshot.turns[0]!.id;
+    const diffRes = await fetch(
+      `${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/turns/${encodeURIComponent(turnId)}/diff?path=${encodeURIComponent(extNpmrc)}`,
+      { headers: { Cookie: client.cookie } }
+    );
+    expect(diffRes.status).toBe(403);
+
+    const sessDiffRes = await fetch(
+      `${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/session-diff?path=${encodeURIComponent(extNpmrc)}`,
+      { headers: { Cookie: client.cookie } }
+    );
+    expect(sessDiffRes.status).toBe(403);
+
+    const revertRes = await fetch(
+      `${server.url}/api/sessions/${encodeURIComponent(snapshot.sessionKey)}/turns/${encodeURIComponent(turnId)}/revert`,
+      {
+        method: "POST",
+        headers: client.headers,
+        body: JSON.stringify({ path: extNpmrc })
+      }
+    );
+    expect(revertRes.status).toBe(403);
+  });
 });

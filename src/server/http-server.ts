@@ -15,10 +15,12 @@ import type {
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
+import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "../pi/discovery.js";
+import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
 import { WebToolsManager } from "../pi/web-tools.js";
-import { TurnBusyError } from "./turn-file-store.js";
+import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
 import {
   deleteCustomProvider,
@@ -50,19 +52,38 @@ import {
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
 const MAX_JSON_BODY_BYTES = 12 * 1024 * 1024; // Allow base64 image attachments up to ~8MB
+const MAX_PREVIEW_ASSET_BYTES = 32 * 1024 * 1024;
+const PREVIEW_SESSION_TTL_MS = 30 * 60 * 1000;
+const MAX_PREVIEW_SESSIONS = 64;
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".cjs": "application/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
   ".webp": "image/webp",
+  ".avif": "image/avif",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".wasm": "application/wasm",
+  ".xml": "application/xml; charset=utf-8",
   ".txt": "text/plain; charset=utf-8"
 };
 
@@ -76,6 +97,9 @@ export interface HttpServerOptions {
   getCurrentBuildId?: () => string;
   piBin: string;
   piVersion: string;
+  piWarning?: string;
+  stateDir?: string;
+  offline?: boolean;
   auth: AuthManager;
   runtimes: RuntimeManager;
   providerAuth?: ProviderAuthManager;
@@ -83,7 +107,7 @@ export interface HttpServerOptions {
   terminals?: TerminalManager;
   webDistDir?: string;
   onRequestStop: () => Promise<void>;
-  onRequestRestart?: (opts: { handoffCode: string; projectId?: string }) => Promise<void>;
+  onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
@@ -142,6 +166,7 @@ export class PiWebHttpServer {
   private readonly images: ImageGenerationManager;
   private readonly terminals: TerminalManager;
   private readonly mcpAuthFlows: McpAuthFlowManager;
+  private readonly previewSessions = new Map<string, { projectId: string; folderId: string; expiresAt: number }>();
   private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
@@ -261,6 +286,7 @@ export class PiWebHttpServer {
     this.webTools.cancel();
     this.images.cancel();
     this.mcpAuthFlows.cancelAll();
+    this.previewSessions.clear();
     this.wsServer.closeAll();
     const s = this.server as http.Server & {
       closeIdleConnections?: () => void;
@@ -287,6 +313,7 @@ export class PiWebHttpServer {
       "style-src 'self' 'unsafe-inline'",
       "font-src 'self'",
       "img-src 'self' data: blob:",
+      "frame-src 'self'",
       `connect-src 'self' ws://127.0.0.1:${port} ws://localhost:${port}`,
       "object-src 'none'",
       "base-uri 'none'",
@@ -311,6 +338,16 @@ export class PiWebHttpServer {
 
   private getStatusPayload(): DaemonStatusPayload {
     const build = this.checkBuildStatus();
+    const managedPath = this.options.stateDir ? getManagedPiBinaryPath(this.options.stateDir) : undefined;
+    const piManagedInstalled = Boolean(managedPath && existsSync(managedPath));
+    const piUsingManaged = Boolean(
+      piManagedInstalled && managedPath && pathsEqual(resolve(this.options.piBin), resolve(managedPath))
+    );
+    const piWarning =
+      this.options.piWarning ??
+      (isPiVersionBelowReference(this.options.piVersion)
+        ? `检测到 Pi ${this.options.piVersion}（参考版本为 ${REFERENCE_PI_VERSION}），建议升级 Pi 或切换到托管版 Pi v${REFERENCE_PI_VERSION}。`
+        : undefined);
     return {
       running: true,
       platform: getPlatformCapabilities(this.options.piVersion),
@@ -319,6 +356,11 @@ export class PiWebHttpServer {
       url: this.baseUrl,
       piBin: this.options.piBin,
       piVersion: this.options.piVersion,
+      piReferenceVersion: REFERENCE_PI_VERSION,
+      ...(piWarning ? { piWarning } : {}),
+      piManagedInstalled,
+      piUsingManaged,
+      canInstallManagedPi: Boolean(this.options.stateDir && canInstallManagedPi()),
       startedAt: this.options.startedAt,
       idleTimeoutMs: this.options.runtimes.options.idleTimeoutMs,
       buildId: build.buildId,
@@ -350,6 +392,11 @@ export class PiWebHttpServer {
 
       if (path.startsWith("/api/")) {
         await this.handleApi(req, res, url, path, method);
+        return;
+      }
+
+      if (path.startsWith("/preview/")) {
+        this.handleProjectPreview(res, path, method);
         return;
       }
 
@@ -586,6 +633,57 @@ export class PiWebHttpServer {
       setTimeout(() => {
         void restartHandler({ handoffCode, projectId });
       }, 40).unref();
+      return;
+    }
+
+    if (path === "/api/service/install-managed-pi" && method === "POST") {
+      const body = await readJsonBody(req);
+      const wantsRestart = body.restart !== false;
+      const force = Boolean(body.force);
+      const stateDir = this.options.stateDir;
+      if (!stateDir || !canInstallManagedPi()) {
+        sendJson(res, 409, {
+          error: "当前运行模式或平台不支持页面内安装托管版 Pi CLI，请在终端运行 piw setup --managed。"
+        });
+        return;
+      }
+      if (this.options.offline && !existsSync(getManagedPiBinaryPath(stateDir))) {
+        sendJson(res, 409, { error: "离线模式下无法下载托管版 Pi CLI。" });
+        return;
+      }
+      const busy = this.options.runtimes.getBusySummaries();
+      if (wantsRestart && busy.length > 0 && !force) {
+        sendJson(res, 409, {
+          error: "当前仍有运行中或等待确认的会话任务",
+          busySessions: busy
+        });
+        return;
+      }
+
+      const installed = await installManagedPiBinary(stateDir, { offline: this.options.offline });
+      if (wantsRestart && this.options.onRequestRestart) {
+        const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
+        const handoffCode = crypto.randomBytes(24).toString("base64url");
+        const restartHandler = this.options.onRequestRestart;
+        sendJson(res, 200, {
+          installed: true,
+          piVersion: installed.version,
+          piBin: installed.path,
+          restarting: true,
+          handoffCode,
+          url: this.baseUrl
+        });
+        setTimeout(() => {
+          void restartHandler({ handoffCode, projectId, piBin: installed.path });
+        }, 40).unref();
+        return;
+      }
+      sendJson(res, 200, {
+        installed: true,
+        piVersion: installed.version,
+        piBin: installed.path,
+        restarting: false
+      });
       return;
     }
 
@@ -1091,6 +1189,44 @@ export class PiWebHttpServer {
       return;
     }
 
+    const previewSessionMatch = /^\/api\/projects\/([a-f0-9]+)\/preview-session$/.exec(path);
+    if (previewSessionMatch && method === "POST") {
+      const projectId = previewSessionMatch[1]!;
+      const body = await readJsonBody(req);
+      const folderId = typeof body.folderId === "string" ? body.folderId : "";
+      const relPath = typeof body.relPath === "string" ? body.relPath : "";
+      if (!folderId || !relPath) {
+        sendJson(res, 400, { error: "无效的文件位置。" });
+        return;
+      }
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      const { rootReal, targetReal, normalizedRel } = resolveConfinedPath(folderRec.folder.path, relPath);
+      if (!pathsEqual(rootReal, folderRec.folder.path)) {
+        throw new ForbiddenPathError("项目目录已改变");
+      }
+      if (isBlockedSecretFile(targetReal)) {
+        throw new ForbiddenPathError("拒绝访问：禁止预览认证凭据文件");
+      }
+      const st = statSync(targetReal);
+      if (!st.isFile()) {
+        sendJson(res, 400, { error: "只能预览常规 HTML 文件" });
+        return;
+      }
+      const ext = extname(targetReal).toLowerCase();
+      if (ext !== ".html" && ext !== ".htm") {
+        sendJson(res, 400, { error: "当前仅支持预览 HTML 页面文件" });
+        return;
+      }
+      const token = this.issuePreviewToken(projectId, folderRec.folder.folderId);
+      const encodedRel = normalizedRel.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+      sendJson(res, 200, { url: `/preview/${token}/${encodedRel}` });
+      return;
+    }
+
     const projectGitMatch = /^\/api\/projects\/([a-f0-9]+)\/git$/.exec(path);
     if (projectGitMatch && method === "GET") {
       const projectId = projectGitMatch[1]!;
@@ -1450,7 +1586,9 @@ export class PiWebHttpServer {
         }
         const images = Array.isArray(body.images) ? (body.images as ImageContent[]) : undefined;
         const streamingBehavior =
-          body.streamingBehavior === "steer" || body.streamingBehavior === "followUp"
+          body.streamingBehavior === "steer" ||
+          body.streamingBehavior === "followUp" ||
+          body.streamingBehavior === "interrupt"
             ? body.streamingBehavior
             : undefined;
         const clientRequestId = typeof body.clientRequestId === "string" ? body.clientRequestId : undefined;
@@ -1714,5 +1852,116 @@ export class PiWebHttpServer {
     } else {
       res.end(content);
     }
+  }
+
+  private issuePreviewToken(projectId: string, folderId: string): string {
+    const now = Date.now();
+    for (const [token, entry] of this.previewSessions) {
+      if (entry.expiresAt <= now) {
+        this.previewSessions.delete(token);
+      } else if (entry.projectId === projectId && entry.folderId === folderId) {
+        entry.expiresAt = now + PREVIEW_SESSION_TTL_MS;
+        return token;
+      }
+    }
+    while (this.previewSessions.size >= MAX_PREVIEW_SESSIONS) {
+      const oldest = this.previewSessions.keys().next().value;
+      if (!oldest) break;
+      this.previewSessions.delete(oldest);
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    this.previewSessions.set(token, { projectId, folderId, expiresAt: now + PREVIEW_SESSION_TTL_MS });
+    return token;
+  }
+
+  private handleProjectPreview(res: ServerResponse, reqPath: string, method: string): void {
+    if (method !== "GET" && method !== "HEAD") {
+      sendJson(res, 405, { error: "Method not allowed" });
+      return;
+    }
+
+    const match = /^\/preview\/([a-f0-9]{64})\/(.+)$/.exec(reqPath);
+    if (!match) {
+      sendJson(res, 404, { error: "Preview not found" });
+      return;
+    }
+    const token = match[1]!;
+    const rawEncodedPath = match[2]!;
+    const session = this.previewSessions.get(token);
+    if (!session || session.expiresAt <= Date.now()) {
+      this.previewSessions.delete(token);
+      sendJson(res, 404, { error: "Preview session expired or not found" });
+      return;
+    }
+
+    const folderRec = this.options.runtimes.getProjectFolder(session.projectId, session.folderId);
+    if (!folderRec) {
+      sendJson(res, 404, { error: "Project folder not found" });
+      return;
+    }
+
+    let relPath: string;
+    try {
+      relPath = rawEncodedPath
+        .split("/")
+        .map((seg) => decodeURIComponent(seg))
+        .join("/");
+    } catch {
+      sendJson(res, 400, { error: "Invalid preview path" });
+      return;
+    }
+
+    let targetReal: string;
+    try {
+      const resolved = resolveConfinedPath(folderRec.folder.path, relPath);
+      if (!pathsEqual(resolved.rootReal, folderRec.folder.path)) {
+        throw new ForbiddenPathError("项目目录已改变");
+      }
+      targetReal = resolved.targetReal;
+    } catch (err) {
+      if (err instanceof ForbiddenPathError) throw err;
+      sendJson(res, 404, { error: err instanceof Error ? err.message : "File not found" });
+      return;
+    }
+
+    if (isBlockedSecretFile(targetReal)) {
+      throw new ForbiddenPathError("拒绝访问：禁止读取认证凭据文件");
+    }
+
+    const st = statSync(targetReal);
+    if (!st.isFile()) {
+      sendJson(res, 404, { error: "Not a regular file" });
+      return;
+    }
+    if (st.size > MAX_PREVIEW_ASSET_BYTES) {
+      sendJson(res, 413, { error: "Preview file too large" });
+      return;
+    }
+
+    const ext = extname(targetReal).toLowerCase();
+    const mime = MIME_TYPES[ext] || "application/octet-stream";
+    const isDocument = ext === ".html" || ext === ".htm" || ext === ".svg";
+    const headers: Record<string, string> = {
+      "Content-Type": mime,
+      "Content-Length": String(st.size),
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "no-store",
+      // Allows relative modules/fetch from an opaque sandboxed origin without exposing credentials.
+      "Access-Control-Allow-Origin": "*"
+    };
+    if (isDocument) {
+      // Never grant allow-same-origin on untrusted workspace HTML so it cannot read Pi Studio cookies or CSRF state.
+      headers["Content-Security-Policy"] =
+        "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'";
+      headers["X-Frame-Options"] = "SAMEORIGIN";
+    }
+
+    res.writeHead(200, headers);
+    if (method === "HEAD") {
+      res.end();
+      return;
+    }
+    res.end(readFileSync(targetReal));
   }
 }

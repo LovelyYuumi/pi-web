@@ -103,5 +103,11 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "无法复核目标文件状态。": "Unable to re-verify the target file on disk.",
   "该文件部分历史快照已超过会话缓存上限并释放，仅保留变更统计。": "Some historical snapshots exceeded the session cache limit and were evicted; summary stats are preserved.",
   "展示最近一轮记录的写入/编辑内容。": "Showing recorded write/edit content from the latest turn.",
-  "缺少改前快照，无法展示跨轮净文本差异。": "Pre-turn snapshot is unavailable; cumulative net text diff cannot be shown."
+  "缺少改前快照，无法展示跨轮净文本差异。": "Pre-turn snapshot is unavailable; cumulative net text diff cannot be shown.",
+  "等待你的选择": "Waiting for your choice",
+  "无效的文件位置。": "Invalid file location.",
+  "只能预览常规 HTML 文件": "Only regular HTML files can be previewed.",
+  "当前仅支持预览 HTML 页面文件": "Only HTML page files are supported for live preview.",
+  "拒绝访问：禁止预览认证凭据文件": "Access denied: credential files cannot be previewed.",
+  "拒绝访问：禁止读取认证凭据文件": "Access denied: credential files cannot be read."
 };

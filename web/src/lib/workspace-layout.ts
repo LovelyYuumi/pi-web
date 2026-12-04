@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 
-const WORKBENCH_OPEN_KEY = "pi-web-workbench-open";
+export const WORKBENCH_OPEN_KEY = "pi-web-workbench-open";
 const DRAWER_QUERY = "(max-width: 1180px)";
 const PHONE_QUERY = "(max-width: 760px)";
 
@@ -16,14 +16,16 @@ function useMediaQuery(query: string) {
   return matches;
 }
 
-function readWorkbenchPreference() {
+/** Reads the persisted workbench open preference; defaults to closed (`false`) on first visit. */
+export function readWorkbenchPreference(
+  storage?: Pick<Storage, "getItem"> | null
+): boolean {
   try {
-    const value = localStorage.getItem(WORKBENCH_OPEN_KEY);
-    if (value !== null) return value === "1";
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    return store?.getItem(WORKBENCH_OPEN_KEY) === "1";
   } catch {
-    // Storage is optional in private browsing.
+    return false;
   }
-  return !window.matchMedia(DRAWER_QUERY).matches;
 }
 
 export function useWorkspaceLayout() {
@@ -31,7 +33,7 @@ export function useWorkspaceLayout() {
   const phoneLayout = useMediaQuery(PHONE_QUERY);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [desktopWorkbenchOpen, setDesktopWorkbenchOpen] = useState(readWorkbenchPreference);
+  const [desktopWorkbenchOpen, setDesktopWorkbenchOpen] = useState(() => readWorkbenchPreference());
   const [phoneWorkbenchOpen, setPhoneWorkbenchOpen] = useState(false);
 
   useEffect(() => {

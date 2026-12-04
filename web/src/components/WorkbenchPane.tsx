@@ -24,6 +24,8 @@ import type {
   WorkspaceTreeEntry
 } from "@shared/types";
 import {
+  ApiError,
+  createProjectPreviewSession,
   fetchProjectFile,
   fetchProjectGit,
   fetchProjectGitDiff,
@@ -44,14 +46,19 @@ import {
   CloseIcon,
   CopyIcon,
   ExpandIcon,
+  ExternalLinkIcon,
   FileCodeIcon,
   FolderIcon,
+  FolderPlusIcon,
   GitBranchIcon,
   GlobeIcon,
+  MaximizePaneIcon,
   OverviewIcon,
   PinIcon,
   PlusIcon,
   RefreshIcon,
+  RestorePaneIcon,
+  ShieldIcon,
   FolderTreeIcon,
   StarIcon,
   TerminalIcon,
@@ -64,6 +71,7 @@ export interface TurnDiffTabTarget {
   rawPath: string;
   folderId?: string;
   relPath?: string;
+  external?: boolean;
 }
 
 export type WorkbenchOpenRequest =
@@ -100,6 +108,9 @@ interface WorkbenchPaneProps {
   onTerminalSlotRectChange: (rect: { left: number; top: number; width: number; height: number } | null) => void;
   onManageProject: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
+  maximized?: boolean;
+  canMaximize?: boolean;
+  onToggleMaximize?: () => void;
   onClosePane: () => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
@@ -265,6 +276,60 @@ function parseDiffLines(diffText: string): ParsedDiffLine[] {
   return out;
 }
 
+function isCredentialBlockedError(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 403) return false;
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes("auth.json") ||
+    msg.includes("mcp-auth.json") ||
+    msg.includes("凭据") ||
+    msg.includes("credential")
+  );
+}
+
+function isOutsideAuthorizedDirError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && !isCredentialBlockedError(err);
+}
+
+function ExternalBoundaryNotice({
+  filePath,
+  project,
+  onManageProject
+}: {
+  filePath: string;
+  project?: RegisteredProject;
+  onManageProject: (project: RegisteredProject) => void;
+}) {
+  useLanguage();
+  return (
+    <div class="wb-external-notice" role="status">
+      <div class="wb-external-notice-head">
+        <ShieldIcon size={15} />
+        <strong>{uiText("该文件位于当前项目授权目录之外")}</strong>
+      </div>
+      <div class="wb-external-path mono">{filePath}</div>
+      <p class="wb-external-desc">
+        {uiText("出于安全边界保护，工作台仅允许预览当前项目已授权目录内的文件内容与 Diff，不直接读取项目外路径（如 ~/.agents、~/.npmrc 或指向项目外的符号链接）。")}
+      </p>
+      {project ? (
+        <div class="wb-external-actions">
+          <p class="wb-external-hint">
+            {uiText("如需在工作台中查看此文件的 Diff 或源码，请点击下方按钮将其所在目录添加到当前项目授权目录中。")}
+          </p>
+          <button
+            type="button"
+            class="btn-secondary wb-external-action"
+            onClick={() => onManageProject(project)}
+          >
+            <FolderPlusIcon size={13} />
+            <span>{uiText("管理项目目录")}</span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 const DiffPreview = memo(function DiffPreview({
   diff,
   note,
@@ -319,6 +384,9 @@ export function WorkbenchPane({
   onTerminalSlotRectChange,
   onManageProject,
   onNewSessionInFolder,
+  maximized = false,
+  canMaximize = false,
+  onToggleMaximize,
   onClosePane,
   onPreviewImages
 }: WorkbenchPaneProps) {
@@ -342,14 +410,22 @@ export function WorkbenchPane({
   const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
+  const [tabExternalBlocked, setTabExternalBlocked] = useState<Record<string, boolean>>({});
   const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>({});
+  const [htmlSourceMode, setHtmlSourceMode] = useState<Record<string, boolean>>({});
+  const [htmlPreviewUrls, setHtmlPreviewUrls] = useState<Record<string, string>>({});
+  const [htmlPreviewRev, setHtmlPreviewRev] = useState<Record<string, number>>({});
+  const [htmlPreviewErrors, setHtmlPreviewErrors] = useState<Record<string, string>>({});
   const [revertingTabId, setRevertingTabId] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const latestImage = snapshot.turns.at(-1)?.generatedImages?.at(-1);
   const lastTreeImage = useRef(latestImage);
 
   // Continuous Review state inside the Changes tab
-  const sessionChanges = useMemo(() => deriveSessionFileChanges(snapshot), [snapshot]);
+  const sessionChanges = useMemo(
+    () => deriveSessionFileChanges(snapshot, project?.folders),
+    [snapshot, project?.folders]
+  );
   const [changesScope, setChangesScope] = useState<"session" | "git">(() =>
     sessionChanges.length > 0 ? "session" : "git"
   );
@@ -358,6 +434,7 @@ export function WorkbenchPane({
   const [reviewDiffEntry, setReviewDiffEntry] = useState<{ key: string; diff: TurnFileDiffResponse } | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState("");
+  const [reviewExternalBlocked, setReviewExternalBlocked] = useState(false);
   const [reviewReverting, setReviewReverting] = useState(false);
   const reviewFetchSeqRef = useRef(0);
   const tabRefreshSeqRef = useRef<Record<string, number>>({});
@@ -365,10 +442,10 @@ export function WorkbenchPane({
   const reviewList = useMemo<Array<TurnFileChangeSummary & { latestTurnId?: string; turnCount?: number }>>(() => {
     if (reviewTurnId) {
       const turn = snapshot.turns.find((t) => t.id === reviewTurnId);
-      return turn ? getTurnDisplayFileChanges(turn, snapshot.cwd) : [];
+      return turn ? getTurnDisplayFileChanges(turn, snapshot.cwd, project?.folders) : [];
     }
     return sessionChanges;
-  }, [reviewTurnId, snapshot.turns, snapshot.cwd, sessionChanges]);
+  }, [reviewTurnId, snapshot.turns, snapshot.cwd, project?.folders, sessionChanges]);
 
   const selectedReviewIdx = useMemo(() => {
     if (reviewList.length === 0) return -1;
@@ -396,28 +473,36 @@ export function WorkbenchPane({
     setSelectedReviewPath("");
     setReviewDiffEntry(null);
     setReviewError("");
+    setReviewExternalBlocked(false);
     setReviewLoading(false);
     setReviewReverting(false);
     setChangesScope(sessionChanges.length > 0 ? "session" : "git");
   }, [snapshot.sessionKey]);
 
   const resolvedReviewRef = useMemo(() => {
-    if (!project || !selectedReviewItem) return null;
+    if (!project || !selectedReviewItem || selectedReviewItem.external || reviewExternalBlocked) return null;
     if (selectedReviewItem.folderId && selectedReviewItem.relPath) {
       return { folderId: selectedReviewItem.folderId, relPath: selectedReviewItem.relPath };
     }
     const wf = workspaceFile(project, snapshot.cwd, selectedReviewItem.path);
     return wf ? { folderId: wf.folder.folderId, relPath: wf.relPath } : null;
-  }, [project, snapshot.cwd, selectedReviewItem]);
+  }, [project, snapshot.cwd, selectedReviewItem, reviewExternalBlocked]);
 
   const loadReviewDiff = useCallback(
     async (item: TurnFileChangeSummary, turnId: string | null) => {
       const seq = ++reviewFetchSeqRef.current;
       const itemKey = item.folderId && item.relPath ? `${item.folderId}:${item.relPath}` : item.path;
       const reqKey = `${snapshot.sessionKey}::${turnId || "session"}::${itemKey}`;
+      setReviewError("");
+      setReviewExternalBlocked(false);
+      if (item.external) {
+        setReviewLoading(false);
+        setReviewDiffEntry(null);
+        setReviewExternalBlocked(true);
+        return;
+      }
       setReviewDiffEntry(null);
       setReviewLoading(true);
-      setReviewError("");
       const hint =
         item.folderId && item.relPath
           ? { folderId: item.folderId, relPath: item.relPath }
@@ -431,7 +516,11 @@ export function WorkbenchPane({
       } catch (err) {
         if (seq !== reviewFetchSeqRef.current) return;
         setReviewDiffEntry(null);
-        setReviewError(err instanceof Error ? err.message : uiText("加载 Diff 失败"));
+        if (isOutsideAuthorizedDirError(err)) {
+          setReviewExternalBlocked(true);
+        } else {
+          setReviewError(err instanceof Error ? err.message : uiText("加载 Diff 失败"));
+        }
       } finally {
         if (seq === reviewFetchSeqRef.current) {
           setReviewLoading(false);
@@ -451,6 +540,9 @@ export function WorkbenchPane({
     changesScope,
     reviewTurnId,
     selectedReviewItem?.path,
+    selectedReviewItem?.folderId,
+    selectedReviewItem?.relPath,
+    selectedReviewItem?.external,
     selectedReviewItem?.kind,
     selectedReviewItem?.added,
     selectedReviewItem?.removed,
@@ -522,6 +614,7 @@ export function WorkbenchPane({
           : [...prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line }].slice(-8)
       );
       if (line && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if (line && /\.html?$/i.test(relPath)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
@@ -589,8 +682,14 @@ export function WorkbenchPane({
             ].slice(-8)
       );
       setActiveTabId(tabId);
-      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
+      setTabExternalBlocked((prev) => ({ ...prev, [tabId]: false }));
+      if (target.external) {
+        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+        setTabExternalBlocked((prev) => ({ ...prev, [tabId]: true }));
+        return;
+      }
+      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       try {
         const res = await fetchTurnFileDiff(
           target.sessionKey,
@@ -600,10 +699,14 @@ export function WorkbenchPane({
         );
         setTurnDiffPreviews((prev) => ({ ...prev, [tabId]: res }));
       } catch (err) {
-        setTabErrors((prev) => ({
-          ...prev,
-          [tabId]: err instanceof Error ? err.message : uiText("加载本轮 Diff 失败")
-        }));
+        if (isOutsideAuthorizedDirError(err)) {
+          setTabExternalBlocked((prev) => ({ ...prev, [tabId]: true }));
+        } else {
+          setTabErrors((prev) => ({
+            ...prev,
+            [tabId]: err instanceof Error ? err.message : uiText("加载本轮 Diff 失败")
+          }));
+        }
       } finally {
         setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
       }
@@ -629,6 +732,9 @@ export function WorkbenchPane({
             if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
             setFilePreviews((prev) => ({ ...prev, [tab.id]: preview }));
             setTabErrors((prev) => (prev[tab.id] ? { ...prev, [tab.id]: "" } : prev));
+            if (preview.kind === "html") {
+              setHtmlPreviewRev((prev) => ({ ...prev, [tab.id]: (prev[tab.id] ?? 0) + 1 }));
+            }
           })
           .catch((err) => {
             if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
@@ -722,6 +828,36 @@ export function WorkbenchPane({
         const fallback = next[Math.min(idx, next.length - 1)]?.id || "files";
         setActiveTabId(fallback);
       }
+      return next;
+    });
+    setHtmlSourceMode((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setHtmlPreviewUrls((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setHtmlPreviewRev((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setHtmlPreviewErrors((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    setTabExternalBlocked((prev) => {
+      if (!(tabId in prev)) return prev;
+      const next = { ...prev };
+      delete next[tabId];
       return next;
     });
   };
@@ -866,11 +1002,45 @@ export function WorkbenchPane({
   }, [activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
 
   const activeFile = activeTab.kind === "file" ? filePreviews[activeTab.id] : undefined;
+  const activeHtmlSource = activeFile?.kind === "html" && Boolean(htmlSourceMode[activeTab.id]);
+  const activeHtmlUrl = activeFile?.kind === "html" ? htmlPreviewUrls[activeTab.id] : undefined;
+  const activeHtmlRev = activeFile?.kind === "html" ? htmlPreviewRev[activeTab.id] ?? 0 : 0;
+  const activeHtmlFrameSrc = activeHtmlUrl
+    ? activeHtmlRev > 0
+      ? `${activeHtmlUrl}?_rev=${activeHtmlRev}`
+      : activeHtmlUrl
+    : undefined;
+  const activeHtmlError = activeFile?.kind === "html" ? htmlPreviewErrors[activeTab.id] : undefined;
   const fileFolder = activeFile ? project?.folders.find(folder => folder.folderId === activeFile.folderId) : undefined;
   const absoluteImagePath = activeFile?.kind === "image" && fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined;
   const copyableFileValue = absoluteImagePath ?? activeFile?.content;
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
   const activeTurnDiff = activeTab.kind === "turn-diff" ? turnDiffPreviews[activeTab.id] : undefined;
+
+  const ensureHtmlPreviewUrl = useCallback(
+    async (tabId: string, folderId: string, relPath: string): Promise<string | undefined> => {
+      if (!project) return undefined;
+      if (htmlPreviewUrls[tabId]) return htmlPreviewUrls[tabId];
+      try {
+        setHtmlPreviewErrors((prev) => (prev[tabId] ? { ...prev, [tabId]: "" } : prev));
+        const res = await createProjectPreviewSession(project.projectId, folderId, relPath);
+        setHtmlPreviewUrls((prev) => ({ ...prev, [tabId]: res.url }));
+        return res.url;
+      } catch (err) {
+        setHtmlPreviewErrors((prev) => ({
+          ...prev,
+          [tabId]: err instanceof Error ? err.message : uiText("无法创建 HTML 预览会话")
+        }));
+        return undefined;
+      }
+    },
+    [project, htmlPreviewUrls]
+  );
+
+  useEffect(() => {
+    if (!project || !activeFile || activeFile.kind !== "html" || activeHtmlSource || activeHtmlUrl || activeHtmlError) return;
+    void ensureHtmlPreviewUrl(activeTab.id, activeFile.folderId, activeFile.relPath);
+  }, [project, activeTab.id, activeFile, activeHtmlSource, activeHtmlUrl, activeHtmlError, ensureHtmlPreviewUrl]);
 
   return (
     <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
@@ -913,15 +1083,29 @@ export function WorkbenchPane({
           })}
         </div>
 
-        <button
-          type="button"
-          class="wb-pane-close"
-          onClick={onClosePane}
-          data-tooltip={uiText("收起工作台 (⌥⌘B)")}
-          aria-label={uiText("收起工作台")}
-        >
-          <CloseIcon size={14} />
-        </button>
+        <div class="wb-pane-controls">
+          {canMaximize && onToggleMaximize ? (
+            <button
+              type="button"
+              class={`wb-pane-action ${maximized ? "is-active" : ""}`}
+              onClick={onToggleMaximize}
+              aria-pressed={maximized}
+              data-tooltip={maximized ? uiText("还原工作台分栏 (⌥⌘M)") : uiText("最大化工作台 (⌥⌘M)")}
+              aria-label={maximized ? uiText("还原工作台分栏") : uiText("最大化工作台")}
+            >
+              {maximized ? <RestorePaneIcon size={14} /> : <MaximizePaneIcon size={14} />}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            class="wb-pane-close"
+            onClick={onClosePane}
+            data-tooltip={uiText("收起工作台 (⌥⌘B)")}
+            aria-label={uiText("收起工作台")}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </div>
       </div>
 
       {dynamicTabs.length > 0 ? (
@@ -1244,6 +1428,7 @@ export function WorkbenchPane({
                           <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
                           <span class="wb-review-file-name">{fileName}</span>
                           {dirPath ? <span class="wb-review-file-dir">{dirPath}</span> : null}
+                          {item.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
                           {item.reverted || item.kind !== "edited" ? (() => {
                             const b = turnFileStatusBadge(item.kind, item.reverted);
                             return <span class={`file-badge ${b.cls}`}>{uiText(b.label)}</span>;
@@ -1369,6 +1554,12 @@ export function WorkbenchPane({
 
                       {reviewLoading ? (
                         <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
+                      ) : reviewExternalBlocked && selectedReviewItem ? (
+                        <ExternalBoundaryNotice
+                          filePath={selectedReviewItem.path}
+                          project={project}
+                          onManageProject={onManageProject}
+                        />
                       ) : reviewError ? (
                         <div class="turn-error-box" style={{ margin: "12px" }}>{reviewError}</div>
                       ) : activeReviewDiff ? (
@@ -1443,6 +1634,54 @@ export function WorkbenchPane({
                     {mdSourceMode[activeTab.id] ? uiText("渲染预览") : uiText("查看源码")}
                   </button>
                 ) : null}
+                {activeFile?.kind === "html" ? (
+                  <>
+                    <button
+                      type="button"
+                      class="btn-ghost-sm"
+                      onClick={() =>
+                        setHtmlSourceMode((prev) => ({ ...prev, [activeTab.id]: !prev[activeTab.id] }))
+                      }
+                    >
+                      {activeHtmlSource ? uiText("渲染预览") : uiText("查看源码")}
+                    </button>
+                    {!activeHtmlSource && activeHtmlUrl ? (
+                      <button
+                        type="button"
+                        class="btn-ghost-sm"
+                        aria-label={uiText("刷新页面预览")}
+                        data-tooltip={uiText("刷新页面预览")}
+                        onClick={() =>
+                          setHtmlPreviewRev((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }))
+                        }
+                      >
+                        <RefreshIcon size={12} />
+                      </button>
+                    ) : null}
+                    {activeHtmlUrl ? (
+                      <a
+                        class="btn-ghost-sm"
+                        href={activeHtmlFrameSrc}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <ExternalLinkIcon size={12} /> <span>{uiText("在浏览器中打开")}</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        class="btn-ghost-sm"
+                        onClick={() => {
+                          void ensureHtmlPreviewUrl(activeTab.id, activeFile.folderId, activeFile.relPath).then((url) => {
+                            if (url) window.open(url, "_blank", "noopener,noreferrer");
+                          });
+                        }}
+                      >
+                        <ExternalLinkIcon size={12} /> <span>{uiText("在浏览器中打开")}</span>
+                      </button>
+                    )}
+                  </>
+                ) : null}
                 {copyableFileValue !== undefined ? (
                   <button
                     type="button"
@@ -1464,10 +1703,27 @@ export function WorkbenchPane({
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在读取文件内容…")}</div>
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
+            ) : activeFile?.kind === "html" && !activeHtmlSource ? (
+              <div class="wb-html-preview-stage">
+                {activeHtmlError ? (
+                  <div class="turn-error-box" style={{ margin: "12px" }}>{activeHtmlError}</div>
+                ) : activeHtmlFrameSrc ? (
+                  <iframe
+                    key={`${activeTab.id}:${activeHtmlRev}`}
+                    class="wb-html-iframe"
+                    src={activeHtmlFrameSrc}
+                    sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox"
+                    referrerPolicy="no-referrer"
+                    title={activeFile.name}
+                  />
+                ) : (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在准备安全沙箱预览…")}</div>
+                )}
+              </div>
             ) : activeFile ? (
               <FilePreview
                 file={activeFile}
-                sourceMode={Boolean(mdSourceMode[activeTab.id])}
+                sourceMode={activeFile.kind === "html" ? true : Boolean(mdSourceMode[activeTab.id])}
                 line={activeTab.line}
                 onPreviewImage={
                   onPreviewImages
@@ -1607,6 +1863,12 @@ export function WorkbenchPane({
 
             {loadingTab[activeTab.id] ? (
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
+            ) : tabExternalBlocked[activeTab.id] ? (
+              <ExternalBoundaryNotice
+                filePath={activeTab.turnDiff.rawPath}
+                project={project}
+                onManageProject={onManageProject}
+              />
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeTurnDiff ? (

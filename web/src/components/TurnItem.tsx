@@ -6,15 +6,17 @@ import type { Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
 import type { AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, CopyIcon, ExpandIcon, InfoIcon } from "./Icons";
+import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, ExpandIcon, InfoIcon } from "./Icons";
+import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { generatedImageUrl } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
-import { imageCommandPrompt, skillCommand } from "@shared/prompt-invocations";
+import { grillMeCommandPrompt, imageCommandPrompt, skillCommand } from "@shared/prompt-invocations";
 import { PromptTag } from "./PromptTag";
 
 interface TurnItemProps {
   cwd: string;
+  projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   sessionKey: string;
   turn: Turn;
   deferOffscreen: boolean;
@@ -37,6 +39,14 @@ const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", str
 function formatDurationMs(ms: number): string {
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
   return `${Math.round(ms)} ms`;
+}
+
+function formatMessageTimestamp(ts: number | undefined): string {
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "";
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function processDuration(turn: Turn): string | undefined {
@@ -112,6 +122,7 @@ function ReplyModelDetails({ model, language }: { model: TurnModelInfo; language
 
 export const TurnItem = memo(function TurnItem({
   cwd,
+  projectFolders,
   sessionKey,
   turn,
   deferOffscreen,
@@ -126,10 +137,12 @@ export const TurnItem = memo(function TurnItem({
 }: TurnItemProps) {
   const language = useLanguage();
   const [copied, setCopied] = useState(false);
+  const [userCopied, setUserCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
   const [tpsPlacement, setTpsPlacement] = useState<{ down: boolean; maxHeight?: number; left?: number }>({ down: false });
   const copyTimerRef = useRef<number | null>(null);
+  const userCopyTimerRef = useRef<number | null>(null);
   const tpsWrapRef = useRef<HTMLDivElement>(null);
   const tpsPanelRef = useRef<HTMLDivElement>(null);
   const tpsId = useId();
@@ -153,6 +166,9 @@ export const TurnItem = memo(function TurnItem({
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (userCopyTimerRef.current !== null) {
+        window.clearTimeout(userCopyTimerRef.current);
       }
     };
   }, []);
@@ -183,16 +199,22 @@ export const TurnItem = memo(function TurnItem({
 
   const kind = turn.userMessage.kind;
   const imageDescription = kind === "command" ? imageCommandPrompt(turn.userMessage.text) : undefined;
+  const grillMeDescription = kind === "user" || kind === undefined ? grillMeCommandPrompt(turn.userMessage.text) : undefined;
   const skill = kind === "user" || kind === undefined ? skillCommand(turn.userMessage.text) : undefined;
   const argumentsText = turn.userMessage.text.slice(skill?.argumentsStart ?? 0);
   const imageWithSkill = skill ? imageCommandPrompt(argumentsText) : undefined;
-  const promptTag = imageDescription !== undefined ? <PromptTag kind="image" /> : skill ? (
-    <div class="turn-prompt-tags">
-      {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
-      <PromptTag kind="skill" name={skill.name} />
-    </div>
-  ) : null;
-  const userText = imageDescription ?? imageWithSkill ?? argumentsText;
+  const promptTag =
+    imageDescription !== undefined ? (
+      <PromptTag kind="image" />
+    ) : grillMeDescription !== undefined ? (
+      <PromptTag kind="grill-me" />
+    ) : skill ? (
+      <div class="turn-prompt-tags">
+        {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
+        <PromptTag kind="skill" name={skill.name} />
+      </div>
+    ) : null;
+  const userText = imageDescription ?? grillMeDescription ?? imageWithSkill ?? argumentsText;
   const isSystemEntry =
     (kind === "command" && imageDescription === undefined) || kind === "compaction" || kind === "branch_summary";
 
@@ -213,7 +235,26 @@ export const TurnItem = memo(function TurnItem({
     }
   };
 
+  const handleCopyUserMessage = async () => {
+    const text = turn.userMessage.text.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setUserCopied(true);
+      if (userCopyTimerRef.current !== null) {
+        window.clearTimeout(userCopyTimerRef.current);
+      }
+      userCopyTimerRef.current = window.setTimeout(() => {
+        setUserCopied(false);
+        userCopyTimerRef.current = null;
+      }, 1800);
+    } catch {
+      // Ignore clipboard permission failure
+    }
+  };
+
   const settled = turn.status !== "running" && turn.status !== "waiting_input";
+  const canShowUserCopy = Boolean(turn.userMessage.text.trim());
   const canShowCopy = Boolean(turn.assistantText) && settled;
   const sequence = useMemo(() => turnSequence(turn), [turn]);
   const userLightboxItems = useMemo<LightboxImageItem[]>(
@@ -241,8 +282,13 @@ export const TurnItem = memo(function TurnItem({
   const metrics = turn.metrics;
   const decodeTps = metrics?.decodeTps?.toFixed(1);
   const modelsUsed = turn.modelsUsed;
-  const hasDetails = settled && Boolean(decodeTps || modelsUsed?.length);
   const duration = processDuration(turn);
+  const sentTimeText = useMemo(() => formatMessageTimestamp(turn.userMessage.timestamp), [turn.userMessage.timestamp]);
+  const completedTimeText = useMemo(
+    () => (settled ? formatMessageTimestamp(turn.completedAt ?? turn.startedAt) : ""),
+    [settled, turn.completedAt, turn.startedAt]
+  );
+  const hasDetails = settled && Boolean(decodeTps || modelsUsed?.length || sentTimeText || completedTimeText);
   const shouldDefer = deferOffscreen && !tpsVisible;
 
   return (
@@ -288,6 +334,31 @@ export const TurnItem = memo(function TurnItem({
               {promptTag}{promptTag ? <span class="turn-user-prompt">{userText}</span> : userText}
             </div>
           ) : promptTag}
+          {(canShowUserCopy || sentTimeText) ? (
+            <div class="turn-user-meta">
+              {canShowUserCopy ? (
+                <button
+                  type="button"
+                  class={`turn-time-trigger${userCopied ? " is-copied" : ""}`}
+                  onClick={() => void handleCopyUserMessage()}
+                  aria-label={userCopied ? uiText("已复制提问") : uiText("复制提问内容")}
+                  data-tooltip={userCopied ? uiText("已复制提问") : uiText("复制提问内容")}
+                >
+                  {userCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                </button>
+              ) : null}
+              {sentTimeText ? (
+                <button
+                  type="button"
+                  class="turn-time-trigger"
+                  aria-label={uiText("发送时间")}
+                  data-tooltip={uiText("发送于 {0}", sentTimeText)}
+                >
+                  <ClockIcon size={12} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -322,13 +393,12 @@ export const TurnItem = memo(function TurnItem({
             {canShowCopy ? (
               <button
                 type="button"
-                class="turn-action-icon-btn"
+                class={`turn-action-icon-btn${copied ? " is-copied" : ""}`}
                 onClick={() => void handleCopyReply()}
                 data-tooltip={copied ? uiText("已复制回答") : uiText("复制回答内容")}
                 aria-label={copied ? uiText("已复制回答") : uiText("复制回答内容")}
               >
                 {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-                <span>{copied ? uiText("已复制") : uiText("复制")}</span>
               </button>
             ) : null}
             {duration ? <span class="turn-work-duration">{duration}</span> : null}
@@ -352,7 +422,7 @@ export const TurnItem = memo(function TurnItem({
                 ) : null}
                 <button
                   type="button"
-                  class={`turn-tps-info-btn ${decodeTps ? "" : "turn-reply-details-btn"}`}
+                  class="turn-tps-info-btn"
                   aria-label={decodeTps ? uiText("查看输出速度和模型参数") : uiText("查看回答详情")}
                   aria-expanded={tpsVisible}
                   aria-controls={tpsId}
@@ -363,7 +433,6 @@ export const TurnItem = memo(function TurnItem({
                   }}
                 >
                   <InfoIcon size={13} />
-                  {decodeTps ? null : uiText("回答详情")}
                 </button>
 
                 <div id={tpsId} ref={tpsPanelRef} class={`tps-tooltip ${tpsPlacement.down ? "dir-down" : ""}`}
@@ -373,36 +442,52 @@ export const TurnItem = memo(function TurnItem({
                     {decodeTps ? <span class="tps-tooltip-value mono">{decodeTps} tok/s</span> : null}
                   </div>
                   {decodeTps ? <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。")}</p> : null}
-                  {metrics ? <div class="tps-tooltip-grid">
-                    <div class="tps-tooltip-row">
-                      <span>{uiText("输出 Tokens")}</span>
-                      <span class="mono">
-                        {metrics.outputTokens.toLocaleString(language)}
-                        {metrics.reasoningTokens ? uiText("（含思考 {0}）", metrics.reasoningTokens.toLocaleString(language)) : ""}
-                      </span>
-                    </div>
-                    {metrics.decodeDurationMs ? (
+                  {(metrics || sentTimeText || completedTimeText) ? <div class="tps-tooltip-grid">
+                    {metrics ? (
+                      <>
+                        <div class="tps-tooltip-row">
+                          <span>{uiText("输出 Tokens")}</span>
+                          <span class="mono">
+                            {metrics.outputTokens.toLocaleString(language)}
+                            {metrics.reasoningTokens ? uiText("（含思考 {0}）", metrics.reasoningTokens.toLocaleString(language)) : ""}
+                          </span>
+                        </div>
+                        {metrics.decodeDurationMs ? (
+                          <div class="tps-tooltip-row">
+                            <span>{uiText("纯生成耗时")}</span>
+                            <span class="mono">{formatDurationMs(metrics.decodeDurationMs)}</span>
+                          </div>
+                        ) : null}
+                        {metrics.ttftMs !== undefined ? (
+                          <div class="tps-tooltip-row">
+                            <span>{uiText("首字延迟 (TTFT)")}</span>
+                            <span class="mono">{formatDurationMs(metrics.ttftMs)}</span>
+                          </div>
+                        ) : null}
+                        {metrics.e2eTps !== undefined ? (
+                          <div class="tps-tooltip-row">
+                            <span>{uiText("含首字均速 (E2E)")}</span>
+                            <span class="mono">{metrics.e2eTps.toFixed(1)} tok/s</span>
+                          </div>
+                        ) : null}
+                        {metrics.llmCallCount > 1 ? (
+                          <div class="tps-tooltip-row">
+                            <span>{uiText("模型调用步数")}</span>
+                            <span class="mono">{metrics.llmCallCount}{uiText(" 次")}</span>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : null}
+                    {sentTimeText ? (
                       <div class="tps-tooltip-row">
-                        <span>{uiText("纯生成耗时")}</span>
-                        <span class="mono">{formatDurationMs(metrics.decodeDurationMs)}</span>
+                        <span>{uiText("发送时间")}</span>
+                        <span class="mono">{sentTimeText}</span>
                       </div>
                     ) : null}
-                    {metrics.ttftMs !== undefined ? (
+                    {completedTimeText ? (
                       <div class="tps-tooltip-row">
-                        <span>{uiText("首字延迟 (TTFT)")}</span>
-                        <span class="mono">{formatDurationMs(metrics.ttftMs)}</span>
-                      </div>
-                    ) : null}
-                    {metrics.e2eTps !== undefined ? (
-                      <div class="tps-tooltip-row">
-                        <span>{uiText("含首字均速 (E2E)")}</span>
-                        <span class="mono">{metrics.e2eTps.toFixed(1)} tok/s</span>
-                      </div>
-                    ) : null}
-                    {metrics.llmCallCount > 1 ? (
-                      <div class="tps-tooltip-row">
-                        <span>{uiText("模型调用步数")}</span>
-                        <span class="mono">{metrics.llmCallCount}{uiText(" 次")}</span>
+                        <span>{uiText("完成时间")}</span>
+                        <span class="mono">{completedTimeText}</span>
                       </div>
                     ) : null}
                   </div> : null}
@@ -429,6 +514,7 @@ export const TurnItem = memo(function TurnItem({
         <TurnFiles
           sessionKey={sessionKey}
           cwd={cwd}
+          projectFolders={projectFolders}
           turn={turn}
           onOpenFile={onOpenFile}
           onOpenTurnDiff={onOpenTurnDiff}

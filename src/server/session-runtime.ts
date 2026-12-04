@@ -1,15 +1,29 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
-import { AUTHORIZED_ROOTS_FILE } from "../../extensions/turn-file-tracker.mjs";
+import {
+  parseAskQuestionProtocol,
+  parseAskQuestionResponseValue
+} from "../../extensions/ask-question.mjs";
+import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg } from "../../extensions/turn-file-tracker.mjs";
+import { isPathInsideDir } from "../platform/paths.js";
+import { workspacePathKey } from "../shared/workspace-path.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { inspectProjectTrust } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
-import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptToken } from "../shared/prompt-invocations.js";
+import {
+  GRILL_ME_COMMAND,
+  GRILL_ME_IMAGE_PREFIX,
+  IMAGE_COMMAND,
+  findSkillInvocation,
+  grillMeCommandPrompt,
+  imageCommandPrompt,
+  removePromptToken
+} from "../shared/prompt-invocations.js";
 import { writeAtomicSecure } from "./state-files.js";
 import {
   isSessionLoaded,
@@ -32,6 +46,8 @@ import {
   type SessionQueueState,
   type SessionSnapshot,
   type ThinkingLevel,
+  type Turn,
+  type TurnFileChangeSummary,
   type TurnFileDiffResponse,
   type TurnRevertResponse,
   type WsServerMessage
@@ -71,6 +87,8 @@ const KNOWN_FIRE_AND_FORGET_METHODS = new Set(["notify", "setStatus", "setWidget
 const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
 const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
+const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
+const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
 const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
@@ -78,7 +96,7 @@ const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批�
 interface PromptRequest {
   message: string;
   images?: ImageContent[];
-  streamingBehavior?: "steer" | "followUp";
+  streamingBehavior?: "steer" | "followUp" | "interrupt";
   promotableFollowUp?: boolean;
   clientRequestId?: string;
 }
@@ -326,10 +344,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       extraArgs: [
         ...(this.options.extraSystemPrompt ? ["--append-system-prompt", this.options.extraSystemPrompt] : []),
         "--extension",
+        askQuestionExtension,
+        "--extension",
+        grillMeExtension,
+        "--extension",
         turnFileTrackerExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
       ],
       extraEnv: {
+        PI_STUDIO_ASK_QUESTION: "1",
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch)
@@ -503,9 +526,79 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.aggregator.getFileEdits(turnId, absolutePath, this.cwd, target);
   }
 
+  private formatExternalDisplayPath(rawPath: string): { key: string; displayPath: string } {
+    const cleaned = cleanToolPathArg(rawPath) || rawPath.trim();
+    const absPath = resolve(this.cwd, cleaned);
+    const normalizedSlashes = absPath.replaceAll("\\", "/");
+    const home = homedir();
+    let displayPath = normalizedSlashes;
+    if (workspacePathKey(absPath) === workspacePathKey(home)) {
+      displayPath = "~";
+    } else if (isPathInsideDir(home, absPath)) {
+      const homeSlashes = resolve(home).replaceAll("\\", "/").replace(/\/$/, "");
+      displayPath = `~${normalizedSlashes.slice(homeSlashes.length)}`;
+    }
+    return {
+      key: `external:${workspacePathKey(absPath)}`,
+      displayPath
+    };
+  }
+
+  private collectExternalWriteEditSummaries(turn: Turn): TurnFileChangeSummary[] {
+    const byKey = new Map<string, TurnFileChangeSummary>();
+    for (const call of turn.toolCalls) {
+      if (
+        call.status !== "completed" ||
+        call.isError ||
+        (call.toolName !== "write" && call.toolName !== "edit") ||
+        !call.filePath
+      ) {
+        continue;
+      }
+      const rawRef = call.fileChange?.groupPath ?? call.filePath;
+      if (this.turnFiles.confineAuthorizedPath(rawRef)) continue;
+
+      const { key, displayPath } = this.formatExternalDisplayPath(rawRef);
+      let summary = byKey.get(key);
+      if (!summary) {
+        summary = {
+          path: displayPath,
+          kind: call.toolName === "write" ? "created" : "edited",
+          source: call.toolName === "write" ? "write" : "edit",
+          added: 0,
+          removed: 0,
+          revertible: false,
+          reverted: false,
+          external: true
+        };
+        byKey.set(key, summary);
+      }
+
+      if (call.fileChange?.lines) {
+        if (call.toolName === "write") {
+          summary.added = call.fileChange.lines.added;
+          summary.removed = 0;
+        } else {
+          summary.added += call.fileChange.lines.added;
+          summary.removed += call.fileChange.lines.removed;
+        }
+        summary.statsUnavailable = false;
+      } else if (summary.added === 0 && summary.removed === 0) {
+        summary.statsUnavailable = true;
+      }
+    }
+    return [...byKey.values()];
+  }
+
+  private mergeExternalSummaries(turn: Turn, inRootSummaries: TurnFileChangeSummary[]): TurnFileChangeSummary[] {
+    const external = this.collectExternalWriteEditSummaries(turn);
+    return external.length > 0 ? [...inRootSummaries, ...external] : inRootSummaries;
+  }
+
   /**
    * Computes net per-file changes across the current session, merging live snapshot-backed
-   * turns with historical JSONL turns loaded prior to this daemon process.
+   * turns with historical JSONL turns loaded prior to this daemon process and out-of-root
+   * summary-only write/edit calls.
    */
   computeSessionFileChanges(): SessionFileChangeSummary[] {
     const turns = this.aggregator.getTurns();
@@ -526,9 +619,45 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       seenTurnIds: Set<string>;
     }
     const histByKey = new Map<string, HistAcc>();
+    const extByKey = new Map<string, HistAcc>();
 
     for (let i = 0; i < turns.length; i++) {
       const turn = turns[i]!;
+      const extTurnItems = this.collectExternalWriteEditSummaries(turn);
+      for (const extItem of extTurnItems) {
+        const key = `external:${workspacePathKey(resolve(this.cwd, cleanToolPathArg(extItem.path) || extItem.path))}`;
+        let acc = extByKey.get(key);
+        if (!acc) {
+          acc = {
+            orderIdx: i,
+            seenTurnIds: new Set([turn.id]),
+            summary: {
+              ...extItem,
+              latestTurnId: turn.id,
+              turnCount: 1
+            }
+          };
+          extByKey.set(key, acc);
+        } else {
+          acc.orderIdx = i;
+          acc.summary.latestTurnId = turn.id;
+          acc.seenTurnIds.add(turn.id);
+          acc.summary.turnCount = acc.seenTurnIds.size;
+          if (extItem.statsUnavailable && acc.summary.added === 0 && acc.summary.removed === 0) {
+            acc.summary.statsUnavailable = true;
+          } else if (!extItem.statsUnavailable) {
+            if (extItem.source === "write" && extItem.kind === "created") {
+              acc.summary.added = extItem.added;
+              acc.summary.removed = 0;
+            } else {
+              acc.summary.added += extItem.added;
+              acc.summary.removed += extItem.removed;
+            }
+            acc.summary.statsUnavailable = false;
+          }
+        }
+      }
+
       if (turn.fileChanges !== undefined) continue;
       for (const call of turn.toolCalls) {
         if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
@@ -575,26 +704,25 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
     }
 
-    if (histByKey.size === 0) {
-      return liveList;
-    }
-
-    const merged: SessionFileChangeSummary[] = liveList.map((liveItem) => {
-      const target = this.turnFiles.confineAuthorizedPath(
-        liveItem.path,
-        liveItem.folderId && liveItem.relPath ? { folderId: liveItem.folderId, relPath: liveItem.relPath } : undefined
-      );
-      const hist = target ? histByKey.get(target.canonicalKey) : undefined;
-      if (!hist) return liveItem;
-      return {
-        ...liveItem,
-        kind: hist.summary.kind === "created" && liveItem.kind !== "deleted" ? "created" : liveItem.kind,
-        added: 0,
-        removed: 0,
-        statsUnavailable: true,
-        turnCount: liveItem.turnCount + hist.summary.turnCount
-      };
-    });
+    const merged: SessionFileChangeSummary[] =
+      histByKey.size === 0
+        ? liveList
+        : liveList.map((liveItem) => {
+            const target = this.turnFiles.confineAuthorizedPath(
+              liveItem.path,
+              liveItem.folderId && liveItem.relPath ? { folderId: liveItem.folderId, relPath: liveItem.relPath } : undefined
+            );
+            const hist = target ? histByKey.get(target.canonicalKey) : undefined;
+            if (!hist) return liveItem;
+            return {
+              ...liveItem,
+              kind: hist.summary.kind === "created" && liveItem.kind !== "deleted" ? "created" : liveItem.kind,
+              added: 0,
+              removed: 0,
+              statsUnavailable: true,
+              turnCount: liveItem.turnCount + hist.summary.turnCount
+            };
+          });
 
     const histOnly = [...histByKey.entries()]
       .filter(([key]) => !liveByKey.has(key))
@@ -602,7 +730,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       .sort((a, b) => b.orderIdx - a.orderIdx || a.summary.path.localeCompare(b.summary.path))
       .map((acc) => acc.summary);
 
-    return [...merged, ...histOnly];
+    const extList = [...extByKey.values()]
+      .sort((a, b) => b.orderIdx - a.orderIdx || a.summary.path.localeCompare(b.summary.path))
+      .map((acc) => acc.summary);
+
+    return [...merged, ...histOnly, ...extList];
   }
 
   async getSessionFileDiff(
@@ -780,7 +912,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     try {
       const res = this.turnFiles.revertTurnFiles(turnId, selector, legacyHint);
       if (res.revertedPaths.length > 0) {
-        const updated = this.aggregator.setTurnFileChanges(turnId, res.fileChanges);
+        const mergedChanges = this.mergeExternalSummaries(turn, res.fileChanges);
+        res.fileChanges = mergedChanges;
+        const updated = this.aggregator.setTurnFileChanges(turnId, mergedChanges);
         const sessionFileChanges = this.computeSessionFileChanges();
         res.sessionFileChanges = sessionFileChanges;
         if (updated) {
@@ -925,7 +1059,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
             }
           });
           if (summaries) {
-            this.aggregator.setTurnFileChanges(res.updatedTurn.id, summaries);
+            this.aggregator.setTurnFileChanges(res.updatedTurn.id, this.mergeExternalSummaries(res.updatedTurn, summaries));
+          } else {
+            const externalSummaries = this.collectExternalWriteEditSummaries(res.updatedTurn);
+            if (externalSummaries.length > 0) {
+              const base = this.turnFiles.getTurnSummaries(res.updatedTurn.id) ?? [];
+              this.aggregator.setTurnFileChanges(res.updatedTurn.id, [...base, ...externalSummaries]);
+            }
           }
         }
       }
@@ -933,7 +1073,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const finalizedCutoff = Date.now();
     if (res.finalizedTurn) {
       if (res.finalizedTurn.fileChanges === undefined) {
-        this.aggregator.setTurnFileChanges(res.finalizedTurn.id, []);
+        this.aggregator.setTurnFileChanges(
+          res.finalizedTurn.id,
+          this.collectExternalWriteEditSummaries(res.finalizedTurn)
+        );
       }
       this.emitWs({
         type: "turn_upsert",
@@ -949,9 +1092,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.trackTurnFileFinalize(res.finalizedTurn.id, res.finalizedTurn.userMessage.timestamp, finalizedCutoff, false);
     }
     if (type === "agent_settled" && res.updatedTurn && res.updatedTurn.fileChanges === undefined) {
-      // Mark settled live turns with explicit `[]` so zero-net-change / out-of-root writes
-      // never resurrect legacy tool-call fallback entries in the UI.
-      this.aggregator.setTurnFileChanges(res.updatedTurn.id, []);
+      // Mark settled live turns with explicit `[]` (or external-only summaries) so zero-net-change
+      // writes never resurrect legacy tool-call fallback entries in the UI.
+      this.aggregator.setTurnFileChanges(
+        res.updatedTurn.id,
+        this.collectExternalWriteEditSummaries(res.updatedTurn)
+      );
     }
     if (res.textDelta) {
       this.emitWs({
@@ -1019,7 +1165,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           turnMeta
         });
         if (!summaries || this.disposed) return;
-        const updated = this.aggregator.setTurnFileChanges(turnId, summaries);
+        const latestTurn = this.aggregator.getTurnById(turnId);
+        const merged = latestTurn ? this.mergeExternalSummaries(latestTurn, summaries) : summaries;
+        const updated = this.aggregator.setTurnFileChanges(turnId, merged);
         if (updated) {
           this.emitWs({
             type: "turn_upsert",
@@ -1113,14 +1261,26 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           createdAt: now
         };
       } else if (method === "input") {
-        dialog = {
-          id: req.id,
-          method: "input",
-          title: String(req.title || "请输入"),
-          placeholder: typeof req.placeholder === "string" ? req.placeholder : undefined,
-          timeout: typeof req.timeout === "number" ? req.timeout : undefined,
-          createdAt: now
-        };
+        const askPayload = parseAskQuestionProtocol(req.placeholder);
+        if (askPayload) {
+          dialog = {
+            id: req.id,
+            method: "ask_question",
+            title: askPayload.title,
+            questions: askPayload.questions,
+            timeout: typeof req.timeout === "number" ? req.timeout : undefined,
+            createdAt: now
+          };
+        } else {
+          dialog = {
+            id: req.id,
+            method: "input",
+            title: String(req.title || "请输入"),
+            placeholder: typeof req.placeholder === "string" ? req.placeholder : undefined,
+            timeout: typeof req.timeout === "number" ? req.timeout : undefined,
+            createdAt: now
+          };
+        }
       } else {
         dialog = {
           id: req.id,
@@ -1372,16 +1532,26 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const skill = findSkillInvocation(body, (name) => this.commands.some((command) =>
       command.source === "skill" && command.name === `skill:${name}`));
     const imageCommand = description !== undefined && !skill;
+    const grillMeDesc = !skill && !imageCommand ? grillMeCommandPrompt(params.message) : undefined;
+    const grillMeCommand = grillMeDesc !== undefined;
     let msg = params.message;
+    let displayMsg = params.message;
     if (skill) {
       const args = removePromptToken(body, skill).body.trim();
       if (description !== undefined && !args) throw new Error("图片描述须为 1–4000 个字符。");
       const skillArgs = description === undefined ? args : `${IMAGE_COMMAND} ${args}`;
       msg = `/skill:${skill.name}${skillArgs ? ` ${skillArgs}` : ""}`;
+      displayMsg = msg;
     } else if (imageCommand) {
       msg = description ? `${IMAGE_COMMAND} ${description}` : IMAGE_COMMAND;
+      displayMsg = msg;
+    } else if (grillMeCommand) {
+      displayMsg = grillMeDesc ? `${GRILL_ME_COMMAND} ${grillMeDesc}` : GRILL_ME_COMMAND;
+      msg = params.images?.length
+        ? `${GRILL_ME_IMAGE_PREFIX}${grillMeDesc ? ` ${grillMeDesc}` : ""}`
+        : displayMsg;
     }
-    const isSlash = !skill && msg.trim().startsWith("/");
+    const isSlash = !skill && !grillMeCommand && msg.trim().startsWith("/");
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
       throw new Error("请等当前图片生成结束。");
     }
@@ -1399,7 +1569,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new SteeringWindowClosed();
     }
 
-    if (params.promotableFollowUp && !isSlash && params.streamingBehavior !== "steer"
+    if (params.promotableFollowUp && !isSlash && params.streamingBehavior !== "steer" && params.streamingBehavior !== "interrupt"
       && (this.isStreaming || this.followUpDelivery || this.followUps.size > 0)) {
       this.followUps.set(crypto.randomUUID(), { message: params.message, images: params.images });
       this.rememberPrompt(params.clientRequestId, "queued");
@@ -1408,7 +1578,29 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return { disposition: "queued" };
     }
 
-    let effectiveBehavior = params.streamingBehavior;
+    const shouldInterrupt = steerRun === undefined && params.streamingBehavior === "interrupt" && !isSlash;
+    const needsInterrupt =
+      shouldInterrupt && (this.isStreaming || this.pendingDialogs.size > 0 || this.isRetrying || state?.isStreaming === true);
+
+    if (needsInterrupt) {
+      this.aborting = true;
+      try {
+        for (const dialogId of Array.from(this.pendingDialogs.keys())) {
+          this.respondExtensionDialog(dialogId, { cancelled: true });
+        }
+        await this.followUpDelivery?.catch(() => {});
+        await rpc.sendCommand({ type: "abort" }, 15_000);
+        this.runEpoch++;
+        this.isStreaming = false;
+        this.isRetrying = false;
+      } catch (err) {
+        this.aborting = false;
+        throw err;
+      }
+    }
+
+    let effectiveBehavior: "steer" | "followUp" | undefined =
+      params.streamingBehavior === "interrupt" ? undefined : params.streamingBehavior;
     if (this.isStreaming && !isSlash && !effectiveBehavior) {
       effectiveBehavior = "followUp";
     }
@@ -1416,23 +1608,29 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const beforeNotifications = this.notifications.length;
     const beforeStreaming = this.isStreaming;
 
-    // Show an immediate turn for normal prompts and the image-only command.
+    // Show an immediate turn for normal prompts, image-only command, and /grill-me.
     let optimisticTurnId: string | undefined;
-    if (!beforeStreaming && (!isSlash || imageCommand)) {
-      const turn = this.aggregator.beginOptimisticTurn(msg, params.images, imageCommand ? "command" : "user");
-      optimisticTurnId = turn.id;
-      this.runEpoch++;
-      if (!imageCommand) this.isStreaming = true;
-      this.emitWs({
-        type: "turn_upsert",
-        sessionKey: this.sessionKey,
-        seq: this.nextSeq(),
-        turn,
-        statusLabel: "运行中",
-        isStreaming: this.isStreaming,
-        isCompacting: this.isCompacting,
-        isRetrying: this.isRetrying
-      });
+    try {
+      if (!beforeStreaming && (!isSlash || imageCommand || grillMeCommand)) {
+        const turn = this.aggregator.beginOptimisticTurn(displayMsg, params.images, imageCommand ? "command" : "user");
+        optimisticTurnId = turn.id;
+        this.runEpoch++;
+        if (!imageCommand) this.isStreaming = true;
+        this.emitWs({
+          type: "turn_upsert",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          turn,
+          statusLabel: "运行中",
+          isStreaming: this.isStreaming,
+          isCompacting: this.isCompacting,
+          isRetrying: this.isRetrying
+        });
+      }
+    } finally {
+      if (needsInterrupt) {
+        this.aborting = false;
+      }
     }
 
     try {
@@ -1446,7 +1644,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       const disposition = data?.disposition || "started";
       this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
-      if (disposition === "handled" && !imageCommand) {
+      if (disposition === "handled" && !imageCommand && !grillMeCommand) {
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
         const feedback = newNotes.length > 0 ? newNotes.join("\n") : isSlash ? `已执行扩展命令 ${msg.trim()}` : "消息已由扩展处理。";
@@ -1572,6 +1770,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const dialog = this.pendingDialogs.get(dialogId);
     if (!dialog || !this.rpc?.isAlive) return false;
 
+    let normalizedResponse: ExtensionDialogResponsePayload = response;
+    if (dialog.method === "ask_question" && !("cancelled" in response && response.cancelled)) {
+      if (!("value" in response) || typeof response.value !== "string") return false;
+      const parsed = parseAskQuestionResponseValue(dialog.questions, response.value);
+      if (!parsed) return false;
+      normalizedResponse = { value: JSON.stringify(parsed) };
+    }
+
     const timer = this.dialogTimers.get(dialogId);
     if (timer) clearTimeout(timer);
     this.dialogTimers.delete(dialogId);
@@ -1580,7 +1786,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.rpc.sendExtensionUIResponse({
       type: "extension_ui_response",
       id: dialogId,
-      ...response
+      ...normalizedResponse
     });
 
     const updatedTurn = this.aggregator.markWaitingInput(this.pendingDialogs.size > 0);
@@ -1623,7 +1829,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
       this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" }).catch(() => undefined)
     ]);
-    if (state) this.applyRpcState(state);
+    // Do NOT overwrite live `isStreaming`/`isCompacting` via applyRpcState while a run may be settling concurrently.
+    if (state) {
+      if (typeof state.sessionId === "string") this.sessionId = state.sessionId;
+      if (typeof state.sessionFile === "string") this.sessionFile = state.sessionFile;
+      if (typeof state.sessionName === "string") this.sessionName = state.sessionName;
+      if (state.model && typeof state.model === "object") {
+        this.model = sanitizeModelInfo(state.model as RawPiModel);
+      }
+      if (typeof state.thinkingLevel === "string") {
+        this.thinkingLevel = state.thinkingLevel as ThinkingLevel;
+      }
+    }
     if (stats) this.stats = stats;
     this.emitWs({
       type: "state_patch",

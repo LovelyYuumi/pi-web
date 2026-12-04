@@ -131,7 +131,37 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
                 </span>
               </div>
 
-              {displayOutput ? (
+              {tc.askQuestion ? (
+                <div class="askq-summary-card">
+                  <div class="askq-summary-head">
+                    <span>{tc.askQuestion.title || uiText("用户选择")}</span>
+                    <span class={`askq-summary-status ${tc.askQuestion.cancelled ? "is-cancelled" : ""}`}>
+                      {tc.askQuestion.cancelled ? uiText("已取消") : uiText("已提交")}
+                    </span>
+                  </div>
+                  {!tc.askQuestion.cancelled && tc.askQuestion.answers.length > 0 ? (
+                    <ul class="askq-summary-list">
+                      {tc.askQuestion.answers.map((ans) => (
+                        <li key={ans.id} class="askq-summary-row">
+                          <span class="askq-summary-q">{ans.question}</span>
+                          <span class="askq-summary-a">
+                            {ans.selected.map((s) => (
+                              <span key={s} class="askq-answer-pill">
+                                {s}
+                              </span>
+                            ))}
+                            {ans.customText ? (
+                              <span class="askq-answer-pill is-custom">
+                                {uiText("其他：{0}", ans.customText)}
+                              </span>
+                            ) : null}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : displayOutput ? (
                 <pre class="tool-output-pre">{displayOutput}</pre>
               ) : null}
 

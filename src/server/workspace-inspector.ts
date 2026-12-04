@@ -294,7 +294,12 @@ export function readFolderFilePreview(
   const content = buf.toString("utf8");
   const lineCount = content.length === 0 ? 0 : content.split("\n").length;
   const language = EXT_TO_LANG[ext] || "text";
-  const kind: WorkspaceFilePreview["kind"] = ext === ".md" || ext === ".mdx" ? "markdown" : "text";
+  const kind: WorkspaceFilePreview["kind"] =
+    ext === ".md" || ext === ".mdx"
+      ? "markdown"
+      : ext === ".html" || ext === ".htm"
+        ? "html"
+        : "text";
 
   return {
     kind,

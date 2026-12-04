@@ -6,7 +6,8 @@ const marker = process.env.PI_WEB_FAKE_QODER_ACCOUNT;
 if (!marker) throw new Error("Test fixture requires a temporary account marker");
 
 if (process.argv[2] === "--sdk") {
-  createInterface({ input: process.stdin }).on("line", (line) => {
+  const rl = createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
     const message = JSON.parse(line);
     const method = message.request?.type;
     appendFileSync(`${marker}.quota-requests`, `${method}\n`);
@@ -22,10 +23,12 @@ if (process.argv[2] === "--sdk") {
         }
       };
     } else if (method === "daemon.shutdown") {
+      rl.close();
       process.stdin.destroy();
       return;
     } else {
       process.exitCode = 2;
+      rl.close();
       process.stdin.destroy();
       return;
     }

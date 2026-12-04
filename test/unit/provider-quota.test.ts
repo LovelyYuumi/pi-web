@@ -25,9 +25,9 @@ import { normalizeQoderQuota, readQoderQuota } from "../../src/pi/qoder-quota.js
 
 const tempDirs: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await fs.promises.rm(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 });
 

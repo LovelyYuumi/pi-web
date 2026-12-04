@@ -248,6 +248,64 @@ export interface TurnModelInfo {
   maxTokens?: number;
 }
 
+export type TurnFileChangeKind = "created" | "edited" | "deleted";
+export type TurnFileChangeSource = "write" | "edit" | "shell";
+
+export interface TurnFileChangeSummary {
+  path: string;
+  folderId?: string;
+  relPath?: string;
+  kind: TurnFileChangeKind;
+  source: TurnFileChangeSource;
+  added: number;
+  removed: number;
+  statsUnavailable?: boolean;
+  isBinary?: boolean;
+  tooLarge?: boolean;
+  revertible: boolean;
+  reverted?: boolean;
+  revision?: number;
+}
+
+export interface SessionFileChangeSummary extends TurnFileChangeSummary {
+  latestTurnId: string;
+  turnCount: number;
+}
+
+export interface TurnFileDiffResponse {
+  turnId: string;
+  path: string;
+  folderId?: string;
+  relPath?: string;
+  kind: TurnFileChangeKind;
+  source: TurnFileChangeSource;
+  isGitRepo: boolean;
+  isBinary: boolean;
+  tooLarge?: boolean;
+  truncated?: boolean;
+  diff: string;
+  added: number;
+  removed: number;
+  revertible: boolean;
+  reverted: boolean;
+  note?: string;
+}
+
+export interface TurnRevertFileOutcome {
+  path: string;
+  status: "reverted" | "conflict" | "skipped" | "error";
+  message?: string;
+}
+
+export interface TurnRevertResponse {
+  turnId: string;
+  revertedPaths: string[];
+  conflicts: TurnRevertFileOutcome[];
+  outcomes: TurnRevertFileOutcome[];
+  fileChanges: TurnFileChangeSummary[];
+  sessionFileChanges?: SessionFileChangeSummary[];
+}
+
 export interface Turn {
   id: string;
   userMessage: {
@@ -261,6 +319,7 @@ export interface Turn {
   generatedImages?: string[];
   thinkingBlocks: TurnThinkingBlock[];
   toolCalls: TurnToolCall[];
+  fileChanges?: TurnFileChangeSummary[];
   summaryLabel: string;
   liveStatusText: string;
   errorMessage?: string;
@@ -427,6 +486,7 @@ export interface SessionSnapshot {
   isRetrying: boolean;
   statusLabel: "运行中" | "等待输入" | "已完成" | "已中断" | "出错" | "空闲";
   turns: Turn[];
+  sessionFileChanges?: SessionFileChangeSummary[];
   queue: SessionQueueState;
   pendingDialogs: ExtensionDialogRequest[];
   extensionStatuses: Record<string, string>;
@@ -440,9 +500,9 @@ export interface SessionSnapshot {
 
 export type WsServerMessage =
   | { type: "snapshot"; sessionKey: string; snapshot: SessionSnapshot }
-  | { type: "turns_sync"; sessionKey: string; seq: number; turns: Turn[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
+  | { type: "turns_sync"; sessionKey: string; seq: number; turns: Turn[]; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "turn_delta"; sessionKey: string; seq: number; turnId: string; field: "assistantText"; delta: string }
-  | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
+  | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
   | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }

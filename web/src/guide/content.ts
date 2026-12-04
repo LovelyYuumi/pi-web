@@ -138,8 +138,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/generate-image 山间湖畔的秋日晨光"
           },
           {
-            title: "预览、下载或定位原文件",
-            text: "点击回答中的图片或文件路径，在右侧工作台预览。图片卡片提供下载，预览栏可复制完整路径。生成文件位于当前会话工作目录下的这个文件夹。",
+            title: "放大预览、复制、下载或定位原文件",
+            text: "发出的对话截图、输入框待发送缩略图、回答生成的图片以及工作台里的图片文件，点击后都会在全屏顶层灯箱中无裁切放大预览——支持滚轮与按钮缩放（25%–500%）、双击切换 1:1 原图、放大后拖拽平移、多图左右键切换，以及一键复制或下载原图。点击生图下方的文件路径，可直接在右侧工作台打开文件并复制完整路径；生成文件位于当前会话工作目录下的这个文件夹。",
             example: ".pi-studio-images/",
             screenshot: "image"
           }
@@ -149,8 +149,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "工作台与终端",
         entries: [
           {
-            title: "检查文件和 Git 改动",
-            text: "打开顶栏「工作台」，从「文件」浏览项目目录，或在「变更」查看 Git 差异。回答下方有「本轮修改」时，可直接定位这轮编辑的文件。"
+            title: "折叠变更摘要、连续审查流与右上角悬浮概览卡",
+            text: "仅当某轮回答实际创建、编辑或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅（支持上/下一个文件切换、切回 Git 工作区差异，并对 write / edit 修改按冲突校验安全撤销，多轮汇总模式下支持撤销最近一轮；纯 Shell Git 变更仅用于只读审查）。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
           {
             title: "在文件管理器中打开项目文件",
@@ -292,8 +292,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/generate-image Morning light on a mountain lake in autumn"
           },
           {
-            title: "Preview, download, or locate the file",
-            text: "Select the image or its path in the reply to preview it in the workbench. The image card has a download link, and the preview can copy the full path. Find generated files in this folder inside the chat’s working directory.",
+            title: "Zoom, copy, download, or locate the file",
+            text: "Click any sent image, draft attachment thumbnail, generated image, or image open in the workbench to inspect it uncropped in a fullscreen lightbox with wheel/button zoom (25%–500%), double-click 1:1 toggle, drag-to-pan, left/right gallery stepping, and one-click copy or download. Select a generated image’s path link below the card to jump directly into the workbench where you can copy its full path; generated files live in this folder inside the chat’s working directory.",
             example: ".pi-studio-images/",
             screenshot: "image"
           }
@@ -303,8 +303,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "Workbench and terminal",
         entries: [
           {
-            title: "Inspect files and Git changes",
-            text: "Open Workbench in the header. Browse the project under Files or open Changes to inspect the Git diff. When a reply lists files changed in that turn, select one to jump straight to it."
+            title: "Collapsible change cards, continuous Review & floating Overview",
+            text: "When a turn creates, edits, or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Expand it to inspect file type tags, basenames, paths, and quick revert actions, or click Review to open Workbench’s continuous session/turn diff viewer with previous/next stepping, Git working-tree switching, and conflict-checked atomic revert for write/edit changes (reverting the latest turn in multi-turn session view; shell-only Git diffs remain review-only). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
           {
             title: "Open a project item in your file manager",

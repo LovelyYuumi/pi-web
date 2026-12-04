@@ -5,11 +5,13 @@
  * first user message, matching Pi 1.8.0), streaming deltas, tool execution events,
  * extension UI dialogs, queue modes, /fast handled disposition, retries, and crash triggers.
  */
+import { execSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { StringDecoder } from "node:string_decoder";
+import { captureGitPreSnapshot, captureToolPreSnapshot } from "../../extensions/turn-file-tracker.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -472,7 +474,137 @@ async function runAgentLoop(initialUserText, images) {
       }
 
       let toolResults = [];
-      if (currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
+      const customOps = [];
+      const markerRe = /\[(WRITE:relPath=([^\]:]+):b64=([^\]]+)|EDIT:relPath=([^\]:]+):find=([^\]:]+):replace=([^\]]+)|BASH_RUN:b64=([^\]]+)|BASH_APPEND:relPath=([^\]:]+):b64=([^\]]+)|BASH_READONLY)\]/g;
+      let match;
+      while ((match = markerRe.exec(currentText)) !== null) {
+        if (match[2] && match[3] !== undefined) {
+          customOps.push({ kind: "write", relPath: match[2], content: Buffer.from(match[3], "base64").toString("utf8") });
+        } else if (match[4] && match[5] !== undefined && match[6] !== undefined) {
+          customOps.push({
+            kind: "edit",
+            relPath: match[4],
+            find: Buffer.from(match[5], "base64").toString("utf8"),
+            replace: Buffer.from(match[6], "base64").toString("utf8")
+          });
+        } else if (match[7]) {
+          customOps.push({ kind: "bash", command: Buffer.from(match[7], "base64").toString("utf8") });
+        } else if (match[8] && match[9] !== undefined) {
+          customOps.push({
+            kind: "bash",
+            command: `append ${match[8]}`,
+            appendRelPath: match[8],
+            appendContent: Buffer.from(match[9], "base64").toString("utf8")
+          });
+        } else if (match[1] === "BASH_READONLY") {
+          customOps.push({ kind: "bash", command: "echo readonly-ok" });
+        }
+      }
+
+      if (customOps.length > 0) {
+        const snapDir = process.env.PI_STUDIO_TURN_SNAPSHOT_DIR;
+        const rawEpoch = Number(process.env.PI_STUDIO_RUN_EPOCH);
+        const runEpoch = Number.isFinite(rawEpoch) ? rawEpoch : undefined;
+        let authorizedRoots = [cwd];
+        try {
+          if (process.env.PI_STUDIO_AUTHORIZED_ROOTS) {
+            const parsed = JSON.parse(process.env.PI_STUDIO_AUTHORIZED_ROOTS);
+            if (Array.isArray(parsed) && parsed.length > 0) authorizedRoots = parsed;
+          }
+        } catch {}
+        let gitCaptured = false;
+
+        for (const op of customOps) {
+          const toolCallId = `call_${crypto.randomUUID().slice(0, 8)}`;
+          const toolName = op.kind;
+          const toolArgs = op.kind === "write"
+            ? { path: op.relPath, content: op.content }
+            : op.kind === "edit"
+              ? { path: op.relPath, oldText: op.find, newText: op.replace }
+              : { command: op.command };
+
+          out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_start", contentIndex: blockIdx, id: toolCallId, toolName } });
+          out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_delta", contentIndex: blockIdx, delta: JSON.stringify(toolArgs) } });
+          const toolCallObj = { type: "toolCall", id: toolCallId, name: toolName, arguments: toolArgs };
+          out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_end", contentIndex: blockIdx, toolCall: toolCallObj } });
+          content.push(toolCallObj);
+
+          const assistantWithTool = { ...pendingAssistant, content: [...content], stopReason: "toolUse" };
+          messages.push(assistantWithTool);
+          appendSessionEntry({ type: "message", message: assistantWithTool });
+          out({ type: "message_end", message: assistantWithTool });
+
+          out({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
+
+          let resultText = "ok";
+          let isError = false;
+          if (op.kind === "write") {
+            captureToolPreSnapshot({ snapDir, toolCallId, toolName: "write", rawPath: op.relPath, cwd, authorizedRoots, runEpoch });
+            const abs = path.resolve(cwd, op.relPath);
+            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            fs.writeFileSync(abs, op.content, "utf8");
+            resultText = `Wrote ${op.relPath}`;
+          } else if (op.kind === "edit") {
+            captureToolPreSnapshot({ snapDir, toolCallId, toolName: "edit", rawPath: op.relPath, cwd, authorizedRoots, runEpoch });
+            const abs = path.resolve(cwd, op.relPath);
+            const cur = fs.readFileSync(abs, "utf8");
+            if (!cur.includes(op.find)) {
+              isError = true;
+              resultText = `Text not found in ${op.relPath}`;
+            } else {
+              fs.writeFileSync(abs, cur.replace(op.find, op.replace), "utf8");
+              resultText = `Edited ${op.relPath}`;
+            }
+          } else if (op.kind === "bash") {
+            if (!gitCaptured) {
+              gitCaptured = true;
+              captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch });
+            }
+            if (op.appendRelPath !== undefined) {
+              const abs = path.resolve(cwd, op.appendRelPath);
+              fs.mkdirSync(path.dirname(abs), { recursive: true });
+              fs.appendFileSync(abs, op.appendContent, "utf8");
+              resultText = `Appended ${op.appendRelPath}`;
+            } else {
+              try {
+                resultText = execSync(op.command, { cwd, encoding: "utf8" });
+              } catch (err) {
+                isError = true;
+                resultText = err instanceof Error ? err.message : String(err);
+              }
+            }
+          }
+
+          const toolResultMsg = {
+            role: "toolResult",
+            toolCallId,
+            toolName,
+            content: [{ type: "text", text: resultText }],
+            isError,
+            timestamp: Date.now()
+          };
+          messages.push(toolResultMsg);
+          appendSessionEntry({ type: "message", message: toolResultMsg });
+          toolResults.push(toolResultMsg);
+
+          out({
+            type: "tool_execution_end",
+            toolCallId,
+            toolName,
+            args: toolArgs,
+            result: { content: [{ type: "text", text: resultText }], details: {} },
+            isError,
+            durationMs: 12
+          });
+
+          out({ type: "turn_end", message: { ...assistantWithTool }, toolResults: [...toolResults] });
+          out({ type: "turn_start" });
+          content.length = 0;
+          toolResults = [];
+          blockIdx = 0;
+          out({ type: "message_start", message: { ...pendingAssistant, content: [], stopReason: "pending" } });
+        }
+      } else if (currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
         const toolCallId = `call_${crypto.randomUUID().slice(0, 6)}`;
         const toolName = currentText.includes("[LONG_TOOL]") ? "bash" : "read";
         const toolArgs = toolName === "bash" ? { command: "seq 1 5000" } : { path: "README.md" };

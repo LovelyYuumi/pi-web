@@ -96,6 +96,15 @@ export function HeaderBar({
 
   const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
   const isMultiFolder = (project?.folders.length ?? 0) > 1;
+  const projectDisplayName = project?.name || snapshot.projectName;
+  const isEmptySession = snapshot.turns.length === 0;
+  const showStatusBadge =
+    connectionState !== "connected" ||
+    snapshot.processState === "reclaimed" ||
+    snapshot.statusLabel === "运行中" ||
+    snapshot.statusLabel === "等待输入" ||
+    snapshot.statusLabel === "出错" ||
+    snapshot.statusLabel === "已中断";
   const sidebarKeyHint = formatShortcutHint("toggle_sidebar");
   const workbenchKeyHint = formatShortcutHint("toggle_workbench");
   const themeKeyHint = formatShortcutHint("toggle_theme");
@@ -106,7 +115,7 @@ export function HeaderBar({
     : uiText("点击重命名当前会话");
 
   return (
-    <header class="header-bar">
+    <header class={`header-bar ${isEmptySession ? "is-empty" : ""}`}>
       <div class="header-left">
         <button
           type="button"
@@ -122,7 +131,7 @@ export function HeaderBar({
 
         <div class="header-breadcrumb">
           <span class="header-project-crumb" data-tooltip={snapshot.cwd}>
-            {project?.name || snapshot.projectName}
+            {projectDisplayName}
           </span>
           <span class="header-sep" aria-hidden="true">/</span>
 
@@ -161,22 +170,24 @@ export function HeaderBar({
           )}
         </div>
 
-        <span class={`status-badge ${snapshot.processState === "reclaimed" ? "" : badgeVariant}`} data-tooltip={snapshot.processState === "reclaimed"
-          ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
-          : uiText("连接状态：{0}", connectionState)}>
-          {snapshot.processState !== "reclaimed" ? <span class={`status-dot ${dotVariant}`} /> : null}
-          <span>
-            {connectionState === "disconnected"
-              ? uiText("重连中")
-              : connectionState === "connecting"
-                ? uiText("连接中")
-                : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel)}
+        {showStatusBadge ? (
+          <span class={`status-badge ${snapshot.processState === "reclaimed" ? "" : badgeVariant}`} data-tooltip={snapshot.processState === "reclaimed"
+            ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
+            : uiText("连接状态：{0}", connectionState)}>
+            {snapshot.processState !== "reclaimed" ? <span class={`status-dot ${dotVariant}`} /> : null}
+            <span>
+              {connectionState === "disconnected"
+                ? uiText("重连中")
+                : connectionState === "connecting"
+                  ? uiText("连接中")
+                  : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel)}
+            </span>
           </span>
-        </span>
+        ) : null}
       </div>
 
       <div class="header-right">
-        {isMultiFolder && activeFolder ? (
+        {isMultiFolder && activeFolder && activeFolder.name !== projectDisplayName ? (
           <span class="header-folder-pill" data-tooltip={uiText("当前会话工作目录：{0}", activeFolder.path)}>
             <FolderIcon size={12} />
             <span>{activeFolder.name}</span>

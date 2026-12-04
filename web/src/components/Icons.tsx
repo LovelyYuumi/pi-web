@@ -509,3 +509,20 @@ export function DownloadIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function WandIcon({ size = 15, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M2.5 13.5 10.2 5.8" />
+      <path d="M11 2.2v2M10 3.2h2M13.2 6.2v1.8M12.3 7.1h1.8M4.6 3.1v1.6M3.8 3.9h1.6" />
+    </svg>
+  );
+}
+
+export function ExpandIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+    </svg>
+  );
+}

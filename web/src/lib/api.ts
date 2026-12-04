@@ -27,6 +27,8 @@ import type {
   ThinkingLevel,
   ThirdPartyAgentId,
   ThirdPartyAgentStatus,
+  TurnFileDiffResponse,
+  TurnRevertResponse,
   WebPagePreviewResult,
   WebBrowserMode,
   WebToolsStatus,
@@ -399,9 +401,46 @@ export function fetchToolOutputSlice(
   );
 }
 
-export function fetchRecordedEdits(session: string, turn: string, path: string): Promise<{ edits: { diff: string; truncated: boolean; incomplete: boolean } | null }> {
-  const query = new URLSearchParams({ turn, path });
-  return apiFetch(`/api/sessions/${encodeURIComponent(session)}/edit-diff?${query}`);
+export function fetchTurnFileDiff(
+  sessionKey: string,
+  turnId: string,
+  path: string,
+  hint?: { folderId?: string; relPath?: string }
+): Promise<TurnFileDiffResponse> {
+  const query = new URLSearchParams({ path });
+  if (hint?.folderId && hint?.relPath) {
+    query.set("folderId", hint.folderId);
+    query.set("relPath", hint.relPath);
+  }
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/turns/${encodeURIComponent(turnId)}/diff?${query}`);
+}
+
+export function fetchSessionFileDiff(
+  sessionKey: string,
+  path: string,
+  hint?: { folderId?: string; relPath?: string }
+): Promise<TurnFileDiffResponse> {
+  const query = new URLSearchParams({ path });
+  if (hint?.folderId && hint?.relPath) {
+    query.set("folderId", hint.folderId);
+    query.set("relPath", hint.relPath);
+  }
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/session-diff?${query}`);
+}
+
+export function revertTurnFiles(
+  sessionKey: string,
+  turnId: string,
+  path?: string,
+  hint?: { folderId?: string; relPath?: string }
+): Promise<TurnRevertResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/turns/${encodeURIComponent(turnId)}/revert`, {
+    method: "POST",
+    body: JSON.stringify({
+      ...(path !== undefined ? { path } : {}),
+      ...(hint?.folderId && hint?.relPath ? { folderId: hint.folderId, relPath: hint.relPath } : {})
+    })
+  });
 }
 
 export function fetchServiceStatus(): Promise<DaemonStatusPayload> {

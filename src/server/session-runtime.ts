@@ -1,13 +1,16 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import { AUTHORIZED_ROOTS_FILE } from "../../extensions/turn-file-tracker.mjs";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { inspectProjectTrust } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
 import { IMAGE_COMMAND, findSkillInvocation, imageCommandPrompt, removePromptToken } from "../shared/prompt-invocations.js";
+import { writeAtomicSecure } from "./state-files.js";
 import {
   isSessionLoaded,
   sanitizeModelInfo,
@@ -20,16 +23,30 @@ import {
   type ImageContent,
   type ProjectTrustNotice,
   type RawPiModel,
+  type RegisteredProject,
   type SafeCommandInfo,
   type SafeModelInfo,
   type SafeSessionStats,
+  type SessionFileChangeSummary,
   type SessionProcessState,
   type SessionQueueState,
   type SessionSnapshot,
   type ThinkingLevel,
+  type TurnFileDiffResponse,
+  type TurnRevertResponse,
   type WsServerMessage
 } from "../shared/types.js";
 import { TurnAggregator } from "./turn-aggregator.js";
+import { computeUnifiedDiff } from "./turn-diff.js";
+import {
+  isBlockedSecretFile,
+  redactFileTextForBrowser,
+  redactRawDiffForBrowser,
+  TurnBusyError,
+  TurnFileStore,
+  type TurnRevertSelector
+} from "./turn-file-store.js";
+import { ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
 import { ANTIGRAVITY_POLICY_STATUS, ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 
@@ -46,6 +63,7 @@ export interface SessionRuntimeOptions {
   approveMode?: "approve" | "no-approve";
   extraSystemPrompt?: string;
   trustNotice?: ProjectTrustNotice;
+  getProject?: () => RegisteredProject | undefined;
 }
 
 const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -53,6 +71,7 @@ const KNOWN_FIRE_AND_FORGET_METHODS = new Set(["notify", "setStatus", "setWidget
 const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
 const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
+const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
 const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
 
@@ -89,6 +108,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private rpc: PiRpcProcess | null = null;
   private readonly aggregator: TurnAggregator;
+  private readonly turnFiles: TurnFileStore;
+  private snapDir: string | undefined;
+  private pendingFileFinalize: Promise<void> | null = null;
   private processState: SessionProcessState = "starting";
   private processError: string | undefined;
 
@@ -122,9 +144,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
   private seq = 0;
   private runEpoch = 0;
+  private processEpoch = 0;
   private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
   private disposed = false;
+  private revertInFlight = false;
   private pendingReloadAfterIdle = false;
   private tuiTerminalId: string | undefined;
   lastActivityAt = Date.now();
@@ -139,13 +163,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         try { return realpathSync.native(resolve(this.cwd, path)); } catch { return undefined; }
       }
     });
+    this.turnFiles = new TurnFileStore({
+      cwd: this.cwd,
+      getProject: options.getProject
+    });
     this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
     this.options = options;
   }
 
   get isBusy(): boolean {
-    return this.isExecuting || this.followUps.size > 0 || this.aborting;
+    return this.isExecuting || this.revertInFlight || this.followUps.size > 0 || this.aborting;
   }
 
   private get isExecuting(): boolean {
@@ -237,8 +265,43 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     await this.spawnAndSync();
   }
 
+  private ensureSnapDir(): string {
+    if (!this.snapDir) {
+      this.snapDir = mkdtempSync(join(tmpdir(), "pi-studio-snap-"));
+    }
+    return this.snapDir;
+  }
+
+  private clearSnapDirTransientFiles(): void {
+    if (!this.snapDir || !existsSync(this.snapDir)) return;
+    try {
+      for (const name of readdirSync(this.snapDir)) {
+        if ((name.startsWith("call-") || name.startsWith("git-pre-")) && name.endsWith(".json")) {
+          try { unlinkSync(join(this.snapDir, name)); } catch {}
+        }
+      }
+    } catch {
+      // Ignore snapDir cleanup failure
+    }
+  }
+
+  /** Synchronizes pinned authorized project roots to the extension snapshot directory. */
+  syncAuthorizedRoots(): void {
+    if (this.disposed || !this.snapDir) return;
+    const roots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    try {
+      writeAtomicSecure(
+        join(this.snapDir, AUTHORIZED_ROOTS_FILE),
+        JSON.stringify({ roots })
+      );
+    } catch {
+      // Best-effort sync; server still enforces roots directly
+    }
+  }
+
   private async spawnAndSync(): Promise<void> {
     this.runEpoch++;
+    this.processEpoch++;
     this.processState = "starting";
     this.processError = undefined;
     this.isStreaming = false;
@@ -249,6 +312,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
 
+    const snapDir = this.ensureSnapDir();
+    this.clearSnapDirTransientFiles();
+    const pinnedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    const authorizedRoots = pinnedRoots.length > 0 ? pinnedRoots : [this.cwd];
+    this.syncAuthorizedRoots();
     const rpc = new PiRpcProcess({
       piBin: this.options.piBin,
       cwd: this.cwd,
@@ -257,8 +325,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       agentDir: this.options.agentDir,
       extraArgs: [
         ...(this.options.extraSystemPrompt ? ["--append-system-prompt", this.options.extraSystemPrompt] : []),
+        "--extension",
+        turnFileTrackerExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
       ],
+      extraEnv: {
+        PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
+        PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
+        PI_STUDIO_RUN_EPOCH: String(this.processEpoch)
+      },
       offline: this.options.offline,
       approveMode: this.options.approveMode
     });
@@ -331,6 +406,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
       this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
+      const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
+      this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
     }
     if (statsRes.status === "fulfilled" && statsRes.value) {
       this.stats = statsRes.value;
@@ -409,6 +486,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       isRetrying: this.isRetrying,
       statusLabel: this.computeStatusLabel(),
       turns: this.aggregator.getTurns(),
+      sessionFileChanges: this.computeSessionFileChanges(),
       queue: this.getQueue(),
       pendingDialogs: Array.from(this.pendingDialogs.values()),
       extensionStatuses: { ...this.extensionStatuses },
@@ -423,6 +501,306 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   getFileEdits(turnId: string, absolutePath: string, target: RecordedEditTarget) {
     return this.aggregator.getFileEdits(turnId, absolutePath, this.cwd, target);
+  }
+
+  /**
+   * Computes net per-file changes across the current session, merging live snapshot-backed
+   * turns with historical JSONL turns loaded prior to this daemon process.
+   */
+  computeSessionFileChanges(): SessionFileChangeSummary[] {
+    const turns = this.aggregator.getTurns();
+    const orderedIds = turns.map((t) => t.id);
+    const liveList = this.turnFiles.getSessionFileSummaries(orderedIds);
+    const liveByKey = new Map<string, SessionFileChangeSummary>();
+    for (const item of liveList) {
+      const target = this.turnFiles.confineAuthorizedPath(
+        item.path,
+        item.folderId && item.relPath ? { folderId: item.folderId, relPath: item.relPath } : undefined
+      );
+      if (target) liveByKey.set(target.canonicalKey, item);
+    }
+
+    interface HistAcc {
+      orderIdx: number;
+      summary: SessionFileChangeSummary;
+      seenTurnIds: Set<string>;
+    }
+    const histByKey = new Map<string, HistAcc>();
+
+    for (let i = 0; i < turns.length; i++) {
+      const turn = turns[i]!;
+      if (turn.fileChanges !== undefined) continue;
+      for (const call of turn.toolCalls) {
+        if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
+        const target = this.turnFiles.confineAuthorizedPath(call.fileChange.groupPath ?? call.filePath);
+        if (!target) continue;
+
+        let acc = histByKey.get(target.canonicalKey);
+        if (!acc) {
+          acc = {
+            orderIdx: i,
+            seenTurnIds: new Set([turn.id]),
+            summary: {
+              path: target.displayPath,
+              ...(target.folderId ? { folderId: target.folderId } : {}),
+              ...(target.relPath ? { relPath: target.relPath } : {}),
+              kind: call.toolName === "write" ? "created" : "edited",
+              source: call.toolName === "write" ? "write" : "edit",
+              added: 0,
+              removed: 0,
+              revertible: false,
+              latestTurnId: turn.id,
+              turnCount: 1
+            }
+          };
+          histByKey.set(target.canonicalKey, acc);
+        } else {
+          acc.orderIdx = i;
+          acc.summary.latestTurnId = turn.id;
+          acc.seenTurnIds.add(turn.id);
+          acc.summary.turnCount = acc.seenTurnIds.size;
+        }
+
+        if (call.fileChange.lines) {
+          if (call.toolName === "write") {
+            acc.summary.added = call.fileChange.lines.added;
+            acc.summary.removed = 0;
+          } else {
+            acc.summary.added += call.fileChange.lines.added;
+            acc.summary.removed += call.fileChange.lines.removed;
+          }
+        } else if (acc.summary.added === 0 && acc.summary.removed === 0) {
+          acc.summary.statsUnavailable = true;
+        }
+      }
+    }
+
+    if (histByKey.size === 0) {
+      return liveList;
+    }
+
+    const merged: SessionFileChangeSummary[] = liveList.map((liveItem) => {
+      const target = this.turnFiles.confineAuthorizedPath(
+        liveItem.path,
+        liveItem.folderId && liveItem.relPath ? { folderId: liveItem.folderId, relPath: liveItem.relPath } : undefined
+      );
+      const hist = target ? histByKey.get(target.canonicalKey) : undefined;
+      if (!hist) return liveItem;
+      return {
+        ...liveItem,
+        kind: hist.summary.kind === "created" && liveItem.kind !== "deleted" ? "created" : liveItem.kind,
+        added: 0,
+        removed: 0,
+        statsUnavailable: true,
+        turnCount: liveItem.turnCount + hist.summary.turnCount
+      };
+    });
+
+    const histOnly = [...histByKey.entries()]
+      .filter(([key]) => !liveByKey.has(key))
+      .map(([, acc]) => acc)
+      .sort((a, b) => b.orderIdx - a.orderIdx || a.summary.path.localeCompare(b.summary.path))
+      .map((acc) => acc.summary);
+
+    return [...merged, ...histOnly];
+  }
+
+  async getSessionFileDiff(
+    rawPath: string,
+    hint?: { folderId?: string; relPath?: string }
+  ): Promise<TurnFileDiffResponse | null> {
+    if (this.pendingFileFinalize) {
+      await this.pendingFileFinalize;
+    }
+    const turns = this.aggregator.getTurns();
+    const orderedIds = turns.map((t) => t.id);
+    const target = this.turnFiles.confineAuthorizedPath(rawPath, hint);
+    if (!target) {
+      throw new ForbiddenPathError("拒绝访问：文件路径超出当前授权项目目录");
+    }
+    if (isBlockedSecretFile(target.absPath)) {
+      throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
+    }
+
+    const live = await this.turnFiles.getSessionFileDiff(orderedIds, rawPath, hint);
+    if (live) {
+      const hasHistoricalBeforeLive = turns.some((turn) => {
+        if (turn.fileChanges !== undefined) return false;
+        return turn.toolCalls.some((call) => {
+          if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) return false;
+          const resolved = this.turnFiles.confineAuthorizedPath(call.fileChange.groupPath ?? call.filePath);
+          return resolved?.canonicalKey === target.canonicalKey;
+        });
+      });
+      if (hasHistoricalBeforeLive) {
+        const prefix = "该文件在更早的历史会话中也曾被修改；当前仅展示本次服务启动后的净差异。";
+        return {
+          ...live,
+          note: live.note ? `${prefix} ${live.note}` : prefix
+        };
+      }
+      return live;
+    }
+
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const turn = turns[i]!;
+      const hasMatch = turn.toolCalls.some((call) => {
+        if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) return false;
+        const resolved = this.turnFiles.confineAuthorizedPath(call.fileChange.groupPath ?? call.filePath);
+        return resolved?.canonicalKey === target.canonicalKey;
+      });
+      if (hasMatch) {
+        return this.getTurnFileDiff(turn.id, rawPath, hint);
+      }
+    }
+    return null;
+  }
+
+  async getTurnFileDiff(
+    turnId: string,
+    rawPath: string,
+    hint?: { folderId?: string; relPath?: string }
+  ): Promise<TurnFileDiffResponse | null> {
+    if (this.pendingFileFinalize) {
+      await this.pendingFileFinalize;
+    }
+    const target = this.turnFiles.confineAuthorizedPath(rawPath, hint);
+    if (!target) {
+      throw new ForbiddenPathError("拒绝访问：文件路径超出当前授权项目目录");
+    }
+    if (isBlockedSecretFile(target.absPath)) {
+      throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
+    }
+
+    const live = await this.turnFiles.getTurnFileDiff(turnId, rawPath, hint);
+    if (live) return live;
+
+    // Fallback for historical JSONL turns loaded without in-memory pre-snapshots.
+    let verifiedTarget: RecordedEditTarget | undefined;
+    if (target.relPath) {
+      try {
+        verifiedTarget = recordedEditTarget(target.folderRoot, target.relPath);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+      }
+    }
+    const preview = this.aggregator.getHistoricalFilePreview(turnId, target.absPath, this.cwd, verifiedTarget);
+    if (!preview) return null;
+
+    const isGitRepo = await this.turnFiles.checkFolderIsGitRepo(target.folderRoot);
+    let diff = "";
+    let added = preview.added;
+    let removed = preview.removed;
+    let tooLarge = false;
+    let truncated = preview.truncated;
+
+    const safeWriteContent = preview.writeContent !== undefined
+      ? (redactFileTextForBrowser(target.absPath, preview.writeContent) ?? undefined)
+      : undefined;
+    const safeEditDiffs = preview.editDiffs.map((chunk) => redactRawDiffForBrowser(target.absPath, chunk));
+
+    if (!preview.unverified) {
+      if (safeWriteContent !== undefined && safeEditDiffs.length === 0) {
+        const computed = computeUnifiedDiff({
+          displayPath: target.displayPath,
+          beforeText: null,
+          afterText: safeWriteContent
+        });
+        diff = computed.diff;
+        added = computed.added;
+        removed = computed.removed;
+        tooLarge = computed.tooLarge;
+        truncated ||= computed.truncated;
+      } else if (safeEditDiffs.length > 0 && safeWriteContent === undefined) {
+        diff = safeEditDiffs.join("\n\n");
+      } else if (safeWriteContent !== undefined && safeEditDiffs.length > 0) {
+        const computed = computeUnifiedDiff({
+          displayPath: target.displayPath,
+          beforeText: null,
+          afterText: safeWriteContent
+        });
+        diff = [computed.diff, ...safeEditDiffs].filter(Boolean).join("\n\n");
+        added = computed.added + preview.added;
+        removed = computed.removed + preview.removed;
+        truncated ||= computed.truncated;
+      }
+    } else {
+      diff = "";
+    }
+
+    const note = preview.unverified
+      ? "无法验证历史记录与当前路径的对应关系，仅展示变更摘要。"
+      : diff
+        ? "该轮为服务重启前的历史记录，未保留改前快照；以下展示 Pi 会话记录中的写入/编辑内容（不支持自动撤销）。"
+        : "该轮为服务重启前的历史记录，未保留改前快照；可点击右上角「打开源文件」查看当前文件内容。";
+
+    return {
+      turnId,
+      path: target.displayPath,
+      folderId: target.folderId,
+      relPath: target.relPath,
+      kind: preview.kind,
+      source: preview.source,
+      isGitRepo,
+      isBinary: false,
+      tooLarge,
+      truncated,
+      diff,
+      added,
+      removed,
+      revertible: false,
+      reverted: false,
+      note
+    };
+  }
+
+  async revertTurnFiles(
+    turnId: string,
+    selector?: string | TurnRevertSelector,
+    legacyHint?: { folderId?: string; relPath?: string }
+  ): Promise<TurnRevertResponse> {
+    this.touch();
+    if (this.pendingFileFinalize) {
+      await this.pendingFileFinalize;
+    }
+    const turn = this.aggregator.getTurnById(turnId);
+    if (!turn) {
+      return { turnId, revertedPaths: [], conflicts: [], outcomes: [], fileChanges: [] };
+    }
+    if (
+      this.revertInFlight ||
+      this.isBusy ||
+      this.aggregator.hasActiveTurn() ||
+      turn.status === "running" ||
+      turn.status === "waiting_input"
+    ) {
+      throw new TurnBusyError("当前会话或轮次正在执行或处理写入操作，请稍候再撤销。");
+    }
+    this.revertInFlight = true;
+    try {
+      const res = this.turnFiles.revertTurnFiles(turnId, selector, legacyHint);
+      if (res.revertedPaths.length > 0) {
+        const updated = this.aggregator.setTurnFileChanges(turnId, res.fileChanges);
+        const sessionFileChanges = this.computeSessionFileChanges();
+        res.sessionFileChanges = sessionFileChanges;
+        if (updated) {
+          this.emitWs({
+            type: "turn_upsert",
+            sessionKey: this.sessionKey,
+            seq: this.nextSeq(),
+            turn: updated,
+            sessionFileChanges,
+            statusLabel: this.computeStatusLabel(),
+            isStreaming: this.isStreaming,
+            isCompacting: this.isCompacting,
+            isRetrying: this.isRetrying
+          });
+        }
+      }
+      return res;
+    } finally {
+      this.revertInFlight = false;
+    }
   }
 
   getToolOutputSlice(toolCallId: string, offset = 0, limit = 16 * 1024) {
@@ -521,17 +899,59 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const res = this.aggregator.applyPiEvent(event, this.model);
+    if (type === "tool_execution_end" && !event.isError && res.updatedTurn) {
+      const toolName = typeof event.toolName === "string" ? event.toolName : "";
+      if (toolName === "write" || toolName === "edit") {
+        const toolCallId = String(event.toolCallId || "");
+        const matchedCall = [...res.updatedTurn.toolCalls].reverse().find((c) => c.toolCallId === toolCallId);
+        const argsObj = event.args && typeof event.args === "object" ? (event.args as Record<string, unknown>) : undefined;
+        const rawPath = matchedCall?.filePath || (typeof argsObj?.path === "string" ? argsObj.path : "");
+        const resultObj = event.result && typeof event.result === "object" ? (event.result as Record<string, unknown>) : undefined;
+        const detailsObj = resultObj?.details && typeof resultObj.details === "object" ? (resultObj.details as Record<string, unknown>) : undefined;
+        const fallbackDiff = typeof detailsObj?.diff === "string" ? detailsObj.diff : undefined;
+        if (rawPath) {
+          const summaries = this.turnFiles.recordToolMutation({
+            turnId: res.updatedTurn.id,
+            startedAt: res.updatedTurn.userMessage.timestamp,
+            snapDir: this.snapDir,
+            runEpoch: this.processEpoch,
+            toolCallId,
+            toolName,
+            filePath: rawPath,
+            fallbackDiff,
+            turnMeta: {
+              userText: res.updatedTurn.userMessage.text,
+              toolCallIds: res.updatedTurn.toolCalls.map((c) => c.toolCallId)
+            }
+          });
+          if (summaries) {
+            this.aggregator.setTurnFileChanges(res.updatedTurn.id, summaries);
+          }
+        }
+      }
+    }
+    const finalizedCutoff = Date.now();
     if (res.finalizedTurn) {
+      if (res.finalizedTurn.fileChanges === undefined) {
+        this.aggregator.setTurnFileChanges(res.finalizedTurn.id, []);
+      }
       this.emitWs({
         type: "turn_upsert",
         sessionKey: this.sessionKey,
         seq: this.nextSeq(),
         turn: res.finalizedTurn,
+        sessionFileChanges: this.computeSessionFileChanges(),
         statusLabel: this.computeStatusLabel(),
         isStreaming: this.isStreaming,
         isCompacting: this.isCompacting,
         isRetrying: this.isRetrying
       });
+      this.trackTurnFileFinalize(res.finalizedTurn.id, res.finalizedTurn.userMessage.timestamp, finalizedCutoff, false);
+    }
+    if (type === "agent_settled" && res.updatedTurn && res.updatedTurn.fileChanges === undefined) {
+      // Mark settled live turns with explicit `[]` so zero-net-change / out-of-root writes
+      // never resurrect legacy tool-call fallback entries in the UI.
+      this.aggregator.setTurnFileChanges(res.updatedTurn.id, []);
     }
     if (res.textDelta) {
       this.emitWs({
@@ -548,6 +968,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         sessionKey: this.sessionKey,
         seq: this.nextSeq(),
         turn: res.updatedTurn,
+        ...(res.updatedTurn.fileChanges !== undefined ? { sessionFileChanges: this.computeSessionFileChanges() } : {}),
         statusLabel: this.computeStatusLabel(),
         isStreaming: this.isStreaming,
         isCompacting: this.isCompacting,
@@ -555,6 +976,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
     }
     const finished = res.updatedTurn;
+    if (type === "agent_settled" && finished) {
+      this.trackTurnFileFinalize(finished.id, finished.userMessage.timestamp, finalizedCutoff, !event.aborted);
+    }
     if ((type === "agent_settled" || (type === "message_end" && finished?.userMessage.kind === "command"))
       && finished?.completedAt && (finished.status === "completed" || finished.status === "error" || finished.status === "interrupted")) {
       if (type === "message_end") void this.refreshStateAndStatsAfterSettle();
@@ -563,7 +987,63 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         projectName: this.projectName, finishedAt: finished.completedAt, outcome: finished.status
       });
     }
-    if (type === "agent_settled" && !event.aborted) this.dispatchNextFollowUp();
+    if (type === "agent_settled" && !event.aborted && !finished) {
+      this.dispatchNextFollowUp();
+    }
+  }
+
+  private trackTurnFileFinalize(
+    turnId: string,
+    startedAt: number,
+    cutoffMs: number,
+    dispatchFollowUpAfter: boolean
+  ): void {
+    const epoch = this.processEpoch;
+    const turnSnapshot = this.aggregator.getTurnById(turnId);
+    const turnMeta = turnSnapshot
+      ? {
+          userText: turnSnapshot.userMessage.text,
+          toolCallIds: turnSnapshot.toolCalls.map((c) => c.toolCallId)
+        }
+      : undefined;
+    const prev = this.pendingFileFinalize ?? Promise.resolve();
+    const job = prev
+      .catch(() => {})
+      .then(async () => {
+        const summaries = await this.turnFiles.finalizeTurnFromSnapDir({
+          turnId,
+          startedAt,
+          snapDir: this.snapDir,
+          cutoffMs,
+          runEpoch: epoch,
+          turnMeta
+        });
+        if (!summaries || this.disposed) return;
+        const updated = this.aggregator.setTurnFileChanges(turnId, summaries);
+        if (updated) {
+          this.emitWs({
+            type: "turn_upsert",
+            sessionKey: this.sessionKey,
+            seq: this.nextSeq(),
+            turn: updated,
+            sessionFileChanges: this.computeSessionFileChanges(),
+            statusLabel: this.computeStatusLabel(),
+            isStreaming: this.isStreaming,
+            isCompacting: this.isCompacting,
+            isRetrying: this.isRetrying
+          });
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.pendingFileFinalize === job) {
+          this.pendingFileFinalize = null;
+        }
+        if (dispatchFollowUpAfter && !this.disposed) {
+          this.dispatchNextFollowUp();
+        }
+      });
+    this.pendingFileFinalize = job;
   }
 
   private async refreshStateAndStatsAfterSettle(): Promise<void> {
@@ -1201,6 +1681,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       ]);
       if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
         this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
+        const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
+        this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
       }
       if (statsRes.status === "fulfilled" && statsRes.value) {
         this.stats = statsRes.value;
@@ -1355,6 +1837,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isStreaming = false;
       this.isCompacting = false;
       this.isRetrying = false;
+      if (this.processState === "stopped") {
+        this.turnFiles.clear();
+        if (this.snapDir) {
+          try { rmSync(this.snapDir, { recursive: true, force: true }); } catch {}
+          this.snapDir = undefined;
+        }
+      }
       if (this.processState === "reclaimed") this.emitStatusPatch();
     });
     await this.stopPromise;

@@ -2,6 +2,7 @@ import { render } from "preact";
 import { GuidePage } from "./GuidePage";
 import { APPEARANCE_STORAGE_KEYS, applyAppearanceToDocument, readStoredAppearance } from "../lib/appearance";
 import { loadSavedLanguage } from "../lib/i18n";
+import "../styles/fonts.css";
 import "../styles/tokens.css";
 import "../styles/palettes.css";
 import "../styles/guide.css";

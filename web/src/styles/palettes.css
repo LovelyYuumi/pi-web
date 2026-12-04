@@ -214,7 +214,7 @@
 .mode-option:has(:checked) {
   color: var(--accent);
   background: var(--bg-surface);
-  font-weight: 580;
+  font-weight: 500;
   box-shadow: var(--shadow-sm);
 }
 

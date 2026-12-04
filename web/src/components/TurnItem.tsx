@@ -2,13 +2,14 @@ import { serverText, thinkingLevelText, uiText, useLanguage, type Language } fro
 import { TurnFiles } from "./TurnFiles";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import type { Turn, TurnModelInfo } from "@shared/types";
+import type { Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
 import type { AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, CopyIcon, InfoIcon } from "./Icons";
+import { BoltIcon, CheckIcon, CopyIcon, ExpandIcon, InfoIcon } from "./Icons";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { generatedImageUrl } from "../lib/api";
+import type { LightboxImageItem } from "../lib/image-lightbox";
 import { imageCommandPrompt, skillCommand } from "@shared/prompt-invocations";
 import { PromptTag } from "./PromptTag";
 
@@ -18,9 +19,13 @@ interface TurnItemProps {
   turn: Turn;
   deferOffscreen: boolean;
   highlighted?: boolean;
-  onOpenChanges: () => void;
-  onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
+  onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
+  onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
+  onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
+  onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
+  onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
+  onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
 const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", string> = {
@@ -43,8 +48,8 @@ function processDuration(turn: Turn): string | undefined {
   return remainder ? uiText("用时 {0} 分 {1} 秒", minutes, remainder) : uiText("用时 {0} 分钟", minutes);
 }
 
-function GeneratedImage({ sessionKey, path, index, onOpen }: {
-  sessionKey: string; path: string; index: number; onOpen?: () => void;
+function GeneratedImage({ sessionKey, path, index, onPreview, onOpenWorkbench }: {
+  sessionKey: string; path: string; index: number; onPreview?: () => void; onOpenWorkbench?: () => void;
 }) {
   const [missing, setMissing] = useState(false);
   const url = generatedImageUrl(sessionKey, path);
@@ -53,10 +58,29 @@ function GeneratedImage({ sessionKey, path, index, onOpen }: {
   return (
     <figure class="generated-image">
       {missing ? <p class="wb-empty-note">{uiText("图片文件已移动或删除。")}</p>
-        : onOpen ? <button type="button" onClick={onOpen} aria-label={uiText("在工作台打开生成的图片")}>{image}</button> : image}
+        : onPreview ? (
+          <button
+            type="button"
+            class="generated-image-open"
+            onClick={onPreview}
+            aria-label={uiText("放大查看生成的图片")}
+          >
+            {image}
+            <span class="img-zoom-cue" aria-hidden="true"><ExpandIcon size={13} /></span>
+          </button>
+        ) : onOpenWorkbench ? (
+          <button
+            type="button"
+            class="generated-image-open"
+            onClick={onOpenWorkbench}
+            aria-label={uiText("在工作台打开生成的图片")}
+          >
+            {image}
+          </button>
+        ) : image}
       <figcaption>
-        {!missing && onOpen ? (
-          <button type="button" class="generated-image-path md-workbench-link" onClick={onOpen}
+        {!missing && onOpenWorkbench ? (
+          <button type="button" class="generated-image-path md-workbench-link" onClick={onOpenWorkbench}
             aria-label={uiText("在工作台预览 {0}", path)}>{path}</button>
         ) : <span class="generated-image-path">{path}</span>}
         {!missing ? <a href={url} download={path.split("/").at(-1)}>{uiText("下载图片")}</a> : null}
@@ -86,7 +110,20 @@ function ReplyModelDetails({ model, language }: { model: TurnModelInfo; language
   );
 }
 
-export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOffscreen, highlighted = false, onOpenFile, onOpenAnswerLink, onOpenChanges }: TurnItemProps) {
+export const TurnItem = memo(function TurnItem({
+  cwd,
+  sessionKey,
+  turn,
+  deferOffscreen,
+  highlighted = false,
+  onOpenFile,
+  onOpenTurnDiff,
+  onReviewTurn,
+  onTurnFilesReverted,
+  onNotify,
+  onOpenAnswerLink,
+  onPreviewImages
+}: TurnItemProps) {
   const language = useLanguage();
   const [copied, setCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
@@ -179,6 +216,28 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
   const settled = turn.status !== "running" && turn.status !== "waiting_input";
   const canShowCopy = Boolean(turn.assistantText) && settled;
   const sequence = useMemo(() => turnSequence(turn), [turn]);
+  const userLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      (turn.userMessage.images ?? []).map((img, idx) => ({
+        src: `data:${img.mimeType};base64,${img.data}`,
+        alt: uiText("附件图片 {0}", idx + 1),
+        title: uiText("附件图片 {0}", idx + 1),
+        mimeType: img.mimeType
+      })),
+    [turn.userMessage.images, language]
+  );
+  const generatedLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      (turn.generatedImages ?? []).map((path, index) => ({
+        src: generatedImageUrl(sessionKey, path),
+        alt: uiText("生成的图片 {0}", index + 1),
+        title: path.split("/").at(-1) || uiText("生成的图片 {0}", index + 1),
+        filename: path.split("/").at(-1),
+        workspacePath: path,
+        onOpenInWorkbench: onOpenFile ? () => onOpenFile(path, "file") : undefined
+      })),
+    [turn.generatedImages, sessionKey, onOpenFile, language]
+  );
   const metrics = turn.metrics;
   const decodeTps = metrics?.decodeTps?.toFixed(1);
   const modelsUsed = turn.modelsUsed;
@@ -203,9 +262,25 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
         <div class="turn-user-row">
           {turn.userMessage.images?.length ? (
             <div class="turn-user-images">
-              {turn.userMessage.images.map((img, idx) => (
-                <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt={uiText("附件图片 {0}", idx + 1)} />
-              ))}
+              {turn.userMessage.images.map((img, idx) => {
+                const src = `data:${img.mimeType};base64,${img.data}`;
+                const alt = uiText("附件图片 {0}", idx + 1);
+                return onPreviewImages ? (
+                  <button
+                    key={idx}
+                    type="button"
+                    class="turn-user-image-btn"
+                    onClick={() => onPreviewImages(userLightboxItems, idx)}
+                    aria-label={uiText("放大查看附件图片 {0}", idx + 1)}
+                    data-tooltip={uiText("点击放大查看")}
+                  >
+                    <img src={src} alt={alt} loading="lazy" />
+                    <span class="img-zoom-cue" aria-hidden="true"><ExpandIcon size={12} /></span>
+                  </button>
+                ) : (
+                  <img key={idx} src={src} alt={alt} loading="lazy" />
+                );
+              })}
             </div>
           ) : null}
           {userText ? (
@@ -228,8 +303,16 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
 
       {turn.generatedImages?.length ? (
         <div class="generated-images">
-          {turn.generatedImages.map((path, index) => <GeneratedImage key={path} sessionKey={sessionKey} path={path}
-            index={index} onOpen={onOpenFile ? () => onOpenFile(path, "file") : undefined} />)}
+          {turn.generatedImages.map((path, index) => (
+            <GeneratedImage
+              key={path}
+              sessionKey={sessionKey}
+              path={path}
+              index={index}
+              onPreview={onPreviewImages ? () => onPreviewImages(generatedLightboxItems, index) : undefined}
+              onOpenWorkbench={onOpenFile ? () => onOpenFile(path, "file") : undefined}
+            />
+          ))}
         </div>
       ) : null}
 
@@ -343,7 +426,16 @@ export const TurnItem = memo(function TurnItem({ cwd, sessionKey, turn, deferOff
         </div>
       ) : null}
       {turn.status !== "running" && turn.status !== "waiting_input" && (
-        <TurnFiles sessionKey={sessionKey} cwd={cwd} turn={turn} onOpenFile={onOpenFile} onOpenChanges={onOpenChanges} />
+        <TurnFiles
+          sessionKey={sessionKey}
+          cwd={cwd}
+          turn={turn}
+          onOpenFile={onOpenFile}
+          onOpenTurnDiff={onOpenTurnDiff}
+          onReviewTurn={onReviewTurn}
+          onReverted={onTurnFilesReverted}
+          onNotify={onNotify}
+        />
       )}
     </article>
   );

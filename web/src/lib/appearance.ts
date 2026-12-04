@@ -63,11 +63,11 @@ export interface FontPreset<T extends string> {
 export const UI_FONT_PRESETS: FontPreset<UiFontId>[] = [
   {
     id: "system",
-    label: "系统默认",
-    subtitle: "SF Pro / 苹方清晰无衬线",
+    label: "现代默认",
+    subtitle: "Inter 搭配苹方清晰无衬线",
     sample: "静谧编辑室 · Quiet Workbench",
     cssStack:
-      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif'
+      '"Inter Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif'
   },
   {
     id: "humanist",
@@ -104,7 +104,7 @@ export const UI_FONT_PRESETS: FontPreset<UiFontId>[] = [
   {
     id: "monospace-ui",
     label: "极客等宽",
-    subtitle: "全局跟随当前代码字体",
+    subtitle: "全局等宽代码风格（中英混排偏宽）",
     sample: "const pi = rpc('1.8.0');",
     cssStack: "var(--font-mono)"
   }
@@ -113,17 +113,17 @@ export const UI_FONT_PRESETS: FontPreset<UiFontId>[] = [
 export const MONO_FONT_PRESETS: FontPreset<MonoFontId>[] = [
   {
     id: "system-mono",
-    label: "系统等宽",
-    subtitle: "SF Mono / Cascadia",
+    label: "JetBrains Mono",
+    subtitle: "内置开发者等宽字体",
     sample: "fn run(cmd: &str) -> Result<()>",
-    cssStack: 'ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace'
+    cssStack: '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace'
   },
   {
     id: "jetbrains",
-    label: "JetBrains Mono",
-    subtitle: "如已本机安装优先生效",
+    label: "Maple / JetBrains",
+    subtitle: "优先本机 Maple / JetBrains Mono",
     sample: "const diff = a !== b && c >= 0;",
-    cssStack: '"JetBrains Mono", "Maple Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace'
+    cssStack: '"Maple Mono", "JetBrains Mono", "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Consolas, monospace'
   },
   {
     id: "fira",

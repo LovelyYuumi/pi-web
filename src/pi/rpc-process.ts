@@ -14,6 +14,7 @@ export interface PiRpcProcessOptions {
   offline?: boolean;
   approveMode?: "approve" | "no-approve";
   commandTimeoutMs?: number;
+  extraEnv?: Record<string, string>;
 }
 
 export interface RpcCommandResponse<T = unknown> {
@@ -118,7 +119,7 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       const invocation = resolvePiInvocation(this.options.piBin, args);
       const child = spawn(invocation.file, invocation.args, {
         cwd: this.options.cwd,
-        env: process.env,
+        env: this.options.extraEnv ? { ...process.env, ...this.options.extraEnv } : process.env,
         shell: false,
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"]

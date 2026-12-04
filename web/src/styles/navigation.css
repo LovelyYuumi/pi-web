@@ -11,6 +11,11 @@
   color: var(--text-muted);
 }
 
+.sidebar-new-hint {
+  margin-left: auto;
+  opacity: 0.72;
+}
+
 .sidebar-key-hint {
   white-space: nowrap;
   border: 1px solid var(--border-color);
@@ -196,14 +201,19 @@
   }
 }
 
+@container chat-header (max-width: 560px) {
+  .header-quota-title {
+    display: none;
+  }
+}
+
 @container chat-header (max-width: 445px) {
   .header-workbench-btn {
     inline-size: 34px;
     padding-inline: 0;
   }
 
-  .header-workbench-btn > span,
-  .header-quota-title {
+  .header-workbench-btn > span {
     display: none;
   }
 

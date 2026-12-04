@@ -11,7 +11,7 @@
   border-radius: 8px;
   background: var(--bg-surface);
   color: var(--text-ink);
-  font: 550 .8125rem/1.4 var(--font-sans);
+  font: 500 .8125rem/1.4 var(--font-sans);
   cursor: pointer;
 }
 .studio-select:hover { border-color: var(--focus-border); }

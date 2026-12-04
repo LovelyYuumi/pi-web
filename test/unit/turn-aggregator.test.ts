@@ -496,4 +496,26 @@ describe("TurnAggregator", () => {
     expect(loaded.metrics?.reasoningTokens).toBe(20);
     expect(loaded.metrics?.decodeTps).toBeUndefined();
   });
+
+  it("counts added lines for completed write calls on both live events and historical JSONL reloads", () => {
+    const agg = new TurnAggregator();
+    const content = "line1\r\nline2\r\nline3\r\n";
+    agg.loadFromAgentMessages([
+      { role: "user", content: "create docs", timestamp: 100 },
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "w1", name: "write", arguments: { path: "guide.md", content } },
+          { type: "toolCall", id: "w2", name: "write", arguments: { path: "empty.txt", content: "" } }
+        ],
+        timestamp: 101
+      },
+      { role: "toolResult", toolCallId: "w1", toolName: "write", isError: false, content: [], timestamp: 102 },
+      { role: "toolResult", toolCallId: "w2", toolName: "write", isError: false, content: [], timestamp: 103 }
+    ]);
+
+    const turn = agg.getTurns()[0]!;
+    expect(turn.toolCalls[0]!.fileChange).toEqual({ lines: { added: 3, removed: 0 } });
+    expect(turn.toolCalls[1]!.fileChange).toEqual({ lines: { added: 0, removed: 0 } });
+  });
 });

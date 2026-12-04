@@ -1,27 +1,27 @@
+import type { ComponentChildren } from "preact";
 import { uiText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { Turn } from "@shared/types";
+import type { Turn, TurnFileChangeSummary } from "@shared/types";
 import { ConversationRail } from "./ConversationRail";
-import { ChevronRightIcon, FileCodeIcon, FolderIcon, GitBranchIcon, TerminalIcon } from "./Icons";
 import { TurnItem } from "./TurnItem";
 import type { AnswerLink } from "../lib/answer-links";
+import type { LightboxImageItem } from "../lib/image-lightbox";
 
 interface TurnListProps {
   sessionKey: string;
   projectName: string;
   cwd: string;
   turns: Turn[];
-  onPickStarterPrompt: (text: string) => void;
-  onOpenChanges: () => void;
-  onOpenFile?: (filePath: string, type?: "file" | "diff") => void;
+  overviewSlot?: ComponentChildren;
+  hasExpandedOverview?: boolean;
+  onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
+  onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
+  onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
+  onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
+  onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
+  onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
-
-const STARTER_PROMPTS = [
-  { title: "了解项目", detail: "梳理目录结构与核心入口", prompt: "梳理这个项目的目录结构与核心入口", Icon: FileCodeIcon },
-  { title: "审查改动", detail: "检查 Git 工作区与最近改动", prompt: "检查 git status 与最近改动，列出潜在风险", Icon: GitBranchIcon },
-  { title: "运行测试", detail: "执行项目测试并定位失败原因", prompt: "运行项目测试并汇报失败原因", Icon: TerminalIcon }
-];
 
 function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -50,7 +50,21 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   });
 }
 
-export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPrompt, onOpenFile, onOpenAnswerLink, onOpenChanges }: TurnListProps) {
+export function TurnList({
+  sessionKey,
+  projectName,
+  cwd,
+  turns,
+  overviewSlot,
+  hasExpandedOverview = false,
+  onOpenFile,
+  onOpenTurnDiff,
+  onReviewTurn,
+  onTurnFilesReverted,
+  onNotify,
+  onOpenAnswerLink,
+  onPreviewImages
+}: TurnListProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
@@ -139,8 +153,9 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
   }, []);
 
   const lastTurn = turns[turns.length - 1];
+  const lastFileSig = lastTurn?.fileChanges?.map((f) => `${f.path}:${f.reverted ? 1 : 0}`).join(",") ?? "";
   const lastSignature = lastTurn
-    ? `${lastTurn.id}:${lastTurn.assistantText.length}:${lastTurn.status}:${lastTurn.toolCalls.length}:${lastTurn.liveStatusText}`
+    ? `${lastTurn.id}:${lastTurn.assistantText.length}:${lastTurn.status}:${lastTurn.toolCalls.length}:${lastTurn.liveStatusText}:${lastFileSig}`
     : "empty";
 
   useEffect(() => {
@@ -224,9 +239,13 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
 
   const deferCutoff = Math.max(0, turns.length - 6);
   const showRail = railAllowed && turns.length >= 2;
+  const [emptyPromptBefore = "", emptyPromptAfter = ""] = uiText("想在 {0} 中处理什么？", "\u0000").split("\u0000");
 
   return (
-    <div ref={wrapRef} class={`feed-wrap ${showRail ? "has-conv-rail" : ""}`}>
+    <div
+      ref={wrapRef}
+      class={`feed-wrap ${showRail ? "has-conv-rail" : ""} ${hasExpandedOverview ? "has-overview-card" : ""}`}
+    >
       {showRail ? (
         <ConversationRail
           turns={turns}
@@ -235,43 +254,28 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
         />
       ) : null}
 
+      {overviewSlot}
+
       <div ref={scrollRef} class={`feed-scroll ${turns.length ? "" : "is-empty"}`} onScroll={checkNearBottom}>
         <div class="feed-column">
           {turns.length === 0 ? (
             <section class="empty-hero" aria-labelledby="workspace-title">
-              <header class="workspace-heading">
-                <p class="workspace-path" data-tooltip={cwd}>
-                  <FolderIcon size={13} />
-                  <span class="sr-only">{uiText("工作目录 ")}</span>
-                  <span class="workspace-path-text" dir="rtl"><bdi dir="ltr">{cwd}</bdi></span>
-                </p>
-                <h1 id="workspace-title">{projectName}</h1>
-              </header>
-              <div class="starter-section">
-                <div class="starter-head">
-                  <h2 class="starter-heading">{uiText("从哪里开始？")}</h2>
-                  <p class="starter-hint" id="starter-hint">{uiText("选择一个任务填入草稿，也可以直接输入问题。")}</p>
-                </div>
-                <div class="starter-actions" role="group" aria-describedby="starter-hint" aria-label={uiText("起草任务")}>
-                  {STARTER_PROMPTS.map(({ title, detail, prompt, Icon }) => (
-                    <button
-                      key={title}
-                      type="button"
-                      class="starter-action"
-                      onClick={() => onPickStarterPrompt(uiText(prompt))}
-                    >
-                      <span class="starter-action-top">
-                        <span class="starter-icon"><Icon size={16} /></span>
-                        <ChevronRightIcon size={14} class="starter-chevron" />
-                      </span>
-                      <span class="starter-copy">
-                        <strong>{uiText(title)}</strong>
-                        <span>{uiText(detail)}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <span class="empty-hero-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M2.5 4.25h11M5.75 4.25v6.85c0 .9-.35 1.65-1.15 2.15M10.25 4.25v6.65c0 1.25.55 1.85 1.55 1.85.45 0 .85-.12 1.15-.32"
+                    stroke="currentColor"
+                    stroke-width="1.65"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+              <h1 id="workspace-title" class="empty-hero-title">
+                {emptyPromptBefore}
+                <span class="empty-hero-project" data-tooltip={cwd}>{projectName}</span>
+                {emptyPromptAfter}
+              </h1>
             </section>
           ) : (
             turns.map((turn, idx) => (
@@ -283,8 +287,12 @@ export function TurnList({ sessionKey, projectName, cwd, turns, onPickStarterPro
                 deferOffscreen={idx < deferCutoff}
                 highlighted={turn.id === highlightedTurnId}
                 onOpenFile={onOpenFile}
+                onOpenTurnDiff={onOpenTurnDiff}
+                onReviewTurn={onReviewTurn}
+                onTurnFilesReverted={onTurnFilesReverted}
+                onNotify={onNotify}
                 onOpenAnswerLink={onOpenAnswerLink}
-                onOpenChanges={onOpenChanges}
+                onPreviewImages={onPreviewImages}
               />
             ))
           )}

@@ -346,6 +346,9 @@ export class RuntimeManager {
     record.project.lastOpenedAt = Date.now();
     this.syncProjectPrimaryFolder(record);
     this.persistProjects();
+    for (const rt of this.runtimes.values()) {
+      if (rt.projectId === projectId) rt.syncAuthorizedRoots();
+    }
     return record.project;
   }
 
@@ -367,6 +370,9 @@ export class RuntimeManager {
     }
     this.syncProjectPrimaryFolder(record);
     this.persistProjects();
+    for (const rt of this.runtimes.values()) {
+      if (rt.projectId === projectId) rt.syncAuthorizedRoots();
+    }
     return record.project;
   }
 
@@ -611,7 +617,8 @@ export class RuntimeManager {
       offline: this.options.offline,
       approveMode: this.options.approveMode,
       extraSystemPrompt: this.buildExtraSystemPrompt(record.project, targetFolder.folder.path),
-      trustNotice: targetFolder.folder.trustNotice
+      trustNotice: targetFolder.folder.trustNotice,
+      getProject: () => this.projects.get(projectId)?.project
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
@@ -686,7 +693,8 @@ export class RuntimeManager {
       offline: this.options.offline,
       approveMode: this.options.approveMode,
       extraSystemPrompt: this.buildExtraSystemPrompt(record.project, ownerFolder.folder.path),
-      trustNotice: ownerFolder.folder.trustNotice
+      trustNotice: ownerFolder.folder.trustNotice,
+      getProject: () => this.projects.get(projectId)?.project
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);

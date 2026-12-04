@@ -23,7 +23,7 @@ flowchart LR
 | 能力 | 何时使用 | 额外依赖或开销 |
 | --- | --- | --- |
 | 本地工作台 | `piw` 启动或复用守护进程，打开会话时启动 Pi | 一个 Node.js 守护进程、浏览器静态资源、活跃会话的 Pi RPC 子进程。模型目录和某些设置检查也会短暂启动独立子进程。 |
-| 内置 Pi 适配 | 正常 Web 会话显式加载生图和 Antigravity 策略扩展 | 两个随包提供的脚本在 Pi 内运行。生图调用和 Antigravity 模型须满足各自的配置条件。 |
+| 内置 Pi 适配 | 正常 Web 会话显式加载生图、Antigravity 策略与轮次文件追踪扩展（后者含 `--offline` 模式） | 三个随包提供的脚本在 Pi 内运行。文件追踪扩展仅写入会话私有临时目录，不写入原生 JSONL。 |
 | Provider 额度 | 工作台读取额度时按凭据、可用接口和缓存状态查询 | 本地 JSONL 用量统计，部分 Provider 的网络查询或专用 CLI 子进程。 |
 | 交互 Shell 和 Pi TUI | 打开交互 Shell 或请求 TUI 接管时 | 统一 PTY 层 `src/platform/pty.ts`：优先使用可选依赖 `@lydell/node-pty`（Windows ConPTY、macOS、Linux 均有预编译包，无需 Python），macOS 和 Linux 上缺失时回退到 `python3` PTY 桥；两者都不可用时终端入口显示原因，不影响对话和工作台。可用 `PI_WEB_PTY_BACKEND=node-pty\|python3\|none` 强制指定。项目 Shell 或 Pi TUI 子进程按需启动，前端终端模块按需加载。 |
 | 网页阅读器 | 在工作台打开公开网页链接时 | 后端抓取正文并解析，使用随包分发的 `@mozilla/readability` 和 `linkedom`。 |
@@ -51,7 +51,7 @@ flowchart LR
 | 工作目录与上下文 | 启动 Pi 时选择当前工作目录。新版 Web 会话为同一项目中的其他目录通过 `--append-system-prompt` 提供路径上下文。工作台在已登记目录之间切换。 |
 | 重新启动与移除 | 移除项目会在工作台持久化移除记录。目录若也登记在其他项目中，直接运行 `piw` 仍可打开那个项目。可通过「添加项目」或 `piw .` 显式加回该目录。 |
 | 历史、命名、搜索与恢复 | 扫描 Pi 原生 JSONL，用会话名或首条消息生成列表。点击顶栏会话标题可重命名，名称通过 Pi RPC 保存。侧栏可搜索项目名、目录、会话标题和首条消息。共享会话目录按 `cwd` 归属筛选，恢复时把对应文件交给 Pi。 |
-| 新会话和草稿 | 新会话可以选工作目录，空白页提供了解项目、审查改动、运行测试三类可编辑提问。未发出的文字与附件暂存在当前网页，切会话可找回，刷新或关闭网页会清空这类草稿。Pi 在有会话内容时写入原生文件。 |
+| 新会话和草稿 | 新会话可以选工作目录，空会话页展示当前工作区名称（悬停可查看完整目录路径），直接在底部输入框开始对话。未发出的文字与附件暂存在当前网页，切会话可找回，刷新或关闭网页会清空这类草稿。Pi 在有会话内容时写入原生文件。 |
 | 归档、恢复和删除 | 「归档会话」将原始 `.jsonl` 移至会话目录下的 `.pi-studio-archive/`，恢复时移回原目录。「删除会话」经确认后直接删除对应的 `.jsonl`。旧版 `.pi-studio-trash/` 中的记录可从同一归档入口管理，文件在操作前保留原位。 |
 | 复制会话 | 对会话调用 Pi 原生 RPC `clone` 建立副本，源文件继续保存原会话。复制使用临时离线 Pi 进程，关闭扩展和 MCP，然后在工作台打开新会话。 |
 | 加载和卸载 | 侧栏由服务端进程状态显示「已加载」或「未加载」，运行和等待输入时显示对应状态。打开会话或点「加载会话」会启动 Pi。空闲时点「卸载会话」可释放 Pi RPC 进程，保留原生 JSONL。后台空闲回收使用同样的进程退出路径。 |
@@ -75,7 +75,8 @@ flowchart LR
 
 - **概览、文件树和预览**。概览展示项目目录和 Git 状态。按目录浏览并查看文本、Markdown 或支持的图片。回答或工具输出里的工作区文件路径可打开对应页签，并在具备行号时跳转。服务端检查目录归属与符号链接目标，对预览大小设限。普通文本最多预览前 512 KiB，普通图片上限为 4 MiB，生成图片上限为 16 MiB。 [工作台](web/src/components/WorkbenchPane.tsx) · [文件定位](web/src/lib/answer-links.ts) · [工作区读取](src/server/workspace-inspector.ts)
 - **在文件管理器中显示**。文件树行菜单和右键在 macOS、Windows、Linux 上都可触发，菜单文字按服务端所在系统显示为「在访达中打开」「在资源管理器中显示」或「在文件管理器中打开」。后端检查已登记的项目目录、相对路径和符号链接归属（Windows 上盘符大小写不敏感），再按系统调用 `open`（macOS）、`explorer.exe /select,`（Windows）或 D-Bus `FileManager1.ShowItems`、`xdg-open`（Linux）。 [菜单入口](web/src/components/WorkbenchFileRow.tsx) · [本地操作](src/platform/fs-ui.ts) · [能力接口](src/server/http-server.ts)
-- **Git 状态与本轮修改**。从各关联目录读取 Git 状态和当前差异，覆盖已暂存、未暂存和未跟踪文件。回答末尾把本轮成功的 `edit`、`write` 按文件汇总，可标记已查看、打开文件、查看记录的编辑差异和当前工作区差异。增删行数来自有可靠依据的工具记录。实时已确认同一物理文件的别名可以合并，历史按记录路径归组。命令产生的改动可从本轮 Shell 入口核对 Git 状态。 [本轮修改](web/src/components/TurnFiles.tsx) · [工具记录](src/server/turn-aggregator.ts) · [Git 读取](src/server/workspace-inspector.ts)
+- **对话与会话文件变更快照、连续审查视图与安全撤销**。内置 Pi 扩展 [`turn-file-tracker.mjs`](extensions/turn-file-tracker.mjs) 在 `tool_call` 写盘前（`edit` / `write`）与首次 Shell 调用（`bash` / `powershell`）时将改前快照（`openSync(O_NOFOLLOW)` 单描述符读取、捕获 POSIX 权限位，跳过符号链接及非常规文件）与预存脏文件哈希及 `headCommit` 基线写入会话私有临时目录（`PI_STUDIO_TURN_SNAPSHOT_DIR`，绝不污染 `~/.pi/agent/sessions/*.jsonl`），严格校验动态同步的 `authorized-roots.json` 固定根目录真实路径、`PI_STUDIO_RUN_EPOCH` 进程代次与符号链接逃逸，单文件上限 2 MiB、单会话缓存上限 16 MiB（空闲回收 `reclaimed` 期间保留于内存）。服务端由纯 TypeScript Unified Diff 引擎 [`turn-diff.ts`](src/server/turn-diff.ts) 计算同轮及跨轮聚合后的净差异 `+N -M`（`sessionFileChanges` 并补齐经 `recordedAt` / `ctimeMs` 核验的历史 `write` 行数统计），**Git（含轮内 `git commit`、`git rm --cached`）与非 Git 目录**均可在工作台查看真实行号高亮 Diff；Diff 接口永久 `403` 拦截 `auth.json` / `mcp-auth.json`，对 `mcp.json`、`models.json` 与 `.env*` 展示文本自动脱敏并在服务端保留原始字节用于精确还原。每轮底部采用默认折叠的单行变更摘要卡配一键「审查」按钮，右侧工作台「变更」页签支持「本会话 / Git 工作区」切换、文件类型徽标清单及上/下一个连续 Diff 审阅（对应 `GET /api/sessions/:key/session-diff` 与 `GET /api/sessions/:key/turns/:turnId/diff`），工作台关闭时宽屏右上角提供可隐藏的悬浮「概览」迷你卡（记住显隐偏好）；回滚接口 `POST /api/sessions/:key/turns/:turnId/revert` 对 `write`/`edit` 修改支持严格选择器校验、会话级写互斥保护、两阶段预检与保留 POSIX 权限位的同目录原子写回（含 `afterHash` 冲突检测，`409` 拒绝外部后续修改；纯 `bash`/`powershell` Git 推断改动与多轮压缩歧义场景仅作只读审查 `revertible: false`，压缩后按 `toolCallIds` 严格 `1:1` 重建轮次映射）。无真实文件改动的只读命令轮次保持零噪音。 [本轮修改卡片](web/src/components/TurnFiles.tsx) · [悬浮概览卡片](web/src/components/SessionOverviewCard.tsx) · [快照存储](src/server/turn-file-store.ts) · [Git 工作区读取](src/server/workspace-inspector.ts)
+- **全屏图片灯箱预览（`ImageLightbox`）**。对话中已发送的用户图片、输入框待发送缩略图、AI 生成图片与工作台图片预览统一在原生 Top-Layer `<dialog>` 中打开，支持 `25%–500%` 滚轮/按钮缩放、`1:1` 原图与适应窗口切换、平移拖拽、同组左右切换、Safari 同步剪贴板复制、原图下载与跳回工作台定位。 [图片灯箱](web/src/components/ImageLightbox.tsx) · [辅助工具](web/src/lib/image-lightbox.ts)
 - **公开网页阅读器**。链接可在工作台标签页打开，支持历史前进后退、刷新、页内链接和在浏览器打开。后端获取公开 `http` 或 `https` 页面并抽取正文，呈现标题、段落、列表、表格、链接和代码块等结构。页面数据以文本和结构化节点返回。登录、表单和依赖网页脚本的交互通过原浏览器完成。阅读器独立于「网页工具」开关，适用的地址和请求限制在下文说明。 [网页预览服务](src/server/web-page-preview.ts) · [网页阅读器](web/src/components/WorkbenchPagePreview.tsx)
 - **会话同步控制台**。终端页可显示同一会话的消息、斜杠命令和工具日志，输入仍进入当前 Pi RPC 会话。控制台保留各会话尚未发送的输入。 [终端界面](web/src/components/TerminalPanel.tsx)
 - **交互 Shell 和 Pi TUI**。通过统一 PTY 层（`@lydell/node-pty`，macOS 和 Linux 可回退到 `python3`）和 `@xterm/xterm` 承载项目 Shell，Windows 上依次选用 `pwsh`、`powershell`、Git Bash、`cmd`，支持调整尺寸和 64 KiB 输出回放。空闲会话可以从 Web 移交给 Pi TUI，退出或归还后，工作台重建 RPC 进程并读取同一原生会话。PTY 与会话按项目及工作目录复用或切换。工作台内停靠、拖出、最小化和悬浮缩放均可保留当前连接。 [PTY 管理](src/server/terminal-manager.ts) · [会话交接](src/server/session-runtime.ts) · [终端界面](web/src/components/TerminalPanel.tsx)
@@ -103,6 +104,7 @@ flowchart LR
 | --- | --- |
 | [`agent-setup.js`](extensions/agent-setup.js) | 仅在 Web 发起第三方账号连接或检查时，显式载入临时 `--no-session` Pi RPC 子进程。调用该扩展注册的认证流程并读取模型目录，专用结果管道仅回传状态与模型信息。 |
 | [`antigravity-policy.mjs`](extensions/antigravity-policy.mjs) | 正常 Web 会话显式载入，过滤 Antigravity 模型，并在已加载对应 Provider 时设置会话级普通审批。后端也在发请求前检查策略。 |
+| [`turn-file-tracker.mjs`](extensions/turn-file-tracker.mjs) | 所有 Web 会话（含 `--offline`）显式载入，读取动态同步的 `authorized-roots.json` 固定根目录真实路径，在 `tool_call` 写盘前通过 `openSync(O_NOFOLLOW)` 单描述符读取 `write`/`edit` 改前快照与 POSIX 权限位（跳过符号链接/非常规文件），并在首次 `bash`/`powershell` 时记录 Git 工作区脏文件基线与 `headCommit`（加盖 `PI_STUDIO_RUN_EPOCH` 进程代次，仅写本机私有临时目录，不写入会话 JSONL）。 |
 | [`qoder/index.js`](extensions/qoder/index.js) 与辅助模块 | 用户接入后同步到 `<agent-dir>/extensions/pi-studio-qoder/`，同一配置下的命令行和 Web 都可加载 `qoder-acp` Provider。`cli.mjs` 负责 CLI 查找与登录，`acp.mjs` 负责协议、模型与权限选项，`web-tools.mjs` 和 `filtered-web-mcp.mjs` 负责受限的网页工具转接。 |
 | [`image-generation.js`](extensions/image-generation.js) | 正常 Web 会话显式载入，注册 `generate_image`、`/generate-image` 及内部取消命令 `/cancel-image`，回传进度与结果。打开生图设置时，临时 Pi 运行同一脚本的模型目录探测模式。 |
 | [`codex-image.mjs`](extensions/codex-image.mjs) 与 [`image-mcp.mjs`](extensions/image-mcp.mjs) | 生图扩展的两个辅助模块。前者对接本机 Codex App Server，后者为支持 HTTP MCP 的 Qoder ACP 会话提供受限的本机生图入口。 |
@@ -140,6 +142,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 | 位置 | 内容 |
 | --- | --- |
 | `<state-dir>` | 守护进程状态、启动锁、控制令牌、日志、项目登记和托管 Pi。通过 `PI_WEB_STATE_DIR` 指定。 |
+| `os.tmpdir()/pi-studio-snap-*` | 每个活跃 Web 会话的私有写前文件快照临时目录，随会话关闭自动清理，绝不写入 Pi 原生 `.jsonl`。 |
 | `<agent-dir>` 与会话目录 | Pi 的认证、模型与设置、MCP、用户扩展及原生会话。Pi Studio 在对应操作触发后同步配置、安装扩展或移动原生会话文件。通过 `--agent-dir` 或 `PI_CODING_AGENT_DIR` 选择 Pi 配置目录。 |
 | `<agent-dir>/pi-studio/` | 本机托管的 Qoder CLI、网页工具版本目录及 `image-generation.json` 生图选择。 |
 | 工作目录 | 由所选 Agent 和实际工具写入项目。生图文件放在 `.pi-studio-images/`。 |

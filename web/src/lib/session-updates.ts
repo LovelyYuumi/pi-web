@@ -31,6 +31,7 @@ export function applySessionEvent(current: SessionSnapshot | null, event: WsServ
       }
       return {
         ...current, seq, turns,
+        ...(event.sessionFileChanges !== undefined ? { sessionFileChanges: event.sessionFileChanges } : {}),
         statusLabel: event.statusLabel,
         isStreaming: event.isStreaming,
         isCompacting: event.isCompacting,

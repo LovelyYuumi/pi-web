@@ -1,4 +1,13 @@
-import { uiText, useLanguage } from "../lib/i18n";
+import { serverText, uiText, useLanguage } from "../lib/i18n";
+import {
+  deriveSessionFileChanges,
+  executeTurnFileRevert,
+  fileTypeTag,
+  getTurnDisplayFileChanges,
+  splitDisplayPath,
+  summarizeChangeTotals,
+  turnFileStatusBadge
+} from "../lib/turn-file-ui";
 import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
 import { memo } from "preact/compat";
@@ -9,6 +18,8 @@ import type {
   GitFolderStatus,
   RegisteredProject,
   SessionSnapshot,
+  TurnFileChangeSummary,
+  TurnFileDiffResponse,
   WorkspaceFilePreview,
   WorkspaceTreeEntry
 } from "@shared/types";
@@ -17,17 +28,22 @@ import {
   fetchProjectGit,
   fetchProjectGitDiff,
   fetchProjectTree,
+  fetchSessionFileDiff,
+  fetchTurnFileDiff,
   revealProjectEntry
 } from "../lib/api";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
+import type { LightboxImageItem } from "../lib/image-lightbox";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
 import {
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
   CopyIcon,
+  ExpandIcon,
   FileCodeIcon,
   FolderIcon,
   GitBranchIcon,
@@ -38,20 +54,32 @@ import {
   RefreshIcon,
   FolderTreeIcon,
   StarIcon,
-  TerminalIcon
+  TerminalIcon,
+  UndoIcon
 } from "./Icons";
+
+export interface TurnDiffTabTarget {
+  sessionKey: string;
+  turnId: string;
+  rawPath: string;
+  folderId?: string;
+  relPath?: string;
+}
 
 export type WorkbenchOpenRequest =
   | { type: "file" | "diff"; projectId: string; folderId: string; relPath: string; line?: number; seq: number }
+  | ({ type: "turn-diff"; projectId: string; seq: number } & TurnDiffTabTarget)
+  | { type: "review"; projectId: string; sessionKey: string; scope: "turn" | "session"; turnId?: string; focusPath?: string; seq: number }
   | { type: "page"; url: string; label: string; seq: number }
-  | { type: "terminal" | "changes"; seq: number };
+  | { type: "terminal" | "changes" | "files"; seq: number };
 
 export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff" | "page";
+  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff" | "turn-diff" | "page";
   label: string;
   folderId?: string;
   relPath?: string;
+  turnDiff?: TurnDiffTabTarget;
   line?: number;
   url?: string;
 }
@@ -60,8 +88,11 @@ interface WorkbenchPaneProps {
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
   onError: (message: string) => void;
+  onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   openRequest: WorkbenchOpenRequest | null;
   onRequestHandled: (seq: number) => void;
+  workspaceRefreshSeq?: number;
+  onTurnFilesReverted?: () => void;
   terminalDockMode: "pinned" | "unpinned";
   terminalActive: boolean;
   onPinTerminal: () => void;
@@ -70,6 +101,7 @@ interface WorkbenchPaneProps {
   onManageProject: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
   onClosePane: () => void;
+  onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
 const PINNED_TABS: WorkbenchTab[] = [
@@ -92,7 +124,17 @@ function formatBytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const FilePreview = memo(function FilePreview({ file, sourceMode, line }: { file: WorkspaceFilePreview; sourceMode: boolean; line?: number }) {
+const FilePreview = memo(function FilePreview({
+  file,
+  sourceMode,
+  line,
+  onPreviewImage
+}: {
+  file: WorkspaceFilePreview;
+  sourceMode: boolean;
+  line?: number;
+  onPreviewImage?: (file: WorkspaceFilePreview) => void;
+}) {
   useLanguage();
   const target = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -108,7 +150,20 @@ const FilePreview = memo(function FilePreview({ file, sourceMode, line }: { file
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制或超大文件（")}{formatBytes(file.size)}{uiText("），无法在文本工作台预览。")}</div>
       ) : file.kind === "image" && file.dataUrl ? (
         <div class="wb-image-stage">
-          <img src={file.dataUrl} alt={file.name} />
+          {onPreviewImage ? (
+            <button
+              type="button"
+              class="wb-image-preview-btn"
+              onClick={() => onPreviewImage(file)}
+              aria-label={uiText("放大查看 {0}", file.name)}
+              data-tooltip={uiText("点击放大查看")}
+            >
+              <img src={file.dataUrl} alt={file.name} />
+              <span class="img-zoom-cue" aria-hidden="true"><ExpandIcon size={13} /></span>
+            </button>
+          ) : (
+            <img src={file.dataUrl} alt={file.name} />
+          )}
         </div>
       ) : file.kind === "markdown" && !sourceMode ? (
         <div class="wb-md-preview">
@@ -128,34 +183,120 @@ const FilePreview = memo(function FilePreview({ file, sourceMode, line }: { file
   );
 });
 
-const DiffPreview = memo(function DiffPreview({ diff }: { diff: GitFileDiffResponse }) {
+interface ParsedDiffLine {
+  cls: "diff-hunk" | "diff-meta" | "diff-add" | "diff-del" | "diff-ctx";
+  oldNo: string;
+  newNo: string;
+  text: string;
+}
+
+function parseDiffLines(diffText: string): ParsedDiffLine[] {
+  const rawLines = diffText.split("\n");
+  const out: ParsedDiffLine[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  let oldRem = 0;
+  let newRem = 0;
+  let inHunk = false;
+
+  for (const line of rawLines) {
+    const hunkMatch = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line);
+    if (hunkMatch) {
+      oldLine = Number(hunkMatch[1]);
+      oldRem = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
+      newLine = Number(hunkMatch[3]);
+      newRem = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
+      inHunk = true;
+      out.push({ cls: "diff-hunk", oldNo: "··", newNo: "··", text: line });
+      if (oldRem === 0 && newRem === 0) inHunk = false;
+      continue;
+    }
+
+    if (inHunk && (oldRem > 0 || newRem > 0)) {
+      if (line === "\\ No newline at end of file") {
+        out.push({ cls: "diff-meta", oldNo: "", newNo: "", text: line });
+        continue;
+      }
+      if (line.startsWith("+")) {
+        out.push({ cls: "diff-add", oldNo: "", newNo: String(newLine++), text: line });
+        if (newRem > 0) newRem--;
+        if (oldRem === 0 && newRem === 0) inHunk = false;
+        continue;
+      }
+      if (line.startsWith("-")) {
+        out.push({ cls: "diff-del", oldNo: String(oldLine++), newNo: "", text: line });
+        if (oldRem > 0) oldRem--;
+        if (oldRem === 0 && newRem === 0) inHunk = false;
+        continue;
+      }
+      out.push({ cls: "diff-ctx", oldNo: String(oldLine++), newNo: String(newLine++), text: line });
+      if (oldRem > 0) oldRem--;
+      if (newRem > 0) newRem--;
+      if (oldRem === 0 && newRem === 0) inHunk = false;
+      continue;
+    }
+
+    inHunk = false;
+    if (
+      line.startsWith("+++") ||
+      line.startsWith("---") ||
+      line.startsWith("diff ") ||
+      line.startsWith("index ") ||
+      line.startsWith("new file ") ||
+      line.startsWith("deleted file ")
+    ) {
+      out.push({ cls: "diff-meta", oldNo: "", newNo: "", text: line });
+      continue;
+    }
+
+    // Pi display-style recorded edit lines (`+12 code` / `-12 code` / ` 12 ctx`)
+    const piLine = /^([+-])\s*(\d+)\s(.*)$/.exec(line);
+    if (piLine) {
+      out.push({
+        cls: piLine[1] === "+" ? "diff-add" : "diff-del",
+        oldNo: piLine[1] === "-" ? piLine[2]! : "",
+        newNo: piLine[1] === "+" ? piLine[2]! : "",
+        text: line
+      });
+      continue;
+    }
+    out.push({ cls: line === "..." ? "diff-hunk" : "diff-ctx", oldNo: "", newNo: "", text: line });
+  }
+  return out;
+}
+
+const DiffPreview = memo(function DiffPreview({
+  diff,
+  note,
+  emptyMessage
+}: {
+  diff: { diff: string; isBinary: boolean; truncated?: boolean };
+  note?: string;
+  emptyMessage?: string;
+}) {
   useLanguage();
+  const lines = useMemo(() => (diff.diff.trim() ? parseDiffLines(diff.diff) : []), [diff.diff]);
   return (
     <div class="wb-preview-scroll">
+      {note ? <div class="wb-truncation-note">{note}</div> : null}
+      {diff.truncated ? (
+        <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div>
+      ) : null}
       {diff.isBinary ? (
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制文件变更，不支持文本 Diff。")}</div>
-      ) : !diff.diff.trim() ? (
-        <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("当前文件没有未提交的文本差异。")}</div>
+      ) : lines.length === 0 ? (
+        <div class="wb-empty-note" style={{ padding: "20px" }}>
+          {emptyMessage || uiText("当前文件没有未提交的文本差异。")}
+        </div>
       ) : (
         <div class="wb-diff-viewer">
-          {diff.diff.split("\n").map((line, idx) => {
-            const cls =
-              line.startsWith("@@")
-                ? "diff-hunk"
-                : line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ")
-                  ? "diff-meta"
-                  : line.startsWith("+")
-                    ? "diff-add"
-                    : line.startsWith("-")
-                      ? "diff-del"
-                      : "diff-ctx";
-            return (
-              <div key={idx} class={`wb-diff-line ${cls}`}>
-                <span class="wb-line-no">{idx + 1}</span>
-                <span class="wb-line-code">{line || "\u00A0"}</span>
-              </div>
-            );
-          })}
+          {lines.map((row, idx) => (
+            <div key={idx} class={`wb-diff-line ${row.cls}`}>
+              <span class="wb-line-no wb-diff-old-no">{row.oldNo}</span>
+              <span class="wb-line-no wb-diff-new-no">{row.newNo}</span>
+              <span class="wb-line-code">{row.text || "\u00A0"}</span>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -166,8 +307,11 @@ export function WorkbenchPane({
   project,
   snapshot,
   onError,
+  onNotify,
   openRequest,
   onRequestHandled,
+  workspaceRefreshSeq = 0,
+  onTurnFilesReverted,
   terminalDockMode,
   terminalActive,
   onPinTerminal,
@@ -175,7 +319,8 @@ export function WorkbenchPane({
   onTerminalSlotRectChange,
   onManageProject,
   onNewSessionInFolder,
-  onClosePane
+  onClosePane,
+  onPreviewImages
 }: WorkbenchPaneProps) {
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("overview");
@@ -194,12 +339,128 @@ export function WorkbenchPane({
   // Preview caches keyed by tabId
   const [filePreviews, setFilePreviews] = useState<Record<string, WorkspaceFilePreview>>({});
   const [diffPreviews, setDiffPreviews] = useState<Record<string, GitFileDiffResponse>>({});
+  const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
   const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>({});
+  const [revertingTabId, setRevertingTabId] = useState("");
   const [copiedId, setCopiedId] = useState("");
   const latestImage = snapshot.turns.at(-1)?.generatedImages?.at(-1);
   const lastTreeImage = useRef(latestImage);
+
+  // Continuous Review state inside the Changes tab
+  const sessionChanges = useMemo(() => deriveSessionFileChanges(snapshot), [snapshot]);
+  const [changesScope, setChangesScope] = useState<"session" | "git">(() =>
+    sessionChanges.length > 0 ? "session" : "git"
+  );
+  const [reviewTurnId, setReviewTurnId] = useState<string | null>(null);
+  const [selectedReviewPath, setSelectedReviewPath] = useState<string>("");
+  const [reviewDiffEntry, setReviewDiffEntry] = useState<{ key: string; diff: TurnFileDiffResponse } | null>(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewReverting, setReviewReverting] = useState(false);
+  const reviewFetchSeqRef = useRef(0);
+  const tabRefreshSeqRef = useRef<Record<string, number>>({});
+
+  const reviewList = useMemo<Array<TurnFileChangeSummary & { latestTurnId?: string; turnCount?: number }>>(() => {
+    if (reviewTurnId) {
+      const turn = snapshot.turns.find((t) => t.id === reviewTurnId);
+      return turn ? getTurnDisplayFileChanges(turn, snapshot.cwd) : [];
+    }
+    return sessionChanges;
+  }, [reviewTurnId, snapshot.turns, snapshot.cwd, sessionChanges]);
+
+  const selectedReviewIdx = useMemo(() => {
+    if (reviewList.length === 0) return -1;
+    const idx = reviewList.findIndex((item) => item.path === selectedReviewPath);
+    return idx >= 0 ? idx : 0;
+  }, [reviewList, selectedReviewPath]);
+
+  const selectedReviewItem = selectedReviewIdx >= 0 ? reviewList[selectedReviewIdx]! : null;
+  const selectedReviewKey = selectedReviewItem
+    ? (selectedReviewItem.folderId && selectedReviewItem.relPath
+        ? `${selectedReviewItem.folderId}:${selectedReviewItem.relPath}`
+        : selectedReviewItem.path)
+    : "";
+  const currentReviewKey = selectedReviewItem
+    ? `${snapshot.sessionKey}::${reviewTurnId || "session"}::${selectedReviewKey}`
+    : "";
+  const currentReviewKeyRef = useRef(currentReviewKey);
+  currentReviewKeyRef.current = currentReviewKey;
+  const activeReviewDiff = reviewDiffEntry && reviewDiffEntry.key === currentReviewKey ? reviewDiffEntry.diff : null;
+  const reviewTotals = useMemo(() => summarizeChangeTotals(reviewList), [reviewList]);
+
+  useEffect(() => {
+    reviewFetchSeqRef.current++;
+    setReviewTurnId(null);
+    setSelectedReviewPath("");
+    setReviewDiffEntry(null);
+    setReviewError("");
+    setReviewLoading(false);
+    setReviewReverting(false);
+    setChangesScope(sessionChanges.length > 0 ? "session" : "git");
+  }, [snapshot.sessionKey]);
+
+  const resolvedReviewRef = useMemo(() => {
+    if (!project || !selectedReviewItem) return null;
+    if (selectedReviewItem.folderId && selectedReviewItem.relPath) {
+      return { folderId: selectedReviewItem.folderId, relPath: selectedReviewItem.relPath };
+    }
+    const wf = workspaceFile(project, snapshot.cwd, selectedReviewItem.path);
+    return wf ? { folderId: wf.folder.folderId, relPath: wf.relPath } : null;
+  }, [project, snapshot.cwd, selectedReviewItem]);
+
+  const loadReviewDiff = useCallback(
+    async (item: TurnFileChangeSummary, turnId: string | null) => {
+      const seq = ++reviewFetchSeqRef.current;
+      const itemKey = item.folderId && item.relPath ? `${item.folderId}:${item.relPath}` : item.path;
+      const reqKey = `${snapshot.sessionKey}::${turnId || "session"}::${itemKey}`;
+      setReviewDiffEntry(null);
+      setReviewLoading(true);
+      setReviewError("");
+      const hint =
+        item.folderId && item.relPath
+          ? { folderId: item.folderId, relPath: item.relPath }
+          : undefined;
+      try {
+        const res = turnId
+          ? await fetchTurnFileDiff(snapshot.sessionKey, turnId, item.path, hint)
+          : await fetchSessionFileDiff(snapshot.sessionKey, item.path, hint);
+        if (seq !== reviewFetchSeqRef.current) return;
+        setReviewDiffEntry({ key: reqKey, diff: res });
+      } catch (err) {
+        if (seq !== reviewFetchSeqRef.current) return;
+        setReviewDiffEntry(null);
+        setReviewError(err instanceof Error ? err.message : uiText("加载 Diff 失败"));
+      } finally {
+        if (seq === reviewFetchSeqRef.current) {
+          setReviewLoading(false);
+        }
+      }
+    },
+    [snapshot.sessionKey]
+  );
+
+  useEffect(() => {
+    if (activeTabId !== "changes" || changesScope !== "session" || !selectedReviewItem) {
+      return;
+    }
+    void loadReviewDiff(selectedReviewItem, reviewTurnId);
+  }, [
+    activeTabId,
+    changesScope,
+    reviewTurnId,
+    selectedReviewItem?.path,
+    selectedReviewItem?.kind,
+    selectedReviewItem?.added,
+    selectedReviewItem?.removed,
+    selectedReviewItem?.reverted,
+    selectedReviewItem?.latestTurnId,
+    selectedReviewItem?.turnCount,
+    selectedReviewItem?.revision,
+    workspaceRefreshSeq,
+    loadReviewDiff
+  ]);
 
   const loadTreeNode = useCallback(async (projectId: string, folderId: string, relPath: string) => {
     const key = `${folderId}:${relPath}`;
@@ -307,14 +568,128 @@ export function WorkbenchPane({
     [project]
   );
 
+  const openTurnDiffTab = useCallback(
+    async (target: TurnDiffTabTarget) => {
+      if (!project) return;
+      const tabId = `turn-diff:${target.sessionKey}:${target.turnId}:${target.rawPath}`;
+      const baseName = (target.relPath || target.rawPath).split("/").pop() || target.rawPath;
+      setDynamicTabs((prev) =>
+        prev.some((t) => t.id === tabId)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: tabId,
+                kind: "turn-diff" as const,
+                label: `${baseName} (${uiText("变更")})`,
+                folderId: target.folderId,
+                relPath: target.relPath,
+                turnDiff: target
+              }
+            ].slice(-8)
+      );
+      setActiveTabId(tabId);
+      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
+      setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
+      try {
+        const res = await fetchTurnFileDiff(
+          target.sessionKey,
+          target.turnId,
+          target.rawPath,
+          target.folderId && target.relPath ? { folderId: target.folderId, relPath: target.relPath } : undefined
+        );
+        setTurnDiffPreviews((prev) => ({ ...prev, [tabId]: res }));
+      } catch (err) {
+        setTabErrors((prev) => ({
+          ...prev,
+          [tabId]: err instanceof Error ? err.message : uiText("加载本轮 Diff 失败")
+        }));
+      } finally {
+        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+      }
+    },
+    [project]
+  );
+
+  // Refresh Git badge, loaded tree nodes, and cached previews silently without stealing tab focus.
+  useEffect(() => {
+    if (!workspaceRefreshSeq || !project) return;
+    void refreshGit(project.projectId);
+    for (const key of Object.keys(treeCache)) {
+      const colon = key.indexOf(":");
+      if (colon > 0) {
+        void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1));
+      }
+    }
+    for (const tab of dynamicTabs) {
+      if (tab.kind === "file" && tab.folderId && tab.relPath && (filePreviews[tab.id] || tabErrors[tab.id])) {
+        const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
+        void fetchProjectFile(project.projectId, tab.folderId, tab.relPath)
+          .then((preview) => {
+            if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
+            setFilePreviews((prev) => ({ ...prev, [tab.id]: preview }));
+            setTabErrors((prev) => (prev[tab.id] ? { ...prev, [tab.id]: "" } : prev));
+          })
+          .catch((err) => {
+            if (tabRefreshSeqRef.current[tab.id] !== reqSeq) return;
+            setFilePreviews((prev) => {
+              if (!prev[tab.id]) return prev;
+              const next = { ...prev };
+              delete next[tab.id];
+              return next;
+            });
+            setTabErrors((prev) => ({
+              ...prev,
+              [tab.id]: err instanceof Error ? err.message : uiText("文件已删除或不可读取")
+            }));
+          });
+      } else if (tab.kind === "diff" && tab.folderId && tab.relPath && diffPreviews[tab.id]) {
+        const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
+        void fetchProjectGitDiff(project.projectId, tab.folderId, tab.relPath)
+          .then((res) => {
+            if (tabRefreshSeqRef.current[tab.id] === reqSeq) {
+              setDiffPreviews((prev) => ({ ...prev, [tab.id]: res }));
+            }
+          })
+          .catch(() => {});
+      } else if (tab.kind === "turn-diff" && tab.turnDiff && turnDiffPreviews[tab.id]) {
+        const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
+        const td = tab.turnDiff;
+        void fetchTurnFileDiff(
+          td.sessionKey,
+          td.turnId,
+          td.rawPath,
+          td.folderId && td.relPath ? { folderId: td.folderId, relPath: td.relPath } : undefined
+        )
+          .then((res) => {
+            if (tabRefreshSeqRef.current[tab.id] === reqSeq) {
+              setTurnDiffPreviews((prev) => ({ ...prev, [tab.id]: res }));
+            }
+          })
+          .catch(() => {});
+      }
+    }
+  }, [workspaceRefreshSeq]);
+
   // Handle external open requests (e.g. clicking file chip inside chat turns or Cmd+J terminal)
   useEffect(() => {
     if (!openRequest) return;
     onRequestHandled(openRequest.seq);
     if ("projectId" in openRequest && openRequest.projectId !== project?.projectId) return;
-    if (openRequest.type === "terminal" || openRequest.type === "changes") {
+    if (openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files") {
       setActiveTabId(openRequest.type);
-      if (openRequest.type === "changes" && project) void refreshGit(project.projectId);
+      if (openRequest.type === "changes") {
+        if (project) void refreshGit(project.projectId);
+        if (sessionChanges.length > 0) setChangesScope("session");
+      }
+      return;
+    }
+    if (openRequest.type === "review") {
+      setActiveTabId("changes");
+      setChangesScope("session");
+      setReviewTurnId(openRequest.scope === "turn" ? (openRequest.turnId || null) : null);
+      setSelectedReviewPath(openRequest.focusPath || "");
+      if (project) void refreshGit(project.projectId);
       return;
     }
     if (openRequest.type === "page") {
@@ -328,6 +703,14 @@ export function WorkbenchPane({
       void openFileTab(openRequest.folderId, openRequest.relPath, openRequest.line);
     } else if (openRequest.type === "diff") {
       void openDiffTab(openRequest.folderId, openRequest.relPath);
+    } else if (openRequest.type === "turn-diff") {
+      void openTurnDiffTab({
+        sessionKey: openRequest.sessionKey,
+        turnId: openRequest.turnId,
+        rawPath: openRequest.rawPath,
+        folderId: openRequest.folderId,
+        relPath: openRequest.relPath
+      });
     }
   }, [openRequest?.seq]);
 
@@ -487,6 +870,7 @@ export function WorkbenchPane({
   const absoluteImagePath = activeFile?.kind === "image" && fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined;
   const copyableFileValue = absoluteImagePath ?? activeFile?.content;
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
+  const activeTurnDiff = activeTab.kind === "turn-diff" ? turnDiffPreviews[activeTab.id] : undefined;
 
   return (
     <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
@@ -518,8 +902,8 @@ export function WorkbenchPane({
                   <TerminalIcon size={13} />
                 )}
                 <span class="wb-tab-label">{uiText(tab.label)}</span>
-                {tab.kind === "changes" && totalGitChanges > 0 ? (
-                  <span class="wb-tab-badge">{totalGitChanges}</span>
+                {tab.kind === "changes" && (sessionChanges.length > 0 || totalGitChanges > 0) ? (
+                  <span class="wb-tab-badge">{sessionChanges.length > 0 ? sessionChanges.length : totalGitChanges}</span>
                 ) : null}
                 {tab.kind === "terminal" && terminalActive ? (
                   <span class="wb-tab-live-dot" aria-label={uiText("终端运行中")} />
@@ -748,57 +1132,295 @@ export function WorkbenchPane({
 
         {activeTab.kind === "changes" && project ? (
           <div class="wb-changes-view">
-            <div class="wb-subbar">
-              <span class="wb-subbar-label">{uiText("Git 工作区状态 (")}{totalGitChanges}{uiText(" 项变更)")}</span>
+            <div class="wb-subbar wb-changes-subbar">
+              <div class="wb-scope-seg" role="tablist" aria-label={uiText("变更视图范围")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={changesScope === "session"}
+                  class={`wb-scope-btn ${changesScope === "session" ? "is-active" : ""}`}
+                  onClick={() => setChangesScope("session")}
+                >
+                  <span>{uiText("本会话")}</span>
+                  <span class="wb-scope-count mono">{sessionChanges.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={changesScope === "git"}
+                  class={`wb-scope-btn ${changesScope === "git" ? "is-active" : ""}`}
+                  onClick={() => {
+                    setChangesScope("git");
+                    void refreshGit(project.projectId);
+                  }}
+                >
+                  <span>{uiText("Git 工作区")}</span>
+                  <span class="wb-scope-count mono">{totalGitChanges}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 class="btn-ghost btn-icon-xs"
-                disabled={gitLoading}
-                onClick={() => void refreshGit(project.projectId)}
-                aria-label={uiText("刷新 Git 状态")}
-                data-tooltip={uiText("刷新 Git 状态")}
+                disabled={changesScope === "git" ? gitLoading : reviewLoading}
+                onClick={() => {
+                  if (changesScope === "git") void refreshGit(project.projectId);
+                  else if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                }}
+                aria-label={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
+                data-tooltip={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
               >
                 <RefreshIcon size={13} />
               </button>
             </div>
 
-            <div class="wb-tree-scroll">
-              {gitLoading && gitFolders.length === 0 ? (
-                <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在检查 Git 状态…")}</div>
+            {changesScope === "session" ? (
+              reviewList.length === 0 ? (
+                <div class="wb-review-empty">
+                  <div class="wb-empty-note">{uiText("当前会话还没有文件改动记录。")}</div>
+                  {reviewTurnId ? (
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      onClick={() => {
+                        setReviewTurnId(null);
+                        setSelectedReviewPath("");
+                      }}
+                    >
+                      {uiText("查看全会话")}
+                    </button>
+                  ) : totalGitChanges > 0 ? (
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      onClick={() => setChangesScope("git")}
+                    >
+                      {uiText("查看 Git 工作区改动 ({0})", totalGitChanges)}
+                    </button>
+                  ) : null}
+                </div>
               ) : (
-                gitFolders.map((gf) => (
-                  <div key={gf.folderId} class="wb-git-folder">
-                    <div class="wb-git-folder-head">
-                      <span class="wb-git-folder-name">{gf.folderName}</span>
-                      {gf.isGitRepo ? (
-                        <span class="wb-branch-pill">
-                          <GitBranchIcon size={11} /> {gf.branch}
-                        </span>
-                      ) : (
-                        <span class="wb-empty-tag">{uiText("非 Git 仓库")}</span>
-                      )}
-                    </div>
-
-                    {gf.isGitRepo && gf.changes.length === 0 ? (
-                      <div class="wb-empty-note" style={{ padding: "6px 12px 12px" }}>{uiText("工作区干净")}</div>
+                <div class="wb-review-wrap">
+                  <div class="wb-review-scope-head">
+                    <span class="wb-review-scope-title">
+                      {reviewTurnId
+                        ? uiText("本轮审查 · {0} 个文件", reviewList.length)
+                        : uiText("本会话改动 · {0} 个文件", reviewList.length)}
+                    </span>
+                    {reviewTotals.hasStats ? (
+                      <span class="file-totals">
+                        <b>+{reviewTotals.totalAdded}</b> <i>-{reviewTotals.totalRemoved}</i>
+                      </span>
                     ) : null}
-
-                    {gf.changes.map((chg: GitChangedFile) => (
+                    {reviewTurnId ? (
                       <button
-                        key={`${gf.folderId}:${chg.path}`}
                         type="button"
-                        class="wb-git-row"
-                        onClick={() => void openDiffTab(gf.folderId, chg.path)}
-                        data-tooltip={uiText("查看 {0} 的 Diff", chg.path)}
+                        class="btn-ghost-sm"
+                        onClick={() => {
+                          setReviewTurnId(null);
+                          setSelectedReviewPath("");
+                        }}
                       >
-                        <span class={`git-badge st-${chg.status[0] || "M"}`}>{chg.status}</span>
-                        <span class="wb-git-path">{chg.path}</span>
+                        {uiText("查看全会话")}
                       </button>
-                    ))}
+                    ) : null}
                   </div>
-                ))
-              )}
-            </div>
+
+                  <div class="wb-review-filelist" role="listbox" aria-label={uiText("已改动文件列表")}>
+                    {reviewList.map((item, idx) => {
+                      const { fileName, dirPath } = splitDisplayPath(item.path);
+                      const tag = fileTypeTag(item.path);
+                      const isActive = idx === selectedReviewIdx;
+                      const showStats = !item.statsUnavailable && !item.isBinary && !item.tooLarge;
+                      return (
+                        <button
+                          key={item.path}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          class={`wb-review-file-row ${isActive ? "is-active" : ""} ${item.reverted ? "is-reverted" : ""}`}
+                          onClick={() => setSelectedReviewPath(item.path)}
+                          data-tooltip={item.path}
+                        >
+                          <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
+                          <span class="wb-review-file-name">{fileName}</span>
+                          {dirPath ? <span class="wb-review-file-dir">{dirPath}</span> : null}
+                          {item.reverted || item.kind !== "edited" ? (() => {
+                            const b = turnFileStatusBadge(item.kind, item.reverted);
+                            return <span class={`file-badge ${b.cls}`}>{uiText(b.label)}</span>;
+                          })() : null}
+                          {showStats ? (
+                            <span class="file-totals">
+                              <b>+{item.added}</b> <i>-{item.removed}</i>
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedReviewItem ? (
+                    <>
+                      <div class="wb-preview-bar wb-review-diff-bar">
+                        <div class="wb-review-stepper">
+                          <button
+                            type="button"
+                            class="btn-ghost btn-icon-xs"
+                            disabled={reviewList.length <= 1}
+                            aria-label={uiText("上一个文件")}
+                            data-tooltip={uiText("上一个文件")}
+                            onClick={() => {
+                              const prevIdx = (selectedReviewIdx - 1 + reviewList.length) % reviewList.length;
+                              setSelectedReviewPath(reviewList[prevIdx]!.path);
+                            }}
+                          >
+                            <ChevronLeftIcon size={13} />
+                          </button>
+                          <span class="wb-review-step-num mono">
+                            {selectedReviewIdx + 1}/{reviewList.length}
+                          </span>
+                          <button
+                            type="button"
+                            class="btn-ghost btn-icon-xs"
+                            disabled={reviewList.length <= 1}
+                            aria-label={uiText("下一个文件")}
+                            data-tooltip={uiText("下一个文件")}
+                            onClick={() => {
+                              const nextIdx = (selectedReviewIdx + 1) % reviewList.length;
+                              setSelectedReviewPath(reviewList[nextIdx]!.path);
+                            }}
+                          >
+                            <ChevronRightIcon size={13} />
+                          </button>
+                        </div>
+
+                        <span class="wb-preview-path" data-tooltip={selectedReviewItem.path}>
+                          {splitDisplayPath(selectedReviewItem.path).fileName}
+                        </span>
+
+                        <div class="wb-preview-actions">
+                          {activeReviewDiff?.isGitRepo && resolvedReviewRef ? (
+                            <button
+                              type="button"
+                              class="btn-ghost-sm"
+                              onClick={() => void openDiffTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
+                              data-tooltip={uiText("查看 Git 工作区差异")}
+                            >
+                              <GitBranchIcon size={12} /> {uiText("Git 差异")}
+                            </button>
+                          ) : null}
+                          {resolvedReviewRef && !(activeReviewDiff?.kind === "deleted" && !activeReviewDiff.reverted) ? (
+                            <button
+                              type="button"
+                              class="btn-ghost-sm"
+                              onClick={() => void openFileTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
+                            >
+                              {uiText("打开源文件")}
+                            </button>
+                          ) : null}
+                          {!reviewLoading && activeReviewDiff?.revertible && !activeReviewDiff.reverted ? (
+                            (() => {
+                              const isMultiTurnSessionRevert = !reviewTurnId && (selectedReviewItem.turnCount ?? 1) > 1;
+                              return (
+                                <button
+                                  type="button"
+                                  class="btn-ghost-sm wb-revert-btn"
+                                  disabled={reviewReverting}
+                                  data-tooltip={
+                                    isMultiTurnSessionRevert
+                                      ? uiText("当前预览为整次会话累计差异；此按钮仅撤销最近一轮改动")
+                                      : undefined
+                                  }
+                                  onClick={() => {
+                                    const targetTurnId = reviewTurnId || activeReviewDiff.turnId;
+                                    if (!targetTurnId) return;
+                                    const capturedItem = selectedReviewItem;
+                                    const capturedTurnId = reviewTurnId;
+                                    const clickKey = currentReviewKey;
+                                    setReviewReverting(true);
+                                    void executeTurnFileRevert({
+                                      sessionKey: snapshot.sessionKey,
+                                      turnId: targetTurnId,
+                                      path: capturedItem.path,
+                                      folderId: capturedItem.folderId,
+                                      relPath: capturedItem.relPath,
+                                      onReverted: () => onTurnFilesReverted?.(),
+                                      onNotify
+                                    })
+                                      .then((res) => {
+                                        if (currentReviewKeyRef.current === clickKey && (!res || res.revertedPaths.length === 0)) {
+                                          void loadReviewDiff(capturedItem, capturedTurnId);
+                                        }
+                                      })
+                                      .finally(() => setReviewReverting(false));
+                                  }}
+                                >
+                                  <UndoIcon size={12} />{" "}
+                                  {reviewReverting
+                                    ? uiText("撤销中…")
+                                    : isMultiTurnSessionRevert
+                                      ? uiText("撤销最近一轮")
+                                      : uiText("撤销")}
+                                </button>
+                              );
+                            })()
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {reviewLoading ? (
+                        <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
+                      ) : reviewError ? (
+                        <div class="turn-error-box" style={{ margin: "12px" }}>{reviewError}</div>
+                      ) : activeReviewDiff ? (
+                        <DiffPreview
+                          diff={activeReviewDiff}
+                          note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
+                          emptyMessage={uiText("前后文件内容无文本差异。")}
+                        />
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+              )
+            ) : (
+              <div class="wb-tree-scroll">
+                {gitLoading && gitFolders.length === 0 ? (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在检查 Git 状态…")}</div>
+                ) : (
+                  gitFolders.map((gf) => (
+                    <div key={gf.folderId} class="wb-git-folder">
+                      <div class="wb-git-folder-head">
+                        <span class="wb-git-folder-name">{gf.folderName}</span>
+                        {gf.isGitRepo ? (
+                          <span class="wb-branch-pill">
+                            <GitBranchIcon size={11} /> {gf.branch}
+                          </span>
+                        ) : (
+                          <span class="wb-empty-tag">{uiText("非 Git 仓库")}</span>
+                        )}
+                      </div>
+
+                      {gf.isGitRepo && gf.changes.length === 0 ? (
+                        <div class="wb-empty-note" style={{ padding: "6px 12px 12px" }}>{uiText("工作区干净")}</div>
+                      ) : null}
+
+                      {gf.changes.map((chg: GitChangedFile) => (
+                        <button
+                          key={`${gf.folderId}:${chg.path}`}
+                          type="button"
+                          class="wb-git-row"
+                          onClick={() => void openDiffTab(gf.folderId, chg.path)}
+                          data-tooltip={uiText("查看 {0} 的 Diff", chg.path)}
+                        >
+                          <span class={`git-badge st-${chg.status[0] || "M"}`}>{chg.status}</span>
+                          <span class="wb-git-path">{chg.path}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -843,7 +1465,30 @@ export function WorkbenchPane({
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeFile ? (
-              <FilePreview file={activeFile} sourceMode={Boolean(mdSourceMode[activeTab.id])} line={activeTab.line} />
+              <FilePreview
+                file={activeFile}
+                sourceMode={Boolean(mdSourceMode[activeTab.id])}
+                line={activeTab.line}
+                onPreviewImage={
+                  onPreviewImages
+                    ? (previewFile) => {
+                        if (!previewFile.dataUrl) return;
+                        onPreviewImages(
+                          [
+                            {
+                              src: previewFile.dataUrl,
+                              alt: previewFile.name,
+                              title: previewFile.name,
+                              filename: previewFile.name,
+                              workspacePath: previewFile.relPath
+                            }
+                          ],
+                          0
+                        );
+                      }
+                    : undefined
+                }
+              />
             ) : null}
           </div>
         ) : null}
@@ -879,6 +1524,97 @@ export function WorkbenchPane({
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeDiff ? (
               <DiffPreview diff={activeDiff} />
+            ) : null}
+          </div>
+        ) : null}
+
+        {activeTab.kind === "turn-diff" && activeTab.turnDiff ? (
+          <div class="wb-preview-view">
+            <div class="wb-preview-bar">
+              <span class="wb-preview-path" data-tooltip={activeTurnDiff?.path || activeTab.turnDiff.rawPath}>
+                {activeTurnDiff?.path || activeTab.relPath || activeTab.turnDiff.rawPath}
+              </span>
+              <div class="wb-preview-actions">
+                {activeTurnDiff ? (() => {
+                  const badge = turnFileStatusBadge(activeTurnDiff.kind, activeTurnDiff.reverted);
+                  return <span class={`file-badge ${badge.cls}`}>{uiText(badge.label)}</span>;
+                })() : null}
+                {activeTurnDiff && !activeTurnDiff.isBinary && !activeTurnDiff.tooLarge ? (
+                  <span class="file-totals">
+                    <b>+{activeTurnDiff.added}</b> <i>−{activeTurnDiff.removed}</i>
+                  </span>
+                ) : null}
+                {activeTurnDiff?.isGitRepo && activeTab.folderId && activeTab.relPath ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => void openDiffTab(activeTab.folderId!, activeTab.relPath!)}
+                  >
+                    <GitBranchIcon size={12} /> {uiText("查看 Git 工作区差异")}
+                  </button>
+                ) : null}
+                {activeTab.folderId && activeTab.relPath && !(activeTurnDiff?.kind === "deleted" && !activeTurnDiff.reverted) ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => void openFileTab(activeTab.folderId!, activeTab.relPath!)}
+                  >
+                    {uiText("打开源文件")}
+                  </button>
+                ) : null}
+                {activeTurnDiff?.revertible && !activeTurnDiff.reverted ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm wb-revert-btn"
+                    disabled={revertingTabId === activeTab.id}
+                    onClick={() => {
+                      const td = activeTab.turnDiff!;
+                      setRevertingTabId(activeTab.id);
+                      void executeTurnFileRevert({
+                        sessionKey: td.sessionKey,
+                        turnId: td.turnId,
+                        path: td.rawPath,
+                        folderId: td.folderId,
+                        relPath: td.relPath,
+                        onReverted: () => onTurnFilesReverted?.(),
+                        onNotify
+                      })
+                        .then(() =>
+                          fetchTurnFileDiff(
+                            td.sessionKey,
+                            td.turnId,
+                            td.rawPath,
+                            td.folderId && td.relPath ? { folderId: td.folderId, relPath: td.relPath } : undefined
+                          )
+                            .then((nextDiff) => setTurnDiffPreviews((prev) => ({ ...prev, [activeTab.id]: nextDiff })))
+                            .catch(() => {})
+                        )
+                        .finally(() => setRevertingTabId(""));
+                    }}
+                  >
+                    <UndoIcon size={12} /> {revertingTabId === activeTab.id ? uiText("撤销中…") : uiText("撤销此文件")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  onClick={() => void openTurnDiffTab(activeTab.turnDiff!)}
+                >
+                  <RefreshIcon size={12} /> {uiText("刷新")}
+                </button>
+              </div>
+            </div>
+
+            {loadingTab[activeTab.id] ? (
+              <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
+            ) : tabErrors[activeTab.id] ? (
+              <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
+            ) : activeTurnDiff ? (
+              <DiffPreview
+                diff={activeTurnDiff}
+                note={activeTurnDiff.note ? serverText(activeTurnDiff.note) : undefined}
+                emptyMessage={uiText("本轮前后文件内容无文本差异。")}
+              />
             ) : null}
           </div>
         ) : null}

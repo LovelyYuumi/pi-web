@@ -10,6 +10,7 @@ import type {
   SafeModelInfo,
   ThinkingLevel,
   Turn,
+  TurnFileChangeSummary,
   TurnMetrics,
   TurnModelInfo,
   TurnStatus,
@@ -171,10 +172,20 @@ function addGeneratedImages(turn: Turn, details: unknown): boolean {
   return true;
 }
 
+function countTextLines(text: string): number {
+  if (!text) return 0;
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
 /** Pi's display diff prefixes changed lines with a sign, a line number and a space. */
-function recordedFileChange(tool: string, diff: string | undefined): TurnToolCall["fileChange"] {
+function recordedFileChange(tool: string, diff: string | undefined, writeLines?: number): TurnToolCall["fileChange"] {
   if (tool !== "edit" && tool !== "write") return undefined;
-  if (tool === "edit" && diff) {
+  if (tool === "write") {
+    return writeLines !== undefined ? { lines: { added: writeLines, removed: 0 } } : {};
+  }
+  if (diff) {
     let added = 0;
     let removed = 0;
     for (const match of diff.matchAll(/(?:^|\n)([+-])[ \t]*\d+ /g)) {
@@ -240,6 +251,9 @@ export class TurnAggregator {
   private readonly editPreviews = new WeakMap<TurnToolCall, {
     text: string; truncated: boolean; target?: string; recordedAt?: number
   }>();
+  private readonly writePreviews = new WeakMap<TurnToolCall, {
+    text: string; truncated: boolean; totalLines: number; target?: string; recordedAt?: number
+  }>();
   private turnSeq = 0;
   private activeTurnId: string | null = null;
   private awaitingOptimisticUserMessage = false;
@@ -286,9 +300,30 @@ export class TurnAggregator {
       ...t,
       thinkingBlocks: t.thinkingBlocks.map((b) => ({ ...b })),
       toolCalls: t.toolCalls.map((tc) => ({ ...tc })),
+      ...(t.fileChanges !== undefined ? { fileChanges: t.fileChanges.map((fc) => ({ ...fc })) } : {}),
       stats: { ...t.stats },
       ...(t.metrics ? { metrics: { ...t.metrics } } : {})
     }));
+  }
+
+  getTurnById(turnId: string): Turn | undefined {
+    return this.turns.find((t) => t.id === turnId);
+  }
+
+  setTurnFileChanges(turnId: string, changes: TurnFileChangeSummary[] | undefined): Turn | undefined {
+    const turn = this.turns.find((t) => t.id === turnId);
+    if (!turn) return undefined;
+    turn.fileChanges = changes !== undefined ? changes.map((c) => ({ ...c })) : undefined;
+    return turn;
+  }
+
+  rehydrateFileChanges(lookup: (turn: Turn) => TurnFileChangeSummary[] | undefined): void {
+    for (const turn of this.turns) {
+      const found = lookup(turn);
+      if (found !== undefined) {
+        turn.fileChanges = found.map((c) => ({ ...c }));
+      }
+    }
   }
 
   getActiveTurn(): Turn | undefined {
@@ -345,6 +380,100 @@ export class TurnAggregator {
       truncated ||= preview.truncated || clipped.truncated;
     }
     return parts.length ? { diff: parts.join("\n\n"), truncated, incomplete } : null;
+  }
+
+  /**
+   * Returns recorded Pi session `write` content / `edit` display diffs for historical
+   * turns that lack live in-memory pre/post snapshots (e.g. after daemon restart).
+   * Enforces the same target-identity / ancestor-ctime verification as `getFileEdits`.
+   */
+  getHistoricalFilePreview(
+    turnId: string,
+    canonicalAbsPath: string,
+    cwd: string,
+    verifiedTarget?: RecordedEditTarget
+  ): {
+    kind: "created" | "edited";
+    source: "write" | "edit";
+    writeContent?: string;
+    editDiffs: string[];
+    added: number;
+    removed: number;
+    truncated: boolean;
+    unverified: boolean;
+  } | null {
+    const turn = this.turns.find((item) => item.id === turnId);
+    if (!turn) return null;
+
+    const targetKey = workspacePathKey(canonicalAbsPath);
+    let matched = false;
+    let sawWrite = false;
+    let sawEdit = false;
+    let unverified = false;
+    let writeContent: string | undefined;
+    const editDiffs: string[] = [];
+    let added = 0;
+    let removed = 0;
+    let truncated = false;
+
+    const isPreviewVerified = (preview?: { target?: string; recordedAt?: number }): boolean => {
+      if (!preview || !verifiedTarget) return false;
+      if (preview.target) {
+        return workspacePathKey(preview.target) === workspacePathKey(verifiedTarget.path);
+      }
+      // JSONL message timestamps use integer milliseconds (`Date.now()`), whereas `ctimeMs` can include sub-ms fractions.
+      return preview.recordedAt !== undefined && preview.recordedAt >= Math.floor(verifiedTarget.unchangedSince);
+    };
+
+    for (const call of turn.toolCalls) {
+      if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
+      const rawRef = call.fileChange.groupPath ?? call.filePath;
+      const lexicalKey = workspacePathKey(toolPath(cwd, rawRef));
+      const resolvedRef = this.resolveEditTarget?.(rawRef);
+      const resolvedKey = resolvedRef ? workspacePathKey(resolvedRef) : undefined;
+      if (lexicalKey !== targetKey && resolvedKey !== targetKey) continue;
+
+      matched = true;
+      if (call.toolName === "write") {
+        sawWrite = true;
+        const wp = this.writePreviews.get(call);
+        if (wp) {
+          if (isPreviewVerified(wp)) {
+            writeContent = wp.text;
+            truncated ||= wp.truncated;
+          } else {
+            unverified = true;
+          }
+        }
+      } else if (call.toolName === "edit") {
+        sawEdit = true;
+        const ep = this.editPreviews.get(call);
+        if (ep?.text) {
+          if (isPreviewVerified(ep)) {
+            editDiffs.push(ep.text);
+            truncated ||= ep.truncated;
+          } else {
+            unverified = true;
+          }
+        }
+        if (call.fileChange.lines) {
+          added += call.fileChange.lines.added;
+          removed += call.fileChange.lines.removed;
+        }
+      }
+    }
+
+    if (!matched) return null;
+    return {
+      kind: sawWrite && !sawEdit ? "created" : "edited",
+      source: sawWrite && !sawEdit ? "write" : "edit",
+      ...(writeContent !== undefined ? { writeContent } : {}),
+      editDiffs,
+      added,
+      removed,
+      truncated,
+      unverified
+    };
   }
 
   /**
@@ -575,6 +704,15 @@ export class TurnAggregator {
       previewText: "", totalBytes: 0, bufferedBytes: 0, truncated: false, isError: false
     };
     turn.toolCalls.push(call);
+    if (name === "write" && args && typeof args === "object" && typeof (args as Record<string, unknown>).content === "string") {
+      const content = (args as Record<string, unknown>).content as string;
+      const clipped = clipUtf8(content, 64 * 1024);
+      this.writePreviews.set(call, {
+        text: clipped.text,
+        truncated: clipped.truncated,
+        totalLines: countTextLines(content)
+      });
+    }
     const latest = this.callsByTurn.get(turn) ?? new Map<string, TurnToolCall>();
     latest.set(id, call);
     this.callsByTurn.set(turn, latest);
@@ -605,13 +743,25 @@ export class TurnAggregator {
     tc.bufferedBytes = Buffer.byteLength(buffered.text, "utf8");
     tc.truncated = buffered.truncated;
     tc.isError = isError;
+    if (toolName === "write" && !this.writePreviews.has(tc) && args && typeof args === "object"
+      && typeof (args as Record<string, unknown>).content === "string") {
+      const content = (args as Record<string, unknown>).content as string;
+      const clipped = clipUtf8(content, 64 * 1024);
+      this.writePreviews.set(tc, {
+        text: clipped.text,
+        truncated: clipped.truncated,
+        totalLines: countTextLines(content)
+      });
+    }
     if (!isError && (toolName === "generate_image" || toolName.endsWith("_generate_image"))) {
       addGeneratedImages(turn, details);
     }
     if (durationMs !== undefined) tc.durationMs = durationMs;
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
-    tc.fileChange = !isError && tc.filePath ? recordedFileChange(tc.toolName, diff) : undefined;
+    tc.fileChange = !isError && tc.filePath
+      ? recordedFileChange(tc.toolName, diff, this.writePreviews.get(tc)?.totalLines)
+      : undefined;
     if (tc.fileChange && tc.filePath) {
       // Historical results contain only the supplied path. Live results can also
       // identify aliases without exposing their resolved filesystem paths.
@@ -625,6 +775,13 @@ export class TurnAggregator {
         if (first && first !== tc.filePath) tc.fileChange.groupPath = first;
         paths.set(key, first ?? tc.filePath);
         this.pathsByTarget.set(turn, paths);
+      }
+      if (tc.toolName === "write") {
+        const wp = this.writePreviews.get(tc);
+        if (wp) {
+          wp.target = target;
+          wp.recordedAt = recordedAt;
+        }
       }
       if (tc.fileChange.lines && diff) {
         this.editPreviews.set(tc, { ...clipUtf8(diff, 32 * 1024), target, recordedAt });

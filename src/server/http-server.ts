@@ -18,6 +18,7 @@ import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
 import { WebToolsManager } from "../pi/web-tools.js";
+import { TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
 import {
   deleteCustomProvider,
@@ -60,6 +61,8 @@ const MIME_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".webp": "image/webp",
   ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
   ".txt": "text/plain; charset=utf-8"
 };
 
@@ -282,6 +285,7 @@ export class PiWebHttpServer {
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'",
       "img-src 'self' data: blob:",
       `connect-src 'self' ws://127.0.0.1:${port} ws://localhost:${port}`,
       "object-src 'none'",
@@ -1226,6 +1230,108 @@ export class PiWebHttpServer {
       return;
     }
 
+    const sessionTurnActionMatch = /^\/api\/sessions\/([^/]+)\/turns\/([^/]+)\/(diff|revert)$/.exec(path);
+    if (sessionTurnActionMatch) {
+      const sessionKey = decodeURIComponent(sessionTurnActionMatch[1]!);
+      const turnId = decodeURIComponent(sessionTurnActionMatch[2]!);
+      const turnAction = sessionTurnActionMatch[3]!;
+      const runtime = this.options.runtimes.getRuntime(sessionKey);
+      if (!runtime) {
+        sendJson(res, 404, { error: `会话不存在或未激活：${sessionKey}` });
+        return;
+      }
+
+      if (turnAction === "diff" && method === "GET") {
+        const rawPath = url.searchParams.get("path") || "";
+        const folderId = url.searchParams.get("folderId") || undefined;
+        const relPath = url.searchParams.get("relPath") || undefined;
+        if (!rawPath) {
+          sendJson(res, 400, { error: "缺少文件路径参数" });
+          return;
+        }
+        if (Boolean(folderId) !== Boolean(relPath)) {
+          sendJson(res, 400, { error: "folderId 与 relPath 必须同时提供" });
+          return;
+        }
+        try {
+          const diff = await runtime.getTurnFileDiff(
+            turnId,
+            rawPath,
+            folderId && relPath ? { folderId, relPath } : undefined
+          );
+          if (!diff) {
+            sendJson(res, 404, { error: "找不到该轮次的对应文件变更快照" });
+            return;
+          }
+          sendJson(res, 200, diff);
+        } catch (err) {
+          if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "读取本轮差异失败" });
+          }
+        }
+        return;
+      }
+
+      if (turnAction === "revert" && method === "POST") {
+        const body = await readJsonBody(req);
+        const hasPath = Object.hasOwn(body, "path");
+        const hasFolderId = Object.hasOwn(body, "folderId");
+        const hasRelPath = Object.hasOwn(body, "relPath");
+
+        let selector: { rawPath?: string; folderId?: string; relPath?: string } | undefined;
+        if (hasPath || hasFolderId || hasRelPath) {
+          if (hasPath && (typeof body.path !== "string" || !body.path.trim())) {
+            sendJson(res, 400, { error: "无效的文件路径参数" });
+            return;
+          }
+          if (hasFolderId || hasRelPath) {
+            if (
+              typeof body.folderId !== "string" ||
+              !body.folderId.trim() ||
+              typeof body.relPath !== "string" ||
+              !body.relPath.trim()
+            ) {
+              sendJson(res, 400, { error: "folderId 与 relPath 必须同时为非空字符串" });
+              return;
+            }
+          }
+          selector = {
+            ...(hasPath ? { rawPath: (body.path as string).trim() } : {}),
+            ...(hasFolderId ? { folderId: (body.folderId as string).trim() } : {}),
+            ...(hasRelPath ? { relPath: (body.relPath as string).trim() } : {})
+          };
+        }
+
+        try {
+          const result = await runtime.revertTurnFiles(turnId, selector);
+          const hasConflictWithoutRevert = result.conflicts.length > 0 && result.revertedPaths.length === 0;
+          sendJson(
+            res,
+            hasConflictWithoutRevert ? 409 : 200,
+            hasConflictWithoutRevert
+              ? {
+                  ...result,
+                  error:
+                    result.conflicts[0]?.message ||
+                    "文件在本轮结束后已被进一步修改，已阻止自动撤销。"
+                }
+              : result
+          );
+        } catch (err) {
+          if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+          } else if (err instanceof TurnBusyError) {
+            sendJson(res, 409, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "撤销本轮文件修改失败" });
+          }
+        }
+        return;
+      }
+    }
+
     const sessionActionMatch = /^\/api\/sessions\/([^/]+)\/([a-z-]+)(?:\/([^/]+))?$/.exec(path);
     if (sessionActionMatch) {
       const sessionKey = decodeURIComponent(sessionActionMatch[1]!);
@@ -1269,6 +1375,38 @@ export class PiWebHttpServer {
           res.end(content);
         } catch {
           sendJson(res, 404, { error: "找不到生成的图片。" });
+        }
+        return;
+      }
+
+      if (action === "session-diff" && method === "GET") {
+        const rawPath = url.searchParams.get("path") || "";
+        const folderId = url.searchParams.get("folderId") || undefined;
+        const relPath = url.searchParams.get("relPath") || undefined;
+        if (!rawPath) {
+          sendJson(res, 400, { error: "缺少文件路径参数" });
+          return;
+        }
+        if (Boolean(folderId) !== Boolean(relPath)) {
+          sendJson(res, 400, { error: "folderId 与 relPath 必须同时提供" });
+          return;
+        }
+        try {
+          const diff = await runtime.getSessionFileDiff(
+            rawPath,
+            folderId && relPath ? { folderId, relPath } : undefined
+          );
+          if (!diff) {
+            sendJson(res, 404, { error: "找不到该会话的对应文件变更快照" });
+            return;
+          }
+          sendJson(res, 200, diff);
+        } catch (err) {
+          if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "读取会话差异失败" });
+          }
         }
         return;
       }

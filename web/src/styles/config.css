@@ -70,7 +70,7 @@
   background: var(--bg-surface);
   color: var(--text-ink);
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   box-shadow: var(--shadow-sm);
   transition: background var(--dur-micro), border-color var(--dur-micro), color var(--dur-micro);
@@ -149,7 +149,7 @@
   color: var(--text-ink);
   font-family: inherit;
   font-size: 13.5px;
-  font-weight: 450;
+  font-weight: 400;
   cursor: pointer;
   transition: background var(--dur-micro), color var(--dur-micro);
 }
@@ -259,7 +259,7 @@
 .cfg-header-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 660;
+  font-weight: 600;
   line-height: 1.24;
   letter-spacing: -0.02em;
   color: var(--text-ink);
@@ -474,7 +474,7 @@
 .cfg-subtab-code {
   font-family: var(--font-mono);
   font-size: 11.5px;
-  font-weight: 450;
+  font-weight: 400;
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--bg-subtle);
@@ -515,7 +515,7 @@
 .config-workspace .settings-card-title {
   margin: 0;
   font-size: 14.5px;
-  font-weight: 620;
+  font-weight: 600;
   color: var(--text-ink);
   letter-spacing: -0.01em;
 }
@@ -595,7 +595,7 @@
 .cfg-section-title {
   margin: 0;
   font-size: 14.5px;
-  font-weight: 620;
+  font-weight: 600;
   color: var(--text-ink);
   letter-spacing: -0.01em;
 }
@@ -641,14 +641,14 @@
 
 .cfg-field-label {
   font-size: 13px;
-  font-weight: 560;
+  font-weight: 500;
   color: var(--text-ink);
 }
 
 .cfg-key-chip {
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--text-muted);
   background: var(--bg-subtle);
   padding: 1px 6px;
@@ -681,7 +681,7 @@
   background: var(--accent-soft);
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 28%, transparent);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .cfg-origin-pill.is-global {
@@ -817,7 +817,7 @@
   gap: 8px;
   flex-wrap: wrap;
   font-size: 14px;
-  font-weight: 580;
+  font-weight: 500;
 }
 
 .cfg-list-row-sub {
@@ -1063,7 +1063,7 @@ dialog.cfg-import-dialog::backdrop {
 .cfg-group-title {
   margin: 0;
   font-size: 14.5px;
-  font-weight: 630;
+  font-weight: 600;
   color: var(--text-ink);
   letter-spacing: -0.01em;
 }
@@ -1123,7 +1123,7 @@ dialog.cfg-import-dialog::backdrop {
 .cfg-block-title {
   margin: 0;
   font-size: 14.5px;
-  font-weight: 630;
+  font-weight: 600;
   color: var(--text-ink);
   letter-spacing: -0.01em;
 }
@@ -1302,7 +1302,7 @@ dialog.cfg-import-dialog::backdrop {
 
 .cfg-setting-label {
   font-size: 13.5px;
-  font-weight: 540;
+  font-weight: 500;
   color: var(--text-ink);
 }
 
@@ -1484,7 +1484,7 @@ dialog.cfg-import-dialog::backdrop {
   align-items: center;
   gap: 8px;
   font-size: 13px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text-ink);
 }
 
@@ -1545,7 +1545,7 @@ dialog.cfg-import-dialog::backdrop {
 
 .cfg-showcase-title {
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text-muted);
 }
 

@@ -11,6 +11,7 @@ import type {
   SessionLocation,
   SessionSnapshot,
   ThinkingLevel,
+  TurnFileChangeSummary,
   WsServerMessage
 } from "@shared/types";
 import { LanguageSelect } from "./components/LanguageSelect";
@@ -24,7 +25,10 @@ import type { ConfigPanelId } from "./components/config/types";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { SessionOverviewCard } from "./components/SessionOverviewCard";
 import { Sidebar } from "./components/Sidebar";
+import { ImageLightbox } from "./components/ImageLightbox";
+import type { ImageLightboxState, LightboxImageItem } from "./lib/image-lightbox";
 import {
   TerminalPanel,
   type TerminalDockMode,
@@ -82,12 +86,22 @@ import {
 import { workspaceFile } from "@shared/workspace-path";
 import { matchAppShortcut } from "./lib/shortcuts";
 import { applySessionEvent, applySessionSnapshot } from "./lib/session-updates";
+import { deriveSessionFileChanges } from "./lib/turn-file-ui";
 import { useWorkspaceLayout } from "./lib/workspace-layout";
 import { notifyTask } from "./lib/task-notification";
 
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
+const OVERVIEW_HIDDEN_STORAGE_KEY = "pi-web-overview-hidden";
 const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
+
+function readStoredOverviewHidden(): boolean {
+  try {
+    return localStorage.getItem(OVERVIEW_HIDDEN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface ArchivedChat {
   project: RegisteredProject;
@@ -179,11 +193,14 @@ export function App() {
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
+  const [workspaceRefreshSeq, setWorkspaceRefreshSeq] = useState(0);
   const [terminalDockMode, setTerminalDockMode] = useState<TerminalDockMode>(() => readStoredTerminalDock());
   const [terminalMinimized, setTerminalMinimized] = useState(false);
   const [terminalSubMode, setTerminalSubMode] = useState<TerminalSubMode>("console");
   const [wbTerminalActive, setWbTerminalActive] = useState(false);
+  const [overviewHidden, setOverviewHidden] = useState<boolean>(() => readStoredOverviewHidden());
   const [terminalSlotRect, setTerminalSlotRect] = useState<{
     left: number;
     top: number;
@@ -201,6 +218,10 @@ export function App() {
   const wbReqSeqRef = useRef(0);
   const consumeWorkbenchRequest = useCallback((seq: number) => {
     setWbOpenReq(request => request?.seq === seq ? null : request);
+  }, []);
+  const openImageLightbox = useCallback((items: LightboxImageItem[], startIndex = 0) => {
+    if (!items.length) return;
+    setLightbox({ items, index: Math.max(0, Math.min(startIndex, items.length - 1)) });
   }, []);
   const navigationSeqRef = useRef(0);
   const unfinishedByFolder = useRef(new Map<string, string>());
@@ -333,6 +354,7 @@ export function App() {
 
   useEffect(() => {
     setExtensionTitle(null);
+    setLightbox(null);
   }, [snapshot?.sessionKey]);
 
   const currentProjectForTitle = projects.find((p) => p.projectId === currentProjectId);
@@ -1066,11 +1088,22 @@ export function App() {
 
   const sessionCwd = snapshot?.cwd;
   const openFileInWorkbench = useCallback(
-    (rawFilePath: string, type: "file" | "diff" = "file", line?: number) => {
+    (
+      rawFilePath: string,
+      type: "file" | "diff" = "file",
+      line?: number,
+      override?: { folderId?: string; relPath?: string }
+    ) => {
       const currentProj = projects.find((p) => p.projectId === currentProjectId);
       if (!currentProj || !sessionCwd) return;
 
-      const target = workspaceFile(currentProj, sessionCwd, rawFilePath);
+      const overrideFolder =
+        override?.folderId && override?.relPath
+          ? currentProj.folders.find((f) => f.folderId === override.folderId)
+          : undefined;
+      const target = overrideFolder && override?.relPath
+        ? { folder: overrideFolder, relPath: override.relPath }
+        : workspaceFile(currentProj, sessionCwd, rawFilePath);
       if (!target?.relPath) {
         pushToast(uiText("该文件不在当前授权的项目目录范围内，工作台已阻止跨目录预览。"), "warning");
         return;
@@ -1097,10 +1130,82 @@ export function App() {
     setWbOpenReq({ ...link, seq: ++wbReqSeqRef.current });
   }, [openFileInWorkbench, setWorkbenchOpen]);
 
-  const openWorkspaceChanges = useCallback(() => {
+  const openTurnDiffInWorkbench = useCallback(
+    (turnId: string, item: TurnFileChangeSummary) => {
+      const currentProj = projects.find((p) => p.projectId === currentProjectId);
+      const sKey = snapshot?.sessionKey;
+      if (!currentProj || !sessionCwd || !sKey) return;
+      const explicitFolder =
+        item.folderId && item.relPath
+          ? currentProj.folders.find((f) => f.folderId === item.folderId)
+          : undefined;
+      const fallbackTarget = explicitFolder ? undefined : workspaceFile(currentProj, sessionCwd, item.path);
+      const folderId = explicitFolder?.folderId ?? fallbackTarget?.folder.folderId;
+      const relPath = explicitFolder ? item.relPath : fallbackTarget?.relPath;
+      if (!folderId || !relPath) {
+        pushToast(uiText("该文件不在当前授权的项目目录范围内，工作台已阻止跨目录预览。"), "warning");
+        return;
+      }
+      setWorkbenchOpen(true);
+      setWbOpenReq({
+        type: "turn-diff",
+        projectId: currentProj.projectId,
+        sessionKey: sKey,
+        turnId,
+        rawPath: item.path,
+        folderId,
+        relPath,
+        seq: ++wbReqSeqRef.current
+      });
+    },
+    [projects, currentProjectId, sessionCwd, snapshot?.sessionKey, pushToast, setWorkbenchOpen]
+  );
+
+  const handleTurnFilesReverted = useCallback(() => {
+    setWorkspaceRefreshSeq((prev) => prev + 1);
+  }, []);
+
+  const openReviewInWorkbench = useCallback(
+    (scope: "turn" | "session", turnId?: string, focusPath?: string) => {
+      if (!currentProjectId || !snapshot?.sessionKey) return;
+      setWorkbenchOpen(true);
+      setWbOpenReq({
+        type: "review",
+        projectId: currentProjectId,
+        sessionKey: snapshot.sessionKey,
+        scope,
+        turnId,
+        focusPath,
+        seq: ++wbReqSeqRef.current
+      });
+    },
+    [currentProjectId, snapshot?.sessionKey, setWorkbenchOpen]
+  );
+
+  const handleReviewTurn = useCallback(
+    (turnId: string, _items: TurnFileChangeSummary[], focusPath?: string) => {
+      openReviewInWorkbench("turn", turnId, focusPath);
+    },
+    [openReviewInWorkbench]
+  );
+
+  const openFilesInWorkbench = useCallback(() => {
     setWorkbenchOpen(true);
-    setWbOpenReq({ type: "changes", seq: ++wbReqSeqRef.current });
+    setWbOpenReq({ type: "files", seq: ++wbReqSeqRef.current });
   }, [setWorkbenchOpen]);
+
+  const toggleOverviewHidden = useCallback(() => {
+    setOverviewHidden((prev) => {
+      const next = !prev;
+      try {
+        if (next) localStorage.setItem(OVERVIEW_HIDDEN_STORAGE_KEY, "1");
+        else localStorage.removeItem(OVERVIEW_HIDDEN_STORAGE_KEY);
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const startResizeWorkbench = (e: PointerEvent) => {
     e.preventDefault();
@@ -1249,6 +1354,8 @@ export function App() {
     : snapshot.statusLabel === "运行中" ? "running" : undefined;
   const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
   const extEntries = Object.entries(snapshot.extensionStatuses).filter(([key]) => key !== "pi-studio-image" || !imageCommandRunning);
+  const sessionChanges = deriveSessionFileChanges(snapshot);
+  const showFloatingOverview = !workbenchOpen && snapshot.turns.length > 0;
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
   const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
   const histMatch = (sessionsByProject[currentProjectId] || []).find(
@@ -1436,10 +1543,26 @@ export function App() {
           projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
           turns={snapshot.turns}
-          onPickStarterPrompt={(text) => setExternalDraft({ sessionKey: snapshot.sessionKey, text, seq: ++draftSeqRef.current, append: true })}
+          hasExpandedOverview={showFloatingOverview && !overviewHidden}
+          overviewSlot={showFloatingOverview ? (
+            <SessionOverviewCard
+              turnsCount={snapshot.turns.length}
+              sessionChanges={sessionChanges}
+              terminalActive={terminalPtyRunning}
+              hidden={overviewHidden}
+              onToggleHidden={toggleOverviewHidden}
+              onOpenReview={() => openReviewInWorkbench("session")}
+              onOpenFiles={openFilesInWorkbench}
+              onOpenTerminal={openTerminalPinned}
+            />
+          ) : null}
           onOpenFile={openFileInWorkbench}
+          onOpenTurnDiff={openTurnDiffInWorkbench}
+          onReviewTurn={handleReviewTurn}
+          onTurnFilesReverted={handleTurnFilesReverted}
+          onNotify={pushToast}
           onOpenAnswerLink={openAnswerLink}
-          onOpenChanges={openWorkspaceChanges}
+          onPreviewImages={openImageLightbox}
         />
 
         <Composer
@@ -1527,6 +1650,7 @@ export function App() {
             }
           }}
           onOpenModelSettings={() => openConfigPanel("models")}
+          onPreviewImages={openImageLightbox}
         />
       </main>
 
@@ -1543,8 +1667,11 @@ export function App() {
             project={currentProject}
             snapshot={snapshot}
             onError={(message) => pushToast(message, "error")}
+            onNotify={pushToast}
             openRequest={wbOpenReq}
             onRequestHandled={consumeWorkbenchRequest}
+            workspaceRefreshSeq={workspaceRefreshSeq}
+            onTurnFilesReverted={handleTurnFilesReverted}
             terminalDockMode={terminalDockMode}
             terminalActive={terminalPtyRunning || Boolean(snapshot.tuiTerminalId)}
             onPinTerminal={openTerminalPinned}
@@ -1555,6 +1682,7 @@ export function App() {
             }
             onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
             onClosePane={toggleWorkbench}
+            onPreviewImages={openImageLightbox}
           />
         </>
       ) : null}
@@ -1706,6 +1834,7 @@ export function App() {
         onNotify={pushToast}
       />
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <ImageLightbox state={lightbox} onClose={() => setLightbox(null)} onNotify={pushToast} />
     </div>
   );
 }

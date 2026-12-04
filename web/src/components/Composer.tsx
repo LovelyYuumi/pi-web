@@ -25,7 +25,8 @@ import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
-import { ArrowDownIcon, ArrowUpToLineIcon, CloseIcon, ImageIcon, SendIcon, SlashIcon, SparklesIcon, StopIcon } from "./Icons";
+import { ArrowDownIcon, ArrowUpToLineIcon, CloseIcon, ExpandIcon, ImageIcon, SendIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
+import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
 interface ComposerProps {
@@ -61,6 +62,7 @@ interface ComposerProps {
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
+  onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
 export function Composer(props: ComposerProps) {
@@ -124,12 +126,23 @@ function SessionComposer({
   onChangeThinking,
   onChangeContextWindow,
   onCompact,
-  onOpenModelSettings
+  onOpenModelSettings,
+  onPreviewImages
 }: ComposerProps & { drafts: ComposerDrafts; skills: ReadonlySet<string>; editorRef: RefObject<HTMLDivElement> }) {
   const { prompt, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
   const draft = describePrompt(prompt);
   const editorText = editorPromptText(prompt);
   const imagePreviews = useMemo(() => images.map((img) => `data:${img.mimeType};base64,${img.data}`), [images]);
+  const draftLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      images.map((img, i) => ({
+        src: imagePreviews[i] ?? `data:${img.mimeType};base64,${img.data}`,
+        alt: uiText("待发送图片 {0}", i + 1),
+        title: uiText("待发送图片 {0}", i + 1),
+        mimeType: img.mimeType
+      })),
+    [images, imagePreviews]
+  );
   const selection = useRef<PromptRange>({ start: editorText.length, end: editorText.length });
   const restoreSelection = useRef<PromptRange>();
   const renderedPrompt = useRef<ComposerPrompt>();
@@ -579,7 +592,20 @@ function SessionComposer({
             <div class="composer-attachments" role="group" aria-label={uiText("待发送图片，共 {0} 张", images.length)}>
               {imagePreviews.map((url, i) => (
                 <div key={i} class="attachment-chip">
-                  <img src={url} alt={uiText("待发送图片 {0}", i + 1)} />
+                  {onPreviewImages ? (
+                    <button
+                      type="button"
+                      class="attachment-thumb-btn"
+                      onClick={() => onPreviewImages(draftLightboxItems, i)}
+                      data-tooltip={uiText("点击放大预览")}
+                      aria-label={uiText("放大查看待发送图片 {0}", i + 1)}
+                    >
+                      <img src={url} alt={uiText("待发送图片 {0}", i + 1)} />
+                      <span class="img-zoom-cue is-compact" aria-hidden="true"><ExpandIcon size={10} /></span>
+                    </button>
+                  ) : (
+                    <img src={url} alt={uiText("待发送图片 {0}", i + 1)} />
+                  )}
                   <button
                     type="button"
                     class="composer-pill icon-xs"
@@ -699,7 +725,7 @@ function SessionComposer({
                       replaceDraftAndFocus(next.prompt, next.caret);
                     }
                   }}>
-                  <SparklesIcon />
+                  <WandIcon />
                 </button>
               ) : null}
 

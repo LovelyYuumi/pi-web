@@ -6,10 +6,8 @@ import type { SafeModelInfo, ThinkingLevel } from "@shared/types";
 import {
   CheckIcon,
   ChevronDownIcon,
-  GaugeIcon,
   SearchIcon,
-  SlidersIcon,
-  SparklesIcon
+  SlidersIcon
 } from "./Icons";
 
 interface PopoverFrameProps {
@@ -111,6 +109,7 @@ export function ModelControlPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
+  const [ctxExpanded, setCtxExpanded] = useState(false);
   const [customCtxK, setCustomCtxK] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -118,6 +117,7 @@ export function ModelControlPicker({
     if (open) {
       setQuery("");
       setShowAll(false);
+      setCtxExpanded(false);
       requestAnimationFrame(() => searchRef.current?.focus());
     }
   }, [open]);
@@ -198,22 +198,9 @@ export function ModelControlPicker({
               : uiText("选择模型与参数")
           }
         >
-          <SparklesIcon class="control-icon" />
           <span class="picker-trigger-label">{modelLabel}</span>
           {showThinking ? (
-            <>
-              <span class="picker-trigger-dot" aria-hidden="true">·</span>
-              <span class="picker-trigger-badge">
-                <GaugeIcon size={11} />
-                <span>{thinkingLevelText(thinkingLevel)}</span>
-              </span>
-            </>
-          ) : null}
-          {ctxText ? (
-            <>
-              <span class="picker-trigger-dot" aria-hidden="true">·</span>
-              <span class="picker-trigger-badge mono">{ctxText}</span>
-            </>
+            <span class="picker-trigger-thinking">{thinkingLevelText(thinkingLevel)}</span>
           ) : null}
           <ChevronDownIcon class="picker-chevron" />
         </button>
@@ -274,12 +261,9 @@ export function ModelControlPicker({
       {model ? (
         <div class="picker-config-tray">
           {showThinking ? (
-            <div class="picker-config-section">
-              <div class="picker-config-head">
-                <span class="picker-config-label">{uiText("思考强度")}</span>
-                <span class="picker-config-val">{thinkingLevelText(thinkingLevel)}</span>
-              </div>
-              <div class="picker-seg-row" role="group" aria-label={uiText("思考强度")}>
+            <div class="picker-inline-row">
+              <span class="picker-config-label">{uiText("思考强度")}</span>
+              <div class="picker-seg-row is-inline" role="group" aria-label={uiText("思考强度")}>
                 {availableThinkingLevels.map((lvl) => {
                   const isActive = lvl === thinkingLevel;
                   return (
@@ -299,68 +283,81 @@ export function ModelControlPicker({
           ) : null}
 
           <div class="picker-config-section">
-            <div class="picker-config-head">
-              <span class="picker-config-label">{uiText("上下文窗口（models.json）")}</span>
-              <span class="picker-config-val mono">
-                {updatingContextWindow ? uiText("应用中…") : ctxText || uiText("默认")}
+            <button
+              type="button"
+              class="picker-expand-row"
+              aria-expanded={ctxExpanded}
+              onClick={() => setCtxExpanded((v) => !v)}
+              data-tooltip={uiText("调整当前模型的上下文窗口大小")}
+            >
+              <span class="picker-config-label">{uiText("上下文窗口")}</span>
+              <span class="picker-expand-right">
+                <span class="picker-config-val mono">
+                  {updatingContextWindow ? uiText("应用中…") : ctxText || uiText("默认")}
+                </span>
+                <ChevronDownIcon size={13} class={`picker-sub-chevron ${ctxExpanded ? "is-open" : ""}`} />
               </span>
-            </div>
-            <div class="picker-seg-row" role="group" aria-label={uiText("预设上下文窗口大小")}>
-              {CONTEXT_PRESETS.map((preset) => {
-                const isActive = preset.value !== null && model.contextWindow === preset.value;
-                return (
-                  <button
-                    key={uiText(preset.label)}
-                    type="button"
-                    class={`picker-seg-btn mono ${isActive ? "is-active" : ""}`}
+            </button>
+            {ctxExpanded ? (
+              <div class="picker-expand-body">
+                <div class="picker-seg-row" role="group" aria-label={uiText("预设上下文窗口大小")}>
+                  {CONTEXT_PRESETS.map((preset) => {
+                    const isActive = preset.value !== null && model.contextWindow === preset.value;
+                    return (
+                      <button
+                        key={uiText(preset.label)}
+                        type="button"
+                        class={`picker-seg-btn mono ${isActive ? "is-active" : ""}`}
+                        disabled={updatingContextWindow}
+                        aria-pressed={isActive}
+                        onClick={() => onChangeContextWindow(model.provider, model.id, preset.value)}
+                        data-tooltip={
+                          preset.value === null
+                            ? uiText("清除 modelOverrides，恢复 Pi 默认窗口")
+                            : uiText("设置 {0} 上下文窗口为 {1}", model.id, preset.label)
+                        }
+                      >
+                        {uiText(preset.label)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div class="picker-custom-ctx-row">
+                  <input
+                    type="number"
+                    min="4"
+                    max="10000"
+                    step="1"
+                    class="clean-input picker-custom-ctx-input"
+                    placeholder={uiText("自定义 K（如 300 表示 300K）")}
+                    aria-label={uiText("自定义上下文窗口大小（单位 K）")}
                     disabled={updatingContextWindow}
-                    aria-pressed={isActive}
-                    onClick={() => onChangeContextWindow(model.provider, model.id, preset.value)}
-                    data-tooltip={
-                      preset.value === null
-                        ? uiText("清除 modelOverrides，恢复 Pi 默认窗口")
-                        : uiText("设置 {0} 上下文窗口为 {1}", model.id, preset.label)
+                    value={customCtxK}
+                    onInput={(e) => setCustomCtxK((e.target as HTMLInputElement).value)}
+                    onKeyDown={(e) => {
+                      if (e.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        applyCustomCtx();
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    class="picker-apply-btn"
+                    disabled={
+                      updatingContextWindow ||
+                      !customCtxK.trim() ||
+                      !Number.isFinite(Number(customCtxK.trim())) ||
+                      Number(customCtxK.trim()) < 4 ||
+                      Number(customCtxK.trim()) > 10000
                     }
-                  >
-                    {uiText(preset.label)}
-                  </button>
-                );
-              })}
-            </div>
-            <div class="picker-custom-ctx-row">
-              <input
-                type="number"
-                min="4"
-                max="10000"
-                step="1"
-                class="clean-input picker-custom-ctx-input"
-                placeholder={uiText("自定义 K（如 300 表示 300K）")}
-                aria-label={uiText("自定义上下文窗口大小（单位 K）")}
-                disabled={updatingContextWindow}
-                value={customCtxK}
-                onInput={(e) => setCustomCtxK((e.target as HTMLInputElement).value)}
-                onKeyDown={(e) => {
-                  if (e.isComposing || e.keyCode === 229) return;
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    applyCustomCtx();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                class="picker-apply-btn"
-                disabled={
-                  updatingContextWindow ||
-                  !customCtxK.trim() ||
-                  !Number.isFinite(Number(customCtxK.trim())) ||
-                  Number(customCtxK.trim()) < 4 ||
-                  Number(customCtxK.trim()) > 10000
-                }
-                onClick={applyCustomCtx}
-              >{uiText("应用")}</button>
-            </div>
+                    onClick={applyCustomCtx}
+                  >{uiText("应用")}</button>
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

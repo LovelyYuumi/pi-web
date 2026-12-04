@@ -11,7 +11,7 @@
   transition: border-color var(--dur-micro), box-shadow var(--dur-short) var(--ease-out);
 }
 
-.composer-inner .composer-box:focus-within {
+.composer-inner .composer-box:has(.composer-editor:focus-within) {
   border-color: var(--focus-border);
   box-shadow: 0 0 0 3px var(--focus-halo), var(--shadow-composer);
 }
@@ -94,7 +94,7 @@
 
 .composer-left-tools .picker-trigger-label {
   min-width: 0;
-  max-width: 16em;
+  max-width: 18em;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -148,13 +148,12 @@
 
   .composer-command-trigger span,
   .queue-mode-pill > span,
-  .picker-trigger-unified .picker-trigger-dot,
-  .picker-trigger-unified .picker-trigger-badge {
+  .picker-trigger-unified .picker-trigger-thinking {
     display: none;
   }
 
   .composer-left-tools .picker-trigger-label {
-    max-width: 9em;
+    max-width: 11em;
   }
 
   .composer-box .queue-mode-pill {

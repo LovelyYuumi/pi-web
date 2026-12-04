@@ -4,11 +4,14 @@
 
 ## 未发布
 
+## [0.5.0] - 2026-12-04
+
 ### 新增
 
 - 开始支持 macOS、Linux 和 Windows 三个系统：新增 `install.ps1`（PowerShell 一行命令安装），CI 在三个系统和 Node 20、22 上运行。
 - 交互终端和登录流程改用可选依赖 `@lydell/node-pty`（含 Windows ConPTY，无需 Python）。macOS 和 Linux 上它不可用时回退到 `python3`，都不可用时终端入口会说明原因，对话和工作台不受影响。「设置 → 本地服务」显示当前运行环境和终端后端。
 - 文件树的「在访达中打开」扩展到 Windows 和 Linux，菜单按系统显示为「在资源管理器中显示」或「在文件管理器中打开」。添加项目目录时，Windows 和 Linux 也可使用系统的目录选择框，Windows 的网页目录选择器会列出各盘符。
+- 新增 **全屏图片灯箱预览（`ImageLightbox`）**：对话中已发送的截图与图片、输入框待发送缩略图、AI 生成图片及工作台图片预览统一支持点击打开原生 Top-Layer 全屏灯箱，提供滚轮与按钮缩放（`25%–500%`）、双击/按键切换 `1:1` 与适应窗口、放大后鼠标拖拽平移、同组多图 `← / →` 连续浏览、CSP 安全的剪贴板复制与原图下载，并可在灯箱内一键跳转工作台定位文件。
 - 新增 **全屏配置控制中心**（按 `工作台 / 模型与认证 / Pi 核心与安全 / 扩展与生态` 四组 14 个面板组织，保留对话输入草稿与滚动位置）：
   - **上下文作用域栏与双作用域管理**：支持 `全局 ~/.pi` 与 `当前项目 (.pi/*)` 双向读取与局部覆写，标注配置来源并支持一键「恢复继承全局」。
   - **Pi `1.8.0` JSON Schema 校验与脱敏**：内置 Pi `1.8.0` 五套官方 Schema（`settings` / `mcp` / `models` / `keybindings` / `theme`），严格锁定 `auth.json`/`mcp-auth.json`（403），`models.json` 与 `mcp.json` 凭据脱敏为占位符并在保存时原位回填。
@@ -16,6 +19,10 @@
   - **上下文与系统提示词链**：查看与编辑 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 祖先链路及全局/项目 `SYSTEM.md`、`APPEND_SYSTEM.md`。
   - **包管理、MCP 控制中心与六端迁移**：支持 `pi install/remove/update`、`builtin:*` 开关、`pi config` 资源筛选与 npm 社区搜索；支持全局/项目 `mcp.json`、单服隔离「测试连接」、OAuth PTY 登录、`mcp.log` 查看及从 Claude Desktop / Claude Code / Cursor / VS Code / Codex / OpenCode 一键迁移（默认 `enabled: false` 与 Pi `1.8.0` `command`/`args` 自动拆分）。
   - **Skills、提示词模板与 TUI 高级设置**：支持多来源 `SKILL.md` Frontmatter 校验与遮蔽提示、`prompts/*.md` 参数展开实时预览、`keybindings.json` 及 `themes/*.json` 编辑器。
+- 新增 **对话轮次文件变更追踪、跨轮连续审查与悬浮概览**：
+  - 内置 Pi 扩展 `turn-file-tracker.mjs` 在 `tool_call` 写盘前异步/同步零竞态捕获 `write` / `edit` 改前快照与首次 `bash` / `powershell` 的 Git 工作区脏文件基线（仅写会话私有临时目录，不写入原生 JSONL）。
+  - 服务端新增纯 TypeScript 行级 Unified Diff 引擎与会话 LRU 快照缓存（单文件 `<= 2 MiB`，会话 `<= 16 MiB`），支持同轮及跨轮聚合净差异 `+N -M`（含历史 `write` 行数统计），**Git 与非 Git 目录**均可在工作台查看双列真实行号高亮 Diff。
+  - 新增 `GET /api/sessions/:key/session-diff`、`GET /api/sessions/:key/turns/:turnId/diff` 与 `POST /api/sessions/:key/turns/:turnId/revert`（含 CSRF、固定根目录真实路径与符号链接逃逸拦截、`auth.json`/`mcp-auth.json` 403 拦截与 `mcp.json`/`models.json`/`.env*` Diff 脱敏，以及 `write`/`edit` 保留 POSIX 权限位的两阶段原子回滚与 `afterHash` 冲突检测；纯 `bash`/`powershell` Git 推断改动为只读审查）；每轮底部重构为默认折叠单行极简摘要卡配一键「审查」流，工作台「变更」页签支持「本会话 / Git 工作区」连续上下文件 Diff 审阅，工作台关闭时宽屏右上角提供可隐藏的悬浮「概览」迷你卡实时汇总本会话净改动。
 - 新增 `GET /api/platform/capabilities`，返回服务端系统、终端后端、文件管理器类型以及随 Pi 版本变化的功能开关。
 
 ### 改进
@@ -27,9 +34,15 @@
 
 - 优化使用指南页（`guide.html`）的视觉舒适度与长文阅读节奏：新增吸顶阅读顶栏、滚动进度指示条与深浅色一键切换按钮；重构 Hero 区 `piw` 命令卡片以适配浅色、深色与全部四套配色，取消截图上的悬浮遮挡按钮并改为底部雅致图框条。
 - 改用编号时间线展示「快速开始」，并在「项目、对话与 Skill」等章节采用双栏透气网格排版与可一键复制的示例命令条；更新中英文指南中关于侧栏驻留状态圆点的说明，并为大图灯箱补全 Top-Layer 动效与 `prefers-reduced-motion` 适配。
-- 对工作台界面进行整体视觉与交互重构：优化光影与四套低饱和建筑感配色及阶梯式深色层级；侧栏会话行改为精致驻留状态圆点与无位移悬停操作按钮，释放标题阅读宽度。
-- 修复英文模式下顶栏「Workbench」按钮与状态徽章被固定宽度截断的问题；将空会话首屏重构为路径徽标搭配三列对称任务启动网格。
-- 简化输入区底部键盘提示视觉噪音，并将每轮「本轮修改」改造为圆角 Diff 评审卡片；消除静态样式门禁全部阻断项并补齐高对比（Forced Colors）与减弱动态（Reduced Motion）支持。
+- 对工作台界面进行整体视觉与交互重构：内置自托管 `Inter Variable` 与 `JetBrains Mono Variable`（Latin WOFF2，零外链 CDN），收敛全站字重至 `400 / 500 / 600`、消除半像素字号并区分深浅色抗锯齿与中英字距；同步精简顶栏（无边框轻量控件、空会话去分割线、隐藏被动空闲徽标与重复目录胶囊、防止窄栏截断标题）、模型选择器（修复嵌套聚焦绿环、隐藏冗长参数与折叠上下文窗口覆写）、生图按钮独立图标及侧栏顶部轻量化。
+- 修复英文模式下顶栏「Workbench」按钮与状态徽章被固定宽度截断的问题；将空会话首屏精简为居中极简品牌徽标与单行项目问候（悬停项目名可查看完整路径），移除固定任务卡片以减少首屏视觉噪音。
+- 简化输入区底部键盘提示视觉噪音，并将每轮「本轮修改」重构为按有无真实改动按需出现的紧凑卡片（彻底消除只读 Shell 轮次的免责横条噪音）；消除静态样式门禁全部阻断项并补齐高对比（Forced Colors）与减弱动态（Reduced Motion）支持。
+
+### 修复
+
+- 加固文件变更追踪与 Git 边界处理：在进入路径规范化前跳过符号链接与非常规文件（`lstatSync` + 单描述符 `openSync(O_NOFOLLOW)`）；合并 `git status --porcelain` 中的同路径 `D ` + `??` 条目，并在轮内出现 `git commit` 或 `git rm --cached` 时回溯 `headCommit` 与 `preDirty` 基线。
+- 加固安全回滚与权限隔离：`write`/`edit` 回滚改为会话级写锁串行化 + 全目标两阶段预检 + 保留 POSIX 文件模式的同目录原子写回，禁止回滚纯 Shell Git 推断改动，严格拒绝畸形/自相矛盾路径选择器（`400`），并在会话压缩后按 `toolCallIds` 严格 `1:1` 重建轮次映射。
+- 修复 Safari 下图片灯箱「复制图片」因异步 `await` 丢失手势上下文的问题，以及 `1:1` 原图缩放切换、文件预览在文件被删后未清空、审查页跨轮 Diff 状态错配与流式输出时重复重排历史轮次列表的性能问题。
 
 ## [0.4.1] - 2026-12-03
 

@@ -182,8 +182,9 @@ export function Sidebar({
           onClick={() => onNewSession(currentProjectId)}
           data-tooltip={uiText("新建会话 ({0})", newSessionHint)}
         >
-          <PlusIcon />
+          <PlusIcon size={15} />
           <span>{uiText("新建会话")}</span>
+          <kbd class="sidebar-key-hint sidebar-new-hint" aria-hidden="true">{newSessionHint}</kbd>
         </button>
 
         <div class="sidebar-search-box">
@@ -257,10 +258,15 @@ export function Sidebar({
             const isActiveProject = project.projectId === currentProjectId;
             const isOpen = trimmedQuery ? true : (expanded[project.projectId] ?? isActiveProject);
             const isMultiFolder = project.folders.length > 1;
+            const hasActiveHistoryChild =
+              isActiveProject &&
+              sessions.some((s) =>
+                activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey
+              );
 
             return (
               <div key={project.projectId} class="tree-project-group">
-                <div class={`tree-project-row ${isActiveProject ? "is-current" : ""}`}>
+                <div class={`tree-project-row ${isActiveProject ? "is-current" : ""} ${isActiveProject && !hasActiveHistoryChild ? "is-draft-active" : ""}`}>
                   <button
                     type="button"
                     class="tree-chevron-btn"

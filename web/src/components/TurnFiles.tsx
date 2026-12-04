@@ -1,118 +1,259 @@
-import { uiText } from "../lib/i18n";
 import { useMemo, useState } from "preact/hooks";
-import type { Turn } from "@shared/types";
-import { fetchRecordedEdits } from "../lib/api";
-import { toolPath, workspacePathKey, workspaceRelative } from "@shared/workspace-path";
-import { CheckIcon, FileCodeIcon } from "./Icons";
+import type { Turn, TurnFileChangeSummary } from "@shared/types";
+import { toolPath } from "@shared/workspace-path";
+import { uiText } from "../lib/i18n";
+import {
+  executeTurnFileRevert,
+  fileTypeTag,
+  getTurnDisplayFileChanges,
+  splitDisplayPath,
+  summarizeChangeTotals,
+  turnFileStatusBadge
+} from "../lib/turn-file-ui";
+import { ChevronRightIcon, FileCodeIcon, FileTextIcon, UndoIcon } from "./Icons";
 
-interface ChangedFile {
-  path: string;
-  name: string;
-  revision: string;
-  hasDiff: boolean;
-  counted: boolean;
-  added: number;
-  removed: number;
-}
+type BusyRevertState = null | { kind: "all" } | { kind: "file"; path: string };
 
-function changedFiles(turn: Turn, cwd: string) {
-  const files = new Map<string, ChangedFile>();
-  for (const call of turn.toolCalls) {
-    if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
-    const path = toolPath(cwd, call.fileChange.groupPath ?? call.filePath);
-    const key = workspacePathKey(path);
-    const file = files.get(key) ?? { path, name: workspaceRelative(cwd, path) ?? path, revision: "", hasDiff: false, counted: true, added: 0, removed: 0 };
-    file.revision = call.outputKey ?? call.toolCallId;
-    if (call.fileChange.lines) {
-      file.hasDiff = true;
-      file.added += call.fileChange.lines.added;
-      file.removed += call.fileChange.lines.removed;
-    } else file.counted = false;
-    files.set(key, file);
-  }
-  return [...files.values()];
-}
-
-function RecordedDiff({ session, turn, path }: { session: string; turn: string; path: string }) {
-  const [result, setResult] = useState<Awaited<ReturnType<typeof fetchRecordedEdits>>>();
-  const data = result?.edits;
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
-  const load = async () => {
-    if (loading || result) return;
-    setLoading(true);
-    setError(false);
-    try { setResult(await fetchRecordedEdits(session, turn, path)); }
-    catch { setError(true); }
-    finally { setLoading(false); }
-  };
-  return (
-    <details class="recorded-edit" onToggle={(e) => { if (e.currentTarget.open) void load(); }}>
-      <summary>{uiText("本轮编辑差异")}</summary>
-      {loading && <span role="status">{uiText("加载中…")}</span>}
-      {error && <button type="button" onClick={() => void load()}>{uiText("无法读取本轮差异，点击重试")}</button>}
-      {result && !data && <small>{uiText("无法确认历史文件身份，可查看当前工作区差异。")}</small>}
-      {data && <>
-        <pre tabIndex={0}>{data.diff}</pre>
-        {data.incomplete && <small>{uiText("仅显示可验证的编辑记录。")}</small>}
-        {data.truncated && <small>{uiText("差异预览已截断，行数按完整记录统计。")}</small>}
-      </>}
-    </details>
-  );
-}
-
-export function TurnFiles({ cwd, sessionKey, turn, onOpenFile, onOpenChanges }: {
-  onOpenChanges: () => void;
+export function TurnFiles({
+  cwd,
+  sessionKey,
+  turn,
+  onOpenFile,
+  onOpenTurnDiff,
+  onReviewTurn,
+  onReverted,
+  onNotify
+}: {
   sessionKey: string;
-  cwd: string; turn: Turn; onOpenFile?: (file: string, type?: "file" | "diff") => void;
+  cwd: string;
+  turn: Turn;
+  onOpenFile?: (file: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
+  onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
+  onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
+  onReverted?: (turnId: string, revertedPaths: string[]) => void;
+  onNotify?: (message: string, level: "info" | "warning" | "error") => void;
 }) {
-  const files = useMemo(() => changedFiles(turn, cwd), [turn.toolCalls, cwd]);
   const [expanded, setExpanded] = useState(false);
-  const [reviewed, setReviewed] = useState<Record<string, string>>({});
-  const ranShell = turn.toolCalls.some(call => call.toolName === "bash" || call.toolName === "powershell");
-  const shellNote = ranShell && <p class="shell-file-note">
-    {uiText("终端命令的文件改动未单独记录。")} <button type="button" onClick={onOpenChanges}>{uiText("查看工作区变更")}</button>
-  </p>;
-  if (!files.length) return shellNote || null;
-  const allCounted = files.every((file) => file.counted);
+  const [busyRevert, setBusyRevert] = useState<BusyRevertState>(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+
+  const items = useMemo<TurnFileChangeSummary[]>(
+    () => getTurnDisplayFileChanges(turn, cwd),
+    [turn, cwd]
+  );
+
+  if (items.length === 0) return null;
+
+  const canRevertTurn = turn.status !== "running" && turn.status !== "waiting_input";
+  const revertibleItems = items.filter((item) => item.revertible && !item.reverted);
+  const { totalAdded, totalRemoved, hasStats: hasAnyStats } = summarizeChangeTotals(items);
+  const isSingle = items.length === 1;
+  const singleItem = isSingle ? items[0]! : null;
+  const singleParts = singleItem ? splitDisplayPath(singleItem.path) : null;
+  const singleTag = singleItem ? fileTypeTag(singleItem.path) : null;
+  const singleBadge =
+    singleItem && (singleItem.reverted || singleItem.kind !== "edited")
+      ? turnFileStatusBadge(singleItem.kind, singleItem.reverted)
+      : null;
+
+  const handleRevert = async (item?: TurnFileChangeSummary) => {
+    if (busyRevert || !canRevertTurn) return;
+    setConfirmAll(false);
+    setBusyRevert(item ? { kind: "file", path: item.path } : { kind: "all" });
+    try {
+      await executeTurnFileRevert({
+        sessionKey,
+        turnId: turn.id,
+        path: item?.path,
+        folderId: item?.folderId,
+        relPath: item?.relPath,
+        onReverted: (res) => onReverted?.(turn.id, res.revertedPaths),
+        onNotify
+      });
+    } finally {
+      setBusyRevert(null);
+    }
+  };
+
+  const openReview = (focusItem?: TurnFileChangeSummary) => {
+    if (onReviewTurn) {
+      onReviewTurn(turn.id, items, focusItem?.path);
+      return;
+    }
+    const fallback = focusItem ?? items[0];
+    if (fallback) onOpenTurnDiff?.(turn.id, fallback);
+  };
+
+  const openSource = (item: TurnFileChangeSummary) => {
+    if (item.kind === "deleted" && !item.reverted) {
+      openReview(item);
+      return;
+    }
+    const targetPath = turn.fileChanges !== undefined ? item.path : toolPath(cwd, item.path);
+    onOpenFile?.(
+      targetPath,
+      "file",
+      undefined,
+      item.folderId && item.relPath ? { folderId: item.folderId, relPath: item.relPath } : undefined
+    );
+  };
+
   return (
-    <section class="turn-files" aria-label={uiText("本轮修改")}>
-      <header>
-        <FileCodeIcon size={16} />
-        <strong>{uiText("本轮修改 · ")}{files.length}</strong>
-        {allCounted && <span class="file-totals" data-tooltip={uiText("本轮各次编辑记录的增删行数之和")}>
-          <b>+{files.reduce((n, f) => n + f.added, 0)}</b> <i>−{files.reduce((n, f) => n + f.removed, 0)}</i>
-        </span>}
-      </header>
-      <ul>
-        {(expanded ? files : files.slice(0, 3)).map((file) => {
-          const checked = reviewed[file.path] === file.revision;
-          return (
-            <li key={file.path}>
-              <div class="file-row">
-                <button class="file-reviewed" type="button" aria-pressed={checked}
-                  aria-label={uiText("标记已查看：{0}", file.name)}
-                  data-tooltip={checked ? uiText("取消已查看标记") : uiText("标记已查看")}
-                  onClick={() => setReviewed((prev) => ({ ...prev, [file.path]: checked ? "" : file.revision }))}>
-                  {checked && <CheckIcon size={12} />}
-                </button>
-                <button class="file-name" type="button" onClick={() => onOpenFile?.(file.path)} data-tooltip={file.name}>
-                  {file.name}
-                </button>
-                {file.counted && <span class="file-totals"><b>+{file.added}</b> <i>−{file.removed}</i></span>}
-                <button class="file-diff" type="button" onClick={() => onOpenFile?.(file.path, "diff")}
-                  aria-label={uiText("查看当前工作区差异：{0}", file.name)}
-                  data-tooltip={uiText("查看该文件当前的 Git 工作区差异")}>{uiText("工作区差异")}</button>
-              </div>
-              {!file.counted && <small class="file-record-note">{uiText("有写入缺少差异，增删行数未知。")}</small>}
-              {file.hasDiff && <RecordedDiff key={file.revision} session={sessionKey} turn={turn.id} path={file.path} />}
-            </li>
-          );
-        })}
-      </ul>
-      {files.length > 3 && <button class="file-disclosure" type="button" aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>{expanded ? uiText("收起列表") : uiText("再显示 {0} 个文件", files.length - 3)}</button>}
-      {shellNote}
+    <section class={`turn-files ${expanded ? "is-expanded" : ""}`} aria-label={uiText("本轮修改")}>
+      <div class="tf-head">
+        <button
+          type="button"
+          class="tf-head-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((prev) => !prev)}
+        >
+          {isSingle && singleTag && singleParts ? (
+            <>
+              <span class={`tf-type-badge ${singleTag.tone}`}>{singleTag.label}</span>
+              <span class={`tf-head-title ${singleItem?.reverted ? "is-reverted" : ""}`}>{singleParts.fileName}</span>
+              {singleParts.dirPath ? <span class="tf-head-dir">{singleParts.dirPath}</span> : null}
+              {singleBadge ? <span class={`file-badge ${singleBadge.cls}`}>{uiText(singleBadge.label)}</span> : null}
+            </>
+          ) : (
+            <span class="tf-head-title">{uiText("{0} 个文件已更改", items.length)}</span>
+          )}
+          {hasAnyStats ? (
+            <span class="file-totals" data-tooltip={uiText("本轮变更净增删行数之和")}>
+              <b>+{totalAdded}</b> <i>-{totalRemoved}</i>
+            </span>
+          ) : null}
+          <ChevronRightIcon size={13} class={`tf-chevron ${expanded ? "is-open" : ""}`} />
+        </button>
+
+        <div class="tf-head-actions">
+          {revertibleItems.length > 0 && canRevertTurn ? (
+            <button
+              type="button"
+              class="tf-icon-action"
+              disabled={Boolean(busyRevert)}
+              aria-expanded={confirmAll}
+              onClick={() => setConfirmAll((prev) => !prev)}
+              aria-label={isSingle ? uiText("撤销对 {0} 的修改", singleItem!.path) : uiText("撤销本轮修改")}
+              data-tooltip={isSingle ? uiText("恢复该文件至本轮修改前") : uiText("撤销本轮全部可撤销修改")}
+            >
+              <UndoIcon size={13} />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            class="tf-review-btn"
+            onClick={() => openReview()}
+            data-tooltip={uiText("在右侧工作台审查本轮文件变更")}
+          >
+            <FileCodeIcon size={13} />
+            <span>{uiText("审查")}</span>
+          </button>
+        </div>
+      </div>
+
+      {confirmAll && revertibleItems.length > 0 ? (
+        <div
+          class="turn-files-confirm"
+          role="region"
+          aria-label={uiText("确认撤销修改")}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setConfirmAll(false);
+            }
+          }}
+        >
+          <span>
+            {revertibleItems.length === 1
+              ? uiText("确认撤销 {0} 的本轮修改？", splitDisplayPath(revertibleItems[0]!.path).fileName)
+              : uiText("确认撤销 {0} 个可撤销文件的本轮修改？", revertibleItems.length)}
+          </span>
+          <div class="turn-files-confirm-actions">
+            <button
+              type="button"
+              class="file-revert-confirm"
+              disabled={Boolean(busyRevert)}
+              onClick={() => void handleRevert(revertibleItems.length === 1 ? revertibleItems[0] : undefined)}
+            >
+              {busyRevert ? uiText("撤销中…") : uiText("确认撤销")}
+            </button>
+            <button
+              type="button"
+              class="file-diff"
+              onClick={() => setConfirmAll(false)}
+            >
+              {uiText("取消")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {expanded ? (
+        <ul class="tf-list">
+          {items.map((item) => {
+            const { fileName, dirPath } = splitDisplayPath(item.path);
+            const tag = fileTypeTag(item.path);
+            const showStats = !item.statsUnavailable && !item.isBinary && !item.tooLarge;
+            const showSpecialBadge = item.reverted || item.kind !== "edited";
+            const badge = showSpecialBadge ? turnFileStatusBadge(item.kind, item.reverted) : null;
+            const isBusy =
+              busyRevert?.kind === "all" || (busyRevert?.kind === "file" && busyRevert.path === item.path);
+
+            return (
+              <li key={item.path} class={item.reverted ? "is-reverted" : undefined}>
+                <div class="tf-row">
+                  <button
+                    type="button"
+                    class="tf-row-main"
+                    onClick={() => openReview(item)}
+                    data-tooltip={item.path}
+                  >
+                    <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
+                    <span class={`tf-file-name ${item.reverted ? "is-reverted" : ""}`}>{fileName}</span>
+                    {dirPath ? <span class="tf-file-dir">{dirPath}</span> : null}
+                    {badge ? <span class={`file-badge ${badge.cls}`}>{uiText(badge.label)}</span> : null}
+                    {showStats ? (
+                      <span class="file-totals">
+                        <b>+{item.added}</b> <i>-{item.removed}</i>
+                      </span>
+                    ) : (
+                      <span class="file-meta-note">
+                        {item.isBinary ? uiText("二进制") : item.tooLarge ? uiText("超大文件") : ""}
+                      </span>
+                    )}
+                  </button>
+
+                  <div class="tf-row-actions">
+                    {!(item.kind === "deleted" && !item.reverted) ? (
+                      <button
+                        type="button"
+                        class="tf-row-action-btn"
+                        onClick={() => openSource(item)}
+                        aria-label={uiText("打开源文件：{0}", item.path)}
+                        data-tooltip={uiText("打开源文件")}
+                      >
+                        <FileTextIcon size={12} />
+                      </button>
+                    ) : null}
+                    {item.revertible && !item.reverted && canRevertTurn ? (
+                      <button
+                        type="button"
+                        class="tf-row-action-btn is-revert"
+                        disabled={Boolean(busyRevert)}
+                        onClick={() => void handleRevert(item)}
+                        aria-label={uiText("撤销对 {0} 的修改", item.path)}
+                        data-tooltip={isBusy ? uiText("撤销中…") : uiText("恢复该文件至本轮修改前")}
+                      >
+                        <UndoIcon size={12} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </section>
   );
 }

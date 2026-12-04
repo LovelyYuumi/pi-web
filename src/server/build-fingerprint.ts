@@ -9,6 +9,8 @@ const SERVER_FILES = [
   "server/runtime-manager",
   "server/session-runtime",
   "server/turn-aggregator",
+  "server/turn-diff",
+  "server/turn-file-store",
   "server/web-page-preview",
   "pi/provider-quota",
   "pi/qoder-quota",
@@ -54,7 +56,7 @@ export function computeServerBuildId(): string {
   }
 
   for (const relative of [
-    "extensions/agent-setup.js", "extensions/antigravity-policy.mjs",
+    "extensions/agent-setup.js", "extensions/antigravity-policy.mjs", "extensions/turn-file-tracker.mjs",
     "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs",
     "extensions/qoder/index.js", "extensions/qoder/cli.mjs",
     "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs"

@@ -12,7 +12,7 @@
   font-family: var(--font-sans);
   font-size: var(--ui-font-size);
   line-height: 1.7;
-  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
 .guide-page *,
@@ -67,7 +67,7 @@
   align-items: center;
   gap: 0.55rem;
   font-size: 0.9375rem;
-  font-weight: 640;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -115,7 +115,7 @@
   background: var(--bg-surface);
   color: var(--text-ink);
   font-size: 0.8125rem;
-  font-weight: 540;
+  font-weight: 500;
   cursor: pointer;
   transition: background-color var(--dur-micro) ease, border-color var(--dur-micro) ease, transform var(--dur-micro) ease;
 }
@@ -201,7 +201,7 @@
 .guide-intro h1 {
   margin: 0;
   font-size: clamp(1.85rem, 1.4rem + 1.8vw, 2.75rem);
-  font-weight: 680;
+  font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.035em;
 }
@@ -265,7 +265,7 @@
   margin-bottom: 0.65rem;
   color: var(--text-muted);
   font-size: 0.8125rem;
-  font-weight: 540;
+  font-weight: 500;
 }
 
 .guide-console svg,
@@ -306,7 +306,7 @@
   border-radius: 0.45rem;
   background: var(--bg-rail);
   color: var(--text-ink);
-  font: 540 0.8rem / 1.2 var(--font-sans);
+  font: 500 0.8rem / 1.2 var(--font-sans);
   cursor: pointer;
   transition: border-color var(--dur-micro) ease, background-color var(--dur-micro) ease, color var(--dur-micro) ease, transform var(--dur-micro) ease;
 }
@@ -394,7 +394,7 @@
 }
 
 .guide-figure-title {
-  font-weight: 540;
+  font-weight: 500;
   color: var(--text-ink);
 }
 
@@ -403,7 +403,7 @@
   align-items: center;
   gap: 0.35rem;
   color: var(--text-muted);
-  font-weight: 560;
+  font-weight: 500;
   white-space: nowrap;
   transition: color var(--dur-micro) ease;
 }
@@ -440,7 +440,7 @@
   margin: 0 0 0.65rem;
   padding-inline: 0.55rem;
   font-size: 0.8125rem;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-muted);
 }
@@ -519,7 +519,7 @@
 .guide-chapter h2 {
   margin: 0;
   font-size: clamp(1.375rem, 1.2rem + 0.65vw, 1.75rem);
-  font-weight: 680;
+  font-weight: 600;
   line-height: 1.22;
   letter-spacing: -0.028em;
 }
@@ -560,7 +560,7 @@
   border-radius: 50%;
   background: var(--accent-soft);
   color: var(--accent);
-  font: 640 0.8125rem / 1 var(--font-mono);
+  font: 600 0.8125rem / 1 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -597,7 +597,7 @@
 .guide-entry h3 {
   margin: 0 0 0.4rem;
   font-size: 1rem;
-  font-weight: 620;
+  font-weight: 600;
   line-height: 1.4;
   color: var(--text-ink);
 }
@@ -697,7 +697,7 @@
   border-radius: 0.32rem;
   background: var(--bg-rail);
   color: var(--text-ink);
-  font: 560 0.78rem / 1.35 var(--font-mono);
+  font: 500 0.78rem / 1.35 var(--font-mono);
 }
 
 .guide-shortcuts-hint {
@@ -724,7 +724,7 @@
   min-block-size: 2.5rem;
   color: var(--text-muted);
   font-size: 0.875rem;
-  font-weight: 540;
+  font-weight: 500;
   text-decoration: none;
   transition: color var(--dur-micro) ease;
 }
@@ -837,7 +837,7 @@
   margin: 0;
   font-size: 0.95rem;
   line-height: 1.35;
-  font-weight: 640;
+  font-weight: 600;
 }
 
 .guide-image-actions {

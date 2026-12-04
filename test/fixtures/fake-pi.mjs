@@ -475,7 +475,7 @@ async function runAgentLoop(initialUserText, images) {
 
       let toolResults = [];
       const customOps = [];
-      const markerRe = /\[(WRITE:relPath=([^\]:]+):b64=([^\]]+)|EDIT:relPath=([^\]:]+):find=([^\]:]+):replace=([^\]]+)|BASH_RUN:b64=([^\]]+)|BASH_APPEND:relPath=([^\]:]+):b64=([^\]]+)|BASH_READONLY)\]/g;
+      const markerRe = /\[(WRITE:relPath=([^\]]+?):b64=([^\]]+)|EDIT:relPath=([^\]]+?):find=([^\]:]+):replace=([^\]]+)|BASH_RUN:b64=([^\]]+)|BASH_APPEND:relPath=([^\]]+?):b64=([^\]]+)|BASH_READONLY)\]/g;
       let match;
       while ((match = markerRe.exec(currentText)) !== null) {
         if (match[2] && match[3] !== undefined) {

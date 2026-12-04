@@ -44,6 +44,7 @@ import {
 import { InlineProviderQuota } from "../QuotaPopover";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
+import { ConfigBlock, ConfigGroup, DirtySaveBar, SettingRow } from "./SettingControls";
 import type { NotifyFn } from "./types";
 
 const THINKING_OPTIONS: Array<{ value: ThinkingLevel | ""; label: string }> = [
@@ -161,22 +162,35 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
   }, [availableModels, modelSearch, providerFilter]);
 
   const filteringCatalog = modelSearch.trim() !== "" || providerFilter !== "all";
-  const isModelsDirty = useMemo(() => {
-    if (!modelCfg) return false;
+  const modelsDirtyCount = useMemo(() => {
+    if (!modelCfg) return 0;
+    let count = 0;
     const prevEnabled = modelCfg.settings.enabledModels || [];
-    if (prevEnabled.length !== draftEnabled.length) return true;
-    for (let i = 0; i < prevEnabled.length; i++) {
-      if (prevEnabled[i] !== draftEnabled[i]) return true;
+    if (prevEnabled.length !== draftEnabled.length || prevEnabled.some((item, i) => item !== draftEnabled[i])) {
+      count++;
     }
-    if ((modelCfg.settings.defaultProvider || "") !== draftDefaultProvider) return true;
-    if ((modelCfg.settings.defaultModel || "") !== draftDefaultModel) return true;
-    if ((modelCfg.settings.defaultThinkingLevel || "") !== draftDefaultThinking) return true;
-    return false;
+    if (
+      (modelCfg.settings.defaultProvider || "") !== draftDefaultProvider ||
+      (modelCfg.settings.defaultModel || "") !== draftDefaultModel
+    ) {
+      count++;
+    }
+    if ((modelCfg.settings.defaultThinkingLevel || "") !== draftDefaultThinking) count++;
+    return count;
   }, [modelCfg, draftEnabled, draftDefaultProvider, draftDefaultModel, draftDefaultThinking]);
+  const isModelsDirty = modelsDirtyCount > 0;
 
   useEffect(() => {
     if (isModelsDirty && saveFeedback) setSaveFeedback("");
   }, [isModelsDirty, saveFeedback]);
+
+  const resetModelsDraft = () => {
+    if (!modelCfg) return;
+    setDraftEnabled(modelCfg.settings.enabledModels || []);
+    setDraftDefaultProvider(modelCfg.settings.defaultProvider || "");
+    setDraftDefaultModel(modelCfg.settings.defaultModel || "");
+    setDraftDefaultThinking(modelCfg.settings.defaultThinkingLevel || "");
+  };
 
   const toggleModelEnabled = (m: SafeModelInfo) => {
     const key = modelKey(m);
@@ -221,278 +235,307 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
         </div>
       ) : null}
 
-      <div class="settings-toolbar-row">
-        <div class="modal-field-box" style={{ flex: 1 }}>
-          <SearchIcon class="picker-search-icon" />
-          <input
-            type="text"
-            class="clean-input modal-text-input"
-            placeholder={uiText("搜索模型名称、ID 或供应商…")}
-            value={modelSearch}
-            onInput={(e) => {
-              setModelSearch(e.currentTarget.value);
-              setCollapsedFilteredGroups(new Set());
-            }}
-          />
-        </div>
-        <div class="settings-thinking">
-          <label for="settings-thinking">{uiText("默认思考强度")}</label>
-          <Select
-            id="settings-thinking"
-            label={uiText("默认思考强度")}
-            options={THINKING_OPTIONS.map((option) => ({ ...option, label: uiText(option.label) }))}
-            value={draftDefaultThinking}
-            onChange={setDraftDefaultThinking}
-          />
-        </div>
-      </div>
-
-      {modelProviders.length > 1 ? (
-        <div class="dir-quick-roots">
-          <button
-            type="button"
-            class={`dir-quick-chip ${providerFilter === "all" ? "active" : ""}`}
-            onClick={() => {
-              setProviderFilter("all");
-              setCollapsedFilteredGroups(new Set());
-            }}
-          >
-            {uiText("全部 (")}
-            {availableModels.length})
+      <ConfigGroup
+        title={uiText("默认配置与常用清单")}
+        description={uiText("设置新会话默认模型、思考强度与 Bottom Bar 展示的 enabledModels 范围。")}
+        actions={
+          <button type="button" class="btn-secondary" disabled={modelsLoading} onClick={() => void loadModels()}>
+            <RefreshIcon size={13} />
+            <span>{uiText("重新读取")}</span>
           </button>
-          {modelProviders.map((prov) => (
+        }
+      >
+        <SettingRow
+          label={uiText("默认思考强度")}
+          keyName="defaultThinkingLevel"
+          control={
+            <Select
+              id="settings-thinking"
+              label={uiText("默认思考强度")}
+              options={THINKING_OPTIONS.map((option) => ({ ...option, label: uiText(option.label) }))}
+              value={draftDefaultThinking}
+              onChange={setDraftDefaultThinking}
+            />
+          }
+        />
+
+        <SettingRow
+          label={uiText("新会话默认模型")}
+          keyName="defaultModel"
+          description={
+            draftDefaultProvider && draftDefaultModel
+              ? `${draftDefaultProvider}/${draftDefaultModel}`
+              : uiText("未固定默认模型（由 Pi 自动选择）")
+          }
+          badge={
+            saveFeedback ? (
+              <span class="settings-inline-saved" role="status">
+                <CheckIcon size={12} />
+                <span>{saveFeedback}</span>
+              </span>
+            ) : null
+          }
+          control={
+            draftDefaultProvider && draftDefaultModel ? (
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                onClick={() => {
+                  setDraftDefaultProvider("");
+                  setDraftDefaultModel("");
+                }}
+              >
+                {uiText("恢复自动选择")}
+              </button>
+            ) : (
+              <span class="cfg-origin-pill">{uiText("自动")}</span>
+            )
+          }
+        />
+
+        <SettingRow
+          label={uiText("常用模型筛选")}
+          keyName="enabledModels"
+          description={
+            draftEnabled.length > 0
+              ? uiText("已匹配 {0} / {1} 个可用模型", draftScopedModels.length, availableModels.length)
+              : uiText("当前未限制，底部模型选择器会展示全部 {0} 个模型；保存即同步 Pi /scoped-models。", availableModels.length)
+          }
+          badge={
+            draftEnabled.length > 0 ? (
+              <button type="button" class="btn-ghost-sm" onClick={() => setDraftEnabled([])}>
+                {uiText("清空限制（显示全部）")}
+              </button>
+            ) : null
+          }
+          vertical
+          control={
+            draftEnabled.length > 0 ? (
+              <div class="enabled-order-list" style={{ width: "100%" }}>
+                {draftEnabled.map((pattern, idx) => {
+                  const isPatternDefault =
+                    draftDefaultProvider &&
+                    draftDefaultModel &&
+                    pattern.toLowerCase() === `${draftDefaultProvider}/${draftDefaultModel}`.toLowerCase();
+                  return (
+                    <div key={`${pattern}-${idx}`} class="enabled-order-chip">
+                      <span class="enabled-order-idx">{idx + 1}</span>
+                      <span class="enabled-order-label" data-tooltip={pattern}>
+                        {pattern}
+                      </span>
+                      {isPatternDefault ? <span class="primary-badge">{uiText("默认")}</span> : null}
+                      <button
+                        type="button"
+                        class="tree-action-btn"
+                        disabled={idx === 0}
+                        onClick={() =>
+                          setDraftEnabled((prev) => {
+                            const copy = [...prev];
+                            const [item] = copy.splice(idx, 1);
+                            copy.unshift(item!);
+                            return copy;
+                          })
+                        }
+                        data-tooltip={uiText("置顶到第一位")}
+                        aria-label={uiText("将 {0} 置顶到第一位", pattern)}
+                      >
+                        <ArrowUpToLineIcon size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        class="tree-action-btn"
+                        disabled={idx === 0}
+                        onClick={() =>
+                          setDraftEnabled((prev) => {
+                            const copy = [...prev];
+                            const [item] = copy.splice(idx, 1);
+                            copy.splice(idx - 1, 0, item!);
+                            return copy;
+                          })
+                        }
+                        data-tooltip={uiText("上移")}
+                        aria-label={uiText("上移")}
+                      >
+                        <ArrowUpIcon size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        class="tree-action-btn"
+                        disabled={idx === draftEnabled.length - 1}
+                        onClick={() =>
+                          setDraftEnabled((prev) => {
+                            const copy = [...prev];
+                            const [item] = copy.splice(idx, 1);
+                            copy.splice(idx + 1, 0, item!);
+                            return copy;
+                          })
+                        }
+                        aria-label={uiText("下移")}
+                      >
+                        <ArrowDownIcon size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        class="tree-action-btn"
+                        onClick={() => setDraftEnabled((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={uiText("移除 {0}", pattern)}
+                      >
+                        <CloseIcon size={11} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <span class="cfg-field-hint">{uiText("在下方目录勾选常用模型，支持按顺序排在选择器最前。")}</span>
+            )
+          }
+        />
+      </ConfigGroup>
+
+      <ConfigBlock
+        title={uiText("可用模型目录")}
+        description={uiText("按供应商分组浏览全部可用模型；可勾选加入常用清单或星标设为启动默认。")}
+        badge={<span class="cfg-nav-badge">{availableModels.length}</span>}
+      >
+        <div class="cfg-toolbar">
+          <div class="cfg-search-bar">
+            <SearchIcon size={14} />
+            <input
+              type="text"
+              placeholder={uiText("搜索模型名称、ID 或供应商…")}
+              value={modelSearch}
+              onInput={(e) => {
+                setModelSearch(e.currentTarget.value);
+                setCollapsedFilteredGroups(new Set());
+              }}
+            />
+          </div>
+        </div>
+
+        {modelProviders.length > 1 ? (
+          <div class="dir-quick-roots">
             <button
-              key={prov}
               type="button"
-              class={`dir-quick-chip ${providerFilter === prov ? "active" : ""}`}
+              class={`dir-quick-chip ${providerFilter === "all" ? "active" : ""}`}
               onClick={() => {
-                setProviderFilter(prov);
+                setProviderFilter("all");
                 setCollapsedFilteredGroups(new Set());
               }}
             >
-              {prov}
+              {uiText("全部 (")}
+              {availableModels.length})
             </button>
-          ))}
-        </div>
-      ) : null}
+            {modelProviders.map((prov) => (
+              <button
+                key={prov}
+                type="button"
+                class={`dir-quick-chip ${providerFilter === prov ? "active" : ""}`}
+                onClick={() => {
+                  setProviderFilter(prov);
+                  setCollapsedFilteredGroups(new Set());
+                }}
+              >
+                {prov}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <span class="settings-card-title">
-            {uiText("常用模型筛选（enabledModels）")}
-            {draftEnabled.length > 0
-              ? uiText(" · 已匹配 {0} / {1}", draftScopedModels.length, availableModels.length)
-              : uiText(" · 未限制（下拉框展示全部模型）")}
-          </span>
-          {draftEnabled.length > 0 ? (
-            <button type="button" class="btn-ghost-sm" onClick={() => setDraftEnabled([])}>
-              {uiText("清空限制（显示全部）")}
+        {modelsLoading && availableModels.length === 0 ? (
+          <div class="wb-empty-note">{uiText("正在读取可用模型目录…")}</div>
+        ) : filteredCatalog.length === 0 ? (
+          <div class="cfg-banner">
+            <span>{uiText("没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。")}</span>
+            <button type="button" class="btn-secondary" onClick={onOpenProviders}>
+              {uiText("前往 Provider 认证")}
             </button>
-          ) : null}
-        </div>
-        {draftEnabled.length === 0 ? (
-          <div class="wb-empty-note">
-            {uiText("当前未配置 ")}
-            <code>enabledModels</code>
-            {uiText("，底部模型选择器会展示全部 ")}
-            {availableModels.length}
-            {uiText(" 个模型。在下方勾选常用模型并保存即可与 Pi CLI 的 ")}
-            <code>/scoped-models</code>
-            {uiText(" 保持同步。")}
           </div>
         ) : (
-          <div class="enabled-order-list">
-            {draftEnabled.map((pattern, idx) => {
-              const isPatternDefault =
-                draftDefaultProvider &&
-                draftDefaultModel &&
-                pattern.toLowerCase() === `${draftDefaultProvider}/${draftDefaultModel}`.toLowerCase();
+          <div class="settings-catalog">
+            {filteredCatalog.map(([prov, items]) => {
+              const expanded = filteringCatalog ? !collapsedFilteredGroups.has(prov) : expandedModelGroups.has(prov);
+              const groupId = `cfg-models-${encodeURIComponent(prov)}`;
               return (
-                <div key={`${pattern}-${idx}`} class="enabled-order-chip">
-                  <span class="enabled-order-idx">{idx + 1}</span>
-                  <span class="enabled-order-label" data-tooltip={pattern}>
-                    {pattern}
-                  </span>
-                  {isPatternDefault ? <span class="primary-badge">{uiText("默认")}</span> : null}
-                  <button
-                    type="button"
-                    class="tree-action-btn"
-                    disabled={idx === 0}
-                    onClick={() =>
-                      setDraftEnabled((prev) => {
-                        const copy = [...prev];
-                        const [item] = copy.splice(idx, 1);
-                        copy.unshift(item!);
-                        return copy;
-                      })
-                    }
-                    data-tooltip={uiText("置顶到第一位")}
-                    aria-label={uiText("将 {0} 置顶到第一位", pattern)}
-                  >
-                    <ArrowUpToLineIcon size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    class="tree-action-btn"
-                    disabled={idx === 0}
-                    onClick={() =>
-                      setDraftEnabled((prev) => {
-                        const copy = [...prev];
-                        const [item] = copy.splice(idx, 1);
-                        copy.splice(idx - 1, 0, item!);
-                        return copy;
-                      })
-                    }
-                    data-tooltip={uiText("上移")}
-                    aria-label={uiText("上移")}
-                  >
-                    <ArrowUpIcon size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    class="tree-action-btn"
-                    disabled={idx === draftEnabled.length - 1}
-                    onClick={() =>
-                      setDraftEnabled((prev) => {
-                        const copy = [...prev];
-                        const [item] = copy.splice(idx, 1);
-                        copy.splice(idx + 1, 0, item!);
-                        return copy;
-                      })
-                    }
-                    aria-label={uiText("下移")}
-                  >
-                    <ArrowDownIcon size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    class="tree-action-btn"
-                    onClick={() => setDraftEnabled((prev) => prev.filter((_, i) => i !== idx))}
-                    aria-label={uiText("移除 {0}", pattern)}
-                  >
-                    <CloseIcon size={11} />
-                  </button>
+                <div key={prov} class="settings-group-block">
+                  <h3 class="settings-model-group-title">
+                    <button
+                      type="button"
+                      class="settings-model-group-toggle"
+                      aria-expanded={expanded}
+                      aria-controls={groupId}
+                      onClick={() => {
+                        const update = filteringCatalog ? setCollapsedFilteredGroups : setExpandedModelGroups;
+                        update((cur) => {
+                          const next = new Set(cur);
+                          if (next.has(prov)) next.delete(prov);
+                          else next.add(prov);
+                          return next;
+                        });
+                      }}
+                    >
+                      <span class="settings-model-group-name">{prov}</span>
+                      <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
+                      {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                    </button>
+                  </h3>
+                  <div id={groupId} class="settings-model-grid" hidden={!expanded}>
+                    {expanded &&
+                      items.map((m) => {
+                        const checked = scopedKeySet.has(modelKey(m).toLowerCase());
+                        const isDefault = draftDefaultProvider === m.provider && draftDefaultModel === m.id;
+                        return (
+                          <div key={modelKey(m)} class={`settings-model-row ${checked ? "is-checked" : ""}`}>
+                            <label class="settings-model-checklabel">
+                              <input type="checkbox" checked={checked} onChange={() => toggleModelEnabled(m)} />
+                              <div class="settings-model-info">
+                                <div class="settings-model-name">
+                                  <span>{m.name}</span>
+                                  <span class="settings-model-id">{m.id}</span>
+                                </div>
+                                <div class="picker-option-meta">
+                                  {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
+                                  {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
+                                  {m.contextWindow ? <span>{formatContext(m.contextWindow)}</span> : null}
+                                </div>
+                              </div>
+                            </label>
+                            <button
+                              type="button"
+                              class={`btn-ghost-sm ${isDefault ? "is-default-star" : ""}`}
+                              onClick={() => {
+                                if (isDefault) {
+                                  setDraftDefaultProvider("");
+                                  setDraftDefaultModel("");
+                                } else {
+                                  setDraftDefaultProvider(m.provider);
+                                  setDraftDefaultModel(m.id);
+                                }
+                              }}
+                              data-tooltip={isDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
+                            >
+                              <StarIcon size={12} filled={isDefault} />
+                              <span>{isDefault ? uiText("默认") : uiText("设为默认")}</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
-      </div>
+      </ConfigBlock>
 
-      {modelsLoading && availableModels.length === 0 ? (
-        <div class="wb-empty-note">{uiText("正在读取可用模型目录…")}</div>
-      ) : filteredCatalog.length === 0 ? (
-        <div class="cfg-banner">
-          <span>{uiText("没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。")}</span>
-          <button type="button" class="btn-secondary" onClick={onOpenProviders}>
-            {uiText("前往 Provider 认证")}
-          </button>
-        </div>
-      ) : (
-        <div class="settings-catalog">
-          {filteredCatalog.map(([prov, items]) => {
-            const expanded = filteringCatalog ? !collapsedFilteredGroups.has(prov) : expandedModelGroups.has(prov);
-            const groupId = `cfg-models-${encodeURIComponent(prov)}`;
-            return (
-              <div key={prov} class="settings-group-block">
-                <h3 class="settings-model-group-title">
-                  <button
-                    type="button"
-                    class="settings-model-group-toggle"
-                    aria-expanded={expanded}
-                    aria-controls={groupId}
-                    onClick={() => {
-                      const update = filteringCatalog ? setCollapsedFilteredGroups : setExpandedModelGroups;
-                      update((cur) => {
-                        const next = new Set(cur);
-                        if (next.has(prov)) next.delete(prov);
-                        else next.add(prov);
-                        return next;
-                      });
-                    }}
-                  >
-                    <span class="settings-model-group-name">{prov}</span>
-                    <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
-                    {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                  </button>
-                </h3>
-                <div id={groupId} class="settings-model-grid" hidden={!expanded}>
-                  {expanded &&
-                    items.map((m) => {
-                      const checked = scopedKeySet.has(modelKey(m).toLowerCase());
-                      const isDefault = draftDefaultProvider === m.provider && draftDefaultModel === m.id;
-                      return (
-                        <div key={modelKey(m)} class={`settings-model-row ${checked ? "is-checked" : ""}`}>
-                          <label class="settings-model-checklabel">
-                            <input type="checkbox" checked={checked} onChange={() => toggleModelEnabled(m)} />
-                            <div class="settings-model-info">
-                              <div class="settings-model-name">
-                                <span>{m.name}</span>
-                                <span class="settings-model-id">{m.id}</span>
-                              </div>
-                              <div class="picker-option-meta">
-                                {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
-                                {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
-                                {m.contextWindow ? <span>{formatContext(m.contextWindow)}</span> : null}
-                              </div>
-                            </div>
-                          </label>
-                          <button
-                            type="button"
-                            class={`btn-ghost-sm ${isDefault ? "is-default-star" : ""}`}
-                            onClick={() => {
-                              if (isDefault) {
-                                setDraftDefaultProvider("");
-                                setDraftDefaultModel("");
-                              } else {
-                                setDraftDefaultProvider(m.provider);
-                                setDraftDefaultModel(m.id);
-                              }
-                            }}
-                            data-tooltip={isDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
-                          >
-                            <StarIcon size={12} filled={isDefault} />
-                            <span>{isDefault ? uiText("默认") : uiText("设为默认")}</span>
-                          </button>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div class="cfg-sticky-bar">
-        <div class="settings-footer-status">
-          {saveFeedback ? (
-            <span class="settings-inline-saved" role="status">
-              <CheckIcon size={12} />
-              <span>{saveFeedback}</span>
-            </span>
-          ) : (
-            <span class="cfg-field-hint">
-              {draftDefaultProvider && draftDefaultModel
-                ? uiText("新会话默认：{0}/{1}", draftDefaultProvider, draftDefaultModel)
-                : uiText("未固定默认模型（由 Pi 自动选择）")}
-            </span>
-          )}
-        </div>
-        <div class="cfg-row-actions">
-          <button type="button" class="btn-secondary" disabled={modelsLoading} onClick={() => void loadModels()}>
-            {uiText("重新读取")}
-          </button>
-          <button
-            type="button"
-            class="btn-primary"
-            disabled={modelsSaving || (!isModelsDirty && Boolean(modelCfg))}
-            onClick={() => void handleSaveModels()}
-          >
-            {modelsSaving ? uiText("保存中…") : uiText("保存并同步到 Pi")}
-          </button>
-        </div>
-      </div>
+      <DirtySaveBar
+        dirtyCount={modelsDirtyCount}
+        scopeText="settings.json"
+        saving={modelsSaving}
+        saveLabel={uiText("保存并同步到 Pi")}
+        onReset={resetModelsDraft}
+        onSave={() => void handleSaveModels()}
+      />
     </div>
   );
 }
@@ -601,12 +644,11 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
         </div>
       ) : null}
 
-      <div class="settings-toolbar-row">
-        <div class="modal-field-box" style={{ flex: 1 }}>
-          <SearchIcon class="picker-search-icon" />
+      <div class="cfg-toolbar">
+        <div class="cfg-search-bar">
+          <SearchIcon size={14} />
           <input
             type="text"
-            class="clean-input modal-text-input"
             placeholder={uiText("搜索 Provider ID 或名称（如 openai / anthropic / deepseek / radius）…")}
             value={providerSearch}
             onInput={(e) => setProviderSearch(e.currentTarget.value)}
@@ -649,8 +691,8 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
       </div>
 
       {loginFlow ? (
-        <div class="oauth-flow-box">
-          <div class="oauth-flow-head">
+        <div class="cfg-editor-card">
+          <div class="cfg-section-head">
             <strong>
               {uiText("账号登录 · ")}
               {loginFlow.provider}（
@@ -728,17 +770,16 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
                 }
               }}
             >
-              <div class="field-label">{loginFlow.promptMessage}</div>
-              <div class="modal-input-row">
-                <div class="modal-field-box">
-                  <input
-                    type={loginFlow.maskInput ? "password" : "text"}
-                    class="clean-input modal-text-input mono"
-                    placeholder={uiText("粘贴回调 URL、授权码或直接按回车确认…")}
-                    value={flowInput}
-                    onInput={(e) => setFlowInput(e.currentTarget.value)}
-                  />
-                </div>
+              <div class="cfg-field-label">{loginFlow.promptMessage}</div>
+              <div class="cfg-toolbar">
+                <input
+                  type={loginFlow.maskInput ? "password" : "text"}
+                  class="cfg-input is-mono"
+                  style={{ flex: "1 1 240px" }}
+                  placeholder={uiText("粘贴回调 URL、授权码或直接按回车确认…")}
+                  value={flowInput}
+                  onInput={(e) => setFlowInput(e.currentTarget.value)}
+                />
                 <button type="submit" class="btn-primary" disabled={flowSubmitting}>
                   {flowSubmitting ? uiText("提交中…") : uiText("提交")}
                 </button>
@@ -746,38 +787,130 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
             </form>
           ) : null}
           {loginFlow.logLines.length > 0 ? <pre class="oauth-log-pre">{loginFlow.logLines.join("\n")}</pre> : null}
-          {loginFlow.error ? <div class="turn-error-box">{loginFlow.error}</div> : null}
+          {loginFlow.error ? <div class="cfg-banner is-danger" role="alert"><span>{loginFlow.error}</span></div> : null}
         </div>
       ) : null}
 
       {filteredProviders.ready.length > 0 ? (
-        <section class="cfg-section">
-          <div class="settings-group-head">
-            <span>
-              {uiText("已就绪 (")}
-              {filteredProviders.ready.length})
-            </span>
-          </div>
-          <div class="provider-card-list">
+        <ConfigBlock
+          title={uiText("已就绪")}
+          badge={<span class="cfg-nav-badge">{filteredProviders.ready.length}</span>}
+        >
+          <div class="cfg-inset-list">
             {filteredProviders.ready.map((p) => (
-              <div key={p.id} class="provider-card is-ready">
-                <div class="provider-card-main">
-                  <div class="provider-title-row">
-                    <span class="provider-name">{p.label}</span>
-                    <span class="settings-model-id">{p.id}</span>
-                    <span class="primary-badge">{authMethodBadge(p)}</span>
+              <div key={p.id} class="cfg-setting-row is-vertical">
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "14px", width: "100%", flexWrap: "wrap" }}>
+                  <div class="cfg-list-row-main">
+                    <div class="cfg-list-row-title">
+                      <span>{p.label}</span>
+                      <code class="cfg-key-chip">{p.id}</code>
+                      <span class="cfg-origin-pill is-project">{authMethodBadge(p)}</span>
+                    </div>
+                    <div class="cfg-list-row-sub">
+                      {uiText("可用模型：")}
+                      {p.modelCount}
+                      {uiText(" 个")}
+                      {p.baseUrl ? ` · ${p.baseUrl}` : ""}
+                    </div>
+                    <InlineProviderQuota
+                      entry={quotaByProvider.get(p.id) ?? (p.id === "openai" ? quotaByProvider.get("openai-codex") : undefined)}
+                    />
                   </div>
-                  <div class="wb-empty-note">
-                    {uiText("可用模型：")}
-                    {p.modelCount}
-                    {uiText(" 个")}
-                    {p.baseUrl ? ` · ${p.baseUrl}` : ""}
+                  <div class="cfg-row-actions">
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      onClick={() => {
+                        setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
+                        setApiKeyValue("");
+                      }}
+                    >
+                      {uiText("更新 Key")}
+                    </button>
+                    {p.authType !== "models_json" && p.authType !== "environment" ? (
+                      <button
+                        type="button"
+                        class="btn-ghost-sm danger"
+                        onClick={async () => {
+                          try {
+                            const res = await logoutProvider(p.id);
+                            onNotify(serverText(res.message), "info");
+                            await loadProviders(true);
+                            onRefreshQuotas?.(true);
+                            onConfigSynced();
+                          } catch (err) {
+                            setErrMsg(err instanceof Error ? err.message : uiText("登出失败"));
+                          }
+                        }}
+                      >
+                        {uiText("登出")}
+                      </button>
+                    ) : null}
                   </div>
-                  <InlineProviderQuota
-                    entry={quotaByProvider.get(p.id) ?? (p.id === "openai" ? quotaByProvider.get("openai-codex") : undefined)}
-                  />
                 </div>
-                <div class="provider-card-actions">
+                {apiKeyTarget === p.id ? (
+                  <div class="cfg-subcard">
+                    <div class="cfg-toolbar">
+                      <input
+                        type="password"
+                        class="cfg-input is-mono"
+                        style={{ flex: "1 1 240px" }}
+                        placeholder={uiText("输入新 API Key（或 !command）；保存后不会明文回显")}
+                        value={apiKeyValue}
+                        onInput={(e) => setApiKeyValue(e.currentTarget.value)}
+                      />
+                      <button
+                        type="button"
+                        class="btn-primary"
+                        disabled={apiKeySaving || !apiKeyValue.trim()}
+                        onClick={() => void handleSaveApiKey(p.id)}
+                      >
+                        {apiKeySaving ? uiText("保存中…") : uiText("保存")}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </ConfigBlock>
+      ) : null}
+
+      <ConfigBlock
+        title={uiText("未配置 / 待认证")}
+        badge={<span class="cfg-nav-badge">{filteredProviders.unconfigured.length}</span>}
+      >
+        <div class="cfg-inset-list">
+          {filteredProviders.unconfigured.map((p) => (
+            <div key={p.id} class="cfg-setting-row is-vertical">
+              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "14px", width: "100%", flexWrap: "wrap" }}>
+                <div class="cfg-list-row-main">
+                  <div class="cfg-list-row-title">
+                    <span>{p.label}</span>
+                    <code class="cfg-key-chip">{p.id}</code>
+                    <span class={p.status === "invalid" ? "cfg-origin-pill is-warn" : "cfg-origin-pill"}>{authMethodBadge(p)}</span>
+                  </div>
+                  {p.reason ? <div class="cfg-list-row-sub">{p.reason}</div> : null}
+                </div>
+                <div class="cfg-row-actions">
+                  {p.supportsOAuth ? (
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      onClick={async () => {
+                        setErrMsg("");
+                        setFlowInput("");
+                        try {
+                          const res = await startProviderLoginFlow(p.id);
+                          setLoginFlow(res.flow);
+                        } catch (err) {
+                          setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
+                        }
+                      }}
+                    >
+                      {uiText("账号登录")}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     class="btn-secondary"
@@ -786,128 +919,36 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
                       setApiKeyValue("");
                     }}
                   >
-                    {uiText("更新 Key")}
+                    API Key
                   </button>
-                  {p.authType !== "models_json" && p.authType !== "environment" ? (
-                    <button
-                      type="button"
-                      class="btn-ghost-sm danger"
-                      onClick={async () => {
-                        try {
-                          const res = await logoutProvider(p.id);
-                          onNotify(serverText(res.message), "info");
-                          await loadProviders(true);
-                          onRefreshQuotas?.(true);
-                          onConfigSynced();
-                        } catch (err) {
-                          setErrMsg(err instanceof Error ? err.message : uiText("登出失败"));
-                        }
-                      }}
-                    >
-                      {uiText("登出")}
-                    </button>
-                  ) : null}
                 </div>
-                {apiKeyTarget === p.id ? (
-                  <div class="provider-inline-key">
-                    <div class="modal-field-box">
-                      <input
-                        type="password"
-                        class="clean-input modal-text-input mono"
-                        placeholder={uiText("输入新 API Key（或 !command）；保存后不会明文回显")}
-                        value={apiKeyValue}
-                        onInput={(e) => setApiKeyValue(e.currentTarget.value)}
-                      />
-                    </div>
+              </div>
+              {apiKeyTarget === p.id ? (
+                <div class="cfg-subcard">
+                  <div class="cfg-toolbar">
+                    <input
+                      type="password"
+                      class="cfg-input is-mono"
+                      style={{ flex: "1 1 240px" }}
+                      placeholder={uiText("粘贴 API Key（将通过官方 pi auth 写入 auth.json）")}
+                      value={apiKeyValue}
+                      onInput={(e) => setApiKeyValue(e.currentTarget.value)}
+                    />
                     <button
                       type="button"
                       class="btn-primary"
                       disabled={apiKeySaving || !apiKeyValue.trim()}
                       onClick={() => void handleSaveApiKey(p.id)}
                     >
-                      {apiKeySaving ? uiText("保存中…") : uiText("保存")}
+                      {apiKeySaving ? uiText("保存中…") : uiText("保存 Key")}
                     </button>
                   </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      <section class="cfg-section">
-        <div class="settings-group-head">
-          <span>
-            {uiText("未配置 / 待认证 (")}
-            {filteredProviders.unconfigured.length})
-          </span>
-        </div>
-        <div class="provider-card-list">
-          {filteredProviders.unconfigured.map((p) => (
-            <div key={p.id} class="provider-card">
-              <div class="provider-card-main">
-                <div class="provider-title-row">
-                  <span class="provider-name">{p.label}</span>
-                  <span class="settings-model-id">{p.id}</span>
-                  <span class={p.status === "invalid" ? "warn-mini-badge" : "mini-tag"}>{authMethodBadge(p)}</span>
-                </div>
-                {p.reason ? <div class="wb-empty-note">{p.reason}</div> : null}
-              </div>
-              <div class="provider-card-actions">
-                {p.supportsOAuth ? (
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    onClick={async () => {
-                      setErrMsg("");
-                      setFlowInput("");
-                      try {
-                        const res = await startProviderLoginFlow(p.id);
-                        setLoginFlow(res.flow);
-                      } catch (err) {
-                        setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
-                      }
-                    }}
-                  >
-                    {uiText("账号登录")}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  class="btn-secondary"
-                  onClick={() => {
-                    setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
-                    setApiKeyValue("");
-                  }}
-                >
-                  API Key
-                </button>
-              </div>
-              {apiKeyTarget === p.id ? (
-                <div class="provider-inline-key">
-                  <div class="modal-field-box">
-                    <input
-                      type="password"
-                      class="clean-input modal-text-input mono"
-                      placeholder={uiText("粘贴 API Key（将通过官方 pi auth 写入 auth.json）")}
-                      value={apiKeyValue}
-                      onInput={(e) => setApiKeyValue(e.currentTarget.value)}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    class="btn-primary"
-                    disabled={apiKeySaving || !apiKeyValue.trim()}
-                    onClick={() => void handleSaveApiKey(p.id)}
-                  >
-                    {apiKeySaving ? uiText("保存中…") : uiText("保存 Key")}
-                  </button>
                 </div>
               ) : null}
             </div>
           ))}
         </div>
-      </section>
+      </ConfigBlock>
     </div>
   );
 }
@@ -1036,45 +1077,44 @@ export function CustomEndpointsPanel({
         </div>
       ) : null}
 
-      <div class="dir-quick-roots">
-        <span class="field-label" style={{ alignSelf: "center" }}>
-          {uiText("快速模板：")}
-        </span>
-        <button type="button" class="dir-quick-chip" onClick={() => applyPreset("ollama")}>
-          {uiText("+ Ollama 本地")}
-        </button>
-        <button type="button" class="dir-quick-chip" onClick={() => applyPreset("openai-proxy")}>
-          {uiText("+ OpenAI 兼容代理")}
-        </button>
-        <button type="button" class="dir-quick-chip" onClick={() => applyPreset("anthropic-proxy")}>
-          {uiText("+ Anthropic 兼容代理")}
-        </button>
-      </div>
-
-      {customProviders.length > 0 ? (
-        <section class="cfg-section">
-          <div class="settings-card-head">
-            <span class="settings-card-title">
-              {uiText("已配置的自定义端点 (")}
-              {customProviders.length})
-            </span>
+      <ConfigGroup
+        title={uiText("已配置自定义端点")}
+        description={uiText("支持快速套用 Ollama 或兼容代理模板，或在下方编辑任意自定义端点。")}
+        badge={<span class="cfg-nav-badge">{customProviders.length}</span>}
+        bare
+        actions={
+          <div class="dir-quick-roots">
+            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("ollama")}>
+              {uiText("+ Ollama 本地")}
+            </button>
+            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("openai-proxy")}>
+              {uiText("+ OpenAI 兼容代理")}
+            </button>
+            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("anthropic-proxy")}>
+              {uiText("+ Anthropic 兼容代理")}
+            </button>
           </div>
-          <div class="provider-card-list">
+        }
+      >
+        {customProviders.length === 0 ? (
+          <div class="wb-empty-note">{uiText("尚未配置自定义端点；可点击左侧快捷模板快速填充或直接新增。")}</div>
+        ) : (
+          <div class="cfg-inset-list">
             {customProviders.map((cfg) => (
-              <div key={cfg.providerId} class="provider-card">
-                <div class="provider-card-main">
-                  <div class="provider-title-row">
-                    <span class="provider-name">{cfg.name || cfg.providerId}</span>
-                    <span class="settings-model-id">{cfg.providerId}</span>
+              <div key={cfg.providerId} class="cfg-setting-row">
+                <div class="cfg-setting-info">
+                  <div class="cfg-setting-label-line">
+                    <span class="cfg-setting-label">{cfg.name || cfg.providerId}</span>
+                    <code class="cfg-key-chip">{cfg.providerId}</code>
                     {cfg.api ? <span class="mini-tag">{cfg.api}</span> : null}
                   </div>
-                  <div class="wb-empty-note mono-ellipsis">
+                  <p class="cfg-setting-desc mono-ellipsis">
                     {cfg.baseUrl} · {cfg.models.length}
                     {uiText(" 个模型")}
                     {cfg.hasApiKey ? ` · Key：${cfg.apiKeyHint}` : ""}
-                  </div>
+                  </p>
                 </div>
-                <div class="provider-card-actions">
+                <div class="cfg-row-actions">
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -1099,11 +1139,16 @@ export function CustomEndpointsPanel({
                     type="button"
                     class="btn-ghost-sm danger"
                     onClick={async () => {
-                      const res = await deleteCustomProviderApi(cfg.providerId);
-                      setCustomProviders(res.customProviders);
-                      onNotify(uiText("已删除自定义端点 {0}", cfg.providerId), "info");
-                      onRefreshQuotas?.(true);
-                      onConfigSynced();
+                      setErrMsg("");
+                      try {
+                        const res = await deleteCustomProviderApi(cfg.providerId);
+                        setCustomProviders(res.customProviders);
+                        onNotify(uiText("已删除自定义端点 {0}", cfg.providerId), "info");
+                        onRefreshQuotas?.(true);
+                        onConfigSynced();
+                      } catch (err) {
+                        setErrMsg(err instanceof Error ? err.message : uiText("删除自定义端点失败"));
+                      }
                     }}
                     aria-label={uiText("删除 {0}", cfg.providerId)}
                   >
@@ -1113,80 +1158,83 @@ export function CustomEndpointsPanel({
               </div>
             ))}
           </div>
-        </section>
-      ) : null}
+        )}
+      </ConfigGroup>
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <span class="settings-card-title">
-            {customEditingExisting
-              ? uiText("编辑端点 · {0}", customEditingExisting.providerId)
-              : uiText("新增 / 更新自定义端点（models.json）")}
-          </span>
-        </div>
-
-        <div class="custom-form-grid">
-          <div>
-            <label class="field-label">Provider ID *</label>
-            <div class="modal-field-box">
+      <ConfigGroup
+        title={
+          customEditingExisting
+            ? uiText("编辑端点 · {0}", customEditingExisting.providerId)
+            : uiText("新增 / 更新自定义端点（models.json）")
+        }
+        description={uiText("配置基础 URL、兼容协议、API Key 或环境变量引用，以及该端点提供的模型清单。")}
+        bare
+      >
+        <div class="cfg-inset-list">
+          <SettingRow
+            label="Provider ID *"
+            keyName="id"
+            control={
               <input
                 type="text"
-                class="clean-input modal-text-input mono"
+                class="cfg-input is-mono"
                 required
                 placeholder={uiText("如 ollama / my-vllm")}
                 disabled={Boolean(customEditingExisting)}
                 value={customId}
                 onInput={(e) => setCustomId(e.currentTarget.value)}
               />
-            </div>
-          </div>
-          <div>
-            <label class="field-label">{uiText("显示名称")}</label>
-            <div class="modal-field-box">
+            }
+          />
+          <SettingRow
+            label={uiText("显示名称")}
+            keyName="name"
+            control={
               <input
                 type="text"
-                class="clean-input modal-text-input"
+                class="cfg-input"
                 placeholder={uiText("如 Ollama 本地")}
                 value={customName}
                 onInput={(e) => setCustomName(e.currentTarget.value)}
               />
-            </div>
-          </div>
-          <div class="custom-span-2">
-            <label class="field-label">Base URL *</label>
-            <div class="modal-field-box">
+            }
+          />
+          <SettingRow
+            label="Base URL *"
+            keyName="baseUrl"
+            control={
               <input
                 type="url"
-                class="clean-input modal-text-input mono"
+                class="cfg-input is-mono"
                 required
                 placeholder="http://127.0.0.1:11434/v1"
                 value={customBaseUrl}
                 onInput={(e) => setCustomBaseUrl(e.currentTarget.value)}
               />
-            </div>
-          </div>
-          <div>
-            <label for="cfg-custom-protocol" class="field-label">
-              {uiText("API 协议")}
-            </label>
-            <Select
-              id="cfg-custom-protocol"
-              label={uiText("API 协议")}
-              options={(customApi && !API_PROTOCOLS.includes(customApi) ? [customApi, ...API_PROTOCOLS] : API_PROTOCOLS).map(
-                (api) => ({ value: api, label: api })
-              )}
-              value={customApi}
-              onChange={setCustomApi}
-            />
-          </div>
-          <div>
-            <label class="field-label">
-              API Key {customEditingExisting?.hasApiKey ? `(${customEditingExisting.apiKeyHint})` : ""}
-            </label>
-            <div class="modal-field-box">
+            }
+          />
+          <SettingRow
+            label={uiText("API 协议")}
+            keyName="api"
+            control={
+              <Select
+                id="cfg-custom-protocol"
+                label={uiText("API 协议")}
+                options={(customApi && !API_PROTOCOLS.includes(customApi) ? [customApi, ...API_PROTOCOLS] : API_PROTOCOLS).map(
+                  (api) => ({ value: api, label: api })
+                )}
+                value={customApi}
+                onChange={setCustomApi}
+              />
+            }
+          />
+          <SettingRow
+            label={`API Key${customEditingExisting?.hasApiKey ? ` (${customEditingExisting.apiKeyHint})` : ""}`}
+            keyName="apiKey"
+            control={
               <input
                 type="password"
-                class="clean-input modal-text-input mono"
+                class="cfg-input is-mono"
                 placeholder={
                   customEditingExisting?.hasApiKey
                     ? uiText("留空保持现有 Key；支持 $ENV_VAR 或 !command")
@@ -1198,72 +1246,75 @@ export function CustomEndpointsPanel({
                   setCustomClearKey(false);
                 }}
               />
-            </div>
-          </div>
-        </div>
-
-        <div class="custom-models-section">
-          <div class="settings-card-head">
-            <span class="field-label">{uiText("端点模型列表")}</span>
-            <button
-              type="button"
-              class="btn-ghost-sm"
-              onClick={() => setCustomModels((prev) => [...prev, { id: "", name: "", reasoning: false, input: ["text"] }])}
-            >
-              <PlusIcon size={12} />
-              {uiText(" 添加模型行")}
-            </button>
-          </div>
-          {customModels.map((cm, idx) => (
-            <div key={idx} class="custom-model-edit-row">
-              <div class="modal-field-box" style={{ flex: 1 }}>
-                <input
-                  type="text"
-                  class="clean-input modal-text-input mono"
-                  placeholder={uiText("模型 ID（必填，如 qwen2.5-coder:7b）")}
-                  value={cm.id}
-                  onInput={(e) =>
-                    setCustomModels((prev) => prev.map((x, i) => (i === idx ? { ...x, id: e.currentTarget.value } : x)))
-                  }
-                />
-              </div>
-              <div class="modal-field-box" style={{ flex: 1 }}>
-                <input
-                  type="text"
-                  class="clean-input modal-text-input"
-                  placeholder={uiText("显示名称（可选）")}
-                  value={cm.name || ""}
-                  onInput={(e) =>
-                    setCustomModels((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.currentTarget.value } : x)))
-                  }
-                />
-              </div>
-              <label class="custom-flag-check">
-                <input
-                  type="checkbox"
-                  checked={Boolean(cm.reasoning)}
-                  onChange={(e) =>
-                    setCustomModels((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, reasoning: e.currentTarget.checked } : x))
-                    )
-                  }
-                />
-                <span>{uiText("思考")}</span>
-              </label>
+            }
+          />
+          <SettingRow
+            label={uiText("端点模型列表")}
+            keyName="models"
+            vertical
+            badge={
               <button
                 type="button"
-                class="btn-ghost-sm danger"
-                disabled={customModels.length <= 1}
-                onClick={() => setCustomModels((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label={uiText("移除该模型行")}
+                class="btn-ghost-sm"
+                onClick={() => setCustomModels((prev) => [...prev, { id: "", name: "", reasoning: false, input: ["text"] }])}
               >
-                <TrashIcon size={12} />
+                <PlusIcon size={12} />
+                <span>{uiText("添加模型行")}</span>
               </button>
-            </div>
-          ))}
+            }
+            control={
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "100%" }}>
+                {customModels.map((cm, idx) => (
+                  <div key={idx} class="cfg-toolbar" style={{ flexWrap: "nowrap" }}>
+                    <input
+                      type="text"
+                      class="cfg-input is-mono"
+                      style={{ flex: "1 1 180px", width: "auto" }}
+                      placeholder={uiText("模型 ID（必填，如 qwen2.5-coder:7b）")}
+                      value={cm.id}
+                      onInput={(e) =>
+                        setCustomModels((prev) => prev.map((x, i) => (i === idx ? { ...x, id: e.currentTarget.value } : x)))
+                      }
+                    />
+                    <input
+                      type="text"
+                      class="cfg-input"
+                      style={{ flex: "1 1 150px", width: "auto" }}
+                      placeholder={uiText("显示名称（可选）")}
+                      value={cm.name || ""}
+                      onInput={(e) =>
+                        setCustomModels((prev) => prev.map((x, i) => (i === idx ? { ...x, name: e.currentTarget.value } : x)))
+                      }
+                    />
+                    <label class="cfg-tool-pill">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(cm.reasoning)}
+                        onChange={(e) =>
+                          setCustomModels((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, reasoning: e.currentTarget.checked } : x))
+                          )
+                        }
+                      />
+                      <span>{uiText("思考")}</span>
+                    </label>
+                    <button
+                      type="button"
+                      class="btn-ghost-sm danger"
+                      disabled={customModels.length <= 1}
+                      onClick={() => setCustomModels((prev) => prev.filter((_, i) => i !== idx))}
+                      aria-label={uiText("移除该模型行")}
+                    >
+                      <TrashIcon size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            }
+          />
         </div>
 
-        <div class="cfg-row-actions" style={{ justifyContent: "flex-end", marginTop: "12px" }}>
+        <div class="cfg-service-actions">
           {customEditingExisting ? (
             <button
               type="button"
@@ -1290,7 +1341,7 @@ export function CustomEndpointsPanel({
             <span>{customSaving ? uiText("保存中…") : uiText("保存端点配置")}</span>
           </button>
         </div>
-      </div>
+      </ConfigGroup>
     </div>
   );
 }

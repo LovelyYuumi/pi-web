@@ -9,7 +9,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
-  FolderIcon,
   FolderPlusIcon,
   KeyboardIcon,
   PlusIcon,
@@ -159,7 +158,11 @@ export function Sidebar({
       <div class="sidebar-top">
         <div class="brand-row">
           <div class="brand-title">
-            <img class="brand-mark" src="/favicon.svg" width="24" height="24" alt="" />
+            <span class="brand-mark brand-mark-themed" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 4.25h11M5.75 4.25v6.85c0 .9-.35 1.65-1.15 2.15M10.25 4.25v6.65c0 1.25.55 1.85 1.55 1.85.45 0 .85-.12 1.15-.32" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
             <span>Pi Studio</span>
           </div>
           <button
@@ -278,7 +281,6 @@ export function Sidebar({
                     }}
                     data-tooltip={uiText("{0}\n主目录：{1}{2}", project.name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
                   >
-                    <FolderIcon size={14} class="tree-project-icon" />
                     <span class="tree-project-name">{project.name}</span>
                     {isMultiFolder ? (
                       <span class="tree-folder-badge" data-tooltip={uiText("包含 {0} 个目录", project.folders.length)}>

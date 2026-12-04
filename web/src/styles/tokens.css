@@ -61,10 +61,10 @@
   --danger-dark: #F0756D;
   --danger-soft-light: #FDECEB;
   --danger-soft-dark: #341A1A;
-  --code-bg-light: #F4F6F8;
-  --code-bg-dark: #10141A;
-  --user-bubble-light: #EAEFF2;
-  --user-bubble-dark: #1C232D;
+  --code-bg-light: color-mix(in oklab, var(--surface-light) 95.5%, var(--accent-light) 4.5%);
+  --code-bg-dark: color-mix(in oklab, #10141A 95%, var(--accent-dark) 5%);
+  --user-bubble-light: color-mix(in oklab, var(--surface-light) 86%, var(--accent-light) 14%);
+  --user-bubble-dark: color-mix(in oklab, var(--elevated-dark) 82%, var(--accent-dark) 18%);
   --tok-string-light: #1F7A4C;
   --tok-string-dark: #6EE7B7;
   --tok-number-light: #B45309;
@@ -409,7 +409,7 @@
 }
 
 :root[data-ui-font="monospace-ui"] {
-  --font-sans: var(--font-mono);
+  --font-sans: var(--font-mono), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
 }
 
 /* Configurable typography scale using rem to respect browser root zoom */

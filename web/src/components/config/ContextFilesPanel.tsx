@@ -78,13 +78,12 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
       ) : null}
 
       <div class="cfg-split">
-        <div class="cfg-list">
+        <div class="cfg-inset-list">
           {files.map((f) => (
             <button
               key={f.id}
               type="button"
-              class={`cfg-list-row ${selectedId === f.id ? "is-selected" : ""}`}
-              style={{ width: "100%", borderLeft: "none", borderRight: "none", textAlign: "left", cursor: "pointer", background: selectedId === f.id ? "var(--accent-soft)" : "transparent" }}
+              class={`cfg-list-item-btn ${selectedId === f.id ? "is-selected" : ""}`}
               onClick={() => setSelectedId(f.id)}
             >
               <div class="cfg-list-row-main">

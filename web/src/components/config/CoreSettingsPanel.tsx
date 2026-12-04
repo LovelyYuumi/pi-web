@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { ConfigOrigin, ConfigScope, DualScopeSettingsPayload } from "@shared/types";
 import { fetchDualScopeSettings, saveDualScopeSettings } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, RefreshIcon, UndoIcon } from "../Icons";
+import { RefreshIcon, UndoIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
+import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface CoreSettingsPanelProps {
@@ -118,6 +119,47 @@ export function CoreSettingsPanel({
   useEffect(() => {
     if (data) syncFromPayload(data);
   }, [scope, data, syncFromPayload]);
+
+  const dirtyCount = useMemo(() => {
+    if (!data) return 0;
+    const src = scope === "project" ? data.project : data.global;
+    const cm = asObj(src.codemode);
+    const comp = asObj(src.compaction);
+    const bs = asObj(src.branchSummary);
+    const rt = asObj(src.retry);
+    const imgs = asObj(src.images);
+    let count = 0;
+    const origTools = Array.isArray(src.defaultTools) ? src.defaultTools.map(String) : null;
+    if (JSON.stringify(defaultTools) !== JSON.stringify(origTools)) count++;
+    if ((typeof cm.enabled === "boolean" ? String(cm.enabled) : "") !== codemodeEnabled) count++;
+    if ((typeof comp.enabled === "boolean" ? String(comp.enabled) : "") !== compactionEnabled) count++;
+    if ((typeof comp.reserveTokens === "number" ? String(comp.reserveTokens) : "") !== compactionReserve.trim()) count++;
+    if ((typeof comp.keepRecentTokens === "number" ? String(comp.keepRecentTokens) : "") !== compactionKeepRecent.trim()) count++;
+    if ((typeof bs.reserveTokens === "number" ? String(bs.reserveTokens) : "") !== branchSummaryReserve.trim()) count++;
+    if ((typeof rt.enabled === "boolean" ? String(rt.enabled) : "") !== retryEnabled) count++;
+    if ((typeof rt.maxRetries === "number" ? String(rt.maxRetries) : "") !== retryMaxRetries.trim()) count++;
+    if ((typeof rt.baseDelayMs === "number" ? String(rt.baseDelayMs) : "") !== retryBaseDelayMs.trim()) count++;
+    if ((typeof rt.maxDelayMs === "number" ? String(rt.maxDelayMs) : "") !== retryMaxDelayMs.trim()) count++;
+    if ((typeof src.transport === "string" ? src.transport : "") !== transport.trim()) count++;
+    if ((typeof src.httpProxy === "string" ? src.httpProxy : "") !== httpProxy.trim()) count++;
+    if ((typeof src.streamingBehavior === "string" ? src.streamingBehavior : "") !== streamingBehavior.trim()) count++;
+    if ((typeof src.steeringMode === "string" ? src.steeringMode : "") !== steeringMode.trim()) count++;
+    if ((typeof src.followUpMode === "string" ? src.followUpMode : "") !== followUpMode.trim()) count++;
+    if ((typeof src.bashTimeout === "number" ? String(src.bashTimeout) : "") !== bashTimeout.trim()) count++;
+    if ((typeof src.requestTimeoutMs === "number" ? String(src.requestTimeoutMs) : "") !== requestTimeoutMs.trim()) count++;
+    if ((typeof imgs.autoResize === "boolean" ? String(imgs.autoResize) : "") !== autoResizeImages) count++;
+    if ((typeof src.hideThinkingBlock === "boolean" ? String(src.hideThinkingBlock) : "") !== hideThinkingBlock) count++;
+    if (scope === "global") {
+      if ((typeof data.global.cacheWarming === "string" ? data.global.cacheWarming : "") !== cacheWarming.trim()) count++;
+      if ((typeof data.global.sessionDir === "string" ? data.global.sessionDir : "") !== sessionDir.trim()) count++;
+    }
+    return count;
+  }, [
+    data, scope, defaultTools, codemodeEnabled, compactionEnabled, compactionReserve, compactionKeepRecent,
+    branchSummaryReserve, retryEnabled, retryMaxRetries, retryBaseDelayMs, retryMaxDelayMs, transport, httpProxy,
+    streamingBehavior, steeringMode, followUpMode, bashTimeout, requestTimeoutMs, autoResizeImages, hideThinkingBlock,
+    cacheWarming, sessionDir
+  ]);
 
   if (editorMode === "json") {
     return (
@@ -263,6 +305,7 @@ export function CoreSettingsPanel({
   };
 
   const activeFile = scope === "project" ? data?.projectPath : data?.globalPath;
+  const inheritOrDefault = scope === "project" ? uiText("继承全局") : uiText("默认");
 
   return (
     <div class="cfg-panel-inner">
@@ -291,58 +334,61 @@ export function CoreSettingsPanel({
         </div>
       ) : null}
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("内置工具集与 Codemode (1.8.0)")}</h3>
-          {renderOriginBadge("defaultTools")}
-        </div>
-        <div class="dir-quick-roots">
-          {DEFAULT_TOOL_OPTIONS.map((tool) => {
-            const effList = Array.isArray(data?.effective.defaultTools)
-              ? data!.effective.defaultTools.map(String)
-              : [...DEFAULT_TOOL_OPTIONS];
-            const activeList = defaultTools ?? effList;
-            const checked = activeList.includes(tool);
-            return (
-              <label key={tool} class="cfg-check-row">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => {
-                    const next = e.currentTarget.checked
-                      ? Array.from(new Set([...activeList, tool]))
-                      : activeList.filter((t) => t !== tool);
-                    setDefaultTools(next);
-                  }}
-                />
-                <code>{tool}</code>
-              </label>
-            );
-          })}
-        </div>
-
-        <div class="cfg-grid-2">
-          <div class="cfg-field">
-            <div class="cfg-field-label-row">
-              <label class="cfg-field-label">{uiText("Codemode 工具编排 (codemode.enabled)")}</label>
-              {renderOriginBadge("codemode")}
+      <ConfigGroup
+        title={uiText("内置工具集与 Codemode")}
+        description={uiText("控制默认向 Agent 暴露的内置工具与脚本编排沙箱。")}
+        badge={renderOriginBadge("defaultTools")}
+      >
+        <SettingRow
+          label={uiText("默认启用工具")}
+          keyName="defaultTools"
+          vertical
+          control={
+            <div class="dir-quick-roots">
+              {DEFAULT_TOOL_OPTIONS.map((tool) => {
+                const effList = Array.isArray(data?.effective.defaultTools)
+                  ? data!.effective.defaultTools.map(String)
+                  : [...DEFAULT_TOOL_OPTIONS];
+                const activeList = defaultTools ?? effList;
+                const checked = activeList.includes(tool);
+                return (
+                  <label key={tool} class="cfg-tool-pill">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = e.currentTarget.checked
+                          ? Array.from(new Set([...activeList, tool]))
+                          : activeList.filter((t) => t !== tool);
+                        setDefaultTools(next);
+                      }}
+                    />
+                    <code>{tool}</code>
+                  </label>
+                );
+              })}
             </div>
-            <select
-              class="cfg-select"
+          }
+        />
+        <SettingRow
+          label={uiText("Codemode 工具编排")}
+          keyName="codemode.enabled"
+          badge={renderOriginBadge("codemode")}
+          control={
+            <TriStateControl
               value={codemodeEnabled}
-              onChange={(e) => setCodemodeEnabled(e.currentTarget.value)}
-            >
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("跟随 Pi 默认")}</option>
-              <option value="true">{uiText("启用 (true)")}</option>
-              <option value="false">{uiText("停用 (false)")}</option>
-            </select>
-          </div>
-          {scope === "global" ? (
-            <div class="cfg-field">
-              <div class="cfg-field-label-row">
-                <label class="cfg-field-label">{uiText("缓存预热 (cacheWarming · 仅全局)")}</label>
-                {renderOriginBadge("cacheWarming")}
-              </div>
+              defaultLabel={inheritOrDefault}
+              ariaLabel={uiText("Codemode 工具编排")}
+              onChange={setCodemodeEnabled}
+            />
+          }
+        />
+        {scope === "global" ? (
+          <SettingRow
+            label={uiText("缓存预热")}
+            keyName="cacheWarming"
+            badge={renderOriginBadge("cacheWarming")}
+            control={
               <select
                 class="cfg-select"
                 value={cacheWarming}
@@ -353,27 +399,32 @@ export function CoreSettingsPanel({
                 <option value="streaming">{uiText("streaming — 仅流式传输期间")}</option>
                 <option value="off">{uiText("off — 关闭预热")}</option>
               </select>
-            </div>
-          ) : null}
-        </div>
-      </section>
+            }
+          />
+        ) : null}
+      </ConfigGroup>
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("上下文压缩与分支摘要")}</h3>
-          {renderOriginBadge("compaction")}
-        </div>
-        <div class="cfg-grid-3">
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("自动压缩 (compaction.enabled)")}</label>
-            <select class="cfg-select" value={compactionEnabled} onChange={(e) => setCompactionEnabled(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认启用")}</option>
-              <option value="true">{uiText("启用")}</option>
-              <option value="false">{uiText("关闭")}</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("保留 Token (reserveTokens)")}</label>
+      <ConfigGroup
+        title={uiText("上下文压缩与呈现")}
+        description={uiText("自动压缩长对话、分支摘要保留 Token 与图像/思考块显示。")}
+        badge={renderOriginBadge("compaction")}
+      >
+        <SettingRow
+          label={uiText("自动压缩上下文")}
+          keyName="compaction.enabled"
+          control={
+            <TriStateControl
+              value={compactionEnabled}
+              defaultLabel={inheritOrDefault}
+              ariaLabel={uiText("自动压缩上下文")}
+              onChange={setCompactionEnabled}
+            />
+          }
+        />
+        <SettingRow
+          label={uiText("压缩保留 Token")}
+          keyName="compaction.reserveTokens"
+          control={
             <input
               type="number"
               min="0"
@@ -382,9 +433,12 @@ export function CoreSettingsPanel({
               value={compactionReserve}
               onInput={(e) => setCompactionReserve(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("保留最近消息 (keepRecentTokens)")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("保留最近消息 Token")}
+          keyName="compaction.keepRecentTokens"
+          control={
             <input
               type="number"
               min="0"
@@ -393,9 +447,12 @@ export function CoreSettingsPanel({
               value={compactionKeepRecent}
               onInput={(e) => setCompactionKeepRecent(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("分支摘要保留 (branchSummary.reserveTokens)")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("分支摘要保留 Token")}
+          keyName="branchSummary.reserveTokens"
+          control={
             <input
               type="number"
               min="0"
@@ -404,49 +461,72 @@ export function CoreSettingsPanel({
               value={branchSummaryReserve}
               onInput={(e) => setBranchSummaryReserve(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("图像自动缩放 (images.autoResize)")}</label>
-            <select class="cfg-select" value={autoResizeImages} onChange={(e) => setAutoResizeImages(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认启用")}</option>
-              <option value="true">{uiText("启用")}</option>
-              <option value="false">{uiText("关闭")}</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("隐藏思考块 (hideThinkingBlock)")}</label>
-            <select class="cfg-select" value={hideThinkingBlock} onChange={(e) => setHideThinkingBlock(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认显示")}</option>
-              <option value="true">{uiText("隐藏")}</option>
-              <option value="false">{uiText("显示")}</option>
-            </select>
-          </div>
-        </div>
-      </section>
+          }
+        />
+        <SettingRow
+          label={uiText("图像自动缩放")}
+          keyName="images.autoResize"
+          control={
+            <TriStateControl
+              value={autoResizeImages}
+              defaultLabel={inheritOrDefault}
+              ariaLabel={uiText("图像自动缩放")}
+              onChange={setAutoResizeImages}
+            />
+          }
+        />
+        <SettingRow
+          label={uiText("隐藏思考块")}
+          keyName="hideThinkingBlock"
+          control={
+            <TriStateControl
+              value={hideThinkingBlock}
+              defaultLabel={inheritOrDefault}
+              trueLabel={uiText("隐藏")}
+              falseLabel={uiText("显示")}
+              ariaLabel={uiText("隐藏思考块")}
+              onChange={setHideThinkingBlock}
+            />
+          }
+        />
+      </ConfigGroup>
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("网络、代理与自动重试")}</h3>
-          {renderOriginBadge("retry")}
-        </div>
-        <div class="cfg-grid-2">
-          <div class="cfg-field">
-            <div class="cfg-field-label-row">
-              <label class="cfg-field-label">{uiText("传输协议 (transport)")}</label>
-              {renderOriginBadge("transport")}
+      <ConfigGroup
+        title={uiText("网络、代理与重试")}
+        description={uiText("传输协议、代理地址、命令与请求超时及失败退避策略。")}
+        badge={renderOriginBadge("retry")}
+      >
+        <SettingRow
+          label={uiText("传输协议")}
+          keyName="transport"
+          badge={renderOriginBadge("transport")}
+          control={
+            <div class="cfg-tristate" role="radiogroup" aria-label={uiText("传输协议")}>
+              {([
+                ["", inheritOrDefault],
+                ["sse", "sse"],
+                ["websocket", "ws"],
+                ["auto", "auto"]
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val || "default"}
+                  type="button"
+                  role="radio"
+                  aria-checked={transport === val}
+                  class={`cfg-tristate-btn ${transport === val ? "is-active" : ""}`}
+                  onClick={() => setTransport(val)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <select class="cfg-select" value={transport} onChange={(e) => setTransport(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认 (sse)")}</option>
-              <option value="sse">sse</option>
-              <option value="websocket">websocket</option>
-              <option value="auto">auto</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <div class="cfg-field-label-row">
-              <label class="cfg-field-label">{uiText("HTTP 代理 (httpProxy)")}</label>
-              {renderOriginBadge("httpProxy")}
-            </div>
+          }
+        />
+        <SettingRow
+          label={uiText("HTTP 代理")}
+          keyName="httpProxy"
+          badge={renderOriginBadge("httpProxy")}
+          control={
             <input
               type="text"
               class="cfg-input is-mono"
@@ -454,9 +534,12 @@ export function CoreSettingsPanel({
               value={httpProxy}
               onInput={(e) => setHttpProxy(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("Bash 命令超时（秒，bashTimeout）")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("Bash 命令超时（秒）")}
+          keyName="bashTimeout"
+          control={
             <input
               type="number"
               min="1"
@@ -465,9 +548,12 @@ export function CoreSettingsPanel({
               value={bashTimeout}
               onInput={(e) => setBashTimeout(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("请求超时（毫秒，requestTimeoutMs）")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("请求超时（毫秒）")}
+          keyName="requestTimeoutMs"
+          control={
             <input
               type="number"
               min="1000"
@@ -476,17 +562,24 @@ export function CoreSettingsPanel({
               value={requestTimeoutMs}
               onInput={(e) => setRequestTimeoutMs(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("自动重试 (retry.enabled)")}</label>
-            <select class="cfg-select" value={retryEnabled} onChange={(e) => setRetryEnabled(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认启用")}</option>
-              <option value="true">{uiText("启用")}</option>
-              <option value="false">{uiText("关闭")}</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("最大重试次数 (retry.maxRetries)")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("失败自动重试")}
+          keyName="retry.enabled"
+          control={
+            <TriStateControl
+              value={retryEnabled}
+              defaultLabel={inheritOrDefault}
+              ariaLabel={uiText("失败自动重试")}
+              onChange={setRetryEnabled}
+            />
+          }
+        />
+        <SettingRow
+          label={uiText("最大重试次数")}
+          keyName="retry.maxRetries"
+          control={
             <input
               type="number"
               min="0"
@@ -495,9 +588,12 @@ export function CoreSettingsPanel({
               value={retryMaxRetries}
               onInput={(e) => setRetryMaxRetries(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("重试基础间隔 (baseDelayMs)")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("重试基础间隔（ms）")}
+          keyName="retry.baseDelayMs"
+          control={
             <input
               type="number"
               min="0"
@@ -506,9 +602,12 @@ export function CoreSettingsPanel({
               value={retryBaseDelayMs}
               onInput={(e) => setRetryBaseDelayMs(e.currentTarget.value)}
             />
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("重试上限间隔 (maxDelayMs)")}</label>
+          }
+        />
+        <SettingRow
+          label={uiText("重试上限间隔（ms）")}
+          keyName="retry.maxDelayMs"
+          control={
             <input
               type="number"
               min="0"
@@ -517,42 +616,91 @@ export function CoreSettingsPanel({
               value={retryMaxDelayMs}
               onInput={(e) => setRetryMaxDelayMs(e.currentTarget.value)}
             />
-          </div>
-        </div>
-      </section>
+          }
+        />
+      </ConfigGroup>
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("会话队列与全局存储")}</h3>
-        </div>
-        <div class="cfg-grid-3">
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("运行中发送默认行为 (streamingBehavior)")}</label>
-            <select class="cfg-select" value={streamingBehavior} onChange={(e) => setStreamingBehavior(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认")}</option>
-              <option value="steer">steer</option>
-              <option value="followUp">followUp</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("插队投递模式 (steeringMode)")}</label>
-            <select class="cfg-select" value={steeringMode} onChange={(e) => setSteeringMode(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认 (one-at-a-time)")}</option>
-              <option value="one-at-a-time">one-at-a-time</option>
-              <option value="all">all</option>
-            </select>
-          </div>
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("追问投递模式 (followUpMode)")}</label>
-            <select class="cfg-select" value={followUpMode} onChange={(e) => setFollowUpMode(e.currentTarget.value)}>
-              <option value="">{scope === "project" ? uiText("继承全局") : uiText("默认 (one-at-a-time)")}</option>
-              <option value="one-at-a-time">one-at-a-time</option>
-              <option value="all">all</option>
-            </select>
-          </div>
-          {scope === "global" ? (
-            <div class="cfg-field is-span-2">
-              <label class="cfg-field-label">{uiText("全局会话目录覆写 (sessionDir · 仅全局)")}</label>
+      <ConfigGroup
+        title={uiText("会话队列与存储")}
+        description={uiText("控制运行中发送消息的默认队列行为与全局会话目录。")}
+      >
+        <SettingRow
+          label={uiText("运行中发送默认行为")}
+          keyName="streamingBehavior"
+          control={
+            <div class="cfg-tristate" role="radiogroup" aria-label={uiText("运行中发送默认行为")}>
+              {([
+                ["", inheritOrDefault],
+                ["steer", "steer"],
+                ["followUp", "followUp"]
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val || "default"}
+                  type="button"
+                  role="radio"
+                  aria-checked={streamingBehavior === val}
+                  class={`cfg-tristate-btn ${streamingBehavior === val ? "is-active" : ""}`}
+                  onClick={() => setStreamingBehavior(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <SettingRow
+          label={uiText("插队投递模式")}
+          keyName="steeringMode"
+          control={
+            <div class="cfg-tristate" role="radiogroup" aria-label={uiText("插队投递模式")}>
+              {([
+                ["", inheritOrDefault],
+                ["one-at-a-time", uiText("逐条")],
+                ["all", uiText("全部")]
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val || "default"}
+                  type="button"
+                  role="radio"
+                  aria-checked={steeringMode === val}
+                  class={`cfg-tristate-btn ${steeringMode === val ? "is-active" : ""}`}
+                  onClick={() => setSteeringMode(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <SettingRow
+          label={uiText("追问投递模式")}
+          keyName="followUpMode"
+          control={
+            <div class="cfg-tristate" role="radiogroup" aria-label={uiText("追问投递模式")}>
+              {([
+                ["", inheritOrDefault],
+                ["one-at-a-time", uiText("逐条")],
+                ["all", uiText("全部")]
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val || "default"}
+                  type="button"
+                  role="radio"
+                  aria-checked={followUpMode === val}
+                  class={`cfg-tristate-btn ${followUpMode === val ? "is-active" : ""}`}
+                  onClick={() => setFollowUpMode(val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        {scope === "global" ? (
+          <SettingRow
+            label={uiText("全局会话目录覆写")}
+            keyName="sessionDir"
+            control={
               <input
                 type="text"
                 class="cfg-input is-mono"
@@ -560,22 +708,21 @@ export function CoreSettingsPanel({
                 value={sessionDir}
                 onInput={(e) => setSessionDir(e.currentTarget.value)}
               />
-            </div>
-          ) : null}
-        </div>
-      </section>
+            }
+          />
+        ) : null}
+      </ConfigGroup>
 
-      <div class="cfg-sticky-bar">
-        <span class="cfg-field-hint">
-          {scope === "project"
-            ? uiText("将写入 {0} 并实时刷新活跃会话", project?.name || ".pi/settings.json")
-            : uiText("将写入 ~/.pi/agent/settings.json 并实时刷新活跃会话")}
-        </span>
-        <button type="button" class="btn-primary" disabled={saving || loading} onClick={() => void handleSave()}>
-          <CheckIcon size={13} />
-          <span>{saving ? uiText("保存中…") : uiText("保存核心参数")}</span>
-        </button>
-      </div>
+      <DirtySaveBar
+        dirtyCount={dirtyCount}
+        scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
+        saving={saving || loading}
+        saveLabel={uiText("保存核心参数")}
+        onReset={() => {
+          if (data) syncFromPayload(data);
+        }}
+        onSave={() => void handleSave()}
+      />
     </div>
   );
 }

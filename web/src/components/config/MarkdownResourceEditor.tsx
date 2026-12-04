@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon } from "../Icons";
+import { DirtySaveBar } from "./SettingControls";
 
 interface MarkdownResourceEditorProps {
   title: string;
@@ -31,16 +31,29 @@ export function MarkdownResourceEditor({
     setDirty(false);
   }, [initialContent, filePath]);
 
+  const triggerSave = () => {
+    if (!onSave) return;
+    void Promise.resolve(onSave(content))
+      .then(() => setDirty(false))
+      .catch(() => {
+        // Parent surfaces the error banner; keep `dirty = true` so the user can retry.
+      });
+  };
+
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+    <div class="cfg-editor-card">
       <div class="cfg-section-head">
         <div>
-          <div style={{ fontWeight: 600, fontSize: "14px" }}>{title}</div>
+          <div style={{ fontWeight: 600, fontSize: "14.5px" }}>{title}</div>
           {filePath ? <code class="cfg-field-hint">{filePath}</code> : null}
         </div>
         {readOnly && readOnlyReason ? (
           <span class="cfg-origin-pill">{readOnlyReason}</span>
-        ) : null}
+        ) : (
+          <span class="cfg-field-hint">
+            {dirty ? uiText("已修改（{0} 字符）", content.length) : uiText("内容已同步")}
+          </span>
+        )}
       </div>
 
       <textarea
@@ -55,26 +68,17 @@ export function MarkdownResourceEditor({
       />
 
       {!readOnly && onSave ? (
-        <div class="cfg-sticky-bar">
-          <span class="cfg-field-hint">
-            {dirty ? uiText("已修改（{0} 字符）", content.length) : uiText("内容已同步")}
-          </span>
-          <button
-            type="button"
-            class="btn-primary"
-            disabled={saving || !dirty}
-            onClick={() =>
-              void Promise.resolve(onSave(content))
-                .then(() => setDirty(false))
-                .catch(() => {
-                  // Parent surfaces the error banner; keep `dirty = true` so the user can retry.
-                })
-            }
-          >
-            <CheckIcon size={13} />
-            <span>{saving ? uiText("保存中…") : uiText("保存文件")}</span>
-          </button>
-        </div>
+        <DirtySaveBar
+          dirtyCount={dirty ? 1 : 0}
+          scopeText={title}
+          saving={saving}
+          saveLabel={uiText("保存文件")}
+          onReset={() => {
+            setContent(initialContent);
+            setDirty(false);
+          }}
+          onSave={triggerSave}
+        />
       ) : null}
     </div>
   );

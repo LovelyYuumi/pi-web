@@ -2,7 +2,9 @@ import { useEffect, useState } from "preact/hooks";
 import type { ImageGenerationSettings as Settings } from "@shared/types";
 import { fetchImageSettings, setImageModel } from "../lib/api";
 import { uiText } from "../lib/i18n";
+import { RefreshIcon } from "./Icons";
 import { Select } from "./Select";
+import { ConfigGroup, SettingRow } from "./config/SettingControls";
 
 export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: () => void }) {
   const [settings, setSettings] = useState<Settings>();
@@ -49,29 +51,85 @@ export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: 
     options.push({ value: settings.model, label: uiText("{0}（当前不可用）", settings.model) });
   }
 
+  const feedbackText = pending
+    ? uiText("正在检查生图模型…")
+    : settings?.status === "offline"
+      ? uiText("离线模式下无法使用生图模型。")
+      : settings?.status === "unavailable"
+        ? uiText("当前 Pi 未返回生图模型目录。请重新检测或更新 Pi。")
+        : settings && !settings.models.length
+          ? uiText("未检测到可用的生图模型。可连接支持图片生成的 Pi Provider，例如 OpenRouter。")
+          : settings?.model === "auto" && automatic
+            ? uiText("自动选择使用 {0}。", automatic.name)
+            : settings?.model === "auto" && settings.models.some((model) => model.provider === "qoder")
+              ? uiText("可手动选择 Qoder · ImageGen。")
+              : "";
+
   return (
-    <div class="settings-card agent-setup-card">
-      <fieldset class="image-model-select" disabled={pending || !settings || settings.status === "offline"}>
-        <label class="field-label" for="default-image-model">{uiText("默认生图模型")}</label>
-        <Select id="default-image-model" label={uiText("默认生图模型")} value={settings?.model ?? "auto"} options={options}
-          onChange={(value) => void select(value)} />
-      </fieldset>
-      <div role="status" class="web-tools-feedback">
-        {pending ? uiText("正在检查生图模型…")
-          : settings?.status === "offline" ? uiText("离线模式下无法使用生图模型。")
-          : settings?.status === "unavailable" ? uiText("当前 Pi 未返回生图模型目录。请重新检测或更新 Pi。")
-          : settings && !settings.models.length ? uiText("未检测到可用的生图模型。可连接支持图片生成的 Pi Provider，例如 OpenRouter。")
-          : settings?.model === "auto" && automatic ? uiText("自动选择使用 {0}。", automatic.name)
-          : settings?.model === "auto" && settings.models.some(model => model.provider === "qoder") ? uiText("可手动选择 Qoder · ImageGen。") : ""}
-      </div>
-      {error ? <p class="agent-setup-status is-error" role="alert">{error}</p> : null}
-      <p class="wb-empty-note">{uiText("在对话中要求生成图片，或使用 /generate-image 加上图片描述直接生成。自动模式优先使用 Pi 生图模型，其次使用本机已登录的 Codex CLI。")}
-        {settings?.models.some(model => model.provider === "qoder") ? ` ${uiText("Qoder · ImageGen 需要手动选择，使用 Qoder 账号的 Credits。")}` : ""}
-      </p>
-      <div class="agent-setup-actions">
-        <button type="button" class="btn-secondary" disabled={pending} onClick={() => void refresh(true)}>{uiText("重新检测")}</button>
-        <button type="button" class="btn-secondary" onClick={onOpenProviders}>{uiText("Provider 认证")}</button>
-      </div>
+    <div class="cfg-panel-stack">
+      {error ? (
+        <div class="cfg-banner is-danger" role="alert">
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <ConfigGroup
+        title={uiText("生图模型与接入状态")}
+        description={uiText("选择画图工具使用的默认模型，或在「Provider 认证」中补充可用凭据。")}
+        actions={
+          <>
+            <button type="button" class="btn-secondary" disabled={pending} onClick={() => void refresh(true)}>
+              <RefreshIcon size={13} />
+              <span>{uiText("重新检测")}</span>
+            </button>
+            <button type="button" class="btn-secondary" onClick={onOpenProviders}>
+              {uiText("Provider 认证")}
+            </button>
+          </>
+        }
+      >
+        <SettingRow
+          label={uiText("默认生图模型")}
+          description={uiText("决定对话中的图像生成请求或 /generate-image 命令使用的模型。")}
+          control={
+            <fieldset
+              style={{ border: "none", padding: 0, margin: 0, minWidth: 0 }}
+              disabled={pending || !settings || settings.status === "offline"}
+            >
+              <Select
+                id="default-image-model"
+                label={uiText("默认生图模型")}
+                value={settings?.model ?? "auto"}
+                options={options}
+                onChange={(value) => void select(value)}
+              />
+            </fieldset>
+          }
+        />
+
+        {feedbackText ? (
+          <div class="cfg-setting-row" role="status">
+            <div class="cfg-setting-info">
+              <span class="cfg-setting-label">{uiText("可用性状态")}</span>
+              <p class="cfg-setting-desc">{feedbackText}</p>
+            </div>
+          </div>
+        ) : null}
+
+        <div class="cfg-setting-row">
+          <div class="cfg-setting-info">
+            <span class="cfg-setting-label">{uiText("调用方式与回退顺序")}</span>
+            <p class="cfg-setting-desc">
+              {uiText(
+                "在对话中要求生成图片，或使用 /generate-image 加上图片描述直接生成。自动模式优先使用 Pi 生图模型，其次使用本机已登录的 Codex CLI。"
+              )}
+              {settings?.models.some((model) => model.provider === "qoder")
+                ? ` ${uiText("Qoder · ImageGen 需要手动选择，使用 Qoder 账号的 Credits。")}`
+                : ""}
+            </p>
+          </div>
+        </div>
+      </ConfigGroup>
     </div>
   );
 }

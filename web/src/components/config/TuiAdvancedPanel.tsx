@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import type { ConfigScope, DualScopeSettingsPayload, KeybindingsPayload, ThemesOverviewPayload } from "@shared/types";
 import {
   deleteThemeApi,
@@ -9,8 +9,9 @@ import {
   saveKeybindingsApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
+import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface TuiAdvancedPanelProps {
@@ -53,15 +54,8 @@ export function TuiAdvancedPanel({
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
-  const loadAll = useCallback(async () => {
-    setErrMsg("");
-    try {
-      const [s, kb, th] = await Promise.all([
-        fetchDualScopeSettings(project?.projectId),
-        fetchKeybindingsApi(),
-        fetchThemesOverview(project?.projectId)
-      ]);
-      setSettingsData(s);
+  const syncTuiFromSettings = useCallback(
+    (s: DualScopeSettingsPayload) => {
       const src = scope === "project" ? s.project : s.global;
       const term = asObj(src.terminal);
       const md = asObj(src.markdown);
@@ -72,27 +66,74 @@ export function TuiAdvancedPanel({
       setClearOnShrink(typeof term.clearOnShrink === "boolean" ? String(term.clearOnShrink) : "");
       setShowImages(typeof term.showImages === "boolean" ? String(term.showImages) : "");
       setCodeBlockIndent(typeof md.codeBlockIndent === "string" ? md.codeBlockIndent : "");
+    },
+    [scope]
+  );
 
+  const syncKbFromPayload = useCallback((kb: KeybindingsPayload) => {
+    const flatKb: Record<string, string> = {};
+    for (const a of kb.actions) {
+      const cur = kb.bindings[a.id];
+      flatKb[a.id] = Array.isArray(cur) ? cur.join(", ") : typeof cur === "string" ? cur : "";
+    }
+    setKbDraft(flatKb);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    setErrMsg("");
+    try {
+      const [s, kb, th] = await Promise.all([
+        fetchDualScopeSettings(project?.projectId),
+        fetchKeybindingsApi(),
+        fetchThemesOverview(project?.projectId)
+      ]);
+      setSettingsData(s);
       setKbData(kb);
-      const flatKb: Record<string, string> = {};
-      for (const a of kb.actions) {
-        const cur = kb.bindings[a.id];
-        flatKb[a.id] = Array.isArray(cur) ? cur.join(", ") : typeof cur === "string" ? cur : "";
-      }
-      setKbDraft(flatKb);
-
+      syncKbFromPayload(kb);
       setThemesData(th);
-      if (th.themes.length > 0 && !activeTheme) {
-        setActiveTheme({ id: th.themes[0]!.id, scope: th.themes[0]!.scope });
-      }
+      setActiveTheme((prev) =>
+        prev ?? (th.themes.length > 0 ? { id: th.themes[0]!.id, scope: th.themes[0]!.scope } : null)
+      );
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("读取终端与主题配置失败"));
     }
-  }, [project?.projectId, scope, activeTheme]);
+  }, [project?.projectId, syncKbFromPayload]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  // Keep TUI form synced with active scope without re-fetching keybindings/wiping kbDraft
+  useEffect(() => {
+    if (settingsData) syncTuiFromSettings(settingsData);
+  }, [settingsData, syncTuiFromSettings]);
+
+  const tuiDirtyCount = useMemo(() => {
+    if (!settingsData) return 0;
+    const src = scope === "project" ? settingsData.project : settingsData.global;
+    const term = asObj(src.terminal);
+    const md = asObj(src.markdown);
+    let count = 0;
+    if ((typeof src.shellPath === "string" ? src.shellPath : "") !== shellPath.trim()) count++;
+    if ((typeof src.shellCommandPrefix === "string" ? src.shellCommandPrefix : "") !== shellCommandPrefix.trim()) count++;
+    if ((typeof src.tuiMode === "string" ? src.tuiMode : "") !== tuiMode.trim()) count++;
+    if ((typeof src.theme === "string" ? src.theme : "") !== themeSetting.trim()) count++;
+    if ((typeof term.showImages === "boolean" ? String(term.showImages) : "") !== showImages) count++;
+    if ((typeof term.clearOnShrink === "boolean" ? String(term.clearOnShrink) : "") !== clearOnShrink) count++;
+    if ((typeof md.codeBlockIndent === "string" ? md.codeBlockIndent : "") !== codeBlockIndent) count++;
+    return count;
+  }, [settingsData, scope, shellPath, shellCommandPrefix, tuiMode, themeSetting, showImages, clearOnShrink, codeBlockIndent]);
+
+  const kbDirtyCount = useMemo(() => {
+    if (!kbData) return 0;
+    let count = 0;
+    for (const a of kbData.actions) {
+      const cur = kbData.bindings[a.id];
+      const orig = Array.isArray(cur) ? cur.join(", ") : typeof cur === "string" ? cur : "";
+      if ((kbDraft[a.id] ?? "").trim() !== orig.trim()) count++;
+    }
+    return count;
+  }, [kbData, kbDraft]);
 
   const handleSaveTui = async () => {
     setSaving(true);
@@ -142,6 +183,7 @@ export function TuiAdvancedPanel({
         patch
       });
       setSettingsData(res);
+      syncTuiFromSettings(res);
       if (res.trustRequired) onTrustRequired?.();
       onNotify(uiText("已保存 Shell 与 TUI 高级参数"), "info");
     } catch (err) {
@@ -162,7 +204,6 @@ export function TuiAdvancedPanel({
           out[k] = "";
           continue;
         }
-        // Preserve literal comma keybinding `,` rather than treating it as an empty comma-separated list.
         if (trimmed === ",") {
           out[k] = ",";
           continue;
@@ -172,6 +213,7 @@ export function TuiAdvancedPanel({
       }
       const res = await saveKeybindingsApi({ bindings: out });
       setKbData(res);
+      syncKbFromPayload(res);
       onNotify(uiText("已通过 Schema 校验并保存 keybindings.json"), "info");
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存快捷键失败"));
@@ -181,31 +223,40 @@ export function TuiAdvancedPanel({
   };
 
   const q = kbSearch.trim().toLowerCase();
+  const defaultBoolLabel = scope === "project" ? uiText("继承全局") : uiText("默认");
 
   return (
     <div class="cfg-panel-inner">
-      <div class="cfg-section-head">
-        <div class="cfg-scope-segmented" role="tablist">
+      <div class="cfg-subtabs-bar">
+        <div class="cfg-subtabs" role="tablist" aria-label={uiText("终端、快捷键与主题")}>
           <button
             type="button"
-            class={`cfg-scope-seg-btn ${subTab === "tui" ? "is-active" : ""}`}
+            role="tab"
+            aria-selected={subTab === "tui"}
+            class={`cfg-subtab-btn ${subTab === "tui" ? "is-active" : ""}`}
             onClick={() => setSubTab("tui")}
           >
-            {uiText("Shell 与 TUI 参数")}
+            <span>{uiText("Shell 与 TUI 参数")}</span>
           </button>
           <button
             type="button"
-            class={`cfg-scope-seg-btn ${subTab === "keybindings" ? "is-active" : ""}`}
+            role="tab"
+            aria-selected={subTab === "keybindings"}
+            class={`cfg-subtab-btn ${subTab === "keybindings" ? "is-active" : ""}`}
             onClick={() => setSubTab("keybindings")}
           >
-            {uiText("CLI 快捷键 (keybindings.json)")}
+            <span>{uiText("CLI 快捷键")}</span>
+            <code class="cfg-subtab-code">keybindings.json</code>
           </button>
           <button
             type="button"
-            class={`cfg-scope-seg-btn ${subTab === "themes" ? "is-active" : ""}`}
+            role="tab"
+            aria-selected={subTab === "themes"}
+            class={`cfg-subtab-btn ${subTab === "themes" ? "is-active" : ""}`}
             onClick={() => setSubTab("themes")}
           >
-            {uiText("CLI 主题文件 (themes/*.json)")}
+            <span>{uiText("CLI 主题文件")}</span>
+            <code class="cfg-subtab-code">themes/*.json</code>
           </button>
         </div>
         <button type="button" class="btn-secondary" onClick={() => void loadAll()}>
@@ -224,105 +275,158 @@ export function TuiAdvancedPanel({
         editorMode === "json" ? (
           <SchemaJsonEditor file="settings" scope={scope} projectId={project?.projectId} onNotify={onNotify} onSaved={loadAll} />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-            <div class="cfg-grid-2">
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("Shell 可执行路径 (shellPath)")}</label>
-                <input
-                  type="text"
-                  class="cfg-input is-mono"
-                  placeholder={uiText("留空使用系统默认 Shell（或 Windows bash.exe）")}
-                  value={shellPath}
-                  onInput={(e) => setShellPath(e.currentTarget.value)}
-                />
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("Shell 命令前缀 (shellCommandPrefix)")}</label>
-                <input
-                  type="text"
-                  class="cfg-input is-mono"
-                  placeholder="source ~/.profile &&"
-                  value={shellCommandPrefix}
-                  onInput={(e) => setShellCommandPrefix(e.currentTarget.value)}
-                />
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("Pi CLI 渲染模式 (tuiMode)")}</label>
-                <select class="cfg-select" value={tuiMode} onChange={(e) => setTuiMode(e.currentTarget.value)}>
-                  <option value="">{uiText("默认")}</option>
-                  <option value="fullscreen">fullscreen</option>
-                  <option value="regular">regular</option>
-                </select>
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("CLI 默认主题名 (theme)")}</label>
-                <input
-                  type="text"
-                  class="cfg-input is-mono"
-                  placeholder="dark / light / custom-name"
-                  value={themeSetting}
-                  onInput={(e) => setThemeSetting(e.currentTarget.value)}
-                />
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("终端内显示图像 (terminal.showImages)")}</label>
-                <select class="cfg-select" value={showImages} onChange={(e) => setShowImages(e.currentTarget.value)}>
-                  <option value="">{uiText("默认")}</option>
-                  <option value="true">{uiText("启用")}</option>
-                  <option value="false">{uiText("关闭")}</option>
-                </select>
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("收缩时清屏 (terminal.clearOnShrink)")}</label>
-                <select class="cfg-select" value={clearOnShrink} onChange={(e) => setClearOnShrink(e.currentTarget.value)}>
-                  <option value="">{uiText("默认")}</option>
-                  <option value="true">{uiText("启用")}</option>
-                  <option value="false">{uiText("关闭")}</option>
-                </select>
-              </div>
-              <div class="cfg-field">
-                <label class="cfg-field-label">{uiText("代码块缩进 (markdown.codeBlockIndent)")}</label>
-                <input
-                  type="text"
-                  class="cfg-input is-mono"
-                  placeholder="  "
-                  value={codeBlockIndent}
-                  onInput={(e) => setCodeBlockIndent(e.currentTarget.value)}
-                />
-              </div>
-            </div>
+          <div class="cfg-panel-stack">
+            <ConfigGroup
+              title={uiText("Shell 运行环境")}
+              description={uiText("指定 Pi 执行 bash 工具时使用的 Shell 路径与初始化前缀命令。")}
+            >
+              <SettingRow
+                label={uiText("Shell 可执行路径")}
+                keyName="shellPath"
+                description={uiText("留空使用系统默认 Shell（或 Windows bash.exe）")}
+                control={
+                  <input
+                    type="text"
+                    class="cfg-input is-mono"
+                    placeholder="/bin/zsh"
+                    value={shellPath}
+                    onInput={(e) => setShellPath(e.currentTarget.value)}
+                  />
+                }
+              />
+              <SettingRow
+                label={uiText("Shell 命令前缀")}
+                keyName="shellCommandPrefix"
+                description={uiText("每次执行命令前自动注入的环境准备前缀。")}
+                control={
+                  <input
+                    type="text"
+                    class="cfg-input is-mono"
+                    placeholder="source ~/.profile &&"
+                    value={shellCommandPrefix}
+                    onInput={(e) => setShellCommandPrefix(e.currentTarget.value)}
+                  />
+                }
+              />
+            </ConfigGroup>
 
-            {settingsData ? (
-              <div class="cfg-sticky-bar">
-                <span class="cfg-field-hint">{uiText("作用于 {0}", scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json")}</span>
-                <button type="button" class="btn-primary" disabled={saving} onClick={() => void handleSaveTui()}>
-                  <CheckIcon size={13} />
-                  <span>{saving ? uiText("保存中…") : uiText("保存 Shell / TUI 参数")}</span>
-                </button>
-              </div>
-            ) : null}
+            <ConfigGroup
+              title={uiText("终端渲染与外观")}
+              description={uiText("控制 Pi CLI 交互终端的渲染模式、主题与 Markdown 缩进。")}
+            >
+              <SettingRow
+                label={uiText("Pi CLI 渲染模式")}
+                keyName="tuiMode"
+                control={
+                  <div class="cfg-tristate" role="radiogroup" aria-label={uiText("Pi CLI 渲染模式")}>
+                    {([
+                      ["", defaultBoolLabel],
+                      ["fullscreen", "fullscreen"],
+                      ["regular", "regular"]
+                    ] as const).map(([val, label]) => (
+                      <button
+                        key={val || "default"}
+                        type="button"
+                        role="radio"
+                        aria-checked={tuiMode === val}
+                        class={`cfg-tristate-btn ${tuiMode === val ? "is-active" : ""}`}
+                        onClick={() => setTuiMode(val)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                }
+              />
+              <SettingRow
+                label={uiText("CLI 默认主题名")}
+                keyName="theme"
+                control={
+                  <input
+                    type="text"
+                    class="cfg-input is-mono"
+                    placeholder="dark / light / custom"
+                    value={themeSetting}
+                    onInput={(e) => setThemeSetting(e.currentTarget.value)}
+                  />
+                }
+              />
+              <SettingRow
+                label={uiText("终端内显示图像")}
+                keyName="terminal.showImages"
+                control={
+                  <TriStateControl
+                    value={showImages}
+                    defaultLabel={defaultBoolLabel}
+                    ariaLabel={uiText("终端内显示图像")}
+                    onChange={setShowImages}
+                  />
+                }
+              />
+              <SettingRow
+                label={uiText("收缩时清屏")}
+                keyName="terminal.clearOnShrink"
+                control={
+                  <TriStateControl
+                    value={clearOnShrink}
+                    defaultLabel={defaultBoolLabel}
+                    ariaLabel={uiText("收缩时清屏")}
+                    onChange={setClearOnShrink}
+                  />
+                }
+              />
+              <SettingRow
+                label={uiText("代码块缩进")}
+                keyName="markdown.codeBlockIndent"
+                control={
+                  <input
+                    type="text"
+                    class="cfg-input is-mono"
+                    placeholder="  "
+                    value={codeBlockIndent}
+                    onInput={(e) => setCodeBlockIndent(e.currentTarget.value)}
+                  />
+                }
+              />
+            </ConfigGroup>
+
+            <DirtySaveBar
+              dirtyCount={tuiDirtyCount}
+              scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
+              saving={saving}
+              saveLabel={uiText("保存 Shell / TUI 参数")}
+              onReset={() => {
+                if (settingsData) syncTuiFromSettings(settingsData);
+              }}
+              onSave={() => void handleSaveTui()}
+            />
           </div>
         )
       ) : subTab === "keybindings" ? (
         editorMode === "json" ? (
           <SchemaJsonEditor file="keybindings" scope="global" onNotify={onNotify} onSaved={loadAll} />
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <input
-              type="text"
-              class="cfg-input"
-              placeholder={uiText("搜索动作 ID 或快捷键（如 app.interrupt / ctrl+c）…")}
-              value={kbSearch}
-              onInput={(e) => setKbSearch(e.currentTarget.value)}
-            />
-            <div class="cfg-list">
+          <div class="cfg-panel-stack">
+            <div class="cfg-toolbar">
+              <div class="cfg-search-bar">
+                <SearchIcon size={14} />
+                <input
+                  type="text"
+                  placeholder={uiText("搜索动作 ID 或快捷键（如 app.interrupt / ctrl+c）…")}
+                  value={kbSearch}
+                  onInput={(e) => setKbSearch(e.currentTarget.value)}
+                />
+              </div>
+              <span class="cfg-field-hint">{uiText("多个按键用英文逗号分隔；留空即使用 Pi 默认按键。")}</span>
+            </div>
+            <div class="cfg-inset-list">
               {(kbData?.actions || [])
                 .filter((a) => !q || a.id.toLowerCase().includes(q) || a.description.toLowerCase().includes(q))
                 .map((action) => (
-                  <div key={action.id} class="cfg-list-row">
-                    <div class="cfg-list-row-main">
-                      <div class="cfg-list-row-title">
-                        <code>{action.id}</code>
+                  <div key={action.id} class="cfg-setting-row">
+                    <div class="cfg-setting-info">
+                      <div class="cfg-setting-label-line">
+                        <code class="cfg-key-chip">{action.id}</code>
                         {action.defaultKeys ? (
                           <span class="mini-tag">
                             {uiText("默认：")}
@@ -330,32 +434,36 @@ export function TuiAdvancedPanel({
                           </span>
                         ) : null}
                       </div>
-                      {action.description ? <div class="cfg-list-row-sub">{action.description}</div> : null}
+                      {action.description ? <p class="cfg-setting-desc">{action.description}</p> : null}
                     </div>
-                    <input
-                      type="text"
-                      class="cfg-input is-mono"
-                      style={{ width: "220px", flexShrink: 0 }}
-                      placeholder={action.defaultKeys?.join(", ") || "ctrl+k"}
-                      value={kbDraft[action.id] || ""}
-                      onInput={(e) => setKbDraft((prev) => ({ ...prev, [action.id]: e.currentTarget.value }))}
-                    />
+                    <div class="cfg-setting-control">
+                      <input
+                        type="text"
+                        class="cfg-input is-mono"
+                        placeholder={action.defaultKeys?.join(", ") || "ctrl+k"}
+                        value={kbDraft[action.id] || ""}
+                        onInput={(e) => setKbDraft((prev) => ({ ...prev, [action.id]: e.currentTarget.value }))}
+                      />
+                    </div>
                   </div>
                 ))}
             </div>
-            <div class="cfg-sticky-bar">
-              <span class="cfg-field-hint">{uiText("多个按键用英文逗号分隔；留空即使用 Pi 默认按键。")}</span>
-              <button type="button" class="btn-primary" disabled={saving} onClick={() => void handleSaveKeybindings()}>
-                <CheckIcon size={13} />
-                <span>{saving ? uiText("保存中…") : uiText("保存快捷键")}</span>
-              </button>
-            </div>
+            <DirtySaveBar
+              dirtyCount={kbDirtyCount}
+              scopeText="keybindings.json"
+              saving={saving}
+              saveLabel={uiText("保存快捷键")}
+              onReset={() => {
+                if (kbData) syncKbFromPayload(kbData);
+              }}
+              onSave={() => void handleSaveKeybindings()}
+            />
           </div>
         )
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        <div class="cfg-panel-stack">
           <form
-            class="modal-input-row"
+            class="cfg-toolbar"
             onSubmit={(e) => {
               e.preventDefault();
               const clean = newThemeName.trim().replace(/\.json$/i, "");
@@ -367,15 +475,14 @@ export function TuiAdvancedPanel({
               setNewThemeName("");
             }}
           >
-            <div class="modal-field-box" style={{ flex: 1 }}>
-              <input
-                type="text"
-                class="clean-input modal-text-input mono"
-                placeholder={uiText("输入新主题名以新建或打开编辑（如 jade-custom）…")}
-                value={newThemeName}
-                onInput={(e) => setNewThemeName(e.currentTarget.value)}
-              />
-            </div>
+            <input
+              type="text"
+              class="cfg-input is-mono"
+              style={{ flex: "1 1 260px" }}
+              placeholder={uiText("输入新主题名以新建或打开编辑（如 jade-custom）…")}
+              value={newThemeName}
+              onInput={(e) => setNewThemeName(e.currentTarget.value)}
+            />
             <button type="submit" class="btn-primary">
               <PlusIcon size={13} />
               <span>{uiText("打开 / 新建主题")}</span>
@@ -401,14 +508,19 @@ export function TuiAdvancedPanel({
                     type="button"
                     class="tree-action-btn"
                     onClick={async () => {
-                      const next = await deleteThemeApi({
-                        scope: th.scope,
-                        projectId: project?.projectId,
-                        name: th.id
-                      });
-                      setThemesData(next);
-                      if (activeTheme?.id === th.id && activeTheme.scope === th.scope) {
-                        setActiveTheme(next.themes[0] ? { id: next.themes[0].id, scope: next.themes[0].scope } : null);
+                      setErrMsg("");
+                      try {
+                        const next = await deleteThemeApi({
+                          scope: th.scope,
+                          projectId: project?.projectId,
+                          name: th.id
+                        });
+                        setThemesData(next);
+                        if (activeTheme?.id === th.id && activeTheme.scope === th.scope) {
+                          setActiveTheme(next.themes[0] ? { id: next.themes[0].id, scope: next.themes[0].scope } : null);
+                        }
+                      } catch (err) {
+                        setErrMsg(err instanceof Error ? err.message : uiText("删除主题失败"));
                       }
                     }}
                     aria-label={uiText("删除主题 {0}", th.id)}

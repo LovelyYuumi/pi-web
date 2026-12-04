@@ -59,10 +59,10 @@
   --focus-border-dark: color-mix(in oklab, var(--accent-dark) 58%, transparent);
   --focus-halo-light: color-mix(in oklab, var(--accent-light) 14%, transparent);
   --focus-halo-dark: color-mix(in oklab, var(--accent-dark) 16%, transparent);
-  --code-bg-light: var(--rail-light);
-  --code-bg-dark: color-mix(in oklab, var(--canvas-dark), black 14%);
-  --user-bubble-light: color-mix(in oklab, var(--canvas-light), var(--ink-light) 7%);
-  --user-bubble-dark: var(--elevated-dark);
+  --code-bg-light: color-mix(in oklab, var(--surface-light) 95.5%, var(--accent-light) 4.5%);
+  --code-bg-dark: color-mix(in oklab, color-mix(in oklab, var(--canvas-dark), black 14%) 95%, var(--accent-dark) 5%);
+  --user-bubble-light: color-mix(in oklab, var(--surface-light) 86%, var(--accent-light) 14%);
+  --user-bubble-dark: color-mix(in oklab, var(--elevated-dark) 82%, var(--accent-dark) 18%);
   --tok-keyword-light: var(--accent-light);
   --tok-keyword-dark: var(--accent-dark);
   --tok-comment-light: var(--muted-light);

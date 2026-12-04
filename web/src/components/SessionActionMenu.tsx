@@ -84,7 +84,11 @@ export function SessionActionMenu({ title, loadAction, onAction }: {
         }
       }}
       onKeyDown={handleTriggerKey}>
-      <span aria-hidden="true">···</span>
+      <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor" aria-hidden="true">
+        <circle cx="2.75" cy="6.5" r="1.1" />
+        <circle cx="6.5" cy="6.5" r="1.1" />
+        <circle cx="10.25" cy="6.5" r="1.1" />
+      </svg>
     </button>
     <div ref={menu} id={id + "-menu"} popover="auto" class="session-action-menu" role="menu" aria-labelledby={id}
       onToggle={(event) => {

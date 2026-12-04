@@ -44,6 +44,17 @@ interface ConfigWorkspaceProps {
 }
 
 const PANELS_WITH_JSON_MODE = new Set<ConfigPanelId>(["core", "mcp", "custom", "tui"]);
+const WIDE_PANELS = new Set<ConfigPanelId>([
+  "models",
+  "providers",
+  "custom",
+  "trust",
+  "context",
+  "packages",
+  "mcp",
+  "skills",
+  "prompts"
+]);
 
 export function ConfigWorkspace({
   open,
@@ -176,23 +187,25 @@ export function ConfigWorkspace({
         mcpCount={mcpCount}
       />
 
-      <div class="cfg-main-col">
+      <div class="cfg-main-col" data-layout={WIDE_PANELS.has(activePanel) ? "wide" : "standard"}>
         <header class="cfg-header">
-          <div class="cfg-header-title-wrap">
-            <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
-            <p class="cfg-header-sub">{uiText(panelMeta.subtitle)}</p>
-          </div>
+          <div class="cfg-header-inner">
+            <div class="cfg-header-title-wrap">
+              <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
+              <p class="cfg-header-sub">{uiText(panelMeta.subtitle)}</p>
+            </div>
 
-          <ScopeBar
-            scopeMode={panelMeta.scopeMode}
-            scope={effectiveScope}
-            project={activeProject}
-            trustStatus={trustSummary}
-            onChangeScope={setScope}
-            onOpenTrustAudit={() => onSelectPanel("trust")}
-            editorMode={supportsJsonToggle ? editorMode : undefined}
-            onChangeEditorMode={supportsJsonToggle ? setEditorMode : undefined}
-          />
+            <ScopeBar
+              scopeMode={panelMeta.scopeMode}
+              scope={effectiveScope}
+              project={activeProject}
+              trustStatus={trustSummary}
+              onChangeScope={setScope}
+              onOpenTrustAudit={() => onSelectPanel("trust")}
+              editorMode={supportsJsonToggle ? editorMode : undefined}
+              onChangeEditorMode={supportsJsonToggle ? setEditorMode : undefined}
+            />
+          </div>
         </header>
 
         <div class="cfg-scroll-body">

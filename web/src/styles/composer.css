@@ -5,6 +5,15 @@
 .composer-inner .composer-box {
   gap: 8px;
   padding: 12px 14px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-composer);
+  transition: border-color var(--dur-micro), box-shadow var(--dur-short) var(--ease-out);
+}
+
+.composer-inner .composer-box:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo), var(--shadow-composer);
 }
 
 .composer-editor {

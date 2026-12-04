@@ -8,6 +8,7 @@ import {
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { CheckIcon, RefreshIcon, ShieldIcon, TrashIcon, UndoIcon, WarningIcon } from "../Icons";
+import { ConfigBlock, ConfigGroup, SettingRow } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface TrustPanelProps {
@@ -106,61 +107,66 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
         </div>
       ) : null}
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <div>
-            <h3 class="cfg-section-title">{uiText("全局默认项目信任策略 (defaultProjectTrust)")}</h3>
-            <p class="cfg-section-desc">
-              {uiText("Pi 1.8.0 默认对未记录项目的 .pi/settings.json、.pi/mcp.json、extensions、skills 与 SYSTEM.md 实施安全门禁。")}
-            </p>
-          </div>
-          <button type="button" class="btn-secondary" disabled={loading} onClick={() => void load()}>
-            <RefreshIcon size={13} />
-            <span>{uiText("刷新审计")}</span>
-          </button>
-        </div>
-
-        <div class="cfg-grid-2">
-          <div class="cfg-field">
-            <label class="cfg-field-label">{uiText("未明确记录项目时的默认策略")}</label>
-            <select
-              class="cfg-select"
-              disabled={acting || !store}
-              value={store?.defaultProjectTrust || "ask"}
-              onChange={async (e) => {
-                const next = e.currentTarget.value as DefaultProjectTrust;
-                setActing(true);
-                try {
-                  const res = await setDefaultProjectTrustApi(next);
-                  setStore(res.store);
-                  if (project) setAudit(await fetchProjectTrustAudit(project.projectId));
-                  onNotify(uiText("已更新 defaultProjectTrust = {0}", next), "info");
-                  onTrustUpdated?.();
-                } catch (err) {
-                  setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
-                } finally {
-                  setActing(false);
-                }
-              }}
-            >
-              <option value="ask">{uiText("ask — 未受信任项目等待人工审计批准（推荐）")}</option>
-              <option value="always">{uiText("always — 始终自动加载项目级资源（谨慎）")}</option>
-              <option value="never">{uiText("never — 除非显式批准否则一律拦截")}</option>
-            </select>
-          </div>
-        </div>
-      </section>
+      <ConfigGroup
+        title={uiText("全局默认信任策略")}
+        description={uiText("Pi 1.8.0 默认对未记录项目的 .pi/settings.json、.pi/mcp.json、extensions、skills 与 SYSTEM.md 实施安全门禁。")}
+      >
+        <SettingRow
+          label={uiText("未记录项目的默认策略")}
+          keyName="defaultProjectTrust"
+          control={
+            <div class="cfg-tristate" role="radiogroup" aria-label={uiText("未明确记录项目时的默认策略")}>
+              {([
+                ["ask", uiText("逐个询问")],
+                ["always", uiText("始终信任")],
+                ["never", uiText("一律拦截")]
+              ] as const).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  disabled={acting || !store}
+                  aria-checked={(store?.defaultProjectTrust || "ask") === val}
+                  class={`cfg-tristate-btn ${(store?.defaultProjectTrust || "ask") === val ? "is-active" : ""}`}
+                  onClick={async () => {
+                    if ((store?.defaultProjectTrust || "ask") === val) return;
+                    setActing(true);
+                    try {
+                      const res = await setDefaultProjectTrustApi(val as DefaultProjectTrust);
+                      setStore(res.store);
+                      if (project) setAudit(await fetchProjectTrustAudit(project.projectId));
+                      onNotify(uiText("已更新 defaultProjectTrust = {0}", val), "info");
+                      onTrustUpdated?.();
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
+                    } finally {
+                      setActing(false);
+                    }
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <SettingRow
+          label={uiText("重新扫描受保护资源")}
+          description={uiText("刷新 trust.json 决策与当前项目 .pi/* 风险摘要。")}
+          control={
+            <button type="button" class="btn-secondary" disabled={loading} onClick={() => void load()}>
+              <RefreshIcon size={13} />
+              <span>{uiText("刷新审计")}</span>
+            </button>
+          }
+        />
+      </ConfigGroup>
 
       {project && audit ? (
-        <section class="cfg-section">
-          <div class="cfg-section-head">
-            <div>
-              <h3 class="cfg-section-title">
-                {uiText("当前项目安全审计 · ")}
-                {project.name}
-              </h3>
-              <code class="cfg-field-hint">{audit.projectPath}</code>
-            </div>
+        <ConfigBlock
+          title={`${uiText("当前项目安全审计 · ")}${project.name}`}
+          description={audit.projectPath}
+          badge={
             <span
               class={`cfg-origin-pill ${
                 audit.effectiveDecision === "trusted"
@@ -176,8 +182,8 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
                   ? uiText("当前生效：已拒绝")
                   : uiText("当前生效：未信任（待审）")}
             </span>
-          </div>
-
+          }
+        >
           <div class={`cfg-banner ${audit.effectiveDecision === "trusted" ? "is-accent" : "is-warn"}`}>
             <div class="cfg-banner-content">
               <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
@@ -238,66 +244,64 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
                   <span>{uiText("部分目录下的文件数量较多，审计列表已截断显示；建议直接打开工作区文件树完整检查后再批准信任。")}</span>
                 </div>
               ) : null}
-              <div class="cfg-list">
-              {audit.resources.map((res) => {
-                const open = expandedPreviews.has(res.relPath);
-                return (
-                  <div key={res.relPath} class="cfg-list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
-                      <div class="cfg-list-row-title">
-                        <code>{res.relPath}</code>
-                        {res.risks.map((r) => (
-                          <span key={r} class="cfg-origin-pill is-warn">
-                            {uiText(RISK_LABEL[r] || r)}
-                          </span>
-                        ))}
+              <div class="cfg-inset-list">
+                {audit.resources.map((res) => {
+                  const open = expandedPreviews.has(res.relPath);
+                  return (
+                    <div key={res.relPath} class="cfg-list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                        <div class="cfg-list-row-title">
+                          <code>{res.relPath}</code>
+                          {res.risks.map((r) => (
+                            <span key={r} class="cfg-origin-pill is-warn">
+                              {uiText(RISK_LABEL[r] || r)}
+                            </span>
+                          ))}
+                        </div>
+                        {res.preview ? (
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            onClick={() =>
+                              setExpandedPreviews((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(res.relPath)) next.delete(res.relPath);
+                                else next.add(res.relPath);
+                                return next;
+                              })
+                            }
+                          >
+                            {open ? uiText("收起内容") : uiText("查看审计预览")}
+                          </button>
+                        ) : null}
                       </div>
-                      {res.preview ? (
-                        <button
-                          type="button"
-                          class="btn-ghost-sm"
-                          onClick={() =>
-                            setExpandedPreviews((prev) => {
-                              const next = new Set(prev);
-                              if (next.has(res.relPath)) next.delete(res.relPath);
-                              else next.add(res.relPath);
-                              return next;
-                            })
-                          }
-                        >
-                          {open ? uiText("收起内容") : uiText("查看审计预览")}
-                        </button>
+                      {open && res.preview ? (
+                        <pre class="cfg-pre-preview">
+                          {res.preview}
+                          {res.truncated ? `\n… (${uiText("已截断，仅展示前 4 KiB 脱敏摘要")})` : ""}
+                        </pre>
                       ) : null}
                     </div>
-                    {open && res.preview ? (
-                      <pre class="cfg-pre-preview">
-                        {res.preview}
-                        {res.truncated ? `\n… (${uiText("已截断，仅展示前 4 KiB 脱敏摘要")})` : ""}
-                      </pre>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
             </>
           )}
-        </section>
+        </ConfigBlock>
       ) : (
         <div class="cfg-banner">
           <span>{uiText("当前未打开具体项目目录；在下方管理全局 trust.json 台账，或先在工作台打开项目以进行可视化资源审计。")}</span>
         </div>
       )}
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("全局信任台账 (trust.json)")}</h3>
-          <span class="cfg-field-hint">{uiText("{0} 条目录记录", store?.entries.length ?? 0)}</span>
-        </div>
-
+      <ConfigBlock
+        title={uiText("全局信任台账 (trust.json)")}
+        description={uiText("{0} 条目录记录", store?.entries.length ?? 0)}
+      >
         {!store || store.entries.length === 0 ? (
           <div class="wb-empty-note">{uiText("trust.json 当前为空，尚未记录任何显式信任或拒绝目录。")}</div>
         ) : (
-          <div class="cfg-list">
+          <div class="cfg-inset-list">
             {store.entries.map((entry) => (
               <div key={entry.path} class="cfg-list-row">
                 <div class="cfg-list-row-main">
@@ -332,7 +336,7 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
             ))}
           </div>
         )}
-      </section>
+      </ConfigBlock>
     </div>
   );
 }

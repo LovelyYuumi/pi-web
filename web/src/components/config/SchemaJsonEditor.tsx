@@ -4,7 +4,8 @@ import type { ConfigScope, RawConfigPayload } from "@shared/types";
 type SchemaValidationIssue = RawConfigPayload["errors"][number];
 import { fetchRawConfig, saveRawConfig } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
+import { RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
+import { DirtySaveBar } from "./SettingControls";
 import type { NotifyFn } from "./types";
 
 interface SchemaJsonEditorProps {
@@ -134,6 +135,8 @@ export function SchemaJsonEditor({
                   payload.connectedPiVersion ? uiText(" · 当前 Pi v{0}", payload.connectedPiVersion) : ""
                 )
               : uiText("正在加载 Schema 信息…")}
+            {" · "}
+            {dirty ? uiText("有未保存的 JSON 修改") : payload?.exists ? uiText("与磁盘文件同步") : uiText("文件尚未创建，保存后将自动生成")}
           </div>
           {payload?.redacted ? (
             <div class="cfg-field-hint" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
@@ -216,22 +219,22 @@ export function SchemaJsonEditor({
         }}
       />
 
-      <div class="cfg-sticky-bar">
-        <span class="cfg-field-hint">
-          {dirty ? uiText("有未保存的 JSON 修改") : payload?.exists ? uiText("与磁盘文件同步") : uiText("文件尚未创建，保存后将自动生成")}
-        </span>
-        <div class="cfg-row-actions">
-          <button
-            type="button"
-            class="btn-primary"
-            disabled={saving || loading || !dirty}
-            onClick={() => void handleSave(false)}
-          >
-            <CheckIcon size={13} />
-            <span>{saving ? uiText("校验并保存中…") : uiText("校验并保存")}</span>
-          </button>
-        </div>
-      </div>
+      <DirtySaveBar
+        dirtyCount={dirty ? 1 : 0}
+        scopeText={payload?.path || `${file}.json`}
+        saving={saving || loading}
+        saveLabel={uiText("校验并保存")}
+        onReset={() => {
+          if (payload) {
+            setText(payload.rawText);
+            setDirty(false);
+            setErrors([]);
+            setWarnings([]);
+            setErrorMsg("");
+          }
+        }}
+        onSave={() => void handleSave(false)}
+      />
     </div>
   );
 }

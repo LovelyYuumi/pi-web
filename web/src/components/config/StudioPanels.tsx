@@ -13,6 +13,7 @@ import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
 import { CheckIcon, RefreshIcon } from "../Icons";
 import { LanguageSelect } from "../LanguageSelect";
+import { ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 
 interface AppearancePanelProps {
   appearance: AppearancePrefs;
@@ -28,41 +29,79 @@ export function AppearancePanel({
   onResetAppearance
 }: AppearancePanelProps) {
   const activeMonoPreset = MONO_FONT_PRESETS.find((p) => p.id === appearance.monoFont) ?? MONO_FONT_PRESETS[0]!;
+  const resolvedScheme = resolveColorScheme(appearance.theme, osDark);
 
   return (
     <div class="cfg-panel-inner">
-      <div class="settings-card">
-        <LanguageSelect />
-      </div>
-
-      <div class="appearance-live-preview">
-        <div class="appearance-preview-head">
-          <span class="settings-card-title">{uiText("实时排版与配色预览")}</span>
+      {/* Signature Showpiece: Miniature Live Workbench Showcase */}
+      <div class="cfg-showcase" aria-label={uiText("实时排版与配色预览")}>
+        <div class="cfg-showcase-chrome">
+          <span class="cfg-showcase-dots" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <span class="cfg-showcase-title">Pi Studio · {resolvedScheme === "dark" ? uiText("深色") : uiText("浅色")}</span>
           <button type="button" class="btn-ghost-sm" onClick={onResetAppearance}>
             {uiText("恢复默认外观")}
           </button>
         </div>
-        <p class="appearance-preview-prose">
-          {uiText("Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。")}
-        </p>
-        <pre class="appearance-preview-code">
-          <span class="tok-keyword">const</span> mode:{" "}
-          <span class="tok-type">UiPreset</span> ={" "}
-          <span class="tok-string">"{appearance.uiFont}"</span>;{" "}
-          <span class="tok-comment">// port 4721</span>{" "}
-          <span class="tok-number">200</span>
-        </pre>
+        <div class="cfg-showcase-stage">
+          <div class="cfg-showcase-rail" aria-hidden="true">
+            <div class="cfg-showcase-rail-item is-active">
+              <span class="cfg-showcase-dot-active" />
+              <span>pi-web</span>
+            </div>
+            <div class="cfg-showcase-rail-item">
+              <span>src/server</span>
+            </div>
+            <div class="cfg-showcase-rail-item">
+              <span>web/styles</span>
+            </div>
+          </div>
+          <div class="cfg-showcase-main">
+            <div class="cfg-showcase-bubble">{uiText("帮我检查 config.css 的响应式对齐")}</div>
+            <p class="cfg-showcase-prose">
+              {uiText("Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。")}
+            </p>
+            <pre class="cfg-showcase-code">
+              <span>
+                <span class="tok-keyword">const</span> mode:{" "}
+                <span class="tok-type">UiPreset</span> ={" "}
+                <span class="tok-string">"{appearance.uiFont}"</span>;{" "}
+                <span class="tok-comment">// port 4721</span>{" "}
+                <span class="tok-number">200</span>
+              </span>
+              <span class="cfg-showcase-diff" aria-hidden="true">
+                <span class="is-add">+12</span>
+                <span class="is-del">-3</span>
+              </span>
+            </pre>
+          </div>
+        </div>
       </div>
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <span class="settings-card-title">{uiText("色彩主题")}</span>
+      <ConfigGroup
+        title={uiText("语言与区域")}
+        description={uiText("切换界面与使用指南语言，保留当前草稿与对话原文。")}
+      >
+        <div class="cfg-setting-row">
+          <div class="cfg-setting-info" style={{ width: "100%" }}>
+            <LanguageSelect />
+          </div>
         </div>
+      </ConfigGroup>
+
+      <ConfigGroup
+        title={uiText("色彩与明暗")}
+        description={uiText("四套低饱和建筑感配色，自动适配浅色、深色与系统外观。")}
+        bare
+      >
         <div
           class="palette-grid"
           role="radiogroup"
           aria-label={uiText("色彩主题")}
-          data-mode={resolveColorScheme(appearance.theme, osDark)}
+          data-mode={resolvedScheme}
         >
           {PALETTES.map((preset) => (
             <label class="palette-choice" data-swatch={preset.id} key={preset.id}>
@@ -87,32 +126,40 @@ export function AppearancePanel({
             </label>
           ))}
         </div>
-        <fieldset class="appearance-mode">
-          <legend>{uiText("明暗模式")}</legend>
-          <div class="mode-options">
-            {([
-              ["system", uiText("跟随系统")],
-              ["light", uiText("浅色")],
-              ["dark", uiText("深色")]
-            ] as const).map(([id, label]) => (
-              <label class="mode-option" key={id}>
-                <input
-                  type="radio"
-                  name="studio-mode"
-                  checked={appearance.theme === id}
-                  onChange={() => onChangeAppearance({ theme: id })}
-                />
-                <span>{label}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      </div>
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("界面与正文字体")}</h3>
+        <div class="cfg-inset-list">
+          <SettingRow
+            label={uiText("明暗模式")}
+            description={uiText("可跟随系统自动切换，或固定为浅色 / 深色界面。")}
+            control={
+              <div class="cfg-tristate" role="radiogroup" aria-label={uiText("明暗模式")}>
+                {([
+                  ["system", uiText("跟随系统")],
+                  ["light", uiText("浅色")],
+                  ["dark", uiText("深色")]
+                ] as const).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={appearance.theme === id}
+                    class={`cfg-tristate-btn ${appearance.theme === id ? "is-active" : ""}`}
+                    onClick={() => onChangeAppearance({ theme: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
         </div>
+      </ConfigGroup>
+
+      <ConfigGroup
+        title={uiText("界面与正文字体")}
+        description={uiText("应用于导航栏、对话正文与表单标签。")}
+        bare
+      >
         <div class="appearance-font-grid" role="radiogroup" aria-label={uiText("界面与正文字体")}>
           {UI_FONT_PRESETS.map((preset) => {
             const isSelected = appearance.uiFont === preset.id;
@@ -138,12 +185,13 @@ export function AppearancePanel({
             );
           })}
         </div>
-      </section>
+      </ConfigGroup>
 
-      <section class="cfg-section">
-        <div class="cfg-section-head">
-          <h3 class="cfg-section-title">{uiText("代码与终端等宽字体")}</h3>
-        </div>
+      <ConfigGroup
+        title={uiText("代码与终端等宽字体")}
+        description={uiText("应用于代码块、Diff 审阅、JSON 编辑器与交互终端。")}
+        bare
+      >
         <div class="appearance-font-grid" role="radiogroup" aria-label={uiText("代码与终端等宽字体")}>
           {MONO_FONT_PRESETS.map((preset) => {
             const isSelected = appearance.monoFont === preset.id;
@@ -168,12 +216,13 @@ export function AppearancePanel({
             );
           })}
         </div>
-      </section>
+      </ConfigGroup>
 
-      <div class="settings-card">
-        <div class="settings-card-head">
-          <span class="settings-card-title">{uiText("阅读字号与排版密度")}</span>
-        </div>
+      <ConfigGroup
+        title={uiText("阅读字号与排版密度")}
+        description={uiText("基于 rem 缩放，完整尊重浏览器原生缩放比例。")}
+        bare
+      >
         <div class="font-size-segmented" role="radiogroup" aria-label={uiText("阅读字号与排版密度")}>
           {FONT_SIZE_PRESETS.map((preset) => {
             const isSelected = appearance.fontSize === preset.id;
@@ -192,7 +241,7 @@ export function AppearancePanel({
             );
           })}
         </div>
-      </div>
+      </ConfigGroup>
     </div>
   );
 }
@@ -233,6 +282,8 @@ export function ServicePanel({
   }, [loadService]);
 
   const busyCount = serviceStatus?.busySessions.length ?? 0;
+  const kpiCount = serviceStatus ? 3 + (serviceStatus.platform ? 1 : 0) + (serviceStatus.buildId ? 1 : 0) : 0;
+  const wideCount = kpiCount === 5 ? 2 : kpiCount === 4 ? 4 : 0;
 
   return (
     <div class="cfg-panel-inner">
@@ -242,185 +293,226 @@ export function ServicePanel({
         </div>
       ) : null}
 
-      {canShowTaskNotifications() ? (
-        <div class="settings-card agent-setup-card">
-          <label class="field-label">
-            <input
-              type="checkbox"
-              checked={taskAlerts}
-              onChange={async (event) => {
-                const checkbox = event.currentTarget;
-                const requested = checkbox.checked;
-                try {
-                  const enabled = await setTaskNotifications(requested);
-                  setTaskAlerts(enabled);
-                  setTaskAlertError(requested && !enabled);
-                  checkbox.checked = enabled;
-                } catch {
-                  setTaskAlertError(true);
-                  checkbox.checked = taskAlerts;
-                }
-              }}
-            />{" "}
-            {uiText("后台任务完成通知")}
-          </label>
-          <p class="wb-empty-note">
-            {uiText("保留 Pi Studio 标签页。切到其他应用或标签页后，任务结束时会收到桌面通知。")}
-          </p>
-          {taskAlertError ? (
-            <p class="agent-setup-status is-error" role="alert">
-              {uiText("浏览器未授权通知。")}
-            </p>
-          ) : null}
+      {serviceStatus?.staleBuild ? (
+        <div class="cfg-banner is-warn" role="status">
+          <div class="cfg-banner-content">
+            <span>
+              {uiText("检测到磁盘上的 Pi Studio 构建已更新（当前构建：")}
+              <code>{serviceStatus.currentBuildId}</code>
+              {uiText("），建议重启后台服务使新接口与功能生效。")}
+            </span>
+          </div>
         </div>
       ) : null}
 
-      <ul class="dialog-desc-list">
-        <li>
-          <strong>{uiText("关闭浏览器标签页")}</strong>
-          {uiText("：不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}
-        </li>
-        <li>
-          <strong>{uiText("停止生成")}</strong>
-          {uiText("：仅中止当前会话正在进行的回复与排队。")}
-        </li>
-        <li>
-          <strong>{uiText("停止本地服务")}</strong>
-          {uiText("：结束本机后台守护进程及所有活跃 Pi 子进程。")}
-        </li>
-      </ul>
+      {busyCount > 0 && serviceStatus ? (
+        <div class="cfg-banner is-danger" role="alert">
+          <div class="cfg-banner-content">
+            <strong>
+              {uiText("警告：当前仍有 ")}
+              {busyCount}
+              {uiText(" 个运行中或等待确认的任务，停止或重启服务会中断它们：")}
+            </strong>
+            <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
+              {serviceStatus.busySessions.map((b) => (
+                <li key={b.sessionKey}>
+                  [{b.status}] {b.sessionName || b.sessionId}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      ) : null}
 
       {serviceLoading ? (
         <div class="wb-empty-note">{uiText("正在读取本地服务状态…")}</div>
       ) : serviceStatus ? (
-        <div class="service-stats-box">
-          <div>
-            {uiText("监听地址：")}
-            <code>{serviceStatus.url}</code>（PID {serviceStatus.pid}）
+        <div class="cfg-kpi-grid">
+          <div class={`cfg-kpi-tile ${wideCount >= 1 ? "is-wide" : ""}`}>
+            <span class="cfg-kpi-label">
+              <span class="cfg-status-dot" aria-hidden="true" />
+              <span>{uiText("本地守护进程")}</span>
+            </span>
+            <span class="cfg-kpi-value" title={serviceStatus.url || ""}>
+              {(serviceStatus.url || "").replace(/^https?:\/\//, "") || "127.0.0.1"}
+            </span>
+            <span class="cfg-kpi-sub">PID {serviceStatus.pid}</span>
           </div>
-          <div>
-            Pi CLI：<code>{serviceStatus.piBin}</code>（v{serviceStatus.piVersion}）
+
+          <div class={`cfg-kpi-tile ${wideCount >= 2 ? "is-wide" : ""}`}>
+            <span class="cfg-kpi-label">{uiText("Pi CLI 内核")}</span>
+            <span class="cfg-kpi-value">v{serviceStatus.piVersion}</span>
+            <span class="cfg-kpi-sub" title={serviceStatus.piBin}>
+              {serviceStatus.piBin}
+            </span>
           </div>
+
+          <div class={`cfg-kpi-tile ${wideCount >= 3 ? "is-wide" : ""}`}>
+            <span class="cfg-kpi-label">{uiText("项目与活跃会话")}</span>
+            <span class="cfg-kpi-value">
+              {serviceStatus.projects.length} / {serviceStatus.activeSessions.length}
+            </span>
+            <span class="cfg-kpi-sub">
+              {uiText("已打开项目：")}
+              {serviceStatus.projects.length}
+              {uiText(" 个 · 活跃 Pi 会话：")}
+              {serviceStatus.activeSessions.length}
+              {uiText(" 个")}
+            </span>
+          </div>
+
           {serviceStatus.platform ? (
-            <div>
-              {uiText("运行环境：")}
-              <code>
+            <div class={`cfg-kpi-tile ${wideCount >= 4 ? "is-wide" : ""}`}>
+              <span class="cfg-kpi-label">{uiText("运行环境")}</span>
+              <span class="cfg-kpi-value">
                 {serviceStatus.platform.os} / {serviceStatus.platform.arch}
-              </code>
-              {" · "}
-              {uiText("交互终端：")}
-              <code>
+              </span>
+              <span class="cfg-kpi-sub">
+                {uiText("交互终端：")}
                 {serviceStatus.platform.pty.backend === "node-pty"
                   ? "node-pty"
                   : serviceStatus.platform.pty.backend === "python3"
                     ? uiText("python3（回退）")
                     : uiText("不可用")}
-              </code>
-              {serviceStatus.platform.pty.reason ? (
-                <div class="wb-empty-note">{serverText(serviceStatus.platform.pty.reason)}</div>
-              ) : null}
-            </div>
-          ) : null}
-          <div>
-            {uiText("已打开项目：")}
-            {serviceStatus.projects.length}
-            {uiText(" 个 · 活跃 Pi 会话：")}
-            {serviceStatus.activeSessions.length}
-            {uiText(" 个")}
-          </div>
-          {serviceStatus.buildId ? (
-            <div>
-              {uiText("运行构建指纹：")}
-              <code>{serviceStatus.buildId}</code>
-            </div>
-          ) : null}
-
-          {serviceStatus.staleBuild ? (
-            <div class="top-notice warn" role="status" style={{ borderRadius: "8px", marginTop: "4px" }}>
-              <span class="top-notice-content">
-                {uiText("检测到磁盘上的 Pi Studio 构建已更新（当前构建：")}
-                <code>{serviceStatus.currentBuildId}</code>
-                {uiText("），建议重启后台服务使新接口与功能生效。")}
               </span>
             </div>
           ) : null}
 
-          {busyCount > 0 ? (
-            <div class="turn-error-box">
-              {uiText("警告：当前仍有 ")}
-              {busyCount}
-              {uiText(" 个运行中或等待确认的任务，停止或重启服务会中断它们：")}
-              <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
-                {serviceStatus.busySessions.map((b) => (
-                  <li key={b.sessionKey}>
-                    [{b.status}] {b.sessionName || b.sessionId}
-                  </li>
-                ))}
-              </ul>
+          {serviceStatus.buildId ? (
+            <div class="cfg-kpi-tile">
+              <span class="cfg-kpi-label">{uiText("运行构建指纹")}</span>
+              <span class="cfg-kpi-value">{serviceStatus.buildId}</span>
+              <span class="cfg-kpi-sub">
+                {serviceStatus.staleBuild ? uiText("检测到新构建待重启") : uiText("与磁盘构建一致")}
+              </span>
             </div>
           ) : null}
         </div>
       ) : null}
 
-      <div class="cfg-sticky-bar" style={{ justifyContent: "flex-end" }}>
-        <div class="cfg-row-actions">
-          <button
-            type="button"
-            class="btn-secondary"
-            disabled={serviceLoading || serviceRestarting}
-            onClick={() => void loadService()}
-          >
-            <RefreshIcon size={13} />
-            <span>{uiText("刷新服务状态")}</span>
-          </button>
-          {onRestartService && serviceStatus?.canRestart !== false ? (
-            <button
-              type="button"
-              class="btn-primary"
-              disabled={serviceRestarting || serviceStopping || serviceLoading}
-              onClick={async () => {
-                if (serviceRestarting) return;
-                try {
-                  await onRestartService(busyCount > 0);
-                } catch (err) {
-                  setErrMsg(err instanceof Error ? err.message : uiText("重启服务失败"));
-                }
-              }}
-            >
-              <RefreshIcon size={13} />
-              <span>
-                {serviceRestarting
-                  ? uiText("正在重启…")
-                  : busyCount > 0
-                    ? uiText("中断任务并重启服务")
-                    : uiText("重启本地服务")}
+      {serviceStatus?.platform?.pty.reason ? (
+        <div class="cfg-banner is-warn" role="status">
+          <span>{serverText(serviceStatus.platform.pty.reason)}</span>
+        </div>
+      ) : null}
+
+      {canShowTaskNotifications() ? (
+        <ConfigGroup
+          title={uiText("桌面通知")}
+          description={uiText("浏览器标签页在后台保持连接时，接收任务完成提醒。")}
+        >
+          <SettingRow
+            label={uiText("后台任务完成通知")}
+            description={uiText("保留 Pi Studio 标签页。切到其他应用或标签页后，任务结束时会收到桌面通知。")}
+            control={
+              <ToggleSwitch
+                checked={taskAlerts}
+                ariaLabel={uiText("后台任务完成通知")}
+                onChange={async (requested) => {
+                  try {
+                    const enabled = await setTaskNotifications(requested);
+                    setTaskAlerts(enabled);
+                    setTaskAlertError(requested && !enabled);
+                  } catch {
+                    setTaskAlertError(true);
+                  }
+                }}
+              />
+            }
+          />
+          {taskAlertError ? (
+            <div class="cfg-setting-row">
+              <span class="cfg-field-error" role="alert">
+                {uiText("浏览器未授权通知。")}
               </span>
-            </button>
+            </div>
           ) : null}
+        </ConfigGroup>
+      ) : null}
+
+      <ConfigGroup
+        title={uiText("生命周期说明")}
+        description={uiText("了解关闭页面、停止生成与停止后台服务的区别。")}
+      >
+        <div class="cfg-setting-row">
+          <div class="cfg-setting-info">
+            <span class="cfg-setting-label">{uiText("关闭浏览器标签页")}</span>
+            <p class="cfg-setting-desc">
+              {uiText("不会停止任务，后台 Pi 进程会继续执行；重新打开页面即可接回现场。")}
+            </p>
+          </div>
+        </div>
+        <div class="cfg-setting-row">
+          <div class="cfg-setting-info">
+            <span class="cfg-setting-label">{uiText("停止生成")}</span>
+            <p class="cfg-setting-desc">{uiText("仅中止当前会话正在进行的回复与排队。")}</p>
+          </div>
+        </div>
+        <div class="cfg-setting-row">
+          <div class="cfg-setting-info">
+            <span class="cfg-setting-label">{uiText("停止本地服务")}</span>
+            <p class="cfg-setting-desc">{uiText("结束本机后台守护进程及所有活跃 Pi 子进程。")}</p>
+          </div>
+        </div>
+      </ConfigGroup>
+
+      <div class="cfg-service-actions">
+        <button
+          type="button"
+          class="btn-secondary"
+          disabled={serviceLoading || serviceRestarting}
+          onClick={() => void loadService()}
+        >
+          <RefreshIcon size={13} />
+          <span>{uiText("刷新服务状态")}</span>
+        </button>
+        {onRestartService && serviceStatus?.canRestart !== false ? (
           <button
             type="button"
-            class="btn-danger"
-            disabled={serviceStopping || serviceRestarting || serviceLoading}
+            class="btn-primary"
+            disabled={serviceRestarting || serviceStopping || serviceLoading}
             onClick={async () => {
-              if (serviceStopping) return;
-              setServiceStopping(true);
+              if (serviceRestarting) return;
               try {
-                await stopService(true);
-                onServiceStopped();
+                await onRestartService(busyCount > 0);
               } catch (err) {
-                setErrMsg(err instanceof Error ? err.message : uiText("停止服务失败"));
-              } finally {
-                setServiceStopping(false);
+                setErrMsg(err instanceof Error ? err.message : uiText("重启服务失败"));
               }
             }}
           >
-            {serviceStopping
-              ? uiText("正在停止…")
-              : busyCount > 0
-                ? uiText("仍要中断任务并停止服务")
-                : uiText("停止本地服务")}
+            <RefreshIcon size={13} />
+            <span>
+              {serviceRestarting
+                ? uiText("正在重启…")
+                : busyCount > 0
+                  ? uiText("中断任务并重启服务")
+                  : uiText("重启本地服务")}
+            </span>
           </button>
-        </div>
+        ) : null}
+        <button
+          type="button"
+          class="btn-danger"
+          disabled={serviceStopping || serviceRestarting || serviceLoading}
+          onClick={async () => {
+            if (serviceStopping) return;
+            setServiceStopping(true);
+            try {
+              await stopService(true);
+              onServiceStopped();
+            } catch (err) {
+              setErrMsg(err instanceof Error ? err.message : uiText("停止服务失败"));
+            } finally {
+              setServiceStopping(false);
+            }
+          }}
+        >
+          {serviceStopping
+            ? uiText("正在停止…")
+            : busyCount > 0
+              ? uiText("仍要中断任务并停止服务")
+              : uiText("停止本地服务")}
+        </button>
       </div>
     </div>
   );

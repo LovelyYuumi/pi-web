@@ -4,8 +4,23 @@
 
 ## 未发布
 
+## [0.7.1] - 2026-12-04
+
+### 改进
+
+- 全面重构「设置中心」（[`ConfigWorkspace`](web/src/components/config/ConfigWorkspace.tsx) / [config.css](web/src/styles/config.css)）14 个面板的交互与视觉细节：
+  - 将「Skill 技能」「提示词模板」「上下文与提示词」「CLI 主题文件」升级为视口定高双栏工作台（`.cfg-split-pane` + 左右独立滚动），滚动列表到底部时右侧详情与编辑器始终贴合可见。
+  - **Skill 技能**新增关键词搜索、来源过滤胶囊（全部 / 可编辑 / 只读）、两行描述截断、路径一键复制、只读来源默认 Markdown 渲染阅读视图及骨架模板。
+  - **提示词模板**用带 `/review`、`/test`、`/explain` 起步卡片与参数语法提示的引导舞台取代双空框，编辑区新增可点击插入的变量胶囊与斜杠命令实时沙箱。
+  - 统一优化 **MCP 服务**（空状态引导、去嵌套表单与日志框）、**包与扩展**（搜索栏排版对齐）、**CLI 快捷键**（匹配/覆写计数与单行重置）、**项目信任**与**自定义端点**预设排布。
+- 统一配置中心所有下拉选择器为定制 [`Select`](web/src/components/Select.tsx) 组件（「核心参数 → 缓存预热」「MCP 服务 → 暴露策略」「MCP 导入冲突策略」），全面消除残留的原生 `<select>` 样式。
+- 优化右侧工作台 Markdown 编辑与阅读体验：点击工具栏「保存」/「覆盖保存」保存成功后自动退出编辑态并恢复原先的预览/源码视图（`⌘S` / `Ctrl+S` 保持连续编辑不退出，辅助按钮清晰标注「取消 / 退出编辑」）；查看及编辑 Markdown 源码时启用软自动换行且不再产生横向滚动条。
+- 长回复流式追加时复用已解析的 Markdown 段落与节点，思考文本只刷新相应的对话轮次；编辑长文件时复用行号，配置搜索只更新导航，归档列表首次打开时只请求一次。
+
 ### 修复
 
+- 修复对话页在向上翻阅历史记录后发送消息（或发送多行文本）时因 Chromium `scroll`/`ResizeObserver` 时序竞态导致不自动置底的问题：发送即触发平滑/同步置底，同时继续尊重用户主动向上滚动查阅历史的操作。
+- 修复 YAML Frontmatter 多行块标量解析：新增 [`frontmatter.ts`](src/pi/frontmatter.ts) 支持 `|`、`|-`、`|+`、`>`、`>-`、`>+` 与转义引号，解决 `SKILL.md` / `prompts/*.md` 中多行 `description: |` 在列表中显示为字面量 `|` 的问题；同步修复 Skill 与提示词模板保存后草稿提示条未即时清零的问题。
 - 修复 [`install.sh`](install.sh) 在 macOS 自带 GNU Bash 3.2 + `set -u` 下未设置 `GITHUB_TOKEN`/`GH_TOKEN` 时展开空数组 `CURL_API_HEADERS[@]: unbound variable` 报错中止的问题（改用无数组辅助函数，并在 `releases/latest` 重定向探测不支持 `HEAD` 时回退 `GET`），新增基于真实 `/bin/bash` 运行环境的自动化回归测试 [`install-script.test.ts`](test/unit/install-script.test.ts)。
 
 ## [0.7.0] - 2026-12-04

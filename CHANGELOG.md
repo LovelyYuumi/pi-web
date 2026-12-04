@@ -4,6 +4,19 @@
 
 ## 未发布
 
+## [0.8.0] - 2026-12-05
+
+### 新增
+
+- 支持 [`/goal`](extensions/goal-mode.mjs) 自主目标模式（达成验收才停）：支持 `/goal [--max-rounds N] <目标描述>`、`/goal status`、`/goal stop` 与行内命令标签，注册结构化 `goal_complete`（需提供验证命令输出）/ `goal_blocked` 工具；在输入框上方展示实时轮次与耗时控制条及一键「停止目标」按钮，并在会话 JSONL 分支持久化状态以便重开恢复。
+- 支持 [`/export`](extensions/session-export.mjs) 跨 Agent 会话交接与原始记录导出：`/export [侧重点]` 引导 Agent 以只读方式生成带接力前缀、关键文件清单与自动脱敏的跨 Agent Handoff 文档，卡片提供「一键复制交接提示词」「下载 .md」「保存到工作区（并在工作台打开）」；同时支持 `/export --raw` 零 Token 导出原始 Markdown、顶栏导出下拉菜单及侧栏历史会话菜单一键导出（[`session-export.ts`](src/pi/session-export.ts)）。
+- 新增全量 URL Hash 路由（[`url-route.ts`](web/src/lib/url-route.ts)）：将当前项目、会话 ID、主视图（对话 / 设置 / 归档）、设置面板/作用域/JSON 视图/TUI 子页以及工作台标签与预览文件双向同步至地址栏 Hash，全面支持浏览器刷新保留与前进/后退导航（同时兼容 `#code=...` 登录握手）。
+
+### 修复
+
+- 修复工作台「文件」页签默认隐藏以 `.` 开头的目录与文件导致 Agent 在隐藏目录中创建的文件刷新后仍不可见的问题：目录树现默认展示 dot 目录与文件（仍过滤 `.git`、`node_modules`、`.DS_Store` 及凭据文件）并在文件过滤栏旁提供一键切换「显示/隐藏以 `.` 开头的文件和目录」开关，同时在会话变更与结束时自动刷新已展开目录树；另将 `/goal` 目标模式控制横幅移入 `.composer-inner`，与输入边框宽度严格对齐。
+- 修复「设置 → 上下文与提示词」中全局 `~/.pi/agent/AGENTS.md`（及全局 `CLAUDE.md`/`SYSTEM.md`）为 dotfiles/跨工具符号链接时被无条件拦截报错“拒绝通过符号链接读取或写入受限配置路径”的问题：[`path-guard.ts`](src/pi/path-guard.ts) 与 [`context-files.ts`](src/pi/context-files.ts) 现对用户 `$HOME` 内非敏感 `.md` 目标放行读取与原子编辑（保存时直接写入真实目标文件并保留软链本身，界面展示「软链 → 真实路径」提示），项目与祖先目录 `.pi/*` 仍保持严格软链隔离。
+
 ## [0.7.1] - 2026-12-04
 
 ### 改进

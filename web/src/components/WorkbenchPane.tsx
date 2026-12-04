@@ -190,7 +190,7 @@ const FilePreview = memo(function FilePreview({
           <SafeMarkdown text={file.content || ""} />
         </div>
       ) : (
-        <div class="wb-code-viewer" role="region" aria-label={file.name}>
+        <div class={file.kind === "markdown" ? "wb-code-viewer is-wrap" : "wb-code-viewer"} role="region" aria-label={file.name}>
           {(file.content || "").split("\n").map((text, i) => (
             <div key={i} ref={line === i + 1 ? target : undefined} class={`wb-code-line${line === i + 1 ? " is-reference-line" : ""}`}>
               <span class="wb-line-no">{i + 1}</span>
@@ -203,10 +203,23 @@ const FilePreview = memo(function FilePreview({
   );
 });
 
+const EditorLineNumbers = memo(function EditorLineNumbers({
+  lineCount, gutter
+}: { lineCount: number; gutter: { current: HTMLDivElement | null } }) {
+  return (
+    <div ref={gutter} class="wb-editor-gutter" aria-hidden="true">
+      {Array.from({ length: lineCount }, (_, i) => (
+        <div key={i} class="wb-editor-gutter-line">{i + 1}</div>
+      ))}
+    </div>
+  );
+});
+
 const FileSourceEditor = memo(function FileSourceEditor({
   fileName,
   value,
   focusLine,
+  wrapLines = false,
   disabled,
   isDirty,
   onChange,
@@ -216,6 +229,7 @@ const FileSourceEditor = memo(function FileSourceEditor({
   fileName: string;
   value: string;
   focusLine?: number;
+  wrapLines?: boolean;
   disabled?: boolean;
   isDirty: boolean;
   onChange: (nextValue: string) => void;
@@ -244,7 +258,13 @@ const FileSourceEditor = memo(function FileSourceEditor({
     }
   }, [focusLine]);
 
-  const lineCount = useMemo(() => Math.max(1, value.split("\n").length), [value]);
+  const lineCount = useMemo(() => {
+    let count = 1;
+    for (let newline = value.indexOf("\n"); newline !== -1; newline = value.indexOf("\n", newline + 1)) {
+      count++;
+    }
+    return count;
+  }, [value]);
 
   const syncGutter = () => {
     if (textareaRef.current && gutterRef.current) {
@@ -254,14 +274,10 @@ const FileSourceEditor = memo(function FileSourceEditor({
 
   return (
     <div class="wb-editor-wrap">
-      <div ref={gutterRef} class="wb-editor-gutter" aria-hidden="true">
-        {Array.from({ length: lineCount }, (_, i) => (
-          <div key={i} class="wb-editor-gutter-line">{i + 1}</div>
-        ))}
-      </div>
+      {!wrapLines ? <EditorLineNumbers lineCount={lineCount} gutter={gutterRef} /> : null}
       <textarea
         ref={textareaRef}
-        class="wb-code-editor"
+        class={wrapLines ? "wb-code-editor is-wrap" : "wb-code-editor"}
         aria-label={uiText("编辑 {0}", fileName)}
         value={value}
         spellcheck={false}
@@ -542,6 +558,7 @@ export function WorkbenchPane({
   editingTabsRef.current = editingTabs;
   const editDraftsRef = useRef(editDrafts);
   editDraftsRef.current = editDrafts;
+  const editReturnViewRef = useRef<Record<string, { mdSource?: boolean; htmlSource?: boolean }>>({});
   const savingTabsRef = useRef<Record<string, boolean>>({});
   const refreshInFlightRef = useRef<Record<string, boolean>>({});
 
@@ -909,6 +926,16 @@ export function WorkbenchPane({
         delete next[tabId];
         return next;
       });
+      const prevView = editReturnViewRef.current[tabId];
+      if (prevView) {
+        delete editReturnViewRef.current[tabId];
+        if (prevView.mdSource !== undefined) {
+          setMdSourceMode((m) => ({ ...m, [tabId]: prevView.mdSource! }));
+        }
+        if (prevView.htmlSource !== undefined) {
+          setHtmlSourceMode((m) => ({ ...m, [tabId]: prevView.htmlSource! }));
+        }
+      }
       setEditConflicts((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
       setExternalUpdatedTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
       setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
@@ -934,6 +961,9 @@ export function WorkbenchPane({
           ? prev.map((t) => (t.id === tabId ? { ...t, line } : t))
           : appendDynamicTab(prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line })
       );
+      if (options?.edit && !(tabId in editReturnViewRef.current)) {
+        editReturnViewRef.current[tabId] = { mdSource: false, htmlSource: false };
+      }
       if ((line || options?.edit) && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
       if ((line || options?.edit) && /\.html?$/i.test(relPath)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
       setActiveTabId(tabId);
@@ -977,7 +1007,7 @@ export function WorkbenchPane({
   );
 
   const saveActiveFile = useCallback(
-    async (tabId: string, folderId: string, relPath: string, force = false) => {
+    async (tabId: string, folderId: string, relPath: string, force = false, options?: { exitAfterSave?: boolean }) => {
       if (!project || savingTabsRef.current[tabId]) return;
       const capturedProjectId = project.projectId;
       const current = filePreviewsRef.current[tabId];
@@ -1000,7 +1030,25 @@ export function WorkbenchPane({
         tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1;
         if (projectIdRef.current !== capturedProjectId) return;
         setFilePreviews((m) => ({ ...m, [tabId]: updated }));
-        if ((editDraftsRef.current[tabId] ?? savedDraft) === savedDraft) {
+        const noNewerEdits = (editDraftsRef.current[tabId] ?? savedDraft) === savedDraft;
+        if (options?.exitAfterSave && noNewerEdits) {
+          editingTabsRef.current[tabId] = false;
+          delete editDraftsRef.current[tabId];
+          setEditingTabs((m) => ({ ...m, [tabId]: false }));
+          setEditDrafts((m) => {
+            if (!(tabId in m)) return m;
+            const next = { ...m };
+            delete next[tabId];
+            return next;
+          });
+          const prevView = editReturnViewRef.current[tabId];
+          delete editReturnViewRef.current[tabId];
+          if (updated.kind === "markdown") {
+            setMdSourceMode((m) => ({ ...m, [tabId]: Boolean(prevView?.mdSource) }));
+          } else if (updated.kind === "html") {
+            setHtmlSourceMode((m) => ({ ...m, [tabId]: Boolean(prevView?.htmlSource) }));
+          }
+        } else if (noNewerEdits) {
           const synced = updated.content ?? savedDraft;
           editDraftsRef.current[tabId] = synced;
           setEditDrafts((m) => ({ ...m, [tabId]: synced }));
@@ -1193,6 +1241,7 @@ export function WorkbenchPane({
     }
     editingTabsRef.current[tabId] = false;
     delete editDraftsRef.current[tabId];
+    delete editReturnViewRef.current[tabId];
     delete refreshInFlightRef.current[tabId];
     delete tabRefreshSeqRef.current[tabId];
     setDynamicTabs((prev) => {
@@ -2211,7 +2260,7 @@ export function WorkbenchPane({
                       class="btn-primary btn-xs"
                       disabled={!isDirtyActiveFile || Boolean(savingTabs[activeTab.id])}
                       data-tooltip="⌘S / Ctrl+S"
-                      onClick={() => void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!)}
+                      onClick={() => void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, false, { exitAfterSave: true })}
                     >
                       <CheckIcon size={12} /> {savingTabs[activeTab.id] ? uiText("保存中…") : uiText("保存")}
                     </button>
@@ -2231,7 +2280,7 @@ export function WorkbenchPane({
                         exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath);
                       }}
                     >
-                      {isDirtyActiveFile ? uiText("取消") : uiText("完成")}
+                      {isDirtyActiveFile ? uiText("取消") : uiText("退出编辑")}
                     </button>
                   </>
                 ) : canEditActiveFile && activeFile ? (
@@ -2240,6 +2289,10 @@ export function WorkbenchPane({
                     class="btn-ghost-sm"
                     onClick={() => {
                       const tabId = activeTab.id;
+                      editReturnViewRef.current[tabId] = {
+                        mdSource: Boolean(mdSourceMode[tabId]),
+                        htmlSource: Boolean(htmlSourceMode[tabId])
+                      };
                       if (activeFile.kind === "markdown") {
                         setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
                       } else if (activeFile.kind === "html") {
@@ -2328,7 +2381,7 @@ export function WorkbenchPane({
                     class="btn-primary btn-xs"
                     disabled={Boolean(savingTabs[activeTab.id])}
                     onClick={() =>
-                      void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, true)
+                      void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, true, { exitAfterSave: true })
                     }
                   >
                     {uiText("覆盖保存")}
@@ -2403,6 +2456,7 @@ export function WorkbenchPane({
                 fileName={activeFile.name}
                 value={activeEditDraft}
                 focusLine={activeTab.line}
+                wrapLines={activeFile.kind === "markdown"}
                 disabled={Boolean(savingTabs[activeTab.id])}
                 isDirty={isDirtyActiveFile}
                 onChange={(nextVal) => {
@@ -2410,7 +2464,7 @@ export function WorkbenchPane({
                   setEditDrafts((prev) => ({ ...prev, [activeTab.id]: nextVal }));
                 }}
                 onSave={() =>
-                  void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!)
+                  void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, false, { exitAfterSave: false })
                 }
                 onCancel={() =>
                   exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath)

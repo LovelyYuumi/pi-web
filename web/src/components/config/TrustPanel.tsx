@@ -236,7 +236,12 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
           </div>
 
           {audit.resources.length === 0 ? (
-            <div class="wb-empty-note">{uiText("该项目目录下未发现受 trust.json 门禁保护的 .pi/* 或项目技能文件。")}</div>
+            <div class="cfg-empty-inline">
+              <span class="cfg-empty-inline-main">
+                <ShieldIcon size={15} />
+                <span>{uiText("该项目目录下未发现受 trust.json 门禁保护的 .pi/* 或项目技能文件。")}</span>
+              </span>
+            </div>
           ) : (
             <>
               {audit.truncatedResources ? (
@@ -249,7 +254,7 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
                   const open = expandedPreviews.has(res.relPath);
                   return (
                     <div key={res.relPath} class="cfg-list-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}>
+                      <div class="cfg-row-header">
                         <div class="cfg-list-row-title">
                           <code>{res.relPath}</code>
                           {res.risks.map((r) => (
@@ -299,7 +304,12 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
         description={uiText("{0} 条目录记录", store?.entries.length ?? 0)}
       >
         {!store || store.entries.length === 0 ? (
-          <div class="wb-empty-note">{uiText("trust.json 当前为空，尚未记录任何显式信任或拒绝目录。")}</div>
+          <div class="cfg-empty-inline">
+            <span class="cfg-empty-inline-main">
+              <ShieldIcon size={15} />
+              <span>{uiText("trust.json 当前为空，尚未记录任何显式信任或拒绝目录。")}</span>
+            </span>
+          </div>
         ) : (
           <div class="cfg-inset-list">
             {store.entries.map((entry) => (

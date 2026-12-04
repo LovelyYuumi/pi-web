@@ -1,7 +1,7 @@
-import type { ComponentChildren } from "preact";
-import { useSyncExternalStore } from "preact/compat";
+import type { ComponentChildren, ComponentProps } from "preact";
+import { memo, useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { TurnFileChangeSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
 import { ConversationRail } from "./ConversationRail";
@@ -12,6 +12,7 @@ import type { LightboxImageItem } from "../lib/image-lightbox";
 
 interface TurnListProps {
   sessionKey: string;
+  scrollToBottomSeq?: number;
   projectName: string;
   cwd: string;
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
@@ -26,6 +27,13 @@ interface TurnListProps {
   onOpenAnswerLink?: (link: AnswerLink) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
+
+const LiveTurnItem = memo(function LiveTurnItem({
+  sessionView, index, ...props
+}: ComponentProps<typeof TurnItem> & { sessionView: SessionViewStore; index: number }) {
+  const turn = useSyncExternalStore(sessionView.subscribe, () => sessionView.getTurnAt(props.sessionKey, index));
+  return <TurnItem {...props} turn={turn?.id === props.turn.id ? turn : props.turn} />;
+});
 
 function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -56,6 +64,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
 
 export function TurnList({
   sessionKey,
+  scrollToBottomSeq = 0,
   projectName,
   cwd,
   projectFolders,
@@ -70,10 +79,14 @@ export function TurnList({
   onOpenAnswerLink,
   onPreviewImages
 }: TurnListProps) {
-  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getTurns);
+  const needsScrollFallback = typeof ResizeObserver === "undefined";
+  const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const nearBottomRef = useRef(true);
+  const userScrolledUpRef = useRef(false);
+  const sendPinUntilRef = useRef(0);
+  const prevMetricsRef = useRef({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 });
   const programmaticScrollRef = useRef(false);
   const jumpSeqRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
@@ -81,6 +94,15 @@ export function TurnList({
   const [railAllowed, setRailAllowed] = useState(true);
   const [activeTurnId, setActiveTurnId] = useState<string>("");
   const [highlightedTurnId, setHighlightedTurnId] = useState<string>("");
+
+  const syncScrollBottom = useCallback((el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    prevMetricsRef.current = {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    };
+  }, []);
 
   const syncActiveTurn = () => {
     const el = scrollRef.current;
@@ -107,23 +129,69 @@ export function TurnList({
     const el = scrollRef.current;
     if (!el || programmaticScrollRef.current) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const prev = prevMetricsRef.current;
+    const layoutChanged = el.scrollHeight !== prev.scrollHeight || el.clientHeight !== prev.clientHeight;
+    const inSendGrace = Date.now() < sendPinUntilRef.current;
+    if (!userScrolledUpRef.current && (nearBottomRef.current || inSendGrace) && distance > 72 && (layoutChanged || inSendGrace)) {
+      syncScrollBottom(el);
+      nearBottomRef.current = true;
+      setShowJumpBtn(false);
+      syncActiveTurn();
+      return;
+    }
     const isNear = distance <= 72;
     nearBottomRef.current = isNear;
+    if (isNear) {
+      userScrolledUpRef.current = false;
+      sendPinUntilRef.current = 0;
+    }
     setShowJumpBtn(!isNear && turns.length > 0);
+    prevMetricsRef.current = {
+      scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight
+    };
     syncActiveTurn();
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     jumpSeqRef.current++;
     programmaticScrollRef.current = false;
     nearBottomRef.current = true;
+    userScrolledUpRef.current = false;
+    sendPinUntilRef.current = 0;
     setShowJumpBtn(false);
     setHighlightedTurnId("");
     const el = scrollRef.current;
     if (el) {
-      el.scrollTop = turns.length ? el.scrollHeight : 0;
+      if (turns.length) {
+        syncScrollBottom(el);
+      } else {
+        el.scrollTop = 0;
+        prevMetricsRef.current = { scrollTop: 0, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
+      }
     }
-  }, [sessionKey]);
+  }, [sessionKey, syncScrollBottom]);
+
+  useLayoutEffect(() => {
+    if (scrollToBottomSeq <= 0) return;
+    jumpSeqRef.current++;
+    programmaticScrollRef.current = false;
+    nearBottomRef.current = true;
+    userScrolledUpRef.current = false;
+    sendPinUntilRef.current = Date.now() + 1400;
+    setShowJumpBtn(false);
+    const el = scrollRef.current;
+    if (!el) return;
+    syncScrollBottom(el);
+    const raf = requestAnimationFrame(() => {
+      const node = scrollRef.current;
+      if (node && nearBottomRef.current && !userScrolledUpRef.current && !programmaticScrollRef.current) {
+        syncScrollBottom(node);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [scrollToBottomSeq, syncScrollBottom]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -151,28 +219,36 @@ export function TurnList({
     const column = el?.firstElementChild;
     if (!el || !column || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!programmaticScrollRef.current && nearBottomRef.current && column.firstElementChild?.hasAttribute("data-turn-id")) {
-        el.scrollTop = el.scrollHeight;
+      if (
+        !programmaticScrollRef.current &&
+        !userScrolledUpRef.current &&
+        (nearBottomRef.current || Date.now() < sendPinUntilRef.current) &&
+        column.firstElementChild?.hasAttribute("data-turn-id")
+      ) {
+        syncScrollBottom(el);
+        nearBottomRef.current = true;
+        setShowJumpBtn(false);
       }
     });
     ro.observe(el);
     ro.observe(column);
     return () => ro.disconnect();
-  }, []);
+  }, [syncScrollBottom]);
 
   const lastTurn = turns[turns.length - 1];
-  const needsScrollFallback = typeof ResizeObserver === "undefined";
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el || !lastTurn) return;
-    if (!programmaticScrollRef.current && nearBottomRef.current) {
-      if (needsScrollFallback) el.scrollTop = el.scrollHeight;
+    if (!programmaticScrollRef.current && !userScrolledUpRef.current && (nearBottomRef.current || Date.now() < sendPinUntilRef.current)) {
+      syncScrollBottom(el);
+      nearBottomRef.current = true;
+      setShowJumpBtn(false);
       setActiveTurnId(lastTurn.id);
     } else if (!activeTurnId) {
       setActiveTurnId(lastTurn.id);
     }
-  }, [turns.length, lastTurn?.id, needsScrollFallback ? lastTurn : null]);
+  }, [turns.length, lastTurn?.id, syncScrollBottom, needsScrollFallback ? lastTurn : null]);
 
   const scrollToLatest = async () => {
     const el = scrollRef.current;
@@ -180,13 +256,15 @@ export function TurnList({
     const seq = ++jumpSeqRef.current;
     programmaticScrollRef.current = true;
     nearBottomRef.current = true;
+    userScrolledUpRef.current = false;
+    sendPinUntilRef.current = 0;
     setShowJumpBtn(false);
     if (lastTurn) setActiveTurnId(lastTurn.id);
     const targetTop = el.scrollHeight - el.clientHeight;
     await scrollToAsync(el, targetTop);
     if (seq !== jumpSeqRef.current) return;
     // A streamed reply may have grown while the scroll was settling.
-    if (el.scrollTop >= targetTop - 2) el.scrollTop = el.scrollHeight;
+    if (el.scrollTop >= targetTop - 2) syncScrollBottom(el);
     programmaticScrollRef.current = false;
     checkNearBottom();
   };
@@ -201,6 +279,8 @@ export function TurnList({
     const seq = ++jumpSeqRef.current;
     programmaticScrollRef.current = true;
     nearBottomRef.current = false;
+    userScrolledUpRef.current = true;
+    sendPinUntilRef.current = 0;
     setShowJumpBtn(true);
     setActiveTurnId(turnId);
 
@@ -261,7 +341,28 @@ export function TurnList({
 
       {overviewSlot}
 
-      <div ref={scrollRef} class={`feed-scroll ${turns.length ? "" : "is-empty"}`} onScroll={checkNearBottom}>
+      <div
+        ref={scrollRef}
+        class={`feed-scroll ${turns.length ? "" : "is-empty"}`}
+        onScroll={checkNearBottom}
+        onWheel={(e) => {
+          if (e.deltaY < 0) {
+            userScrolledUpRef.current = true;
+            sendPinUntilRef.current = 0;
+          }
+        }}
+        onTouchMove={() => {
+          userScrolledUpRef.current = true;
+          sendPinUntilRef.current = 0;
+        }}
+        onPointerDown={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (e.clientX >= rect.right - 20) {
+            userScrolledUpRef.current = true;
+            sendPinUntilRef.current = 0;
+          }
+        }}
+      >
         <div class="feed-column">
           {turns.length === 0 ? (
             <section class="empty-hero" aria-labelledby="workspace-title">
@@ -284,8 +385,10 @@ export function TurnList({
             </section>
           ) : (
             turns.map((turn, idx) => (
-              <TurnItem
+              <LiveTurnItem
                 key={sessionKey + ":" + turn.id}
+                sessionView={sessionView}
+                index={idx}
                 cwd={cwd}
                 projectFolders={projectFolders}
                 sessionKey={sessionKey}

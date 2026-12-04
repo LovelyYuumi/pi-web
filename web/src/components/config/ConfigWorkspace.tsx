@@ -55,7 +55,8 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
   "packages",
   "mcp",
   "skills",
-  "prompts"
+  "prompts",
+  "tui"
 ]);
 
 export function ConfigWorkspace({
@@ -78,7 +79,6 @@ export function ConfigWorkspace({
   projectTrustStatus,
   onNotify
 }: ConfigWorkspaceProps) {
-  const [searchQuery, setSearchQuery] = useState("");
   const [scope, setScope] = useState<ConfigScope>("global");
   const [editorMode, setEditorMode] = useState<"form" | "json">("form");
   const [mcpCount, setMcpCount] = useState(0);
@@ -179,8 +179,6 @@ export function ConfigWorkspace({
       <div class="config-workspace" role="region" aria-label={uiText("Pi Studio 配置中心")}>
       <ConfigNav
         activePanel={activePanel}
-        searchQuery={searchQuery}
-        onChangeSearch={setSearchQuery}
         onSelectPanel={(id) => {
           onSelectPanel(id);
           setEditorMode("form");

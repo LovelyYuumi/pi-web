@@ -799,7 +799,7 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
           <div class="cfg-inset-list">
             {filteredProviders.ready.map((p) => (
               <div key={p.id} class="cfg-setting-row is-vertical">
-                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "14px", width: "100%", flexWrap: "wrap" }}>
+                <div class="cfg-row-header" style={{ alignItems: "flex-start" }}>
                   <div class="cfg-list-row-main">
                     <div class="cfg-list-row-title">
                       <span>{p.label}</span>
@@ -861,6 +861,17 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
                       />
                       <button
                         type="button"
+                        class="btn-secondary"
+                        disabled={apiKeySaving}
+                        onClick={() => {
+                          setApiKeyTarget(null);
+                          setApiKeyValue("");
+                        }}
+                      >
+                        {uiText("取消")}
+                      </button>
+                      <button
+                        type="button"
                         class="btn-primary"
                         disabled={apiKeySaving || !apiKeyValue.trim()}
                         onClick={() => void handleSaveApiKey(p.id)}
@@ -876,79 +887,101 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
         </ConfigBlock>
       ) : null}
 
-      <ConfigBlock
-        title={uiText("未配置 / 待认证")}
-        badge={<span class="cfg-nav-badge">{filteredProviders.unconfigured.length}</span>}
-      >
-        <div class="cfg-inset-list">
-          {filteredProviders.unconfigured.map((p) => (
-            <div key={p.id} class="cfg-setting-row is-vertical">
-              <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "14px", width: "100%", flexWrap: "wrap" }}>
-                <div class="cfg-list-row-main">
-                  <div class="cfg-list-row-title">
-                    <span>{p.label}</span>
-                    <code class="cfg-key-chip">{p.id}</code>
-                    <span class={p.status === "invalid" ? "cfg-origin-pill is-warn" : "cfg-origin-pill"}>{authMethodBadge(p)}</span>
+      {filteredProviders.ready.length === 0 && filteredProviders.unconfigured.length === 0 ? (
+        <div class="cfg-empty-inline">
+          <span class="cfg-empty-inline-main">{uiText("未找到匹配的 Provider。")}</span>
+          {providerSearch ? (
+            <button type="button" class="btn-ghost-sm" onClick={() => setProviderSearch("")}>
+              {uiText("清空搜索")}
+            </button>
+          ) : null}
+        </div>
+      ) : filteredProviders.unconfigured.length > 0 ? (
+        <ConfigBlock
+          title={uiText("未配置 / 待认证")}
+          badge={<span class="cfg-nav-badge">{filteredProviders.unconfigured.length}</span>}
+        >
+          <div class="cfg-inset-list">
+            {filteredProviders.unconfigured.map((p) => (
+              <div key={p.id} class="cfg-setting-row is-vertical">
+                <div class="cfg-row-header" style={{ alignItems: "flex-start" }}>
+                  <div class="cfg-list-row-main">
+                    <div class="cfg-list-row-title">
+                      <span>{p.label}</span>
+                      <code class="cfg-key-chip">{p.id}</code>
+                      <span class={p.status === "invalid" ? "cfg-origin-pill is-warn" : "cfg-origin-pill"}>{authMethodBadge(p)}</span>
+                    </div>
+                    {p.reason ? <div class="cfg-list-row-sub">{p.reason}</div> : null}
                   </div>
-                  {p.reason ? <div class="cfg-list-row-sub">{p.reason}</div> : null}
-                </div>
-                <div class="cfg-row-actions">
-                  {p.supportsOAuth ? (
+                  <div class="cfg-row-actions">
+                    {p.supportsOAuth ? (
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onClick={async () => {
+                          setErrMsg("");
+                          setFlowInput("");
+                          try {
+                            const res = await startProviderLoginFlow(p.id);
+                            setLoginFlow(res.flow);
+                          } catch (err) {
+                            setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
+                          }
+                        }}
+                      >
+                        {uiText("账号登录")}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       class="btn-secondary"
-                      onClick={async () => {
-                        setErrMsg("");
-                        setFlowInput("");
-                        try {
-                          const res = await startProviderLoginFlow(p.id);
-                          setLoginFlow(res.flow);
-                        } catch (err) {
-                          setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
-                        }
+                      onClick={() => {
+                        setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
+                        setApiKeyValue("");
                       }}
                     >
-                      {uiText("账号登录")}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    onClick={() => {
-                      setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
-                      setApiKeyValue("");
-                    }}
-                  >
-                    API Key
-                  </button>
-                </div>
-              </div>
-              {apiKeyTarget === p.id ? (
-                <div class="cfg-subcard">
-                  <div class="cfg-toolbar">
-                    <input
-                      type="password"
-                      class="cfg-input is-mono"
-                      style={{ flex: "1 1 240px" }}
-                      placeholder={uiText("粘贴 API Key（将通过官方 pi auth 写入 auth.json）")}
-                      value={apiKeyValue}
-                      onInput={(e) => setApiKeyValue(e.currentTarget.value)}
-                    />
-                    <button
-                      type="button"
-                      class="btn-primary"
-                      disabled={apiKeySaving || !apiKeyValue.trim()}
-                      onClick={() => void handleSaveApiKey(p.id)}
-                    >
-                      {apiKeySaving ? uiText("保存中…") : uiText("保存 Key")}
+                      API Key
                     </button>
                   </div>
                 </div>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </ConfigBlock>
+                {apiKeyTarget === p.id ? (
+                  <div class="cfg-subcard">
+                    <div class="cfg-toolbar">
+                      <input
+                        type="password"
+                        class="cfg-input is-mono"
+                        style={{ flex: "1 1 240px" }}
+                        placeholder={uiText("粘贴 API Key（将通过官方 pi auth 写入 auth.json）")}
+                        value={apiKeyValue}
+                        onInput={(e) => setApiKeyValue(e.currentTarget.value)}
+                      />
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        disabled={apiKeySaving}
+                        onClick={() => {
+                          setApiKeyTarget(null);
+                          setApiKeyValue("");
+                        }}
+                      >
+                        {uiText("取消")}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-primary"
+                        disabled={apiKeySaving || !apiKeyValue.trim()}
+                        onClick={() => void handleSaveApiKey(p.id)}
+                      >
+                        {apiKeySaving ? uiText("保存中…") : uiText("保存 Key")}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </ConfigBlock>
+      ) : null}
     </div>
   );
 }
@@ -1082,22 +1115,23 @@ export function CustomEndpointsPanel({
         description={uiText("支持快速套用 Ollama 或兼容代理模板，或在下方编辑任意自定义端点。")}
         badge={<span class="cfg-nav-badge">{customProviders.length}</span>}
         bare
-        actions={
-          <div class="dir-quick-roots">
-            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("ollama")}>
-              {uiText("+ Ollama 本地")}
-            </button>
-            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("openai-proxy")}>
-              {uiText("+ OpenAI 兼容代理")}
-            </button>
-            <button type="button" class="dir-quick-chip" onClick={() => applyPreset("anthropic-proxy")}>
-              {uiText("+ Anthropic 兼容代理")}
-            </button>
-          </div>
-        }
       >
+        <div class="dir-quick-roots">
+          <button type="button" class="dir-quick-chip" onClick={() => applyPreset("ollama")}>
+            {uiText("+ Ollama 本地")}
+          </button>
+          <button type="button" class="dir-quick-chip" onClick={() => applyPreset("openai-proxy")}>
+            {uiText("+ OpenAI 兼容代理")}
+          </button>
+          <button type="button" class="dir-quick-chip" onClick={() => applyPreset("anthropic-proxy")}>
+            {uiText("+ Anthropic 兼容代理")}
+          </button>
+        </div>
+
         {customProviders.length === 0 ? (
-          <div class="wb-empty-note">{uiText("尚未配置自定义端点；可点击左侧快捷模板快速填充或直接新增。")}</div>
+          <div class="cfg-empty-inline">
+            <span class="cfg-empty-inline-main">{uiText("尚未配置自定义端点；点击上方快捷模板快速填充或直接在下方新增。")}</span>
+          </div>
         ) : (
           <div class="cfg-inset-list">
             {customProviders.map((cfg) => (
@@ -1265,7 +1299,7 @@ export function CustomEndpointsPanel({
             control={
               <div style={{ display: "flex", flexDirection: "column", gap: "8px", width: "100%" }}>
                 {customModels.map((cm, idx) => (
-                  <div key={idx} class="cfg-toolbar" style={{ flexWrap: "nowrap" }}>
+                  <div key={idx} class="cfg-toolbar">
                     <input
                       type="text"
                       class="cfg-input is-mono"

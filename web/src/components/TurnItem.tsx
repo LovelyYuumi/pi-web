@@ -365,7 +365,7 @@ export const TurnItem = memo(function TurnItem({
       {sequence.map((part) => part.kind === "text" ? (
         <div class="turn-assistant-wrap" key={`text-${part.offset}`}>
           <SafeMarkdown text={imageDescription !== undefined ? uiText(part.text) : part.text}
-            onOpenLink={onOpenAnswerLink} />
+            streaming={!settled} onOpenLink={onOpenAnswerLink} />
         </div>
       ) : (
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}

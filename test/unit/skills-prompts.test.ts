@@ -63,6 +63,75 @@ describe("Skills & Prompt Templates stores", () => {
     expect(afterDel.skills.some((s) => s.source === "project-pi")).toBe(false);
   });
 
+  it("parses YAML multiline block scalars (| and >-) and escaped quotes in skills and prompts", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-yaml-block-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const agentDir = path.join(tmp, "agent");
+    const literalSkillDir = path.join(agentDir, "skills", "modern-web-guidance");
+    const foldedSkillDir = path.join(agentDir, "skills", "folded-guide");
+    const promptsDir = path.join(agentDir, "prompts");
+    fs.mkdirSync(literalSkillDir, { recursive: true });
+    fs.mkdirSync(foldedSkillDir, { recursive: true });
+    fs.mkdirSync(promptsDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(literalSkillDir, "SKILL.md"),
+      [
+        "---",
+        "name: modern-web-guidance",
+        "description: |",
+        "  Search tool for modern web development best practices.",
+        "  Trigger immediately for: dialogs, popovers, and CSS.",
+        "---",
+        "",
+        "# Modern Web Guidance"
+      ].join("\n")
+    );
+
+    fs.writeFileSync(
+      path.join(foldedSkillDir, "SKILL.md"),
+      [
+        "---",
+        "name: \"folded-guide\"",
+        "description: >-",
+        "  First folded sentence with: colon.",
+        "  Second folded line.",
+        "disable-model-invocation: true",
+        "---",
+        "",
+        "Body here"
+      ].join("\n")
+    );
+
+    fs.writeFileSync(
+      path.join(promptsDir, "multi.md"),
+      [
+        "---",
+        "description: |",
+        "  Review diff in detail.",
+        "argument-hint: \"<target> [focus]\"",
+        "---",
+        "",
+        "Inspect $1"
+      ].join("\n")
+    );
+
+    const skills = listSkillsOverview(agentDir).skills;
+    const literal = skills.find((s) => s.name === "modern-web-guidance")!;
+    const folded = skills.find((s) => s.name === "folded-guide")!;
+    expect(literal.description).not.toBe("|");
+    expect(literal.description).toContain("Search tool for modern web development best practices.");
+    expect(literal.description).toContain("Trigger immediately for: dialogs, popovers, and CSS.");
+    expect(literal.validationWarnings).toEqual([]);
+    expect(folded.description).toBe("First folded sentence with: colon. Second folded line.");
+    expect(folded.disableModelInvocation).toBe(true);
+
+    const prompts = listPromptsOverview(agentDir).prompts;
+    const multi = prompts.find((p) => p.commandName === "multi")!;
+    expect(multi.description).toBe("Review diff in detail.");
+    expect(multi.argumentHint).toBe("<target> [focus]");
+  });
+
   it("tokenizes quotes safely without breaking apostrophes and expands prompt arguments", () => {
     expect(tokenizePromptArgs(`Button "with spaces" it's`)).toEqual(["Button", "with spaces", "it's"]);
     const rendered = expandPromptTemplate(

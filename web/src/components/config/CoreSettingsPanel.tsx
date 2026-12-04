@@ -3,6 +3,7 @@ import type { ConfigOrigin, ConfigScope, DualScopeSettingsPayload } from "@share
 import { fetchDualScopeSettings, saveDualScopeSettings } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { RefreshIcon, UndoIcon } from "../Icons";
+import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
@@ -389,16 +390,18 @@ export function CoreSettingsPanel({
             keyName="cacheWarming"
             badge={renderOriginBadge("cacheWarming")}
             control={
-              <select
-                class="cfg-select"
+              <Select
+                id="core-cache-warming"
+                label={uiText("缓存预热")}
                 value={cacheWarming}
-                onChange={(e) => setCacheWarming(e.currentTarget.value)}
-              >
-                <option value="">{uiText("跟随 Pi 默认 (idle)")}</option>
-                <option value="idle">{uiText("idle — 含空闲后台预热")}</option>
-                <option value="streaming">{uiText("streaming — 仅流式传输期间")}</option>
-                <option value="off">{uiText("off — 关闭预热")}</option>
-              </select>
+                options={[
+                  { value: "", label: uiText("跟随 Pi 默认 (idle)") },
+                  { value: "idle", label: uiText("idle — 含空闲后台预热") },
+                  { value: "streaming", label: uiText("streaming — 仅流式传输期间") },
+                  { value: "off", label: uiText("off — 关闭预热") }
+                ]}
+                onChange={setCacheWarming}
+              />
             }
           />
         ) : null}

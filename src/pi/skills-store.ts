@@ -5,33 +5,14 @@ import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type { ConfigScope, SkillEntryInfo, SkillsOverviewPayload } from "../shared/types.js";
 import { inspectProjectTrust, resolveAgentDir } from "./discovery.js";
+import { parseYamlFrontmatter } from "./frontmatter.js";
 import { listPackagesOverview } from "./package-manager.js";
 import { assertNoSymlinkEscape, isSymlinkPath } from "./path-guard.js";
 
 const VALID_SKILL_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
 function splitFrontmatter(raw: string): { frontmatter: Record<string, string>; body: string; hasFrontmatter: boolean } {
-  const normalized = raw.replace(/\r\n/g, "\n");
-  if (!normalized.startsWith("---\n")) {
-    return { frontmatter: {}, body: normalized, hasFrontmatter: false };
-  }
-  const endIdx = normalized.indexOf("\n---\n", 4);
-  const altEnd = normalized.endsWith("\n---") ? normalized.length - 4 : -1;
-  const closeIdx = endIdx !== -1 ? endIdx : altEnd;
-  if (closeIdx === -1) {
-    return { frontmatter: {}, body: normalized, hasFrontmatter: false };
-  }
-  const yamlBlock = normalized.slice(4, closeIdx);
-  const body = normalized.slice(endIdx !== -1 ? endIdx + 5 : closeIdx + 4);
-  const frontmatter: Record<string, string> = {};
-  for (const line of yamlBlock.split("\n")) {
-    const idx = line.indexOf(":");
-    if (idx <= 0) continue;
-    const key = line.slice(0, idx).trim();
-    const val = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
-    if (key) frontmatter[key] = val;
-  }
-  return { frontmatter, body, hasFrontmatter: true };
+  return parseYamlFrontmatter(raw);
 }
 
 function buildSkillMarkdown(opts: {

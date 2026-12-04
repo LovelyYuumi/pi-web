@@ -3,6 +3,7 @@ import type { ConfigScope, McpImportApplyItem, McpImportCandidate, McpImportScan
 import { applyMcpImportApi, scanMcpImportApi } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { CheckIcon, CloseIcon, RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
+import { Select } from "../Select";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface McpImportModalProps {
@@ -212,21 +213,23 @@ export function McpImportModal({
                         ))}
                       </div>
                       {c.collisionWith && !c.unsupportedSse ? (
-                        <select
-                          class="cfg-select"
-                          style={{ width: "auto", minWidth: "120px" }}
+                        <Select<"skip" | "rename" | "overwrite">
+                          id={`mcp-import-policy-${c.id}`}
+                          className="cfg-select-compact"
+                          label={uiText("冲突处理方式")}
                           value={policies[c.id] || "rename"}
-                          onChange={(e) =>
+                          options={[
+                            { value: "rename", label: uiText("自动重命名") },
+                            { value: "skip", label: uiText("跳过") },
+                            { value: "overwrite", label: uiText("覆盖原条目") }
+                          ]}
+                          onChange={(nextPolicy) =>
                             setPolicies((prev) => ({
                               ...prev,
-                              [c.id]: e.currentTarget.value as "skip" | "rename" | "overwrite"
+                              [c.id]: nextPolicy
                             }))
                           }
-                        >
-                          <option value="rename">{uiText("自动重命名")}</option>
-                          <option value="skip">{uiText("跳过")}</option>
-                          <option value="overwrite">{uiText("覆盖原条目")}</option>
-                        </select>
+                        />
                       ) : null}
                     </div>
                   );

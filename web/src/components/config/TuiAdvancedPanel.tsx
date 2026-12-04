@@ -9,9 +9,9 @@ import {
   saveKeybindingsApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "../Icons";
+import { CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UndoIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigEmptyState, ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface TuiAdvancedPanelProps {
@@ -223,7 +223,27 @@ export function TuiAdvancedPanel({
   };
 
   const q = kbSearch.trim().toLowerCase();
+  const filteredKbActions = useMemo(
+    () => (kbData?.actions || []).filter((a) => !q || a.id.toLowerCase().includes(q) || a.description.toLowerCase().includes(q)),
+    [kbData, q]
+  );
+  const customKbCount = useMemo(
+    () => Object.values(kbDraft).filter((v) => v.trim().length > 0).length,
+    [kbDraft]
+  );
   const defaultBoolLabel = scope === "project" ? uiText("继承全局") : uiText("默认");
+
+  const handleOpenOrCreateTheme = (e: Event) => {
+    e.preventDefault();
+    const clean = newThemeName.trim().replace(/\.json$/i, "");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(clean)) {
+      setErrMsg(uiText("主题名称仅允许字母、数字、_ 和 -"));
+      return;
+    }
+    setErrMsg("");
+    setActiveTheme({ id: clean, scope });
+    setNewThemeName("");
+  };
 
   return (
     <div class="cfg-panel-inner">
@@ -382,7 +402,7 @@ export function TuiAdvancedPanel({
                   <input
                     type="text"
                     class="cfg-input is-mono"
-                    placeholder="  "
+                    placeholder={uiText("默认 2 个空格")}
                     value={codeBlockIndent}
                     onInput={(e) => setCodeBlockIndent(e.currentTarget.value)}
                   />
@@ -416,38 +436,73 @@ export function TuiAdvancedPanel({
                   value={kbSearch}
                   onInput={(e) => setKbSearch(e.currentTarget.value)}
                 />
+                {kbSearch ? (
+                  <button
+                    type="button"
+                    class="cfg-search-clear"
+                    aria-label={uiText("清空搜索")}
+                    onClick={() => setKbSearch("")}
+                  >
+                    <CloseIcon size={12} />
+                  </button>
+                ) : null}
               </div>
+              <span class="cfg-nav-badge">{uiText("{0} 项匹配 · {1} 项已覆写", filteredKbActions.length, customKbCount)}</span>
               <span class="cfg-field-hint">{uiText("多个按键用英文逗号分隔；留空即使用 Pi 默认按键。")}</span>
             </div>
-            <div class="cfg-inset-list">
-              {(kbData?.actions || [])
-                .filter((a) => !q || a.id.toLowerCase().includes(q) || a.description.toLowerCase().includes(q))
-                .map((action) => (
-                  <div key={action.id} class="cfg-setting-row">
-                    <div class="cfg-setting-info">
-                      <div class="cfg-setting-label-line">
-                        <code class="cfg-key-chip">{action.id}</code>
-                        {action.defaultKeys ? (
-                          <span class="mini-tag">
-                            {uiText("默认：")}
-                            {action.defaultKeys.join(", ")}
-                          </span>
+
+            {filteredKbActions.length === 0 ? (
+              <div class="cfg-empty-inline">
+                <span class="cfg-empty-inline-main">{uiText("未找到匹配的快捷键动作。")}</span>
+                {kbSearch ? (
+                  <button type="button" class="btn-ghost-sm" onClick={() => setKbSearch("")}>
+                    {uiText("清空搜索")}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div class="cfg-inset-list">
+                {filteredKbActions.map((action) => {
+                  const hasOverride = (kbDraft[action.id] || "").trim().length > 0;
+                  return (
+                    <div key={action.id} class="cfg-setting-row">
+                      <div class="cfg-setting-info">
+                        <div class="cfg-setting-label-line">
+                          <code class="cfg-key-chip">{action.id}</code>
+                          {action.defaultKeys ? (
+                            <span class="mini-tag">
+                              {uiText("默认：")}
+                              {action.defaultKeys.join(", ")}
+                            </span>
+                          ) : null}
+                        </div>
+                        {action.description ? <p class="cfg-setting-desc">{action.description}</p> : null}
+                      </div>
+                      <div class="cfg-setting-control">
+                        <input
+                          type="text"
+                          class="cfg-input is-mono"
+                          placeholder={action.defaultKeys?.join(", ") || "ctrl+k"}
+                          value={kbDraft[action.id] || ""}
+                          onInput={(e) => setKbDraft((prev) => ({ ...prev, [action.id]: e.currentTarget.value }))}
+                        />
+                        {hasOverride ? (
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            onClick={() => setKbDraft((prev) => ({ ...prev, [action.id]: "" }))}
+                            data-tooltip={uiText("清空并恢复 Pi 默认按键")}
+                          >
+                            <UndoIcon size={12} />
+                            <span>{uiText("重置")}</span>
+                          </button>
                         ) : null}
                       </div>
-                      {action.description ? <p class="cfg-setting-desc">{action.description}</p> : null}
                     </div>
-                    <div class="cfg-setting-control">
-                      <input
-                        type="text"
-                        class="cfg-input is-mono"
-                        placeholder={action.defaultKeys?.join(", ") || "ctrl+k"}
-                        value={kbDraft[action.id] || ""}
-                        onInput={(e) => setKbDraft((prev) => ({ ...prev, [action.id]: e.currentTarget.value }))}
-                      />
-                    </div>
-                  </div>
-                ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
             <DirtySaveBar
               dirtyCount={kbDirtyCount}
               scopeText="keybindings.json"
@@ -462,88 +517,123 @@ export function TuiAdvancedPanel({
         )
       ) : (
         <div class="cfg-panel-stack">
-          <form
-            class="cfg-toolbar"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const clean = newThemeName.trim().replace(/\.json$/i, "");
-              if (!/^[A-Za-z0-9_-]{1,64}$/.test(clean)) {
-                setErrMsg(uiText("主题名称仅允许字母、数字、_ 和 -"));
-                return;
-              }
-              setActiveTheme({ id: clean, scope });
-              setNewThemeName("");
-            }}
-          >
-            <input
-              type="text"
-              class="cfg-input is-mono"
-              style={{ flex: "1 1 260px" }}
-              placeholder={uiText("输入新主题名以新建或打开编辑（如 jade-custom）…")}
-              value={newThemeName}
-              onInput={(e) => setNewThemeName(e.currentTarget.value)}
-            />
-            <button type="submit" class="btn-primary">
-              <PlusIcon size={13} />
-              <span>{uiText("打开 / 新建主题")}</span>
-            </button>
-          </form>
-
-          {themesData && themesData.themes.length > 0 ? (
-            <div class="dir-quick-roots">
-              {themesData.themes.map((th) => (
-                <div key={`${th.scope}:${th.id}`} class="enabled-order-chip">
-                  <button
-                    type="button"
-                    class="clean-input"
-                    style={{
-                      cursor: "pointer",
-                      fontWeight: activeTheme?.id === th.id && activeTheme.scope === th.scope ? 700 : 500
-                    }}
-                    onClick={() => setActiveTheme({ id: th.id, scope: th.scope })}
-                  >
-                    {th.name} ({th.scope})
-                  </button>
-                  <button
-                    type="button"
-                    class="tree-action-btn"
-                    onClick={async () => {
-                      setErrMsg("");
-                      try {
-                        const next = await deleteThemeApi({
-                          scope: th.scope,
-                          projectId: project?.projectId,
-                          name: th.id
-                        });
-                        setThemesData(next);
-                        if (activeTheme?.id === th.id && activeTheme.scope === th.scope) {
-                          setActiveTheme(next.themes[0] ? { id: next.themes[0].id, scope: next.themes[0].scope } : null);
-                        }
-                      } catch (err) {
-                        setErrMsg(err instanceof Error ? err.message : uiText("删除主题失败"));
-                      }
-                    }}
-                    aria-label={uiText("删除主题 {0}", th.id)}
-                  >
-                    <TrashIcon size={12} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {activeTheme ? (
-            <SchemaJsonEditor
-              key={`${activeTheme.scope}:${activeTheme.id}`}
-              file="theme"
-              scope={activeTheme.scope}
-              projectId={project?.projectId}
-              themeName={activeTheme.id}
-              onNotify={onNotify}
-              onSaved={() => void loadAll()}
-            />
+          {!activeTheme && (!themesData || themesData.themes.length === 0) ? (
+            <ConfigEmptyState
+              icon={<PaletteIcon size={20} />}
+              title={uiText("创建自定义 Pi CLI 终端主题")}
+              description={uiText("按 Pi theme.schema.json 定制交互终端的边框、强调色与代码高亮；支持全局与项目级 themes/*.json。")}
+            >
+              <form
+                class="cfg-toolbar"
+                style={{ width: "100%", maxWidth: "480px" }}
+                onSubmit={handleOpenOrCreateTheme}
+              >
+                <input
+                  type="text"
+                  class="cfg-input is-mono"
+                  style={{ flex: "1 1 220px" }}
+                  placeholder={uiText("输入新主题名（如 jade-custom）…")}
+                  value={newThemeName}
+                  onInput={(e) => setNewThemeName(e.currentTarget.value)}
+                />
+                <button type="submit" class="btn-primary">
+                  <PlusIcon size={13} />
+                  <span>{uiText("新建主题")}</span>
+                </button>
+              </form>
+            </ConfigEmptyState>
           ) : (
-            <div class="wb-empty-note">{uiText("暂未选择主题；在上方输入名称即可按 Pi theme.schema.json 创建新主题。")}</div>
+            <div class="cfg-split-pane">
+              <div class="cfg-master-pane">
+                <div class="cfg-master-head">
+                  <form class="cfg-toolbar" style={{ gap: "6px" }} onSubmit={handleOpenOrCreateTheme}>
+                    <label class="cfg-master-search" style={{ flex: "1 1 140px" }}>
+                      <PlusIcon size={13} />
+                      <input
+                        type="text"
+                        class="mono"
+                        placeholder={uiText("新主题名（如 jade-custom）")}
+                        value={newThemeName}
+                        onInput={(e) => setNewThemeName(e.currentTarget.value)}
+                      />
+                    </label>
+                    <button type="submit" class="btn-primary btn-xs">
+                      {uiText("新建")}
+                    </button>
+                  </form>
+                </div>
+
+                <div class="cfg-master-list">
+                  {(!themesData || themesData.themes.length === 0) ? (
+                    <div class="cfg-master-empty">{uiText("尚未保存到磁盘的自定义主题。")}</div>
+                  ) : (
+                    themesData.themes.map((th) => {
+                      const isSel = activeTheme?.id === th.id && activeTheme.scope === th.scope;
+                      return (
+                        <div key={`${th.scope}:${th.id}`} class={`cfg-list-item-btn ${isSel ? "is-selected" : ""}`}>
+                          <button
+                            type="button"
+                            class="clean-input"
+                            style={{ flex: "1 1 auto", minWidth: 0, textAlign: "left", cursor: "pointer" }}
+                            onClick={() => setActiveTheme({ id: th.id, scope: th.scope })}
+                          >
+                            <div class="cfg-list-row-main">
+                              <div class="cfg-list-row-title">
+                                <span>{th.name}</span>
+                                <span class={`cfg-origin-pill ${th.scope === "project" ? "is-project" : ""}`}>
+                                  {th.scope === "project" ? uiText("项目") : uiText("全局")}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            class="btn-ghost-sm danger"
+                            onClick={async () => {
+                              setErrMsg("");
+                              try {
+                                const next = await deleteThemeApi({
+                                  scope: th.scope,
+                                  projectId: project?.projectId,
+                                  name: th.id
+                                });
+                                setThemesData(next);
+                                if (isSel) {
+                                  setActiveTheme(next.themes[0] ? { id: next.themes[0].id, scope: next.themes[0].scope } : null);
+                                }
+                              } catch (err) {
+                                setErrMsg(err instanceof Error ? err.message : uiText("删除主题失败"));
+                              }
+                            }}
+                            aria-label={uiText("删除主题 {0}", th.id)}
+                          >
+                            <TrashIcon size={12} />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              <div class="cfg-detail-pane">
+                <div class="cfg-detail-body">
+                  {activeTheme ? (
+                    <SchemaJsonEditor
+                      key={`${activeTheme.scope}:${activeTheme.id}`}
+                      file="theme"
+                      scope={activeTheme.scope}
+                      projectId={project?.projectId}
+                      themeName={activeTheme.id}
+                      onNotify={onNotify}
+                      onSaved={() => void loadAll()}
+                    />
+                  ) : (
+                    <div class="wb-empty-note">{uiText("在左侧选择一个主题，或输入新主题名按 Pi theme.schema.json 创建。")}</div>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}

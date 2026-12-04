@@ -4967,6 +4967,19 @@ progress.ctx-progress-ring::-moz-progress-bar {
   padding: 8px 16px 8px 0;
 }
 
+.wb-code-viewer.is-wrap {
+  min-width: 0;
+  width: 100%;
+  padding: 10px 18px 14px 0;
+}
+
+.wb-code-viewer.is-wrap .wb-code-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  align-items: flex-start;
+}
+
 .wb-editor-wrap {
   display: flex;
   align-items: stretch;
@@ -5014,6 +5027,15 @@ progress.ctx-progress-ring::-moz-progress-bar {
   tab-size: 2;
   white-space: pre;
   overflow: auto;
+}
+
+.wb-code-editor.is-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  overflow-x: hidden;
+  padding: 14px 20px;
+  line-height: 1.65;
 }
 
 .wb-edit-banner {

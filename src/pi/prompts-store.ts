@@ -4,32 +4,23 @@ import { isPathInsideDir } from "../platform/paths.js";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type { ConfigScope, PromptTemplateEntry, PromptsOverviewPayload } from "../shared/types.js";
 import { inspectProjectTrust, resolveAgentDir } from "./discovery.js";
+import { parseYamlFrontmatter } from "./frontmatter.js";
 import { listPackagesOverview } from "./package-manager.js";
 import { assertNoSymlinkEscape } from "./path-guard.js";
 
 const VALID_PROMPT_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.md$/;
 
 function parsePromptMarkdown(raw: string): { description: string; argumentHint?: string; body: string } {
-  const norm = raw.replace(/\r\n/g, "\n");
-  if (!norm.startsWith("---\n")) {
-    const firstLine = norm.split("\n").find((l) => l.trim().length > 0)?.trim() || "";
-    return { description: firstLine.slice(0, 120), body: norm };
+  const { frontmatter, body, hasFrontmatter } = parseYamlFrontmatter(raw);
+  if (!hasFrontmatter) {
+    const firstLine = body.split("\n").find((l) => l.trim().length > 0)?.trim() || "";
+    return { description: firstLine.slice(0, 120), body };
   }
-  const closeIdx = norm.indexOf("\n---\n", 4);
-  if (closeIdx === -1) return { description: "", body: norm };
-  const fm = norm.slice(4, closeIdx);
-  const body = norm.slice(closeIdx + 5);
-  let description = "";
-  let argumentHint: string | undefined;
-  for (const line of fm.split("\n")) {
-    const idx = line.indexOf(":");
-    if (idx <= 0) continue;
-    const k = line.slice(0, idx).trim();
-    const v = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
-    if (k === "description") description = v;
-    else if (k === "argument-hint") argumentHint = v;
-  }
-  return { description, argumentHint, body };
+  return {
+    description: frontmatter.description || "",
+    argumentHint: frontmatter["argument-hint"] || undefined,
+    body
+  };
 }
 
 import { expandPromptTemplate, tokenizePromptArgs } from "../shared/prompt-template.js";

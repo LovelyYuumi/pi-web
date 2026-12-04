@@ -194,7 +194,7 @@ export function PackagesPanel({
               <code class="cfg-key-chip">packages[]</code>
             </div>
             <p class="cfg-setting-desc">
-              {uiText("例如 npm:@acme/pi-tools、git:github.com/user/repo 或 ./local-ext")}
+              {uiText("支持 npm 包、Git 仓库地址或本地扩展目录。")}
             </p>
           </div>
           <form
@@ -268,7 +268,12 @@ export function PackagesPanel({
         badge={<span class="cfg-nav-badge">{data?.packages.length ?? 0}</span>}
       >
         {!data || data.packages.length === 0 ? (
-          <div class="wb-empty-note">{uiText("当前未安装外部 Pi 包；可在上方输入来源安装，或从下方 npm 社区目录搜索。")}</div>
+          <div class="cfg-empty-inline">
+            <span class="cfg-empty-inline-main">
+              <PackageIcon size={15} />
+              <span>{uiText("当前未安装外部 Pi 包；可在上方输入来源安装，或从下方 npm 社区目录搜索。")}</span>
+            </span>
+          </div>
         ) : (
           <div class="cfg-inset-list">
             {data.packages.map((pkg) => {
@@ -276,7 +281,7 @@ export function PackagesPanel({
               const expanded = filterEditorKey === key;
               return (
                 <div key={key} class="cfg-setting-row is-vertical">
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", width: "100%", flexWrap: "wrap" }}>
+                  <div class="cfg-row-header">
                     <div class="cfg-list-row-main">
                       <div class="cfg-list-row-title">
                         <code style={{ wordBreak: "break-all" }}>{pkg.source}</code>
@@ -384,17 +389,6 @@ export function PackagesPanel({
       <ConfigBlock
         title={uiText("社区包市场（npm keywords:pi-package）")}
         description={uiText("在线检索 npm 上的 Pi 官方与社区扩展包，一键安装到全局或当前项目。")}
-        actions={
-          <button
-            type="button"
-            class="btn-secondary"
-            disabled={registryLoading}
-            onClick={() => void runSearchRegistry(registryQuery)}
-          >
-            <SearchIcon size={13} />
-            <span>{registryLoading ? uiText("搜索中…") : uiText("搜索 npm 市场")}</span>
-          </button>
-        }
       >
         <form
           class="cfg-toolbar"
@@ -412,6 +406,14 @@ export function PackagesPanel({
               onInput={(e) => setRegistryQuery(e.currentTarget.value)}
             />
           </div>
+          <button
+            type="submit"
+            class="btn-secondary"
+            disabled={registryLoading}
+          >
+            <SearchIcon size={13} />
+            <span>{registryLoading ? uiText("搜索中…") : uiText("搜索 npm 市场")}</span>
+          </button>
         </form>
 
         {registryOffline ? (

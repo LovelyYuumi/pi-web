@@ -148,4 +148,42 @@ describe("streaming view notifications", () => {
     expect(store.getWorkspace()).toMatchObject({ seq: 14, isStreaming: false, sessionFileChanges: [] });
     expect(paint).toBeUndefined();
   });
+
+  it("isolates thinking text in freshly decoded upserts while publishing changed workspace metadata", () => {
+    const store = new SessionViewStore();
+    const initial = { ...current, sessionFileChanges: [] };
+    store.setSnapshot(initial);
+    const update = {
+      type: "turn_upsert", sessionKey: "a", seq: 11, turn: structuredClone(current.turns[0]!),
+      sessionFileChanges: [], statusLabel: "运行中", isStreaming: true, isCompacting: false, isRetrying: false
+    } as const;
+    store.applyEvent({ ...update, sessionFileChanges: [], turn: {
+      ...update.turn, thinkingBlocks: [{ index: 0, text: "Planning" }]
+    } });
+    paint!();
+    expect(store.getWorkspace()).toBe(initial);
+    expect(store.getTurns()[0]?.thinkingBlocks[0]?.text).toBe("Planning");
+
+    store.applyEvent({ ...update, seq: 12, sessionFileChanges: [], turn: {
+      ...update.turn, generatedImages: ["/project/test.png"]
+    } });
+    paint!();
+    expect(store.getWorkspace()?.turns[0]?.generatedImages).toEqual(["/project/test.png"]);
+  });
+
+  it("keeps an earlier turn's file changes when it updates in the same frame as the live turn", () => {
+    const store = new SessionViewStore();
+    const last = current.turns[0]!;
+    const first = { ...last, id: "first" };
+    store.setSnapshot({ ...current, turns: [first, last] });
+    const upsert = {
+      type: "turn_upsert", sessionKey: "a", statusLabel: "运行中", isStreaming: true, isCompacting: false, isRetrying: false
+    } as const;
+    store.applyEvent({ ...upsert, seq: 11, turn: { ...first, fileChanges: [] } });
+    store.applyEvent({ ...upsert, seq: 12, turn: { ...last, thinkingBlocks: [{ index: 0, text: "Continue" }] } });
+    paint!();
+    expect(store.getWorkspace()?.turns[0]?.fileChanges).toEqual([]);
+    expect(store.getTurnAt("a", 1)?.thinkingBlocks[0]?.text).toBe("Continue");
+    expect(store.getTurnAt("b", 1)).toBeUndefined();
+  });
 });

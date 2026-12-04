@@ -110,7 +110,19 @@ export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: 
         {feedbackText ? (
           <div class="cfg-setting-row" role="status">
             <div class="cfg-setting-info">
-              <span class="cfg-setting-label">{uiText("可用性状态")}</span>
+              <div class="cfg-setting-label-line">
+                <span class="cfg-setting-label">{uiText("可用性状态")}</span>
+                <span
+                  class={`cfg-status-dot ${
+                    settings?.status === "offline" || (settings && !settings.models.length)
+                      ? "is-warn"
+                      : pending
+                        ? "is-off"
+                        : ""
+                  }`}
+                  aria-hidden="true"
+                />
+              </div>
               <p class="cfg-setting-desc">{feedbackText}</p>
             </div>
           </div>

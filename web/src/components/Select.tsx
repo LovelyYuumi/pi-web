@@ -14,6 +14,8 @@ interface SelectProps<Value extends string> {
   value: Value;
   options: readonly Option<Value>[];
   onChange: (value: Value) => void;
+  className?: string;
+  disabled?: boolean;
 }
 
 const supportsPicker = typeof CSS !== "undefined"
@@ -21,9 +23,10 @@ const supportsPicker = typeof CSS !== "undefined"
 
 export function Select<Value extends string>(props: SelectProps<Value>) {
   if (!supportsPicker) return <SelectListbox {...props} />;
-  const { id, label, value, options, onChange } = props;
+  const { id, label, value, options, onChange, className, disabled } = props;
+  const cls = className ? `studio-select ${className}` : "studio-select";
   return (
-    <select id={id} name={id} class="studio-select" aria-label={label} value={value}
+    <select id={id} name={id} class={cls} aria-label={label} value={value} disabled={disabled}
       onChange={(event) => {
         const chosen = options[event.currentTarget.selectedIndex];
         if (chosen) onChange(chosen.value);
@@ -34,7 +37,7 @@ export function Select<Value extends string>(props: SelectProps<Value>) {
 }
 
 /** Browsers without a customizable picker use the same menu with select-only combobox semantics. */
-function SelectListbox<Value extends string>({ id, label, value, options, onChange }: SelectProps<Value>) {
+function SelectListbox<Value extends string>({ id, label, value, options, onChange, className, disabled }: SelectProps<Value>) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const search = useRef({ prefix: "", time: 0 });
@@ -144,10 +147,11 @@ function SelectListbox<Value extends string>({ id, label, value, options, onChan
 
   return (
     <>
-      <button id={id} ref={trigger} type="button" role="combobox" class="studio-select"
+      <button id={id} ref={trigger} type="button" role="combobox"
+        class={className ? `studio-select ${className}` : "studio-select"}
         aria-label={label} aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? listId + "-" + active : undefined}
-        disabled={!options.length} onKeyDown={handleKey}
+        disabled={disabled || !options.length} onKeyDown={handleKey}
         onClick={() => {
           trigger.current?.focus({ preventScroll: true });
           if (open) close();

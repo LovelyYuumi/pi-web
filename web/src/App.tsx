@@ -214,6 +214,7 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
+  const [sendScrollSeq, setSendScrollSeq] = useState(0);
   const [workspaceRefreshSeq, setWorkspaceRefreshSeq] = useState(0);
   const [terminalDockMode, setTerminalDockMode] = useState<TerminalDockMode>(() => readStoredTerminalDock());
   const [terminalMinimized, setTerminalMinimized] = useState(false);
@@ -1096,6 +1097,7 @@ export function App() {
     streamingBehavior?: "steer" | "followUp" | "interrupt";
   }) => {
     if (!snapshot) return;
+    setSendScrollSeq((n) => n + 1);
     const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
       await sendPrompt(snapshot.sessionKey, { ...params, clientRequestId });
@@ -1717,6 +1719,7 @@ export function App() {
 
         <TurnList
           sessionKey={snapshot.sessionKey}
+          scrollToBottomSeq={sendScrollSeq}
           projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
           projectFolders={currentProject?.folders}

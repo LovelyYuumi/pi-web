@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { VNode } from "preact";
+import { marked } from "marked";
 import { SafeMarkdown, isSafeHref } from "../../web/src/lib/markdown.js";
+import { lexStreamingMarkdown, type MarkdownStream } from "../../web/src/lib/markdown-stream.js";
 import { workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
 
 function serializeVNode(node: unknown): string {
@@ -111,5 +113,50 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain('class="md-code-block"');
     expect(html).toContain("hljs-keyword");
     expect(html).not.toContain("<script>");
+  });
+});
+
+describe("streaming Markdown block reuse", () => {
+  const fullTokens = (text: string) => [...marked.lexer(text, { gfm: true, breaks: true })];
+  const prose = "First paragraph with [note][ref] and **style**.\n\nA second paragraph.\n\n";
+
+  it("reuses completed paragraphs and keeps the token keys of the changing tail", () => {
+    const first = lexStreamingMarkdown(prose + "A third paragraph");
+    const next = lexStreamingMarkdown(first.text + " with `code`.", first);
+    expect(next.reusedCount).toBe(4);
+    expect(next.tokens[0]).toBe(first.tokens[0]);
+    expect([...next.tokens]).toEqual(fullTokens(next.text));
+  });
+
+  it("matches the full lexer as syntax arrives one character at a time", () => {
+    const examples = [
+      "Heading\n=======\n\n- first\n\n- next\n  - nested\n\nAfter the list.\n\nTail",
+      "| key | value |\n| --- | --- |\n| one | two |\n\nAfter the table.\n\nTail",
+      "```ts\nconst val = 20;\n\nconst other = 21;\n```\n\nAfter the fence.\n\nTail",
+      "> [!TIP]\n> Tip text\n\n    indented source\n\nAfter a code block.\n\nTail",
+      "See the links.\n\n[ref]: /docs.md\n\nLinks defined at the end.",
+      "A <pre> literal across\n\nparagraphs &amp; HTML</pre>\n\nTail",
+      "Windows\r\n\r\nNewlines\n\nTrailing whitespace\n \n\nTail"
+    ];
+    for (const sample of examples) {
+      const text = prose + sample;
+      let previous: MarkdownStream | undefined;
+      for (let end = 1; end <= text.length; end++) {
+        const chunk = text.slice(0, end);
+        previous = lexStreamingMarkdown(chunk, previous);
+        expect([...previous.tokens], chunk).toEqual(fullTokens(chunk));
+      }
+    }
+  });
+
+  it("invalidates a reused prefix on replacements and late reference definitions", () => {
+    const initial = lexStreamingMarkdown(prose + "Answer\n\n[ref]");
+    expect(initial.stableCount).toBeGreaterThan(0);
+    const defined = lexStreamingMarkdown(initial.text + ": https://example.test", initial);
+    expect(defined.reusedCount).toBe(0);
+    expect([...defined.tokens]).toEqual(fullTokens(defined.text));
+    const corrected = lexStreamingMarkdown("Corrected.\n\n" + initial.text, initial);
+    expect(corrected.reusedCount).toBe(0);
+    expect([...corrected.tokens]).toEqual(fullTokens(corrected.text));
   });
 });

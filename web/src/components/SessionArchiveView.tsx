@@ -91,13 +91,9 @@ export function SessionArchiveView({
     setQuery("");
     setFolderFilter("");
     setLibrary(undefined);
-    const controller = new AbortController();
-    void loadLibrary(controller.signal);
-    return () => controller.abort();
-  }, [project.projectId, loadLibrary]);
+  }, [project.projectId]);
 
   useEffect(() => {
-    if (!refreshSeq) return;
     const controller = new AbortController();
     void loadLibrary(controller.signal);
     return () => controller.abort();

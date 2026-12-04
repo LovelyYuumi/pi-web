@@ -21,11 +21,12 @@ import {
   upsertMcpServerApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { BoltIcon, CheckIcon, DownloadIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { Select } from "../Select";
 import { WebToolsSettings } from "../WebToolsSettings";
 import { McpImportModal } from "./McpImportModal";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch, TriStateControl } from "./SettingControls";
+import { ConfigBlock, ConfigEmptyState, ConfigGroup, SettingRow, ToggleSwitch, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 
 interface McpPanelProps {
@@ -391,7 +392,30 @@ export function McpPanel({
           </>
         }
       >
-        {showLog ? <pre class="cfg-pre-preview">{mcpLogText}</pre> : null}
+        {showLog ? (
+          <div class="cfg-subcard">
+            <div class="cfg-section-head">
+              <code class="cfg-key-chip">~/.pi/agent/mcp.log</code>
+              <div class="cfg-row-actions">
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(mcpLogText);
+                    onNotify(uiText("已复制 mcp.log 内容"), "info");
+                  }}
+                >
+                  <CopyIcon size={12} />
+                  <span>{uiText("复制")}</span>
+                </button>
+                <button type="button" class="btn-ghost-sm" onClick={() => setShowLog(false)}>
+                  {uiText("关闭")}
+                </button>
+              </div>
+            </div>
+            <pre class="cfg-pre-preview">{mcpLogText}</pre>
+          </div>
+        ) : null}
 
         {oauthFlow ? (
           <div class="cfg-editor-card">
@@ -458,9 +482,20 @@ export function McpPanel({
                   ? uiText("编辑 MCP 服务 · {0} ({1})", editingOriginal.name, editingOriginal.scope)
                   : uiText("新增 MCP 服务 ({0})", scope === "project" ? uiText("项目") : uiText("全局"))}
               </h4>
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                aria-label={uiText("关闭表单")}
+                onClick={() => {
+                  setFormOpen(false);
+                  resetForm();
+                }}
+              >
+                <CloseIcon size={14} />
+              </button>
             </div>
 
-            <div class="cfg-inset-list">
+            <div class="cfg-editor-fields">
               <SettingRow
                 label={uiText("服务名称 *")}
                 keyName="name"
@@ -507,17 +542,19 @@ export function McpPanel({
                 label={uiText("暴露策略")}
                 keyName="exposure"
                 control={
-                  <select
-                    class="cfg-select"
+                  <Select<McpExposureMode>
+                    id="mcp-srv-exposure"
+                    label={uiText("暴露策略")}
                     value={srvExposure}
-                    onChange={(e) => setSrvExposure(e.currentTarget.value as McpExposureMode)}
-                  >
-                    <option value="codemode">{uiText("codemode — 通过 Codemode 编排（省上下文）")}</option>
-                    <option value="direct">{uiText("direct — 直接注入系统工具列表")}</option>
-                    <option value="deferred">{uiText("deferred — 配合 tool_search 按需检索")}</option>
-                    <option value="codemode-deferred">{uiText("codemode-deferred — Codemode 延迟加载")}</option>
-                    <option value="hidden">{uiText("hidden — 对模型隐藏（仅手动调试）")}</option>
-                  </select>
+                    options={[
+                      { value: "codemode", label: uiText("codemode — 通过 Codemode 编排（省上下文）") },
+                      { value: "direct", label: uiText("direct — 直接注入系统工具列表") },
+                      { value: "deferred", label: uiText("deferred — 配合 tool_search 按需检索") },
+                      { value: "codemode-deferred", label: uiText("codemode-deferred — Codemode 延迟加载") },
+                      { value: "hidden", label: uiText("hidden — 对模型隐藏（仅手动调试）") }
+                    ]}
+                    onChange={setSrvExposure}
+                  />
                 }
               />
               <SettingRow
@@ -677,9 +714,36 @@ export function McpPanel({
         ) : null}
 
         {loading && !data ? (
-          <div class="wb-empty-note">{uiText("正在加载 MCP 服务列表…")}</div>
+          <div class="cfg-empty-inline">
+            <span class="cfg-empty-inline-main">{uiText("正在加载 MCP 服务列表…")}</span>
+          </div>
         ) : !data || data.servers.length === 0 ? (
-          <div class="wb-empty-note">{uiText("暂未配置任何 MCP 服务；你可以点击右上角「新增 MCP 服务」或从其他工具一键导入。")}</div>
+          !formOpen ? (
+            <ConfigEmptyState
+              icon={<PlugIcon size={20} />}
+              title={uiText("连接外部工具与数据源 (mcp.json)")}
+              description={uiText("支持 stdio 与 Streamable HTTP 服务；也可一键从 Claude、Cursor、VS Code 或 Codex 迁移现有配置。")}
+              actions={
+                <>
+                  <button
+                    type="button"
+                    class="btn-primary"
+                    onClick={() => {
+                      resetForm();
+                      setFormOpen(true);
+                    }}
+                  >
+                    <PlusIcon size={13} />
+                    <span>{uiText("新增 MCP 服务")}</span>
+                  </button>
+                  <button type="button" class="btn-secondary" onClick={() => setImportOpen(true)}>
+                    <DownloadIcon size={13} />
+                    <span>{uiText("从其他工具导入")}</span>
+                  </button>
+                </>
+              }
+            />
+          ) : null
         ) : (
           <div class="cfg-inset-list">
             {data.servers.map((srv) => {
@@ -687,9 +751,10 @@ export function McpPanel({
               const isTesting = testingName === `${srv.scope}:${srv.name}`;
               return (
                 <div key={`${srv.scope}:${srv.name}`} class="cfg-setting-row is-vertical">
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", width: "100%", flexWrap: "wrap" }}>
+                  <div class="cfg-row-header">
                     <div class="cfg-list-row-main">
                       <div class="cfg-list-row-title">
+                        <span class={`cfg-status-dot ${srv.enabled ? "" : "is-off"}`} aria-hidden="true" />
                         <PlugIcon size={13} />
                         <span>{srv.name}</span>
                         <span class={`cfg-origin-pill ${srv.scope === "project" ? "is-project" : ""}`}>

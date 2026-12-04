@@ -162,8 +162,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "在工作台「文件」中右键点击任意目录或文件，或点击行末「···」，可直接选择系统文件管理器打开（macOS 显示「在访达中打开」）、编辑文件、复制路径（完整路径 / 相对路径）或「添加到聊天」（自动将 @相对路径 或完整路径追加到输入框）。"
           },
           {
-            title: "文件源码编辑、实时自动更新、HTML 沙箱预览与最大化工作台",
-            text: "在「文件」浏览源码、Markdown 或 .html 页面时，预览状态会自动监听磁盘修改及时刷新（同时顶部提供手动刷新按钮）；点击「编辑」即可直接修改文本源码（支持 ⌘S / Ctrl+S 保存及外部修改冲突提示）。打开 HTML 文件默认在隔离沙箱实时渲染，支持切回源码、保存后自动刷新预览或「在浏览器中打开」；点击右上角扩展按钮（或按 ⌥⌘M / ⇧⌘M）可最大化右侧工作台。"
+            title: "文件源码编辑、自动换行、实时更新与 HTML 沙箱",
+            text: "在「文件」浏览源码、Markdown 或 .html 页面时，预览状态会自动监听磁盘修改及时刷新（同时顶部提供手动刷新按钮）；查看和编辑 Markdown 源码支持软自动换行，长段落无需横向拖动滚动条。点击「编辑」直接修改源码并点「保存」即可写盘并自动退出编辑态恢复原先视图（按 ⌘S / Ctrl+S 保存则可留在编辑态继续修改）。打开 HTML 文件默认在隔离沙箱实时渲染，支持切回源码、保存后自动刷新或「在浏览器中打开」；点击右上角扩展按钮（或按 ⌥⌘M / ⇧⌘M）可最大化右侧工作台。"
           },
           {
             title: "在工作台阅读网页",
@@ -192,7 +192,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "包、MCP 一键导入、Skill 与模板",
-            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；也可管理多来源 SKILL.md、prompts/*.md 与 CLI 快捷键/主题。"
+            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
           },
           {
             title: "检查服务状态",
@@ -325,8 +325,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Right-click any folder or file in Workbench → Files (or click its row menu) to reveal it in Finder/Explorer/File Manager, open it directly for editing, copy its full or relative path, or Add to chat (appending @relative-path or full path to the composer)."
           },
           {
-            title: "Inline source editing, live preview auto-refresh & HTML sandbox",
-            text: "Open text, Markdown, or .html files in Workbench → Files: previews automatically refresh shortly after disk changes (and include a manual Refresh button anytime). Click Edit to modify source inline with ⌘S / Ctrl+S save and conflict detection. HTML files render live inside a strict sandboxed iframe (updating automatically on save) with View Source and Open in Browser, and ⌥⌘M / ⇧⌘M toggles Workbench maximize."
+            title: "Inline editing, Markdown soft wrap, auto-refresh & HTML sandbox",
+            text: "Open text, Markdown, or .html files in Workbench → Files: previews automatically refresh shortly after disk changes (and include a manual Refresh button anytime). Markdown source viewing and editing wrap long lines automatically without horizontal scrollbars. Click Edit to modify source inline, and click Save to write to disk and automatically exit edit mode back to your previous view (or press ⌘S / Ctrl+S to save while staying in the editor). HTML files render live inside a strict sandboxed iframe with View Source and Open in Browser, and ⌥⌘M / ⇧⌘M toggles Workbench maximize."
           },
           {
             title: "Read a web page in the workbench",
@@ -355,7 +355,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Packages, MCP Import, Skills, Prompts & TUI",
-            text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents, and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and edit Skills, Prompt Templates, Keybindings, and Themes."
+            text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents, and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and use the dual-pane Skills & Prompt Templates workbenches (with search, Markdown reader mode, starter templates, variable chips, and live argument preview) alongside Keybindings and Themes."
           },
           {
             title: "Check the service",

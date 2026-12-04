@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, UndoIcon } from "../Icons";
+import { CheckIcon, CopyIcon, UndoIcon } from "../Icons";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
@@ -204,5 +204,57 @@ export function DirtySaveBar({
         </button>
       </div>
     </div>
+  );
+}
+
+interface PathCopyChipProps {
+  path: string;
+}
+
+export function PathCopyChip({ path }: PathCopyChipProps) {
+  const [copied, setCopied] = useState(false);
+
+  return (
+    <div class="cfg-path-bar" title={path}>
+      <span class="cfg-path-text">{path}</span>
+      <button
+        type="button"
+        class={`cfg-path-copy ${copied ? "is-copied" : ""}`}
+        aria-label={uiText("复制路径")}
+        data-tooltip={copied ? uiText("已复制路径") : uiText("复制路径")}
+        onClick={() => {
+          void navigator.clipboard?.writeText(path).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+      </button>
+    </div>
+  );
+}
+
+interface ConfigEmptyStateProps {
+  icon: ComponentChildren;
+  title: string;
+  description: string;
+  actions?: ComponentChildren;
+  children?: ComponentChildren;
+}
+
+export function ConfigEmptyState({ icon, title, description, actions, children }: ConfigEmptyStateProps) {
+  return (
+    <section class="cfg-empty-stage">
+      <div class="cfg-empty-emblem" aria-hidden="true">
+        {icon}
+      </div>
+      <div class="cfg-empty-copy">
+        <h3 class="cfg-empty-title">{title}</h3>
+        <p class="cfg-empty-desc">{description}</p>
+      </div>
+      {actions ? <div class="cfg-empty-actions">{actions}</div> : null}
+      {children}
+    </section>
   );
 }

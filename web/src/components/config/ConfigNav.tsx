@@ -1,7 +1,8 @@
-import { useMemo } from "preact/hooks";
-import { uiText } from "../../lib/i18n";
+import { useMemo, useState } from "preact/hooks";
+import { uiText, useLanguage } from "../../lib/i18n";
 import {
   ChevronLeftIcon,
+  CloseIcon,
   FileTextIcon,
   ImageIcon,
   KeyboardIcon,
@@ -12,16 +13,16 @@ import {
   SearchIcon,
   ServerIcon,
   ShieldIcon,
+  SlashIcon,
   SlidersIcon,
   SparklesIcon,
-  TerminalIcon
+  TerminalIcon,
+  WandIcon
 } from "../Icons";
 import { CONFIG_GROUPS, CONFIG_PANELS, type ConfigPanelId } from "./types";
 
 interface ConfigNavProps {
   activePanel: ConfigPanelId;
-  searchQuery: string;
-  onChangeSearch: (q: string) => void;
   onSelectPanel: (id: ConfigPanelId) => void;
   onBackToChat: () => void;
   projectUntrusted?: boolean;
@@ -53,9 +54,9 @@ function panelIcon(id: ConfigPanelId) {
     case "mcp":
       return <PlugIcon size={14} />;
     case "skills":
-      return <SparklesIcon size={14} />;
+      return <WandIcon size={14} />;
     case "prompts":
-      return <FileTextIcon size={14} />;
+      return <SlashIcon size={14} />;
     case "tui":
       return <KeyboardIcon size={14} />;
   }
@@ -63,13 +64,13 @@ function panelIcon(id: ConfigPanelId) {
 
 export function ConfigNav({
   activePanel,
-  searchQuery,
-  onChangeSearch,
   onSelectPanel,
   onBackToChat,
   projectUntrusted = false,
   mcpCount = 0
 }: ConfigNavProps) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const language = useLanguage();
   const q = searchQuery.trim().toLowerCase();
 
   const grouped = useMemo(() => {
@@ -85,7 +86,7 @@ export function ConfigNav({
       });
       return { ...group, items };
     }).filter((g) => g.items.length > 0);
-  }, [q]);
+  }, [q, language]);
 
   return (
     <aside class="cfg-nav-rail" aria-label={uiText("配置导航")}>
@@ -102,8 +103,18 @@ export function ConfigNav({
           type="text"
           value={searchQuery}
           placeholder={uiText("搜索配置、MCP、Skill…")}
-          onInput={(e) => onChangeSearch(e.currentTarget.value)}
+          onInput={(e) => setSearchQuery(e.currentTarget.value)}
         />
+        {searchQuery ? (
+          <button
+            type="button"
+            class="cfg-search-clear"
+            aria-label={uiText("清空搜索")}
+            onClick={() => setSearchQuery("")}
+          >
+            <CloseIcon size={12} />
+          </button>
+        ) : null}
       </label>
 
       <nav class="cfg-nav-groups">

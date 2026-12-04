@@ -1,9 +1,10 @@
-import { uiText, useLanguage } from "./i18n";
+import { uiText, useLanguage, type Language } from "./i18n";
 import { generatedImageAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { lexStreamingMarkdown, type MarkdownStream } from "./markdown-stream";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -270,9 +271,9 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   };
 }
 
-function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void): ComponentChildren {
+function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void, startIndex = 0): ComponentChildren[] {
   return tokens.map((tok, i) => {
-    const key = `${keyPrefix}-${i}`;
+    const key = `${keyPrefix}-${startIndex + i}`;
     switch (tok.type) {
       case "space":
         return null;
@@ -382,6 +383,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
 interface MarkdownProps {
   text: string;
   nested?: boolean;
+  streaming?: boolean;
   onOpenLink?: (link: AnswerLink) => void;
 }
 
@@ -395,7 +397,30 @@ function renderMarkdown({ text, nested = false, onOpenLink }: MarkdownProps) {
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{renderBlocks(tokens, "md", onOpenLink)}</div>;
 }
 
+interface RenderedStream {
+  parsed: MarkdownStream;
+  blocks: ComponentChildren[];
+  language: Language;
+  onOpenLink?: MarkdownProps["onOpenLink"];
+}
+
+const MIN_STREAM_CACHE_LENGTH = 4096;
+
 export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: MarkdownProps) {
-  useLanguage();
-  return renderMarkdown(props);
+  const language = useLanguage();
+  const cache = useRef<RenderedStream>();
+  const previous = cache.current;
+  const { text, streaming, nested, onOpenLink } = props;
+  if ((!streaming && !previous) || text.length < MIN_STREAM_CACHE_LENGTH) {
+    cache.current = undefined;
+    return renderMarkdown(props);
+  }
+
+  const parsed = lexStreamingMarkdown(text, previous?.parsed);
+  const reusable = previous?.language === language && previous.onOpenLink === onOpenLink ? previous : undefined;
+  const reusedCount = reusable ? (reusable.parsed === parsed ? parsed.tokens.length : parsed.reusedCount) : 0;
+  const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", onOpenLink, reusedCount);
+  const blocks = reusable ? reusable.blocks.slice(0, reusedCount).concat(tail) : tail;
+  cache.current = streaming ? { parsed, blocks, language, onOpenLink } : undefined;
+  return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{blocks}</div>;
 }) : renderMarkdown;

@@ -4,6 +4,11 @@
 
 ## 未发布
 
+### 修复
+
+- 修复 Windows 环境下经 npm 全局安装的 Qoder CLI（`.cmd` 包装脚本）未被 `findQoder` 识别的问题，直接解析入口 JS 脚本通过 Node 启动，无法解析时回退 `cmd.exe`。
+- 修复 Windows NTFS 上 `lstatSync.ctimeMs`（高精度内核时间）与 `Date.now()`（15.6ms 系统时钟粒度）微小偏差及 8.3 短路径规范化导致的历史轮次文件 Diff 校验误判问题。
+
 ## [0.5.0] - 2026-12-04
 
 ### 新增

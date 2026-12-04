@@ -45,8 +45,13 @@ const FIXTURE_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP
 function configureFixtureQoder(tmp: string): string {
   const bin = path.join(tmp, "bin");
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "qoder"), "#!/usr/bin/env node\n" +
-    fs.readFileSync(new URL("../fixtures/fake-qoder.mjs", import.meta.url), "utf8"), { mode: 0o700 });
+  const fixtureSrc = fs.readFileSync(new URL("../fixtures/fake-qoder.mjs", import.meta.url), "utf8");
+  if (process.platform === "win32") {
+    fs.writeFileSync(path.join(bin, "fake-qoder.mjs"), fixtureSrc, "utf8");
+    fs.writeFileSync(path.join(bin, "qoder.cmd"), `@node "%~dp0\\fake-qoder.mjs" %*\r\n`, "utf8");
+  } else {
+    fs.writeFileSync(path.join(bin, "qoder"), "#!/usr/bin/env node\n" + fixtureSrc, { mode: 0o700 });
+  }
   const accountFile = path.join(tmp, "fake-qoder-account");
   vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
   vi.stubEnv("PI_WEB_FAKE_QODER_ACCOUNT", accountFile);

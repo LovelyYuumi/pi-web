@@ -4,6 +4,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { promisify } from "node:util";
 import { isPathInsideDir } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
+import { workspacePathKey } from "../shared/workspace-path.js";
 import type {
   GitChangedFile,
   GitFileDiffResponse,
@@ -112,14 +113,18 @@ export function recordedEditTarget(folder: string, relPath: string): RecordedEdi
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folder, relPath);
   if (relative(folder, rootReal) !== "") throw new ForbiddenPathError("项目目录已改变");
   if (!exists) return undefined;
-  const path = realpathSync.native(join(rootReal, normalizedRel));
-  const lexicalPath = resolve(rootReal, relPath);
+  const rootNative = realpathSync.native(rootReal);
+  const path = realpathSync.native(join(rootNative, normalizedRel));
+  const lexicalPath = resolve(rootNative, relPath);
   let unchangedSince = Infinity;
-  if (lexicalPath === path) {
+  if (workspacePathKey(lexicalPath) === workspacePathKey(path)) {
     unchangedSince = 0;
-    for (let cursor = path; ; cursor = dirname(cursor)) {
+    for (let cursor = path; ; ) {
       unchangedSince = Math.max(unchangedSince, lstatSync(cursor).ctimeMs);
-      if (cursor === rootReal) break;
+      if (workspacePathKey(cursor) === workspacePathKey(rootNative)) break;
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
     }
   }
   return { path, unchangedSince };

@@ -179,6 +179,19 @@ function countTextLines(text: string): number {
   return lines.length;
 }
 
+// On POSIX, JSONL `Date.now()` is integer ms while `ctimeMs` can have sub-ms fractions.
+// On Windows/NTFS, `ctimeMs` uses kernel precise time while V8 `Date.now()` can lag
+// by up to one 15.625ms coarse timer tick (`GetSystemTimeAsFileTime`).
+export function isHistoricalCtimeVerified(
+  recordedAt: number | undefined,
+  unchangedSince: number,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (recordedAt === undefined) return false;
+  const skewMs = platform === "win32" ? 50 : 0;
+  return recordedAt + skewMs >= Math.floor(unchangedSince);
+}
+
 /** Pi's display diff prefixes changed lines with a sign, a line number and a space. */
 function recordedFileChange(tool: string, diff: string | undefined, writeLines?: number): TurnToolCall["fileChange"] {
   if (tool !== "edit" && tool !== "write") return undefined;
@@ -369,7 +382,7 @@ export class TurnAggregator {
       if (!call.fileChange || !call.filePath || workspacePathKey(toolPath(cwd, call.fileChange.groupPath ?? call.filePath)) !== workspacePathKey(absolutePath)) continue;
       const preview = this.editPreviews.get(call);
       const verified = preview?.target ? workspacePathKey(preview.target) === workspacePathKey(target.path)
-        : preview?.recordedAt !== undefined && preview.recordedAt >= target.unchangedSince;
+        : isHistoricalCtimeVerified(preview?.recordedAt, target.unchangedSince);
       if (!preview || !verified) {
         incomplete = true;
         continue;
@@ -421,8 +434,7 @@ export class TurnAggregator {
       if (preview.target) {
         return workspacePathKey(preview.target) === workspacePathKey(verifiedTarget.path);
       }
-      // JSONL message timestamps use integer milliseconds (`Date.now()`), whereas `ctimeMs` can include sub-ms fractions.
-      return preview.recordedAt !== undefined && preview.recordedAt >= Math.floor(verifiedTarget.unchangedSince);
+      return isHistoricalCtimeVerified(preview.recordedAt, verifiedTarget.unchangedSince);
     };
 
     for (const call of turn.toolCalls) {

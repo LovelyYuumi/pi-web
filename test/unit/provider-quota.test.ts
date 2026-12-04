@@ -20,24 +20,51 @@ import {
   selectPrimaryQuotaWindow
 } from "../../src/pi/provider-quota.js";
 import type { ProviderAuthManager } from "../../src/pi/provider-auth.js";
+import { parseQoderCmdShim } from "../../extensions/qoder/cli.mjs";
 import { normalizeQoderQuota, readQoderQuota } from "../../src/pi/qoder-quota.js";
 
 const tempDirs: string[] = [];
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
 describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching", () => {
+  it("extracts JS entrypoints from Windows npm Qoder .cmd shims and ignores non-JS batch scripts", () => {
+    expect(
+      parseQoderCmdShim(
+        "C:\\Users\\runner\\AppData\\Roaming\\npm\\qoder.cmd",
+        `@ECHO off\r\n"%_prog%" "%dp0%\\node_modules\\@qoder-ai\\qodercli\\bundle\\qodercli.js" %*\r\n`
+      )
+    ).toBe("C:\\Users\\runner\\AppData\\Roaming\\npm\\node_modules\\@qoder-ai\\qodercli\\bundle\\qodercli.js");
+    expect(
+      parseQoderCmdShim(
+        "C:\\Temp\\qoder.cmd",
+        `@node "%~dp0\\fake-qoder.mjs" %*\r\n`
+      )
+    ).toBe("C:\\Temp\\fake-qoder.mjs");
+    expect(
+      parseQoderCmdShim(
+        "C:\\Temp\\qoder.cmd",
+        `@ECHO off\r\n"%~dp0\\qoder.exe" %*\r\n`
+      )
+    ).toBeNull();
+  });
+
   it("reads Qoder account Credits without a model prompt and drops account identifiers", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-qoder-quota-"));
     tempDirs.push(tmp);
     const marker = path.join(tmp, "account-marker");
     fs.writeFileSync(marker, "connected");
-    fs.writeFileSync(path.join(tmp, "qoder"), "#!/usr/bin/env node\n" +
-      fs.readFileSync(new URL("../fixtures/fake-qoder.mjs", import.meta.url), "utf8"), { mode: 0o700 });
+    const fixtureSrc = fs.readFileSync(new URL("../fixtures/fake-qoder.mjs", import.meta.url), "utf8");
+    if (process.platform === "win32") {
+      fs.writeFileSync(path.join(tmp, "fake-qoder.mjs"), fixtureSrc, "utf8");
+      fs.writeFileSync(path.join(tmp, "qoder.cmd"), `@node "%~dp0\\fake-qoder.mjs" %*\r\n`, "utf8");
+    } else {
+      fs.writeFileSync(path.join(tmp, "qoder"), "#!/usr/bin/env node\n" + fixtureSrc, { mode: 0o700 });
+    }
     vi.stubEnv("PATH", `${tmp}${path.delimiter}${process.env.PATH}`);
     vi.stubEnv("PI_WEB_FAKE_QODER_ACCOUNT", marker);
     try {

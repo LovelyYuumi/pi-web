@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stripPiImageDimensionNotes, TurnAggregator } from "../../src/server/turn-aggregator.js";
+import { isHistoricalCtimeVerified, stripPiImageDimensionNotes, TurnAggregator } from "../../src/server/turn-aggregator.js";
 import { turnSequence } from "../../web/src/lib/turn-sequence.js";
 
 describe("TurnAggregator", () => {
@@ -517,5 +517,13 @@ describe("TurnAggregator", () => {
     const turn = agg.getTurns()[0]!;
     expect(turn.toolCalls[0]!.fileChange).toEqual({ lines: { added: 3, removed: 0 } });
     expect(turn.toolCalls[1]!.fileChange).toEqual({ lines: { added: 0, removed: 0 } });
+  });
+
+  it("tolerates POSIX sub-ms ctime fractions and Windows NTFS 15.6ms clock granularity in historical verification", () => {
+    expect(isHistoricalCtimeVerified(1000, 1000.9, "darwin")).toBe(true);
+    expect(isHistoricalCtimeVerified(1000, 1015, "linux")).toBe(false);
+    expect(isHistoricalCtimeVerified(1000, 1015.6, "win32")).toBe(true);
+    expect(isHistoricalCtimeVerified(1000, 1100, "win32")).toBe(false);
+    expect(isHistoricalCtimeVerified(undefined, 1000, "win32")).toBe(false);
   });
 });

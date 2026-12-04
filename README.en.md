@@ -166,7 +166,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.5.0** aligns with Pi CLI `1.8.0` and adds full macOS / Linux / Windows support (`@lydell/node-pty` and `install.ps1`), alongside a 14-panel stateful Configuration Workspace (dual global/project scopes, schema validation with secret redaction, and 6-client MCP migration), live & historical turn/session diff review with atomic conflict-checked reverts, a hideable floating Overview card, a unified fullscreen image lightbox, and self-hosted `Inter` / `JetBrains Mono` typography refinements. [Full changelog](CHANGELOG.md)
+**v0.5.1** fixes Windows npm Qoder CLI (`.cmd` shim) detection and Windows NTFS historical turn diff verification, building on **v0.5.0**'s Pi `1.8.0` alignment, 3-OS support, 14-panel Configuration Workspace, turn/session diff review, and unified fullscreen image lightbox. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

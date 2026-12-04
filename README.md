@@ -156,7 +156,7 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 ## 开发、测试与发布
 
-**v0.5.0** 对齐 Pi `1.8.0` 基线并正式支持 macOS / Linux / Windows 三端运行（`@lydell/node-pty` 与 `install.ps1`），带来 14 面板全屏配置中心（双作用域、Schema 校验脱敏与六端 MCP 一键迁移）、轮次与整会话文件变更实时/历史 Diff 审查与安全原子回滚、右上角悬浮「概览」卡、统一全屏图片灯箱预览以及自托管 `Inter` / `JetBrains Mono` 排版重塑。 [更新日志](CHANGELOG.md)
+**v0.5.1** 修复了 Windows 下经 npm 全局安装 Qoder CLI（`.cmd` 包装脚本）的识别问题以及 NTFS 历史轮次文件 Diff 的时钟粒度与短路径校验，延续 **v0.5.0** 对齐 Pi `1.8.0`、三端支持、14 面板配置中心、文件变更审查与全屏图片灯箱的全部特性。 [更新日志](CHANGELOG.md)
 
 ```sh
 npm ci

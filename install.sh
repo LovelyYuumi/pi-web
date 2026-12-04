@@ -52,8 +52,14 @@ if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_W
     API_URL="https://api.github.com/repos/${PI_WEB_REPO}/releases/tags/${RELEASE_TAG}"
   fi
 
+  CURL_API_HEADERS=()
+  GH_API_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -n "$GH_API_TOKEN" ]; then
+    CURL_API_HEADERS=(-H "Authorization: Bearer ${GH_API_TOKEN}")
+  fi
+
   RELEASE_JSON="${TMP_DIR}/release.json"
-  if curl -fsSL --connect-timeout 8 --max-time 15 "$API_URL" -o "$RELEASE_JSON" 2>/dev/null; then
+  if curl -fsSL --connect-timeout 8 --max-time 15 "${CURL_API_HEADERS[@]}" "$API_URL" -o "$RELEASE_JSON" 2>/dev/null; then
     TARBALL_URL="$(node -e '
       const fs = require("node:fs");
       try {
@@ -66,14 +72,31 @@ if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_W
       } catch {}
     ' "$RELEASE_JSON")"
   fi
+
+  if [ -z "$TARBALL_URL" ]; then
+    if [ -n "$RELEASE_TAG" ]; then
+      TARBALL_URL="https://github.com/${PI_WEB_REPO}/releases/download/${RELEASE_TAG}/pi-web-${RELEASE_TAG#v}.tgz"
+    else
+      EFFECTIVE_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --connect-timeout 8 --max-time 15 "https://github.com/${PI_WEB_REPO}/releases/latest" 2>/dev/null || true)"
+      if [[ "$EFFECTIVE_URL" =~ /releases/tag/([^/?#]+)$ ]]; then
+        FALLBACK_TAG="${BASH_REMATCH[1]}"
+        FALLBACK_VER="${FALLBACK_TAG#v}"
+        if [ -n "$FALLBACK_VER" ]; then
+          TARBALL_URL="https://github.com/${PI_WEB_REPO}/releases/download/${FALLBACK_TAG}/pi-web-${FALLBACK_VER}.tgz"
+        fi
+      fi
+    fi
+  fi
 fi
 
 TARBALL_PATH=""
 if [ -n "$TARBALL_URL" ]; then
   TARBALL_PATH="${TMP_DIR}/pi-web.tgz"
   info "Downloading release package from ${TARBALL_URL}..."
-  curl -fL --progress-bar "$TARBALL_URL" -o "$TARBALL_PATH"
-  if [ -z "$RELEASE_TAG" ] && ! tar -xOzf "$TARBALL_PATH" package/package.json | node -e '
+  if ! curl -fL --progress-bar "$TARBALL_URL" -o "$TARBALL_PATH"; then
+    warn "Could not download the prebuilt release package. Falling back to a source build."
+    TARBALL_PATH=""
+  elif [ -z "$RELEASE_TAG" ] && ! tar -xOzf "$TARBALL_PATH" package/package.json | node -e '
     try {
       const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
       process.exitCode = typeof pkg.bin?.piw === "string" ? 0 : 1;

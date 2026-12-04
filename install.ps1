@@ -38,17 +38,63 @@ try {
     $TarballPath = ''
     if (-not $ForceSource -and ($ReleaseTag -or $Ref -eq 'main')) {
         $ApiUrl = if ($ReleaseTag) { "https://api.github.com/repos/$Repo/releases/tags/$ReleaseTag" } else { "https://api.github.com/repos/$Repo/releases/latest" }
+        $ApiHeaders = @{ 'User-Agent' = 'pi-web-installer' }
+        $GhToken = if ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN.Trim() } elseif ($env:GH_TOKEN) { $env:GH_TOKEN.Trim() } else { '' }
+        if ($GhToken) {
+            $ApiHeaders['Authorization'] = "Bearer $GhToken"
+        }
+
+        $TarballUrl = ''
         try {
-            $Release = Invoke-RestMethod -Uri $ApiUrl -Headers @{ 'User-Agent' = 'pi-web-installer' } -TimeoutSec 15
+            $Release = Invoke-RestMethod -Uri $ApiUrl -Headers $ApiHeaders -TimeoutSec 15
             $Asset = $Release.assets | Where-Object { $_.name -match '^pi-web-.*\.tgz$' } | Select-Object -First 1
-            if ($Asset) {
-                $TarballPath = Join-Path $TmpDir 'pi-web.tgz'
-                Info "Downloading release package from $($Asset.browser_download_url)..."
-                Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TarballPath -UseBasicParsing
+            if ($Asset -and $Asset.browser_download_url) {
+                $TarballUrl = $Asset.browser_download_url
             }
         } catch {
-            Warn "Could not read the release metadata ($($_.Exception.Message)). Falling back to a source build."
-            $TarballPath = ''
+            $TarballUrl = ''
+        }
+
+        if (-not $TarballUrl) {
+            if ($ReleaseTag) {
+                $TarballUrl = "https://github.com/$Repo/releases/download/$ReleaseTag/pi-web-$($ReleaseTag.TrimStart('v')).tgz"
+            } else {
+                try {
+                    $Req = [System.Net.HttpWebRequest]::Create("https://github.com/$Repo/releases/latest")
+                    $Req.Method = 'HEAD'
+                    $Req.AllowAutoRedirect = $false
+                    $Req.UserAgent = 'pi-web-installer'
+                    $Req.Timeout = 15000
+                    $Resp = $Req.GetResponse()
+                    try {
+                        $Loc = $Resp.Headers['Location']
+                        if ($Loc -and $Loc -match '/releases/tag/([^/?#]+)$') {
+                            $FallbackTag = $Matches[1]
+                            $FallbackVer = $FallbackTag.TrimStart('v')
+                            if ($FallbackVer) {
+                                $TarballUrl = "https://github.com/$Repo/releases/download/$FallbackTag/pi-web-$FallbackVer.tgz"
+                            }
+                        }
+                    } finally {
+                        if ($Resp) { $Resp.Close() }
+                    }
+                } catch {
+                    $TarballUrl = ''
+                }
+            }
+        }
+
+        if ($TarballUrl) {
+            try {
+                $TarballPath = Join-Path $TmpDir 'pi-web.tgz'
+                Info "Downloading release package from $TarballUrl..."
+                Invoke-WebRequest -Uri $TarballUrl -OutFile $TarballPath -UseBasicParsing
+            } catch {
+                Warn "Could not download the release package ($($_.Exception.Message)). Falling back to a source build."
+                $TarballPath = ''
+            }
+        } else {
+            Warn 'Could not resolve the latest release metadata. Falling back to a source build.'
         }
     }
 

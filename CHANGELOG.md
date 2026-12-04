@@ -4,6 +4,13 @@
 
 ## 未发布
 
+## [0.6.1] - 2026-12-04
+
+### 修复
+
+- 修复 `piw update` 在共享出口 IP 下触发 GitHub API 匿名限流返回 `HTTP 403` 的问题：自动携带环境变量 `GITHUB_TOKEN` / `GH_TOKEN`（仅发送给 `api.github.com`）；遇到 `403` / `429` / `5xx` 或 API 网络不可达时，自动降级通过 `github.com/<repo>/releases/latest` 的 `302` 重定向提取最新版本号与 `.tgz` 下载链接（不消耗 API 配额），并在真正失败时输出限流原因、预计重置时间及 `GITHUB_TOKEN` 提示。
+- 同步优化 [`install.sh`](install.sh) 与 [`install.ps1`](install.ps1)：支持 `GITHUB_TOKEN` / `GH_TOKEN` 认证与 `releases/latest` 重定向免限流降级，预构建包不可达时安全回退源码构建，不再因安装脚本严格模式直接中止。
+
 ## [0.6.0] - 2026-12-04
 
 ### 新增

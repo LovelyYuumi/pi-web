@@ -4,7 +4,144 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { c, renderBanner, renderCard } from "./format.js";
 
-const DEFAULT_RELEASE_API = "https://api.github.com/repos/LovelyYuumi/pi-web/releases/latest";
+const DEFAULT_REPO = "LovelyYuumi/pi-web";
+const DEFAULT_RELEASE_API = `https://api.github.com/repos/${DEFAULT_REPO}/releases/latest`;
+
+export interface CheckLatestReleaseOptions {
+  webLatestUrl?: string | null;
+  githubToken?: string | null;
+}
+
+export function resolveGitHubToken(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.GITHUB_TOKEN?.trim() || env.GH_TOKEN?.trim() || undefined;
+}
+
+export function buildGitHubApiHeaders(
+  currentVersion: string,
+  apiUrl: string,
+  token = resolveGitHubToken()
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": `pi-web/${currentVersion}`
+  };
+  if (token) {
+    try {
+      if (new URL(apiUrl).hostname === "api.github.com") {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      // Ignore malformed URLs and avoid leaking tokens.
+    }
+  }
+  return headers;
+}
+
+function deriveWebLatestUrl(apiUrl: string, override?: string | null): string | undefined {
+  if (override === null) return undefined;
+  if (typeof override === "string" && override.trim()) return override.trim();
+  const m = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases\/latest\/?$/i.exec(apiUrl.trim());
+  return m ? `https://github.com/${m[1]}/releases/latest` : undefined;
+}
+
+function formatApiFailure(status: number, headers: Headers, bodyText: string): string {
+  let apiMessage = "";
+  const trimmed = bodyText.trim();
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed) as { message?: unknown };
+      if (typeof parsed.message === "string") apiMessage = parsed.message.trim();
+    } catch {
+      apiMessage = trimmed;
+    }
+  }
+  if (apiMessage.length > 160) apiMessage = `${apiMessage.slice(0, 157)}...`;
+
+  const remaining = headers.get("x-ratelimit-remaining");
+  const resetSec = Number(headers.get("x-ratelimit-reset"));
+  const isRateLimit =
+    status === 429 || (status === 403 && (remaining === "0" || /rate limit/i.test(apiMessage)));
+
+  if (isRateLimit) {
+    const resetHint =
+      Number.isFinite(resetSec) && resetSec > 0
+        ? `（预计 ${new Date(resetSec * 1000).toLocaleTimeString()} 重置）`
+        : "";
+    return `检查更新失败（GitHub API 返回 HTTP ${status}，已触发匿名请求限流${resetHint}；可设置 GITHUB_TOKEN 或 GH_TOKEN 环境变量后重试）。`;
+  }
+  if (apiMessage) {
+    return `检查更新失败（GitHub API 返回 HTTP ${status}：${apiMessage}）。`;
+  }
+  return `检查更新失败（GitHub API 返回 HTTP ${status}）。`;
+}
+
+async function fetchLatestReleaseViaWebRedirect(
+  currentVersion: string,
+  webLatestUrl: string
+): Promise<UpdateCheckResult | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(webLatestUrl, {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": `pi-web/${currentVersion}`
+      }
+    });
+    res.body?.cancel().catch(() => {});
+
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    const targetHref = location ? new URL(location, webLatestUrl).href : res.ok ? res.url : null;
+    if (!targetHref) return null;
+
+    const targetUrl = new URL(targetHref);
+    const tagMatch = /\/releases\/tag\/([^/?#]+)$/.exec(targetUrl.pathname);
+    if (!tagMatch) {
+      if (/\/releases\/?$/.test(targetUrl.pathname)) {
+        return {
+          status: "no_release",
+          currentVersion,
+          message: "GitHub 仓库尚未发布正式 Release 版本。"
+        };
+      }
+      return null;
+    }
+
+    const tagName = decodeURIComponent(tagMatch[1]!);
+    const latestVersion = tagName.replace(/^v/, "");
+    if (!latestVersion) return null;
+
+    const releasesBase = `${targetUrl.origin}${targetUrl.pathname.replace(/\/tag\/[^/?#]+$/, "")}`;
+    const tarballAssetUrl = `${releasesBase}/download/${encodeURIComponent(tagName)}/pi-web-${latestVersion}.tgz`;
+    const release: ReleaseInfo = {
+      tagName,
+      version: latestVersion,
+      htmlUrl: targetUrl.href,
+      tarballAssetUrl
+    };
+
+    if (compareSemver(latestVersion, currentVersion) > 0) {
+      return {
+        status: "update_available",
+        currentVersion,
+        latestVersion,
+        release
+      };
+    }
+    return {
+      status: "up_to_date",
+      currentVersion,
+      latestVersion,
+      release
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface ReleaseInfo {
   tagName: string;
@@ -58,8 +195,11 @@ export function detectInstallMethod(rootDir = getPackageRoot()): "git" | "npm-gl
 
 export async function checkLatestRelease(
   currentVersion: string,
-  apiUrl = process.env.PI_WEB_UPDATE_API_URL?.trim() || DEFAULT_RELEASE_API
+  apiUrl = process.env.PI_WEB_UPDATE_API_URL?.trim() || DEFAULT_RELEASE_API,
+  options?: CheckLatestReleaseOptions
 ): Promise<UpdateCheckResult> {
+  const webLatestUrl = deriveWebLatestUrl(apiUrl, options?.webLatestUrl);
+  const token = options?.githubToken === null ? undefined : (options?.githubToken ?? resolveGitHubToken());
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
 
@@ -67,12 +207,13 @@ export async function checkLatestRelease(
   try {
     res = await fetch(apiUrl, {
       signal: controller.signal,
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": `pi-web/${currentVersion}`
-      }
+      headers: buildGitHubApiHeaders(currentVersion, apiUrl, token)
     });
   } catch (err) {
+    if (webLatestUrl) {
+      const fallback = await fetchLatestReleaseViaWebRedirect(currentVersion, webLatestUrl);
+      if (fallback) return fallback;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`无法连接 GitHub 检查更新：${msg}`);
   } finally {
@@ -88,7 +229,12 @@ export async function checkLatestRelease(
   }
 
   if (!res.ok) {
-    throw new Error(`检查更新失败（GitHub API 返回 HTTP ${res.status}）。`);
+    const bodyText = await res.text().catch(() => "");
+    if ((res.status === 403 || res.status === 429 || res.status >= 500) && webLatestUrl) {
+      const fallback = await fetchLatestReleaseViaWebRedirect(currentVersion, webLatestUrl);
+      if (fallback) return fallback;
+    }
+    throw new Error(formatApiFailure(res.status, res.headers, bodyText));
   }
 
   const data = (await res.json()) as {

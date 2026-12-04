@@ -544,6 +544,9 @@ export function App() {
   }, [osDark]);
 
   const workbenchDirtyRef = useRef(false);
+  const handleWorkbenchDirtyChange = useCallback((dirty: boolean) => {
+    workbenchDirtyRef.current = dirty;
+  }, []);
   const confirmDiscardWorkbenchEdits = useCallback((): boolean => {
     if (!workbenchDirtyRef.current) return true;
     return window.confirm(uiText("右侧工作台有未保存的文件修改，确定放弃修改并继续吗？"));
@@ -1884,9 +1887,7 @@ export function App() {
             canMaximize={!phoneLayout}
             onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
-            onDirtyStateChange={(dirty) => {
-              workbenchDirtyRef.current = dirty;
-            }}
+            onDirtyStateChange={handleWorkbenchDirtyChange}
             onPreviewImages={openImageLightbox}
           />
         </>

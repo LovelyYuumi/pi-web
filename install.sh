@@ -42,8 +42,25 @@ if [ "$NODE_OK" != "1" ]; then
 fi
 info "Node.js v${NODE_VERSION} detected."
 
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-studio-install.XXXXXX")"
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP_DIR="$(mktemp -d "${TMP_BASE%/}/pi-studio-install.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+fetch_github_api() {
+  local api_url="$1"
+  local out_file="$2"
+  local token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -n "$token" ]; then
+    curl -fsSL --connect-timeout 8 --max-time 15 \
+      -H "Accept: application/vnd.github+json" \
+      -H "Authorization: Bearer ${token}" \
+      "$api_url" -o "$out_file" 2>/dev/null
+  else
+    curl -fsSL --connect-timeout 8 --max-time 15 \
+      -H "Accept: application/vnd.github+json" \
+      "$api_url" -o "$out_file" 2>/dev/null
+  fi
+}
 
 TARBALL_URL=""
 if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_WEB_REF" = "main" ]; }; then
@@ -52,14 +69,8 @@ if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_W
     API_URL="https://api.github.com/repos/${PI_WEB_REPO}/releases/tags/${RELEASE_TAG}"
   fi
 
-  CURL_API_HEADERS=()
-  GH_API_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
-  if [ -n "$GH_API_TOKEN" ]; then
-    CURL_API_HEADERS=(-H "Authorization: Bearer ${GH_API_TOKEN}")
-  fi
-
   RELEASE_JSON="${TMP_DIR}/release.json"
-  if curl -fsSL --connect-timeout 8 --max-time 15 "${CURL_API_HEADERS[@]}" "$API_URL" -o "$RELEASE_JSON" 2>/dev/null; then
+  if fetch_github_api "$API_URL" "$RELEASE_JSON"; then
     TARBALL_URL="$(node -e '
       const fs = require("node:fs");
       try {
@@ -78,7 +89,10 @@ if [ "${PI_WEB_FORCE_SOURCE:-0}" != "1" ] && { [ -n "$RELEASE_TAG" ] || [ "$PI_W
       TARBALL_URL="https://github.com/${PI_WEB_REPO}/releases/download/${RELEASE_TAG}/pi-web-${RELEASE_TAG#v}.tgz"
     else
       EFFECTIVE_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --connect-timeout 8 --max-time 15 "https://github.com/${PI_WEB_REPO}/releases/latest" 2>/dev/null || true)"
-      if [[ "$EFFECTIVE_URL" =~ /releases/tag/([^/?#]+)$ ]]; then
+      if [ -z "$EFFECTIVE_URL" ]; then
+        EFFECTIVE_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' --connect-timeout 8 --max-time 15 "https://github.com/${PI_WEB_REPO}/releases/latest" 2>/dev/null || true)"
+      fi
+      if [[ "$EFFECTIVE_URL" =~ /releases/tag/([^/?#]+)/?$ ]]; then
         FALLBACK_TAG="${BASH_REMATCH[1]}"
         FALLBACK_VER="${FALLBACK_TAG#v}"
         if [ -n "$FALLBACK_VER" ]; then

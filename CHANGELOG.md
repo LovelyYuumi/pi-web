@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 修复
+
+- 修复 [`install.sh`](install.sh) 在 macOS 自带 GNU Bash 3.2 + `set -u` 下未设置 `GITHUB_TOKEN`/`GH_TOKEN` 时展开空数组 `CURL_API_HEADERS[@]: unbound variable` 报错中止的问题（改用无数组辅助函数，并在 `releases/latest` 重定向探测不支持 `HEAD` 时回退 `GET`），新增基于真实 `/bin/bash` 运行环境的自动化回归测试 [`install-script.test.ts`](test/unit/install-script.test.ts)。
+
 ## [0.7.0] - 2026-12-04
 
 ### 新增

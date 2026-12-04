@@ -382,6 +382,56 @@ export function abortSession(sessionKey: string): Promise<{ ok: boolean; cleared
   });
 }
 
+export function stopSessionGoal(sessionKey: string): Promise<{ ok: boolean; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/goal-stop`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function exportSessionRaw(sessionKey: string): Promise<{ filename: string; markdown: string }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/export-raw`);
+}
+
+export function exportHistoricalSessionRaw(
+  projectId: string,
+  session: HistoricalSessionMeta
+): Promise<{ filename: string; markdown: string }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/export-raw`, {
+    method: "POST",
+    body: JSON.stringify({
+      sessionId: session.sessionId,
+      folderId: session.folderId,
+      fileName: session.fileName
+    })
+  });
+}
+
+export function saveSessionExport(
+  sessionKey: string,
+  payload: { markdown: string; turnId?: string; relPath?: string; filename?: string }
+): Promise<{ ok: boolean; relPath: string; absPath: string; sizeBytes: number; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/export-save`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+/** Triggers a browser download for a generated Markdown export string. */
+export function downloadMarkdownFile(filename: string, markdown: string): void {
+  const safeName = filename.endsWith(".md") ? filename : `${filename}.md`;
+  const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = safeName;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function promoteFollowUp(sessionKey: string, id: string): Promise<{ ok: boolean }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/promote-follow-up`, {
     method: "POST", body: JSON.stringify({ id })

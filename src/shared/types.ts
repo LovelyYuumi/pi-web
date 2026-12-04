@@ -338,13 +338,32 @@ export interface TurnRevertResponse {
   sessionFileChanges?: SessionFileChangeSummary[];
 }
 
+export interface TurnExportMeta {
+  mode: "handoff" | "raw";
+  filename?: string;
+  savedRelPath?: string;
+}
+
+export interface GoalModeState {
+  active: boolean;
+  goal: string;
+  round: number;
+  maxRounds: number;
+  startedAt: number;
+  updatedAt: number;
+  status: "running" | "completed" | "blocked" | "stopped" | "max_rounds" | "error";
+  summary?: string;
+  verification?: string;
+  reason?: string;
+}
+
 export interface Turn {
   id: string;
   userMessage: {
     text: string;
     images?: ImageContent[];
     timestamp: number;
-    kind?: "user" | "command" | "custom" | "compaction" | "branch_summary";
+    kind?: "user" | "command" | "custom" | "compaction" | "branch_summary" | "goal_continue";
   };
   status: TurnStatus;
   assistantText: string;
@@ -352,6 +371,8 @@ export interface Turn {
   thinkingBlocks: TurnThinkingBlock[];
   toolCalls: TurnToolCall[];
   fileChanges?: TurnFileChangeSummary[];
+  goalMeta?: { round: number; maxRounds: number; goal?: string };
+  exportMeta?: TurnExportMeta;
   summaryLabel: string;
   liveStatusText: string;
   errorMessage?: string;
@@ -938,6 +959,9 @@ export interface ContextFileEntry {
   effective: boolean;
   sizeBytes: number;
   trustGated: boolean;
+  isSymlink?: boolean;
+  symlinkTarget?: string;
+  symlinkBlockedReason?: string;
   note?: string;
 }
 

@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, basename } from "node:path";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type { ContextFileContent, ContextFileEntry, ContextFilesPayload } from "../shared/types.js";
-import { assertNoSymlinkEscape, isSymlinkPath } from "./path-guard.js";
+import { assertNoSymlinkEscape, isSymlinkPath, resolveAllowedGlobalContextSymlink } from "./path-guard.js";
 import { resolveAgentDir } from "./discovery.js";
 
 const MAX_CONTEXT_BYTES = 512 * 1024;
@@ -18,11 +18,20 @@ function canonicalPath(p: string): string {
   }
 }
 
+function safeFileStat(p: string): { exists: boolean; sizeBytes: number } {
+  try {
+    const st = statSync(p);
+    return { exists: true, sizeBytes: st.isFile() ? st.size : 0 };
+  } catch {
+    return { exists: false, sizeBytes: 0 };
+  }
+}
+
 function resolveAllowedContextFile(
   fileId: string,
   agentDirOverride?: string,
   projectCwd?: string
-): ContextFileEntry {
+): { entry: ContextFileEntry; writePath: string } {
   const entries = listContextFiles(agentDirOverride, projectCwd).files;
   const found = entries.find((e) => e.id === fileId);
   if (!found) {
@@ -30,13 +39,13 @@ function resolveAllowedContextFile(
   }
   const agentDir = resolveAgentDir(agentDirOverride);
   if (found.scope === "global") {
-    assertNoSymlinkEscape(found.path, agentDir);
-    return found;
+    const { realPath } = resolveAllowedGlobalContextSymlink(found.path, agentDir);
+    return { entry: found, writePath: realPath };
   }
   if (found.scope === "project") {
     if (!projectCwd) throw new Error("目标文件超出允许的作用域路径");
     assertNoSymlinkEscape(found.path, resolve(projectCwd));
-    return found;
+    return { entry: found, writePath: found.path };
   }
   // Ancestor AGENTS/CLAUDE file: never traverse symlinks and verify basename + containment.
   if (!projectCwd) throw new Error("目标文件超出允许的作用域路径");
@@ -51,7 +60,64 @@ function resolveAllowedContextFile(
   ) {
     throw new Error("目标文件超出允许的作用域路径");
   }
-  return found;
+  return { entry: found, writePath: found.path };
+}
+
+function buildGlobalContextEntry(options: {
+  agentDir: string;
+  name: string;
+  kind: "agents" | "system";
+  note?: string;
+  winnerPicked?: boolean;
+}): { entry: ContextFileEntry; pickedWinner: boolean } {
+  const p = join(options.agentDir, options.name);
+  const symlink = isSymlinkPath(p);
+  let exists = false;
+  let sizeBytes = 0;
+  let symlinkTarget: string | undefined;
+  let symlinkBlockedReason: string | undefined;
+
+  if (symlink) {
+    try {
+      const resolved = resolveAllowedGlobalContextSymlink(p, options.agentDir);
+      symlinkTarget = resolved.realPath;
+      const st = safeFileStat(resolved.realPath);
+      exists = st.exists;
+      sizeBytes = st.sizeBytes;
+    } catch (err) {
+      symlinkBlockedReason = err instanceof Error ? err.message : "符号链接受限";
+      exists = existsSync(p);
+      sizeBytes = 0;
+    }
+  } else {
+    const st = safeFileStat(p);
+    exists = st.exists;
+    sizeBytes = st.sizeBytes;
+  }
+
+  const effective =
+    options.kind === "system"
+      ? exists && !symlinkBlockedReason
+      : exists && !symlinkBlockedReason && !options.winnerPicked;
+
+  return {
+    pickedWinner: Boolean(effective || (options.kind === "agents" && exists && !options.winnerPicked)),
+    entry: {
+      id: `global:${options.name}`,
+      kind: options.kind,
+      scope: "global",
+      name: options.name,
+      path: p,
+      exists,
+      effective,
+      sizeBytes,
+      trustGated: false,
+      ...(symlink ? { isSymlink: true } : {}),
+      ...(symlinkTarget ? { symlinkTarget } : {}),
+      ...(symlinkBlockedReason ? { symlinkBlockedReason } : {}),
+      note: options.note
+    }
+  };
 }
 
 /**
@@ -62,27 +128,19 @@ export function listContextFiles(agentDirOverride?: string, projectCwd?: string)
   const agentDir = resolveAgentDir(agentDirOverride);
   const files: ContextFileEntry[] = [];
 
-  // 1. Global agentDir AGENTS/CLAUDE (no trust gate).
+  // 1. Global agentDir AGENTS/CLAUDE (no trust gate; supports safe global symlinks inside $HOME).
   let globalWinnerPicked = false;
   for (const name of CONTEXT_FILENAMES) {
-    const p = join(agentDir, name);
-    const exists = existsSync(p);
-    const st = exists ? statSync(p) : null;
-    if (exists || name === "AGENTS.md") {
-      const effective = exists && !globalWinnerPicked;
-      if (effective) globalWinnerPicked = true;
-      files.push({
-        id: `global:${name}`,
-        kind: "agents",
-        scope: "global",
-        name,
-        path: p,
-        exists,
-        effective,
-        sizeBytes: st?.isFile() ? st.size : 0,
-        trustGated: false,
-        note: name === "AGENTS.override.md" ? "存在时覆盖同级 AGENTS.md" : undefined
-      });
+    const built = buildGlobalContextEntry({
+      agentDir,
+      name,
+      kind: "agents",
+      note: name === "AGENTS.override.md" ? "存在时覆盖同级 AGENTS.md" : undefined,
+      winnerPicked: globalWinnerPicked
+    });
+    if (built.entry.exists || built.entry.isSymlink || name === "AGENTS.md") {
+      if (built.pickedWinner) globalWinnerPicked = true;
+      files.push(built.entry);
     }
   }
 
@@ -109,8 +167,8 @@ export function listContextFiles(agentDirOverride?: string, projectCwd?: string)
         const p = join(dir, name);
         const exists = existsSync(p);
         if (!exists && !(isCwd && name === "AGENTS.md")) continue;
-        const st = exists ? statSync(p) : null;
-        const effective = exists && !winnerPicked;
+        const st = safeFileStat(p);
+        const effective = st.exists && !winnerPicked;
         if (effective) winnerPicked = true;
         files.push({
           id: isCwd ? `project:${name}` : `ancestor:${idx}:${name}`,
@@ -120,7 +178,7 @@ export function listContextFiles(agentDirOverride?: string, projectCwd?: string)
           path: p,
           exists,
           effective,
-          sizeBytes: st?.isFile() ? st.size : 0,
+          sizeBytes: st.sizeBytes,
           trustGated: false,
           note: isCwd
             ? "当前项目上下文（无需 trust.json 即可加载）"
@@ -132,32 +190,26 @@ export function listContextFiles(agentDirOverride?: string, projectCwd?: string)
 
   // 3. SYSTEM.md & APPEND_SYSTEM.md (global + project .pi/; project .pi/SYSTEM*.md IS trust-gated).
   for (const name of ["SYSTEM.md", "APPEND_SYSTEM.md"] as const) {
-    const gp = join(agentDir, name);
-    const gExists = existsSync(gp);
-    files.push({
-      id: `global:${name}`,
-      kind: "system",
-      scope: "global",
-      name,
-      path: gp,
-      exists: gExists,
-      effective: gExists,
-      sizeBytes: gExists && statSync(gp).isFile() ? statSync(gp).size : 0,
-      trustGated: false,
-      note: name === "SYSTEM.md" ? "替换 Pi 默认系统提示词（全局）" : "追加到 Pi 系统提示词末尾（全局）"
-    });
+    files.push(
+      buildGlobalContextEntry({
+        agentDir,
+        name,
+        kind: "system",
+        note: name === "SYSTEM.md" ? "替换 Pi 默认系统提示词（全局）" : "追加到 Pi 系统提示词末尾（全局）"
+      }).entry
+    );
     if (projectCwd) {
       const pp = join(canonicalPath(projectCwd), ".pi", name);
-      const pExists = existsSync(pp);
+      const st = safeFileStat(pp);
       files.push({
         id: `project:${name}`,
         kind: "system",
         scope: "project",
         name: `.pi/${name}`,
         path: pp,
-        exists: pExists,
-        effective: pExists,
-        sizeBytes: pExists && statSync(pp).isFile() ? statSync(pp).size : 0,
+        exists: existsSync(pp),
+        effective: st.exists,
+        sizeBytes: st.sizeBytes,
         trustGated: true,
         note: name === "SYSTEM.md" ? "替换系统提示词（项目级，受 trust.json 门禁）" : "追加到系统提示词末尾（项目级，受 trust.json 门禁）"
       });
@@ -172,15 +224,15 @@ export function readContextFile(
   agentDirOverride?: string,
   projectCwd?: string
 ): ContextFileContent {
-  const entry = resolveAllowedContextFile(fileId, agentDirOverride, projectCwd);
-  if (!entry.exists) {
+  const { entry, writePath } = resolveAllowedContextFile(fileId, agentDirOverride, projectCwd);
+  if (!entry.exists && !entry.isSymlink) {
     return { entry, content: "" };
   }
-  const st = statSync(entry.path);
+  const st = statSync(writePath);
   if (st.size > MAX_CONTEXT_BYTES) {
     throw new Error("上下文文件超过 512 KiB 在线编辑限制");
   }
-  return { entry, content: readFileSync(entry.path, "utf8") };
+  return { entry, content: readFileSync(writePath, "utf8") };
 }
 
 export function writeContextFile(
@@ -189,12 +241,13 @@ export function writeContextFile(
   agentDirOverride?: string,
   projectCwd?: string
 ): ContextFileContent {
-  const entry = resolveAllowedContextFile(fileId, agentDirOverride, projectCwd);
+  const { writePath } = resolveAllowedContextFile(fileId, agentDirOverride, projectCwd);
   if (Buffer.byteLength(content, "utf8") > MAX_CONTEXT_BYTES) {
     throw new Error("文件内容不能超过 512 KiB");
   }
-  const parent = dirname(entry.path);
+  const existingMode = existsSync(writePath) ? (statSync(writePath).mode & 0o777) : 0o644;
+  const parent = dirname(writePath);
   if (!existsSync(parent)) mkdirSync(parent, { recursive: true, mode: 0o700 });
-  writeAtomicSecure(entry.path, content);
+  writeAtomicSecure(writePath, content, { mode: existingMode });
   return readContextFile(fileId, agentDirOverride, projectCwd);
 }

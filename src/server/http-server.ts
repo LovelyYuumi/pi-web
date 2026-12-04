@@ -1432,6 +1432,34 @@ export class PiWebHttpServer {
       return;
     }
 
+    const projectExportMatch = /^\/api\/projects\/([a-f0-9]+)\/sessions\/export-raw$/.exec(path);
+    if (projectExportMatch && method === "POST") {
+      const projectId = projectExportMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      const body = await readJsonBody(req);
+      const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
+      const folderId = typeof body.folderId === "string" ? body.folderId : undefined;
+      const fileName = typeof body.fileName === "string" ? body.fileName : undefined;
+      if (!sessionId && !fileName) {
+        sendJson(res, 400, { error: "缺少会话标识参数。" });
+        return;
+      }
+      try {
+        const exported = this.options.runtimes.exportHistoricalSessionRaw(
+          projectId,
+          sessionId || fileName || "",
+          fileName ? { folderId, fileName } : undefined
+        );
+        sendJson(res, 200, exported);
+      } catch (err) {
+        sendJson(res, 404, { error: err instanceof Error ? err.message : "导出会话记录失败" });
+      }
+      return;
+    }
+
     const sessionTurnActionMatch = /^\/api\/sessions\/([^/]+)\/turns\/([^/]+)\/(diff|revert)$/.exec(path);
     if (sessionTurnActionMatch) {
       const sessionKey = decodeURIComponent(sessionTurnActionMatch[1]!);
@@ -1668,6 +1696,36 @@ export class PiWebHttpServer {
       if (action === "abort" && method === "POST") {
         const cleared = await runtime.abortAndClearQueue();
         sendJson(res, 200, { ok: true, cleared });
+        return;
+      }
+
+      if (action === "goal-stop" && method === "POST") {
+        await runtime.stopGoal();
+        sendJson(res, 200, { ok: true, snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "export-raw" && method === "GET") {
+        sendJson(res, 200, runtime.exportRawMarkdown());
+        return;
+      }
+
+      if (action === "export-save" && method === "POST") {
+        const body = await readJsonBody(req);
+        const markdown = typeof body.markdown === "string" ? body.markdown : "";
+        if (!markdown.trim()) {
+          sendJson(res, 400, { error: "导出内容不能为空" });
+          return;
+        }
+        const turnId = typeof body.turnId === "string" ? body.turnId : undefined;
+        const relPath = typeof body.relPath === "string" ? body.relPath : undefined;
+        const filename = typeof body.filename === "string" ? body.filename : undefined;
+        try {
+          const saved = runtime.saveExportMarkdown(markdown, { turnId, relPath, filename });
+          sendJson(res, 200, { ok: true, ...saved, snapshot: runtime.getSnapshot() });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "保存导出文件失败" });
+        }
         return;
       }
 

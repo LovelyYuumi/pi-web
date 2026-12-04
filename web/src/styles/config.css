@@ -2514,6 +2514,14 @@ dialog.cfg-import-dialog::backdrop {
   }
 }
 
+.cfg-symlink-target-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cfg-back-btn,
   .cfg-nav-search,

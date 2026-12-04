@@ -1,7 +1,7 @@
 import { uiText } from "../lib/i18n";
-import { render, type RefObject } from "preact";
+import { render, type ComponentChildren, type RefObject } from "preact";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { GRILL_ME_COMMAND, IMAGE_COMMAND } from "@shared/prompt-invocations";
+import { EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND } from "@shared/prompt-invocations";
 import type {
   ExtensionDialogRequest,
   ExtensionDialogResponsePayload,
@@ -64,6 +64,7 @@ interface ComposerProps {
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
+  goalBanner?: ComponentChildren;
 }
 
 export function Composer(props: ComposerProps) {
@@ -147,6 +148,7 @@ function SessionComposer({
   onCompact,
   onOpenModelSettings,
   onPreviewImages,
+  goalBanner,
   streamingMode,
   onToggleStreamingMode
 }: ComposerProps & {
@@ -300,12 +302,22 @@ function SessionComposer({
     if (!slashMatch) return;
     const image = `/${cmdName}` === IMAGE_COMMAND;
     const grillMe = `/${cmdName}` === GRILL_ME_COMMAND;
+    const goal = `/${cmdName}` === GOAL_COMMAND;
+    const exportCmd = `/${cmdName}` === EXPORT_COMMAND;
     const skill = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : undefined;
-    if (image || grillMe || (skill && skills.has(skill))) {
+    if (image || grillMe || goal || exportCmd || (skill && skills.has(skill))) {
       const next = insertPromptTag(
         prompt,
         slashMatch,
-        image ? { kind: "image" } : grillMe ? { kind: "grill-me" } : { kind: "skill", name: skill! }
+        image
+          ? { kind: "image" }
+          : grillMe
+            ? { kind: "grill-me" }
+            : goal
+              ? { kind: "goal" }
+              : exportCmd
+                ? { kind: "export" }
+                : { kind: "skill", name: skill! }
       );
       replaceDraftAndFocus(next.prompt, next.caret);
       return;
@@ -416,11 +428,18 @@ function SessionComposer({
     selection.current = { start: 0, end: 0 };
     setCursorPos(0);
     setDismissedTriggerKey(null);
+    const trimmedMsg = promptMessage(drafts.get(sessionKey).prompt).trim();
+    const isImmediateLocalSlash =
+      /^\/goal\s+(?:stop|cancel|status|_preserve)\s*$/i.test(trimmedMsg) ||
+      (/^\/export(?=\s|$)/i.test(trimmedMsg) && /(?:^|\s)--raw(?=\s|$)/.test(trimmedMsg));
+    const supportsStreamingMode =
+      !isImmediateLocalSlash &&
+      (draft.skill || draft.grillMe || draft.goal || draft.exportMode || !trimmedMsg.startsWith("/"));
     await drafts.send(sessionKey, (message, attached) =>
       onSend({
         message,
         images: attached.length > 0 ? attached : undefined,
-        streamingBehavior: isStreaming && (draft.skill || draft.grillMe || !message.trim().startsWith("/")) ? streamingMode : undefined
+        streamingBehavior: isStreaming && supportsStreamingMode ? streamingMode : undefined
       })
     );
   };
@@ -515,18 +534,22 @@ function SessionComposer({
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
   const canSend = !disabled && !isGeneratingImage && !reading && !sending && !modelMismatch && canSubmitPrompt
-    && (draft.image || Boolean(draft.grillMe || draft.skill || draft.body.trim()) || images.length > 0);
+    && (draft.image || Boolean(draft.grillMe || draft.goal || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0);
   const placeholder = draft.image
     ? uiText("描述想生成的图片…")
     : draft.grillMe
       ? uiText("描述你想澄清的需求或直接发送开始访谈…")
-      : draft.skill
-        ? uiText("补充技能要求…")
-        : isStreaming
-          ? uiText("继续追问或补充任务要求…")
-          : commands.length
-            ? uiText("描述任务，或输入 / 查找命令…")
-            : uiText("描述你想完成的任务…");
+      : draft.goal
+        ? uiText("描述希望自主推进并验收的目标（可选 --max-rounds N）…")
+        : draft.exportMode
+          ? uiText("可选补充交接侧重点或 --raw / --save，直接发送生成导出…")
+          : draft.skill
+            ? uiText("补充技能要求…")
+            : isStreaming
+              ? uiText("继续追问或补充任务要求…")
+              : commands.length
+                ? uiText("描述任务，或输入 / 查找命令…")
+                : uiText("描述你想完成的任务…");
   const attachmentStatus = modelMismatch
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
     : attachmentNotice || (reading ? uiText("正在读取图片…") : "");
@@ -590,6 +613,8 @@ function SessionComposer({
         {tuiOnlyCmd ? (
           <div class="composer-hint-banner">{uiText("提示：")}<code>/{tuiOnlyCmd}</code>{uiText(" 是 Pi 终端（TUI）内置交互命令，无法通过 RPC 执行；请使用下方控件或在终端 ")}<code>pi</code>{uiText(" 中运行。")}</div>
         ) : null}
+
+        {goalBanner}
 
         {filteredCommands.length > 0 ? (
           <div ref={menuRef} id={commandsId} class="command-menu" role="listbox" aria-label={uiText("可用斜杠命令与技能")}>

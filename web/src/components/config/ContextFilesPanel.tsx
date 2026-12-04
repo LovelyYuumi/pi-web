@@ -41,15 +41,20 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
   useEffect(() => {
     if (!selectedId) {
       setOpened(null);
+      setErrMsg("");
       return;
     }
     let cancelled = false;
+    setErrMsg("");
     void fetchContextFileContent(selectedId, project?.projectId)
       .then((res) => {
         if (!cancelled) setOpened(res);
       })
       .catch((err) => {
-        if (!cancelled) setErrMsg(err instanceof Error ? err.message : uiText("读取文件内容失败"));
+        if (!cancelled) {
+          setOpened(null);
+          setErrMsg(err instanceof Error ? err.message : uiText("读取文件内容失败"));
+        }
       });
     return () => {
       cancelled = true;
@@ -100,6 +105,14 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
                         {f.scope === "global" ? uiText("全局") : f.scope === "project" ? uiText("项目") : uiText("上级")}
                       </span>
                       {f.effective ? <span class="primary-badge">{uiText("生效中")}</span> : null}
+                      {f.isSymlink ? (
+                        <span
+                          class={`cfg-origin-pill ${f.symlinkBlockedReason ? "is-warn" : ""}`}
+                          title={f.symlinkBlockedReason || (f.symlinkTarget ? uiText("符号链接目标：{0}", f.symlinkTarget) : undefined)}
+                        >
+                          {f.symlinkBlockedReason ? uiText("受限软链") : uiText("软链")}
+                        </span>
+                      ) : null}
                       {!f.exists ? <span class="mini-tag">{uiText("未创建")}</span> : null}
                       {f.trustGated ? <span class="cfg-origin-pill is-warn">{uiText("受信任门禁")}</span> : null}
                     </div>
@@ -116,6 +129,7 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
             embedded
             title={opened.entry.name}
             filePath={opened.entry.path}
+            symlinkTarget={opened.entry.isSymlink ? opened.entry.symlinkTarget : undefined}
             initialContent={opened.content}
             saving={saving}
             placeholder={uiText("在此编写 Markdown 指令或系统提示词，保存后自动创建文件…")}

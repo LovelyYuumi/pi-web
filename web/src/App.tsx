@@ -3,8 +3,10 @@ import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { isSessionLoaded } from "@shared/types";
 import type {
+  ConfigScope,
   ExtensionDialogResponsePayload,
   ExtensionNotification,
+  GoalModeState,
   HistoricalSessionMeta,
   ImageContent,
   ProviderQuotasPayload,
@@ -19,13 +21,21 @@ import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon } from "./components/Icons";
+import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import {
+  parseStudioRoute,
+  serializeStudioRoute,
+  syncLocationHash,
+  type StudioRoute,
+  type TuiSubTab,
+  type WorkbenchRouteTab
+} from "./lib/url-route";
 import { SessionOverviewCard } from "./components/SessionOverviewCard";
 import { Sidebar } from "./components/Sidebar";
 import { ImageLightbox } from "./components/ImageLightbox";
@@ -61,7 +71,10 @@ import {
   createNewSession,
   createProject,
   deleteProject,
+  downloadMarkdownFile,
   exchangeAuthCode,
+  exportHistoricalSessionRaw,
+  exportSessionRaw,
   fetchModelConfig,
   fetchProjects,
   fetchProjectSessions,
@@ -81,6 +94,7 @@ import {
   sendPrompt,
   setApiErrorListeners,
   startTuiTakeover,
+  stopSessionGoal,
   updateModelContextWindow,
   updateProject,
   unloadSession
@@ -137,24 +151,43 @@ function readStoredWorkbenchWidth(): number {
   return 410;
 }
 
-function parseHashParams(): { code?: string; project?: string; sessionKey?: string } {
-  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-  const params = new URLSearchParams(raw);
-  return {
-    code: params.get("code") || undefined,
-    project: params.get("project") || undefined,
-    sessionKey: params.get("session") || undefined
-  };
+function parseGoalStatus(raw?: string): GoalModeState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<GoalModeState>;
+    if (!parsed || typeof parsed !== "object" || !parsed.active || typeof parsed.goal !== "string") return null;
+    return {
+      active: true,
+      goal: parsed.goal,
+      round: typeof parsed.round === "number" ? parsed.round : 1,
+      maxRounds: typeof parsed.maxRounds === "number" ? parsed.maxRounds : 20,
+      startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : Date.now(),
+      updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
+      status: parsed.status || "running"
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatGoalElapsed(startedAt: number, nowMs: number): string {
+  const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}m ${s}s`;
 }
 
 export function App() {
   const language = useLanguage();
+  const initialParsedRoute = useMemo(() => parseStudioRoute(typeof window !== "undefined" ? window.location.hash : ""), []);
+  const initialRoute = initialParsedRoute.route;
   const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
   const [authError, setAuthError] = useState<string | undefined>();
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
-  const [currentProjectId, setCurrentProjectId] = useState<string>("");
+  const [currentProjectId, setCurrentProjectId] = useState<string>(() => initialRoute.projectId ?? "");
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
-  const [archiveProjectId, setArchiveProjectId] = useState<string>("");
+  const [archiveProjectId, setArchiveProjectId] = useState<string>(() => initialRoute.archiveProject ?? initialRoute.projectId ?? "");
   const [archiveRefreshSeq, setArchiveRefreshSeq] = useState(0);
   const [deleteDialog, setDeleteDialog] = useState<{
     project: RegisteredProject;
@@ -181,19 +214,35 @@ export function App() {
     open: false,
     mode: "create"
   });
-  const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">("chat");
+  const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">(() => initialRoute.view);
   const [configModule, setConfigModule] = useState<typeof import("./components/config/ConfigWorkspace")>();
-  const [configPanel, setConfigPanel] = useState<ConfigPanelId>("appearance");
-  const openConfigPanel = (panel: ConfigPanelId) => {
+  const [configPanel, setConfigPanel] = useState<ConfigPanelId>(() => initialRoute.panel ?? "appearance");
+  const [configScope, setConfigScope] = useState<ConfigScope>(() => initialRoute.scope ?? "global");
+  const [configEditorMode, setConfigEditorMode] = useState<"form" | "json">(() => initialRoute.editorMode ?? "form");
+  const [configTuiTab, setConfigTuiTab] = useState<TuiSubTab>(() => initialRoute.tuiTab ?? "tui");
+  const [wbRouteState, setWbRouteState] = useState<{ wb?: WorkbenchRouteTab; wbFolder?: string; wbFile?: string }>(() => ({
+    ...(initialRoute.wb ? { wb: initialRoute.wb } : {}),
+    ...(initialRoute.wbFolder ? { wbFolder: initialRoute.wbFolder } : {}),
+    ...(initialRoute.wbFile ? { wbFile: initialRoute.wbFile } : {})
+  }));
+  const pendingInitialWbRef = useRef<{ wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string } | null>(
+    initialRoute.wb && initialRoute.wb !== "overview"
+      ? { wb: initialRoute.wb, wbFolder: initialRoute.wbFolder, wbFile: initialRoute.wbFile }
+      : null
+  );
+  const hashSyncModeRef = useRef<"push" | "replace" | "skip">("replace");
+  const openConfigPanel = useCallback((panel: ConfigPanelId) => {
     closeDrawer();
+    hashSyncModeRef.current = "push";
     setConfigPanel(panel);
     setWorkspaceView("config");
-  };
-  const openArchiveView = (project: RegisteredProject) => {
+  }, [closeDrawer]);
+  const openArchiveView = useCallback((project: RegisteredProject) => {
     closeDrawer();
+    hashSyncModeRef.current = "push";
     setArchiveProjectId(project.projectId);
     setWorkspaceView("archive");
-  };
+  }, [closeDrawer]);
   const [serviceStopped, setServiceStopped] = useState(false);
   const [staleService, setStaleService] = useState<{ detected: boolean; canRestart: boolean }>({
     detected: false,
@@ -211,6 +260,8 @@ export function App() {
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [stoppingGoal, setStoppingGoal] = useState(false);
+  const [goalNowMs, setGoalNowMs] = useState(() => Date.now());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
@@ -595,16 +646,41 @@ export function App() {
     return openProjectDefault(project.projectId, draftKeysByFolder);
   }, []);
 
+  const applyPendingWorkbenchRoute = useCallback(
+    (pending: { wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string }, proj?: RegisteredProject) => {
+      if (pending.wb === "file" && pending.wbFolder && pending.wbFile && proj) {
+        const folderExists = proj.folders.some((f) => f.folderId === pending.wbFolder);
+        if (folderExists) {
+          setWorkbenchOpen(true);
+          setWbOpenReq({
+            type: "file",
+            projectId: proj.projectId,
+            folderId: pending.wbFolder,
+            relPath: pending.wbFile,
+            seq: ++wbReqSeqRef.current
+          });
+        }
+        return;
+      }
+      if (pending.wb === "files" || pending.wb === "changes" || pending.wb === "terminal") {
+        setWorkbenchOpen(true);
+        setWbOpenReq({ type: pending.wb, seq: ++wbReqSeqRef.current });
+      } else if (pending.wb === "overview") {
+        setWbOpenReq({ type: "overview", seq: ++wbReqSeqRef.current });
+      }
+    },
+    [setWorkbenchOpen]
+  );
+
   const showSession = useCallback((next: SessionSnapshot) => {
     if (displayedSessionKey.current !== next.sessionKey) removedSessionKey.current = "";
     displayedSessionKey.current = next.sessionKey;
     setCurrentProjectId(next.projectId);
     setSnapshot(current => current?.sessionKey === next.sessionKey ? applySessionSnapshot(current, next) : next);
-    history.replaceState(null, "", `#project=${encodeURIComponent(next.projectId)}`);
   }, []);
 
   const loadWorkspace = useCallback(
-    async (preferredProjectId?: string) => {
+    async (preferredProjectId?: string, preferredSession?: string) => {
       const res = await fetchProjects();
       setProjects(res.projects);
       if (res.sessionsByProject) {
@@ -616,32 +692,71 @@ export function App() {
         setSnapshot(null);
         return;
       }
-      const opened = await openProjectForTab(target);
-      showSession(opened.snapshot);
+
+      let openedSnapshot: SessionSnapshot | null = null;
+      if (preferredSession) {
+        const list = res.sessionsByProject?.[target.projectId] ?? [];
+        const match = list.find(
+          (s) =>
+            s.sessionId === preferredSession ||
+            s.activeSessionKey === preferredSession ||
+            s.filePath === preferredSession
+        );
+        if (match) {
+          try {
+            const resumed = await resumeProjectSession(target.projectId, match);
+            openedSnapshot = resumed.snapshot;
+          } catch {
+            // Fall back below
+          }
+        }
+        if (!openedSnapshot && preferredSession.includes(":")) {
+          try {
+            const fetched = await fetchSessionSnapshot(preferredSession);
+            if (fetched.snapshot.projectId === target.projectId) {
+              openedSnapshot = fetched.snapshot;
+            }
+          } catch {
+            // Fall back to default project open
+          }
+        }
+      }
+
+      if (!openedSnapshot) {
+        const opened = await openProjectForTab(target);
+        openedSnapshot = opened.snapshot;
+      }
+      showSession(openedSnapshot);
       if (!res.sessionsByProject) void refreshSessionsList(target.projectId);
+
+      const pendingWb = pendingInitialWbRef.current;
+      if (pendingWb) {
+        pendingInitialWbRef.current = null;
+        applyPendingWorkbenchRoute(pendingWb, target);
+      }
     },
-    [openProjectForTab, showSession, refreshSessionsList]
+    [openProjectForTab, showSession, refreshSessionsList, applyPendingWorkbenchRoute]
   );
 
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      const hash = parseHashParams();
-      if (hash.code) {
-        const cleanHash = hash.project ? `#project=${encodeURIComponent(hash.project)}` : "/";
-        history.replaceState(null, "", cleanHash);
+      const { route, authCode } = parseStudioRoute(window.location.hash);
+      if (authCode) {
+        const cleanHash = serializeStudioRoute(route);
+        history.replaceState(null, "", cleanHash || `${window.location.pathname}${window.location.search}`);
         try {
-          const ex = await exchangeAuthCode(hash.code);
+          const ex = await exchangeAuthCode(authCode);
           if (cancelled) return;
           setAuthState("authenticated");
-          await loadWorkspace(hash.project || ex.projectId);
+          await loadWorkspace(route.projectId || ex.projectId, route.session);
           return;
         } catch (err) {
           if (cancelled) return;
           const existing = await checkAuthSession().catch(() => ({ authenticated: false }));
           if (existing.authenticated) {
             setAuthState("authenticated");
-            await loadWorkspace(hash.project);
+            await loadWorkspace(route.projectId, route.session);
             return;
           }
           setAuthError(err instanceof Error ? err.message : uiText("一次性授权码无效或已过期"));
@@ -659,7 +774,7 @@ export function App() {
         });
         if (status.authenticated) {
           setAuthState("authenticated");
-          await loadWorkspace(hash.project);
+          await loadWorkspace(route.projectId, route.session);
         } else {
           setAuthState("unauthenticated");
         }
@@ -862,14 +977,16 @@ export function App() {
     const res = await exchangeAuthCode(code);
     setAuthState("authenticated");
     setAuthError(undefined);
-    await loadWorkspace(parseHashParams().project || res.projectId);
+    const { route } = parseStudioRoute(window.location.hash);
+    await loadWorkspace(route.projectId || res.projectId, route.session);
   };
 
-  const returnToConversation = () => {
+  const returnToConversation = useCallback(() => {
     closeDrawer();
+    hashSyncModeRef.current = "push";
     setWorkspaceView("chat");
     if (phoneLayout) setWorkbenchOpen(false);
-  };
+  }, [closeDrawer, phoneLayout, setWorkbenchOpen]);
 
   const navigateToSession = async (
     projectId: string,
@@ -881,6 +998,7 @@ export function App() {
     try {
       const { snapshot: next } = await open();
       if (seq !== navigationSeqRef.current) return;
+      hashSyncModeRef.current = "push";
       showSession(next);
       returnToConversation();
       await refreshSessionsList(projectId);
@@ -959,6 +1077,12 @@ export function App() {
     }
     if (action === "load") return handleResumeSession(project.projectId, session);
     try {
+      if (action === "export") {
+        const res = await exportHistoricalSessionRaw(project.projectId, session);
+        downloadMarkdownFile(res.filename, res.markdown);
+        pushToast(uiText("已导出原始对话记录：{0}", res.filename), "info");
+        return;
+      }
       if (action === "unload") {
         const sessionKey = snapshot?.projectId === project.projectId && snapshot.sessionFile === session.filePath
           ? snapshot.sessionKey : session.activeSessionKey;
@@ -1427,6 +1551,190 @@ export function App() {
     }
   }, [snapshot, pushToast, refreshSessionsList, acceptSessionSnapshot]);
 
+  const handleWorkbenchTabChange = useCallback(
+    (state: { kind: string; folderId?: string; relPath?: string }) => {
+      if (state.kind === "file" && state.folderId && state.relPath) {
+        setWbRouteState({ wb: "file", wbFolder: state.folderId, wbFile: state.relPath });
+        return;
+      }
+      if (state.kind === "overview" || state.kind === "files" || state.kind === "changes" || state.kind === "terminal") {
+        setWbRouteState({ wb: state.kind });
+      }
+    },
+    []
+  );
+
+  // Clear stale #wb=... params when the workbench pane closes after initial restore.
+  useEffect(() => {
+    if (!workbenchOpen && !pendingInitialWbRef.current) {
+      setWbRouteState((prev) => (prev.wb || prev.wbFolder || prev.wbFile ? {} : prev));
+    }
+  }, [workbenchOpen]);
+
+  const isPersistedSession = Boolean(snapshot && (snapshot.turns.length > 0 || snapshot.sessionFile));
+  const currentSessionRouteId = isPersistedSession ? (snapshot?.sessionId || snapshot?.sessionKey || undefined) : undefined;
+  const activeRoute = useMemo<StudioRoute>(
+    () => ({
+      ...(currentProjectId ? { projectId: currentProjectId } : {}),
+      ...(currentSessionRouteId ? { session: currentSessionRouteId } : {}),
+      view: workspaceView,
+      ...(workspaceView === "config"
+        ? {
+            panel: configPanel,
+            scope: configScope,
+            editorMode: configEditorMode,
+            tuiTab: configTuiTab
+          }
+        : {}),
+      ...(workspaceView === "archive" && archiveProjectId ? { archiveProject: archiveProjectId } : {}),
+      ...(workspaceView === "chat" ? wbRouteState : {})
+    }),
+    [
+      currentProjectId,
+      currentSessionRouteId,
+      workspaceView,
+      configPanel,
+      configScope,
+      configEditorMode,
+      configTuiTab,
+      archiveProjectId,
+      wbRouteState
+    ]
+  );
+
+  // Sync application route state -> window.location.hash after authentication & initial workspace load.
+  useEffect(() => {
+    if (authState !== "authenticated" || !snapshot) return;
+    const mode = hashSyncModeRef.current;
+    hashSyncModeRef.current = "replace";
+    if (mode === "skip") return;
+    syncLocationHash(activeRoute, mode);
+  }, [authState, snapshot, activeRoute]);
+
+  // Listen for browser Back/Forward (`popstate` covers history.pushState navigations) or manual hash edits.
+  const lastHandledHashRef = useRef<string>("");
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    const onHashNav = () => {
+      const rawHash = window.location.hash || "";
+      if (rawHash === lastHandledHashRef.current && pendingInitialWbRef.current === null) {
+        // Still allow explicit Back/Forward even if same hash only when popstate triggered from same state
+      }
+      lastHandledHashRef.current = rawHash;
+      const { route, authCode } = parseStudioRoute(rawHash);
+      if (authCode) return;
+
+      hashSyncModeRef.current = "skip";
+      setWorkspaceView(route.view);
+      if (route.view === "config") {
+        setConfigPanel(route.panel ?? "appearance");
+        setConfigScope(route.scope ?? "global");
+        setConfigEditorMode(route.editorMode ?? "form");
+        setConfigTuiTab(route.tuiTab ?? "tui");
+      } else if (route.view === "archive") {
+        setArchiveProjectId(route.archiveProject || route.projectId || currentProjectId);
+      } else if (route.wb) {
+        setWbRouteState({
+          wb: route.wb,
+          ...(route.wbFolder ? { wbFolder: route.wbFolder } : {}),
+          ...(route.wbFile ? { wbFile: route.wbFile } : {})
+        });
+      } else {
+        setWbRouteState({});
+      }
+
+      const targetProj = route.projectId ? projects.find((p) => p.projectId === route.projectId) : undefined;
+      const projectChanged = Boolean(targetProj && targetProj.projectId !== currentProjectId);
+      const sessionChanged = Boolean(
+        route.session &&
+          route.session !== snapshot?.sessionId &&
+          route.session !== snapshot?.sessionKey &&
+          route.session !== snapshot?.sessionFile
+      );
+
+      if (projectChanged && targetProj) {
+        const list = sessionsByProject[targetProj.projectId] ?? [];
+        const match = route.session
+          ? list.find((s) => s.sessionId === route.session || s.activeSessionKey === route.session || s.filePath === route.session)
+          : undefined;
+        const seq = ++navigationSeqRef.current;
+        void (match ? resumeProjectSession(targetProj.projectId, match) : openProjectForTab(targetProj))
+          .then(({ snapshot: next }) => {
+            if (seq === navigationSeqRef.current) {
+              hashSyncModeRef.current = "skip";
+              showSession(next);
+            }
+          })
+          .catch(() => {});
+      } else if (sessionChanged && route.session) {
+        const projId = targetProj?.projectId || currentProjectId;
+        const list = sessionsByProject[projId] ?? [];
+        const match = list.find(
+          (s) => s.sessionId === route.session || s.activeSessionKey === route.session || s.filePath === route.session
+        );
+        const seq = ++navigationSeqRef.current;
+        if (match) {
+          void resumeProjectSession(projId, match)
+            .then(({ snapshot: next }) => {
+              if (seq === navigationSeqRef.current) {
+                hashSyncModeRef.current = "skip";
+                showSession(next);
+              }
+            })
+            .catch(() => {});
+        } else if (route.session.includes(":")) {
+          void fetchSessionSnapshot(route.session)
+            .then(({ snapshot: next }) => {
+              if (seq === navigationSeqRef.current && next.projectId === projId) {
+                hashSyncModeRef.current = "skip";
+                showSession(next);
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
+      if (route.view === "chat") {
+        const wbProj = targetProj || projects.find((p) => p.projectId === currentProjectId);
+        if (route.wb) {
+          applyPendingWorkbenchRoute(
+            { wb: route.wb, wbFolder: route.wbFolder, wbFile: route.wbFile },
+            wbProj
+          );
+        } else if (workbenchOpen) {
+          applyPendingWorkbenchRoute({ wb: "overview" }, wbProj);
+        }
+      }
+    };
+    window.addEventListener("hashchange", onHashNav);
+    window.addEventListener("popstate", onHashNav);
+    return () => {
+      window.removeEventListener("hashchange", onHashNav);
+      window.removeEventListener("popstate", onHashNav);
+    };
+  }, [
+    authState,
+    projects,
+    sessionsByProject,
+    currentProjectId,
+    workbenchOpen,
+    snapshot?.sessionId,
+    snapshot?.sessionKey,
+    snapshot?.sessionFile,
+    openProjectForTab,
+    showSession,
+    applyPendingWorkbenchRoute
+  ]);
+
+  const goalState = parseGoalStatus(snapshot?.extensionStatuses["pi-studio-goal"]);
+
+  useEffect(() => {
+    if (!goalState?.active) return;
+    setGoalNowMs(Date.now());
+    const id = window.setInterval(() => setGoalNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [goalState?.active, goalState?.startedAt]);
+
   if (authState === "checking") {
     return (
       <main class="auth-gate">
@@ -1506,7 +1814,9 @@ export function App() {
   const activeSessionStatus = snapshot.statusLabel === "等待输入" ? "waiting_input"
     : snapshot.statusLabel === "运行中" ? "running" : undefined;
   const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
-  const extEntries = Object.entries(snapshot.extensionStatuses).filter(([key]) => key !== "pi-studio-image" || !imageCommandRunning);
+  const extEntries = Object.entries(snapshot.extensionStatuses).filter(
+    ([key]) => key !== "pi-studio-goal" && (key !== "pi-studio-image" || !imageCommandRunning)
+  );
   const sessionChanges = deriveSessionFileChanges(snapshot, currentProject?.folders);
   const showFloatingOverview = !workbenchOpen && snapshot.turns.length > 0;
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
@@ -1578,7 +1888,10 @@ export function App() {
           sidebarCollapsed={!sidebarOpen}
           refreshSeq={archiveRefreshSeq}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
-          onClose={() => setWorkspaceView("chat")}
+          onClose={() => {
+            hashSyncModeRef.current = "push";
+            setWorkspaceView("chat");
+          }}
           onChanged={(session, from, action) => {
             handleSessionMoved(archiveProject.projectId, session, from);
             if (action === "delete") pushToast(uiText("已删除会话"), "info");
@@ -1629,6 +1942,20 @@ export function App() {
             }
           }}
           onOpenServiceDialog={() => openConfigPanel("service")}
+          onExportHandoff={() => {
+            if (!snapshot.isStreaming) {
+              void handleSend({ message: "/export" });
+            }
+          }}
+          onExportRaw={async () => {
+            try {
+              const res = await exportSessionRaw(snapshot.sessionKey);
+              downloadMarkdownFile(res.filename, res.markdown);
+              pushToast(uiText("已导出原始对话记录：{0}", res.filename), "info");
+            } catch (err) {
+              pushToast(err instanceof Error ? err.message : uiText("导出原始记录失败"), "error");
+            }
+          }}
         />
 
         {staleService.detected ? (
@@ -1765,6 +2092,46 @@ export function App() {
           widgets={snapshot.extensionWidgets}
           pendingDialogs={snapshot.pendingDialogs}
           externalDraftInjection={externalDraft}
+          goalBanner={
+            goalState?.active ? (
+              <div class="goal-mode-banner" role="status" aria-label={uiText("目标模式")}>
+                <div class="goal-mode-banner-main">
+                  <span class="goal-mode-pill">
+                    <span class="goal-mode-pulse" aria-hidden="true" />
+                    <TargetIcon size={13} />
+                    <span>{uiText("目标模式")}</span>
+                  </span>
+                  <span class="goal-mode-objective" data-tooltip={goalState.goal}>{goalState.goal}</span>
+                </div>
+                <div class="goal-mode-banner-meta">
+                  <span class="goal-mode-round">
+                    {uiText("第 {0}/{1} 轮", goalState.round, goalState.maxRounds)} · {formatGoalElapsed(goalState.startedAt, goalNowMs)}
+                  </span>
+                  <button
+                    type="button"
+                    class="btn-secondary goal-mode-stop-btn"
+                    disabled={stoppingGoal}
+                    onClick={async () => {
+                      if (stoppingGoal) return;
+                      setStoppingGoal(true);
+                      try {
+                        const res = await stopSessionGoal(snapshot.sessionKey);
+                        acceptSessionSnapshot(res.snapshot);
+                        pushToast(uiText("已停止目标模式"), "info");
+                      } catch (err) {
+                        pushToast(err instanceof Error ? err.message : uiText("停止目标失败"), "error");
+                      } finally {
+                        setStoppingGoal(false);
+                      }
+                    }}
+                  >
+                    <StopIcon size={11} />
+                    <span>{uiText(stoppingGoal ? "停止中…" : "停止目标")}</span>
+                  </button>
+                </div>
+              </div>
+            ) : null
+          }
           disabled={
             snapshot.processState === "crashed" ||
             snapshot.processState === "stopped" ||
@@ -1891,6 +2258,7 @@ export function App() {
             onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
             onDirtyStateChange={handleWorkbenchDirtyChange}
+            onActiveTabChange={handleWorkbenchTabChange}
             onPreviewImages={openImageLightbox}
           />
         </>
@@ -2002,8 +2370,21 @@ export function App() {
       {configModule ? <configModule.ConfigWorkspace
         open={workspaceView === "config"}
         activePanel={configPanel}
-        onSelectPanel={setConfigPanel}
-        onClose={() => setWorkspaceView("chat")}
+        onSelectPanel={(panel) => {
+          hashSyncModeRef.current = "push";
+          setConfigPanel(panel);
+          setConfigEditorMode("form");
+        }}
+        scope={configScope}
+        onScopeChange={setConfigScope}
+        editorMode={configEditorMode}
+        onEditorModeChange={setConfigEditorMode}
+        tuiTab={configTuiTab}
+        onTuiTabChange={setConfigTuiTab}
+        onClose={() => {
+          hashSyncModeRef.current = "push";
+          setWorkspaceView("chat");
+        }}
         appearance={appearance}
         osDark={osDark}
         quotas={quotas}

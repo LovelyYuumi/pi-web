@@ -4,6 +4,7 @@ import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "
 import type { ColorSchemePref } from "../lib/appearance";
 import { formatShortcutHint } from "../lib/shortcuts";
 import {
+  DownloadIcon,
   FolderIcon,
   MoonIcon,
   PanelRightIcon,
@@ -34,6 +35,8 @@ interface HeaderBarProps {
   onToggleTheme: () => void;
   onRenameSession: (name: string) => Promise<void>;
   onOpenServiceDialog: () => void;
+  onExportHandoff?: () => void;
+  onExportRaw?: () => Promise<void> | void;
 }
 
 export function HeaderBar({
@@ -53,15 +56,38 @@ export function HeaderBar({
   onToggleWorkbench,
   onToggleTheme,
   onRenameSession,
-  onOpenServiceDialog
+  onOpenServiceDialog,
+  onExportHandoff,
+  onExportRaw
 }: HeaderBarProps) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(snapshot.sessionName || "");
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const titleRef = useRef<HTMLButtonElement>(null);
+  const exportWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDraftName(snapshot.sessionName || "");
+    setExportMenuOpen(false);
   }, [snapshot.sessionName, snapshot.sessionKey]);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (exportWrapRef.current && !exportWrapRef.current.contains(e.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExportMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportMenuOpen]);
 
   const commitName = async (value: string) => {
     setEditingName(false);
@@ -192,6 +218,55 @@ export function HeaderBar({
             <FolderIcon size={12} />
             <span>{activeFolder.name}</span>
           </span>
+        ) : null}
+
+        {!isEmptySession && (onExportHandoff || onExportRaw) ? (
+          <div ref={exportWrapRef} class="header-export-wrap">
+            <button
+              type="button"
+              class={`control-btn control-icon-only ${exportMenuOpen ? "is-active" : ""}`}
+              onClick={() => setExportMenuOpen((v) => !v)}
+              data-tooltip={uiText("导出会话交接摘要或原始记录")}
+              aria-label={uiText("导出会话")}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuOpen}
+            >
+              <DownloadIcon />
+            </button>
+            {exportMenuOpen ? (
+              <div class="header-export-menu" role="menu" aria-label={uiText("导出会话方式")}>
+                {onExportHandoff ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="header-export-item"
+                    disabled={snapshot.isStreaming}
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      onExportHandoff();
+                    }}
+                  >
+                    <span class="header-export-item-title">{uiText("AI 总结交接 (/export)")}</span>
+                    <span class="header-export-item-sub">{uiText("提炼结构化跨 Agent 接力提示词")}</span>
+                  </button>
+                ) : null}
+                {onExportRaw ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="header-export-item"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      void onExportRaw();
+                    }}
+                  >
+                    <span class="header-export-item-title">{uiText("导出原始记录 (.md)")}</span>
+                    <span class="header-export-item-sub">{uiText("零消耗直接下载脱敏 Markdown")}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : null}
 
         <QuotaPopover

@@ -125,6 +125,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/grill-me 优化文件预览与导出流程"
           },
           {
+            title: "/goal 自主目标模式（达成验收才停）",
+            text: "输入 /goal <目标描述>（可选 --max-rounds N，默认 20 轮、上限 100 轮）即可启动自主闭环推进：扩展会将目标状态写入会话分支并在输入框上方展示实时轮次与「停止目标」控制条。每一轮结束后若未调用 goal_complete（需附带真实命令验证结果）或 goal_blocked，系统会自动派发下一轮续跑；你随时可以插话补充要求、点击「停止目标」或发送 /goal stop 中止。",
+            example: "/goal --max-rounds 15 修复所有报错并跑通全量测试"
+          },
+          {
+            title: "/export 跨 Agent 会话交接与原始记录导出",
+            text: "在对话输入 /export（或点击顶栏导出按钮）可让 Agent 以只读方式梳理当前会话为可直接粘贴给 Codex、Claude Code、Antigravity 等其他 Agent 的交接提示词（带接力前缀、修改文件清单与脱敏保护），支持在导出卡片上一键复制、下载 .md 或保存到工作区；使用 /export --raw 或侧栏会话菜单的「导出原始记录 (.md)」则可零 Token 直接下载脱敏原始 Markdown 对话记录。",
+            example: "/export 聚焦认证模块交接"
+          },
+          {
             title: "随时切换模型与查看消息时间戳",
             text: "无论空闲还是生成中，都可以直接打开输入框底部的模型选择器切换模型或调整思考强度（运行中切换会在下一次模型调用或下一轮追问生效）。用户气泡下方提供一键复制与轻量时钟图标（悬浮/聚焦查看发送精确时间）；Agent 回复下方收拢为纯图标「复制」与「回答详情」按钮，悬浮或点击详情图标即可集中查看本轮耗时、发送/完成时间及实际使用模型。"
           }
@@ -158,8 +168,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅（项目内支持上/下一个文件切换、切回 Git 工作区差异，并对 write / edit 修改按冲突校验安全撤销，多轮汇总模式下支持撤销最近一轮；纯 Shell Git 变更及标为「项目外」的文件仅作只读记录而不读取磁盘源码；工作台「变更」对项目外文件会显示清晰的安全边界说明并提供一键「管理项目目录」入口，将其加入授权目录后即可直接审阅 Diff）。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
           {
-            title: "文件树右键操作：打开、编辑、复制路径与添加到聊天",
-            text: "在工作台「文件」中右键点击任意目录或文件，或点击行末「···」，可直接选择系统文件管理器打开（macOS 显示「在访达中打开」）、编辑文件、复制路径（完整路径 / 相对路径）或「添加到聊天」（自动将 @相对路径 或完整路径追加到输入框）。"
+            title: "文件树隐藏文件显示与右键操作：打开、编辑、复制路径与添加到聊天",
+            text: "工作台「文件」默认展示以 . 开头的隐藏目录与文件（仍在工作区变更及对话结束时自动刷新已展开目录），过滤栏旁提供显隐切换按钮；右键点击任意目录或文件，或点击行末「···」，可直接选择系统文件管理器打开（macOS 显示「在访达中打开」）、编辑文件、复制路径（完整路径 / 相对路径）或「添加到聊天」（自动将 @相对路径 或完整路径追加到输入框）。"
           },
           {
             title: "文件源码编辑、自动换行、实时更新与 HTML 沙箱",
@@ -179,16 +189,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "配置中心、生态与本地服务",
         entries: [
           {
-            title: "全屏配置中心与作用域切换",
-            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。"
+            title: "全屏配置中心、URL 路由状态保留与作用域切换",
+            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL Hash，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
           },
           {
             title: "外观、模型、认证与核心参数",
             text: "在「工作台 → 外观与排版」切换语言与配色；在「模型与认证」管理常用模型、Provider 登录与 models.json 自定义端点；在「Pi 核心与安全 → 核心参数」调整内置工具、Codemode、上下文压缩、重试与代理，并支持切换到 Schema 校验 JSON 源码视图。"
           },
           {
-            title: "项目信任审计与上下文链路",
-            text: "在「项目信任」可视化查看 .pi/* 资源与风险标签，执行信任、拒绝信任或「恢复继承」（预览上级继承与 defaultProjectTrust 结果）。在「上下文与提示词」查看并编辑 AGENTS.md 祖先链、SYSTEM.md 与 APPEND_SYSTEM.md。"
+            title: "项目信任审计与上下文链路（含全局安全软链）",
+            text: "在「项目信任」可视化查看 .pi/* 资源与风险标签，执行信任、拒绝信任或「恢复继承」（预览上级继承与 defaultProjectTrust 结果）。在「上下文与提示词」查看并编辑 AGENTS.md 祖先链、SYSTEM.md 与 APPEND_SYSTEM.md；全局 ~/.pi/agent/* 若通过符号链接指向主目录内非敏感 .md 文件（如 dotfiles），界面会标识「软链 → 真实路径」并允许安全读写真实目标且保留软链本身。"
           },
           {
             title: "包、MCP 一键导入、Skill 与模板",
@@ -288,6 +298,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/grill-me Refine the export and preview flow"
           },
           {
+            title: "/goal Autonomous Goal Mode",
+            text: "Run /goal <objective> (optionally with --max-rounds N, default 20, max 100) for autonomous end-to-end execution: a live Goal Mode banner displays the active objective, round counter, elapsed time, and a one-click Stop Goal button. Between turns, if neither goal_complete (requiring verification evidence) nor goal_blocked has been called, Pi Studio automatically triggers the next continuation round until verified complete or stopped.",
+            example: "/goal --max-rounds 15 Fix type errors and verify all tests pass"
+          },
+          {
+            title: "/export Cross-Agent Handoff & Raw Transcript",
+            text: "Run /export (or use the HeaderBar Export button) for a read-only, secret-redacted Cross-Agent Handoff Markdown brief ready to paste into Codex, Claude Code, Antigravity, or Cursor, with one-click Copy, Download .md, and Save to Workspace actions. Use /export --raw or the sidebar session menu to download a redacted raw Markdown transcript with zero LLM tokens.",
+            example: "/export Focus on auth & routing changes"
+          },
+          {
             title: "Switch models anytime & message timestamps",
             text: "You can open the composer model picker even while a reply is streaming to change models or thinking levels (taking effect on the next LLM call or follow-up). User bubbles include quick copy and clock icons (hover or focus to view the sent timestamp), while settled agent replies keep clean icon-only Copy and Reply Details buttons that open the popover with duration, sent/completed timestamps, and model parameters."
           }
@@ -321,8 +341,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Expand it to inspect file type tags, basenames, paths, and quick revert actions, or click Review to open Workbench’s continuous session/turn diff viewer with previous/next stepping, Git working-tree switching, and conflict-checked atomic revert for in-project write/edit changes (reverting the latest turn in multi-turn session view; shell-only Git diffs and External files stay review/summary-only without reading disk content outside authorized folders, while Workbench → Changes explains the security boundary and offers a one-click Manage folders action if you want to authorize that directory for full diff review). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
           {
-            title: "File tree context menu: Reveal, Edit, Copy Path & Add to Chat",
-            text: "Right-click any folder or file in Workbench → Files (or click its row menu) to reveal it in Finder/Explorer/File Manager, open it directly for editing, copy its full or relative path, or Add to chat (appending @relative-path or full path to the composer)."
+            title: "File tree hidden files & context menu: Reveal, Edit, Copy Path & Add to Chat",
+            text: "Workbench → Files displays dot-prefixed hidden directories and files by default (with a toolbar show/hide toggle and automatic refresh of expanded folders on workspace changes). Right-click any folder or file (or click its row menu) to reveal it in Finder/Explorer/File Manager, open it directly for editing, copy its full or relative path, or Add to chat (appending @relative-path or full path to the composer)."
           },
           {
             title: "Inline editing, Markdown soft wrap, auto-refresh & HTML sandbox",
@@ -342,16 +362,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "Configuration Center, Ecosystem & Local Service",
         entries: [
           {
-            title: "Full-width Configuration Center & Contextual Scope",
-            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center without losing composer drafts or chat state. The header scope slot adapts to the active panel: This browser, Current Pi config, or the Global / Current project switcher."
+            title: "Full-width Configuration Center, URL Hash Routing & Scope",
+            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center without losing composer drafts or chat state. The header scope slot adapts to the active panel: This browser, Current Pi config, or the Global / Current project switcher. Active project, session, config panel, scope, archive view, and Workbench tab state sync to the URL hash so page reloads keep your exact place and browser Back/Forward navigation works naturally."
           },
           {
             title: "Appearance, Models, Auth & Core Settings",
             text: "Customize theme and typography under Appearance; manage default models, OAuth/API keys, and models.json custom endpoints under Models & Auth; and tune built-in tools, Codemode, compaction, retries, and proxy under Core Settings (with a Schema-validated JSON toggle)."
           },
           {
-            title: "Project Trust Audit & Context Chain",
-            text: "Inspect protected .pi/* and .agents/skills files in Project Trust before choosing Trust Project, Deny Trust, or Restore Inheritance (previewing ancestor or defaultProjectTrust fallback). View and edit the AGENTS.md chain plus SYSTEM.md files in Context & Prompts."
+            title: "Project Trust Audit & Context Chain (Safe Global Symlinks)",
+            text: "Inspect protected .pi/* and .agents/skills files in Project Trust before choosing Trust Project, Deny Trust, or Restore Inheritance (previewing ancestor or defaultProjectTrust fallback). View and edit the AGENTS.md chain plus SYSTEM.md files in Context & Prompts—global ~/.pi/agent/* symlinks pointing to non-sensitive .md files inside your home directory are displayed with their target path and safely edited without breaking the symlink."
           },
           {
             title: "Packages, MCP Import, Skills, Prompts & TUI",

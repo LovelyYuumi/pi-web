@@ -15,13 +15,23 @@ import { workspacePathKey } from "../shared/workspace-path.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { inspectProjectTrust } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
+import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
+import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import {
+  buildExportFilename,
+  buildRawSessionMarkdown,
+  saveExportMarkdownToWorkspace
+} from "../pi/session-export.js";
+import {
+  EXPORT_COMMAND,
   GRILL_ME_COMMAND,
   GRILL_ME_IMAGE_PREFIX,
   IMAGE_COMMAND,
   findSkillInvocation,
   grillMeCommandPrompt,
   imageCommandPrompt,
+  parseExportInvocation,
+  parseGoalInvocation,
   removePromptToken
 } from "../shared/prompt-invocations.js";
 import { writeAtomicSecure } from "./state-files.js";
@@ -88,7 +98,9 @@ const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
 const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
+const goalModeExtension = fileURLToPath(new URL("../../extensions/goal-mode.mjs", import.meta.url));
 const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", import.meta.url));
+const sessionExportExtension = fileURLToPath(new URL("../../extensions/session-export.mjs", import.meta.url));
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
@@ -347,7 +359,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         "--extension",
         askQuestionExtension,
         "--extension",
+        goalModeExtension,
+        "--extension",
         grillMeExtension,
+        "--extension",
+        sessionExportExtension,
         "--extension",
         projectSessionScopeExtension,
         "--extension",
@@ -1129,6 +1145,41 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (type === "agent_settled" && finished) {
       this.trackTurnFileFinalize(finished.id, finished.userMessage.timestamp, finalizedCutoff, !event.aborted);
     }
+    if (
+      finished &&
+      !finished.exportMeta?.savedRelPath &&
+      finished.status === "completed" &&
+      finished.assistantText.trim() &&
+      ((type === "agent_settled" && !event.aborted) || (type === "message_end" && finished.exportMeta?.mode === "raw"))
+    ) {
+      const parsedExport = parseExportInvocation(finished.userMessage.text);
+      if (parsedExport?.save) {
+        try {
+          const filename =
+            finished.exportMeta?.filename ||
+            buildExportFilename(this.projectName, parsedExport.raw ? "raw" : "handoff");
+          const saved = saveExportMarkdownToWorkspace(this.cwd, finished.assistantText, parsedExport.savePath, filename);
+          finished.exportMeta = {
+            mode: parsedExport.raw ? "raw" : (finished.exportMeta?.mode || "handoff"),
+            filename,
+            savedRelPath: saved.relPath
+          };
+          this.emitWs({
+            type: "turn_upsert",
+            sessionKey: this.sessionKey,
+            seq: this.nextSeq(),
+            turn: finished,
+            statusLabel: this.computeStatusLabel(),
+            isStreaming: this.isStreaming,
+            isCompacting: this.isCompacting,
+            isRetrying: this.isRetrying
+          });
+          this.pushNotification(`已导出并保存到 ${saved.relPath}`, "info");
+        } catch (err) {
+          this.pushNotification(err instanceof Error ? err.message : "自动保存导出文件失败", "warning");
+        }
+      }
+    }
     if ((type === "agent_settled" || (type === "message_end" && finished?.userMessage.kind === "command"))
       && finished?.completedAt && (finished.status === "completed" || finished.status === "error" || finished.status === "interrupted")) {
       if (type === "message_end") void this.refreshStateAndStatsAfterSettle();
@@ -1538,6 +1589,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const imageCommand = description !== undefined && !skill;
     const grillMeDesc = !skill && !imageCommand ? grillMeCommandPrompt(params.message) : undefined;
     const grillMeCommand = grillMeDesc !== undefined;
+    const goalInvocation = !skill && !imageCommand && !grillMeCommand ? parseGoalInvocation(params.message) : undefined;
+    const goalStartCommand = Boolean(goalInvocation && goalInvocation.action === "start" && goalInvocation.objective);
+    const exportInvocation = !skill && !imageCommand && !grillMeCommand && !goalInvocation
+      ? parseExportInvocation(params.message)
+      : undefined;
+    const exportHandoffCommand = Boolean(exportInvocation && !exportInvocation.raw);
+    const isExtensionLlmTrigger = imageCommand || grillMeCommand || goalStartCommand || exportHandoffCommand;
     let msg = params.message;
     let displayMsg = params.message;
     if (skill) {
@@ -1555,7 +1613,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ? `${GRILL_ME_IMAGE_PREFIX}${grillMeDesc ? ` ${grillMeDesc}` : ""}`
         : displayMsg;
     }
-    const isSlash = !skill && !grillMeCommand && msg.trim().startsWith("/");
+    const isSlash = !skill && !grillMeCommand && !goalStartCommand && !exportHandoffCommand && msg.trim().startsWith("/");
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
       throw new Error("请等当前图片生成结束。");
     }
@@ -1573,7 +1631,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new SteeringWindowClosed();
     }
 
-    if (params.promotableFollowUp && !isSlash && params.streamingBehavior !== "steer" && params.streamingBehavior !== "interrupt"
+    const goalModeActive = Boolean(this.extensionStatuses[GOAL_STATUS_KEY]);
+    if (params.promotableFollowUp && !isSlash && !goalModeActive && params.streamingBehavior !== "steer" && params.streamingBehavior !== "interrupt"
       && (this.isStreaming || this.followUpDelivery || this.followUps.size > 0)) {
       this.followUps.set(crypto.randomUUID(), { message: params.message, images: params.images });
       this.rememberPrompt(params.clientRequestId, "queued");
@@ -1593,6 +1652,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           this.respondExtensionDialog(dialogId, { cancelled: true });
         }
         await this.followUpDelivery?.catch(() => {});
+        if (goalModeActive && !goalInvocation) {
+          await rpc.sendCommand({ type: "prompt", message: "/goal _preserve" }).catch(() => {});
+        }
         await rpc.sendCommand({ type: "abort" }, 15_000);
         this.runEpoch++;
         this.isStreaming = false;
@@ -1612,11 +1674,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const beforeNotifications = this.notifications.length;
     const beforeStreaming = this.isStreaming;
 
-    // Show an immediate turn for normal prompts, image-only command, and /grill-me.
+    // Show an immediate turn for normal prompts, image-only command, /grill-me, and /goal <objective>.
     let optimisticTurnId: string | undefined;
     try {
-      if (!beforeStreaming && (!isSlash || imageCommand || grillMeCommand)) {
+      if (!beforeStreaming && (!isSlash || isExtensionLlmTrigger)) {
         const turn = this.aggregator.beginOptimisticTurn(displayMsg, params.images, imageCommand ? "command" : "user");
+        if (exportHandoffCommand) {
+          turn.exportMeta = {
+            mode: "handoff",
+            filename: buildExportFilename(this.projectName, "handoff")
+          };
+        }
         optimisticTurnId = turn.id;
         this.runEpoch++;
         if (!imageCommand) this.isStreaming = true;
@@ -1648,7 +1716,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       const disposition = data?.disposition || "started";
       this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
-      if (disposition === "handled" && !imageCommand && !grillMeCommand) {
+      if (disposition === "handled" && !isExtensionLlmTrigger && !exportInvocation?.raw) {
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
         const feedback = newNotes.length > 0 ? newNotes.join("\n") : isSlash ? `已执行扩展命令 ${msg.trim()}` : "消息已由扩展处理。";
@@ -1740,6 +1808,75 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return await this.stopAndClearQueue();
     } finally {
       this.aborting = false;
+    }
+  }
+
+  /** Builds redacted raw Markdown for the active runtime without spending LLM tokens. */
+  exportRawMarkdown(): { filename: string; markdown: string } {
+    const filename = buildExportFilename(this.projectName, "raw");
+    const markdown = buildRawSessionMarkdown({
+      projectName: this.projectName,
+      cwd: this.cwd,
+      sessionId: this.sessionId || undefined,
+      sessionName: this.sessionName,
+      turns: this.aggregator.getTurns()
+    });
+    return { filename, markdown };
+  }
+
+  /** Saves exported Markdown safely inside the runtime's workspace directory. */
+  saveExportMarkdown(
+    markdown: string,
+    options?: { turnId?: string; relPath?: string; filename?: string }
+  ): { relPath: string; absPath: string; sizeBytes: number } {
+    const saved = saveExportMarkdownToWorkspace(
+      this.cwd,
+      markdown,
+      options?.relPath,
+      options?.filename || buildExportFilename(this.projectName, "handoff")
+    );
+    const turns = this.aggregator.getTurns();
+    const targetTurn = options?.turnId
+      ? turns.find((t) => t.id === options.turnId)
+      : [...turns].reverse().find((t) => t.assistantText.trim() === markdown.trim() && Boolean(t.exportMeta));
+    if (targetTurn) {
+      targetTurn.exportMeta = {
+        mode: targetTurn.exportMeta?.mode || "handoff",
+        filename: targetTurn.exportMeta?.filename || options?.filename || buildExportFilename(this.projectName, "handoff"),
+        savedRelPath: saved.relPath
+      };
+      this.emitWs({
+        type: "turn_upsert",
+        sessionKey: this.sessionKey,
+        seq: this.nextSeq(),
+        turn: targetTurn,
+        statusLabel: this.computeStatusLabel(),
+        isStreaming: this.isStreaming,
+        isCompacting: this.isCompacting,
+        isRetrying: this.isRetrying
+      });
+    }
+    return saved;
+  }
+
+  /** Stops autonomous /goal mode immediately and aborts the active run if streaming. */
+  async stopGoal(): Promise<void> {
+    this.touch();
+    if (this.rpc?.isAlive) {
+      await this.rpc.sendCommand({ type: "prompt", message: "/goal stop" }).catch(() => {});
+    }
+    if (this.extensionStatuses[GOAL_STATUS_KEY]) {
+      delete this.extensionStatuses[GOAL_STATUS_KEY];
+      this.emitWs({
+        type: "extension_ui",
+        sessionKey: this.sessionKey,
+        seq: this.nextSeq(),
+        action: "setStatus",
+        payload: { statusKey: GOAL_STATUS_KEY, statusText: undefined }
+      });
+    }
+    if (this.isBusy || this.isStreaming) {
+      await this.abortAndClearQueue();
     }
   }
 

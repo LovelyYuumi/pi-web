@@ -242,6 +242,15 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
     expect(treeData.entries).toContainEqual(expect.objectContaining({ name: generatedDir, kind: "dir" }));
     expect(treeData.entries).not.toContainEqual(expect.objectContaining({ name: ".fixture-hidden" }));
 
+    const hiddenTreeRes = await fetch(
+      `${server2.url}/api/projects/${created.projectId}/tree?folderId=${folderA.folderId}&showHidden=1`,
+      { headers: headers2 }
+    );
+    expect(hiddenTreeRes.status).toBe(200);
+    const hiddenTreeData = (await hiddenTreeRes.json()) as { entries: Array<{ name: string }> };
+    expect(hiddenTreeData.entries).toContainEqual(expect.objectContaining({ name: ".fixture-hidden" }));
+    expect(hiddenTreeData.entries).not.toContainEqual(expect.objectContaining({ name: ".git" }));
+
     const imageRes = await fetch(
       `${server2.url}/api/projects/${created.projectId}/file?folderId=${folderA.folderId}&relPath=${encodeURIComponent(generatedPath)}`,
       { headers: headers2 }

@@ -1,7 +1,14 @@
+import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
+import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { normalizeAskQuestionAnswers, normalizeAskQuestionParams } from "../../extensions/ask-question.mjs";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
-import { compactSkillPrompt, imageCommandPrompt, normalizeGrillMeDisplayPrompt } from "../shared/prompt-invocations.js";
+import {
+  compactSkillPrompt,
+  imageCommandPrompt,
+  normalizeGrillMeDisplayPrompt,
+  parseExportInvocation
+} from "../shared/prompt-invocations.js";
 import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
@@ -145,6 +152,10 @@ export function describeToolAction(toolName: string, args?: unknown): string {
       return "正在搜索代码";
     case "generate_image":
       return "正在生成图片";
+    case "goal_complete":
+      return "完成目标验收";
+    case "goal_blocked":
+      return "暂停目标并报告阻塞";
     case "ask_question":
       return "等待你的选择";
     case "find":
@@ -544,12 +555,17 @@ export class TurnAggregator {
 
       if (role === "user") {
         finalizePrevious();
+        const cleanedText = normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))));
         current = this.createTurn(
-          normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content)))),
+          cleanedText,
           extractImagesContent(msg.content),
           ts,
           "user"
         );
+        const parsedExport = parseExportInvocation(cleanedText);
+        if (parsedExport && !parsedExport.raw) {
+          current.exportMeta = { mode: "handoff" };
+        }
         current.status = "completed";
         current.completedAt = ts;
         this.turns.push(current);
@@ -581,6 +597,49 @@ export class TurnAggregator {
       }
 
       if (role === "custom") {
+        if (msg.customType === GOAL_CONTINUE_CUSTOM_TYPE) {
+          finalizePrevious();
+          const details = msg.details && typeof msg.details === "object" ? (msg.details as Record<string, unknown>) : {};
+          const round = typeof details.round === "number" ? details.round : 2;
+          const maxRounds = typeof details.maxRounds === "number" ? details.maxRounds : 20;
+          const goal = typeof details.goal === "string" ? details.goal : undefined;
+          current = this.createTurn(`目标续跑 · 第 ${round}/${maxRounds} 轮`, undefined, ts, "goal_continue");
+          current.goalMeta = { round, maxRounds, ...(goal ? { goal } : {}) };
+          current.status = "completed";
+          current.completedAt = ts;
+          this.turns.push(current);
+          continue;
+        }
+        if (msg.customType === GOAL_NOTICE_CUSTOM_TYPE) {
+          finalizePrevious();
+          const noticeTurn = this.createTurn("目标模式", undefined, ts, "custom");
+          noticeTurn.assistantText = extractTextContent(msg.content);
+          noticeTurn.status = "completed";
+          noticeTurn.completedAt = ts;
+          recomputeStats(noticeTurn);
+          this.turns.push(noticeTurn);
+          current = null;
+          continue;
+        }
+        if (msg.customType === EXPORT_CUSTOM_TYPE) {
+          finalizePrevious();
+          const details = msg.details && typeof msg.details === "object" ? (msg.details as Record<string, unknown>) : {};
+          const rawPrompt = details.save
+            ? `/export --raw --save${typeof details.savePath === "string" && details.savePath ? ` ${details.savePath}` : ""}`
+            : "/export --raw";
+          const exportTurn = this.createTurn(rawPrompt, undefined, ts, "command");
+          exportTurn.assistantText = extractTextContent(msg.content);
+          exportTurn.exportMeta = {
+            mode: details.mode === "handoff" ? "handoff" : "raw",
+            ...(typeof details.filename === "string" ? { filename: details.filename } : {})
+          };
+          exportTurn.status = "completed";
+          exportTurn.completedAt = ts;
+          recomputeStats(exportTurn);
+          this.turns.push(exportTurn);
+          current = null;
+          continue;
+        }
         if (msg.display === false) continue;
         if (msg.customType === "pi-studio-image-result") {
           if (current) addGeneratedImages(current, msg.details);
@@ -907,6 +966,33 @@ export class TurnAggregator {
     return turn;
   }
 
+  private finalizeActiveTurnForNext(): Turn | undefined {
+    const active = this.getActiveTurn();
+    if (!active || active.status !== "running") return undefined;
+    active.status = "completed";
+    active.completedAt = Date.now();
+    active.liveStatusText = "";
+    recomputeStats(active);
+    return {
+      ...active,
+      thinkingBlocks: active.thinkingBlocks.map((b) => ({ ...b })),
+      toolCalls: active.toolCalls.map((tc) => ({ ...tc })),
+      stats: { ...active.stats },
+      ...(active.metrics ? { metrics: { ...active.metrics } } : {})
+    };
+  }
+
+  private activateNewTurn(turn: Turn): void {
+    this.turns.push(turn);
+    this.activeTurnId = turn.id;
+    this.activeStepTiming = null;
+    this.streamingTextBlocks.clear();
+    this.currentThinking.clear();
+    this.declaredToolOffsets.clear();
+    this.completedTextPrefix = "";
+    this.activeMessageHasFinalized = false;
+  }
+
   /**
    * Process one Pi `JsonAgentSessionEvent`. Returns an optional incremental delta, updated turn,
    * and/or finalized previous turn when a mid-run steer/followUp starts a new turn.
@@ -946,30 +1032,30 @@ export class TurnAggregator {
         }
         // New turn (e.g. from steer/followUp queued message)
         this.awaitingOptimisticUserMessage = false;
-        let finalizedTurn: Turn | undefined;
-        if (active && active.status === "running") {
-          active.status = "completed";
-          active.completedAt = Date.now();
-          active.liveStatusText = "";
-          recomputeStats(active);
-          finalizedTurn = {
-            ...active,
-            thinkingBlocks: active.thinkingBlocks.map((b) => ({ ...b })),
-            toolCalls: active.toolCalls.map((tc) => ({ ...tc })),
-            stats: { ...active.stats },
-            ...(active.metrics ? { metrics: { ...active.metrics } } : {})
-          };
-        }
+        const finalizedTurn = this.finalizeActiveTurnForNext();
         const turn = this.createTurn(cleanedText, images, ts, "user");
-        this.turns.push(turn);
-        this.activeTurnId = turn.id;
-        this.activeStepTiming = null;
-        this.streamingTextBlocks.clear();
-        this.currentThinking.clear();
-        this.declaredToolOffsets.clear();
-        this.completedTextPrefix = "";
-        this.activeMessageHasFinalized = false;
+        const parsedExport = parseExportInvocation(cleanedText);
+        if (parsedExport && !parsedExport.raw) {
+          turn.exportMeta = { mode: "handoff" };
+        }
+        this.activateNewTurn(turn);
         return { finalizedTurn, updatedTurn: turn };
+      }
+
+      if (msg.role === "custom") {
+        if (msg.customType === GOAL_CONTINUE_CUSTOM_TYPE) {
+          const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
+          const details = msg.details && typeof msg.details === "object" ? (msg.details as Record<string, unknown>) : {};
+          const round = typeof details.round === "number" ? details.round : 2;
+          const maxRounds = typeof details.maxRounds === "number" ? details.maxRounds : 20;
+          const goal = typeof details.goal === "string" ? details.goal : undefined;
+          const finalizedTurn = this.finalizeActiveTurnForNext();
+          const turn = this.createTurn(`目标续跑 · 第 ${round}/${maxRounds} 轮`, undefined, ts, "goal_continue");
+          turn.goalMeta = { round, maxRounds, ...(goal ? { goal } : {}) };
+          this.awaitingOptimisticUserMessage = false;
+          this.activateNewTurn(turn);
+          return { finalizedTurn, updatedTurn: turn };
+        }
       }
 
       if (msg.role === "assistant") {
@@ -1092,6 +1178,34 @@ export class TurnAggregator {
           this.turns.push(turn);
         }
         return { updatedTurn: turn };
+      }
+      if (msg.role === "custom" && msg.customType === GOAL_NOTICE_CUSTOM_TYPE && msg.display !== false) {
+        const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
+        const turn = this.createTurn("目标模式", undefined, ts, "custom");
+        turn.assistantText = extractTextContent(msg.content);
+        turn.status = "completed";
+        turn.completedAt = ts;
+        recomputeStats(turn);
+        this.turns.push(turn);
+        return { updatedTurn: turn };
+      }
+      if (msg.role === "custom" && msg.customType === EXPORT_CUSTOM_TYPE && msg.display !== false) {
+        const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
+        const details = msg.details && typeof msg.details === "object" ? (msg.details as Record<string, unknown>) : {};
+        const rawPrompt = details.save
+          ? `/export --raw --save${typeof details.savePath === "string" && details.savePath ? ` ${details.savePath}` : ""}`
+          : "/export --raw";
+        const exportTurn = this.createTurn(rawPrompt, undefined, ts, "command");
+        exportTurn.assistantText = extractTextContent(msg.content);
+        exportTurn.exportMeta = {
+          mode: details.mode === "handoff" ? "handoff" : "raw",
+          ...(typeof details.filename === "string" ? { filename: details.filename } : {})
+        };
+        exportTurn.status = "completed";
+        exportTurn.completedAt = ts;
+        recomputeStats(exportTurn);
+        this.turns.push(exportTurn);
+        return { updatedTurn: exportTurn };
       }
       if (msg.role !== "assistant") return {};
       const endMs = this.nowMs();

@@ -6,12 +6,20 @@ import type { Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
 import type { AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, ExpandIcon, InfoIcon } from "./Icons";
+import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, InfoIcon, TargetIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
-import { generatedImageUrl } from "../lib/api";
+import { downloadMarkdownFile, generatedImageUrl, saveSessionExport } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
-import { grillMeCommandPrompt, imageCommandPrompt, skillCommand } from "@shared/prompt-invocations";
+import {
+  exportCommandPrompt,
+  goalCommandPrompt,
+  grillMeCommandPrompt,
+  imageCommandPrompt,
+  parseExportInvocation,
+  skillCommand
+} from "@shared/prompt-invocations";
+import { redactExportSecrets } from "@shared/export-redact";
 import { PromptTag } from "./PromptTag";
 
 interface TurnItemProps {
@@ -30,10 +38,12 @@ interface TurnItemProps {
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
-const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary", string> = {
+const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary" | "goal_continue" | "custom", string> = {
   command: "扩展命令",
   compaction: "上下文压缩摘要",
-  branch_summary: "分支摘要"
+  branch_summary: "分支摘要",
+  goal_continue: "目标模式",
+  custom: "系统提示"
 };
 
 function formatDurationMs(ms: number): string {
@@ -137,11 +147,15 @@ export const TurnItem = memo(function TurnItem({
 }: TurnItemProps) {
   const language = useLanguage();
   const [copied, setCopied] = useState(false);
+  const [exportCopied, setExportCopied] = useState(false);
+  const [savingExport, setSavingExport] = useState(false);
+  const [savedExportPath, setSavedExportPath] = useState<string | undefined>(turn.exportMeta?.savedRelPath);
   const [userCopied, setUserCopied] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
   const [tpsPlacement, setTpsPlacement] = useState<{ down: boolean; maxHeight?: number; left?: number }>({ down: false });
   const copyTimerRef = useRef<number | null>(null);
+  const exportCopyTimerRef = useRef<number | null>(null);
   const userCopyTimerRef = useRef<number | null>(null);
   const tpsWrapRef = useRef<HTMLDivElement>(null);
   const tpsPanelRef = useRef<HTMLDivElement>(null);
@@ -163,9 +177,16 @@ export const TurnItem = memo(function TurnItem({
   };
 
   useEffect(() => {
+    setSavedExportPath(turn.exportMeta?.savedRelPath);
+  }, [turn.id, turn.exportMeta?.savedRelPath]);
+
+  useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (exportCopyTimerRef.current !== null) {
+        window.clearTimeout(exportCopyTimerRef.current);
       }
       if (userCopyTimerRef.current !== null) {
         window.clearTimeout(userCopyTimerRef.current);
@@ -200,6 +221,11 @@ export const TurnItem = memo(function TurnItem({
   const kind = turn.userMessage.kind;
   const imageDescription = kind === "command" ? imageCommandPrompt(turn.userMessage.text) : undefined;
   const grillMeDescription = kind === "user" || kind === undefined ? grillMeCommandPrompt(turn.userMessage.text) : undefined;
+  const goalDescription = kind === "user" || kind === undefined ? goalCommandPrompt(turn.userMessage.text) : undefined;
+  const exportDescription =
+    kind === "user" || kind === undefined || (kind === "command" && Boolean(turn.exportMeta))
+      ? exportCommandPrompt(turn.userMessage.text)
+      : undefined;
   const skill = kind === "user" || kind === undefined ? skillCommand(turn.userMessage.text) : undefined;
   const argumentsText = turn.userMessage.text.slice(skill?.argumentsStart ?? 0);
   const imageWithSkill = skill ? imageCommandPrompt(argumentsText) : undefined;
@@ -208,15 +234,31 @@ export const TurnItem = memo(function TurnItem({
       <PromptTag kind="image" />
     ) : grillMeDescription !== undefined ? (
       <PromptTag kind="grill-me" />
+    ) : goalDescription !== undefined ? (
+      <PromptTag kind="goal" />
+    ) : exportDescription !== undefined ? (
+      <PromptTag kind="export" />
     ) : skill ? (
       <div class="turn-prompt-tags">
         {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
         <PromptTag kind="skill" name={skill.name} />
       </div>
     ) : null;
-  const userText = imageDescription ?? grillMeDescription ?? imageWithSkill ?? argumentsText;
+  const userText = imageDescription ?? grillMeDescription ?? goalDescription ?? exportDescription ?? imageWithSkill ?? argumentsText;
+  const isGoalContinue = kind === "goal_continue";
+  const parsedExportCmd = parseExportInvocation(turn.userMessage.text);
+  const effectiveExportMeta =
+    turn.exportMeta ??
+    (parsedExportCmd && !parsedExportCmd.raw
+      ? { mode: "handoff" as const }
+      : undefined);
+  const effectiveSavedPath = savedExportPath ?? effectiveExportMeta?.savedRelPath;
   const isSystemEntry =
-    (kind === "command" && imageDescription === undefined) || kind === "compaction" || kind === "branch_summary";
+    ((kind === "command" && imageDescription === undefined && !turn.exportMeta) ||
+      kind === "custom" ||
+      kind === "compaction" ||
+      kind === "branch_summary" ||
+      isGoalContinue);
 
   const handleCopyReply = async () => {
     if (!turn.assistantText) return;
@@ -298,10 +340,17 @@ export const TurnItem = memo(function TurnItem({
       aria-label={uiText("对话轮次")}
     >
       {isSystemEntry ? (
-        <div class="turn-system-row">
-          <div class="turn-system-chip">
+        <div class={isGoalContinue ? "turn-system-row turn-goal-continue-row" : "turn-system-row"}>
+          <div class={isGoalContinue ? "turn-system-chip turn-goal-continue-chip" : "turn-system-chip"}>
+            {isGoalContinue ? <TargetIcon size={12} /> : null}
             <span class="turn-system-kind">{uiText(SYSTEM_KIND_LABEL[kind])}</span>
-            <span class="turn-system-text">{kind === "command" ? turn.userMessage.text : uiText(turn.userMessage.text)}</span>
+            <span class="turn-system-text">
+              {isGoalContinue && turn.goalMeta
+                ? uiText("自动续跑 · 第 {0}/{1} 轮", turn.goalMeta.round, turn.goalMeta.maxRounds)
+                : kind === "command"
+                  ? turn.userMessage.text
+                  : uiText(turn.userMessage.text)}
+            </span>
           </div>
         </div>
       ) : (
@@ -384,6 +433,106 @@ export const TurnItem = memo(function TurnItem({
               onOpenWorkbench={onOpenFile ? () => onOpenFile(path, "file") : undefined}
             />
           ))}
+        </div>
+      ) : null}
+
+      {effectiveExportMeta && settled && turn.assistantText.trim() ? (
+        <div class="turn-assistant-wrap">
+          <div class="turn-export-card-bar" role="region" aria-label={uiText("会话导出操作")}>
+            <div class="turn-export-card-meta">
+              <span class="turn-export-badge">
+                <DownloadIcon size={12} />
+                <span>
+                  {effectiveExportMeta.mode === "raw"
+                    ? uiText("原始对话记录")
+                    : uiText("跨 Agent 交接摘要")}
+                </span>
+              </span>
+              {effectiveSavedPath ? (
+                <span class="turn-export-saved-path">{effectiveSavedPath}</span>
+              ) : null}
+            </div>
+            <div class="turn-export-card-actions">
+              <button
+                type="button"
+                class="btn-secondary turn-export-action-btn"
+                onClick={async () => {
+                  try {
+                    const safeMarkdown = redactExportSecrets(turn.assistantText);
+                    await navigator.clipboard.writeText(safeMarkdown);
+                    setExportCopied(true);
+                    if (exportCopyTimerRef.current !== null) {
+                      window.clearTimeout(exportCopyTimerRef.current);
+                    }
+                    exportCopyTimerRef.current = window.setTimeout(() => {
+                      setExportCopied(false);
+                      exportCopyTimerRef.current = null;
+                    }, 1800);
+                    onNotify?.(uiText("已复制交接 Markdown 到剪贴板"), "info");
+                  } catch {
+                    onNotify?.(uiText("复制失败，请手动选中复制"), "warning");
+                  }
+                }}
+              >
+                {exportCopied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                <span>
+                  {exportCopied
+                    ? uiText("已复制")
+                    : effectiveExportMeta.mode === "raw"
+                      ? uiText("复制记录")
+                      : uiText("一键复制交接提示词")}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="btn-secondary turn-export-action-btn"
+                onClick={() => {
+                  const filename =
+                    effectiveExportMeta.filename ||
+                    `${effectiveExportMeta.mode === "raw" ? "transcript" : "handoff"}-${new Date().toISOString().slice(0, 10)}.md`;
+                  downloadMarkdownFile(filename, redactExportSecrets(turn.assistantText));
+                }}
+              >
+                <DownloadIcon size={12} />
+                <span>{uiText("下载 .md")}</span>
+              </button>
+              {effectiveSavedPath && onOpenFile ? (
+                <button
+                  type="button"
+                  class="btn-secondary turn-export-action-btn"
+                  onClick={() => onOpenFile(effectiveSavedPath, "file")}
+                >
+                  <ExternalLinkIcon size={12} />
+                  <span>{uiText("在工作台打开")}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  class="btn-secondary turn-export-action-btn"
+                  disabled={savingExport}
+                  onClick={async () => {
+                    if (savingExport) return;
+                    setSavingExport(true);
+                    try {
+                      const saved = await saveSessionExport(sessionKey, {
+                        markdown: turn.assistantText,
+                        turnId: turn.id,
+                        filename: effectiveExportMeta.filename
+                      });
+                      setSavedExportPath(saved.relPath);
+                      onNotify?.(uiText("已保存到工作区：{0}", saved.relPath), "info");
+                    } catch (err) {
+                      onNotify?.(err instanceof Error ? err.message : uiText("保存到工作区失败"), "error");
+                    } finally {
+                      setSavingExport(false);
+                    }
+                  }}
+                >
+                  <span>{uiText(savingExport ? "保存中…" : "保存到工作区")}</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       ) : null}
 

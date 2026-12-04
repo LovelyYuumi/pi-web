@@ -1,0 +1,229 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import goalModeExtension, {
+  GOAL_CONTINUE_CUSTOM_TYPE,
+  GOAL_DEFAULT_MAX_ROUNDS,
+  GOAL_STATE_CUSTOM_TYPE,
+  GOAL_STATUS_KEY,
+  parseGoalArgs
+} from "../../extensions/goal-mode.mjs";
+import { parseGoalInvocation } from "../../src/shared/prompt-invocations.js";
+import { TurnAggregator } from "../../src/server/turn-aggregator.js";
+
+function createHarness(branchEntries: unknown[] = []) {
+  const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
+  const commands = new Map<string, { description: string; handler: (args: string, ctx: unknown) => Promise<void> }>();
+  const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+  const appended: Array<{ customType: string; data: unknown }> = [];
+  const userMessages: Array<{ text: string; opts?: unknown }> = [];
+  const customMessages: Array<{ msg: Record<string, unknown>; opts?: unknown }> = [];
+  const statuses = new Map<string, string | undefined>();
+  const notifications: Array<{ msg: string; level: string }> = [];
+
+  const pi = {
+    on(event: string, fn: (event: unknown, ctx: unknown) => unknown) {
+      const list = handlers.get(event) ?? [];
+      list.push(fn);
+      handlers.set(event, list);
+    },
+    registerCommand(name: string, def: { description: string; handler: (args: string, ctx: unknown) => Promise<void> }) {
+      commands.set(name, def);
+    },
+    registerTool(tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) {
+      tools.set(tool.name, tool);
+    },
+    appendEntry(customType: string, data: unknown) {
+      appended.push({ customType, data });
+    },
+    sendUserMessage: vi.fn(async (text: string, opts?: unknown) => {
+      userMessages.push({ text, opts });
+    }),
+    sendMessage: vi.fn(async (msg: Record<string, unknown>, opts?: unknown) => {
+      customMessages.push({ msg, opts });
+    })
+  };
+
+  const ctx = {
+    isIdle: () => true,
+    sessionManager: {
+      getBranch: () => branchEntries
+    },
+    ui: {
+      setStatus(key: string, text?: string) {
+        statuses.set(key, text);
+      },
+      notify(msg: string, level = "info") {
+        notifications.push({ msg, level });
+      }
+    }
+  };
+
+  goalModeExtension(pi);
+
+  return {
+    ctx,
+    commands,
+    tools,
+    appended,
+    userMessages,
+    customMessages,
+    statuses,
+    notifications,
+    async emit(eventName: string, event: unknown) {
+      let last: unknown;
+      for (const fn of handlers.get(eventName) ?? []) {
+        last = await fn(event, ctx);
+      }
+      return last;
+    }
+  };
+}
+
+describe("goal-mode invocation parser, extension lifecycle, and turn aggregation", () => {
+  const dirs: string[] = [];
+
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  it("parses /goal start with --max-rounds, stop, and status variants", () => {
+    expect(parseGoalArgs("--max-rounds 12 修复所有测试并验证")).toEqual({
+      action: "start",
+      objective: "修复所有测试并验证",
+      maxRounds: 12
+    });
+    expect(parseGoalInvocation("/goal stop")).toEqual({
+      action: "stop",
+      objective: "",
+      maxRounds: GOAL_DEFAULT_MAX_ROUNDS
+    });
+    expect(parseGoalInvocation("/goal status")?.action).toBe("status");
+    expect(parseGoalInvocation("/goal -n 999 构建发布")?.maxRounds).toBe(100);
+  });
+
+  it("injects system directive, auto-continues on agent_end, and completes via goal_complete", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 5 Fix lint and tests", h.ctx);
+
+    expect(h.userMessages).toHaveLength(1);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toContain('"round":1');
+
+    const startRes = (await h.emit("before_agent_start", { systemPrompt: "BASE", prompt: "/goal Fix lint" })) as {
+      systemPrompt: string;
+    };
+    expect(startRes.systemPrompt).toContain("Active Objective: Fix lint and tests");
+    expect(startRes.systemPrompt).toContain("Current Round: 1 / 5");
+
+    // Agent stops without calling goal_complete -> triggers round 2 continuation
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    expect(h.customMessages).toHaveLength(1);
+    expect(h.customMessages[0]?.msg.customType).toBe(GOAL_CONTINUE_CUSTOM_TYPE);
+    expect(h.customMessages[0]?.opts).toEqual({ triggerTurn: true });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toContain('"round":2');
+
+    // Agent calls goal_complete in round 2 -> settles cleanly and clears status
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.tools.get("goal_complete")!.execute("tc1", { summary: "Done", verification: "vitest passed" }, undefined, undefined, h.ctx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+
+    // agent_end after goal_complete must NOT trigger another round
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    expect(h.customMessages).toHaveLength(1);
+  });
+
+  it("stops on abort, stops on goal_blocked, enforces maxRounds & 2-error limit, and restores persisted branch state", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 2 Ship feature", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+
+    // Abort stops Goal Mode immediately unless _preserve was flagged for user interrupt steering
+    await h.commands.get("goal")!.handler("_preserve", h.ctx);
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
+
+    // Real abort (without _preserve) stops Goal Mode immediately
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "aborted" }] });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+
+    // willRetry: true on agent_end must be ignored cleanly
+    await h.commands.get("goal")!.handler("--max-rounds 3 Retryable", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.emit("agent_end", { willRetry: true, messages: [{ role: "assistant", stopReason: "error" }] });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toContain('"round":1');
+
+    // Queuing /goal while busy (!ctx.isIdle()) defers activation until /goal run starts
+    const busyCtx = { ...h.ctx, isIdle: () => false };
+    await h.commands.get("goal")!.handler("stop", busyCtx);
+    await h.commands.get("goal")!.handler("--max-rounds 4 Deferred Goal", busyCtx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    await h.emit("before_agent_start", { systemPrompt: "BASE", prompt: "/goal --max-rounds 4 Deferred Goal" });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toContain('"goal":"Deferred Goal"');
+    await h.commands.get("goal")!.handler("stop", h.ctx);
+
+    // Re-run and pause with goal_blocked
+    await h.commands.get("goal")!.handler("--max-rounds 2 Ship feature", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.tools.get("goal_blocked")!.execute("tc2", { reason: "Need API token" }, undefined, undefined, h.ctx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+
+    // Consecutive errors deactivate after 2 errors
+    await h.commands.get("goal")!.handler("--max-rounds 4 Recoverable", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+
+    // Branch persistence restores active goal on session_start
+    const restored = createHarness([
+      {
+        type: "custom",
+        customType: GOAL_STATE_CUSTOM_TYPE,
+        data: { active: true, goal: "Resume me", round: 3, maxRounds: 20, startedAt: 1000, updatedAt: 2000, status: "running" }
+      }
+    ]);
+    await restored.emit("session_start", {});
+    expect(restored.statuses.get(GOAL_STATUS_KEY)).toContain('"goal":"Resume me"');
+    await restored.commands.get("goal")!.handler("stop", restored.ctx);
+    expect(restored.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+  });
+
+  it("renders pi-studio-goal-continue as goal_continue turn in live and rebuilt TurnAggregator", () => {
+    const dir = mkdtempSync(join(tmpdir(), "goal-agg-"));
+    dirs.push(dir);
+    const agg = new TurnAggregator();
+    agg.beginOptimisticTurn("/goal Build module");
+    agg.applyPiEvent({ type: "message_start", message: { role: "user", content: "/goal Build module", timestamp: 1 } });
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [], timestamp: 2 } });
+    agg.applyPiEvent({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "Round 1 progress" }], stopReason: "stop", timestamp: 3 }
+    });
+
+    const cont = agg.applyPiEvent({
+      type: "message_start",
+      message: {
+        role: "custom",
+        customType: GOAL_CONTINUE_CUSTOM_TYPE,
+        content: "Hidden prompt instructions",
+        details: { round: 2, maxRounds: 10, goal: "Build module" },
+        timestamp: 4
+      }
+    });
+    expect(cont.updatedTurn?.userMessage.kind).toBe("goal_continue");
+    expect(cont.updatedTurn?.goalMeta).toEqual({ round: 2, maxRounds: 10, goal: "Build module" });
+
+    agg.applyPiEvent({ type: "message_start", message: { role: "assistant", content: [], timestamp: 5 } });
+    agg.applyPiEvent({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "Round 2 verified" }], stopReason: "stop", timestamp: 6 }
+    });
+    const turns = agg.getTurns();
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.assistantText).toBe("Round 2 verified");
+  });
+});

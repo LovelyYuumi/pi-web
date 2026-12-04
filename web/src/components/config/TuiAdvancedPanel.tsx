@@ -18,6 +18,8 @@ interface TuiAdvancedPanelProps {
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   editorMode: "form" | "json";
+  subTab?: "tui" | "keybindings" | "themes";
+  onSubTabChange?: (tab: "tui" | "keybindings" | "themes") => void;
   onNotify: NotifyFn;
   onTrustRequired?: () => void;
 }
@@ -30,10 +32,17 @@ export function TuiAdvancedPanel({
   scope,
   project,
   editorMode,
+  subTab: controlledSubTab,
+  onSubTabChange,
   onNotify,
   onTrustRequired
 }: TuiAdvancedPanelProps) {
-  const [subTab, setSubTab] = useState<"tui" | "keybindings" | "themes">("tui");
+  const [internalSubTab, setInternalSubTab] = useState<"tui" | "keybindings" | "themes">("tui");
+  const subTab = controlledSubTab ?? internalSubTab;
+  const setSubTab = (next: "tui" | "keybindings" | "themes") => {
+    if (onSubTabChange) onSubTabChange(next);
+    else setInternalSubTab(next);
+  };
   const [settingsData, setSettingsData] = useState<DualScopeSettingsPayload | null>(null);
   const [shellPath, setShellPath] = useState("");
   const [shellCommandPrefix, setShellCommandPrefix] = useState("");

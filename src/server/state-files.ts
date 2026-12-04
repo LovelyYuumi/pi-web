@@ -81,9 +81,11 @@ export function renameAtomicWithRetry(
   }
 }
 
-export function writeAtomicSecure(filePath: string, content: string): void {
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
-  const fd = openSync(tmpPath, "w", 0o600);
+export function writeAtomicSecure(filePath: string, content: string, options?: { mode?: number }): void {
+  const mode = options?.mode ?? 0o600;
+  const suffix = Math.random().toString(36).slice(2, 8);
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${suffix}`;
+  const fd = openSync(tmpPath, "wx", mode);
   try {
     writeFileSync(fd, content, "utf8");
   } finally {
@@ -91,7 +93,7 @@ export function writeAtomicSecure(filePath: string, content: string): void {
   }
   if (process.platform !== "win32") {
     try {
-      chmodSync(tmpPath, 0o600);
+      chmodSync(tmpPath, mode);
     } catch {
       // ignore
     }

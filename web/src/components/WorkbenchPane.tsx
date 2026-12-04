@@ -50,6 +50,8 @@ import {
   CopyIcon,
   ExpandIcon,
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileCodeIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -83,7 +85,7 @@ export type WorkbenchOpenRequest =
   | ({ type: "turn-diff"; projectId: string; seq: number } & TurnDiffTabTarget)
   | { type: "review"; projectId: string; sessionKey: string; scope: "turn" | "session"; turnId?: string; focusPath?: string; seq: number }
   | { type: "page"; url: string; label: string; seq: number }
-  | { type: "terminal" | "changes" | "files"; seq: number };
+  | { type: "overview" | "terminal" | "changes" | "files"; seq: number };
 
 export interface WorkbenchTab {
   id: string;
@@ -118,6 +120,7 @@ interface WorkbenchPaneProps {
   onToggleMaximize?: () => void;
   onClosePane: () => void;
   onDirtyStateChange?: (dirty: boolean) => void;
+  onActiveTabChange?: (state: { kind: WorkbenchTab["kind"]; folderId?: string; relPath?: string }) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -127,6 +130,18 @@ const PINNED_TABS: WorkbenchTab[] = [
   { id: "changes", kind: "changes", label: "变更" },
   { id: "terminal", kind: "terminal", label: "终端" }
 ];
+
+const SHOW_HIDDEN_STORAGE_KEY = "pi-web-wb-show-hidden";
+
+function readStoredShowHidden(): boolean {
+  try {
+    const raw = localStorage.getItem(SHOW_HIDDEN_STORAGE_KEY);
+    if (raw === "0") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
 
 function splitFilenameExt(name: string): { stem: string; ext: string } {
   const dot = name.lastIndexOf(".");
@@ -508,16 +523,24 @@ export function WorkbenchPane({
   onToggleMaximize,
   onClosePane,
   onDirtyStateChange,
+  onActiveTabChange,
   onPreviewImages
 }: WorkbenchPaneProps) {
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>("overview");
+  const [activeTabId, setActiveTabId] = useState<string>(() => {
+    if (openRequest?.type === "terminal" || openRequest?.type === "changes" || openRequest?.type === "files" || openRequest?.type === "overview") {
+      return openRequest.type;
+    }
+    return "overview";
+  });
+  const pendingInitialFileReqRef = useRef(openRequest?.type === "file");
   const terminalSlotRef = useRef<HTMLDivElement>(null);
 
   // File tree cache keyed by `${folderId}:${relPath}`
   const [treeCache, setTreeCache] = useState<Record<string, WorkspaceTreeEntry[]>>({});
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [treeFilter, setTreeFilter] = useState("");
+  const [showHidden, setShowHidden] = useState<boolean>(() => readStoredShowHidden());
 
   // Git state
   const [gitFolders, setGitFolders] = useState<GitFolderStatus[]>([]);
@@ -695,21 +718,76 @@ export function WorkbenchPane({
     loadReviewDiff
   ]);
 
-  const loadTreeNode = useCallback(async (projectId: string, folderId: string, relPath: string) => {
+  const loadTreeNode = useCallback(async (
+    projectId: string,
+    folderId: string,
+    relPath: string,
+    includeHidden = showHidden
+  ) => {
     const key = `${folderId}:${relPath}`;
     try {
-      const res = await fetchProjectTree(projectId, folderId, relPath);
+      const res = await fetchProjectTree(projectId, folderId, relPath, includeHidden);
       setTreeCache((prev) => ({ ...prev, [key]: res.entries }));
-    } catch {
-      // ignore tree node read error
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && relPath !== "") {
+        setTreeCache((prev) => {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
     }
-  }, []);
+  }, [showHidden]);
+
+  const treeCacheRef = useRef(treeCache);
+  treeCacheRef.current = treeCache;
+
+  const refreshLoadedTreeNodes = useCallback((includeHidden = showHidden) => {
+    if (!project) return;
+    const seen = new Set<string>();
+    for (const { folderId } of project.folders) {
+      seen.add(`${folderId}:`);
+      void loadTreeNode(project.projectId, folderId, "", includeHidden);
+    }
+    for (const key of Object.keys(treeCacheRef.current)) {
+      if (seen.has(key)) continue;
+      const colon = key.indexOf(":");
+      if (colon > 0) {
+        void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1), includeHidden);
+      }
+    }
+  }, [project, loadTreeNode, showHidden]);
+
+  const toggleShowHidden = useCallback(() => {
+    setShowHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SHOW_HIDDEN_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      refreshLoadedTreeNodes(next);
+      return next;
+    });
+  }, [refreshLoadedTreeNodes]);
 
   useEffect(() => {
     if (!project) return;
     setExpandedDirs(prev => ({ ...prev, [`${project.defaultFolderId}:`]: true }));
-    void loadTreeNode(project.projectId, project.defaultFolderId, "");
-  }, [project?.projectId, project?.defaultFolderId, loadTreeNode]);
+    void loadTreeNode(project.projectId, project.defaultFolderId, "", showHidden);
+  }, [project?.projectId, project?.defaultFolderId, loadTreeNode, showHidden]);
+
+  // Refresh loaded tree directories automatically when the Files tab is active and files mutate.
+  const activeFilesChangeCount = sessionChanges.length;
+  const lastFilesRefreshKey = useRef("");
+  useEffect(() => {
+    if (!project || activeTabId !== "files") return;
+    const sig = `${project.projectId}:${workspaceRefreshSeq}:${snapshot.isStreaming ? 1 : 0}:${activeFilesChangeCount}`;
+    if (sig === lastFilesRefreshKey.current) return;
+    lastFilesRefreshKey.current = sig;
+    refreshLoadedTreeNodes(showHidden);
+  }, [project, activeTabId, workspaceRefreshSeq, snapshot.isStreaming, activeFilesChangeCount, refreshLoadedTreeNodes, showHidden]);
 
   useEffect(() => {
     if (!project || !latestImage || latestImage === lastTreeImage.current) return;
@@ -1195,7 +1273,7 @@ export function WorkbenchPane({
     if (!openRequest) return;
     onRequestHandled(openRequest.seq);
     if ("projectId" in openRequest && openRequest.projectId !== project?.projectId) return;
-    if (openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files") {
+    if (openRequest.type === "overview" || openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files") {
       setActiveTabId(openRequest.type);
       if (openRequest.type === "changes") {
         if (project) void refreshGit(project.projectId);
@@ -1404,6 +1482,7 @@ export function WorkbenchPane({
       const fullPath = folderObj ? toolPath(folderObj.path, entry.relPath) : entry.relPath;
 
       if (entry.kind === "dir") {
+        const isDot = entry.name.startsWith(".");
         return (
           <div key={entry.relPath}>
             <WorkbenchFileRow
@@ -1417,7 +1496,7 @@ export function WorkbenchPane({
             >
               <button
                 type="button"
-                class="wb-tree-row"
+                class={`wb-tree-row ${isDot ? "is-hidden-entry" : ""}`}
                 style={indent}
                 onClick={() => toggleTreeDir(folderId, entry.relPath)}
                 aria-expanded={isDirOpen}
@@ -1433,6 +1512,7 @@ export function WorkbenchPane({
       }
 
       const isActiveFile = activeTabId === `file:${folderId}:${entry.relPath}`;
+      const isDot = entry.name.startsWith(".");
       return (
         <WorkbenchFileRow
           key={entry.relPath}
@@ -1447,7 +1527,7 @@ export function WorkbenchPane({
         >
           <button
             type="button"
-            class={`wb-tree-row ${isActiveFile ? "active" : ""}`}
+            class={`wb-tree-row ${isActiveFile ? "active" : ""} ${isDot ? "is-hidden-entry" : ""}`}
             style={indent}
             onClick={() => void openFileTab(folderId, entry.relPath)}
             data-tooltip={entry.relPath}
@@ -1477,6 +1557,18 @@ export function WorkbenchPane({
     PINNED_TABS.find((t) => t.id === activeTabId) ||
     dynamicTabs.find((t) => t.id === activeTabId) ||
     PINNED_TABS[0]!;
+
+  useEffect(() => {
+    if (pendingInitialFileReqRef.current) {
+      if (activeTab.kind !== "file") return;
+      pendingInitialFileReqRef.current = false;
+    }
+    onActiveTabChange?.({
+      kind: activeTab.kind,
+      folderId: activeTab.folderId,
+      relPath: activeTab.relPath
+    });
+  }, [activeTab.kind, activeTab.folderId, activeTab.relPath, onActiveTabChange]);
 
   useEffect(() => {
     const isTerm = activeTab.kind === "terminal";
@@ -1836,21 +1928,18 @@ export function WorkbenchPane({
               </div>
               <button
                 type="button"
+                class={`btn-ghost btn-icon-xs ${showHidden ? "is-active" : ""}`}
+                aria-pressed={showHidden}
+                onClick={toggleShowHidden}
+                aria-label={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
+                data-tooltip={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
+              >
+                {showHidden ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+              </button>
+              <button
+                type="button"
                 class="btn-ghost btn-icon-xs"
-                onClick={() => {
-                  const seen = new Set<string>();
-                  for (const { folderId } of project.folders) {
-                    seen.add(`${folderId}:`);
-                    void loadTreeNode(project.projectId, folderId, "");
-                  }
-                  for (const key of Object.keys(treeCache)) {
-                    if (seen.has(key)) continue;
-                    const colon = key.indexOf(":");
-                    if (colon > 0) {
-                      void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1));
-                    }
-                  }
-                }}
+                onClick={() => refreshLoadedTreeNodes(showHidden)}
                 aria-label={uiText("刷新目录树")}
                 data-tooltip={uiText("刷新目录树")}
               >

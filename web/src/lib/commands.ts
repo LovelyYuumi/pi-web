@@ -1,4 +1,14 @@
-import { GRILL_ME_COMMAND, IMAGE_COMMAND, findSkillInvocation, grillMeCommand, imageCommand } from "../../../src/shared/prompt-invocations";
+import {
+  EXPORT_COMMAND,
+  GOAL_COMMAND,
+  GRILL_ME_COMMAND,
+  IMAGE_COMMAND,
+  exportCommand,
+  findSkillInvocation,
+  goalCommand,
+  grillMeCommand,
+  imageCommand
+} from "../../../src/shared/prompt-invocations";
 
 /**
  * Built-in Pi interactive TUI commands documented in docs/slash-commands.md and docs/rpc-commands.md:
@@ -93,7 +103,12 @@ export function applySlashCommand(
   };
 }
 
-export type ComposerTag = { kind: "image" } | { kind: "grill-me" } | { kind: "skill"; name: string };
+export type ComposerTag =
+  | { kind: "image" }
+  | { kind: "grill-me" }
+  | { kind: "goal" }
+  | { kind: "export" }
+  | { kind: "skill"; name: string };
 export type ComposerPrompt = readonly (string | ComposerTag)[];
 export interface PromptRange {
   start: number;
@@ -148,24 +163,48 @@ export function recognizePromptTags(prompt: ComposerPrompt, caret: number, skill
     if (start < 0) return { prompt: next, caret: offset };
     return insertPromptTag(next, { start, end: start + GRILL_ME_COMMAND.length }, { kind: "grill-me" }, offset);
   };
+  const addGoal = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!goalCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(GOAL_COMMAND);
+    if (start < 0) return { prompt: next, caret: offset };
+    return insertPromptTag(next, { start, end: start + GOAL_COMMAND.length }, { kind: "goal" }, offset);
+  };
+  const addExport = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!exportCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(EXPORT_COMMAND);
+    if (start < 0) return { prompt: next, caret: offset };
+    return insertPromptTag(next, { start, end: start + EXPORT_COMMAND.length }, { kind: "export" }, offset);
+  };
   const image = addImage(prompt, caret);
   const grilled = addGrillMe(image.prompt, image.caret);
-  const skill = findSkillInvocation(editorPromptText(grilled.prompt), (name, atEnd) => skills.has(name) &&
+  const goaled = addGoal(grilled.prompt, grilled.caret);
+  const exported = addExport(goaled.prompt, goaled.caret);
+  const skill = findSkillInvocation(editorPromptText(exported.prompt), (name, atEnd) => skills.has(name) &&
     (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
-  if (!skill) return grilled;
-  const tagged = insertPromptTag(grilled.prompt, skill, { kind: "skill", name: skill.name }, grilled.caret);
-  return grilled.prompt === prompt ? addGrillMe(addImage(tagged.prompt, tagged.caret).prompt, tagged.caret) : tagged;
+  if (!skill) return exported;
+  const tagged = insertPromptTag(exported.prompt, skill, { kind: "skill", name: skill.name }, exported.caret);
+  if (exported.prompt !== prompt) return tagged;
+  const reImage = addImage(tagged.prompt, tagged.caret);
+  const reGrill = addGrillMe(reImage.prompt, reImage.caret);
+  const reGoal = addGoal(reGrill.prompt, reGrill.caret);
+  return addExport(reGoal.prompt, reGoal.caret);
 }
 
 export function promptCommand(tag: ComposerTag): string {
   if (tag.kind === "image") return IMAGE_COMMAND;
   if (tag.kind === "grill-me") return GRILL_ME_COMMAND;
+  if (tag.kind === "goal") return GOAL_COMMAND;
+  if (tag.kind === "export") return EXPORT_COMMAND;
   return `/skill:${tag.name}`;
 }
 
 export function describePrompt(prompt: ComposerPrompt) {
   let image = false;
   let grillMe = false;
+  let goal = false;
+  let exportMode = false;
   let skill: string | undefined;
   let body = "";
   let followsTag = false;
@@ -176,19 +215,23 @@ export function describePrompt(prompt: ComposerPrompt) {
     } else {
       if (part.kind === "image") image = true;
       else if (part.kind === "grill-me") grillMe = true;
+      else if (part.kind === "goal") goal = true;
+      else if (part.kind === "export") exportMode = true;
       else skill = part.name;
       followsTag = true;
     }
   }
-  return { image, grillMe, skill, body };
+  return { image, grillMe, goal, exportMode, skill, body };
 }
 
 export function promptMessage(prompt: ComposerPrompt): string {
-  const { image, grillMe, skill, body } = describePrompt(prompt);
-  if (!image && !grillMe && !skill) return body;
+  const { image, grillMe, goal, exportMode, skill, body } = describePrompt(prompt);
+  if (!image && !grillMe && !goal && !exportMode && !skill) return body;
   return [
     image ? IMAGE_COMMAND : "",
     grillMe ? GRILL_ME_COMMAND : "",
+    goal ? GOAL_COMMAND : "",
+    exportMode ? EXPORT_COMMAND : "",
     skill ? `/skill:${skill}` : "",
     body.trim()
   ]

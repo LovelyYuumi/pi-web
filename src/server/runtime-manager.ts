@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
 import { listProjectSessions, moveSessionFile } from "../pi/session-store.js";
+import { readSessionFileRawMarkdown } from "../pi/session-export.js";
 import {
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -849,11 +850,15 @@ export class RuntimeManager {
     return runtime;
   }
 
-  /**
-   * Resume an authorized native Pi session file across any folder of the project.
-   * Single-writer guarantee: if already open, reuses the exact same `SessionRuntime`.
-   */
-  async resumeSession(projectId: string, sessionIdOrFile: string, selection?: { folderId: string; fileName: string }): Promise<SessionRuntime> {
+  private resolveSessionAcrossFolders(
+    projectId: string,
+    sessionIdOrFile: string,
+    selection?: { folderId?: string; fileName?: string }
+  ): {
+    record: InternalProjectRecord;
+    matchedMeta: Omit<HistoricalSessionMeta, "isActiveInWeb">;
+    ownerFolder: InternalFolderRecord;
+  } {
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -861,7 +866,9 @@ export class RuntimeManager {
 
     let matchedMeta: Omit<HistoricalSessionMeta, "isActiveInWeb"> | null = null;
     let ownerFolder: InternalFolderRecord | undefined;
-    const folders = selection ? [record.folderRecords.get(selection.folderId)] : record.folderRecords.values();
+    const folders = selection?.folderId
+      ? [record.folderRecords.get(selection.folderId)]
+      : record.folderRecords.values();
     for (const fr of folders) {
       if (!fr) continue;
       const candidate = this.resolveAuthorizedSessionForProject(
@@ -881,6 +888,15 @@ export class RuntimeManager {
     if (!matchedMeta || !ownerFolder) {
       throw new Error(`在当前项目中找不到指定的会话：${sessionIdOrFile}`);
     }
+    return { record, matchedMeta, ownerFolder };
+  }
+
+  /**
+   * Resume an authorized native Pi session file across any folder of the project.
+   * Single-writer guarantee: if already open, reuses the exact same `SessionRuntime`.
+   */
+  async resumeSession(projectId: string, sessionIdOrFile: string, selection?: { folderId: string; fileName: string }): Promise<SessionRuntime> {
+    const { record, matchedMeta, ownerFolder } = this.resolveSessionAcrossFolders(projectId, sessionIdOrFile, selection);
 
     const file = resolve(matchedMeta.filePath);
     if (this.movingFiles.has(realpathSync(file))) throw new Error("会话正在移动，请稍后重试。");
@@ -920,6 +936,26 @@ export class RuntimeManager {
     this.sessionFileIndex.set(fileKey, sessionKey);
     await runtime.ensureStarted();
     return runtime;
+  }
+
+  /**
+   * Exports raw redacted Markdown for any authorized historical session of `projectId`
+   * without starting a Pi RPC child process.
+   */
+  exportHistoricalSessionRaw(
+    projectId: string,
+    sessionIdOrFile: string,
+    selection?: { folderId?: string; fileName?: string }
+  ): { filename: string; markdown: string } {
+    const { record, matchedMeta, ownerFolder } = this.resolveSessionAcrossFolders(projectId, sessionIdOrFile, selection);
+
+    return readSessionFileRawMarkdown({
+      filePath: matchedMeta.filePath,
+      projectName: record.project.name,
+      cwd: ownerFolder.folder.path,
+      sessionId: matchedMeta.sessionId,
+      sessionName: matchedMeta.name
+    });
   }
 
   getRuntime(sessionKey: string): SessionRuntime | undefined {

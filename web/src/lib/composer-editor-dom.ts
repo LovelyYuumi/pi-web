@@ -10,6 +10,8 @@ export function readPromptEditor(root: ParentNode): ComposerPrompt {
     if (!(node instanceof HTMLElement)) return;
     if (node.dataset.promptTag === "image") parts.push({ kind: "image" });
     else if (node.dataset.promptTag === "grill-me") parts.push({ kind: "grill-me" });
+    else if (node.dataset.promptTag === "goal") parts.push({ kind: "goal" });
+    else if (node.dataset.promptTag === "export") parts.push({ kind: "export" });
     else if (node.dataset.promptTag === "skill" && node.dataset.skill) parts.push({ kind: "skill", name: node.dataset.skill });
     else if (node.tagName === "BR") {
       if (node.nextSibling) parts.push("\n");

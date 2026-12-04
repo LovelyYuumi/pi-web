@@ -572,3 +572,32 @@ export function ExternalLinkIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function TargetIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="8" cy="8" r="5.8" />
+      <circle cx="8" cy="8" r="2.7" />
+      <circle cx="8" cy="8" r="0.8" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function EyeIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M1.6 8s2.4-4.2 6.4-4.2S14.4 8 14.4 8s-2.4 4.2-6.4 4.2S1.6 8 1.6 8z" />
+      <circle cx="8" cy="8" r="1.9" />
+    </svg>
+  );
+}
+
+export function EyeOffIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M2.2 2.2 13.8 13.8" />
+      <path d="M6.4 4a6.4 6.4 0 0 1 1.6-.2c4 0 6.4 4.2 6.4 4.2a11.3 11.3 0 0 1-2.2 2.7M9.6 11.9a6 6 0 0 1-1.6.3C4 12.2 1.6 8 1.6 8a11.4 11.4 0 0 1 2.5-3" />
+      <path d="M6.7 6.7a1.9 1.9 0 0 0 2.6 2.6" />
+    </svg>
+  );
+}

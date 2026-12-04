@@ -1,9 +1,10 @@
 import { useId, useRef, useState } from "preact/hooks";
 import { uiText } from "../lib/i18n";
 
-export type SessionRowAction = "load" | "unload" | "clone" | "archive" | "delete";
+export type SessionRowAction = "load" | "unload" | "export" | "clone" | "archive" | "delete";
 
 const actions = [
+  ["export", "导出原始记录 (.md)"],
   ["clone", "创建会话副本"],
   ["archive", "归档会话"],
   ["delete", "删除会话"]

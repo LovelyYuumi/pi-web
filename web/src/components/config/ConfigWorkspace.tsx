@@ -28,6 +28,12 @@ interface ConfigWorkspaceProps {
   open: boolean;
   activePanel: ConfigPanelId;
   onSelectPanel: (panel: ConfigPanelId) => void;
+  scope?: ConfigScope;
+  onScopeChange?: (scope: ConfigScope) => void;
+  editorMode?: "form" | "json";
+  onEditorModeChange?: (mode: "form" | "json") => void;
+  tuiTab?: "tui" | "keybindings" | "themes";
+  onTuiTabChange?: (tab: "tui" | "keybindings" | "themes") => void;
   onClose: () => void;
   appearance: AppearancePrefs;
   osDark: boolean;
@@ -63,6 +69,12 @@ export function ConfigWorkspace({
   open,
   activePanel,
   onSelectPanel,
+  scope: controlledScope,
+  onScopeChange,
+  editorMode: controlledEditorMode,
+  onEditorModeChange,
+  tuiTab: controlledTuiTab,
+  onTuiTabChange,
   onClose,
   appearance,
   osDark,
@@ -79,8 +91,20 @@ export function ConfigWorkspace({
   projectTrustStatus,
   onNotify
 }: ConfigWorkspaceProps) {
-  const [scope, setScope] = useState<ConfigScope>("global");
-  const [editorMode, setEditorMode] = useState<"form" | "json">("form");
+  const [internalScope, setInternalScope] = useState<ConfigScope>("global");
+  const scope = controlledScope ?? internalScope;
+  const setScope = useCallback((next: ConfigScope) => {
+    if (onScopeChange) onScopeChange(next);
+    else setInternalScope(next);
+  }, [onScopeChange]);
+
+  const [internalEditorMode, setInternalEditorMode] = useState<"form" | "json">("form");
+  const editorMode = controlledEditorMode ?? internalEditorMode;
+  const setEditorMode = useCallback((next: "form" | "json") => {
+    if (onEditorModeChange) onEditorModeChange(next);
+    else setInternalEditorMode(next);
+  }, [onEditorModeChange]);
+
   const [mcpCount, setMcpCount] = useState(0);
   const [trustSummary, setTrustSummary] = useState<ProjectTrustNotice | null | undefined>(projectTrustStatus);
 
@@ -367,6 +391,8 @@ export function ConfigWorkspace({
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}
+                    subTab={controlledTuiTab}
+                    onSubTabChange={onTuiTabChange}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
                   />

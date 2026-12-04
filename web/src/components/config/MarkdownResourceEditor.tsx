@@ -6,6 +6,7 @@ import { DirtySaveBar, PathCopyChip } from "./SettingControls";
 interface MarkdownResourceEditorProps {
   title: string;
   filePath?: string;
+  symlinkTarget?: string;
   initialContent: string;
   saving?: boolean;
   readOnly?: boolean;
@@ -18,6 +19,7 @@ interface MarkdownResourceEditorProps {
 export function MarkdownResourceEditor({
   title,
   filePath,
+  symlinkTarget,
   initialContent,
   saving = false,
   readOnly = false,
@@ -60,6 +62,15 @@ export function MarkdownResourceEditor({
             )}
           </div>
           {filePath ? <PathCopyChip path={filePath} /> : null}
+          {symlinkTarget ? (
+            <div
+              class="cfg-symlink-target-row"
+              title={uiText("当前为符号链接；保存将原子写入真实目标文件并保留软链本身")}
+            >
+              <span class="cfg-origin-pill">{uiText("软链 →")}</span>
+              <PathCopyChip path={symlinkTarget} />
+            </div>
+          ) : null}
         </div>
 
         <div class="cfg-detail-actions">

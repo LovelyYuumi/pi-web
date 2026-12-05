@@ -9,9 +9,9 @@ export function openBrowserUrl(url: string): Promise<boolean> {
     return Promise.resolve(false);
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return Promise.resolve(false);
-  // cmd.exe would interpret shell metacharacters; quoting neutralizes them, but a
-  // embedded double quote cannot be escaped reliably, so refuse such URLs.
-  if (process.platform === "win32" && url.includes('"')) return Promise.resolve(false);
+  // No shell is involved on any platform, but refuse characters that would split
+  // or reinterpret the argument (quotes, whitespace, cmd metacharacters).
+  if (/["\s<>|^]/.test(url)) return Promise.resolve(false);
 
   return new Promise((resolveOpen) => {
     let cmd: string;
@@ -20,8 +20,10 @@ export function openBrowserUrl(url: string): Promise<boolean> {
       cmd = "open";
       args = [url];
     } else if (process.platform === "win32") {
-      cmd = "cmd";
-      args = ["/d", "/s", "/c", `start "" "${url}"`];
+      // rundll32 hands the URL to the shell protocol handler without cmd.exe
+      // parsing; quoting through cmd breaks because argv escaping emits \".
+      cmd = "rundll32.exe";
+      args = ["url.dll,FileProtocolHandler", url];
     } else {
       cmd = "xdg-open";
       args = [url];

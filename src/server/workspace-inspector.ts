@@ -8,6 +8,7 @@ import {
   lstatSync,
   openSync,
   readSync,
+  realpath,
   realpathSync,
   statSync,
   unlinkSync,
@@ -15,7 +16,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
-import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
@@ -32,6 +33,8 @@ import type {
 } from "../shared/types.js";
 
 const execFileAsync = promisify(execFile);
+// Use the same path representation as the synchronous project confinement check.
+const realpathAsync = promisify(realpath);
 
 const TREE_PAGE_SIZE = 500;
 const MAX_PREVIEW_BYTES = 512 * 1024;
@@ -208,7 +211,7 @@ function isTreePathVisible(root: string, path: string, showHidden: boolean): boo
 }
 
 async function treeChildren(folderId: string, root: string, directory: string, showHidden: boolean, signal?: AbortSignal): Promise<WorkspaceTreeEntry[]> {
-  const dir = await realpath(directory);
+  const dir = await realpathAsync(directory);
   if (!isInsideRoot(root, dir)) throw new ForbiddenPathError("拒绝访问：路径越界");
   if (!isTreePathVisible(root, dir, showHidden)) return [];
   const children = await readdir(dir, { withFileTypes: true });
@@ -222,7 +225,7 @@ async function treeChildren(folderId: string, root: string, directory: string, s
     let isDir = child.isDirectory();
     if (child.isSymbolicLink()) {
       try {
-        path = await realpath(path);
+        path = await realpathAsync(path);
         if (!isInsideRoot(root, path) || !isTreePathVisible(root, path, showHidden)) continue;
         const info = await stat(path);
         isDir = info.isDirectory();
@@ -260,7 +263,7 @@ export async function searchFolderFiles(folderId: string, folderRoot: string, qu
   const needle = query.trim().toLowerCase();
   const entries: WorkspaceTreeEntry[] = [];
   if (!needle) return { entries, truncated: false };
-  const root = await realpath(folderRoot);
+  const root = await realpathAsync(folderRoot);
   const directories = [root];
   const visited = new Set(directories);
   for (let index = 0; index < directories.length; index++) {

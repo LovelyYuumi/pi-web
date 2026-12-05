@@ -148,6 +148,20 @@ function assertProviderId(providerId: string): string {
   return clean;
 }
 
+/**
+ * First URL printed on a line that reads like a login instruction, skipping
+ * help/docs lines so a documentation link never hijacks the auto-open.
+ */
+export function selectAutoOpenUrl(lines: string[]): string | null {
+  for (const line of lines) {
+    if (/docs|documentation|help|guide|文档|帮助/i.test(line)) continue;
+    if (!/open|visit|browser|authoriz|login|sign in|登录|打开|授权/i.test(line)) continue;
+    const match = /https:\/\/[^\s"'<>]+/.exec(line);
+    if (match) return match[0];
+  }
+  return null;
+}
+
 interface ActiveFlowInternal {
   state: ProviderLoginFlowState;
   pty: PtyProcessHandle;
@@ -538,10 +552,10 @@ export class ProviderAuthManager {
         // The OAuth callback lands on this machine, so only auto-open for local
         // clients; remote browsers still get the copyable link.
         if (opts.autoOpenBrowser && !flow.openedAuthUrl) {
-          const urlLine = lines.find((l) => l.includes(urlMatch[0])) || "";
-          if (/open|visit|browser|authoriz|login|sign in|登录|打开|授权/i.test(urlLine)) {
+          const autoUrl = selectAutoOpenUrl(lines);
+          if (autoUrl) {
             flow.openedAuthUrl = true;
-            void openBrowserUrl(urlMatch[0]).then((opened) => {
+            void openBrowserUrl(autoUrl).then((opened) => {
               if (opened) state.browserOpened = true;
             });
           }

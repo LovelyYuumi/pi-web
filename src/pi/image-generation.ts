@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ImageGenerationSettings, ImageGenerationModel } from "../shared/types.js";
 import { writeAtomicSecure } from "../server/state-files.js";
@@ -34,11 +34,10 @@ export class ImageGenerationManager {
       // Old profiles use automatic selection.
     }
     if (this.offline) return { model, models: [], automatic: null, status: "offline" };
-    // A probe spawns Pi + Codex processes; debounce forced refreshes so focus and
-    // broadcast storms cannot turn the settings page into a process launcher.
+    // Auto-refreshes (focus/broadcast) arrive with refresh=false and reuse the cache;
+    // only the explicit re-detect button forces a probe, so it must never be debounced.
     const age = this.cached ? Date.now() - this.cached.at : Number.POSITIVE_INFINITY;
-    const forced = refresh && age >= 10_000;
-    if (!this.inFlight && (forced || !this.cached || age > 30_000)) {
+    if (!this.inFlight && (refresh || !this.cached || age > 30_000)) {
       this.controller = new AbortController();
       this.inFlight = this.probe(this.controller.signal).catch((): Catalog => ({ models: [], automatic: null, status: "unavailable" }))
         .then((catalog) => { this.cached = { at: Date.now(), catalog }; return catalog; })
@@ -70,7 +69,12 @@ export class ImageGenerationManager {
       const success = await runSetupProcess(this.piBin, [
         "--mode", "rpc", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
       ], cwd, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), {
-        env: { PI_STUDIO_IMAGE_CATALOG: "1", PI_STUDIO_CODEX_BIN: resolveCodexCli() },
+        env: {
+          PI_STUDIO_IMAGE_CATALOG: "1",
+          // Only pin a discovered absolute path; injecting the bare "codex" fallback
+          // would disable the extension's own discovery in the probe child.
+          ...(isAbsolute(resolveCodexCli()) ? { PI_STUDIO_CODEX_BIN: resolveCodexCli() } : {})
+        },
         onResultLine: (line) => {
           try {
             const value = JSON.parse(line);

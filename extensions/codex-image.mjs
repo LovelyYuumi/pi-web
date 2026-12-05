@@ -61,7 +61,13 @@ function discoverWindowsCodex() {
 export function resolveCodexCli() {
   const explicit = process.env.PI_STUDIO_CODEX_BIN?.trim();
   if (explicit) return explicit;
-  if (cachedCodexCli === undefined) cachedCodexCli = discoverWindowsCodex() || "codex";
+  // Cache successes only: a negative cache would keep returning "codex" forever
+  // even after the user installs the desktop app later.
+  if (cachedCodexCli === undefined) {
+    const found = discoverWindowsCodex();
+    if (found) cachedCodexCli = found;
+    return found || "codex";
+  }
   return cachedCodexCli;
 }
 

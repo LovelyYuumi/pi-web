@@ -1,4 +1,4 @@
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, lstatSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ConfigScope, RegisteredProject } from "../shared/types.js";
@@ -16,6 +16,10 @@ interface WatchedDirSpec {
 }
 
 const IGNORED_FILE_RE = /\.tmp\.|\.lock$|^\.DS_Store$|~$/i;
+const CONFIG_DIRECTORY_RE = /^(?:agents|skills|prompts|themes|\.pi|\.agents|\.claude)$/i;
+const PROJECT_ROOT_ENTRIES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", ".pi", ".agents", ".claude"];
+const COMPAT_ROOT_ENTRIES = ["skills", "agents"];
+const PROJECT_POLL_INTERVAL_MS = 500;
 
 /**
  * Maps a changed filename inside an agent/project config directory to its UI/runtime resource key.
@@ -54,12 +58,61 @@ export function classifyConfigFilename(filename: string | null | undefined, fixe
   return null;
 }
 
+function watchWindowsProjectConfig(spec: WatchedDirSpec, onChange: (name: string) => void): Pick<FSWatcher, "close"> {
+  const rootEntries = spec.configRoot === "project" ? PROJECT_ROOT_ENTRIES
+    : spec.configRoot === "compat" ? COMPAT_ROOT_ENTRIES : undefined;
+  const scan = () => {
+    const fingerprints = new Map<string, string>();
+    const walk = (dir: string, prefix: string, depth: number) => {
+      let entries: string[];
+      try {
+        if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+        entries = !prefix && rootEntries ? rootEntries : readdirSync(dir);
+      } catch {
+        return;
+      }
+      for (const name of entries) {
+        const relativeName = prefix + name;
+        if (!classifyConfigFilename(relativeName, spec.fixedResource) && !CONFIG_DIRECTORY_RE.test(name)) continue;
+        const path = join(dir, name);
+        try {
+          const stat = lstatSync(path, { throwIfNoEntry: false });
+          if (!stat) continue;
+          fingerprints.set(relativeName, `${stat.ino}:${stat.size}:${stat.ctimeMs}:${stat.mtimeMs}`);
+          if (spec.fixedResource === "skills" && stat.isDirectory() && depth < 5) {
+            walk(path, `${relativeName}/`, depth + 1);
+          }
+        } catch {
+          // Sync again on the next poll if an entry changes while it is being read.
+        }
+      }
+    };
+    walk(spec.dir, "", 0);
+    return fingerprints;
+  };
+
+  let previous = scan();
+  const timer = setInterval(() => {
+    const current = scan();
+    for (const [name, fingerprint] of current) {
+      if (previous.get(name) !== fingerprint) onChange(name);
+    }
+    for (const name of previous.keys()) {
+      if (!current.has(name)) onChange(name);
+    }
+    previous = current;
+  }, PROJECT_POLL_INTERVAL_MS);
+  timer.unref();
+  return { close: () => clearInterval(timer) };
+}
+
 /**
  * Watches global `<agentDir>` and registered project `.pi/` / `.agents/` / `.claude/` directories
- * using `fs.watch`, with recursive watches for nested Skill definitions.
+ * with recursive watches for nested Skill definitions. Windows polls project metadata so
+ * directory handles do not block the user from moving a workspace.
  */
 export class ConfigWatcher {
-  private readonly watchers = new Map<string, FSWatcher>();
+  private readonly watchers = new Map<string, Pick<FSWatcher, "close">>();
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly suppressedUntil = new Map<string, number>();
   private closed = false;
@@ -154,17 +207,21 @@ export class ConfigWatcher {
 
     for (const [key, spec] of desired.entries()) {
       if (this.watchers.has(key)) continue;
+      const onChange = (name?: string) => {
+        if (!spec.fixedResource && name && CONFIG_DIRECTORY_RE.test(name)) this.syncWatches();
+        const resource = classifyConfigFilename(name, spec.fixedResource);
+        if (!resource) return;
+        if (spec.configRoot === "project" && resource !== "context") return;
+        if (spec.configRoot === "compat" && resource !== "skills" && resource !== "agents") return;
+        this.scheduleEmit(spec.scope, resource);
+      };
+      if (process.platform === "win32" && spec.scope === "project") {
+        this.watchers.set(key, watchWindowsProjectConfig(spec, onChange));
+        continue;
+      }
       try {
         const watcher = watch(spec.dir, { persistent: false, recursive: spec.fixedResource === "skills" }, (_eventType, filename) => {
-          const nameStr = typeof filename === "string" ? filename : filename ? String(filename) : undefined;
-          if (!spec.fixedResource && nameStr && /^(?:agents|skills|prompts|themes|\.pi|\.agents|\.claude)$/i.test(nameStr)) {
-            this.syncWatches();
-          }
-          const resource = classifyConfigFilename(nameStr, spec.fixedResource);
-          if (!resource) return;
-          if (spec.configRoot === "project" && resource !== "context") return;
-          if (spec.configRoot === "compat" && resource !== "skills" && resource !== "agents") return;
-          this.scheduleEmit(spec.scope, resource);
+          onChange(typeof filename === "string" ? filename : filename ? String(filename) : undefined);
         });
         watcher.on("error", () => {
           watcher.close();

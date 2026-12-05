@@ -127,18 +127,20 @@ export class SessionLibraryWatcher {
     for (const { target, child } of rules) {
       if (!filename || (child && sameName(filename, child))) {
         syncWatches = true;
-        this.queueChange(target);
+        this.queueChange(target, true);
       } else if (!child && filename.endsWith(".jsonl")) {
         // Streaming Web runtimes already refresh the listing when the turn finishes.
-        if (event !== "change" || !this.isStreamingFile(join(directory, filename))) this.queueChange(target);
+        if (event !== "change" || !this.isStreamingFile(join(directory, filename))) this.queueChange(target, event === "rename");
       }
     }
     if (syncWatches) this.sync();
   }
 
-  private queueChange({ projectId, location }: SessionWatchTarget): void {
+  private queueChange({ projectId, location }: SessionWatchTarget, membershipChanged = false): void {
     const locations = this.pending.get(projectId) ?? new Set<SessionLocation>();
     locations.add(location);
+    // A move into or out of the archive can arrive from only that side of the rename.
+    if (membershipChanged && location !== "active") locations.add("active");
     this.pending.set(projectId, locations);
     if (this.timer) return;
     this.timer = setTimeout(() => {

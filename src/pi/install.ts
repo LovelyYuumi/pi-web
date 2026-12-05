@@ -6,13 +6,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  renameSync,
   rmSync,
   statSync
 } from "node:fs";
 import https from "node:https";
 import { join } from "node:path";
-import { withStartupLock } from "../server/state-files.js";
+import { renameAtomicWithRetry, withStartupLock } from "../server/state-files.js";
 import { PiBinaryNotFoundError, resolvePiBinary, type PiBinaryInfo } from "./discovery.js";
 import { createHttpsProxyAgent, resolveOutboundProxyUrl, resolveProxyEnvForChild } from "./net-proxy.js";
 import { runSetupProcess } from "./setup-process.js";
@@ -120,6 +119,14 @@ export async function installManagedPiBinary(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   return withStartupLock(root, async () => {
     if (existsSync(installed)) return resolvePiBinary(installed);
+    for (const entry of readdirSync(root)) {
+      if (!entry.startsWith(".install-")) continue;
+      try {
+        rmSync(join(root, entry), { recursive: true, force: true });
+      } catch {
+        // Still locked by AV; harmless, the next run retries.
+      }
+    }
     options.onInstall?.();
     const staging = mkdtempSync(join(root, ".install-"));
     try {
@@ -157,10 +164,16 @@ export async function installManagedPiBinary(
           .map((entry) => join(unpacked, entry.name)).find(hasExecutable);
       if (!source) throw new Error("Pi CLI 发布包缺少可执行文件。");
       resolvePiBinary(join(source, binary));
-      renameSync(source, release);
+      // Windows AV/indexer can hold the freshly extracted binary for a while after
+      // resolvePiBinary executed it; retry the move instead of failing outright.
+      renameAtomicWithRetry(source, release, { maxAttempts: 12, baseDelayMs: 100 });
       return resolvePiBinary(installed);
     } finally {
-      rmSync(staging, { recursive: true, force: true });
+      try {
+        rmSync(staging, { recursive: true, force: true });
+      } catch {
+        // Cleanup must never mask the original error; leftovers are swept on the next run.
+      }
     }
   }, 200_000, 210_000);
 }

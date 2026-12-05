@@ -47,6 +47,10 @@ export function resolveCommandOnPath(cmd: string, platform: NodeJS.Platform = pr
     if (platform === "win32") {
       const exe = lines.find((l) => /\.exe$/i.test(l));
       if (exe) return exe;
+      // npm installs an extensionless POSIX shim first on PATH; prefer the .cmd shim,
+      // which resolvePiInvocation knows how to launch.
+      const shim = lines.find((l) => /\.(cmd|bat)$/i.test(l));
+      if (shim) return shim;
     }
     return lines[0]!;
   } catch {

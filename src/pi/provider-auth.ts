@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { promisify } from "node:util";
+import { openBrowserUrl } from "../platform/open-url.js";
 import { resolvePiInvocation } from "../platform/pi-spawn.js";
 import { spawnPtyProcess, type PtyProcessHandle } from "../platform/pty.js";
 import type {
@@ -152,6 +153,7 @@ interface ActiveFlowInternal {
   pty: PtyProcessHandle;
   timer: NodeJS.Timeout;
   rawText: string;
+  openedAuthUrl?: boolean;
 }
 
 /**
@@ -479,7 +481,8 @@ export class ProviderAuthManager {
    */
   startAccountLoginFlow(
     providerId: string,
-    onCompleted?: () => Promise<void> | void
+    onCompleted?: () => Promise<void> | void,
+    opts: { autoOpenBrowser?: boolean } = {}
   ): ProviderLoginFlowState {
     const cleanId = assertProviderId(providerId);
     this.cancelAll();
@@ -532,6 +535,17 @@ export class ProviderAuthManager {
       const urlMatch = /https:\/\/[^\s"'<>]+/.exec(flow.rawText);
       if (urlMatch) {
         state.authUrl = urlMatch[0];
+        // The OAuth callback lands on this machine, so only auto-open for local
+        // clients; remote browsers still get the copyable link.
+        if (opts.autoOpenBrowser && !flow.openedAuthUrl) {
+          const urlLine = lines.find((l) => l.includes(urlMatch[0])) || "";
+          if (/open|visit|browser|authoriz|login|sign in|登录|打开|授权/i.test(urlLine)) {
+            flow.openedAuthUrl = true;
+            void openBrowserUrl(urlMatch[0]).then((opened) => {
+              if (opened) state.browserOpened = true;
+            });
+          }
+        }
       }
 
       const codeMatch = /(?:code|验证码)[^\n]{0,30}\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/i.exec(flow.rawText) ||

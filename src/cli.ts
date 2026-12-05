@@ -10,6 +10,7 @@ import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
 import { ensurePiBinary, getManagedPiBinaryPath, MANAGED_PI_VERSION } from "./pi/install.js";
+import { openBrowserUrl } from "./platform/open-url.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
   getDaemonLogPath,
@@ -370,48 +371,7 @@ async function spawnDetachedDaemon(
   return live;
 }
 
-function openBrowserUrl(url: string): Promise<boolean> {
-  return new Promise((resolveOpen) => {
-    let cmd: string;
-    let args: string[];
-    if (process.platform === "darwin") {
-      cmd = "open";
-      args = [url];
-    } else if (process.platform === "win32") {
-      cmd = "cmd";
-      args = ["/c", "start", "", url];
-    } else {
-      cmd = "xdg-open";
-      args = [url];
-    }
 
-    const child = spawn(cmd, args, {
-      stdio: "ignore",
-      detached: true,
-      shell: false
-    });
-    let settled = false;
-    child.once("error", () => {
-      if (!settled) {
-        settled = true;
-        resolveOpen(false);
-      }
-    });
-    child.once("exit", (code) => {
-      if (!settled) {
-        settled = true;
-        resolveOpen(code === 0);
-      }
-    });
-    setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.unref();
-        resolveOpen(true);
-      }
-    }, 800).unref();
-  });
-}
 
 async function promptConfirm(question: string): Promise<boolean> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });

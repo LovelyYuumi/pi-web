@@ -64,7 +64,7 @@ export class ImageGenerationManager {
     try {
       const success = await runSetupProcess(this.piBin, [
         "--mode", "rpc", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
-      ], cwd, AbortSignal.any([signal, AbortSignal.timeout(17_000)]), {
+      ], cwd, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), {
         env: { PI_STUDIO_IMAGE_CATALOG: "1" },
         onResultLine: (line) => {
           try {

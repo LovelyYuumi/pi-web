@@ -656,6 +656,7 @@ export const english: Readonly<Record<string, string>> = {
   "取消登录": "Cancel sign-in",
   "关闭": "Close",
   "在浏览器打开授权页面": "Open authorization page in browser",
+  "已自动打开浏览器，请在浏览器完成登录；未弹出时点下方链接。": "Browser opened automatically; finish signing in there. If nothing opened, use the link below.",
   "验证码 ": "Verification code ",
   "提交失败": "Could not submit",
   "粘贴回调 URL、授权码或直接按回车确认…": "Paste the callback URL or code, or press Enter to confirm…",

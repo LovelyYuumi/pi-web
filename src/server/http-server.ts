@@ -1019,13 +1019,15 @@ export class PiWebHttpServer {
 
       if (action === "login") {
         try {
+          const remote = req.socket.remoteAddress || "";
+          const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
           const flow = mgr.startAccountLoginFlow(providerId, async () => {
             this.configWatcher.markInternalWrite("auth");
             this.providerQuota.invalidateCache();
             this.images.invalidateCache();
             const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
             this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
-          });
+          }, { autoOpenBrowser: loopback });
           sendJson(res, 200, { flow });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "启动登录流程失败" });

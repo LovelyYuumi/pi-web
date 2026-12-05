@@ -770,6 +770,9 @@ export function ProvidersPanel({
           </div>
           {loginFlow.authUrl ? (
             <div class="oauth-url-row">
+              {loginFlow.browserOpened ? (
+                <span class="oauth-auto-open-hint">{uiText("已自动打开浏览器，请在浏览器完成登录；未弹出时点下方链接。")}</span>
+              ) : null}
               <a
                 href={loginFlow.authUrl}
                 target="_blank"

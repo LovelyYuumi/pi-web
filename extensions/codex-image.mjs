@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -35,10 +36,39 @@ class AppServerRequestError extends Error {
   }
 }
 
+let cachedCodexCli;
+
+/** Windows store builds of ChatGPT/Codex ship codex.exe inside the app package but
+ *  never put it on PATH, so discover it instead of forcing a manual env var. */
+function discoverWindowsCodex() {
+  if (process.platform !== "win32") return null;
+  try {
+    const res = spawnSync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-Command",
+      "Get-AppxPackage *OpenAI.Codex* | Where-Object { $_.Name -notlike '*PrimaryRuntime*' } | Sort-Object Version -Descending | Select-Object -ExpandProperty InstallLocation"
+    ], { encoding: "utf8", timeout: 8000, windowsHide: true });
+    if (res.status !== 0) return null;
+    for (const line of (res.stdout || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      const exe = join(line, "app", "resources", "codex.exe");
+      if (existsSync(exe)) return exe;
+    }
+  } catch {
+    // Fall back to PATH lookup below.
+  }
+  return null;
+}
+
+export function resolveCodexCli() {
+  const explicit = process.env.PI_STUDIO_CODEX_BIN?.trim();
+  if (explicit) return explicit;
+  if (cachedCodexCli === undefined) cachedCodexCli = discoverWindowsCodex() || "codex";
+  return cachedCodexCli;
+}
+
 async function withAppServer(signal, callback) {
   signal.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(), "pi-studio-codex-image-"));
-  const cli = process.env.PI_STUDIO_CODEX_BIN?.trim() || "codex";
+  const cli = resolveCodexCli();
   const child = spawn(cli, ["app-server", "--listen", "stdio://"], { cwd, stdio: ["pipe", "pipe", "ignore"], signal });
   const pending = new Map();
   const listeners = new Set();
@@ -107,8 +137,11 @@ async function imageAccessError(request) {
 }
 
 export async function availableCodexImage(signal) {
-  return withAppServer(AbortSignal.any([signal, AbortSignal.timeout(8000)]), async ({ request }) =>
+  // Cold starts (AV scanning the freshly spawned codex.exe) can exceed a short
+  // handshake budget; retry once so the first probe is not a false negative.
+  const probe = () => withAppServer(AbortSignal.any([signal, AbortSignal.timeout(20_000)]), async ({ request }) =>
     !(await imageAccessError(request))).catch(() => false);
+  return (await probe()) || (await probe());
 }
 
 async function readGeneratedImage(item) {

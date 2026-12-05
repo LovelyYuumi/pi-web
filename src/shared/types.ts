@@ -803,6 +803,7 @@ export interface ProviderLoginFlowState {
   method: "account" | "api_key";
   status: "running" | "waiting_input" | "completed" | "failed" | "cancelled";
   authUrl?: string;
+  browserOpened?: boolean;
   deviceCode?: string;
   promptMessage?: string;
   maskInput?: boolean;

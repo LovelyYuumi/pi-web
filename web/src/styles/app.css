@@ -6815,6 +6815,12 @@ dialog.settings-modal[open] {
   gap: 8px;
 }
 
+.oauth-auto-open-hint {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--text-muted, #6b7280);
+}
+
 .oauth-input-form {
   display: flex;
   flex-direction: column;

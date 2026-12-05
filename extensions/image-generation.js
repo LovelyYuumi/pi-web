@@ -116,7 +116,7 @@ function publicImageError(error) {
 export default function imageGeneration(pi) {
   if (process.env.PI_STUDIO_IMAGE_CATALOG === "1") {
     pi.on("session_start", async (_event, ctx) => {
-      const signal = AbortSignal.timeout(12_000);
+      const signal = AbortSignal.timeout(25_000);
       try {
         const [models, codex, qoder] = await Promise.all([
           nativeModels(ctx.modelRegistry, signal), availableCodexImage(signal), availableQoderImage(getAgentDir(), signal).catch(() => false)

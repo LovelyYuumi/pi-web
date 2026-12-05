@@ -1,8 +1,9 @@
 import fs from "node:fs";
+import { once } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
 
@@ -64,6 +65,35 @@ async function setupAuthedServer() {
 }
 
 describe("M2–M4 Config Workspace Control Plane API", () => {
+  it("hot-reloads nested Skills for projects registered after the server starts", async () => {
+    const { server, tmp, cookie, headers } = await setupAuthedServer();
+    const cwd = path.join(tmp, "new-project");
+    const skillDir = path.join(cwd, ".pi", "skills", "demo");
+    const skillFile = path.join(skillDir, "SKILL.md");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(skillFile, "---\nname: demo\ndescription: Initial description\n---\nFixture\n");
+    const project = server.runtimes.registerProject(cwd);
+    await server.runtimes.openProjectDefaultSession(project.projectId);
+
+    const ws = new WebSocket(`${server.url.replace("http:", "ws:")}/ws?sessionKey=__global__`, {
+      headers: { Cookie: cookie, Origin: server.url }
+    });
+    cleanups.push(() => ws.terminate());
+    const updates: unknown[] = [];
+    ws.on("message", (raw) => updates.push(JSON.parse(raw.toString())));
+    await once(ws, "open");
+
+    fs.writeFileSync(skillFile, "---\nname: demo\ndescription: Updated description\n---\nFixture\n");
+    await vi.waitFor(() => expect(updates).toContainEqual(expect.objectContaining({
+      type: "config_updated", resource: "skills", scope: "project", source: "external", reloaded: 1
+    })), { timeout: 5000 });
+    const result = await fetch(`${server.url}/api/skills?projectId=${project.projectId}`, { headers });
+    expect(result.status).toBe(200);
+    expect((await result.json()).skills).toContainEqual(expect.objectContaining({
+      name: "demo", description: "Updated description"
+    }));
+  });
+
   it("permanently blocks auth.json/mcp-auth.json and redacts/rehydrates secrets in models.json & mcp.json", async () => {
     const { server, agentDir, headers } = await setupAuthedServer();
 

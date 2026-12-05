@@ -12,7 +12,7 @@ import type {
   TrustStoreState
 } from "../shared/types.js";
 import { redactPreviewText } from "./config-redaction.js";
-import { resolveAgentDir } from "./discovery.js";
+import { PROJECT_AGENT_ROLE_DIRS, resolveAgentDir } from "./discovery.js";
 import { withFileLock } from "./settings-lock.js";
 import { readJsonObjectForWrite } from "./settings-store.js";
 
@@ -27,7 +27,7 @@ const TRUST_PROTECTED_ENTRIES = [
   "APPEND_SYSTEM.md"
 ] as const;
 
-const EXECUTABLE_DIRS = new Set(["extensions", "skills"]);
+const AGENT_ROLE_DIRS: readonly string[] = Object.values(PROJECT_AGENT_ROLE_DIRS);
 const PREVIEW_LIMIT_BYTES = 4096;
 
 function normalizeTrustPath(cwd: string): string {
@@ -182,6 +182,7 @@ function detectRisks(relPath: string, preview: string): string[] {
     if (/"packages"\s*:|"extensions"\s*:/.test(preview)) risks.push("executable_extension");
   }
   if (relPath.includes(".agents/skills") || relPath.startsWith(".pi/skills")) risks.push("skill_instructions");
+  if (AGENT_ROLE_DIRS.some((dir) => relPath === dir || relPath.startsWith(`${dir}/`))) risks.push("agent_instructions");
   return risks;
 }
 
@@ -218,18 +219,18 @@ export function auditProjectTrust(cwd: string, agentDirOverride?: string): Trust
 
   let truncatedResources = false;
   const resources: TrustAuditResource[] = [];
-  for (const name of TRUST_PROTECTED_ENTRIES) {
-    const full = join(canonicalCwd, ".pi", name);
+  for (const relPath of [...TRUST_PROTECTED_ENTRIES.map((name) => `.pi/${name}`), ...AGENT_ROLE_DIRS]) {
+    const full = join(canonicalCwd, relPath);
     const lstat = lstatSync(full, { throwIfNoEntry: false });
     if (!lstat) continue;
     if (lstat.isDirectory()) {
-      const { files, truncated } = collectFilesInDir(full, `.pi/${name}`);
+      const { files, truncated } = collectFilesInDir(full, relPath);
       if (truncated) truncatedResources = true;
       if (files.length === 0) {
         resources.push({
-          relPath: `.pi/${name}`,
+          relPath,
           kind: "dir",
-          risks: EXECUTABLE_DIRS.has(name) ? ["executable_extension"] : []
+          risks: detectRisks(relPath, "")
         });
       }
       for (const f of files) {
@@ -243,7 +244,6 @@ export function auditProjectTrust(cwd: string, agentDirOverride?: string): Trust
         });
       }
     } else if (lstat.isSymbolicLink()) {
-      const relPath = `.pi/${name}`;
       resources.push({
         relPath,
         kind: "file",
@@ -251,7 +251,6 @@ export function auditProjectTrust(cwd: string, agentDirOverride?: string): Trust
         risks: ["symlink_target"]
       });
     } else if (lstat.isFile()) {
-      const relPath = `.pi/${name}`;
       const { preview, truncated } = safePreviewText(full);
       resources.push({ relPath, kind: "file", preview, truncated, risks: detectRisks(relPath, preview) });
     }

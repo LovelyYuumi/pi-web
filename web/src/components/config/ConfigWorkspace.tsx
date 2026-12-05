@@ -1,10 +1,11 @@
 import "../../styles/config.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload } from "@shared/types";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload, SafeModelInfo } from "@shared/types";
 import type { AppearancePrefs } from "../../lib/appearance";
 import { fetchMcpServers, fetchProjectTrustAudit } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { ImageGenerationSettings } from "../ImageGenerationSettings";
+import { AgentsPanel } from "./AgentsPanel";
 import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
@@ -48,6 +49,9 @@ interface ConfigWorkspaceProps {
   serviceRestarting?: boolean;
   activeProject: ActiveProjectSummary | null;
   projectTrustStatus?: ProjectTrustNotice | null;
+  availableModels?: SafeModelInfo[];
+  configRevision?: number;
+  lastConfigResource?: string;
   onNotify: NotifyFn;
 }
 
@@ -56,10 +60,12 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
   "models",
   "providers",
   "custom",
+  "core",
   "trust",
   "context",
   "packages",
   "mcp",
+  "agents",
   "skills",
   "prompts",
   "tui"
@@ -89,8 +95,16 @@ export function ConfigWorkspace({
   serviceRestarting = false,
   activeProject,
   projectTrustStatus,
+  availableModels = [],
+  configRevision = 0,
+  lastConfigResource,
   onNotify
 }: ConfigWorkspaceProps) {
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (open) backButtonRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
   const [internalScope, setInternalScope] = useState<ConfigScope>("global");
   const scope = controlledScope ?? internalScope;
   const setScope = useCallback((next: ConfigScope) => {
@@ -120,10 +134,10 @@ export function ConfigWorkspace({
   }, [activeProject, scope]);
 
   // Esc from workspace returns to Chat unless a nested <dialog> or text input has focus
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]:not(.askq-dock)")) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -195,7 +209,6 @@ export function ConfigWorkspace({
 
   const handleTrustRequired = () => {
     void refreshBadges();
-    onConfigSynced();
   };
 
   return (
@@ -208,6 +221,7 @@ export function ConfigWorkspace({
           setEditorMode("form");
         }}
         onBackToChat={onClose}
+        backButtonRef={backButtonRef}
         projectUntrusted={projectUntrusted}
         mcpCount={mcpCount}
       />
@@ -261,7 +275,12 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "images"}>
                 {(activePanel === "images" || visitedPanels.has("images")) ? (
                   <div class="cfg-panel-inner">
-                    <ImageGenerationSettings onOpenProviders={() => onSelectPanel("providers")} />
+                    <ImageGenerationSettings
+                      active={open && activePanel === "images"}
+                      configRevision={configRevision}
+                      lastConfigResource={lastConfigResource}
+                      onOpenProviders={() => onSelectPanel("providers")}
+                    />
                   </div>
                 ) : null}
               </div>
@@ -269,6 +288,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "models"}>
                 {(activePanel === "models" || visitedPanels.has("models")) ? (
                   <ModelsPanel
+                    active={open && activePanel === "models"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     onConfigSynced={onConfigSynced}
                     onNotify={onNotify}
                     onOpenProviders={() => onSelectPanel("providers")}
@@ -279,6 +301,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "providers"}>
                 {(activePanel === "providers" || visitedPanels.has("providers")) ? (
                   <ProvidersPanel
+                    active={open && activePanel === "providers"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     quotas={quotas}
                     onRefreshQuotas={onRefreshQuotas}
                     onConfigSynced={onConfigSynced}
@@ -290,6 +315,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "custom"}>
                 {(activePanel === "custom" || visitedPanels.has("custom")) ? (
                   <CustomEndpointsPanel
+                    active={open && activePanel === "custom"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     editorMode={editorMode}
                     onRefreshQuotas={onRefreshQuotas}
                     onConfigSynced={onConfigSynced}
@@ -301,6 +329,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "core"}>
                 {(activePanel === "core" || visitedPanels.has("core")) ? (
                   <CoreSettingsPanel
+                    active={open && activePanel === "core"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}
@@ -314,12 +345,12 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "trust"}>
                 {(activePanel === "trust" || visitedPanels.has("trust")) ? (
                   <TrustPanel
+                    active={open && activePanel === "trust"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     project={activeProject}
                     onNotify={onNotify}
-                    onTrustUpdated={() => {
-                      void refreshBadges();
-                      onConfigSynced();
-                    }}
+                    onTrustUpdated={handleTrustRequired}
                   />
                 ) : null}
               </div>
@@ -327,6 +358,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "context"}>
                 {(activePanel === "context" || visitedPanels.has("context")) ? (
                   <ContextFilesPanel
+                    active={open && activePanel === "context"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     project={activeProject}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
@@ -337,6 +371,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "packages"}>
                 {(activePanel === "packages" || visitedPanels.has("packages")) ? (
                   <PackagesPanel
+                    active={open && activePanel === "packages"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     onNotify={onNotify}
@@ -350,13 +387,29 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "mcp"}>
                 {(activePanel === "mcp" || visitedPanels.has("mcp")) ? (
                   <McpPanel
+                    active={open && activePanel === "mcp"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
                     onServersLoaded={setMcpCount}
-                    onConfigChanged={() => onConfigSynced()}
+                  />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "agents"}>
+                {(activePanel === "agents" || visitedPanels.has("agents")) ? (
+                  <AgentsPanel
+                    active={open && activePanel === "agents"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
+                    scope={effectiveScope}
+                    project={activeProject}
+                    availableModels={availableModels}
+                    onNotify={onNotify}
                   />
                 ) : null}
               </div>
@@ -364,11 +417,13 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "skills"}>
                 {(activePanel === "skills" || visitedPanels.has("skills")) ? (
                   <SkillsPanel
+                    active={open && activePanel === "skills"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
-                    onConfigChanged={() => onConfigSynced()}
                   />
                 ) : null}
               </div>
@@ -376,11 +431,13 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "prompts"}>
                 {(activePanel === "prompts" || visitedPanels.has("prompts")) ? (
                   <PromptsPanel
+                    active={open && activePanel === "prompts"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
-                    onConfigChanged={() => onConfigSynced()}
                   />
                 ) : null}
               </div>
@@ -388,6 +445,9 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "tui"}>
                 {(activePanel === "tui" || visitedPanels.has("tui")) ? (
                   <TuiAdvancedPanel
+                    active={open && activePanel === "tui"}
+                    configRevision={configRevision}
+                    lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}

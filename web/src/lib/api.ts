@@ -23,6 +23,7 @@ import type {
   SessionLibrary,
   SessionLibraryAction,
   SessionLocation,
+  SubagentRunDetail,
   TerminalSessionInfo,
   ThinkingLevel,
   ThirdPartyAgentId,
@@ -143,11 +144,11 @@ export async function exchangeAuthCode(code: string): Promise<{ authenticated: b
   return res;
 }
 
-export function fetchProjects(): Promise<{
+export function fetchProjects(options?: { includeSessions?: boolean }): Promise<{
   projects: RegisteredProject[];
   sessionsByProject?: Record<string, HistoricalSessionMeta[]>;
 }> {
-  return apiFetch("/api/projects");
+  return apiFetch(options?.includeSessions === false ? "/api/projects?includeSessions=0" : "/api/projects");
 }
 
 export function createProject(payload: {
@@ -304,6 +305,64 @@ export function createProjectPreviewSession(
     method: "POST",
     body: JSON.stringify({ folderId, relPath })
   });
+}
+
+export function fetchExternalFile(absPath: string): Promise<WorkspaceFilePreview> {
+  const params = new URLSearchParams({ path: absPath });
+  return apiFetch(`/api/external-file?${params.toString()}`);
+}
+
+export async function pollExternalFile(
+  absPath: string,
+  sinceMtimeMs: number,
+  sinceSize?: number
+): Promise<WorkspaceFilePreview | null> {
+  const params = new URLSearchParams({
+    path: absPath,
+    sinceMtimeMs: String(sinceMtimeMs),
+    ...(typeof sinceSize === "number" && Number.isFinite(sinceSize) ? { sinceSize: String(sinceSize) } : {})
+  });
+  const res = await apiFetch<WorkspaceFilePreview | { unchanged: true; mtimeMs: number; size?: number }>(
+    `/api/external-file?${params.toString()}`
+  );
+  if ("unchanged" in res && res.unchanged) return null;
+  return res as WorkspaceFilePreview;
+}
+
+export function saveExternalFile(payload: {
+  path: string;
+  content: string;
+  expectedMtimeMs?: number;
+  expectedSize?: number;
+  force?: boolean;
+}): Promise<WorkspaceFilePreview> {
+  return apiFetch("/api/external-file", {
+    method: "PUT",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function createExternalPreviewSession(absPath: string): Promise<{ url: string }> {
+  return apiFetch("/api/external-preview-session", {
+    method: "POST",
+    body: JSON.stringify({ path: absPath })
+  });
+}
+
+export function fetchSubagentDetail(sessionKey: string, runId: string): Promise<{ run: SubagentRunDetail }> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/subagents/${encodeURIComponent(runId)}`
+  );
+}
+
+export function cancelSubagentRun(sessionKey: string, runId: string): Promise<{ ok: boolean }> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/subagents/${encodeURIComponent(runId)}/cancel`,
+    {
+      method: "POST",
+      body: JSON.stringify({})
+    }
+  );
 }
 
 export function fetchWebPagePreview(url: string, signal?: AbortSignal): Promise<WebPagePreviewResult> {
@@ -584,8 +643,8 @@ export function installManagedPi(options: {
   });
 }
 
-export function fetchModelConfig(): Promise<ModelConfigPayload> {
-  return apiFetch("/api/models/config");
+export function fetchModelConfig(forceRefresh = false): Promise<ModelConfigPayload> {
+  return apiFetch(`/api/models/config${forceRefresh ? "?refresh=1" : ""}`);
 }
 
 export function saveModelConfig(patch: {

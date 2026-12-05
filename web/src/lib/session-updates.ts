@@ -12,6 +12,27 @@ export function applySessionSnapshot(current: SessionSnapshot | null, next: Sess
 
 export function applySessionEvent(current: SessionSnapshot | null, event: WsServerMessage): SessionSnapshot | null {
   if (event.type === "snapshot") return applySessionSnapshot(current, event.snapshot);
+  if (event.type === "subagent_update") {
+    if (!current || event.sessionKey !== current.sessionKey) return current;
+    const turns = current.turns.slice();
+    const targetId = event.turnId || event.run.turnId;
+    let index = targetId ? indexOfTurn(turns, targetId) : -1;
+    if (index < 0 && turns.length > 0) {
+      // Fallback: check any turn already referencing this runId, else active/latest turn
+      index = turns.findIndex((t) => t.subagentRuns?.some((r) => r.runId === event.run.runId));
+      if (index < 0) index = turns.length - 1;
+    }
+    if (index < 0) return current;
+    const turn = turns[index]!;
+    const existing = turn.subagentRuns ?? [];
+    const runIdx = existing.findIndex((r) => r.runId === event.run.runId);
+    const nextRuns =
+      runIdx === -1
+        ? [...existing, event.run]
+        : existing.map((r, i) => (i === runIdx ? event.run : r));
+    turns[index] = { ...turn, subagentRuns: nextRuns };
+    return { ...current, turns };
+  }
   if (!current || !("seq" in event) || event.sessionKey !== current.sessionKey || event.seq <= current.seq) {
     return current;
   }

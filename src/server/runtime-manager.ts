@@ -3,7 +3,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
-import { listProjectSessions, moveSessionFile } from "../pi/session-store.js";
+import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
 import { readSessionFileRawMarkdown } from "../pi/session-export.js";
 import {
   sanitizeModelInfo,
@@ -21,6 +21,7 @@ import {
 import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import { hashProjectId } from "./auth.js";
 import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
+import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
 import { SessionRuntime } from "./session-runtime.js";
 
 export interface RuntimeManagerOptions {
@@ -58,6 +59,7 @@ function sessionOwnerKey(meta: { sessionId: string; fileName: string }): string 
  * - Reclaims idle non-busy Pi subprocesses after `idleTimeoutMs`
  */
 export class RuntimeManager {
+  private readonly projectFolderListeners = new Set<(projects: RegisteredProject[]) => void>();
   private projects = new Map<string, InternalProjectRecord>();
   private removedProjectFolders = new Set<string>();
   private sessionOwners = new Map<string, string>(); // `${sessionId}:${fileName}` -> owner projectId
@@ -65,6 +67,17 @@ export class RuntimeManager {
   private sessionFileIndex = new Map<string, string>(); // `${projectId}:${filePath}` -> sessionKey
   private movingFiles = new Set<string>();
   private listeners = new Set<(msg: WsServerMessage) => void>();
+  private readonly sessionLibraryWatcher = new SessionLibraryWatcher(
+    (projectId, locations) => {
+      if (this.projects.has(projectId)) this.emitBroadcast({ type: "sessions_changed", projectId, locations });
+    },
+    (file) => {
+      for (const runtime of this.runtimes.values()) {
+        if (runtime.isBusy && runtime.currentSessionFile && resolve(runtime.currentSessionFile) === file) return true;
+      }
+      return false;
+    }
+  );
   private idleTimer: NodeJS.Timeout | null = null;
   private draftCounter = 0;
   readonly options: RuntimeManagerOptions;
@@ -100,6 +113,7 @@ export class RuntimeManager {
         this.projects.set(project.projectId, { project, folderRecords });
       }
     }
+    this.syncProjectWatches();
 
     if (options.idleTimeoutMs > 0) {
       const interval = Math.min(30_000, Math.max(1000, Math.floor(options.idleTimeoutMs / 3)));
@@ -115,9 +129,31 @@ export class RuntimeManager {
     return () => this.listeners.delete(listener);
   }
 
+  onProjectFoldersChanged(listener: (projects: RegisteredProject[]) => void): () => void {
+    this.projectFolderListeners.add(listener);
+    return () => this.projectFolderListeners.delete(listener);
+  }
+
   private emitBroadcast(msg: WsServerMessage): void {
     for (const listener of this.listeners) {
       listener(msg);
+    }
+  }
+
+  private syncProjectWatches(): void {
+    const targets: SessionWatchTarget[] = [];
+    for (const [projectId, record] of this.projects) {
+      const roots = new Set(Array.from(record.folderRecords.values(), (folder) => folder.sessionDir));
+      for (const root of roots) {
+        for (const location of ["active", "archive", "trash"] as const) {
+          targets.push({ directory: sessionLocationPath(root, location), projectId, location });
+        }
+      }
+    }
+    this.sessionLibraryWatcher.sync(targets);
+    if (this.projectFolderListeners.size) {
+      const projects = this.getProjects();
+      for (const listener of this.projectFolderListeners) listener(projects);
     }
   }
 
@@ -354,6 +390,7 @@ export class RuntimeManager {
           existing.folderRecords.set(fr.folder.folderId, refreshed);
           existing.project.lastOpenedAt = now;
           this.syncProjectPrimaryFolder(existing);
+          if (refreshed.sessionDir !== fr.sessionDir) this.syncProjectWatches();
           this.persistProjects();
           return existing.project;
         }
@@ -376,6 +413,7 @@ export class RuntimeManager {
       trustNotice: folderRecord.folder.trustNotice
     };
     this.projects.set(projectId, { project, folderRecords });
+    this.syncProjectWatches();
     this.removedProjectFolders.delete(canonical);
     this.persistProjects();
     return project;
@@ -440,6 +478,7 @@ export class RuntimeManager {
     this.syncProjectPrimaryFolder(record);
     this.claimUnownedSessionsForFolders(canonicalList);
     this.projects.set(projectId, record);
+    this.syncProjectWatches();
     for (const folder of record.project.folders) this.removedProjectFolders.delete(folder.path);
     this.persistProjects();
     return record.project;
@@ -498,6 +537,7 @@ export class RuntimeManager {
     }
     record.project.lastOpenedAt = Date.now();
     this.syncProjectPrimaryFolder(record);
+    this.syncProjectWatches();
     this.persistProjects();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId === projectId) rt.syncAuthorizedRoots();
@@ -526,6 +566,7 @@ export class RuntimeManager {
       record.project.defaultFolderId = nextPrimary.folder.folderId;
     }
     this.syncProjectPrimaryFolder(record);
+    this.syncProjectWatches();
     this.persistProjects();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId === projectId) rt.syncAuthorizedRoots();
@@ -585,6 +626,7 @@ export class RuntimeManager {
     this.removedProjectFolders = removedProjectFolders;
     this.sessionOwners = nextSessionOwners;
     this.projects.delete(projectId);
+    this.syncProjectWatches();
 
     const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
     for (const rt of toClose) this.runtimes.delete(rt.sessionKey);
@@ -1003,12 +1045,22 @@ export class RuntimeManager {
     return { reloaded, deferred };
   }
 
-  async getAvailableModelsSnapshot(): Promise<SafeModelInfo[]> {
+  async getAvailableModelsSnapshot(options?: { forceRefresh?: boolean }): Promise<SafeModelInfo[]> {
+    const forceRefresh = Boolean(options?.forceRefresh);
     const activeRt = Array.from(this.runtimes.values())
       .filter((rt) => rt.currentProcessState === "ready")
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
+
     if (activeRt) {
-      return activeRt.getSnapshot().availableModels;
+      if (!forceRefresh && !activeRt.hasStaleConfigSignature()) {
+        return activeRt.getSnapshot().availableModels;
+      }
+      if (activeRt.canMoveSession) {
+        const outcome = await activeRt.reloadForConfigChange().catch(() => "skipped" as const);
+        if (outcome === "reloaded") {
+          return activeRt.getSnapshot().availableModels;
+        }
+      }
     }
 
     const firstProj = this.getProjects()[0];
@@ -1048,6 +1100,7 @@ export class RuntimeManager {
   }
 
   async shutdownAll(): Promise<void> {
+    this.sessionLibraryWatcher.close();
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = null;

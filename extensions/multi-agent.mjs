@@ -1,0 +1,239 @@
+import { readFileSync } from "node:fs";
+
+export const SUBAGENT_PROTOCOL_PREFIX = "__PI_STUDIO_SUBAGENT_V1__:";
+export const AGENT_COMMAND = "/agent";
+export const TEAM_COMMAND = "/team";
+export const MAX_SUBAGENT_TASKS = 8;
+
+const VALID_THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export function parseSubagentProtocol(placeholder) {
+  if (typeof placeholder !== "string" || !placeholder.startsWith(SUBAGENT_PROTOCOL_PREFIX)) {
+    return null;
+  }
+  const raw = placeholder.slice(SUBAGENT_PROTOCOL_PREFIX.length);
+  try {
+    const parsed = JSON.parse(raw);
+    const tasks = normalizeSubagentTasks(parsed?.tasks);
+    if (tasks.length === 0) return null;
+    return { tasks };
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeSubagentTasks(rawTasks) {
+  if (!Array.isArray(rawTasks)) return [];
+  const tasks = [];
+  for (const item of rawTasks) {
+    if (!item || typeof item !== "object") continue;
+    const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : "";
+    const task = typeof item.task === "string" ? item.task.trim() : "";
+    if (!role || !task) continue;
+    const model = typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined;
+    const thinkingRaw = typeof item.thinking === "string" ? item.thinking.trim().toLowerCase() : "";
+    const thinking = VALID_THINKING.has(thinkingRaw) ? thinkingRaw : undefined;
+    tasks.push({
+      role,
+      task,
+      ...(model ? { model } : {}),
+      ...(thinking ? { thinking } : {})
+    });
+    if (tasks.length >= MAX_SUBAGENT_TASKS) break;
+  }
+  return tasks;
+}
+
+function readAvailableRolesSummary() {
+  try {
+    const roles = JSON.parse(readFileSync(process.env.PI_STUDIO_SUBAGENT_ROLES_FILE, "utf8"));
+    return Array.isArray(roles) ? roles : [];
+  } catch {
+    return [];
+  }
+}
+
+const SINGLE_SUBAGENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    role: { type: "string", description: "Agent 角色名（如 researcher、coder、reviewer 或自定义角色）。" },
+    task: { type: "string", description: "分配给该子 Agent 的明确、完整、自包含的子任务描述。" },
+    model: { type: "string", description: "可选：覆盖模型（provider/modelId），省略则使用角色默认或主会话模型。" },
+    thinking: {
+      type: "string",
+      enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+      description: "可选：思考强度覆盖。"
+    }
+  },
+  required: ["role", "task"]
+};
+
+const MULTI_SUBAGENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    tasks: {
+      type: "array",
+      minItems: 1,
+      maxItems: MAX_SUBAGENT_TASKS,
+      items: SINGLE_SUBAGENT_SCHEMA,
+      description: "要并行派发的子 Agent 任务列表（最多 4 并发）。"
+    }
+  },
+  required: ["tasks"]
+};
+
+function formatBatchMarkdown(runs) {
+  return runs
+    .map((entry, idx) => {
+      const s = entry.summary || {};
+      const secs =
+        s.endedAt && s.startedAt ? `${Math.max(0.1, (s.endedAt - s.startedAt) / 1000).toFixed(1)}s` : "";
+      const head = `### Subagent ${idx + 1}: \`${s.role || "unknown"}\` (${s.status || "unknown"}${secs ? `, ${secs}` : ""}${s.model ? `, ${s.model}` : ""})`;
+      const body = entry.outputText?.trim() || s.errorMessage || "(无输出)";
+      return `${head}\n\n${body}`;
+    })
+    .join("\n\n---\n\n");
+}
+
+async function executeDispatch(tasks, ctx) {
+  const normalized = normalizeSubagentTasks(tasks);
+  if (normalized.length === 0) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "请提供至少一个有效的子 Agent 任务（包含 role 与 task）。" }]
+    };
+  }
+
+  const rawResp = await ctx.ui.input(
+    "Pi Studio Subagents",
+    `${SUBAGENT_PROTOCOL_PREFIX}${JSON.stringify({ tasks: normalized })}`
+  );
+  if (typeof rawResp !== "string" || !rawResp.trim()) {
+    return {
+      isError: true,
+      content: [{ type: "text", text: "子 Agent 批处理已取消或未返回结果。" }]
+    };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawResp);
+  } catch {
+    return {
+      isError: true,
+      content: [{ type: "text", text: `子 Agent 返回了无法解析的结果：${rawResp.slice(0, 200)}` }]
+    };
+  }
+
+  const runs = Array.isArray(parsed?.runs) ? parsed.runs : [];
+  const markdown = formatBatchMarkdown(runs);
+  const compactRuns = runs.map((r) => r.summary).filter(Boolean);
+  return {
+    content: [{ type: "text", text: markdown || "子 Agent 已完成。" }],
+    details: { runs: compactRuns }
+  };
+}
+
+export default function (pi) {
+  if (process.env.PI_STUDIO_SUBAGENT !== "1" || process.env.PI_STUDIO_IS_SUBAGENT === "1") return;
+  let pendingCommandRoleDirective = null;
+
+  pi.registerTool({
+    name: "run_subagent",
+    label: "Run Subagent",
+    description: "Dispatch a focused task to an isolated subagent with role-specific tools and prompt.",
+    promptSnippet: "Delegate a self-contained subtask to a specialized subagent (researcher/coder/reviewer/custom)",
+    parameters: SINGLE_SUBAGENT_SCHEMA,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      return executeDispatch([params], ctx);
+    }
+  });
+
+  pi.registerTool({
+    name: "run_subagents",
+    label: "Run Subagents (Parallel)",
+    description: "Dispatch multiple independent tasks to parallel subagents (up to 4 concurrent) and gather results.",
+    promptSnippet: "Fan out independent subtasks across multiple subagents in parallel",
+    parameters: MULTI_SUBAGENT_SCHEMA,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      return executeDispatch(params?.tasks, ctx);
+    }
+  });
+
+  pi.registerCommand("agent", {
+    description: "指定角色子 Agent 执行任务：/agent <角色名> <任务描述>",
+    async handler(args, ctx) {
+      const trimmed = typeof args === "string" ? args.trim() : "";
+      const roles = readAvailableRolesSummary();
+      if (!trimmed) {
+        const list = roles.map((r) => `• ${r.name} (${r.tools}): ${r.description}`).join("\n");
+        ctx?.ui?.notify?.(`可用 Agent 角色：\n${list}\n用法：/agent <角色名> <任务描述>`, "info");
+        return;
+      }
+      const sp = trimmed.search(/\s/);
+      const role = sp === -1 ? trimmed : trimmed.slice(0, sp).trim();
+      const task = sp === -1 ? "" : trimmed.slice(sp + 1).trim();
+      if (!task) {
+        ctx?.ui?.notify?.(`请补充任务描述，例如：/agent ${role} 分析并给出结论`, "warning");
+        return;
+      }
+      pendingCommandRoleDirective = { mode: "agent", role, task };
+      const userPrompt = `${AGENT_COMMAND} ${role} ${task}`;
+      void pi.sendUserMessage(userPrompt, ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined);
+    }
+  });
+
+  pi.registerCommand("team", {
+    description: "多 Agent 并行协作：/team <复杂目标或协同任务>",
+    async handler(args, ctx) {
+      const task = typeof args === "string" ? args.trim() : "";
+      if (!task) {
+        ctx?.ui?.notify?.("请填写协作任务，例如：/team 分别从前后端与测试三个角度检查当前模块", "warning");
+        return;
+      }
+      pendingCommandRoleDirective = { mode: "team", task };
+      const userPrompt = `${TEAM_COMMAND} ${task}`;
+      void pi.sendUserMessage(userPrompt, ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined);
+    }
+  });
+
+  pi.on("before_agent_start", (event) => {
+    const promptText = typeof event?.prompt === "string" ? event.prompt : "";
+    const roles = readAvailableRolesSummary();
+    const rolesLines = roles.map((r) => `- \`${r.name}\` [${r.tools}]: ${r.description}`).join("\n");
+
+    const sections = [
+      "[Pi Studio · Multi-Agent Orchestration]",
+      "You can delegate independent research, review, or bounded implementation subtasks to specialized subagents using `run_subagent` or `run_subagents` (max 4 concurrent).",
+      "Use parallel subagents when a task spans multiple independent files/modules, research angles, or read+review passes; keep simple single-file edits direct.",
+      "Available roles:",
+      rolesLines
+    ];
+
+    const cmd = pendingCommandRoleDirective;
+    pendingCommandRoleDirective = null;
+    const isAgentPrompt = /^\s*\/agent(?=\s|$)/i.test(promptText);
+    const isTeamPrompt = /^\s*\/team(?=\s|$)/i.test(promptText);
+
+    if (cmd?.mode === "agent" || isAgentPrompt) {
+      const targetRole = cmd?.role || /^\s*\/agent\s+(\S+)/i.exec(promptText)?.[1] || "";
+      sections.push(
+        "",
+        `[Explicit /agent Directive] The user explicitly requested role \`${targetRole}\`. You MUST invoke \`run_subagent\` with \`role: "${targetRole}"\` and summarize its verified result.`
+      );
+    } else if (cmd?.mode === "team" || isTeamPrompt) {
+      sections.push(
+        "",
+        "[Explicit /team Directive] The user explicitly requested multi-agent team collaboration. Decompose the request into clear independent subtasks and dispatch them in parallel via `run_subagents`, then synthesize the verified findings."
+      );
+    }
+
+    const block = sections.join("\n");
+    const current = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
+    return {
+      systemPrompt: current ? `${current}\n\n${block}` : block
+    };
+  });
+}

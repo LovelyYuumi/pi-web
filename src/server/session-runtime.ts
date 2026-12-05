@@ -1,5 +1,5 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,10 +13,13 @@ import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg } from "../../extensions/turn-f
 import { isPathInsideDir } from "../platform/paths.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
-import { inspectProjectTrust } from "../pi/discovery.js";
+import { listAgentRoles } from "../pi/agents-store.js";
+import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
+import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
+import { SubagentManager } from "./subagent-manager.js";
 import {
   buildExportFilename,
   buildRawSessionMarkdown,
@@ -32,6 +35,8 @@ import {
   imageCommandPrompt,
   parseExportInvocation,
   parseGoalInvocation,
+  parseAgentInvocation,
+  teamCommandPrompt,
   removePromptToken
 } from "../shared/prompt-invocations.js";
 import { writeAtomicSecure } from "./state-files.js";
@@ -100,6 +105,7 @@ const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antig
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
 const goalModeExtension = fileURLToPath(new URL("../../extensions/goal-mode.mjs", import.meta.url));
 const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", import.meta.url));
+const multiAgentExtension = fileURLToPath(new URL("../../extensions/multi-agent.mjs", import.meta.url));
 const sessionExportExtension = fileURLToPath(new URL("../../extensions/session-export.mjs", import.meta.url));
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
@@ -140,6 +146,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private rpc: PiRpcProcess | null = null;
   private readonly aggregator: TurnAggregator;
   private readonly turnFiles: TurnFileStore;
+  private readonly subagents: SubagentManager;
   private snapDir: string | undefined;
   private pendingFileFinalize: Promise<void> | null = null;
   private processState: SessionProcessState = "starting";
@@ -166,6 +173,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private followUpDelivery: Promise<{ disposition: string }> | null = null;
   private aborting = false;
   private pendingDialogs = new Map<string, ExtensionDialogRequest>();
+  private activeSubagentReqIds = new Set<string>();
   private dialogTimers = new Map<string, NodeJS.Timeout>();
   private extensionStatuses: Record<string, string> = {};
   private extensionWidgets = new Map<string, ExtensionWidget>();
@@ -178,9 +186,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private processEpoch = 0;
   private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
+  private subagentCleanup: Promise<void> | null = null;
   private disposed = false;
   private revertInFlight = false;
   private pendingReloadAfterIdle = false;
+  private loadedConfigSig = "";
   private tuiTerminalId: string | undefined;
   lastActivityAt = Date.now();
 
@@ -198,6 +208,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       cwd: this.cwd,
       getProject: options.getProject
     });
+    this.subagents = new SubagentManager();
     this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
     this.options = options;
@@ -209,7 +220,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private get isExecuting(): boolean {
     return Boolean(this.tuiTerminalId || this.extensionStatuses["pi-studio-image"]) || this.isStreaming || this.aggregator.isImageCommandRunning
-      || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0;
+      || this.isCompacting || this.isRetrying || this.pendingDialogs.size > 0 || this.activeSubagentReqIds.size > 0 || this.subagentCleanup !== null;
   }
 
   get waitingInput(): boolean {
@@ -291,7 +302,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private async replacePiProcess(): Promise<void> {
     if (this.stopPromise) await this.stopPromise;
     if (this.disposed) throw new Error("会话已关闭");
-    if (this.rpc?.isAlive) await this.rpc.shutdown(1500);
+    if (this.rpc?.isAlive) {
+      await Promise.all([this.cancelPendingSubagentRequests(), this.rpc.shutdown(1500)]);
+    } else if (this.subagentCleanup) {
+      await this.subagentCleanup;
+    }
     if (this.disposed) throw new Error("会话已关闭");
     await this.spawnAndSync();
   }
@@ -301,6 +316,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.snapDir = mkdtempSync(join(tmpdir(), "pi-studio-snap-"));
     }
     return this.snapDir;
+  }
+
+  private writeSubagentRoleSummary(snapDir: string): string {
+    const filename = join(snapDir, "subagent-roles.json");
+    const { activeRoles } = listAgentRoles(this.options.agentDir, this.cwd, this.options.approveMode);
+    const summary = activeRoles.map(({ name, description, tools }) => ({ name, description, tools: tools.join(", ") }));
+    writeAtomicSecure(filename, JSON.stringify(summary));
+    return filename;
   }
 
   private clearSnapDirTransientFiles(): void {
@@ -344,6 +367,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.clearAllDialogs();
 
     const snapDir = this.ensureSnapDir();
+    const subagentRolesFile = this.writeSubagentRoleSummary(snapDir);
     this.clearSnapDirTransientFiles();
     const pinnedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
     const authorizedRoots = pinnedRoots.length > 0 ? pinnedRoots : [this.cwd];
@@ -363,6 +387,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         "--extension",
         grillMeExtension,
         "--extension",
+        multiAgentExtension,
+        "--extension",
         sessionExportExtension,
         "--extension",
         projectSessionScopeExtension,
@@ -372,6 +398,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       ],
       extraEnv: {
         PI_STUDIO_ASK_QUESTION: "1",
+        PI_STUDIO_SUBAGENT: "1",
+        PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
         PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
@@ -456,6 +484,31 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.stats = statsRes.value;
     }
     this.enabledModels = readPiModelSettings(this.options.agentDir).enabledModels;
+    this.loadedConfigSig = this.computeDiskConfigSignature();
+  }
+
+  private computeDiskConfigSignature(): string {
+    const agentDir = resolveAgentDir(this.options.agentDir);
+    const paths = [
+      join(agentDir, "models.json"),
+      join(agentDir, "settings.json"),
+      join(agentDir, "auth.json"),
+      join(this.cwd, ".pi", "settings.json")
+    ];
+    return paths
+      .map((p) => {
+        try {
+          const st = statSync(p);
+          return `${st.mtimeMs}:${st.size}`;
+        } catch {
+          return "0";
+        }
+      })
+      .join("|");
+  }
+
+  hasStaleConfigSignature(): boolean {
+    return this.processState === "ready" && this.loadedConfigSig !== this.computeDiskConfigSignature();
   }
 
   private applyRpcState(state: Record<string, unknown>): void {
@@ -1064,6 +1117,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         const detailsObj = resultObj?.details && typeof resultObj.details === "object" ? (resultObj.details as Record<string, unknown>) : undefined;
         const fallbackDiff = typeof detailsObj?.diff === "string" ? detailsObj.diff : undefined;
         if (rawPath) {
+          const absTarget = resolve(this.cwd, cleanToolPathArg(rawPath) || rawPath);
+          const agentDir = resolveAgentDir(this.options.agentDir);
+          if (isPathInsideDir(agentDir, absTarget) || isPathInsideDir(join(this.cwd, ".pi"), absTarget)) {
+            this.pendingReloadAfterIdle = true;
+          }
           const summaries = this.turnFiles.recordToolMutation({
             turnId: res.updatedTurn.id,
             startedAt: res.updatedTurn.userMessage.timestamp,
@@ -1316,6 +1374,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           createdAt: now
         };
       } else if (method === "input") {
+        const subagentPayload = parseSubagentProtocol(req.placeholder);
+        if (subagentPayload) {
+          this.handleSubagentDispatchRequest(req.id, subagentPayload.tasks);
+          return;
+        }
         const askPayload = parseAskQuestionProtocol(req.placeholder);
         if (askPayload) {
           dialog = {
@@ -1515,6 +1578,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isRetrying = false;
     delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
+    void this.cancelPendingSubagentRequests();
 
     const interruptedTurn = this.aggregator.markProcessCrashed(msg);
     if (interruptedTurn) {
@@ -1595,7 +1659,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       ? parseExportInvocation(params.message)
       : undefined;
     const exportHandoffCommand = Boolean(exportInvocation && !exportInvocation.raw);
-    const isExtensionLlmTrigger = imageCommand || grillMeCommand || goalStartCommand || exportHandoffCommand;
+    const agentInvocation =
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !exportInvocation
+        ? parseAgentInvocation(params.message)
+        : undefined;
+    const agentCommandTrigger = Boolean(agentInvocation && agentInvocation.role && agentInvocation.task);
+    const teamPrompt =
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !exportInvocation && !agentInvocation
+        ? teamCommandPrompt(params.message)
+        : undefined;
+    const teamCommandTrigger = Boolean(teamPrompt);
+    const isExtensionLlmTrigger =
+      imageCommand || grillMeCommand || goalStartCommand || exportHandoffCommand || agentCommandTrigger || teamCommandTrigger;
     let msg = params.message;
     let displayMsg = params.message;
     if (skill) {
@@ -1613,7 +1688,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ? `${GRILL_ME_IMAGE_PREFIX}${grillMeDesc ? ` ${grillMeDesc}` : ""}`
         : displayMsg;
     }
-    const isSlash = !skill && !grillMeCommand && !goalStartCommand && !exportHandoffCommand && msg.trim().startsWith("/");
+    const isSlash =
+      !skill &&
+      !grillMeCommand &&
+      !goalStartCommand &&
+      !exportHandoffCommand &&
+      !agentCommandTrigger &&
+      !teamCommandTrigger &&
+      msg.trim().startsWith("/");
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
       throw new Error("请等当前图片生成结束。");
     }
@@ -1888,22 +1970,27 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     for (const dialogId of Array.from(this.pendingDialogs.keys())) {
       this.respondExtensionDialog(dialogId, { cancelled: true });
     }
-    const cleared = await clearing;
-    await delivery?.catch(() => {});
-    const late = delivery ? await clear() : undefined;
-    const steering = [...(cleared?.steering ?? []), ...(late?.steering ?? [])];
-    const followUp = [...(cleared?.followUp ?? []), ...(late?.followUp ?? []),
-      ...Array.from(this.followUps.values(), (prompt) => prompt.message)];
-    const images = Array.from(this.followUps.values()).flatMap(prompt => prompt.images ?? []);
-    this.followUps.clear();
-    this.nativeQueue = { steering: [], followUp: [] };
-    this.broadcastQueue();
+    const cancellingSubagents = this.cancelPendingSubagentRequests();
+    try {
+      const cleared = await clearing;
+      await delivery?.catch(() => {});
+      const late = delivery ? await clear() : undefined;
+      const steering = [...(cleared?.steering ?? []), ...(late?.steering ?? [])];
+      const followUp = [...(cleared?.followUp ?? []), ...(late?.followUp ?? []),
+        ...Array.from(this.followUps.values(), (prompt) => prompt.message)];
+      const images = Array.from(this.followUps.values()).flatMap(prompt => prompt.images ?? []);
+      this.followUps.clear();
+      this.nativeQueue = { steering: [], followUp: [] };
+      this.broadcastQueue();
 
-    await rpc?.sendCommand({ type: "abort" }, 15_000);
-    this.runEpoch++;
-    this.isStreaming = false;
-    this.isRetrying = false;
-    return { steering, followUp, ...(images.length > 0 && { images }) };
+      await rpc?.sendCommand({ type: "abort" }, 15_000);
+      this.runEpoch++;
+      this.isStreaming = false;
+      this.isRetrying = false;
+      return { steering, followUp, ...(images.length > 0 && { images }) };
+    } finally {
+      await cancellingSubagents;
+    }
   }
 
   respondExtensionDialog(dialogId: string, response: ExtensionDialogResponsePayload): boolean {
@@ -1952,6 +2039,90 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.emitStatusPatch();
     }
     return true;
+  }
+
+  private cancelPendingSubagentRequests(): Promise<void> {
+    if (this.subagentCleanup) return this.subagentCleanup;
+    const reqIds = Array.from(this.activeSubagentReqIds);
+    this.activeSubagentReqIds.clear();
+    this.subagentCleanup = this.subagents.cancelSessionRuns(this.sessionKey).finally(() => {
+      this.subagentCleanup = null;
+      if (reqIds.length && this.processState === "crashed") this.emitStatusPatch();
+    });
+    for (const reqId of reqIds) {
+      if (this.rpc?.isAlive) {
+        this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      }
+    }
+    return this.subagentCleanup;
+  }
+
+  private handleSubagentDispatchRequest(
+    reqId: string | undefined,
+    tasks: Array<{ role: string; task: string; model?: string; thinking?: string }>
+  ): void {
+    if (!reqId) return;
+    if (this.aborting || this.disposed || this.startPromise || this.stopPromise || this.subagentCleanup || !this.rpc?.isAlive || this.processState !== "ready") {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    this.activeSubagentReqIds.add(reqId);
+    const activeTurnId = this.aggregator.getActiveTurn()?.id;
+    const parentModel = this.model ? { provider: this.model.provider, id: this.model.id } : undefined;
+    void this.subagents
+      .dispatchBatch({
+        sessionKey: this.sessionKey,
+        turnId: activeTurnId,
+        cwd: this.cwd,
+        agentDir: this.options.agentDir,
+        piBin: this.options.piBin,
+        offline: this.options.offline,
+        approveMode: this.options.approveMode,
+        extraSystemPrompt: this.options.extraSystemPrompt,
+        parentModel,
+        tasks: tasks.map((t) => ({
+          role: t.role,
+          task: t.task,
+          ...(t.model ? { model: t.model } : {}),
+          ...(t.thinking ? { thinking: t.thinking as ThinkingLevel } : {})
+        })),
+        onUpdate: (summary) => {
+          this.aggregator.upsertSubagentRun(activeTurnId, summary);
+          this.emitWs({
+            type: "subagent_update",
+            sessionKey: this.sessionKey,
+            ...(activeTurnId ? { turnId: activeTurnId } : {}),
+            run: summary
+          });
+        }
+      })
+      .then((result) => {
+        const stillPending = this.activeSubagentReqIds.delete(reqId);
+        if (!stillPending || this.disposed || !this.rpc?.isAlive) return;
+        this.rpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch(() => {
+        const stillPending = this.activeSubagentReqIds.delete(reqId);
+        if (!stillPending || this.disposed || !this.rpc?.isAlive) return;
+        this.rpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          cancelled: true
+        });
+      });
+  }
+
+  getSubagentDetail(runId: string) {
+    return this.subagents.getRunDetail(this.sessionKey, runId);
+  }
+
+  async cancelSubagentRun(runId: string): Promise<boolean> {
+    this.touch();
+    return this.subagents.cancelRun(this.sessionKey, runId);
   }
 
   async setModel(provider: string, modelId: string): Promise<SafeModelInfo> {
@@ -2082,6 +2253,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     if (!this.canMoveSession) {
       this.pendingReloadAfterIdle = true;
+      if (this.snapDir) this.writeSubagentRoleSummary(this.snapDir);
       return "deferred";
     }
     this.pendingReloadAfterIdle = false;
@@ -2187,8 +2359,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.stopPromise) return this.stopPromise;
     this.tuiTerminalId = undefined;
     this.clearAllDialogs();
+    const cancellingSubagents = this.cancelPendingSubagentRequests();
     this.processState = reason;
-    const stopped = this.rpc?.shutdown() ?? Promise.resolve();
+    const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents]).then(() => {});
     this.stopPromise = stopped.finally(() => {
       this.rpc = null;
       this.stopPromise = null;

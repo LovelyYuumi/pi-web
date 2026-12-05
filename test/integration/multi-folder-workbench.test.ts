@@ -675,5 +675,46 @@ describe("Multi-folder projects, persistence, FS browser & read-only workbench A
         })
       ).status
     ).toBe(403);
+
+    // 8. Standalone /settings/* SPA HTML fallback + /api/external-file + /api/config/agents
+    const settingsHtmlRes = await fetch(`${server.url}/settings/custom`);
+    expect(settingsHtmlRes.status).toBe(200);
+    expect(settingsHtmlRes.headers.get("content-type")).toContain("text/html");
+
+    const externalNote = path.join(tmp, "outside-note.md");
+    fs.writeFileSync(externalNote, "# Outside\nOriginal\n", "utf8");
+    const extGet = await fetch(`${server.url}/api/external-file?path=${encodeURIComponent(externalNote)}`, {
+      headers: { Cookie: headers.Cookie }
+    });
+    expect(extGet.status).toBe(200);
+    const extData = (await extGet.json()) as { mtimeMs: number; size: number; content: string; external: boolean };
+    expect(extData.external).toBe(true);
+    expect(extData.content).toBe("# Outside\nOriginal\n");
+
+    const extPut = await fetch(`${server.url}/api/external-file`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        path: externalNote,
+        content: "# Outside\nEdited\n",
+        expectedMtimeMs: extData.mtimeMs,
+        expectedSize: extData.size
+      })
+    });
+    expect(extPut.status).toBe(200);
+    expect(fs.readFileSync(externalNote, "utf8")).toBe("# Outside\nEdited\n");
+
+    const secretKey = path.join(tmp, "secret.key");
+    fs.writeFileSync(secretKey, "PRIVATE", "utf8");
+    const extSecret = await fetch(`${server.url}/api/external-file?path=${encodeURIComponent(secretKey)}`, {
+      headers: { Cookie: headers.Cookie }
+    });
+    expect(extSecret.status).toBe(403);
+
+    const agentsGet = await fetch(`${server.url}/api/config/agents?projectId=${project.projectId}`, {
+      headers: { Cookie: headers.Cookie }
+    });
+    expect(agentsGet.status).toBe(200);
+    expect(((await agentsGet.json()) as { activeRoles: Array<{ name: string }> }).activeRoles.length).toBeGreaterThanOrEqual(3);
   });
 });

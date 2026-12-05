@@ -39,7 +39,7 @@ interface SidebarProps {
   onRefreshAll: () => void;
   onOpenCreateProject: () => void;
   onOpenManageProject: (project: RegisteredProject) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (trigger: HTMLButtonElement) => void;
   onOpenShortcuts: () => void;
   onCloseMobileSidebar: () => void;
 }
@@ -401,7 +401,7 @@ export function Sidebar({
         <button
           type="button"
           class="footer-pill-btn"
-          onClick={onOpenSettings}
+          onClick={(event) => onOpenSettings(event.currentTarget)}
           data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
         >
           <SlidersIcon size={14} />

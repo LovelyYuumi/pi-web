@@ -46,6 +46,7 @@ import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigBlock, ConfigGroup, DirtySaveBar, SettingRow } from "./SettingControls";
 import type { NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
 const THINKING_OPTIONS: Array<{ value: ThinkingLevel | ""; label: string }> = [
   { value: "", label: "跟随 Pi 默认" },
@@ -90,12 +91,22 @@ function authMethodBadge(p: ProviderStatusInfo): string {
 }
 
 interface ModelsPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onNotify: NotifyFn;
   onOpenProviders: () => void;
 }
 
-export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: ModelsPanelProps) {
+export function ModelsPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
+  onConfigSynced,
+  onNotify,
+  onOpenProviders
+}: ModelsPanelProps) {
   const [modelCfg, setModelCfg] = useState<ModelConfigPayload | null>(null);
   const [draftEnabled, setDraftEnabled] = useState<string[]>([]);
   const [draftDefaultProvider, setDraftDefaultProvider] = useState("");
@@ -111,11 +122,11 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
   const [errMsg, setErrMsg] = useState("");
   const saveTimerRef = useRef<number | null>(null);
 
-  const loadModels = useCallback(async () => {
+  const loadModels = useCallback(async (forceRefresh = false) => {
     setModelsLoading(true);
     setErrMsg("");
     try {
-      const res = await fetchModelConfig();
+      const res = await fetchModelConfig(forceRefresh);
       setModelCfg(res);
       setDraftEnabled(res.settings.enabledModels || []);
       setDraftDefaultProvider(res.settings.defaultProvider || "");
@@ -180,6 +191,15 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
   }, [modelCfg, draftEnabled, draftDefaultProvider, draftDefaultModel, draftDefaultThinking]);
   const isModelsDirty = modelsDirtyCount > 0;
 
+  const modelsAutoRefresh = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: ["models", "settings", "auth", "packages"],
+    isDirty: isModelsDirty,
+    onReload: () => loadModels(true)
+  });
+
   useEffect(() => {
     if (isModelsDirty && saveFeedback) setSaveFeedback("");
   }, [isModelsDirty, saveFeedback]);
@@ -229,6 +249,12 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={modelsAutoRefresh.hasExternalUpdate}
+        onReload={modelsAutoRefresh.acceptExternalUpdate}
+        onDismiss={modelsAutoRefresh.dismissExternalUpdate}
+      />
+
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>
@@ -239,7 +265,7 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
         title={uiText("默认配置与常用清单")}
         description={uiText("设置新会话默认模型、思考强度与 Bottom Bar 展示的 enabledModels 范围。")}
         actions={
-          <button type="button" class="btn-secondary" disabled={modelsLoading} onClick={() => void loadModels()}>
+          <button type="button" class="btn-secondary" disabled={modelsLoading} onClick={() => void loadModels(true)}>
             <RefreshIcon size={13} />
             <span>{uiText("重新读取")}</span>
           </button>
@@ -541,13 +567,24 @@ export function ModelsPanel({ onConfigSynced, onNotify, onOpenProviders }: Model
 }
 
 interface ProvidersPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   quotas?: ProviderQuotasPayload | null;
   onRefreshQuotas?: (force?: boolean) => void;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onNotify: NotifyFn;
 }
 
-export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNotify }: ProvidersPanelProps) {
+export function ProvidersPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
+  quotas,
+  onRefreshQuotas,
+  onConfigSynced,
+  onNotify
+}: ProvidersPanelProps) {
   const [providers, setProviders] = useState<ProviderStatusInfo[]>([]);
   const [providersLoading, setProvidersLoading] = useState(false);
   const [providerSearch, setProviderSearch] = useState("");
@@ -577,6 +614,15 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
   useEffect(() => {
     void loadProviders(false);
   }, [loadProviders]);
+
+  useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: ["auth", "models", "settings"],
+    isDirty: Boolean(apiKeyTarget || loginFlow),
+    onReload: () => loadProviders(false)
+  });
 
   useEffect(() => {
     if (!loginFlow || (loginFlow.status !== "running" && loginFlow.status !== "waiting_input")) return;
@@ -987,6 +1033,9 @@ export function ProvidersPanel({ quotas, onRefreshQuotas, onConfigSynced, onNoti
 }
 
 interface CustomEndpointsPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   editorMode: "form" | "json";
   onRefreshQuotas?: (force?: boolean) => void;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
@@ -994,6 +1043,9 @@ interface CustomEndpointsPanelProps {
 }
 
 export function CustomEndpointsPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   editorMode,
   onRefreshQuotas,
   onConfigSynced,
@@ -1011,29 +1063,55 @@ export function CustomEndpointsPanel({
     { id: "", name: "", reasoning: false, input: ["text"] }
   ]);
   const [customSaving, setCustomSaving] = useState(false);
+  const [customLoading, setCustomLoading] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
-  const loadCustom = useCallback(async () => {
+  const loadCustom = useCallback(async (forceRefresh = false) => {
+    setCustomLoading(true);
     try {
-      const res = await fetchProviders(false);
+      const res = await fetchProviders(forceRefresh);
       setCustomProviders(res.customProviders);
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("读取自定义端点失败"));
+    } finally {
+      setCustomLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadCustom();
+    void loadCustom(false);
   }, [loadCustom]);
+
+  const isCustomDirty = Boolean(
+    customEditingExisting ||
+      customId.trim() ||
+      customName.trim() ||
+      customBaseUrl.trim() ||
+      customKeyInput.trim() ||
+      customClearKey ||
+      customModels.some((m) => m.id.trim().length > 0)
+  );
+
+  const customAutoRefresh = useConfigAutoRefresh({
+    active: active && editorMode === "form",
+    configRevision,
+    lastConfigResource,
+    watchResources: ["models", "auth"],
+    isDirty: isCustomDirty,
+    onReload: () => loadCustom(true)
+  });
 
   if (editorMode === "json") {
     return (
       <SchemaJsonEditor
         file="models"
         scope="global"
+        active={active && editorMode === "json"}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
         onNotify={onNotify}
         onSaved={() => {
-          void loadCustom();
+          void loadCustom(true);
           onRefreshQuotas?.(true);
           onConfigSynced();
         }}
@@ -1104,6 +1182,12 @@ export function CustomEndpointsPanel({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={customAutoRefresh.hasExternalUpdate}
+        onReload={customAutoRefresh.acceptExternalUpdate}
+        onDismiss={customAutoRefresh.dismissExternalUpdate}
+      />
+
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>
@@ -1114,6 +1198,20 @@ export function CustomEndpointsPanel({
         title={uiText("已配置自定义端点")}
         description={uiText("支持快速套用 Ollama 或兼容代理模板，或在下方编辑任意自定义端点。")}
         badge={<span class="cfg-nav-badge">{customProviders.length}</span>}
+        actions={
+          <button
+            type="button"
+            class="btn-secondary"
+            disabled={customLoading}
+            onClick={() => {
+              void loadCustom(true);
+              onConfigSynced();
+            }}
+          >
+            <RefreshIcon size={13} />
+            <span>{customLoading ? uiText("刷新中…") : uiText("刷新")}</span>
+          </button>
+        }
         bare
       >
         <div class="dir-quick-roots">

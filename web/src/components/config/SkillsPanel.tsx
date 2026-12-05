@@ -6,8 +6,14 @@ import { SafeMarkdown } from "../../lib/markdown";
 import { CloseIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon, WarningIcon } from "../Icons";
 import { ConfigEmptyState, DirtySaveBar, PathCopyChip, ToggleSwitch } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const SKILLS_WATCH_RESOURCES = ["skills"] as const;
 
 interface SkillsPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   onNotify: NotifyFn;
@@ -69,6 +75,9 @@ function formatSkillSource(source: SkillEntryInfo["source"]): string {
 }
 
 export function SkillsPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   onNotify,
@@ -192,6 +201,15 @@ export function SkillsPanel({
     return n;
   }, [canEdit, creatingNew, current, dirName, name, description, disableModelInvocation, body]);
 
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: SKILLS_WATCH_RESOURCES,
+    isDirty: dirtyCount > 0,
+    onReload: load
+  });
+
   const handleSave = useCallback(async () => {
     const cleanDir = (dirName || name).trim();
     if (!cleanDir || !name.trim() || !description.trim()) {
@@ -237,6 +255,11 @@ export function SkillsPanel({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>

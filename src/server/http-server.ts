@@ -2,9 +2,10 @@ import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import { dirname, extname, join, normalize, resolve } from "node:path";
+import { basename, dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  ConfigScope,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
   ExtensionDialogResponsePayload,
@@ -15,7 +16,7 @@ import type {
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
-import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "../pi/discovery.js";
+import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
 import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
@@ -33,9 +34,10 @@ import {
 import { McpAuthFlowManager } from "../pi/mcp-manager.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
 import { handleConfigRoute } from "./config-routes.js";
+import { ConfigWatcher, type ConfigWatchEvent } from "./config-watcher.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
 import { getPlatformCapabilities } from "../platform/index.js";
-import { pathsEqual } from "../platform/paths.js";
+import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
@@ -44,13 +46,18 @@ import {
   FileConflictError,
   FileNotFoundError,
   ForbiddenPathError,
+  assertPreviewAssetAllowed,
   recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
   listFolderTree,
+  readExternalFilePreview,
   readFolderFilePreview,
   resolveConfinedPath,
+  resolveExternalFilePath,
+  statExternalFileMeta,
   statFolderFileMeta,
+  writeExternalFile,
   writeFolderFile
 } from "./workspace-inspector.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
@@ -170,7 +177,14 @@ export class PiWebHttpServer {
   private readonly images: ImageGenerationManager;
   private readonly terminals: TerminalManager;
   private readonly mcpAuthFlows: McpAuthFlowManager;
-  private readonly previewSessions = new Map<string, { projectId: string; folderId: string; expiresAt: number }>();
+  private readonly configWatcher: ConfigWatcher;
+  private readonly unsubscribeProjectFolders: () => void;
+  private configRevision = 0;
+  private readonly previewSessions = new Map<
+    string,
+    | { kind: "project"; projectId: string; folderId: string; expiresAt: number }
+    | { kind: "external"; baseDir: string; expiresAt: number }
+  >();
   private readonly startupBuildId: string;
 
   constructor(options: HttpServerOptions) {
@@ -227,6 +241,16 @@ export class PiWebHttpServer {
       () => this.boundPort,
       this.terminals
     );
+    this.configWatcher = new ConfigWatcher({
+      agentDir: resolveAgentDir(options.runtimes.options.agentDirOverride),
+      projects: options.runtimes.getProjects(),
+      onChange: (event) => {
+        void this.handleExternalConfigChange(event);
+      }
+    });
+    this.unsubscribeProjectFolders = options.runtimes.onProjectFoldersChanged((projects) => {
+      this.configWatcher.syncProjects(projects);
+    });
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
     });
@@ -286,6 +310,8 @@ export class PiWebHttpServer {
   }
 
   async close(): Promise<void> {
+    this.unsubscribeProjectFolders();
+    this.configWatcher.close();
     this.agents.cancel();
     this.webTools.cancel();
     this.images.cancel();
@@ -692,9 +718,13 @@ export class PiWebHttpServer {
     }
 
     if (path === "/api/models/config" && method === "GET") {
+      const forceRefresh = url.searchParams.get("refresh") === "1";
       const agentDir = this.options.runtimes.options.agentDirOverride;
+      if (forceRefresh) {
+        this.getProviderAuth().invalidateCache();
+      }
       const settings = readPiModelSettings(agentDir);
-      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh });
       const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
       sendJson(res, 200, { settings, availableModels, scopedModels });
       return;
@@ -724,10 +754,12 @@ export class PiWebHttpServer {
             ? (body.defaultThinkingLevel as ThinkingLevel)
             : null;
       }
+      this.configWatcher.markInternalWrite("settings");
       const settings = writePiModelSettings(patch, agentDir);
       this.options.runtimes.broadcastModelSettings(settings.enabledModels);
       const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
       const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
+      this.broadcastConfigUpdated("global", "settings", "ui", 0, 0);
       sendJson(res, 200, { settings, availableModels, scopedModels });
       return;
     }
@@ -747,11 +779,14 @@ export class PiWebHttpServer {
       }
 
       try {
+        this.configWatcher.markInternalWrite("models");
         const result = setModelContextWindowOverride(provider, modelId, contextWindow, agentDir);
         this.getProviderAuth().invalidateCache();
+        this.images.invalidateCache();
         const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
         const rt = sessionKey ? this.options.runtimes.getRuntime(sessionKey) : undefined;
-        const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+        const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: true });
         sendJson(res, 200, {
           ok: true,
           ...result,
@@ -845,7 +880,7 @@ export class PiWebHttpServer {
     if (path === "/api/providers" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
       const agentDir = this.options.runtimes.options.agentDirOverride;
-      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: force });
       const providers = await this.getProviderAuth().listProviders(availableModels, force);
       const customProviders = readCustomProvidersSafe(agentDir);
       sendJson(res, 200, { providers, customProviders });
@@ -854,7 +889,7 @@ export class PiWebHttpServer {
 
     if (path === "/api/providers/quotas" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
-      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
+      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: force });
       const quotas = await this.providerQuota.getQuotas(availableModels, force);
       sendJson(res, 200, quotas);
       return;
@@ -863,7 +898,9 @@ export class PiWebHttpServer {
     if (path === "/api/providers/refresh-catalog" && method === "POST") {
       try {
         const result = await this.getProviderAuth().refreshModelCatalog();
+        this.images.invalidateCache();
         const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
         sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : "刷新模型目录失败" });
@@ -893,10 +930,13 @@ export class PiWebHttpServer {
             authHeader: typeof body.authHeader === "boolean" ? body.authHeader : undefined,
             models: Array.isArray(body.models) ? (body.models as CustomProviderUpsertInput["models"]) : []
           };
+          this.configWatcher.markInternalWrite("models");
           const customProviders = upsertCustomProvider(providerId, input, agentDir);
           this.getProviderAuth().invalidateCache();
           this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
           sendJson(res, 200, { customProviders, ...reloadStats });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "保存自定义端点失败" });
@@ -905,10 +945,13 @@ export class PiWebHttpServer {
       }
       if (method === "DELETE") {
         try {
+          this.configWatcher.markInternalWrite("models");
           const customProviders = deleteCustomProvider(providerId, agentDir);
           this.getProviderAuth().invalidateCache();
           this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
           sendJson(res, 200, { customProviders, ...reloadStats });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "删除自定义端点失败" });
@@ -959,9 +1002,12 @@ export class PiWebHttpServer {
         const body = await readJsonBody(req);
         const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
         try {
+          this.configWatcher.markInternalWrite("auth");
           const result = await mgr.saveProviderApiKey(providerId, apiKey);
           this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
           sendJson(res, 200, { ...result, ...reloadStats });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "保存 API Key 失败" });
@@ -972,8 +1018,11 @@ export class PiWebHttpServer {
       if (action === "login") {
         try {
           const flow = mgr.startAccountLoginFlow(providerId, async () => {
+            this.configWatcher.markInternalWrite("auth");
             this.providerQuota.invalidateCache();
-            await this.options.runtimes.refreshAfterAuthOrModelsChange();
+            this.images.invalidateCache();
+            const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+            this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
           });
           sendJson(res, 200, { flow });
         } catch (err) {
@@ -984,9 +1033,12 @@ export class PiWebHttpServer {
 
       if (action === "logout") {
         try {
+          this.configWatcher.markInternalWrite("auth");
           const result = await mgr.logoutProvider(providerId);
           this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
           sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "登出失败" });
@@ -1015,6 +1067,10 @@ export class PiWebHttpServer {
 
     if (path === "/api/projects" && method === "GET") {
       const projects = this.options.runtimes.getProjects();
+      if (url.searchParams.get("includeSessions") === "0") {
+        sendJson(res, 200, { projects });
+        return;
+      }
       const sessionsByProject: Record<string, HistoricalSessionMeta[]> = {};
       for (const p of projects) {
         try {
@@ -1274,9 +1330,7 @@ export class PiWebHttpServer {
       if (!pathsEqual(rootReal, folderRec.folder.path)) {
         throw new ForbiddenPathError("项目目录已改变");
       }
-      if (isBlockedSecretFile(targetReal)) {
-        throw new ForbiddenPathError("拒绝访问：禁止预览认证凭据文件");
-      }
+      assertPreviewAssetAllowed(rootReal, relPath, targetReal);
       const st = statSync(targetReal);
       if (!st.isFile()) {
         sendJson(res, 400, { error: "只能预览常规 HTML 文件" });
@@ -1290,6 +1344,107 @@ export class PiWebHttpServer {
       const token = this.issuePreviewToken(projectId, folderRec.folder.folderId);
       const encodedRel = normalizedRel.split("/").map((seg) => encodeURIComponent(seg)).join("/");
       sendJson(res, 200, { url: `/preview/${token}/${encodedRel}` });
+      return;
+    }
+
+    if (path === "/api/external-file" && method === "GET") {
+      const targetPath = url.searchParams.get("path") || "";
+      const sinceMtimeRaw = url.searchParams.get("sinceMtimeMs");
+      const sinceSizeRaw = url.searchParams.get("sinceSize");
+      const sinceMtimeMs = sinceMtimeRaw !== null ? Number(sinceMtimeRaw) : undefined;
+      const sinceSize = sinceSizeRaw !== null ? Number(sinceSizeRaw) : undefined;
+      if (!targetPath.trim()) {
+        sendJson(res, 400, { error: "请提供外部文件路径" });
+        return;
+      }
+      try {
+        if (sinceMtimeMs !== undefined && Number.isFinite(sinceMtimeMs)) {
+          const meta = statExternalFileMeta(targetPath);
+          const sameSize = sinceSize === undefined || !Number.isFinite(sinceSize) || meta.size === sinceSize;
+          if (Math.abs(meta.mtimeMs - sinceMtimeMs) <= 1 && sameSize) {
+            sendJson(res, 200, { unchanged: true, mtimeMs: meta.mtimeMs, size: meta.size });
+            return;
+          }
+        }
+        sendJson(res, 200, readExternalFilePreview(targetPath));
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) {
+          sendJson(res, 403, { error: err.message });
+        } else if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "读取外部文件失败" });
+        }
+      }
+      return;
+    }
+
+    if (path === "/api/external-file" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const targetPath = typeof body.path === "string" ? body.path : "";
+      const content = typeof body.content === "string" ? body.content : null;
+      const expectedMtimeMs = typeof body.expectedMtimeMs === "number" ? body.expectedMtimeMs : undefined;
+      const expectedSize = typeof body.expectedSize === "number" ? body.expectedSize : undefined;
+      const force = body.force === true;
+      if (!targetPath.trim() || content === null) {
+        sendJson(res, 400, { error: "请提供有效的外部文件路径与文本内容。" });
+        return;
+      }
+      try {
+        const updated = writeExternalFile(targetPath, content, { expectedMtimeMs, expectedSize, force });
+        const agentDir = resolveAgentDir(this.options.runtimes.options.agentDirOverride);
+        if (updated.absPath && isPathInsideDir(agentDir, updated.absPath)) {
+          this.providerQuota.invalidateCache();
+          this.getProviderAuth().invalidateCache();
+          this.images.invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "context", "ui", reloadStats.reloaded, reloadStats.deferred);
+        }
+        sendJson(res, 200, updated);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) {
+          sendJson(res, 403, { error: err.message });
+        } else if (err instanceof FileConflictError) {
+          sendJson(res, 409, { error: err.message });
+        } else if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "保存外部文件失败" });
+        }
+      }
+      return;
+    }
+
+    if (path === "/api/external-preview-session" && method === "POST") {
+      const body = await readJsonBody(req);
+      const targetPath = typeof body.path === "string" ? body.path : "";
+      if (!targetPath.trim()) {
+        sendJson(res, 400, { error: "请提供有效的 HTML 文件路径。" });
+        return;
+      }
+      try {
+        const { targetReal } = resolveExternalFilePath(targetPath);
+        const st = statSync(targetReal);
+        if (!st.isFile()) {
+          sendJson(res, 400, { error: "只能预览常规 HTML 文件" });
+          return;
+        }
+        const ext = extname(targetReal).toLowerCase();
+        if (ext !== ".html" && ext !== ".htm") {
+          sendJson(res, 400, { error: "当前仅支持预览 HTML 页面文件" });
+          return;
+        }
+        const token = this.issueExternalPreviewToken(dirname(targetReal));
+        sendJson(res, 200, { url: `/preview/${token}/${encodeURIComponent(basename(targetReal))}` });
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) {
+          sendJson(res, 403, { error: err.message });
+        } else if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+        } else {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "创建外部预览会话失败" });
+        }
+      }
       return;
     }
 
@@ -1558,6 +1713,32 @@ export class PiWebHttpServer {
             sendJson(res, 400, { error: err instanceof Error ? err.message : "撤销本轮文件修改失败" });
           }
         }
+        return;
+      }
+    }
+
+    const subagentRouteMatch = /^\/api\/sessions\/([^/]+)\/subagents\/([^/]+)(?:\/(cancel))?$/.exec(path);
+    if (subagentRouteMatch) {
+      const sessionKey = decodeURIComponent(subagentRouteMatch[1]!);
+      const runId = decodeURIComponent(subagentRouteMatch[2]!);
+      const subAction = subagentRouteMatch[3];
+      const runtime = this.options.runtimes.getRuntime(sessionKey);
+      if (!runtime) {
+        sendJson(res, 404, { error: `会话不存在或未激活：${sessionKey}` });
+        return;
+      }
+      if (!subAction && method === "GET") {
+        const detail = runtime.getSubagentDetail(runId);
+        if (!detail) {
+          sendJson(res, 404, { error: "找不到该子 Agent 运行详情" });
+          return;
+        }
+        sendJson(res, 200, { run: detail });
+        return;
+      }
+      if (subAction === "cancel" && method === "POST") {
+        const ok = await runtime.cancelSubagentRun(runId);
+        sendJson(res, 200, { ok });
         return;
       }
     }
@@ -1908,7 +2089,11 @@ export class PiWebHttpServer {
           wsServer: this.wsServer,
           mcpAuthFlows: this.mcpAuthFlows,
           readJsonBody,
-          sendJson
+          sendJson,
+          markInternalWrite: (resource) => {
+            this.configWatcher.markInternalWrite(resource);
+          },
+          nextConfigRevision: () => ++this.configRevision
         },
         req,
         res,
@@ -1978,12 +2163,61 @@ export class PiWebHttpServer {
     }
   }
 
+  private broadcastConfigUpdated(
+    scope: ConfigScope,
+    resource: string,
+    source: "ui" | "external",
+    reloaded: number,
+    deferred: number
+  ): void {
+    this.wsServer.broadcast({
+      type: "config_updated",
+      scope,
+      resource,
+      reloaded,
+      deferred,
+      source,
+      revision: ++this.configRevision
+    });
+  }
+
+  private async handleExternalConfigChange(event: ConfigWatchEvent): Promise<void> {
+    const { scope, resource } = event;
+    if (resource === "models" || resource === "auth" || resource === "settings" || resource === "packages") {
+      this.getProviderAuth().invalidateCache();
+      this.providerQuota.invalidateCache();
+      this.images.invalidateCache();
+    }
+    let reloaded = 0;
+    let deferred = 0;
+    if (
+      resource === "models" ||
+      resource === "settings" ||
+      resource === "auth" ||
+      resource === "mcp" ||
+      resource === "packages" ||
+      resource === "skills" ||
+      resource === "prompts" ||
+      resource === "agents" ||
+      resource === "trust" ||
+      resource === "context"
+    ) {
+      const stats = await this.options.runtimes.refreshAfterAuthOrModelsChange().catch(() => ({
+        reloaded: 0,
+        deferred: 0
+      }));
+      reloaded = stats.reloaded;
+      deferred = stats.deferred;
+    }
+    this.broadcastConfigUpdated(scope, resource, "external", reloaded, deferred);
+  }
+
   private issuePreviewToken(projectId: string, folderId: string): string {
     const now = Date.now();
     for (const [token, entry] of this.previewSessions) {
       if (entry.expiresAt <= now) {
         this.previewSessions.delete(token);
-      } else if (entry.projectId === projectId && entry.folderId === folderId) {
+      } else if (entry.kind === "project" && entry.projectId === projectId && entry.folderId === folderId) {
         entry.expiresAt = now + PREVIEW_SESSION_TTL_MS;
         return token;
       }
@@ -1994,7 +2228,27 @@ export class PiWebHttpServer {
       this.previewSessions.delete(oldest);
     }
     const token = crypto.randomBytes(32).toString("hex");
-    this.previewSessions.set(token, { projectId, folderId, expiresAt: now + PREVIEW_SESSION_TTL_MS });
+    this.previewSessions.set(token, { kind: "project", projectId, folderId, expiresAt: now + PREVIEW_SESSION_TTL_MS });
+    return token;
+  }
+
+  private issueExternalPreviewToken(baseDir: string): string {
+    const now = Date.now();
+    for (const [token, entry] of this.previewSessions) {
+      if (entry.expiresAt <= now) {
+        this.previewSessions.delete(token);
+      } else if (entry.kind === "external" && pathsEqual(entry.baseDir, baseDir)) {
+        entry.expiresAt = now + PREVIEW_SESSION_TTL_MS;
+        return token;
+      }
+    }
+    while (this.previewSessions.size >= MAX_PREVIEW_SESSIONS) {
+      const oldest = this.previewSessions.keys().next().value;
+      if (!oldest) break;
+      this.previewSessions.delete(oldest);
+    }
+    const token = crypto.randomBytes(32).toString("hex");
+    this.previewSessions.set(token, { kind: "external", baseDir, expiresAt: now + PREVIEW_SESSION_TTL_MS });
     return token;
   }
 
@@ -2018,12 +2272,6 @@ export class PiWebHttpServer {
       return;
     }
 
-    const folderRec = this.options.runtimes.getProjectFolder(session.projectId, session.folderId);
-    if (!folderRec) {
-      sendJson(res, 404, { error: "Project folder not found" });
-      return;
-    }
-
     let relPath: string;
     try {
       relPath = rawEncodedPath
@@ -2035,22 +2283,27 @@ export class PiWebHttpServer {
       return;
     }
 
-    let targetReal: string;
+    const baseDir = session.kind === "external"
+      ? session.baseDir
+      : this.options.runtimes.getProjectFolder(session.projectId, session.folderId)?.folder.path;
+    if (!baseDir) {
+      sendJson(res, 404, { error: "Preview folder not found" });
+      return;
+    }
+
+    let asset: ReturnType<typeof resolveConfinedPath>;
     try {
-      const resolved = resolveConfinedPath(folderRec.folder.path, relPath);
-      if (!pathsEqual(resolved.rootReal, folderRec.folder.path)) {
-        throw new ForbiddenPathError("项目目录已改变");
-      }
-      targetReal = resolved.targetReal;
+      asset = resolveConfinedPath(baseDir, relPath);
     } catch (err) {
       if (err instanceof ForbiddenPathError) throw err;
       sendJson(res, 404, { error: err instanceof Error ? err.message : "File not found" });
       return;
     }
-
-    if (isBlockedSecretFile(targetReal)) {
-      throw new ForbiddenPathError("拒绝访问：禁止读取认证凭据文件");
+    const { rootReal, targetReal } = asset;
+    if (!pathsEqual(rootReal, baseDir)) {
+      throw new ForbiddenPathError("预览目录已改变");
     }
+    assertPreviewAssetAllowed(rootReal, relPath, targetReal);
 
     const st = statSync(targetReal);
     if (!st.isFile()) {

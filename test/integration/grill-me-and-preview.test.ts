@@ -61,6 +61,10 @@ describe("/grill-me flow, mid-stream model switching & sandboxed HTML preview", 
       "utf8"
     );
     fs.writeFileSync(path.join(proj, "demo", "style.css"), "body { color: #0f172a; }", "utf8");
+    fs.writeFileSync(path.join(proj, "demo", "content.json"), '{"title":"public fixture"}', "utf8");
+    const protectedAssets = [".env", ".env.local", "mcp.json", "models.json", "fixture.key"];
+    for (const name of protectedAssets) fs.writeFileSync(path.join(proj, "demo", name), "fixture content");
+    fs.symlinkSync("models.json", path.join(proj, "demo", "model-alias.json"));
     fs.writeFileSync(path.join(proj, "auth.json"), "{\"token\":\"secret\"}", "utf8");
     fs.writeFileSync(path.join(tmp, "outside.txt"), "top-secret", "utf8");
     fs.symlinkSync(path.join(tmp, "outside.txt"), path.join(proj, "demo", "escape.html"));
@@ -234,6 +238,24 @@ describe("/grill-me flow, mid-stream model switching & sandboxed HTML preview", 
     expect(cssRes.status).toBe(200);
     expect(cssRes.headers.get("content-type")).toContain("text/css");
     expect(await cssRes.text()).toContain("#0f172a");
+
+    const externalSession = await fetch(`${server.url}/api/external-preview-session`, {
+      method: "POST",
+      headers: client.headers,
+      body: JSON.stringify({ path: path.join(proj, "demo", "index.html") })
+    });
+    expect(externalSession.status).toBe(200);
+    const externalPreview = (await externalSession.json()) as { url: string };
+    for (const document of [previewPath, externalPreview.url]) {
+      const base = new URL(document, server.url);
+      expect(await (await fetch(new URL("content.json", base))).json()).toEqual({ title: "public fixture" });
+      for (const name of [...protectedAssets, "model-alias.json"]) {
+        for (const method of ["GET", "HEAD"]) {
+          const result = await fetch(new URL(name, base), { method });
+          expect(result.status, `${method} ${name}`).toBe(403);
+        }
+      }
+    }
 
     // Secret files, encoded traversal & symlink escapes are blocked (403); invalid tokens are 404
     const secretRes = await fetch(`${server.url}/preview/${token}/auth.json`);

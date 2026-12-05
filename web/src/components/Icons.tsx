@@ -601,3 +601,14 @@ export function EyeOffIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function UsersIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="6.2" cy="5.2" r="2.2" />
+      <path d="M2.2 13.2a4 4 0 0 1 8 0" />
+      <circle cx="11.3" cy="6.1" r="1.7" />
+      <path d="M11 10.1a3 3 0 0 1 3 3.1" />
+    </svg>
+  );
+}

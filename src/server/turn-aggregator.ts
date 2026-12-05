@@ -17,6 +17,7 @@ import type {
   AskQuestionSummary,
   ImageContent,
   SafeModelInfo,
+  SubagentRunSummary,
   ThinkingLevel,
   Turn,
   TurnFileChangeSummary,
@@ -851,6 +852,53 @@ export class TurnAggregator {
       const aq = normalizeAskQuestionSummary((details as Record<string, unknown>).askQuestion);
       if (aq) tc.askQuestion = aq;
     }
+    if (
+      (toolName === "run_subagent" || toolName === "run_subagents") &&
+      details &&
+      typeof details === "object" &&
+      Array.isArray((details as Record<string, unknown>).runs)
+    ) {
+      const rawRuns = (details as Record<string, unknown>).runs as unknown[];
+      for (const item of rawRuns) {
+        if (!item || typeof item !== "object") continue;
+        const r = item as Record<string, unknown>;
+        if (typeof r.runId !== "string" || typeof r.role !== "string") continue;
+        const summary: SubagentRunSummary = {
+          runId: r.runId,
+          batchId: typeof r.batchId === "string" ? r.batchId : "batch",
+          turnId: turn.id,
+          role: r.role,
+          ...(typeof r.roleDescription === "string" ? { roleDescription: r.roleDescription } : {}),
+          task: typeof r.task === "string" ? r.task : "",
+          ...(typeof r.model === "string" ? { model: r.model } : {}),
+          ...(KNOWN_THINKING_LEVELS.has(r.thinking) ? { thinking: r.thinking as ThinkingLevel } : {}),
+          tools: Array.isArray(r.tools) ? r.tools.map(String) : [],
+          status:
+            r.status === "queued" ||
+            r.status === "running" ||
+            r.status === "completed" ||
+            r.status === "error" ||
+            r.status === "cancelled"
+              ? r.status
+              : isError
+                ? "error"
+                : "completed",
+          startedAt: typeof r.startedAt === "number" ? r.startedAt : turn.startedAt,
+          ...(typeof r.endedAt === "number" ? { endedAt: r.endedAt } : {}),
+          toolCount: typeof r.toolCount === "number" ? r.toolCount : 0,
+          ...(typeof r.outputPreview === "string" ? { outputPreview: r.outputPreview } : {}),
+          ...(typeof r.errorMessage === "string" ? { errorMessage: r.errorMessage } : {})
+        };
+        const existingRuns = turn.subagentRuns ?? [];
+        const idx = existingRuns.findIndex((x) => x.runId === summary.runId);
+        if (idx >= 0) {
+          existingRuns[idx] = { ...existingRuns[idx], ...summary };
+          turn.subagentRuns = [...existingRuns];
+        } else {
+          turn.subagentRuns = [...existingRuns, summary];
+        }
+      }
+    }
     if (durationMs !== undefined) tc.durationMs = durationMs;
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
@@ -935,6 +983,22 @@ export class TurnAggregator {
     this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.activeMessageHasFinalized = false;
+    return turn;
+  }
+
+  upsertSubagentRun(turnId: string | undefined, run: SubagentRunSummary): Turn | undefined {
+    const turn = turnId ? this.getTurnById(turnId) : this.getActiveTurn();
+    if (!turn) return undefined;
+    const prev = turn.subagentRuns ?? [];
+    const idx = prev.findIndex((item) => item.runId === run.runId);
+    const nextRun: SubagentRunSummary = { ...run, turnId: turn.id };
+    if (idx >= 0) {
+      const nextList = [...prev];
+      nextList[idx] = nextRun;
+      turn.subagentRuns = nextList;
+    } else {
+      turn.subagentRuns = [...prev, nextRun];
+    }
     return turn;
   }
 

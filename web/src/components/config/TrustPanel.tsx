@@ -10,8 +10,14 @@ import { uiText } from "../../lib/i18n";
 import { CheckIcon, RefreshIcon, ShieldIcon, TrashIcon, UndoIcon, WarningIcon } from "../Icons";
 import { ConfigBlock, ConfigGroup, SettingRow } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const TRUST_WATCH_RESOURCES = ["trust", "settings", "agents"] as const;
 
 interface TrustPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   project: ActiveProjectSummary | null;
   onNotify: NotifyFn;
   onTrustUpdated?: () => void;
@@ -23,6 +29,7 @@ const RISK_LABEL: Record<string, string> = {
   local_command: "本地命令调用",
   shell_prefix: "Shell 命令覆写",
   skill_instructions: "Skill 指令注入",
+  agent_instructions: "Agent 角色指令",
   symlink_target: "符号链接目标"
 };
 
@@ -43,7 +50,14 @@ function restoreOutcomeText(audit: TrustStoreAudit): string {
   return uiText("无上级目录记录，恢复继承后将回退到全局默认策略：{0}。", policy);
 }
 
-export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProps) {
+export function TrustPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
+  project,
+  onNotify,
+  onTrustUpdated
+}: TrustPanelProps) {
   const [store, setStore] = useState<TrustStoreState | null>(null);
   const [audit, setAudit] = useState<TrustStoreAudit | null>(null);
   const [loading, setLoading] = useState(false);
@@ -71,6 +85,15 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
   useEffect(() => {
     void load();
   }, [load]);
+
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: TRUST_WATCH_RESOURCES,
+    isDirty: false,
+    onReload: load
+  });
 
   const applyDecision = async (opts: { projectId?: string; path?: string; decision: boolean | null }) => {
     setActing(true);
@@ -101,6 +124,11 @@ export function TrustPanel({ project, onNotify, onTrustUpdated }: TrustPanelProp
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>

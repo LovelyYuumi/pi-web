@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ConfigScope, DefaultProjectTrust, McpImportApplyItem } from "../shared/types.js";
+import type { ConfigScope, DefaultProjectTrust, McpImportApplyItem, ThinkingLevel } from "../shared/types.js";
+import { deleteAgentRole, listAgentRoles, upsertAgentRole } from "../pi/agents-store.js";
 import { patchScopedSettings, readDualScopeSettings, readRawConfig, writeRawConfig } from "../pi/config-store.js";
 import { listContextFiles, readContextFile, writeContextFile } from "../pi/context-files.js";
 import { applyMcpImport, scanExternalMcpConfigs } from "../pi/mcp-importer.js";
@@ -42,6 +43,8 @@ export interface ConfigRouteContext {
   mcpAuthFlows: McpAuthFlowManager;
   readJsonBody: (req: IncomingMessage) => Promise<Record<string, unknown>>;
   sendJson: (res: ServerResponse, status: number, body: unknown) => void;
+  markInternalWrite?: (resource: string) => void;
+  nextConfigRevision?: () => number;
 }
 
 function parseScope(raw: unknown): ConfigScope {
@@ -62,13 +65,16 @@ async function notifyAndReload(
   scope: ConfigScope,
   resource: string
 ): Promise<{ reloaded: number; deferred: number }> {
+  ctx.markInternalWrite?.(resource);
   const { reloaded, deferred } = await ctx.runtimes.refreshAfterAuthOrModelsChange();
   ctx.wsServer.broadcast({
     type: "config_updated",
     scope,
     resource,
     reloaded,
-    deferred
+    deferred,
+    source: "ui",
+    revision: ctx.nextConfigRevision?.()
   });
   return { reloaded, deferred };
 }
@@ -605,6 +611,16 @@ async function dispatchConfigRoute(
       piVersion: ctx.piVersion,
       allowWarnings: Boolean(body.allowWarnings)
     });
+    ctx.markInternalWrite?.("keybindings");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope: "global",
+      resource: "keybindings",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
     ctx.sendJson(res, 200, payload);
     return true;
   }
@@ -629,6 +645,16 @@ async function dispatchConfigRoute(
       piVersion: ctx.piVersion,
       allowWarnings: Boolean(body.allowWarnings)
     });
+    ctx.markInternalWrite?.("themes");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope,
+      resource: "themes",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
     ctx.sendJson(res, 200, { ...resTheme.themes, trustRequired: resTheme.trustRequired });
     return true;
   }
@@ -643,7 +669,59 @@ async function dispatchConfigRoute(
       agentDirOverride,
       projectCwd
     });
+    ctx.markInternalWrite?.("themes");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope,
+      resource: "themes",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
     ctx.sendJson(res, 200, themes);
+    return true;
+  }
+
+  // 9. Multi-Agent Role Presets
+  if (path === "/api/config/agents" && method === "GET") {
+    const projectCwd = resolveProjectCwd(ctx.runtimes, url.searchParams.get("projectId"));
+    ctx.sendJson(res, 200, listAgentRoles(agentDirOverride, projectCwd));
+    return true;
+  }
+
+  if (path === "/api/config/agents" && (method === "POST" || method === "PUT")) {
+    const body = await ctx.readJsonBody(req);
+    const scope = parseScope(body.scope);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    const roles = upsertAgentRole({
+      scope,
+      name: String(body.name ?? ""),
+      description: String(body.description ?? ""),
+      model: typeof body.model === "string" ? body.model : undefined,
+      thinking: typeof body.thinking === "string" ? (body.thinking as ThinkingLevel | "") : undefined,
+      tools: Array.isArray(body.tools) ? body.tools.map(String) : undefined,
+      body: String(body.body ?? ""),
+      agentDirOverride,
+      projectCwd
+    });
+    const reload = await notifyAndReload(ctx, scope, "agents");
+    ctx.sendJson(res, 200, { ...roles, ...reload });
+    return true;
+  }
+
+  if (path === "/api/config/agents" && method === "DELETE") {
+    const body = await ctx.readJsonBody(req);
+    const scope = parseScope(body.scope);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    const roles = deleteAgentRole({
+      scope,
+      name: String(body.name ?? ""),
+      agentDirOverride,
+      projectCwd
+    });
+    const reload = await notifyAndReload(ctx, scope, "agents");
+    ctx.sendJson(res, 200, { ...roles, ...reload });
     return true;
   }
 

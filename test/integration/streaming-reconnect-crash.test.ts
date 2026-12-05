@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
 import { PiRpcProcess } from "../../src/pi/rpc-process.js";
+import { SessionRuntime } from "../../src/server/session-runtime.js";
+import { SUBAGENT_PROTOCOL_PREFIX } from "../../extensions/multi-agent.mjs";
 import type { SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +52,73 @@ async function authClient(serverUrl: string, code: string) {
 }
 
 describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI", () => {
+  it("cancels the old parent’s subagent and waits for its exit before recovering", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-subagent-recover-"));
+    const agentDir = path.join(tmp, "agent");
+    fs.mkdirSync(agentDir);
+    const runtime = new SessionRuntime({
+      cwd: tmp, agentDir, sessionDir: path.join(tmp, "sessions"), piBin: FAKE_PI,
+      offline: true, projectId: "fixture", projectName: "Fixture", sessionKey: "fixture:recover"
+    });
+    const processes: PiRpcProcess[] = [];
+    const { start, shutdown, sendCommand } = PiRpcProcess.prototype;
+    const starts = vi.spyOn(PiRpcProcess.prototype, "start").mockImplementation(function (this: PiRpcProcess) {
+      processes.push(this);
+      return start.call(this);
+    });
+    const sends = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementation(function (this: PiRpcProcess, command, timeout) {
+      // Leave the test child idle in RPC until its parent requests cleanup.
+      if (this === processes[1] && command.type === "prompt") return Promise.resolve(undefined);
+      return sendCommand.call(this, command, timeout);
+    });
+    let releaseShutdown!: () => void;
+    const blockedShutdown = new Promise<void>((resolve) => { releaseShutdown = resolve; });
+    let childShuttingDown = false;
+    const shutdowns = vi.spyOn(PiRpcProcess.prototype, "shutdown").mockImplementation(async function (this: PiRpcProcess, graceMs) {
+      if (this === processes[1]) {
+        childShuttingDown = true;
+        await blockedShutdown;
+      }
+      await shutdown.call(this, graceMs);
+    });
+    const messages: WsServerMessage[] = [];
+    runtime.on("broadcast", (message) => messages.push(message));
+    try {
+      await runtime.ensureStarted();
+      const parent = processes[0]!;
+      parent.emit("extension_ui_request", {
+        id: "fixture-dispatch", method: "input",
+        placeholder: SUBAGENT_PROTOCOL_PREFIX + JSON.stringify({ tasks: [{ role: "researcher", task: "Review fixture" }] })
+      });
+      await waitFor(() => Boolean(processes[1]?.pid), "subagent is running");
+      const child = processes[1]!;
+      expect(runtime.isBusy).toBe(true);
+
+      process.kill(parent.pid!, "SIGKILL");
+      await waitFor(() => runtime.currentProcessState === "crashed", "parent crashed");
+      const recovering = runtime.recover();
+      try {
+        await waitFor(() => childShuttingDown, "child shutdown requested");
+        expect(processes).toHaveLength(2);
+        expect(child.isAlive).toBe(true);
+      } finally {
+        releaseShutdown();
+        await recovering;
+      }
+      expect(child.isAlive).toBe(false);
+      expect(processes).toHaveLength(3);
+      expect(runtime.currentProcessState).toBe("ready");
+      expect(messages.filter((message) => message.type === "subagent_update" && message.run.status === "cancelled")).toHaveLength(1);
+    } finally {
+      releaseShutdown();
+      await runtime.shutdown();
+      starts.mockRestore();
+      sends.mockRestore();
+      shutdowns.mockRestore();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("supports two tabs observing one process, idempotent prompts, model switch, /fast, dialogs, abort queue restore, and crash recovery", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-stream-"));
     const proj = path.join(tmp, "proj");

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseStudioRoute, serializeStudioRoute } from "../../web/src/lib/url-route";
+import {
+  parseStudioLocation,
+  parseStudioRoute,
+  serializeStudioLocation,
+  serializeStudioRoute
+} from "../../web/src/lib/url-route";
 
 describe("url-route hash state parsing and serialization", () => {
   it("parses and serializes config view with panel, scope, editor mode, and tui tab", () => {
@@ -58,5 +63,40 @@ describe("url-route hash state parsing and serialization", () => {
     expect(route.panel).toBe("appearance");
     expect(route.wb).toBeUndefined();
     expect(route.wbFolder).toBeUndefined();
+  });
+
+  it("supports standalone /settings/<panel> History routes, semantic aliases, and wbExternal", () => {
+    const parsedSettings = parseStudioLocation({
+      pathname: "/settings/custom-endpoints",
+      search: "?project=p1&scope=project&mode=json",
+      hash: "#code=abc123"
+    });
+    expect(parsedSettings.authCode).toBe("abc123");
+    expect(parsedSettings.route).toEqual({
+      projectId: "p1",
+      view: "config",
+      panel: "custom",
+      scope: "project",
+      editorMode: "json"
+    });
+
+    const url = serializeStudioLocation(parsedSettings.route);
+    expect(url).toBe("/settings/custom?project=p1&scope=project&mode=json");
+
+    const parsedAgents = parseStudioLocation({ pathname: "/settings/agents/", search: "" });
+    expect(parsedAgents.route).toEqual({ view: "config", panel: "agents" });
+
+    const extChat = parseStudioLocation({
+      pathname: "/",
+      search: "",
+      hash: "#project=p1&wb=file&wbExternal=%2Ftmp%2Fnotes.md"
+    });
+    expect(extChat.route).toEqual({
+      projectId: "p1",
+      view: "chat",
+      wb: "file",
+      wbExternal: "/tmp/notes.md"
+    });
+    expect(serializeStudioLocation(extChat.route)).toContain("wbExternal=");
   });
 });

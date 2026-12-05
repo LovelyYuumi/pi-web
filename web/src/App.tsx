@@ -9,10 +9,13 @@ import type {
   GoalModeState,
   HistoricalSessionMeta,
   ImageContent,
+  ModelConfigPayload,
   ProviderQuotasPayload,
   RegisteredProject,
+  SafeModelInfo,
   SessionLocation,
   SessionSnapshot,
+  SubagentRunSummary,
   ThinkingLevel,
   TurnFileChangeSummary,
   WsServerMessage
@@ -29,9 +32,9 @@ import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import {
-  parseStudioRoute,
-  serializeStudioRoute,
-  syncLocationHash,
+  parseStudioLocation,
+  serializeStudioLocation,
+  syncLocationRoute,
   type StudioRoute,
   type TuiSubTab,
   type WorkbenchRouteTab
@@ -62,6 +65,7 @@ import {
   ApiError,
   abortSession,
   addProjectFolder,
+  cancelSubagentRun,
   changeModel,
   changeThinkingLevel,
   checkAuthSession,
@@ -110,7 +114,58 @@ import { notifyTask } from "./lib/task-notification";
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
 const OVERVIEW_HIDDEN_STORAGE_KEY = "pi-web-overview-hidden";
+const LAST_CHAT_ROUTE_KEY = "pi-studio:last-chat-route";
 const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
+const MODEL_CONFIG_RESOURCES = new Set(["auth", "models", "settings", "packages", "trust"]);
+const QUOTA_CONFIG_RESOURCES = new Set(["auth", "models", "settings", "packages"]);
+const PROJECT_TRUST_RESOURCES = new Set(["context", "context-files", "mcp", "packages", "prompts", "skills", "themes"]);
+
+function readStoredLastChatRoute(): StudioRoute | null {
+  try {
+    const raw = sessionStorage.getItem(LAST_CHAT_ROUTE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StudioRoute;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredLastChatRoute(route: StudioRoute): void {
+  try {
+    sessionStorage.setItem(LAST_CHAT_ROUTE_KEY, JSON.stringify(route));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function resolveExternalCandidatePath(rawPath: string, cwd?: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return trimmed;
+  if (
+    trimmed === "~" ||
+    trimmed.startsWith("~/") ||
+    trimmed.startsWith("~\\") ||
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("\\\\") ||
+    /^[A-Za-z]:[\\/]/.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  if (!cwd) return trimmed;
+  const isWin = /^[A-Za-z]:[\\/]/.test(cwd) || cwd.startsWith("\\\\");
+  const sep = isWin ? "\\" : "/";
+  const baseParts = cwd.replace(/[\\/]+$/, "").split(/[\\/]/);
+  for (const seg of trimmed.split(/[\\/]/)) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") {
+      if (baseParts.length > 1) baseParts.pop();
+    } else {
+      baseParts.push(seg);
+    }
+  }
+  return baseParts.join(sep) || (isWin ? cwd : "/");
+}
 
 function readStoredOverviewHidden(): boolean {
   try {
@@ -180,12 +235,23 @@ function formatGoalElapsed(startedAt: number, nowMs: number): string {
 
 export function App() {
   const language = useLanguage();
-  const initialParsedRoute = useMemo(() => parseStudioRoute(typeof window !== "undefined" ? window.location.hash : ""), []);
+  const initialParsedRoute = useMemo(
+    () =>
+      parseStudioLocation(
+        typeof window !== "undefined" ? window.location : { pathname: "/", search: "", hash: "" }
+      ),
+    []
+  );
   const initialRoute = initialParsedRoute.route;
+  const lastChatRouteRef = useRef<StudioRoute | null>(
+    initialRoute.view === "chat" ? initialRoute : readStoredLastChatRoute()
+  );
   const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
   const [authError, setAuthError] = useState<string | undefined>();
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
-  const [currentProjectId, setCurrentProjectId] = useState<string>(() => initialRoute.projectId ?? "");
+  const [currentProjectId, setCurrentProjectId] = useState<string>(
+    () => initialRoute.projectId ?? lastChatRouteRef.current?.projectId ?? ""
+  );
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
   const [archiveProjectId, setArchiveProjectId] = useState<string>(() => initialRoute.archiveProject ?? initialRoute.projectId ?? "");
   const [archiveRefreshSeq, setArchiveRefreshSeq] = useState(0);
@@ -215,28 +281,51 @@ export function App() {
     mode: "create"
   });
   const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">(() => initialRoute.view);
+  const viewedArchiveProjectRef = useRef("");
+  viewedArchiveProjectRef.current = workspaceView === "archive" ? archiveProjectId : "";
+  const configReturnFocusRef = useRef<HTMLElement | null>(null);
+  const configWasOpenRef = useRef(workspaceView === "config");
   const [configModule, setConfigModule] = useState<typeof import("./components/config/ConfigWorkspace")>();
   const [configPanel, setConfigPanel] = useState<ConfigPanelId>(() => initialRoute.panel ?? "appearance");
   const [configScope, setConfigScope] = useState<ConfigScope>(() => initialRoute.scope ?? "global");
   const [configEditorMode, setConfigEditorMode] = useState<"form" | "json">(() => initialRoute.editorMode ?? "form");
   const [configTuiTab, setConfigTuiTab] = useState<TuiSubTab>(() => initialRoute.tuiTab ?? "tui");
-  const [wbRouteState, setWbRouteState] = useState<{ wb?: WorkbenchRouteTab; wbFolder?: string; wbFile?: string }>(() => ({
+  const [wbRouteState, setWbRouteState] = useState<{ wb?: WorkbenchRouteTab; wbFolder?: string; wbFile?: string; wbExternal?: string }>(() => ({
     ...(initialRoute.wb ? { wb: initialRoute.wb } : {}),
     ...(initialRoute.wbFolder ? { wbFolder: initialRoute.wbFolder } : {}),
-    ...(initialRoute.wbFile ? { wbFile: initialRoute.wbFile } : {})
+    ...(initialRoute.wbFile ? { wbFile: initialRoute.wbFile } : {}),
+    ...(initialRoute.wbExternal ? { wbExternal: initialRoute.wbExternal } : {})
   }));
-  const pendingInitialWbRef = useRef<{ wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string } | null>(
+  const pendingInitialWbRef = useRef<{ wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string; wbExternal?: string } | null>(
     initialRoute.wb && initialRoute.wb !== "overview"
-      ? { wb: initialRoute.wb, wbFolder: initialRoute.wbFolder, wbFile: initialRoute.wbFile }
+      ? {
+          wb: initialRoute.wb,
+          wbFolder: initialRoute.wbFolder,
+          wbFile: initialRoute.wbFile,
+          wbExternal: initialRoute.wbExternal
+        }
       : null
   );
   const hashSyncModeRef = useRef<"push" | "replace" | "skip">("replace");
-  const openConfigPanel = useCallback((panel: ConfigPanelId) => {
+  const [configRevision, setConfigRevision] = useState(0);
+  const [lastConfigResource, setLastConfigResource] = useState<string | undefined>();
+  const [globalAvailableModels, setGlobalAvailableModels] = useState<SafeModelInfo[]>([]);
+  const [subagentUpdateSeq, setSubagentUpdateSeq] = useState(0);
+  const [cancellingSubagentId, setCancellingSubagentId] = useState<string | null>(null);
+  const openConfigPanel = useCallback((panel: ConfigPanelId, trigger?: HTMLElement) => {
+    const focused = document.activeElement;
+    configReturnFocusRef.current = trigger ?? (
+      focused instanceof HTMLElement && shellRef.current?.contains(focused) ? focused : null
+    );
     closeDrawer();
     hashSyncModeRef.current = "push";
     setConfigPanel(panel);
     setWorkspaceView("config");
   }, [closeDrawer]);
+  const closeConfigPanel = useCallback(() => {
+    hashSyncModeRef.current = "push";
+    setWorkspaceView("chat");
+  }, []);
   const openArchiveView = useCallback((project: RegisteredProject) => {
     closeDrawer();
     hashSyncModeRef.current = "push";
@@ -281,6 +370,27 @@ export function App() {
   const [terminalPtyRunning, setTerminalPtyRunning] = useState(false);
 
   const shellRef = useRef<HTMLDivElement>(null);
+  const firstProjectButtonRef = useRef<HTMLButtonElement>(null);
+  const hasChatSnapshot = Boolean(snapshot);
+  useLayoutEffect(() => {
+    if (workspaceView !== "chat") {
+      configWasOpenRef.current = workspaceView === "config";
+      return;
+    }
+    if (!configWasOpenRef.current) return;
+    const fallback = shellRef.current?.querySelector<HTMLElement>(".header-bar [aria-controls='workspace-navigation']")
+      ?? firstProjectButtonRef.current;
+    if (!fallback) return;
+
+    configWasOpenRef.current = false;
+    const previous = configReturnFocusRef.current;
+    configReturnFocusRef.current = null;
+    if (previous?.isConnected && previous.getClientRects().length) {
+      previous.focus({ preventScroll: true });
+      if (document.activeElement === previous) return;
+    }
+    fallback.focus({ preventScroll: true });
+  }, [workspaceView, hasChatSnapshot, projects.length]);
   const toastPopoverRef = useRef<HTMLDivElement>(null);
   const toastReturnFocusRef = useRef<HTMLElement | null>(null);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
@@ -532,12 +642,12 @@ export function App() {
   }, [phoneLayout, workbenchOpen]);
 
   // Global keyboard shortcuts (Cmd+B sidebar, Opt+Cmd+B / Cmd+\ workbench, Cmd+J / Ctrl+` terminal, Cmd+K search, Opt+Cmd+N new, Cmd+, settings, Opt+Cmd+T theme, Cmd+/ shortcuts)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInsideTerminal = Boolean(target?.closest(".terminal-host"));
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (phoneLayout && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
+      if (workspaceView === "chat" && phoneLayout && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
           !document.querySelector("dialog[open]:not(.askq-dock)") && !target?.matches("input, textarea")) {
         e.preventDefault();
         if (confirmDiscardWorkbenchEdits()) setWorkbenchOpen(false);
@@ -572,7 +682,7 @@ export function App() {
         void handleNewSession();
       } else if (action === "open_settings") {
         if (workspaceView === "config") {
-          setWorkspaceView("chat");
+          closeConfigPanel();
         } else {
           openConfigPanel(configPanel);
         }
@@ -584,7 +694,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel]);
+  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel, closeConfigPanel]);
 
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
@@ -624,16 +734,23 @@ export function App() {
     }
   }, []);
 
+  const sessionListRequestsRef = useRef(new Map<string, symbol>());
   const refreshSessionsList = useCallback(async (projectId: string) => {
     if (!projectId) return;
+    const request = Symbol();
+    const pending = sessionListRequestsRef.current;
+    pending.set(projectId, request);
     setLoadingSessions(true);
     try {
       const res = await fetchProjectSessions(projectId);
-      setSessionsByProject((prev) => ({ ...prev, [projectId]: res.sessions }));
+      if (pending.get(projectId) === request) setSessionsByProject((prev) => ({ ...prev, [projectId]: res.sessions }));
     } catch {
       // ignore transient error
     } finally {
-      setLoadingSessions(false);
+      if (pending.get(projectId) === request) {
+        pending.delete(projectId);
+        if (!pending.size) setLoadingSessions(false);
+      }
     }
   }, []);
 
@@ -647,7 +764,19 @@ export function App() {
   }, []);
 
   const applyPendingWorkbenchRoute = useCallback(
-    (pending: { wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string }, proj?: RegisteredProject) => {
+    (
+      pending: { wb: WorkbenchRouteTab; wbFolder?: string; wbFile?: string; wbExternal?: string },
+      proj?: RegisteredProject
+    ) => {
+      if (pending.wb === "file" && pending.wbExternal) {
+        setWorkbenchOpen(true);
+        setWbOpenReq({
+          type: "external-file",
+          absPath: pending.wbExternal,
+          seq: ++wbReqSeqRef.current
+        });
+        return;
+      }
       if (pending.wb === "file" && pending.wbFolder && pending.wbFile && proj) {
         const folderExists = proj.folders.some((f) => f.folderId === pending.wbFolder);
         if (folderExists) {
@@ -741,28 +870,51 @@ export function App() {
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      const { route, authCode } = parseStudioRoute(window.location.hash);
+      const { route, authCode } = parseStudioLocation(window.location);
+      const savedChat = route.view === "config" ? lastChatRouteRef.current : null;
+      const targetProjId = route.projectId || savedChat?.projectId;
+      const targetSessionId = route.session || savedChat?.session;
+
       if (authCode) {
-        const cleanHash = serializeStudioRoute(route);
-        history.replaceState(null, "", cleanHash || `${window.location.pathname}${window.location.search}`);
+        const cleanUrl = serializeStudioLocation(route);
+        history.replaceState(null, "", cleanUrl);
         try {
           const ex = await exchangeAuthCode(authCode);
           if (cancelled) return;
           setAuthState("authenticated");
-          await loadWorkspace(route.projectId || ex.projectId, route.session);
+          if (route.view === "config") {
+            void fetchModelConfig(false)
+              .then((cfg) => {
+                if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
+              })
+              .catch(() => {});
+          }
+          await loadWorkspace(targetProjId || ex.projectId, targetSessionId);
           return;
         } catch (err) {
           if (cancelled) return;
           const existing = await checkAuthSession().catch(() => ({ authenticated: false }));
           if (existing.authenticated) {
             setAuthState("authenticated");
-            await loadWorkspace(route.projectId, route.session);
+            if (route.view === "config") {
+              void fetchModelConfig(false)
+                .then((cfg) => {
+                  if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
+                })
+                .catch(() => {});
+            }
+            await loadWorkspace(targetProjId, targetSessionId);
             return;
           }
           setAuthError(err instanceof Error ? err.message : uiText("一次性授权码无效或已过期"));
           setAuthState("unauthenticated");
           return;
         }
+      }
+
+      if (route.view === "config" && !window.location.pathname.startsWith("/settings")) {
+        // Canonicalize legacy `/#view=config&panel=...` links immediately to `/settings/<panel>`
+        syncLocationRoute(route, "replace");
       }
 
       try {
@@ -774,7 +926,14 @@ export function App() {
         });
         if (status.authenticated) {
           setAuthState("authenticated");
-          await loadWorkspace(route.projectId, route.session);
+          if (route.view === "config") {
+            void fetchModelConfig(false)
+              .then((cfg) => {
+                if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
+              })
+              .catch(() => {});
+          }
+          await loadWorkspace(targetProjId, targetSessionId);
         } else {
           setAuthState("unauthenticated");
         }
@@ -862,28 +1021,43 @@ export function App() {
     setSnapshot((current) => applySessionSnapshot(current, next));
   }, []);
 
+  const syncModelConfig = useCallback((payload?: ModelConfigPayload) => {
+    const apply = (next: ModelConfigPayload) => {
+      setGlobalAvailableModels(next.availableModels);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        enabledModels: next.settings.enabledModels,
+        availableModels: next.availableModels
+      } : prev);
+    };
+    if (payload) apply(payload);
+    else void fetchModelConfig().then(apply).catch(() => {});
+  }, [setSnapshot]);
+
   useEffect(() => {
-    if (authState !== "authenticated" || !activeSessionKey || serviceStopped) return;
+    if (authState !== "authenticated" || serviceStopped) return;
+    const wsSessionKey = activeSessionKey || "__global__";
 
     let reconnecting = false;
     const connection = new AbortController();
     let checkingSession = false;
-    const disconnect = connectSessionWs(activeSessionKey, {
+    const disconnect = connectSessionWs(wsSessionKey, {
       onConnectionChange: (st) => {
         setConnectionState(st);
         if (st === "connected" && reconnecting) {
           reconnecting = false;
           void refreshAllProjectsAndSessions();
+          if (viewedArchiveProjectRef.current) setArchiveRefreshSeq((n) => n + 1);
         } else if (st === "disconnected") {
           reconnecting = true;
-          if (checkingSession) return;
+          if (checkingSession || wsSessionKey === "__global__") return;
           checkingSession = true;
           // The socket cannot reconnect if another tab removed the viewed chat.
           const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]);
-          void fetchSessionSnapshot(activeSessionKey, signal).catch((error: unknown) => {
+          void fetchSessionSnapshot(wsSessionKey, signal).catch((error: unknown) => {
             if (!connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
               disconnect();
-              leaveRemovedSession(activeSessionKey, currentProjectId);
+              leaveRemovedSession(wsSessionKey, currentProjectId);
             }
           }).finally(() => {
             checkingSession = false;
@@ -904,26 +1078,32 @@ export function App() {
           return;
         }
         if (msg.type === "sessions_changed") {
-          if (msg.projectId) void refreshSessionsList(msg.projectId);
-          else void refreshAllProjectsAndSessions();
+          if (!msg.locations || msg.locations.includes("active")) {
+            if (msg.projectId) void refreshSessionsList(msg.projectId);
+            else void refreshAllProjectsAndSessions();
+          }
+          if (viewedArchiveProjectRef.current && (!msg.projectId || msg.projectId === viewedArchiveProjectRef.current)
+            && (!msg.locations || msg.locations.some((location) => location !== "active"))) {
+            setArchiveRefreshSeq((n) => n + 1);
+          }
           return;
         }
         if (msg.type === "config_updated") {
-          void fetchModelConfig()
-            .then((payload) =>
-              setSnapshot((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      enabledModels: payload.settings.enabledModels,
-                      availableModels: payload.availableModels
-                    }
-                  : prev
-              )
-            )
-            .catch(() => {});
-          void refreshAllProjectsAndSessions();
-          if (currentProjectId) void refreshSessionsList(currentProjectId);
+          const resource = msg.resource || "all";
+          const all = resource === "all";
+          setConfigRevision((n) => n + 1);
+          setLastConfigResource(resource);
+          if (all || MODEL_CONFIG_RESOURCES.has(resource)) syncModelConfig();
+          if (all || QUOTA_CONFIG_RESOURCES.has(resource)) void refreshQuotas();
+          if (all || resource === "trust" || resource === "settings"
+            || (msg.scope === "project" && PROJECT_TRUST_RESOURCES.has(resource))) {
+            void fetchProjects({ includeSessions: false }).then(({ projects }) => setProjects(projects)).catch(() => {});
+          }
+          return;
+        }
+        if (msg.type === "subagent_update") {
+          sessionView.applyEvent(msg);
+          setSubagentUpdateSeq((n) => n + 1);
           return;
         }
         if (msg.type === "session_status") {
@@ -949,7 +1129,7 @@ export function App() {
           return;
         }
         sessionView.applyEvent(msg);
-        if (msg.type === "state_patch" && !msg.patch.isStreaming && currentProjectId) {
+        if (msg.type === "state_patch" && msg.patch.isStreaming === false && currentProjectId) {
           void refreshSessionsList(currentProjectId);
         } else if (msg.type === "extension_ui") {
           if (msg.action === "notify") {
@@ -971,14 +1151,20 @@ export function App() {
       connection.abort();
       disconnect();
     };
-  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshAllProjectsAndSessions, refreshSessionsList]);
+  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshAllProjectsAndSessions, refreshSessionsList, refreshQuotas, syncModelConfig]);
 
   const handleManualExchange = async (code: string) => {
     const res = await exchangeAuthCode(code);
     setAuthState("authenticated");
     setAuthError(undefined);
-    const { route } = parseStudioRoute(window.location.hash);
-    await loadWorkspace(route.projectId || res.projectId, route.session);
+    const { route } = parseStudioLocation(window.location);
+    if (route.view === "config") {
+      void fetchModelConfig(false)
+        .then((cfg) => setGlobalAvailableModels(cfg.availableModels))
+        .catch(() => {});
+    }
+    const savedChat = route.view === "config" ? lastChatRouteRef.current : null;
+    await loadWorkspace(route.projectId || savedChat?.projectId || res.projectId, route.session || savedChat?.session);
   };
 
   const returnToConversation = useCallback(() => {
@@ -1369,7 +1555,14 @@ export function App() {
         ? { folder: overrideFolder, relPath: override.relPath }
         : workspaceFile(currentProj, sessionCwd, rawFilePath);
       if (!target?.relPath) {
-        pushToast(uiText("该文件不在当前授权的项目目录范围内，工作台已阻止跨目录预览。"), "warning");
+        const absPath = resolveExternalCandidatePath(rawFilePath, sessionCwd);
+        setWorkbenchOpen(true);
+        setWbOpenReq({
+          type: "external-file",
+          absPath,
+          line,
+          seq: ++wbReqSeqRef.current
+        });
         return;
       }
       setWorkbenchOpen(true);
@@ -1382,7 +1575,7 @@ export function App() {
         seq: ++wbReqSeqRef.current
       });
     },
-    [projects, currentProjectId, sessionCwd, pushToast, setWorkbenchOpen]
+    [projects, currentProjectId, sessionCwd, setWorkbenchOpen]
   );
 
   const openAnswerLink = useCallback((link: AnswerLink) => {
@@ -1407,7 +1600,12 @@ export function App() {
       const folderId = explicitFolder?.folderId ?? fallbackTarget?.folder.folderId;
       const relPath = explicitFolder ? item.relPath : fallbackTarget?.relPath;
       if (!folderId || !relPath) {
-        pushToast(uiText("该文件不在当前授权的项目目录范围内，工作台已阻止跨目录预览。"), "warning");
+        setWorkbenchOpen(true);
+        setWbOpenReq({
+          type: "external-file",
+          absPath: resolveExternalCandidatePath(item.path, sessionCwd),
+          seq: ++wbReqSeqRef.current
+        });
         return;
       }
       setWorkbenchOpen(true);
@@ -1422,7 +1620,36 @@ export function App() {
         seq: ++wbReqSeqRef.current
       });
     },
-    [projects, currentProjectId, sessionCwd, snapshot?.sessionKey, pushToast, setWorkbenchOpen]
+    [projects, currentProjectId, sessionCwd, snapshot?.sessionKey, setWorkbenchOpen]
+  );
+
+  const handleInspectSubagent = useCallback(
+    (run: SubagentRunSummary) => {
+      setWorkbenchOpen(true);
+      setWbOpenReq({
+        type: "subagent",
+        runId: run.runId,
+        role: run.role,
+        task: run.task,
+        seq: ++wbReqSeqRef.current
+      });
+    },
+    [setWorkbenchOpen]
+  );
+
+  const handleCancelSubagent = useCallback(
+    async (runId: string) => {
+      if (!snapshot?.sessionKey || cancellingSubagentId) return;
+      setCancellingSubagentId(runId);
+      try {
+        await cancelSubagentRun(snapshot.sessionKey, runId);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : uiText("取消子 Agent 失败"), "error");
+      } finally {
+        setCancellingSubagentId(null);
+      }
+    },
+    [snapshot?.sessionKey, cancellingSubagentId, pushToast]
   );
 
   const handleTurnFilesReverted = useCallback(() => {
@@ -1552,7 +1779,11 @@ export function App() {
   }, [snapshot, pushToast, refreshSessionsList, acceptSessionSnapshot]);
 
   const handleWorkbenchTabChange = useCallback(
-    (state: { kind: string; folderId?: string; relPath?: string }) => {
+    (state: { kind: string; folderId?: string; relPath?: string; absPath?: string }) => {
+      if (state.kind === "external-file" && state.absPath) {
+        setWbRouteState({ wb: "file", wbExternal: state.absPath });
+        return;
+      }
       if (state.kind === "file" && state.folderId && state.relPath) {
         setWbRouteState({ wb: "file", wbFolder: state.folderId, wbFile: state.relPath });
         return;
@@ -1567,7 +1798,7 @@ export function App() {
   // Clear stale #wb=... params when the workbench pane closes after initial restore.
   useEffect(() => {
     if (!workbenchOpen && !pendingInitialWbRef.current) {
-      setWbRouteState((prev) => (prev.wb || prev.wbFolder || prev.wbFile ? {} : prev));
+      setWbRouteState((prev) => (prev.wb || prev.wbFolder || prev.wbFile || prev.wbExternal ? {} : prev));
     }
   }, [workbenchOpen]);
 
@@ -1602,26 +1833,29 @@ export function App() {
     ]
   );
 
-  // Sync application route state -> window.location.hash after authentication & initial workspace load.
   useEffect(() => {
-    if (authState !== "authenticated" || !snapshot) return;
+    if (authState !== "authenticated" || workspaceView !== "chat" || !snapshot) return;
+    lastChatRouteRef.current = activeRoute;
+    writeStoredLastChatRoute(activeRoute);
+  }, [authState, workspaceView, snapshot, activeRoute]);
+
+  // Sync application route state -> window.location (/settings/<panel> or /#...) after authentication.
+  useLayoutEffect(() => {
+    if (authState !== "authenticated" || (!snapshot && workspaceView !== "config")) return;
     const mode = hashSyncModeRef.current;
     hashSyncModeRef.current = "replace";
     if (mode === "skip") return;
-    syncLocationHash(activeRoute, mode);
-  }, [authState, snapshot, activeRoute]);
+    syncLocationRoute(activeRoute, mode);
+  }, [authState, snapshot, workspaceView, activeRoute]);
 
-  // Listen for browser Back/Forward (`popstate` covers history.pushState navigations) or manual hash edits.
-  const lastHandledHashRef = useRef<string>("");
+  // Listen for browser Back/Forward (`popstate` covers history.pushState navigations) or manual URL/hash edits.
+  const lastHandledLocationRef = useRef<string>("");
   useEffect(() => {
     if (authState !== "authenticated") return;
-    const onHashNav = () => {
-      const rawHash = window.location.hash || "";
-      if (rawHash === lastHandledHashRef.current && pendingInitialWbRef.current === null) {
-        // Still allow explicit Back/Forward even if same hash only when popstate triggered from same state
-      }
-      lastHandledHashRef.current = rawHash;
-      const { route, authCode } = parseStudioRoute(rawHash);
+    const onRouteNav = () => {
+      const fullLoc = `${window.location.pathname || "/"}${window.location.search || ""}${window.location.hash || ""}`;
+      lastHandledLocationRef.current = fullLoc;
+      const { route, authCode } = parseStudioLocation(window.location);
       if (authCode) return;
 
       hashSyncModeRef.current = "skip";
@@ -1637,7 +1871,8 @@ export function App() {
         setWbRouteState({
           wb: route.wb,
           ...(route.wbFolder ? { wbFolder: route.wbFolder } : {}),
-          ...(route.wbFile ? { wbFile: route.wbFile } : {})
+          ...(route.wbFile ? { wbFile: route.wbFile } : {}),
+          ...(route.wbExternal ? { wbExternal: route.wbExternal } : {})
         });
       } else {
         setWbRouteState({});
@@ -1698,7 +1933,7 @@ export function App() {
         const wbProj = targetProj || projects.find((p) => p.projectId === currentProjectId);
         if (route.wb) {
           applyPendingWorkbenchRoute(
-            { wb: route.wb, wbFolder: route.wbFolder, wbFile: route.wbFile },
+            { wb: route.wb, wbFolder: route.wbFolder, wbFile: route.wbFile, wbExternal: route.wbExternal },
             wbProj
           );
         } else if (workbenchOpen) {
@@ -1706,11 +1941,11 @@ export function App() {
         }
       }
     };
-    window.addEventListener("hashchange", onHashNav);
-    window.addEventListener("popstate", onHashNav);
+    window.addEventListener("hashchange", onRouteNav);
+    window.addEventListener("popstate", onRouteNav);
     return () => {
-      window.removeEventListener("hashchange", onHashNav);
-      window.removeEventListener("popstate", onHashNav);
+      window.removeEventListener("hashchange", onRouteNav);
+      window.removeEventListener("popstate", onRouteNav);
     };
   }, [
     authState,
@@ -1772,6 +2007,50 @@ export function App() {
       ? projects.find((p) => p.projectId === projectModal.projectId) || currentProject || null
       : null;
 
+  if (!snapshot && workspaceView === "config") {
+    return (
+      <div class="app-shell config-open">
+        {configModule ? (
+          <configModule.ConfigWorkspace
+            open
+            activePanel={configPanel}
+            onSelectPanel={(panel) => {
+              hashSyncModeRef.current = "push";
+              setConfigPanel(panel);
+              setConfigEditorMode("form");
+            }}
+            scope={configScope}
+            onScopeChange={setConfigScope}
+            editorMode={configEditorMode}
+            onEditorModeChange={setConfigEditorMode}
+            tuiTab={configTuiTab}
+            onTuiTabChange={setConfigTuiTab}
+            onClose={closeConfigPanel}
+            appearance={appearance}
+            osDark={osDark}
+            quotas={quotas}
+            onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
+            onChangeAppearance={updateAppearance}
+            onResetAppearance={resetAppearance}
+            onConfigSynced={syncModelConfig}
+            onServiceStopped={() => setServiceStopped(true)}
+            onRestartService={handleRestartService}
+            onInstallManagedPi={handleInstallManagedPi}
+            serviceRestarting={serviceRestarting}
+            activeProject={activeProjectSummary}
+            projectTrustStatus={currentProject?.trustNotice}
+            availableModels={globalAvailableModels}
+            configRevision={configRevision}
+            lastConfigResource={lastConfigResource}
+            onNotify={pushToast}
+          />
+        ) : (
+          <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div>
+        )}
+      </div>
+    );
+  }
+
   if (!snapshot && projects.length === 0) {
     return (
       <main class="auth-gate">
@@ -1781,6 +2060,7 @@ export function App() {
           <h1>{uiText("打开第一个项目")}</h1>
           <p>{uiText("选择一个本地目录，Pi 会在该目录中读取文件、运行命令并与你对话。")}</p>
           <button
+            ref={firstProjectButtonRef}
             type="button"
             class="btn-primary"
             onClick={() => setProjectModal({ open: true, mode: "create" })}
@@ -1877,7 +2157,7 @@ export function App() {
         onOpenManageProject={(proj) =>
           setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
         }
-        onOpenSettings={() => openConfigPanel("appearance")}
+        onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
       />
@@ -2064,10 +2344,13 @@ export function App() {
               onOpenTerminal={openTerminalPinned}
             />
           ) : null}
+          cancellingSubagentId={cancellingSubagentId}
           onOpenFile={openFileInWorkbench}
           onOpenTurnDiff={openTurnDiffInWorkbench}
           onReviewTurn={handleReviewTurn}
           onTurnFilesReverted={handleTurnFilesReverted}
+          onInspectSubagent={handleInspectSubagent}
+          onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
           onNotify={pushToast}
           onOpenAnswerLink={openAnswerLink}
           onPreviewImages={openImageLightbox}
@@ -2233,6 +2516,9 @@ export function App() {
             openRequest={wbOpenReq}
             onRequestHandled={consumeWorkbenchRequest}
             workspaceRefreshSeq={workspaceRefreshSeq}
+            subagentUpdateSeq={subagentUpdateSeq}
+            cancellingSubagentId={cancellingSubagentId}
+            onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
             onTurnFilesReverted={handleTurnFilesReverted}
             terminalDockMode={terminalDockMode}
             terminalActive={terminalPtyRunning || Boolean(snapshot.tuiTerminalId)}
@@ -2381,49 +2667,23 @@ export function App() {
         onEditorModeChange={setConfigEditorMode}
         tuiTab={configTuiTab}
         onTuiTabChange={setConfigTuiTab}
-        onClose={() => {
-          hashSyncModeRef.current = "push";
-          setWorkspaceView("chat");
-        }}
+        onClose={closeConfigPanel}
         appearance={appearance}
         osDark={osDark}
         quotas={quotas}
         onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
         onChangeAppearance={updateAppearance}
         onResetAppearance={resetAppearance}
-        onConfigSynced={(payload) => {
-          if (payload) {
-            setSnapshot((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    enabledModels: payload.settings.enabledModels,
-                    availableModels: payload.availableModels
-                  }
-                : prev
-            );
-            return;
-          }
-          void fetchModelConfig()
-            .then((next) =>
-              setSnapshot((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      enabledModels: next.settings.enabledModels,
-                      availableModels: next.availableModels
-                    }
-                  : prev
-              )
-            )
-            .catch(() => {});
-        }}
+        onConfigSynced={syncModelConfig}
         onServiceStopped={() => setServiceStopped(true)}
         onRestartService={handleRestartService}
         onInstallManagedPi={handleInstallManagedPi}
         serviceRestarting={serviceRestarting}
         activeProject={activeProjectSummary}
         projectTrustStatus={currentProject?.trustNotice}
+        availableModels={snapshot.availableModels ?? globalAvailableModels}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

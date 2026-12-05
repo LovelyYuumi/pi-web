@@ -13,6 +13,7 @@ interface MarkdownResourceEditorProps {
   readOnlyReason?: string;
   embedded?: boolean;
   onSave?: (content: string) => Promise<void> | void;
+  onDirtyChange?: (dirty: boolean) => void;
   placeholder?: string;
 }
 
@@ -26,6 +27,7 @@ export function MarkdownResourceEditor({
   readOnlyReason,
   embedded = false,
   onSave,
+  onDirtyChange,
   placeholder
 }: MarkdownResourceEditorProps) {
   const [content, setContent] = useState(initialContent);
@@ -35,13 +37,17 @@ export function MarkdownResourceEditor({
   useEffect(() => {
     setContent(initialContent);
     setDirty(false);
+    onDirtyChange?.(false);
     setViewMode(readOnly ? "preview" : "edit");
-  }, [initialContent, filePath, readOnly]);
+  }, [initialContent, filePath, readOnly, onDirtyChange]);
 
   const triggerSave = () => {
     if (!onSave) return;
     void Promise.resolve(onSave(content))
-      .then(() => setDirty(false))
+      .then(() => {
+        setDirty(false);
+        onDirtyChange?.(false);
+      })
       .catch(() => {
         // Parent surfaces the error banner; keep `dirty = true` so the user can retry.
       });
@@ -112,6 +118,7 @@ export function MarkdownResourceEditor({
             onInput={(e) => {
               setContent(e.currentTarget.value);
               setDirty(true);
+              onDirtyChange?.(true);
             }}
           />
         )}
@@ -127,6 +134,7 @@ export function MarkdownResourceEditor({
             onReset={() => {
               setContent(initialContent);
               setDirty(false);
+              onDirtyChange?.(false);
             }}
             onSave={triggerSave}
           />

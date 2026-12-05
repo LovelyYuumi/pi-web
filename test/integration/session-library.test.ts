@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { startPiWebServer } from "../../src/daemon.js";
+import type { SessionLocation } from "../../src/shared/types.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -107,7 +108,7 @@ it("restores archived and legacy trash sessions, and permanently deletes only th
   const sharedProject = server.runtimes.createProject({ name: "Shared directory", folders: [first] });
   const invalidations: Array<string | undefined> = [];
   cleanups.push(server.runtimes.onBroadcast((message) => {
-    if (message.type === "sessions_changed") invalidations.push(message.projectId);
+    if (message.type === "sessions_changed" && !message.locations) invalidations.push(message.projectId);
   }));
   expect((await deleteChat("active", "duplicate-id", "copy.jsonl")).status).toBe(200);
   expect(existsSync(join(nativeDir, "copy.jsonl"))).toBe(false);
@@ -116,4 +117,77 @@ it("restores archived and legacy trash sessions, and permanently deletes only th
   expect(invalidations).toEqual([project.projectId]);
   expect(server.runtimes.listSessionsForProject(sharedProject.projectId)).toEqual([]);
   expect(server.runtimes.listSessionsForProject(project.projectId)).toMatchObject([{ fileName: "record.jsonl", isLoaded: true }]);
+});
+
+it("notifies connected views about external changes from the first native session to archive and deletion", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-studio-library-watch-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const projectDir = join(dir, "project");
+  mkdirSync(projectDir);
+  const server = await startPiWebServer({ preferredPort: 0, strictPort: true, idleTimeoutMs: 0, writeStateFiles: false,
+    piBin: fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url)), offline: true,
+    agentDirOverride: join(dir, "agent") });
+  cleanups.push(() => server.stop());
+  const project = server.runtimes.registerProject(projectDir);
+  const { projectId } = project;
+  const sessionDir = server.runtimes.getProjectFolder(projectId)!.sessionDir;
+  const file = join(sessionDir, "first.jsonl");
+  const archiveDir = join(sessionDir, ".pi-studio-archive");
+  const archived = join(archiveDir, "first.jsonl");
+  const changes: SessionLocation[][] = [];
+  cleanups.push(server.runtimes.onBroadcast((event) => {
+    if (event.type === "sessions_changed" && event.projectId === projectId && event.locations) changes.push(event.locations);
+  }));
+
+  expect(server.runtimes.listSessionsForProject(projectId)).toEqual([]);
+  async function changed(operation: string, locations: SessionLocation[], mutate: () => void) {
+    changes.length = 0;
+    mutate();
+    await vi.waitFor(() => expect(changes.flat(), operation).toEqual(expect.arrayContaining(locations)), { timeout: 3000 });
+  }
+
+  const row = (entry: object) => JSON.stringify(entry) + "\n";
+  await changed("create the session directory and its first session", ["active"], () => {
+    mkdirSync(sessionDir, { recursive: true });
+    writeFileSync(file, row({ type: "session", version: 3, id: "native-chat", cwd: project.cwd }));
+  });
+  expect(server.runtimes.listSessionsForProject(projectId)).toMatchObject([{ sessionId: "native-chat", messageCount: 0 }]);
+
+  await changed("append a message", ["active"], () => appendFileSync(file, row({ type: "message", message: { role: "user", content: "Native Pi prompt" } })));
+  expect(server.runtimes.listSessionsForProject(projectId)).toMatchObject([{ messageCount: 1, firstMessage: "Native Pi prompt" }]);
+  await changed("rename the session", ["active"], () => appendFileSync(file, row({ type: "session_info", name: "Renamed in Pi" })));
+  expect(server.runtimes.listSessionsForProject(projectId)).toMatchObject([{ name: "Renamed in Pi" }]);
+
+  await changed("archive the session", ["active", "archive"], () => {
+    mkdirSync(archiveDir);
+    renameSync(file, archived);
+  });
+  expect(server.runtimes.listSessionsForProject(projectId)).toEqual([]);
+  expect(server.runtimes.getSessionLibrary(projectId).archive).toMatchObject([{ name: "Renamed in Pi" }]);
+
+  await changed("restore the session", ["archive", "active"], () => renameSync(archived, file));
+  expect(server.runtimes.getSessionLibrary(projectId).archive).toEqual([]);
+  expect(server.runtimes.listSessionsForProject(projectId)).toMatchObject([{ name: "Renamed in Pi", messageCount: 1 }]);
+  await changed("delete the session", ["active"], () => unlinkSync(file));
+  expect(server.runtimes.listSessionsForProject(projectId)).toEqual([]);
+});
+
+it("returns project metadata without reading history when the caller opts out", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-studio-project-summary-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const server = await startPiWebServer({ preferredPort: 0, strictPort: true, idleTimeoutMs: 0, writeStateFiles: false,
+    piBin: fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url)), offline: true,
+    agentDirOverride: join(dir, "agent") });
+  cleanups.push(() => server.stop());
+  const project = server.runtimes.registerProject(dir);
+  const cookie = server.auth.exchangeCode(server.auth.mintHandoff(project.projectId).handoffCode)!.session;
+  const headers = { Cookie: `pi_web_sid=${cookie.sessionId}`, Origin: server.url };
+  const list = vi.spyOn(server.runtimes, "listSessionsForProject");
+  cleanups.push(() => list.mockRestore());
+  const response = await fetch(`${server.url}/api/projects?includeSessions=0`, { headers });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ projects: [project] });
+  expect(list).not.toHaveBeenCalled();
+  expect(await (await fetch(`${server.url}/api/projects`, { headers })).json()).toMatchObject({ sessionsByProject: { [project.projectId]: [] } });
+  expect(list).toHaveBeenCalledWith(project.projectId);
 });

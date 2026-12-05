@@ -19,8 +19,14 @@ import { DownloadIcon, PackageIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon
 import { ThirdPartyAgents } from "../ThirdPartyAgents";
 import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const PACKAGES_WATCH_RESOURCES = ["packages", "settings", "auth", "models"] as const;
 
 interface PackagesPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   onNotify: NotifyFn;
@@ -37,6 +43,9 @@ const RESOURCE_KINDS: ReadonlyArray<{ key: keyof PackageResourceFilters; label: 
 ];
 
 export function PackagesPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   onNotify,
@@ -71,6 +80,15 @@ export function PackagesPanel({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: PACKAGES_WATCH_RESOURCES,
+    isDirty: false,
+    onReload: load
+  });
 
   const runSearchRegistry = async (q = registryQuery) => {
     setRegistryLoading(true);
@@ -149,6 +167,11 @@ export function PackagesPanel({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>

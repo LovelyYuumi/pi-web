@@ -83,8 +83,9 @@ export class PiWebWsServer {
     }
 
     const sessionKey = url.searchParams.get("sessionKey") || "";
-    const runtime = this.runtimes.getRuntime(sessionKey);
-    if (!runtime) {
+    const isGlobalOnly = sessionKey === "__global__";
+    const runtime = isGlobalOnly ? undefined : this.runtimes.getRuntime(sessionKey);
+    if (!isGlobalOnly && !runtime) {
       socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -94,20 +95,22 @@ export class PiWebWsServer {
       const conn: ClientConn = { ws, sessionKey, needsResync: false };
       this.clients.add(conn);
 
-      void runtime
-        .attachViewer(false)
-        .catch(() => {
-          // Even if crashed, still deliver current snapshot so UI shows interrupted/crash state
-        })
-        .finally(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            this.sendRaw(conn, {
-              type: "snapshot",
-              sessionKey,
-              snapshot: runtime.getSnapshot()
-            });
-          }
-        });
+      if (runtime) {
+        void runtime
+          .attachViewer(false)
+          .catch(() => {
+            // Even if crashed, still deliver current snapshot so UI shows interrupted/crash state
+          })
+          .finally(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              this.sendRaw(conn, {
+                type: "snapshot",
+                sessionKey,
+                snapshot: runtime.getSnapshot()
+              });
+            }
+          });
+      }
 
       ws.on("message", (data) => {
         try {
@@ -173,6 +176,7 @@ export class PiWebWsServer {
 
   private resync(conn: ClientConn): void {
     conn.needsResync = false;
+    if (conn.sessionKey === "__global__") return;
     const runtime = this.runtimes.getRuntime(conn.sessionKey);
     if (!runtime) {
       this.sendRaw(conn, { type: "session_closed", sessionKey: conn.sessionKey });

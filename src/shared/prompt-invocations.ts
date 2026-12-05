@@ -5,6 +5,8 @@ export const GOAL_COMMAND = "/goal";
 export const GOAL_DEFAULT_MAX_ROUNDS = 20;
 export const GOAL_MAX_ROUNDS_LIMIT = 100;
 export const EXPORT_COMMAND = "/export";
+export const AGENT_COMMAND = "/agent";
+export const TEAM_COMMAND = "/team";
 
 export function imageCommand(text: string): { argumentsStart: number } | undefined {
   const match = /^\s*\/generate-image(?=\s|$)[ \t]?/.exec(text);
@@ -151,6 +153,39 @@ export function parseExportInvocation(text: string): ParsedExportInvocation | un
     ...(savePath ? { savePath } : {}),
     focus: focusTokens.join(" ").trim()
   };
+}
+
+export function agentCommand(text: string): { argumentsStart: number } | undefined {
+  const match = /^\s*\/agent(?=\s|$)[ \t]?/.exec(text);
+  return match ? { argumentsStart: match[0].length } : undefined;
+}
+
+export function agentCommandPrompt(text: string): string | undefined {
+  const command = agentCommand(text);
+  return command ? text.slice(command.argumentsStart).trim() : undefined;
+}
+
+export function parseAgentInvocation(text: string): { role: string; task: string } | undefined {
+  const args = agentCommandPrompt(text);
+  if (args === undefined) return undefined;
+  const trimmed = args.trim();
+  if (!trimmed) return { role: "", task: "" };
+  const spaceIdx = trimmed.search(/\s/);
+  if (spaceIdx === -1) return { role: trimmed, task: "" };
+  return {
+    role: trimmed.slice(0, spaceIdx).trim(),
+    task: trimmed.slice(spaceIdx + 1).trim()
+  };
+}
+
+export function teamCommand(text: string): { argumentsStart: number } | undefined {
+  const match = /^\s*\/team(?=\s|$)[ \t]?/.exec(text);
+  return match ? { argumentsStart: match[0].length } : undefined;
+}
+
+export function teamCommandPrompt(text: string): string | undefined {
+  const command = teamCommand(text);
+  return command ? text.slice(command.argumentsStart).trim() : undefined;
 }
 
 export function skillCommand(text: string): { name: string; argumentsStart: number } | undefined {

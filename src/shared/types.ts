@@ -357,6 +357,33 @@ export interface GoalModeState {
   reason?: string;
 }
 
+export type SubagentRunStatus = "queued" | "running" | "completed" | "error" | "cancelled";
+
+export interface SubagentRunSummary {
+  runId: string;
+  batchId: string;
+  turnId?: string;
+  role: string;
+  roleDescription?: string;
+  task: string;
+  model?: string;
+  thinking?: ThinkingLevel;
+  tools: string[];
+  status: SubagentRunStatus;
+  startedAt: number;
+  endedAt?: number;
+  currentTool?: string;
+  toolCount: number;
+  outputPreview?: string;
+  errorMessage?: string;
+}
+
+export interface SubagentRunDetail extends SubagentRunSummary {
+  thinkingText: string;
+  outputText: string;
+  toolCalls: TurnToolCall[];
+}
+
 export interface Turn {
   id: string;
   userMessage: {
@@ -373,6 +400,7 @@ export interface Turn {
   fileChanges?: TurnFileChangeSummary[];
   goalMeta?: { round: number; maxRounds: number; goal?: string };
   exportMeta?: TurnExportMeta;
+  subagentRuns?: SubagentRunSummary[];
   summaryLabel: string;
   liveStatusText: string;
   errorMessage?: string;
@@ -573,14 +601,23 @@ export type WsServerMessage =
   | { type: "process_crashed"; sessionKey: string; seq: number; message: string; canRecover: boolean }
   | { type: "resync_required"; sessionKey: string; reason: string }
   | { type: "session_closed"; sessionKey: string }
-  | { type: "sessions_changed"; projectId?: string }
+  | { type: "sessions_changed"; projectId?: string; locations?: SessionLocation[] }
   | { type: "session_status"; sessionKey: string; sessionId: string; projectId: string;
       sessionFile?: string; isActiveInWeb: boolean; isLoaded?: boolean; canUnload?: boolean;
       activeStatus: "idle" | "running" | "waiting_input" }
   | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
       finishedAt: number; outcome: "completed" | "error" | "interrupted" }
   | { type: "service_stopping"; reason: string }
-  | { type: "config_updated"; scope: ConfigScope; resource: string; reloaded: number; deferred: number }
+  | { type: "subagent_update"; sessionKey: string; turnId?: string; run: SubagentRunSummary }
+  | {
+      type: "config_updated";
+      scope: ConfigScope;
+      resource: string;
+      reloaded: number;
+      deferred: number;
+      source?: "ui" | "external";
+      revision?: number;
+    }
   | { type: "pong" };
 
 export interface DaemonInfo {
@@ -681,6 +718,8 @@ export interface WorkspaceFilePreview {
   folderId: string;
   folderName: string;
   relPath: string;
+  absPath?: string;
+  external?: boolean;
   name: string;
   size: number;
   mtimeMs?: number;
@@ -1179,5 +1218,39 @@ export interface ThemesOverviewPayload {
   agentDir: string;
   projectCwd?: string;
   themes: ThemeSummary[];
+  trustStatus?: ProjectTrustNotice;
+}
+
+export type AgentRoleSource =
+  | "builtin"
+  | "global"
+  | "project"
+  | "global-agents"
+  | "global-claude"
+  | "project-agents"
+  | "project-claude";
+
+export interface AgentRoleEntry {
+  name: string;
+  description: string;
+  model?: string;
+  thinking?: ThinkingLevel;
+  tools: string[];
+  body: string;
+  source: AgentRoleSource;
+  editable: boolean;
+  trustGated?: boolean;
+  blockedByTrust?: boolean;
+  path?: string;
+  isBuiltin?: boolean;
+  overridesBuiltin?: boolean;
+  shadowedBy?: string;
+}
+
+export interface AgentsOverviewPayload {
+  agentDir: string;
+  projectCwd?: string;
+  roles: AgentRoleEntry[];
+  activeRoles: AgentRoleEntry[];
   trustStatus?: ProjectTrustNotice;
 }

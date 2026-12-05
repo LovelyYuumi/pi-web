@@ -6,8 +6,14 @@ import { uiText } from "../../lib/i18n";
 import { CloseIcon, PlusIcon, RefreshIcon, SearchIcon, SlashIcon, TrashIcon } from "../Icons";
 import { ConfigEmptyState, DirtySaveBar, PathCopyChip } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const PROMPTS_WATCH_RESOURCES = ["prompts"] as const;
 
 interface PromptsPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   onNotify: NotifyFn;
@@ -75,6 +81,9 @@ const TEMPLATE_VARIABLES: ReadonlyArray<{ token: string; hint: string }> = [
 ];
 
 export function PromptsPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   onNotify,
@@ -176,6 +185,15 @@ export function PromptsPanel({
     return n;
   }, [canEdit, creatingNew, current, description, argumentHint, body]);
 
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: PROMPTS_WATCH_RESOURCES,
+    isDirty: dirtyCount > 0,
+    onReload: load
+  });
+
   const previewText = useMemo(() => expandPromptTemplate(body, sampleArgs), [body, sampleArgs]);
   const displayCommandName = useMemo(() => {
     if (!creatingNew && current) return current.commandName;
@@ -244,6 +262,11 @@ export function PromptsPanel({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>

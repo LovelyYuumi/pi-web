@@ -99,7 +99,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "继续之前的会话",
-            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。底色表示当前查看的会话；标题前的圆点区分已加载（实心）与未加载（空心），运行中或等待输入时右侧会显示状态标签。"
+            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。Pi CLI 写入新消息或重命名后，侧栏会自动更新。归档、恢复或在本地删除会话文件时，侧栏和归档视图也会同步。底色表示当前查看的会话，标题前的圆点区分已加载（实心）与未加载（空心），运行中或等待输入时右侧会显示状态标签。"
           },
           {
             title: "加载或卸载会话",
@@ -133,6 +133,11 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             title: "/export 跨 Agent 会话交接与原始记录导出",
             text: "在对话输入 /export（或点击顶栏导出按钮）可让 Agent 以只读方式梳理当前会话为可直接粘贴给 Codex、Claude Code、Antigravity 等其他 Agent 的交接提示词（带接力前缀、修改文件清单与脱敏保护），支持在导出卡片上一键复制、下载 .md 或保存到工作区；使用 /export --raw 或侧栏会话菜单的「导出原始记录 (.md)」则可零 Token 直接下载脱敏原始 Markdown 对话记录。",
             example: "/export 聚焦认证模块交接"
+          },
+          {
+            title: "多 Agent 角色预设与并行协同（/agent、/team）",
+            text: "使用 /agent <角色名> <任务> 指定单个角色，或用 /team <任务> 并行协作。在「设置 → Agent 角色」可配置工具和模型。项目角色须通过项目信任才能调度。对话中的进度卡支持取消单个任务，也可在工作台查看工具调用和输出。主会话停止后会取消正在运行的子 Agent。",
+            example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
             title: "随时切换模型与查看消息时间戳",
@@ -180,6 +185,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "点击回答中的公开网页链接，可在工作台阅读正文。需要登录或操作原网页时，使用预览页的「在浏览器中打开」。"
           },
           {
+            title: "项目外文件预览与凭据保护",
+            text: "点击项目外文件链接，在工作台的「项目外」标签页查看源码、预览 Markdown 或 HTML 并编辑支持的文件。认证文件和私钥受保护。models.json、mcp.json 与 .env* 的文本预览会脱敏并保持只读，HTML 沙箱只加载允许的页面资源。"
+          },
+          {
             title: "使用 Shell 或 Pi TUI",
             text: "在工作台的「终端」可打开交互 Shell。空闲会话可以用「Pi TUI 接管」接着操作，再点「归还 Web」继续原会话。"
           }
@@ -190,7 +199,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "全屏配置中心、URL 路由状态保留与作用域切换",
-            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL Hash，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
+            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。窄屏可横向滚动设置导航，正文和操作按钮按屏幕宽度排列。返回对话时，键盘焦点会回到原入口或项目导航按钮。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
           },
           {
             title: "外观、模型、认证与核心参数",
@@ -203,6 +212,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "包、MCP 一键导入、Skill 与模板",
             text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
+          },
+          {
+            title: "独立设置路由、磁盘配置热刷新与草稿保护",
+            text: "可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新，并保留未保存的草稿。"
           },
           {
             title: "检查服务状态",
@@ -272,7 +285,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Continue an earlier chat",
-            text: "Search projects and chats in the sidebar, including your Pi CLI history. The highlight shows which chat you’re viewing. A dot before the title shows whether a chat is loaded (solid) or unloaded (hollow), and a right-side badge appears while running or awaiting input."
+            text: "Search projects and chats in the sidebar, including your Pi CLI history. The sidebar updates when Pi CLI saves new messages or renames a chat. Archiving, restoring, or deleting a local session file also updates the sidebar and Archived chats view. The highlight marks the current chat. A solid dot marks a loaded chat, and a badge appears while it runs or awaits input."
           },
           {
             title: "Load or unload a chat",
@@ -306,6 +319,11 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             title: "/export Cross-Agent Handoff & Raw Transcript",
             text: "Run /export (or use the HeaderBar Export button) for a read-only, secret-redacted Cross-Agent Handoff Markdown brief ready to paste into Codex, Claude Code, Antigravity, or Cursor, with one-click Copy, Download .md, and Save to Workspace actions. Use /export --raw or the sidebar session menu to download a redacted raw Markdown transcript with zero LLM tokens.",
             example: "/export Focus on auth & routing changes"
+          },
+          {
+            title: "Multi-Agent Roles & Parallel Subagents (/agent, /team)",
+            text: "Use /agent <role> <task> to select a role, or /team <task> to work in parallel. Configure tools and models in Settings → Agent Roles. Project roles require project trust before they can run. Cancel individual tasks from their progress cards or open their tool calls and output in Workbench. Stopping the parent session cancels its running subagents.",
+            example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
             title: "Switch models anytime & message timestamps",
@@ -353,6 +371,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Select a public web link in a reply to read the page in the workbench. To sign in or interact with the original page, select Open in browser."
           },
           {
+            title: "External file previews and credential protection",
+            text: "Open an external file link in Workbench to read source, preview Markdown or HTML, and edit supported files. Authentication files and private keys are protected. Text previews of models.json, mcp.json, and .env* are redacted and read-only. The HTML sandbox loads allowed page assets."
+          },
+          {
             title: "Use a shell or Pi TUI",
             text: "Open an interactive shell from the Terminal tab. Hand an idle chat to Pi TUI, then return it to the web UI and continue the same chat."
           }
@@ -363,7 +385,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Full-width Configuration Center, URL Hash Routing & Scope",
-            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center without losing composer drafts or chat state. The header scope slot adapts to the active panel: This browser, Current Pi config, or the Global / Current project switcher. Active project, session, config panel, scope, archive view, and Workbench tab state sync to the URL hash so page reloads keep your exact place and browser Back/Forward navigation works naturally."
+            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center while keeping your draft and scroll position. On narrow screens, swipe the settings navigation horizontally. The forms and buttons fit the available width. Back to chat returns keyboard focus to the original control or the project navigation button. The scope control adapts to the active panel. The URL tracks the active project, chat, settings panel, scope, archive view, and Workbench tab so you can reload or use browser Back and Forward."
           },
           {
             title: "Appearance, Models, Auth & Core Settings",
@@ -376,6 +398,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "Packages, MCP Import, Skills, Prompts & TUI",
             text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents, and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and use the dual-pane Skills & Prompt Templates workbenches (with search, Markdown reader mode, starter templates, variable chips, and live argument preview) alongside Keybindings and Themes."
+          },
+          {
+            title: "Standalone Settings Routes & Live Config Hot-Refresh",
+            text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt."
           },
           {
             title: "Check the service",

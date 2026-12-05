@@ -1,7 +1,7 @@
 import { uiText } from "../lib/i18n";
 import { render, type ComponentChildren, type RefObject } from "preact";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND } from "@shared/prompt-invocations";
+import { AGENT_COMMAND, EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND, TEAM_COMMAND } from "@shared/prompt-invocations";
 import type {
   ExtensionDialogRequest,
   ExtensionDialogResponsePayload,
@@ -304,8 +304,10 @@ function SessionComposer({
     const grillMe = `/${cmdName}` === GRILL_ME_COMMAND;
     const goal = `/${cmdName}` === GOAL_COMMAND;
     const exportCmd = `/${cmdName}` === EXPORT_COMMAND;
+    const agentCmd = `/${cmdName}` === AGENT_COMMAND;
+    const teamCmd = `/${cmdName}` === TEAM_COMMAND;
     const skill = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : undefined;
-    if (image || grillMe || goal || exportCmd || (skill && skills.has(skill))) {
+    if (image || grillMe || goal || exportCmd || agentCmd || teamCmd || (skill && skills.has(skill))) {
       const next = insertPromptTag(
         prompt,
         slashMatch,
@@ -317,7 +319,11 @@ function SessionComposer({
               ? { kind: "goal" }
               : exportCmd
                 ? { kind: "export" }
-                : { kind: "skill", name: skill! }
+                : agentCmd
+                  ? { kind: "agent" }
+                  : teamCmd
+                    ? { kind: "team" }
+                    : { kind: "skill", name: skill! }
       );
       replaceDraftAndFocus(next.prompt, next.caret);
       return;
@@ -434,7 +440,7 @@ function SessionComposer({
       (/^\/export(?=\s|$)/i.test(trimmedMsg) && /(?:^|\s)--raw(?=\s|$)/.test(trimmedMsg));
     const supportsStreamingMode =
       !isImmediateLocalSlash &&
-      (draft.skill || draft.grillMe || draft.goal || draft.exportMode || !trimmedMsg.startsWith("/"));
+      (draft.skill || draft.grillMe || draft.goal || draft.exportMode || draft.agent || draft.team || !trimmedMsg.startsWith("/"));
     await drafts.send(sessionKey, (message, attached) =>
       onSend({
         message,

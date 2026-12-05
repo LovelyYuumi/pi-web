@@ -156,7 +156,7 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 ## 开发、测试与发布
 
-**v0.8.0** 新增 `/goal` 自主目标模式、`/export` 跨 Agent 脱敏交接与 `--raw` 导出、全量 URL Hash 路由状态保留、全局 `~/.pi/agent/*` 主目录安全 dotfiles 软链编辑支持，以及工作台文件树隐藏文件默认可见/显隐切换与自动刷新，延续 **v0.7.x** / **v0.6.x** / **v0.5.x** 对齐 Pi `1.8.0` 的全部能力。 [更新日志](CHANGELOG.md)
+**v0.9.0** 新增 `/agent` 与 `/team`、可配置的并行子 Agent 角色、独立设置路由和项目外文件预览。设置可随磁盘配置更新，Linux 支持嵌套 Skill 热更新。历史会话列表能同步 Pi CLI 的变动，并改进了窄屏设置与返回对话的焦点。内置 Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
 
 ```sh
 npm ci

@@ -2,7 +2,7 @@ import type { ComponentChildren, ComponentProps } from "preact";
 import { memo, useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { TurnFileChangeSummary } from "@shared/types";
+import type { SubagentRunSummary, TurnFileChangeSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
 import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
@@ -19,10 +19,13 @@ interface TurnListProps {
   sessionView: SessionViewStore;
   overviewSlot?: ComponentChildren;
   hasExpandedOverview?: boolean;
+  cancellingSubagentId?: string | null;
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
   onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
   onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
+  onInspectSubagent?: (run: SubagentRunSummary) => void;
+  onCancelSubagent?: (runId: string) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
@@ -71,10 +74,13 @@ export function TurnList({
   sessionView,
   overviewSlot,
   hasExpandedOverview = false,
+  cancellingSubagentId,
   onOpenFile,
   onOpenTurnDiff,
   onReviewTurn,
   onTurnFilesReverted,
+  onInspectSubagent,
+  onCancelSubagent,
   onNotify,
   onOpenAnswerLink,
   onPreviewImages
@@ -395,10 +401,13 @@ export function TurnList({
                 turn={turn}
                 deferOffscreen={idx < deferCutoff}
                 highlighted={turn.id === highlightedTurnId}
+                cancellingSubagentId={cancellingSubagentId}
                 onOpenFile={onOpenFile}
                 onOpenTurnDiff={onOpenTurnDiff}
                 onReviewTurn={onReviewTurn}
                 onTurnFilesReverted={onTurnFilesReverted}
+                onInspectSubagent={onInspectSubagent}
+                onCancelSubagent={onCancelSubagent}
                 onNotify={onNotify}
                 onOpenAnswerLink={onOpenAnswerLink}
                 onPreviewImages={onPreviewImages}

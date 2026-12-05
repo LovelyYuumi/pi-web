@@ -5,17 +5,31 @@ import { uiText } from "../../lib/i18n";
 import { RefreshIcon } from "../Icons";
 import { MarkdownResourceEditor } from "./MarkdownResourceEditor";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const CONTEXT_WATCH_RESOURCES = ["context"] as const;
 
 interface ContextFilesPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   project: ActiveProjectSummary | null;
   onNotify: NotifyFn;
   onTrustRequired?: () => void;
 }
 
-export function ContextFilesPanel({ project, onNotify, onTrustRequired }: ContextFilesPanelProps) {
+export function ContextFilesPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
+  project,
+  onNotify,
+  onTrustRequired
+}: ContextFilesPanelProps) {
   const [files, setFiles] = useState<ContextFileEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [opened, setOpened] = useState<ContextFileContent | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
@@ -37,6 +51,27 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
   useEffect(() => {
     void loadList();
   }, [loadList]);
+
+  const reloadAll = useCallback(async () => {
+    await loadList();
+    if (selectedId) {
+      try {
+        const res = await fetchContextFileContent(selectedId, project?.projectId);
+        setOpened(res);
+      } catch (err) {
+        setErrMsg(err instanceof Error ? err.message : uiText("读取文件内容失败"));
+      }
+    }
+  }, [loadList, selectedId, project?.projectId]);
+
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: CONTEXT_WATCH_RESOURCES,
+    isDirty: editorDirty,
+    onReload: reloadAll
+  });
 
   useEffect(() => {
     if (!selectedId) {
@@ -83,6 +118,12 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
           <span>{errMsg}</span>
         </div>
       ) : null}
+
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
 
       <div class="cfg-split-pane">
         <div class="cfg-master-pane">
@@ -132,6 +173,7 @@ export function ContextFilesPanel({ project, onNotify, onTrustRequired }: Contex
             symlinkTarget={opened.entry.isSymlink ? opened.entry.symlinkTarget : undefined}
             initialContent={opened.content}
             saving={saving}
+            onDirtyChange={setEditorDirty}
             placeholder={uiText("在此编写 Markdown 指令或系统提示词，保存后自动创建文件…")}
             onSave={async (nextContent) => {
               setSaving(true);

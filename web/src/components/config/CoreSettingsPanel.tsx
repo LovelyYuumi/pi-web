@@ -7,8 +7,14 @@ import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const CORE_SETTINGS_WATCH_RESOURCES = ["settings"] as const;
 
 interface CoreSettingsPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   editorMode: "form" | "json";
@@ -30,6 +36,9 @@ function asObj(v: unknown): Record<string, unknown> {
 }
 
 export function CoreSettingsPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   editorMode,
@@ -162,12 +171,24 @@ export function CoreSettingsPanel({
     cacheWarming, sessionDir
   ]);
 
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active: active && editorMode === "form",
+    configRevision,
+    lastConfigResource,
+    watchResources: CORE_SETTINGS_WATCH_RESOURCES,
+    isDirty: dirtyCount > 0,
+    onReload: load
+  });
+
   if (editorMode === "json") {
     return (
       <SchemaJsonEditor
         file="settings"
         scope={scope}
         projectId={project?.projectId}
+        active={active && editorMode === "json"}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
         onNotify={onNotify}
         onSaved={() => {
           void load();
@@ -334,6 +355,12 @@ export function CoreSettingsPanel({
           <span>{errMsg}</span>
         </div>
       ) : null}
+
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
 
       <ConfigGroup
         title={uiText("内置工具集与 Codemode")}

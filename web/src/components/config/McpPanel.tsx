@@ -28,8 +28,14 @@ import { McpImportModal } from "./McpImportModal";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigBlock, ConfigEmptyState, ConfigGroup, SettingRow, ToggleSwitch, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const MCP_WATCH_RESOURCES = ["mcp"] as const;
 
 interface McpPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   editorMode: "form" | "json";
@@ -40,6 +46,9 @@ interface McpPanelProps {
 }
 
 export function McpPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   editorMode,
@@ -111,12 +120,24 @@ export function McpPanel({
     return () => window.clearInterval(timer);
   }, [oauthFlow?.flowId, oauthFlow?.status, load, onNotify]);
 
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active: active && editorMode === "form",
+    configRevision,
+    lastConfigResource,
+    watchResources: MCP_WATCH_RESOURCES,
+    isDirty: formOpen,
+    onReload: load
+  });
+
   if (editorMode === "json") {
     return (
       <SchemaJsonEditor
         file="mcp"
         scope={scope}
         projectId={project?.projectId}
+        active={active && editorMode === "json"}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
         onNotify={onNotify}
         onSaved={() => {
           void load();
@@ -275,6 +296,11 @@ export function McpPanel({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {errMsg ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{errMsg}</span>

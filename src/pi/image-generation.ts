@@ -52,6 +52,10 @@ export class ImageGenerationManager {
     return { ...settings, model };
   }
 
+  invalidateCache(): void {
+    this.cached = undefined;
+  }
+
   cancel(): void { this.controller?.abort(); }
 
   private async probe(signal: AbortSignal): Promise<Catalog> {

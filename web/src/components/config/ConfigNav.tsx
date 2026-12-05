@@ -1,3 +1,4 @@
+import type { Ref } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../../lib/i18n";
 import {
@@ -17,6 +18,7 @@ import {
   SlidersIcon,
   SparklesIcon,
   TerminalIcon,
+  UsersIcon,
   WandIcon
 } from "../Icons";
 import { CONFIG_GROUPS, CONFIG_PANELS, type ConfigPanelId } from "./types";
@@ -25,6 +27,7 @@ interface ConfigNavProps {
   activePanel: ConfigPanelId;
   onSelectPanel: (id: ConfigPanelId) => void;
   onBackToChat: () => void;
+  backButtonRef: Ref<HTMLButtonElement>;
   projectUntrusted?: boolean;
   mcpCount?: number;
 }
@@ -53,6 +56,8 @@ function panelIcon(id: ConfigPanelId) {
       return <PackageIcon size={14} />;
     case "mcp":
       return <PlugIcon size={14} />;
+    case "agents":
+      return <UsersIcon size={14} />;
     case "skills":
       return <WandIcon size={14} />;
     case "prompts":
@@ -66,6 +71,7 @@ export function ConfigNav({
   activePanel,
   onSelectPanel,
   onBackToChat,
+  backButtonRef,
   projectUntrusted = false,
   mcpCount = 0
 }: ConfigNavProps) {
@@ -91,7 +97,7 @@ export function ConfigNav({
   return (
     <aside class="cfg-nav-rail" aria-label={uiText("配置导航")}>
       <div class="cfg-nav-top">
-        <button type="button" class="cfg-back-btn" onClick={onBackToChat}>
+        <button ref={backButtonRef} type="button" class="cfg-back-btn" onClick={onBackToChat}>
           <ChevronLeftIcon size={14} />
           <span>{uiText("返回对话")}</span>
         </button>

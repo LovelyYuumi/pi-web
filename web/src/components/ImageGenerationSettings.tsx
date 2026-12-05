@@ -5,8 +5,21 @@ import { uiText } from "../lib/i18n";
 import { RefreshIcon } from "./Icons";
 import { Select } from "./Select";
 import { ConfigGroup, SettingRow } from "./config/SettingControls";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./config/useConfigAutoRefresh";
 
-export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: () => void }) {
+const IMAGE_WATCH_RESOURCES = ["models", "auth", "settings"] as const;
+
+export function ImageGenerationSettings({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
+  onOpenProviders
+}: {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
+  onOpenProviders: () => void;
+}) {
   const [settings, setSettings] = useState<Settings>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -28,6 +41,15 @@ export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: 
     void refresh(false, controller.signal);
     return () => controller.abort();
   }, []);
+
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources: IMAGE_WATCH_RESOURCES,
+    isDirty: false,
+    onReload: () => refresh(true)
+  });
 
   const select = async (model: string) => {
     setPending(true);
@@ -67,6 +89,11 @@ export function ImageGenerationSettings({ onOpenProviders }: { onOpenProviders: 
 
   return (
     <div class="cfg-panel-stack">
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
       {error ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{error}</span>

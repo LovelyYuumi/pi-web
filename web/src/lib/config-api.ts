@@ -1,5 +1,6 @@
 import { ApiError, apiFetch } from "./api";
 import type {
+  AgentsOverviewPayload,
   ConfigScope,
   ContextFileContent,
   ContextFilesPayload,
@@ -18,6 +19,7 @@ import type {
   RawConfigPayload,
   SkillsOverviewPayload,
   ThemesOverviewPayload,
+  ThinkingLevel,
   TrustStoreAudit,
   TrustStoreState
 } from "@shared/types";
@@ -420,6 +422,38 @@ export function deleteThemeApi(params: {
   name: string;
 }): Promise<ThemesOverviewPayload> {
   return apiFetch<ThemesOverviewPayload>("/api/config/themes", {
+    method: "DELETE",
+    body: JSON.stringify(params)
+  });
+}
+
+// 9. Multi-Agent Role Presets
+export function fetchAgentsOverview(projectId?: string | null): Promise<AgentsOverviewPayload> {
+  return apiFetch<AgentsOverviewPayload>(withProjectQuery("/api/config/agents", projectId));
+}
+
+export function upsertAgentRoleApi(params: {
+  scope: ConfigScope;
+  projectId?: string | null;
+  name: string;
+  description: string;
+  model?: string;
+  thinking?: ThinkingLevel | "";
+  tools: string[];
+  body: string;
+}): Promise<AgentsOverviewPayload & { reloaded?: number; deferred?: number }> {
+  return apiFetch("/api/config/agents", {
+    method: "PUT",
+    body: JSON.stringify(params)
+  });
+}
+
+export function deleteAgentRoleApi(params: {
+  scope: ConfigScope;
+  projectId?: string | null;
+  name: string;
+}): Promise<AgentsOverviewPayload & { reloaded?: number; deferred?: number }> {
+  return apiFetch("/api/config/agents", {
     method: "DELETE",
     body: JSON.stringify(params)
   });

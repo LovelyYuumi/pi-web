@@ -12,6 +12,7 @@ export type ConfigPanelId =
   | "context"
   | "packages"
   | "mcp"
+  | "agents"
   | "skills"
   | "prompts"
   | "tui";
@@ -29,8 +30,6 @@ export type LegacySettingsTab =
 
 export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
   switch (tab) {
-    case "agents":
-      return "packages";
     case "web-tools":
       return "mcp";
     case "appearance":
@@ -44,6 +43,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
     case "context":
     case "packages":
     case "mcp":
+    case "agents":
     case "skills":
     case "prompts":
     case "tui":
@@ -160,6 +160,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     label: "MCP 服务",
     subtitle: "全局与项目 mcp.json、外部客户端一键导入、单服测试与 OAuth",
     keywords: "mcp stdio http import claude cursor codex oauth log 网页工具",
+    scopeMode: "dual-scope"
+  },
+  {
+    id: "agents",
+    group: "ecosystem",
+    label: "Agent 角色",
+    subtitle: "配置内置/全局/项目 Subagent 角色、工具权限、专属模型与系统提示词",
+    keywords: "agent agents subagent team researcher coder reviewer 角色 多agent",
     scopeMode: "dual-scope"
   },
   {

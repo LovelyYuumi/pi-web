@@ -4,6 +4,32 @@
 
 ## 未发布
 
+## [0.9.0] - 2026-12-05
+
+### 新增
+
+- 支持多 Agent 角色预设与主从并行 Subagents（[`multi-agent.mjs`](extensions/multi-agent.mjs) / [`SubagentManager`](src/server/subagent-manager.ts) / [`AgentsPanel`](web/src/components/config/AgentsPanel.tsx)）：
+  - 新增双作用域 Markdown + YAML Frontmatter 角色管理（`.pi/agents/*.md` 与 `~/.pi/agent/agents/*.md`，兼容发现 `.agents/agents/*.md` 与 `.claude/agents/*.md`），内置 `researcher`、`coder`、`reviewer`，在「设置 → 扩展与生态 → Agent 角色」支持可视化配置 `--tools`、专属模型、思考档位与系统提示词。
+  - 新增 `run_subagent` / `run_subagents` 并行子 Agent 工具（最多 4 并发、独立 `--no-session` 临时进程、禁止递归嵌套）以及 `/agent <角色> <任务>`、`/team <协作任务>` 斜杠命令与输入胶囊标签。
+  - 对话内嵌实时子 Agent 状态卡片（[`SubagentRuns`](web/src/components/SubagentRuns.tsx)），支持单项取消、计时与点击卡片在右侧工作台动态标签页查看完整流式输出、思考过程与工具调用轨迹。
+- 设置页独立 History Path 路由（[`url-route.ts`](web/src/lib/url-route.ts)）：使用 `/settings/<panel>?project=...&scope=project&mode=json` 独立路径管理全部配置页（支持 `/settings/custom-endpoints` 等语义别名、旧版 `#view=config` 自动规范化跳转、浏览器前进/后退与「返回对话」记忆），并在无激活聊天会话时通过 `sessionKey=__global__` 连接 WebSocket 实时接收配置广播。
+- 支持工作台预览与在线编辑项目外文件：取消原先对项目外路径的无条件拦截，新增 `GET/PUT /api/external-file` 与 `POST /api/external-preview-session`，支持在右侧工作台「项目外」标签页及「变更」面板中直接查看源码、Markdown 软换行渲染、隔离 HTML 沙箱预览及在线编辑（含 `mtimeMs` 并发校验）；继续永久 `403` 拦截 `auth.json`、`mcp-auth.json`、`.ssh/*`、`.gnupg/*`、`.aws/credentials`、`*.pem`/`*.key` 等高危凭据，并对 `models.json`、`mcp.json`、`.env*` 自动脱敏且保持只读。
+
+### 改进
+
+- 全链路配置热更新与缓存失效优化（[`ConfigWatcher`](src/server/config-watcher.ts) / [`useConfigAutoRefresh`](web/src/components/config/useConfigAutoRefresh.tsx)）：
+  - 后端跨平台监听全局 `<agent-dir>`、`~/.agents/*`、`~/.claude/agents` 及已登记项目 `.pi/` 目录，外部工具或 AI 改完 `models.json`、`settings.json`、`auth.json`、`mcp.json`、Skill/Prompt/Agent/Theme 文件后即时失效 Auth/Quota/生图缓存、重载空闲运行时并在 `getAvailableModelsSnapshot` 比对磁盘配置签名，及时更新 Web 端模型目录与自定义端点列表。
+  - 所有配置面板与 JSON Schema 编辑器统一接入面板激活、窗口聚焦及 WebSocket `config_updated` 自动刷新；当用户表单存在未保存草稿时通过顶部非破坏性横幅保护草稿并提供一键重载。
+- 历史会话列表复用未变化的 JSONL 文件摘要。Pi CLI 追加消息、重命名或在本地移动、删除会话文件时，已打开的项目会话列表和归档视图会按变动刷新。配置变更按受影响的资源刷新，隐藏面板在再次打开时同步。
+
+### 修复
+
+- 修复窄屏设置正文和操作按钮被裁切的问题。返回对话时恢复键盘焦点，窄屏导航抽屉关闭后将焦点落在导航入口。
+- 项目 Agent 角色通过项目信任判断后才参与同名覆盖和任务派发。项目信任面板可审查 `.pi`、`.agents` 和 `.claude` 中的项目角色文件。
+- 停止主会话或主会话异常退出时取消待执行和运行中的子 Agent。恢复会话前等待旧子进程退出。
+- Linux 上外部编辑、替换或新增嵌套的 `SKILL.md` 后，Skill 列表与空闲会话会自动更新。
+- 项目内外的 HTML 沙箱预览限制对认证文件、私钥及 `models.json`、`mcp.json`、`.env*` 等受保护配置的访问。普通页面资源仍可通过相对路径加载。
+
 ## [0.8.0] - 2026-12-05
 
 ### 新增

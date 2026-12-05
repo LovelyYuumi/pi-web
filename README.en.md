@@ -167,7 +167,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.8.0** adds `/goal` autonomous goal mode, `/export` secret-redacted cross-agent handoff & `--raw` transcript export, full URL hash routing, safe `$HOME` symlink support for global `~/.pi/agent/*` context files, and default-visible/toggleable hidden dot-files with auto-refresh in Workbench → Files, building on **v0.7.x** / **v0.6.x** / **v0.5.x** and Pi `1.8.0` alignment. [Full changelog](CHANGELOG.md)
+**v0.9.0** adds `/agent` and `/team`, configurable parallel subagent roles, dedicated settings routes, and previews for external files. Settings refresh after changes on disk, including nested Skills on Linux. The chat list follows Pi CLI changes, and settings work better on narrow screens and restore keyboard focus when returning to chat. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

@@ -23,6 +23,12 @@ const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
 export const REFERENCE_PI_VERSION = "1.8.0";
 const REFERENCE_PI_MINOR = 8;
 
+export const PROJECT_AGENT_ROLE_DIRS = {
+  project: ".pi/agents",
+  "project-agents": ".agents/agents",
+  "project-claude": ".claude/agents"
+} as const;
+
 export function isPiVersionBelowReference(rawVersion: string | undefined): boolean {
   if (!rawVersion) return false;
   const parsed = parseSemver(rawVersion);
@@ -231,6 +237,7 @@ export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): Pro
   checkRel(".pi/themes");
   checkRel(".pi/SYSTEM.md");
   checkRel(".pi/APPEND_SYSTEM.md");
+  for (const roleDir of Object.values(PROJECT_AGENT_ROLE_DIRS)) checkRel(roleDir);
 
   // Also check .agents/skills in cwd or ancestors (matching Pi docs/security.md & core/trust-manager.js:
   // global ~/.agents/skills is always treated as a trusted user resource and ignored here).

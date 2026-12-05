@@ -1,13 +1,17 @@
 import {
+  AGENT_COMMAND,
   EXPORT_COMMAND,
   GOAL_COMMAND,
   GRILL_ME_COMMAND,
   IMAGE_COMMAND,
+  TEAM_COMMAND,
+  agentCommand,
   exportCommand,
   findSkillInvocation,
   goalCommand,
   grillMeCommand,
-  imageCommand
+  imageCommand,
+  teamCommand
 } from "../../../src/shared/prompt-invocations";
 
 /**
@@ -108,6 +112,8 @@ export type ComposerTag =
   | { kind: "grill-me" }
   | { kind: "goal" }
   | { kind: "export" }
+  | { kind: "agent" }
+  | { kind: "team" }
   | { kind: "skill"; name: string };
 export type ComposerPrompt = readonly (string | ComposerTag)[];
 export interface PromptRange {
@@ -177,19 +183,37 @@ export function recognizePromptTags(prompt: ComposerPrompt, caret: number, skill
     if (start < 0) return { prompt: next, caret: offset };
     return insertPromptTag(next, { start, end: start + EXPORT_COMMAND.length }, { kind: "export" }, offset);
   };
+  const addAgent = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!agentCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(AGENT_COMMAND);
+    if (start < 0) return { prompt: next, caret: offset };
+    return insertPromptTag(next, { start, end: start + AGENT_COMMAND.length }, { kind: "agent" }, offset);
+  };
+  const addTeam = (next: ComposerPrompt, offset: number) => {
+    const text = editorPromptText(next);
+    if (!teamCommand(text)) return { prompt: next, caret: offset };
+    const start = text.indexOf(TEAM_COMMAND);
+    if (start < 0) return { prompt: next, caret: offset };
+    return insertPromptTag(next, { start, end: start + TEAM_COMMAND.length }, { kind: "team" }, offset);
+  };
   const image = addImage(prompt, caret);
   const grilled = addGrillMe(image.prompt, image.caret);
   const goaled = addGoal(grilled.prompt, grilled.caret);
   const exported = addExport(goaled.prompt, goaled.caret);
-  const skill = findSkillInvocation(editorPromptText(exported.prompt), (name, atEnd) => skills.has(name) &&
+  const agented = addAgent(exported.prompt, exported.caret);
+  const teamed = addTeam(agented.prompt, agented.caret);
+  const skill = findSkillInvocation(editorPromptText(teamed.prompt), (name, atEnd) => skills.has(name) &&
     (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
-  if (!skill) return exported;
-  const tagged = insertPromptTag(exported.prompt, skill, { kind: "skill", name: skill.name }, exported.caret);
-  if (exported.prompt !== prompt) return tagged;
+  if (!skill) return teamed;
+  const tagged = insertPromptTag(teamed.prompt, skill, { kind: "skill", name: skill.name }, teamed.caret);
+  if (teamed.prompt !== prompt) return tagged;
   const reImage = addImage(tagged.prompt, tagged.caret);
   const reGrill = addGrillMe(reImage.prompt, reImage.caret);
   const reGoal = addGoal(reGrill.prompt, reGrill.caret);
-  return addExport(reGoal.prompt, reGoal.caret);
+  const reExport = addExport(reGoal.prompt, reGoal.caret);
+  const reAgent = addAgent(reExport.prompt, reExport.caret);
+  return addTeam(reAgent.prompt, reAgent.caret);
 }
 
 export function promptCommand(tag: ComposerTag): string {
@@ -197,6 +221,8 @@ export function promptCommand(tag: ComposerTag): string {
   if (tag.kind === "grill-me") return GRILL_ME_COMMAND;
   if (tag.kind === "goal") return GOAL_COMMAND;
   if (tag.kind === "export") return EXPORT_COMMAND;
+  if (tag.kind === "agent") return AGENT_COMMAND;
+  if (tag.kind === "team") return TEAM_COMMAND;
   return `/skill:${tag.name}`;
 }
 
@@ -205,6 +231,8 @@ export function describePrompt(prompt: ComposerPrompt) {
   let grillMe = false;
   let goal = false;
   let exportMode = false;
+  let agent = false;
+  let team = false;
   let skill: string | undefined;
   let body = "";
   let followsTag = false;
@@ -217,21 +245,25 @@ export function describePrompt(prompt: ComposerPrompt) {
       else if (part.kind === "grill-me") grillMe = true;
       else if (part.kind === "goal") goal = true;
       else if (part.kind === "export") exportMode = true;
+      else if (part.kind === "agent") agent = true;
+      else if (part.kind === "team") team = true;
       else skill = part.name;
       followsTag = true;
     }
   }
-  return { image, grillMe, goal, exportMode, skill, body };
+  return { image, grillMe, goal, exportMode, agent, team, skill, body };
 }
 
 export function promptMessage(prompt: ComposerPrompt): string {
-  const { image, grillMe, goal, exportMode, skill, body } = describePrompt(prompt);
-  if (!image && !grillMe && !goal && !exportMode && !skill) return body;
+  const { image, grillMe, goal, exportMode, agent, team, skill, body } = describePrompt(prompt);
+  if (!image && !grillMe && !goal && !exportMode && !agent && !team && !skill) return body;
   return [
     image ? IMAGE_COMMAND : "",
     grillMe ? GRILL_ME_COMMAND : "",
     goal ? GOAL_COMMAND : "",
     exportMode ? EXPORT_COMMAND : "",
+    agent ? AGENT_COMMAND : "",
+    team ? TEAM_COMMAND : "",
     skill ? `/skill:${skill}` : "",
     body.trim()
   ]

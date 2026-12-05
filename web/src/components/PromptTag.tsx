@@ -1,11 +1,13 @@
 import { uiText } from "../lib/i18n";
-import { CloseIcon, DownloadIcon, FileCodeIcon, HelpCircleIcon, ImageIcon, TargetIcon } from "./Icons";
+import { CloseIcon, DownloadIcon, FileCodeIcon, HelpCircleIcon, ImageIcon, TargetIcon, UsersIcon } from "./Icons";
 
 type PromptTagProps = (
   | { kind: "image" }
   | { kind: "grill-me" }
   | { kind: "goal" }
   | { kind: "export" }
+  | { kind: "agent" }
+  | { kind: "team" }
   | { kind: "skill"; name: string }
 ) & {
   labelId?: string;
@@ -23,7 +25,11 @@ export function PromptTag(props: PromptTagProps) {
           ? uiText("目标模式 /goal")
           : props.kind === "export"
             ? uiText("导出交接 /export")
-            : props.name;
+            : props.kind === "agent"
+              ? uiText("指定角色 /agent")
+              : props.kind === "team"
+                ? uiText("多 Agent 协作 /team")
+                : props.name;
   const removeLabel =
     props.kind === "image"
       ? uiText("移除生图命令")
@@ -33,7 +39,11 @@ export function PromptTag(props: PromptTagProps) {
           ? uiText("移除目标模式命令")
           : props.kind === "export"
             ? uiText("移除导出交接命令")
-            : uiText("移除技能 {0}", props.name);
+            : props.kind === "agent"
+              ? uiText("移除指定角色命令")
+              : props.kind === "team"
+                ? uiText("移除多 Agent 协作命令")
+                : uiText("移除技能 {0}", props.name);
   return (
     <span class="prompt-tag">
       {props.kind === "image" ? (
@@ -44,6 +54,8 @@ export function PromptTag(props: PromptTagProps) {
         <TargetIcon size={13} />
       ) : props.kind === "export" ? (
         <DownloadIcon size={13} />
+      ) : props.kind === "agent" || props.kind === "team" ? (
+        <UsersIcon size={13} />
       ) : (
         <FileCodeIcon size={13} />
       )}

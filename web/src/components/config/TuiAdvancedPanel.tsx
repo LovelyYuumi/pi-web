@@ -13,8 +13,14 @@ import { CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, U
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigEmptyState, ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
+
+const TUI_WATCH_RESOURCES = ["settings", "keybindings", "themes"] as const;
 
 interface TuiAdvancedPanelProps {
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   scope: ConfigScope;
   project: ActiveProjectSummary | null;
   editorMode: "form" | "json";
@@ -29,6 +35,9 @@ function asObj(v: unknown): Record<string, unknown> {
 }
 
 export function TuiAdvancedPanel({
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   scope,
   project,
   editorMode,
@@ -88,21 +97,21 @@ export function TuiAdvancedPanel({
     setKbDraft(flatKb);
   }, []);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (resource?: string) => {
     setErrMsg("");
+    const all = !resource || resource === "all";
     try {
-      const [s, kb, th] = await Promise.all([
-        fetchDualScopeSettings(project?.projectId),
-        fetchKeybindingsApi(),
-        fetchThemesOverview(project?.projectId)
+      await Promise.all([
+        all || resource === "settings" ? fetchDualScopeSettings(project?.projectId).then(setSettingsData) : undefined,
+        all || resource === "keybindings" ? fetchKeybindingsApi().then((data) => {
+          setKbData(data);
+          syncKbFromPayload(data);
+        }) : undefined,
+        all || resource === "themes" ? fetchThemesOverview(project?.projectId).then((data) => {
+          setThemesData(data);
+          setActiveTheme((prev) => prev ?? (data.themes.length > 0 ? { id: data.themes[0]!.id, scope: data.themes[0]!.scope } : null));
+        }) : undefined
       ]);
-      setSettingsData(s);
-      setKbData(kb);
-      syncKbFromPayload(kb);
-      setThemesData(th);
-      setActiveTheme((prev) =>
-        prev ?? (th.themes.length > 0 ? { id: th.themes[0]!.id, scope: th.themes[0]!.scope } : null)
-      );
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("读取终端与主题配置失败"));
     }
@@ -143,6 +152,15 @@ export function TuiAdvancedPanel({
     }
     return count;
   }, [kbData, kbDraft]);
+
+  const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
+    active: active && (editorMode !== "json" || subTab === "themes"),
+    configRevision,
+    lastConfigResource,
+    watchResources: TUI_WATCH_RESOURCES,
+    isDirty: tuiDirtyCount > 0 || kbDirtyCount > 0,
+    onReload: loadAll
+  });
 
   const handleSaveTui = async () => {
     setSaving(true);
@@ -300,9 +318,24 @@ export function TuiAdvancedPanel({
         </div>
       ) : null}
 
+      <ExternalUpdateBanner
+        visible={hasExternalUpdate}
+        onReload={acceptExternalUpdate}
+        onDismiss={dismissExternalUpdate}
+      />
+
       {subTab === "tui" ? (
         editorMode === "json" ? (
-          <SchemaJsonEditor file="settings" scope={scope} projectId={project?.projectId} onNotify={onNotify} onSaved={loadAll} />
+          <SchemaJsonEditor
+            file="settings"
+            scope={scope}
+            projectId={project?.projectId}
+            active={active && subTab === "tui" && editorMode === "json"}
+            configRevision={configRevision}
+            lastConfigResource={lastConfigResource}
+            onNotify={onNotify}
+            onSaved={loadAll}
+          />
         ) : (
           <div class="cfg-panel-stack">
             <ConfigGroup
@@ -433,7 +466,15 @@ export function TuiAdvancedPanel({
         )
       ) : subTab === "keybindings" ? (
         editorMode === "json" ? (
-          <SchemaJsonEditor file="keybindings" scope="global" onNotify={onNotify} onSaved={loadAll} />
+          <SchemaJsonEditor
+            file="keybindings"
+            scope="global"
+            active={active && subTab === "keybindings" && editorMode === "json"}
+            configRevision={configRevision}
+            lastConfigResource={lastConfigResource}
+            onNotify={onNotify}
+            onSaved={loadAll}
+          />
         ) : (
           <div class="cfg-panel-stack">
             <div class="cfg-toolbar">
@@ -634,6 +675,9 @@ export function TuiAdvancedPanel({
                       scope={activeTheme.scope}
                       projectId={project?.projectId}
                       themeName={activeTheme.id}
+                      active={active && subTab === "themes"}
+                      configRevision={configRevision}
+                      lastConfigResource={lastConfigResource}
                       onNotify={onNotify}
                       onSaved={() => void loadAll()}
                     />

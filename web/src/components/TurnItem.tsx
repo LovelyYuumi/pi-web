@@ -2,22 +2,25 @@ import { serverText, thinkingLevelText, uiText, useLanguage, type Language } fro
 import { TurnFiles } from "./TurnFiles";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import type { Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
+import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
 import type { AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
 import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, InfoIcon, TargetIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
+import { SubagentRuns } from "./SubagentRuns";
 import { downloadMarkdownFile, generatedImageUrl, saveSessionExport } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import {
+  agentCommandPrompt,
   exportCommandPrompt,
   goalCommandPrompt,
   grillMeCommandPrompt,
   imageCommandPrompt,
   parseExportInvocation,
-  skillCommand
+  skillCommand,
+  teamCommandPrompt
 } from "@shared/prompt-invocations";
 import { redactExportSecrets } from "@shared/export-redact";
 import { PromptTag } from "./PromptTag";
@@ -29,10 +32,13 @@ interface TurnItemProps {
   turn: Turn;
   deferOffscreen: boolean;
   highlighted?: boolean;
+  cancellingSubagentId?: string | null;
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
   onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
   onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
+  onInspectSubagent?: (run: SubagentRunSummary) => void;
+  onCancelSubagent?: (runId: string) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
@@ -137,10 +143,13 @@ export const TurnItem = memo(function TurnItem({
   turn,
   deferOffscreen,
   highlighted = false,
+  cancellingSubagentId,
   onOpenFile,
   onOpenTurnDiff,
   onReviewTurn,
   onTurnFilesReverted,
+  onInspectSubagent,
+  onCancelSubagent,
   onNotify,
   onOpenAnswerLink,
   onPreviewImages
@@ -226,6 +235,10 @@ export const TurnItem = memo(function TurnItem({
     kind === "user" || kind === undefined || (kind === "command" && Boolean(turn.exportMeta))
       ? exportCommandPrompt(turn.userMessage.text)
       : undefined;
+  const agentDescription =
+    kind === "user" || kind === undefined ? agentCommandPrompt(turn.userMessage.text) : undefined;
+  const teamDescription =
+    kind === "user" || kind === undefined ? teamCommandPrompt(turn.userMessage.text) : undefined;
   const skill = kind === "user" || kind === undefined ? skillCommand(turn.userMessage.text) : undefined;
   const argumentsText = turn.userMessage.text.slice(skill?.argumentsStart ?? 0);
   const imageWithSkill = skill ? imageCommandPrompt(argumentsText) : undefined;
@@ -238,13 +251,25 @@ export const TurnItem = memo(function TurnItem({
       <PromptTag kind="goal" />
     ) : exportDescription !== undefined ? (
       <PromptTag kind="export" />
+    ) : agentDescription !== undefined ? (
+      <PromptTag kind="agent" />
+    ) : teamDescription !== undefined ? (
+      <PromptTag kind="team" />
     ) : skill ? (
       <div class="turn-prompt-tags">
         {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
         <PromptTag kind="skill" name={skill.name} />
       </div>
     ) : null;
-  const userText = imageDescription ?? grillMeDescription ?? goalDescription ?? exportDescription ?? imageWithSkill ?? argumentsText;
+  const userText =
+    imageDescription ??
+    grillMeDescription ??
+    goalDescription ??
+    exportDescription ??
+    agentDescription ??
+    teamDescription ??
+    imageWithSkill ??
+    argumentsText;
   const isGoalContinue = kind === "goal_continue";
   const parsedExportCmd = parseExportInvocation(turn.userMessage.text);
   const effectiveExportMeta =
@@ -420,6 +445,20 @@ export const TurnItem = memo(function TurnItem({
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}
           liveStatus={part.liveStatus} onOpenFile={onOpenFile} />
       ))}
+
+      {turn.subagentRuns?.length ? (
+        <div class="turn-assistant-wrap">
+          <SubagentRuns
+            runs={turn.subagentRuns}
+            cancellingId={cancellingSubagentId}
+            onInspect={(runId) => {
+              const found = turn.subagentRuns?.find((r) => r.runId === runId);
+              if (found) onInspectSubagent?.(found);
+            }}
+            onCancel={onCancelSubagent}
+          />
+        </div>
+      ) : null}
 
       {turn.generatedImages?.length ? (
         <div class="generated-images">

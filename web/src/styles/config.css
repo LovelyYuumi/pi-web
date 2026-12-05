@@ -1667,11 +1667,12 @@ dialog.cfg-import-dialog::backdrop {
 /* Narrow Container Responsiveness (768px–960px + mobile) */
 @container config-ws (max-width: 960px) {
   .config-workspace {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .cfg-nav-rail {
+    min-inline-size: 0;
     border-right: none;
     border-bottom: 1px solid var(--border-color);
     padding: 10px 14px;
@@ -2473,7 +2474,7 @@ dialog.cfg-import-dialog::backdrop {
   }
 
   .cfg-showcase-stage {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .cfg-showcase-rail {
@@ -2511,6 +2512,24 @@ dialog.cfg-import-dialog::backdrop {
 @container cfg-main (max-width: 480px) {
   .cfg-kpi-grid {
     grid-template-columns: 1fr;
+  }
+
+  .cfg-block-actions {
+    flex-basis: 100%;
+    min-inline-size: 0;
+  }
+
+  .cfg-subtabs {
+    flex-wrap: wrap;
+  }
+
+  .cfg-dirty-bar {
+    flex-wrap: wrap;
+  }
+
+  .cfg-dirty-bar .cfg-row-actions {
+    flex-shrink: 1;
+    min-inline-size: 0;
   }
 }
 
@@ -2582,4 +2601,53 @@ dialog.cfg-import-dialog::backdrop {
     background: Highlight;
     box-shadow: none;
   }
+}
+
+/* External config update notice & subagent tool chips */
+.cfg-banner-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  margin-bottom: 12px;
+}
+
+.cfg-banner-alert.is-warning {
+  border-color: color-mix(in srgb, var(--warn, #d97706) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn, #d97706) 10%, var(--surface));
+  color: var(--text);
+}
+
+.cfg-banner-alert > span {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.cfg-tools-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cfg-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.cfg-tool-chip input {
+  margin: 0;
 }

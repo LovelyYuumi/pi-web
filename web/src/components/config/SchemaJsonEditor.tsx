@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, RawConfigPayload } from "@shared/types";
 
 type SchemaValidationIssue = RawConfigPayload["errors"][number];
@@ -7,12 +7,16 @@ import { uiText } from "../../lib/i18n";
 import { RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
 import { DirtySaveBar } from "./SettingControls";
 import type { NotifyFn } from "./types";
+import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
 interface SchemaJsonEditorProps {
   file: "settings" | "mcp" | "models" | "keybindings" | "theme";
   scope: ConfigScope;
   projectId?: string | null;
   themeName?: string;
+  active?: boolean;
+  configRevision?: number;
+  lastConfigResource?: string;
   onSaved?: () => void;
   onNotify: NotifyFn;
 }
@@ -22,6 +26,9 @@ export function SchemaJsonEditor({
   scope,
   projectId,
   themeName,
+  active = true,
+  configRevision = 0,
+  lastConfigResource,
   onSaved,
   onNotify
 }: SchemaJsonEditorProps) {
@@ -64,6 +71,16 @@ export function SchemaJsonEditor({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const watchResources = useMemo(() => [file === "theme" ? "themes" : file], [file]);
+  const autoRefresh = useConfigAutoRefresh({
+    active,
+    configRevision,
+    lastConfigResource,
+    watchResources,
+    isDirty: dirty,
+    onReload: load
+  });
 
   const handleSave = async (allowWarnings = false) => {
     setSaving(true);
@@ -120,6 +137,11 @@ export function SchemaJsonEditor({
 
   return (
     <div class="cfg-panel-inner">
+      <ExternalUpdateBanner
+        visible={autoRefresh.hasExternalUpdate}
+        onReload={autoRefresh.acceptExternalUpdate}
+        onDismiss={autoRefresh.dismissExternalUpdate}
+      />
       <div class="cfg-banner">
         <div class="cfg-banner-content">
           <div style={{ fontWeight: 600 }}>

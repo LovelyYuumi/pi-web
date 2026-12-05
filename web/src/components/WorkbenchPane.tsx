@@ -18,6 +18,7 @@ import type {
   GitFolderStatus,
   RegisteredProject,
   SessionSnapshot,
+  SubagentRunDetail,
   TurnFileChangeSummary,
   TurnFileDiffResponse,
   WorkspaceFilePreview,
@@ -25,15 +26,21 @@ import type {
 } from "@shared/types";
 import {
   ApiError,
+  cancelSubagentRun,
+  createExternalPreviewSession,
   createProjectPreviewSession,
+  fetchExternalFile,
   fetchProjectFile,
   fetchProjectGit,
   fetchProjectGitDiff,
   fetchProjectTree,
   fetchSessionFileDiff,
+  fetchSubagentDetail,
   fetchTurnFileDiff,
+  pollExternalFile,
   pollProjectFile,
   revealProjectEntry,
+  saveExternalFile,
   saveProjectFile
 } from "../lib/api";
 import { SafeMarkdown } from "../lib/markdown";
@@ -67,8 +74,10 @@ import {
   ShieldIcon,
   FolderTreeIcon,
   StarIcon,
+  StopIcon,
   TerminalIcon,
-  UndoIcon
+  UndoIcon,
+  UsersIcon
 } from "./Icons";
 
 export interface TurnDiffTabTarget {
@@ -82,6 +91,8 @@ export interface TurnDiffTabTarget {
 
 export type WorkbenchOpenRequest =
   | { type: "file" | "diff"; projectId: string; folderId: string; relPath: string; line?: number; seq: number }
+  | { type: "external-file"; absPath: string; line?: number; seq: number }
+  | { type: "subagent"; runId: string; role: string; task: string; seq: number }
   | ({ type: "turn-diff"; projectId: string; seq: number } & TurnDiffTabTarget)
   | { type: "review"; projectId: string; sessionKey: string; scope: "turn" | "session"; turnId?: string; focusPath?: string; seq: number }
   | { type: "page"; url: string; label: string; seq: number }
@@ -89,13 +100,32 @@ export type WorkbenchOpenRequest =
 
 export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "terminal" | "file" | "diff" | "turn-diff" | "page";
+  kind: "overview" | "files" | "changes" | "terminal" | "file" | "external-file" | "diff" | "turn-diff" | "page" | "subagent";
   label: string;
   folderId?: string;
   relPath?: string;
+  absPath?: string;
+  runId?: string;
+  subagentRole?: string;
+  subagentTask?: string;
   turnDiff?: TurnDiffTabTarget;
   line?: number;
   url?: string;
+}
+
+type FileTabTarget =
+  | { kind: "project"; projectId: string; folderId: string; relPath: string }
+  | { kind: "external"; absPath: string };
+
+function getTabFileTarget(tab: WorkbenchTab | undefined, projectId?: string): FileTabTarget | null {
+  if (!tab) return null;
+  if (tab.kind === "external-file" && tab.absPath) {
+    return { kind: "external", absPath: tab.absPath };
+  }
+  if (tab.kind === "file" && projectId && tab.folderId && tab.relPath) {
+    return { kind: "project", projectId, folderId: tab.folderId, relPath: tab.relPath };
+  }
+  return null;
 }
 
 interface WorkbenchPaneProps {
@@ -106,6 +136,9 @@ interface WorkbenchPaneProps {
   openRequest: WorkbenchOpenRequest | null;
   onRequestHandled: (seq: number) => void;
   workspaceRefreshSeq?: number;
+  subagentUpdateSeq?: number;
+  cancellingSubagentId?: string | null;
+  onCancelSubagent?: (runId: string) => void;
   onTurnFilesReverted?: () => void;
   terminalDockMode: "pinned" | "unpinned";
   terminalActive: boolean;
@@ -120,7 +153,7 @@ interface WorkbenchPaneProps {
   onToggleMaximize?: () => void;
   onClosePane: () => void;
   onDirtyStateChange?: (dirty: boolean) => void;
-  onActiveTabChange?: (state: { kind: WorkbenchTab["kind"]; folderId?: string; relPath?: string }) => void;
+  onActiveTabChange?: (state: { kind: WorkbenchTab["kind"]; folderId?: string; relPath?: string; absPath?: string }) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -427,11 +460,13 @@ function isOutsideAuthorizedDirError(err: unknown): boolean {
 function ExternalBoundaryNotice({
   filePath,
   project,
-  onManageProject
+  onManageProject,
+  onOpenExternal
 }: {
   filePath: string;
   project?: RegisteredProject;
   onManageProject: (project: RegisteredProject) => void;
+  onOpenExternal?: () => void;
 }) {
   useLanguage();
   return (
@@ -442,13 +477,16 @@ function ExternalBoundaryNotice({
       </div>
       <div class="wb-external-path mono">{filePath}</div>
       <p class="wb-external-desc">
-        {uiText("出于安全边界保护，工作台仅允许预览当前项目已授权目录内的文件内容与 Diff，不直接读取项目外路径（如 ~/.agents、~/.npmrc 或指向项目外的符号链接）。")}
+        {uiText("Pi Studio 仅对项目授权目录内的文件采集变更 Diff；但你可以直接在工作台标签页预览或编辑项目外文本、Markdown 与 HTML 文件。")}
       </p>
-      {project ? (
-        <div class="wb-external-actions">
-          <p class="wb-external-hint">
-            {uiText("如需在工作台中查看此文件的 Diff 或源码，请点击下方按钮将其所在目录添加到当前项目授权目录中。")}
-          </p>
+      <div class="wb-external-actions">
+        {onOpenExternal ? (
+          <button type="button" class="btn-primary btn-xs wb-external-action" onClick={onOpenExternal}>
+            <ExternalLinkIcon size={13} />
+            <span>{uiText("在标签页打开 / 编辑")}</span>
+          </button>
+        ) : null}
+        {project ? (
           <button
             type="button"
             class="btn-secondary wb-external-action"
@@ -457,8 +495,8 @@ function ExternalBoundaryNotice({
             <FolderPlusIcon size={13} />
             <span>{uiText("管理项目目录")}</span>
           </button>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -509,6 +547,9 @@ export function WorkbenchPane({
   openRequest,
   onRequestHandled,
   workspaceRefreshSeq = 0,
+  subagentUpdateSeq = 0,
+  cancellingSubagentId,
+  onCancelSubagent,
   onTurnFilesReverted,
   terminalDockMode,
   terminalActive,
@@ -533,7 +574,7 @@ export function WorkbenchPane({
     }
     return "overview";
   });
-  const pendingInitialFileReqRef = useRef(openRequest?.type === "file");
+  const pendingInitialFileReqRef = useRef(openRequest?.type === "file" || openRequest?.type === "external-file");
   const terminalSlotRef = useRef<HTMLDivElement>(null);
 
   // File tree cache keyed by `${folderId}:${relPath}`
@@ -549,6 +590,7 @@ export function WorkbenchPane({
 
   // Preview caches keyed by tabId
   const [filePreviews, setFilePreviews] = useState<Record<string, WorkspaceFilePreview>>({});
+  const [subagentDetails, setSubagentDetails] = useState<Record<string, SubagentRunDetail>>({});
   const [diffPreviews, setDiffPreviews] = useState<Record<string, GitFileDiffResponse>>({});
   const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
@@ -596,6 +638,7 @@ export function WorkbenchPane({
   const [reviewTurnId, setReviewTurnId] = useState<string | null>(null);
   const [selectedReviewPath, setSelectedReviewPath] = useState<string>("");
   const [reviewDiffEntry, setReviewDiffEntry] = useState<{ key: string; diff: TurnFileDiffResponse } | null>(null);
+  const [reviewExternalPreview, setReviewExternalPreview] = useState<{ key: string; path: string; preview: WorkspaceFilePreview } | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewError, setReviewError] = useState("");
   const [reviewExternalBlocked, setReviewExternalBlocked] = useState(false);
@@ -636,6 +679,7 @@ export function WorkbenchPane({
     setReviewTurnId(null);
     setSelectedReviewPath("");
     setReviewDiffEntry(null);
+    setReviewExternalPreview(null);
     setReviewError("");
     setReviewExternalBlocked(false);
     setReviewLoading(false);
@@ -659,13 +703,29 @@ export function WorkbenchPane({
       const reqKey = `${snapshot.sessionKey}::${turnId || "session"}::${itemKey}`;
       setReviewError("");
       setReviewExternalBlocked(false);
+      setReviewDiffEntry(null);
+      setReviewExternalPreview(null);
       if (item.external) {
-        setReviewLoading(false);
-        setReviewDiffEntry(null);
-        setReviewExternalBlocked(true);
+        setReviewLoading(true);
+        try {
+          const preview = await fetchExternalFile(item.path);
+          if (seq !== reviewFetchSeqRef.current) return;
+          setReviewExternalPreview({ key: reqKey, path: item.path, preview });
+        } catch (err) {
+          if (seq !== reviewFetchSeqRef.current) return;
+          if (err instanceof ApiError && err.status === 403) {
+            setReviewExternalBlocked(true);
+            setReviewError(serverText(err.message));
+          } else {
+            setReviewError(err instanceof Error ? serverText(err.message) : uiText("读取项目外文件失败"));
+          }
+        } finally {
+          if (seq === reviewFetchSeqRef.current) {
+            setReviewLoading(false);
+          }
+        }
         return;
       }
-      setReviewDiffEntry(null);
       setReviewLoading(true);
       const hint =
         item.folderId && item.relPath
@@ -833,7 +893,7 @@ export function WorkbenchPane({
   const hasAnyDirtyTab = useMemo(
     () =>
       dynamicTabs.some((tab) => {
-        if (tab.kind !== "file" || !editingTabs[tab.id]) return false;
+        if ((tab.kind !== "file" && tab.kind !== "external-file") || !editingTabs[tab.id]) return false;
         const preview = filePreviews[tab.id];
         if (!preview) return false;
         const draft = editDrafts[tab.id];
@@ -916,12 +976,10 @@ export function WorkbenchPane({
   const refreshFileTab = useCallback(
     async (
       tabId: string,
-      folderId: string,
-      relPath: string,
+      target: FileTabTarget,
       opts?: { silent?: boolean; onlyIfChanged?: boolean; discardDraft?: boolean }
     ) => {
-      if (!project) return;
-      const capturedProjectId = project.projectId;
+      const capturedProjectId = target.kind === "project" ? target.projectId : project?.projectId;
       if (refreshInFlightRef.current[tabId] && opts?.silent) return;
       refreshInFlightRef.current[tabId] = true;
       const reqSeq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
@@ -932,9 +990,19 @@ export function WorkbenchPane({
         const current = filePreviewsRef.current[tabId];
         const next =
           opts?.onlyIfChanged && current?.mtimeMs !== undefined && !opts?.discardDraft
-            ? await pollProjectFile(capturedProjectId, folderId, relPath, current.mtimeMs, current.size)
-            : await fetchProjectFile(capturedProjectId, folderId, relPath);
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId || !next) return;
+            ? target.kind === "external"
+              ? await pollExternalFile(target.absPath, current.mtimeMs, current.size)
+              : await pollProjectFile(target.projectId, target.folderId, target.relPath, current.mtimeMs, current.size)
+            : target.kind === "external"
+              ? await fetchExternalFile(target.absPath)
+              : await fetchProjectFile(target.projectId, target.folderId, target.relPath);
+        if (
+          tabRefreshSeqRef.current[tabId] !== reqSeq ||
+          (target.kind === "project" && projectIdRef.current !== capturedProjectId) ||
+          !next
+        ) {
+          return;
+        }
         if (opts?.discardDraft) {
           editDraftsRef.current[tabId] = next.content ?? "";
           setFilePreviews((m) => ({ ...m, [tabId]: next }));
@@ -950,7 +1018,7 @@ export function WorkbenchPane({
         }
         applyFetchedFilePreview(tabId, next);
       } catch (err) {
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || (target.kind === "project" && projectIdRef.current !== capturedProjectId)) return;
         if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
           if (isTabDirty(tabId)) {
             setEditConflicts((m) => ({
@@ -990,11 +1058,11 @@ export function WorkbenchPane({
         }
       }
     },
-    [project, applyFetchedFilePreview, isTabDirty]
+    [project?.projectId, applyFetchedFilePreview, isTabDirty]
   );
 
   const exitEditMode = useCallback(
-    (tabId: string, folderId?: string, relPath?: string) => {
+    (tabId: string, target: FileTabTarget | null) => {
       editingTabsRef.current[tabId] = false;
       delete editDraftsRef.current[tabId];
       setEditingTabs((m) => ({ ...m, [tabId]: false }));
@@ -1017,8 +1085,8 @@ export function WorkbenchPane({
       setEditConflicts((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
       setExternalUpdatedTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
       setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
-      if (folderId && relPath) {
-        void refreshFileTab(tabId, folderId, relPath, {
+      if (target) {
+        void refreshFileTab(tabId, target, {
           silent: true,
           onlyIfChanged: true
         });
@@ -1027,29 +1095,39 @@ export function WorkbenchPane({
     [refreshFileTab]
   );
 
-  const openFileTab = useCallback(
-    async (folderId: string, relPath: string, line?: number, options?: { edit?: boolean }) => {
-      if (!project) return;
-      const capturedProjectId = project.projectId;
-      const tabId = `file:${folderId}:${relPath}`;
-      const label = relPath.split("/").pop() || relPath;
+  const openFileTabByTarget = useCallback(
+    async (target: FileTabTarget, line?: number, options?: { edit?: boolean }) => {
+      const capturedProjectId = target.kind === "project" ? target.projectId : project?.projectId;
+      const tabId = target.kind === "external" ? `ext:${target.absPath}` : `file:${target.folderId}:${target.relPath}`;
+      const pathForName = target.kind === "external" ? target.absPath : target.relPath;
+      const label = splitDisplayPath(pathForName).fileName || pathForName;
       const reqSeq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
+      const nextTab: WorkbenchTab =
+        target.kind === "external"
+          ? { id: tabId, kind: "external-file", label, absPath: target.absPath, relPath: target.absPath, line }
+          : { id: tabId, kind: "file", label, folderId: target.folderId, relPath: target.relPath, line };
+
       setDynamicTabs((prev) =>
         prev.some((t) => t.id === tabId)
           ? prev.map((t) => (t.id === tabId ? { ...t, line } : t))
-          : appendDynamicTab(prev, { id: tabId, kind: "file" as const, label, folderId, relPath, line })
+          : appendDynamicTab(prev, nextTab)
       );
       if (options?.edit && !(tabId in editReturnViewRef.current)) {
         editReturnViewRef.current[tabId] = { mdSource: false, htmlSource: false };
       }
-      if ((line || options?.edit) && /\.mdx?$/i.test(relPath)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
-      if ((line || options?.edit) && /\.html?$/i.test(relPath)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if ((line || options?.edit) && /\.mdx?$/i.test(pathForName)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if ((line || options?.edit) && /\.html?$/i.test(pathForName)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
       try {
-        const preview = await fetchProjectFile(capturedProjectId, folderId, relPath);
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
+        const preview =
+          target.kind === "external"
+            ? await fetchExternalFile(target.absPath)
+            : await fetchProjectFile(target.projectId, target.folderId, target.relPath);
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || (target.kind === "project" && projectIdRef.current !== capturedProjectId)) {
+          return;
+        }
         applyFetchedFilePreview(tabId, preview);
         if (
           options?.edit &&
@@ -1070,10 +1148,12 @@ export function WorkbenchPane({
           onNotify?.(serverText(preview.readOnlyReason), "warning");
         }
       } catch (err) {
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || projectIdRef.current !== capturedProjectId) return;
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq || (target.kind === "project" && projectIdRef.current !== capturedProjectId)) {
+          return;
+        }
         setTabErrors((prev) => ({
           ...prev,
-          [tabId]: err instanceof Error ? err.message : uiText("加载文件失败")
+          [tabId]: err instanceof ApiError ? serverText(err.message) : err instanceof Error ? err.message : uiText("加载文件失败")
         }));
       } finally {
         if (tabRefreshSeqRef.current[tabId] === reqSeq) {
@@ -1081,13 +1161,60 @@ export function WorkbenchPane({
         }
       }
     },
-    [project, appendDynamicTab, applyFetchedFilePreview, onNotify]
+    [project?.projectId, appendDynamicTab, applyFetchedFilePreview, onNotify]
+  );
+
+  const openFileTab = useCallback(
+    async (folderId: string, relPath: string, line?: number, options?: { edit?: boolean }) => {
+      if (!project) return;
+      await openFileTabByTarget({ kind: "project", projectId: project.projectId, folderId, relPath }, line, options);
+    },
+    [project, openFileTabByTarget]
+  );
+
+  const openExternalFileTab = useCallback(
+    async (absPath: string, line?: number, options?: { edit?: boolean }) => {
+      await openFileTabByTarget({ kind: "external", absPath }, line, options);
+    },
+    [openFileTabByTarget]
+  );
+
+  const openSubagentTab = useCallback(
+    async (runId: string, role: string, task: string) => {
+      const tabId = `subagent:${runId}`;
+      const label = `${role} · ${runId.slice(0, 6)}`;
+      setDynamicTabs((prev) =>
+        appendDynamicTab(prev, {
+          id: tabId,
+          kind: "subagent",
+          label,
+          runId,
+          subagentRole: role,
+          subagentTask: task
+        })
+      );
+      setActiveTabId(tabId);
+      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
+      setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
+      try {
+        const res = await fetchSubagentDetail(snapshot.sessionKey, runId);
+        setSubagentDetails((prev) => ({ ...prev, [runId]: res.run }));
+      } catch (err) {
+        setTabErrors((prev) => ({
+          ...prev,
+          [tabId]: err instanceof Error ? err.message : uiText("读取子 Agent 运行详情失败")
+        }));
+      } finally {
+        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+      }
+    },
+    [snapshot.sessionKey, appendDynamicTab]
   );
 
   const saveActiveFile = useCallback(
-    async (tabId: string, folderId: string, relPath: string, force = false, options?: { exitAfterSave?: boolean }) => {
-      if (!project || savingTabsRef.current[tabId]) return;
-      const capturedProjectId = project.projectId;
+    async (tabId: string, target: FileTabTarget, force = false, options?: { exitAfterSave?: boolean }) => {
+      if (savingTabsRef.current[tabId]) return;
+      const capturedProjectId = target.kind === "project" ? target.projectId : project?.projectId;
       const current = filePreviewsRef.current[tabId];
       const draft = editDraftsRef.current[tabId];
       if (!current || draft === undefined) return;
@@ -1097,16 +1224,25 @@ export function WorkbenchPane({
       setSavingTabs((m) => ({ ...m, [tabId]: true }));
       setEditConflicts((m) => ({ ...m, [tabId]: "" }));
       try {
-        const updated = await saveProjectFile(capturedProjectId, {
-          folderId,
-          relPath,
-          content: savedDraft,
-          expectedMtimeMs: current.mtimeMs,
-          expectedSize: current.size,
-          force
-        });
+        const updated =
+          target.kind === "external"
+            ? await saveExternalFile({
+                path: target.absPath,
+                content: savedDraft,
+                expectedMtimeMs: current.mtimeMs,
+                expectedSize: current.size,
+                force
+              })
+            : await saveProjectFile(target.projectId, {
+                folderId: target.folderId,
+                relPath: target.relPath,
+                content: savedDraft,
+                expectedMtimeMs: current.mtimeMs,
+                expectedSize: current.size,
+                force
+              });
         tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1;
-        if (projectIdRef.current !== capturedProjectId) return;
+        if (target.kind === "project" && projectIdRef.current !== capturedProjectId) return;
         setFilePreviews((m) => ({ ...m, [tabId]: updated }));
         const noNewerEdits = (editDraftsRef.current[tabId] ?? savedDraft) === savedDraft;
         if (options?.exitAfterSave && noNewerEdits) {
@@ -1136,10 +1272,10 @@ export function WorkbenchPane({
         if (updated.kind === "html") {
           setHtmlPreviewRev((m) => ({ ...m, [tabId]: (m[tabId] ?? 0) + 1 }));
         }
-        void refreshGit(capturedProjectId);
+        if (capturedProjectId) void refreshGit(capturedProjectId);
         onNotify?.(uiText("已保存 {0}", updated.name), "info");
       } catch (err) {
-        if (projectIdRef.current !== capturedProjectId) return;
+        if (target.kind === "project" && projectIdRef.current !== capturedProjectId) return;
         if (err instanceof ApiError && err.status === 409) {
           setEditConflicts((m) => ({ ...m, [tabId]: serverText(err.message) }));
         } else {
@@ -1150,7 +1286,7 @@ export function WorkbenchPane({
         setSavingTabs((m) => ({ ...m, [tabId]: false }));
       }
     },
-    [project, refreshGit, onNotify, onError]
+    [project?.projectId, refreshGit, onNotify, onError]
   );
 
   const openDiffTab = useCallback(
@@ -1238,8 +1374,9 @@ export function WorkbenchPane({
       }
     }
     for (const tab of dynamicTabs) {
-      if (tab.kind === "file" && tab.folderId && tab.relPath && (filePreviews[tab.id] || tabErrors[tab.id])) {
-        void refreshFileTab(tab.id, tab.folderId, tab.relPath, { silent: true });
+      const target = getTabFileTarget(tab, project.projectId);
+      if (target && (filePreviews[tab.id] || tabErrors[tab.id])) {
+        void refreshFileTab(tab.id, target, { silent: true });
       } else if (tab.kind === "diff" && tab.folderId && tab.relPath && diffPreviews[tab.id]) {
         const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
         void fetchProjectGitDiff(project.projectId, tab.folderId, tab.relPath)
@@ -1298,6 +1435,10 @@ export function WorkbenchPane({
       setActiveTabId(tabId);
     } else if (openRequest.type === "file") {
       void openFileTab(openRequest.folderId, openRequest.relPath, openRequest.line);
+    } else if (openRequest.type === "external-file") {
+      void openExternalFileTab(openRequest.absPath, openRequest.line);
+    } else if (openRequest.type === "subagent") {
+      void openSubagentTab(openRequest.runId, openRequest.role, openRequest.task);
     } else if (openRequest.type === "diff") {
       void openDiffTab(openRequest.folderId, openRequest.relPath);
     } else if (openRequest.type === "turn-diff") {
@@ -1306,7 +1447,8 @@ export function WorkbenchPane({
         turnId: openRequest.turnId,
         rawPath: openRequest.rawPath,
         folderId: openRequest.folderId,
-        relPath: openRequest.relPath
+        relPath: openRequest.relPath,
+        external: openRequest.external
       });
     }
   }, [openRequest?.seq]);
@@ -1560,15 +1702,16 @@ export function WorkbenchPane({
 
   useEffect(() => {
     if (pendingInitialFileReqRef.current) {
-      if (activeTab.kind !== "file") return;
+      if (activeTab.kind !== "file" && activeTab.kind !== "external-file") return;
       pendingInitialFileReqRef.current = false;
     }
     onActiveTabChange?.({
       kind: activeTab.kind,
       folderId: activeTab.folderId,
-      relPath: activeTab.relPath
+      relPath: activeTab.relPath,
+      absPath: activeTab.absPath
     });
-  }, [activeTab.kind, activeTab.folderId, activeTab.relPath, onActiveTabChange]);
+  }, [activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, onActiveTabChange]);
 
   useEffect(() => {
     const isTerm = activeTab.kind === "terminal";
@@ -1598,7 +1741,9 @@ export function WorkbenchPane({
     };
   }, [activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
 
-  const activeFile = activeTab.kind === "file" ? filePreviews[activeTab.id] : undefined;
+  const isFileKindTab = activeTab.kind === "file" || activeTab.kind === "external-file";
+  const activeFileTarget = getTabFileTarget(activeTab, project?.projectId);
+  const activeFile = isFileKindTab ? filePreviews[activeTab.id] : undefined;
   const activeHtmlSource = activeFile?.kind === "html" && Boolean(htmlSourceMode[activeTab.id]);
   const activeHtmlUrl = activeFile?.kind === "html" ? htmlPreviewUrls[activeTab.id] : undefined;
   const activeHtmlRev = activeFile?.kind === "html" ? htmlPreviewRev[activeTab.id] ?? 0 : 0;
@@ -1608,9 +1753,12 @@ export function WorkbenchPane({
       : activeHtmlUrl
     : undefined;
   const activeHtmlError = activeFile?.kind === "html" ? htmlPreviewErrors[activeTab.id] : undefined;
-  const fileFolder = activeFile ? project?.folders.find(folder => folder.folderId === activeFile.folderId) : undefined;
-  const absoluteImagePath = activeFile?.kind === "image" && fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined;
-  const isEditingActiveFile = Boolean(activeTab.kind === "file" && editingTabs[activeTab.id] && activeFile);
+  const fileFolder = activeFile && !activeFile.external ? project?.folders.find(folder => folder.folderId === activeFile.folderId) : undefined;
+  const absoluteImagePath =
+    activeFile?.kind === "image"
+      ? (activeFile.external ? activeFile.absPath : fileFolder ? toolPath(fileFolder.path, activeFile.relPath) : undefined)
+      : undefined;
+  const isEditingActiveFile = Boolean(isFileKindTab && editingTabs[activeTab.id] && activeFile);
   const activeEditDraft = isEditingActiveFile ? (editDrafts[activeTab.id] ?? activeFile?.content ?? "") : "";
   const isDirtyActiveFile = Boolean(isEditingActiveFile && activeEditDraft !== (activeFile?.content ?? ""));
   const canEditActiveFile = Boolean(
@@ -1622,6 +1770,7 @@ export function WorkbenchPane({
   const copyableFileValue = absoluteImagePath ?? (isEditingActiveFile ? activeEditDraft : activeFile?.content);
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
   const activeTurnDiff = activeTab.kind === "turn-diff" ? turnDiffPreviews[activeTab.id] : undefined;
+  const activeSubagentDetail = activeTab.kind === "subagent" && activeTab.runId ? subagentDetails[activeTab.runId] : undefined;
   const activeSessionChangesSig = useMemo(
     () =>
       sessionChanges
@@ -1630,19 +1779,35 @@ export function WorkbenchPane({
     [sessionChanges]
   );
 
+  // Keep open Subagent detail tab synced with live subagent updates
+  useEffect(() => {
+    if (activeTab.kind !== "subagent" || !activeTab.runId) return;
+    let cancelled = false;
+    void fetchSubagentDetail(snapshot.sessionKey, activeTab.runId)
+      .then((res) => {
+        if (!cancelled) {
+          setSubagentDetails((prev) => ({ ...prev, [activeTab.runId!]: res.run }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot.sessionKey, activeTab.kind, activeTab.runId, subagentUpdateSeq]);
+
   // Timely auto-refresh for the open file tab: poll every 2s when visible, plus immediate check on focus/visibility.
   useEffect(() => {
-    if (!project || activeTab.kind !== "file" || !activeTab.folderId || !activeTab.relPath) return;
+    if (!activeFileTarget) return;
     if (loadingTab[activeTab.id]) return;
-    const { id: tabId, folderId, relPath } = activeTab;
+    const tabId = activeTab.id;
     const poll = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void refreshFileTab(tabId, folderId, relPath, { silent: true, onlyIfChanged: true });
+      void refreshFileTab(tabId, activeFileTarget, { silent: true, onlyIfChanged: true });
     };
     const timer = window.setInterval(poll, 2000);
     const onFocusOrVisible = () => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
-        void refreshFileTab(tabId, folderId, relPath, { silent: true, onlyIfChanged: true });
+        void refreshFileTab(tabId, activeFileTarget, { silent: true, onlyIfChanged: true });
       }
     };
     window.addEventListener("focus", onFocusOrVisible);
@@ -1652,7 +1817,7 @@ export function WorkbenchPane({
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
     };
-  }, [project?.projectId, activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, loadingTab[activeTab.id], refreshFileTab]);
+  }, [activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, project?.projectId, loadingTab[activeTab.id], refreshFileTab]);
 
   // Trigger an immediate refresh whenever streaming completes or session file changes update.
   const prevStreamingRef = useRef(snapshot.isStreaming);
@@ -1663,20 +1828,22 @@ export function WorkbenchPane({
     prevStreamingRef.current = snapshot.isStreaming;
     prevChangesSigRef.current = activeSessionChangesSig;
     if (!settled && !changesUpdated) return;
-    if (!project || activeTab.kind !== "file" || !activeTab.folderId || !activeTab.relPath) return;
-    void refreshFileTab(activeTab.id, activeTab.folderId, activeTab.relPath, {
+    if (!activeFileTarget) return;
+    void refreshFileTab(activeTab.id, activeFileTarget, {
       silent: true,
       onlyIfChanged: true
     });
-  }, [snapshot.isStreaming, activeSessionChangesSig, project?.projectId, activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, refreshFileTab]);
+  }, [snapshot.isStreaming, activeSessionChangesSig, activeTab.id, project?.projectId, activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, refreshFileTab]);
 
   const ensureHtmlPreviewUrl = useCallback(
-    async (tabId: string, folderId: string, relPath: string): Promise<string | undefined> => {
-      if (!project) return undefined;
+    async (tabId: string, target: FileTabTarget): Promise<string | undefined> => {
       if (htmlPreviewUrls[tabId]) return htmlPreviewUrls[tabId];
       try {
         setHtmlPreviewErrors((prev) => (prev[tabId] ? { ...prev, [tabId]: "" } : prev));
-        const res = await createProjectPreviewSession(project.projectId, folderId, relPath);
+        const res =
+          target.kind === "external"
+            ? await createExternalPreviewSession(target.absPath)
+            : await createProjectPreviewSession(target.projectId, target.folderId, target.relPath);
         setHtmlPreviewUrls((prev) => ({ ...prev, [tabId]: res.url }));
         return res.url;
       } catch (err) {
@@ -1687,13 +1854,13 @@ export function WorkbenchPane({
         return undefined;
       }
     },
-    [project, htmlPreviewUrls]
+    [htmlPreviewUrls]
   );
 
   useEffect(() => {
-    if (!project || !activeFile || activeFile.kind !== "html" || activeHtmlSource || activeHtmlUrl || activeHtmlError) return;
-    void ensureHtmlPreviewUrl(activeTab.id, activeFile.folderId, activeFile.relPath);
-  }, [project, activeTab.id, activeFile, activeHtmlSource, activeHtmlUrl, activeHtmlError, ensureHtmlPreviewUrl]);
+    if (!activeFileTarget || !activeFile || activeFile.kind !== "html" || activeHtmlSource || activeHtmlUrl || activeHtmlError) return;
+    void ensureHtmlPreviewUrl(activeTab.id, activeFileTarget);
+  }, [activeFileTarget, activeTab.id, activeFile, activeHtmlSource, activeHtmlUrl, activeHtmlError, ensureHtmlPreviewUrl]);
 
   return (
     <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
@@ -1783,14 +1950,17 @@ export function WorkbenchPane({
                       closeDynamicTab(tab.id);
                     }
                   }}
-                  data-tooltip={tab.relPath ?? tab.label}
+                  data-tooltip={tab.absPath ?? tab.relPath ?? tab.label}
                 >
-                  {tab.kind === "page" ? <GlobeIcon size={12} /> : null}
+                  {tab.kind === "page" ? <GlobeIcon size={12} /> : tab.kind === "subagent" ? <UsersIcon size={12} /> : null}
+                  {tab.kind === "external-file" ? (
+                    <span class="wb-external-badge">{uiText("项目外")}</span>
+                  ) : null}
                   <span class="wb-tab-filename">
                     <span class="wb-tab-stem">{stem}</span>
                     {ext ? <span class="wb-tab-ext">{ext}</span> : null}
                   </span>
-                  {tab.kind === "file" &&
+                  {(tab.kind === "file" || tab.kind === "external-file") &&
                   editingTabs[tab.id] &&
                   filePreviews[tab.id] &&
                   (editDrafts[tab.id] ?? filePreviews[tab.id]!.content ?? "") !== (filePreviews[tab.id]!.content ?? "") ? (
@@ -2171,6 +2341,14 @@ export function WorkbenchPane({
                             >
                               {uiText("打开源文件")}
                             </button>
+                          ) : selectedReviewItem.external && !reviewExternalBlocked ? (
+                            <button
+                              type="button"
+                              class="btn-ghost-sm"
+                              onClick={() => void openExternalFileTab(selectedReviewItem.path)}
+                            >
+                              {uiText("打开 / 编辑")}
+                            </button>
                           ) : null}
                           {!reviewLoading && activeReviewDiff?.revertible && !activeReviewDiff.reverted ? (
                             (() => {
@@ -2225,13 +2403,22 @@ export function WorkbenchPane({
                       {reviewLoading ? (
                         <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
                       ) : reviewExternalBlocked && selectedReviewItem ? (
-                        <ExternalBoundaryNotice
-                          filePath={selectedReviewItem.path}
-                          project={project}
-                          onManageProject={onManageProject}
-                        />
+                        <div class="wb-external-notice" role="status">
+                          <div class="wb-external-notice-head">
+                            <ShieldIcon size={15} />
+                            <strong>{uiText("出于安全红线保护，禁止预览该敏感文件")}</strong>
+                          </div>
+                          <div class="wb-external-path mono">{selectedReviewItem.path}</div>
+                          {reviewError ? <p class="wb-external-desc">{reviewError}</p> : null}
+                        </div>
                       ) : reviewError ? (
                         <div class="turn-error-box" style={{ margin: "12px" }}>{reviewError}</div>
+                      ) : reviewExternalPreview && reviewExternalPreview.key === currentReviewKey ? (
+                        <FilePreview
+                          file={reviewExternalPreview.preview}
+                          sourceMode={false}
+                          onPreviewImages={onPreviewImages}
+                        />
                       ) : activeReviewDiff ? (
                         <DiffPreview
                           diff={activeReviewDiff}
@@ -2285,11 +2472,18 @@ export function WorkbenchPane({
           </div>
         ) : null}
 
-        {activeTab.kind === "file" ? (
+        {isFileKindTab && activeFileTarget ? (
           <div class="wb-preview-view">
             <div class="wb-preview-bar">
-              <span class="wb-preview-path" data-tooltip={absoluteImagePath ?? activeTab.relPath}>
-                {activeFile ? `${activeFile.folderName} / ${activeFile.relPath}` : activeTab.relPath}
+              {activeTab.kind === "external-file" ? (
+                <span class="wb-external-badge">{uiText("项目外")}</span>
+              ) : null}
+              <span class="wb-preview-path" data-tooltip={absoluteImagePath ?? activeTab.absPath ?? activeTab.relPath}>
+                {activeFile
+                  ? activeFile.external
+                    ? (activeFile.absPath || activeTab.absPath || activeFile.name)
+                    : `${activeFile.folderName} / ${activeFile.relPath}`
+                  : (activeTab.absPath || activeTab.relPath)}
                 {activeTab.line && !isEditingActiveFile ? ` · ${uiText("第 {0} 行", activeTab.line)}` : ""}
               </span>
               {isDirtyActiveFile ? (
@@ -2332,7 +2526,7 @@ export function WorkbenchPane({
                         type="button"
                         class="btn-ghost-sm"
                         onClick={() => {
-                          void ensureHtmlPreviewUrl(activeTab.id, activeFile.folderId, activeFile.relPath).then((url) => {
+                          void ensureHtmlPreviewUrl(activeTab.id, activeFileTarget).then((url) => {
                             if (url) window.open(url, "_blank", "noopener,noreferrer");
                           });
                         }}
@@ -2342,14 +2536,14 @@ export function WorkbenchPane({
                     )}
                   </>
                 ) : null}
-                {isEditingActiveFile && activeTab.folderId && activeTab.relPath ? (
+                {isEditingActiveFile ? (
                   <>
                     <button
                       type="button"
                       class="btn-primary btn-xs"
                       disabled={!isDirtyActiveFile || Boolean(savingTabs[activeTab.id])}
                       data-tooltip="⌘S / Ctrl+S"
-                      onClick={() => void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, false, { exitAfterSave: true })}
+                      onClick={() => void saveActiveFile(activeTab.id, activeFileTarget, false, { exitAfterSave: true })}
                     >
                       <CheckIcon size={12} /> {savingTabs[activeTab.id] ? uiText("保存中…") : uiText("保存")}
                     </button>
@@ -2366,7 +2560,7 @@ export function WorkbenchPane({
                           );
                           return;
                         }
-                        exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath);
+                        exitEditMode(activeTab.id, activeFileTarget);
                       }}
                     >
                       {isDirtyActiveFile ? uiText("取消") : uiText("退出编辑")}
@@ -2411,28 +2605,26 @@ export function WorkbenchPane({
                     <PencilIcon size={12} /> {uiText("编辑")}
                   </button>
                 ) : null}
-                {activeTab.folderId && activeTab.relPath ? (
-                  <button
-                    type="button"
-                    class="btn-ghost-sm"
-                    disabled={Boolean(refreshingTab[activeTab.id])}
-                    aria-label={uiText("刷新文件内容")}
-                    data-tooltip={uiText("刷新文件内容")}
-                    onClick={() => {
-                      if (isDirtyActiveFile) {
-                        setPendingDiscard((cur) =>
-                          cur?.tabId === activeTab.id && cur.action === "refresh"
-                            ? null
-                            : { tabId: activeTab.id, action: "refresh" }
-                        );
-                        return;
-                      }
-                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!);
-                    }}
-                  >
-                    <RefreshIcon size={12} />
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  disabled={Boolean(refreshingTab[activeTab.id])}
+                  aria-label={uiText("刷新文件内容")}
+                  data-tooltip={uiText("刷新文件内容")}
+                  onClick={() => {
+                    if (isDirtyActiveFile) {
+                      setPendingDiscard((cur) =>
+                        cur?.tabId === activeTab.id && cur.action === "refresh"
+                          ? null
+                          : { tabId: activeTab.id, action: "refresh" }
+                      );
+                      return;
+                    }
+                    void refreshFileTab(activeTab.id, activeFileTarget);
+                  }}
+                >
+                  <RefreshIcon size={12} />
+                </button>
                 {copyableFileValue !== undefined ? (
                   <button
                     type="button"
@@ -2450,7 +2642,7 @@ export function WorkbenchPane({
               </div>
             </div>
 
-            {editConflicts[activeTab.id] && activeTab.folderId && activeTab.relPath ? (
+            {editConflicts[activeTab.id] ? (
               <div class="wb-edit-banner is-warn" role="status">
                 <span>{editConflicts[activeTab.id]}</span>
                 <div class="wb-edit-banner-actions">
@@ -2458,7 +2650,7 @@ export function WorkbenchPane({
                     type="button"
                     class="btn-ghost-sm"
                     onClick={() =>
-                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                      void refreshFileTab(activeTab.id, activeFileTarget, {
                         discardDraft: true
                       })
                     }
@@ -2470,14 +2662,14 @@ export function WorkbenchPane({
                     class="btn-primary btn-xs"
                     disabled={Boolean(savingTabs[activeTab.id])}
                     onClick={() =>
-                      void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, true, { exitAfterSave: true })
+                      void saveActiveFile(activeTab.id, activeFileTarget, true, { exitAfterSave: true })
                     }
                   >
                     {uiText("覆盖保存")}
                   </button>
                 </div>
               </div>
-            ) : externalUpdatedTabs[activeTab.id] && activeTab.folderId && activeTab.relPath ? (
+            ) : externalUpdatedTabs[activeTab.id] ? (
               <div class="wb-edit-banner is-info" role="status">
                 <span>{uiText("磁盘上的文件内容已更新，保留你的未保存修改。")}</span>
                 <div class="wb-edit-banner-actions">
@@ -2485,7 +2677,7 @@ export function WorkbenchPane({
                     type="button"
                     class="btn-ghost-sm"
                     onClick={() =>
-                      void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                      void refreshFileTab(activeTab.id, activeFileTarget, {
                         discardDraft: true
                       })
                     }
@@ -2494,7 +2686,7 @@ export function WorkbenchPane({
                   </button>
                 </div>
               </div>
-            ) : pendingDiscard?.tabId === activeTab.id && activeTab.folderId && activeTab.relPath ? (
+            ) : pendingDiscard?.tabId === activeTab.id ? (
               <div class="wb-edit-banner is-warn" role="status">
                 <span>
                   {pendingDiscard.action === "refresh"
@@ -2516,11 +2708,11 @@ export function WorkbenchPane({
                     class="btn-primary btn-xs"
                     onClick={() => {
                       if (pendingDiscard.action === "refresh") {
-                        void refreshFileTab(activeTab.id, activeTab.folderId!, activeTab.relPath!, {
+                        void refreshFileTab(activeTab.id, activeFileTarget, {
                           discardDraft: true
                         });
                       } else if (pendingDiscard.action === "cancel") {
-                        exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath);
+                        exitEditMode(activeTab.id, activeFileTarget);
                       } else {
                         closeDynamicTab(activeTab.id, true);
                       }
@@ -2540,7 +2732,7 @@ export function WorkbenchPane({
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在读取文件内容…")}</div>
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
-            ) : isEditingActiveFile && activeFile && activeTab.folderId && activeTab.relPath ? (
+            ) : isEditingActiveFile && activeFile ? (
               <FileSourceEditor
                 fileName={activeFile.name}
                 value={activeEditDraft}
@@ -2553,10 +2745,10 @@ export function WorkbenchPane({
                   setEditDrafts((prev) => ({ ...prev, [activeTab.id]: nextVal }));
                 }}
                 onSave={() =>
-                  void saveActiveFile(activeTab.id, activeTab.folderId!, activeTab.relPath!, false, { exitAfterSave: false })
+                  void saveActiveFile(activeTab.id, activeFileTarget, false, { exitAfterSave: false })
                 }
                 onCancel={() =>
-                  exitEditMode(activeTab.id, activeTab.folderId, activeTab.relPath)
+                  exitEditMode(activeTab.id, activeFileTarget)
                 }
               />
             ) : activeFile?.kind === "html" && !activeHtmlSource ? (
@@ -2655,6 +2847,14 @@ export function WorkbenchPane({
                   >
                     {uiText("打开源文件")}
                   </button>
+                ) : activeTab.turnDiff.external ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => void openExternalFileTab(activeTab.turnDiff!.rawPath)}
+                  >
+                    {uiText("打开 / 编辑")}
+                  </button>
                 ) : null}
                 {activeTurnDiff?.revertible && !activeTurnDiff.reverted ? (
                   <button
@@ -2706,6 +2906,7 @@ export function WorkbenchPane({
                 filePath={activeTab.turnDiff.rawPath}
                 project={project}
                 onManageProject={onManageProject}
+                onOpenExternal={() => void openExternalFileTab(activeTab.turnDiff!.rawPath)}
               />
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
@@ -2715,6 +2916,111 @@ export function WorkbenchPane({
                 note={activeTurnDiff.note ? serverText(activeTurnDiff.note) : undefined}
                 emptyMessage={uiText("本轮前后文件内容无文本差异。")}
               />
+            ) : null}
+          </div>
+        ) : null}
+        {activeTab.kind === "subagent" && activeTab.runId ? (
+          <div class="wb-preview-view wb-subagent-pane">
+            <div class="wb-preview-bar">
+              <UsersIcon size={13} />
+              <span class="subagent-role-badge">{activeSubagentDetail?.role || activeTab.subagentRole || "subagent"}</span>
+              {activeSubagentDetail?.model ? <span class="subagent-model-chip">{activeSubagentDetail.model}</span> : null}
+              <span class="wb-preview-path" data-tooltip={activeSubagentDetail?.task || activeTab.subagentTask}>
+                {activeSubagentDetail?.task || activeTab.subagentTask || activeTab.runId}
+              </span>
+              <div class="wb-preview-actions">
+                {activeSubagentDetail && (activeSubagentDetail.status === "queued" || activeSubagentDetail.status === "running") ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm danger"
+                    disabled={cancellingSubagentId === activeTab.runId}
+                    onClick={() => {
+                      if (onCancelSubagent) {
+                        onCancelSubagent(activeTab.runId!);
+                      } else {
+                        void cancelSubagentRun(snapshot.sessionKey, activeTab.runId!);
+                      }
+                    }}
+                  >
+                    <StopIcon size={12} /> {uiText("取消执行")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  onClick={() =>
+                    void fetchSubagentDetail(snapshot.sessionKey, activeTab.runId!)
+                      .then((res) => setSubagentDetails((prev) => ({ ...prev, [activeTab.runId!]: res.run })))
+                      .catch((err) => setTabErrors((prev) => ({ ...prev, [activeTab.id]: err instanceof Error ? err.message : uiText("刷新失败") })))
+                  }
+                >
+                  <RefreshIcon size={12} /> {uiText("刷新")}
+                </button>
+              </div>
+            </div>
+
+            {loadingTab[activeTab.id] && !activeSubagentDetail ? (
+              <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在加载子 Agent 运行详情…")}</div>
+            ) : tabErrors[activeTab.id] && !activeSubagentDetail ? (
+              <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
+            ) : activeSubagentDetail ? (
+              <div class="wb-preview-scroll wb-subagent-scroll">
+                <div class="wb-subagent-summary">
+                  <div class="wb-subagent-meta-row">
+                    <span class={`subagent-status-pill is-${activeSubagentDetail.status}`}>
+                      {activeSubagentDetail.status}
+                    </span>
+                    {activeSubagentDetail.thinking ? (
+                      <span class="mini-tag">thinking: {activeSubagentDetail.thinking}</span>
+                    ) : null}
+                    {activeSubagentDetail.tools.map((tool) => (
+                      <code key={tool} class="cfg-tool-chip">{tool}</code>
+                    ))}
+                  </div>
+                  <div class="wb-subagent-task-box">{activeSubagentDetail.task}</div>
+                </div>
+
+                {activeSubagentDetail.errorMessage ? (
+                  <div class="turn-error-box" style={{ margin: "10px 0" }}>{activeSubagentDetail.errorMessage}</div>
+                ) : null}
+
+                {activeSubagentDetail.toolCalls.length > 0 ? (
+                  <details class="wb-subagent-tools" open={activeSubagentDetail.status === "running"}>
+                    <summary>{uiText("工具调用记录 ({0})", activeSubagentDetail.toolCalls.length)}</summary>
+                    <div class="wb-subagent-tool-list">
+                      {activeSubagentDetail.toolCalls.map((tc) => (
+                        <div key={tc.outputKey || tc.toolCallId} class={`wb-subagent-tool-row is-${tc.status}`}>
+                          <code>{tc.toolName}</code>
+                          <span class="wb-subagent-tool-summary" title={tc.argsPreview}>{tc.argsPreview}</span>
+                          <span class="mini-tag">{tc.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
+
+                {activeSubagentDetail.thinkingText?.trim() ? (
+                  <details class="wb-subagent-thinking">
+                    <summary>{uiText("思考过程")}</summary>
+                    <pre class="wb-subagent-thinking-pre">{activeSubagentDetail.thinkingText}</pre>
+                  </details>
+                ) : null}
+
+                <div class="wb-md-preview wb-subagent-output">
+                  {activeSubagentDetail.outputText.trim() ? (
+                    <SafeMarkdown
+                      text={activeSubagentDetail.outputText}
+                      streaming={activeSubagentDetail.status === "running"}
+                    />
+                  ) : (
+                    <div class="wb-empty-note">
+                      {activeSubagentDetail.status === "running" || activeSubagentDetail.status === "queued"
+                        ? uiText("子 Agent 正在思考与执行工具…")
+                        : uiText("无文本输出")}
+                    </div>
+                  )}
+                </div>
+              </div>
             ) : null}
           </div>
         ) : null}

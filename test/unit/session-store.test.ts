@@ -81,4 +81,34 @@ describe("Pi session store", () => {
       );
     }
   });
+
+  it("updates cached summaries after appends and same-size replacements with copied timestamps", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-store-refresh-"));
+    dirsToClean.push(dir);
+    const file = path.join(dir, "session.jsonl");
+    const header = JSON.stringify({ type: "session", version: 3, id: "refresh-me", cwd: dir });
+    const name = (value: string) => JSON.stringify({ type: "session_info", name: value });
+    const message = JSON.stringify({ type: "message", message: { role: "user", content: "new prompt" } });
+    fs.writeFileSync(file, `${header}\n${name("first")}\n`);
+    const initial = listProjectSessions(dir, dir)[0]!;
+    expect(initial).toMatchObject({ name: "first", messageCount: 0 });
+    initial.name = "changed by caller";
+    expect(listProjectSessions(dir, dir)[0]?.name).toBe("first");
+
+    fs.appendFileSync(file, `${message}\n${name("later")}\n`);
+    const timestamp = new Date("2026-01-01T00:00:00.000Z");
+    fs.utimesSync(file, timestamp, timestamp);
+    expect(listProjectSessions(dir, dir)[0]).toMatchObject({ name: "later", messageCount: 1, firstMessage: "new prompt" });
+
+    const times = fs.statSync(file);
+    const replacement = path.join(dir, "replacement.tmp");
+    fs.writeFileSync(replacement, `${header}\n${name("first")}\n${message}\n${name("other")}\n`);
+    expect(fs.statSync(replacement).size).toBe(times.size);
+    fs.utimesSync(replacement, times.atime, times.mtime);
+    fs.renameSync(replacement, file);
+    expect(listProjectSessions(dir, dir)[0]).toMatchObject({ name: "other", messageCount: 1 });
+
+    fs.unlinkSync(file);
+    expect(listProjectSessions(dir, dir)).toEqual([]);
+  });
 });

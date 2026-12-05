@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, unlinkSync, type BigIntStats } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { compactSkillPrompt } from "../shared/prompt-invocations.js";
@@ -7,6 +7,11 @@ import type { HistoricalSessionMeta, SessionLocation } from "../shared/types.js"
 import { PROJECT_SCOPE_CUSTOM_TYPE } from "../../extensions/project-session-scope.mjs";
 
 const READ_BUFFER_SIZE = 256 * 1024;
+const MAX_CACHED_SUMMARIES = 4096;
+type SessionFileSummary = Omit<HistoricalSessionMeta, "isActiveInWeb">;
+
+// Cache parsed file metadata only. Project ownership and live status are resolved on each request.
+const summaries = new Map<string, { stat: BigIntStats; summary: SessionFileSummary }>();
 export { PROJECT_SCOPE_CUSTOM_TYPE };
 
 function extractTextFromUserContent(content: unknown): string {
@@ -26,15 +31,40 @@ function extractTextFromUserContent(content: unknown): string {
   return "";
 }
 
-function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "isActiveInWeb"> | null {
+function sameFileRevision(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size
+    && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+
+function summarizeSessionFile(filePath: string): SessionFileSummary | null {
+  let observed: BigIntStats | undefined;
+  try {
+    observed = lstatSync(filePath, { bigint: true, throwIfNoEntry: false });
+  } catch {
+    return null;
+  }
+  if (!observed?.isFile()) {
+    summaries.delete(filePath);
+    return null;
+  }
+
+  const cached = summaries.get(filePath);
+  if (cached) {
+    summaries.delete(filePath);
+    if (sameFileRevision(cached.stat, observed)) {
+      summaries.set(filePath, cached);
+      return { ...cached.summary };
+    }
+  }
+
   let fd: number;
   try {
-    if (!lstatSync(filePath).isFile()) return null;
     fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch {
     return null;
   }
-  let stat;
+  let stat: BigIntStats;
+  let stable = false;
 
   let header: { id: string; timestamp?: string; cwd?: string } | null = null;
   let sessionName: string | undefined;
@@ -43,8 +73,8 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
   let messageCount = 0;
 
   try {
-    stat = fstatSync(fd);
-    if (!stat.isFile()) return null;
+    stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || stat.dev !== observed.dev || stat.ino !== observed.ino) return null;
     const decoder = new StringDecoder("utf8");
     const buffer = Buffer.allocUnsafe(READ_BUFFER_SIZE);
     let pending = "";
@@ -122,6 +152,7 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
     }
     const tail = pending + decoder.end();
     if (tail) processLine(tail);
+    stable = sameFileRevision(stat, fstatSync(fd, { bigint: true }));
   } finally {
     closeSync(fd);
   }
@@ -129,7 +160,7 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
   if (!header) return null;
   const h = header as { id: string; timestamp?: string; cwd?: string };
 
-  return {
+  const summary: SessionFileSummary = {
     sessionId: h.id,
     filePath: resolve(filePath),
     fileName: basename(filePath),
@@ -141,11 +172,20 @@ function summarizeSessionFile(filePath: string): Omit<HistoricalSessionMeta, "is
     createdAt: h.timestamp || stat.birthtime.toISOString(),
     modifiedAt: stat.mtime.toISOString()
   };
+  if (stable) {
+    if (summaries.size >= MAX_CACHED_SUMMARIES) summaries.delete(summaries.keys().next().value!);
+    summaries.set(filePath, { stat, summary });
+  }
+  return { ...summary };
+}
+
+export function sessionLocationPath(root: string, location: SessionLocation): string {
+  return location === "active" ? resolve(root) : join(resolve(root), location === "archive" ? ".pi-studio-archive" : ".pi-studio-trash");
 }
 
 function sessionLocationDir(root: string, location: SessionLocation): string {
-  if (location === "active") return resolve(root);
-  const directory = join(resolve(root), location === "archive" ? ".pi-studio-archive" : ".pi-studio-trash");
+  const directory = sessionLocationPath(root, location);
+  if (location === "active") return directory;
   const info = lstatSync(directory, { throwIfNoEntry: false });
   if (info && !info.isDirectory()) throw new Error("会话存放目录不可用。");
   return directory;
@@ -157,6 +197,7 @@ export function moveSessionFile(root: string, filename: string, from: SessionLoc
   if (!lstatSync(source).isFile()) throw new Error("找不到可操作的会话文件。");
   if (to === "purge") {
     unlinkSync(source);
+    summaries.delete(source);
     return;
   }
   const directory = sessionLocationDir(root, to);
@@ -164,6 +205,8 @@ export function moveSessionFile(root: string, filename: string, from: SessionLoc
   const destination = join(directory, filename);
   if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error("目标位置已有同名会话。");
   renameSync(source, destination);
+  summaries.delete(source);
+  summaries.delete(destination);
 }
 
 function isInsideDir(dir: string, candidateFile: string): boolean {

@@ -115,12 +115,58 @@ export function parseNativePickedPaths(stdout: string): string[] {
 const WINDOWS_PICKER_SCRIPT = `
 Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public class FgWin {
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+  public static List<IntPtr> WindowsOf(uint pid) {
+    var list = new List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+    return list;
+  }
+}
+"@
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
 $dialog.Description = '${PICK_PROMPT}'
 $dialog.ShowNewFolderButton = $true
+# The daemon is a background process, so Windows denies it foreground focus and the
+# dialog lands behind the browser. Pin it top-most and retry foreground via thread
+# input attach so the picker is visible without Alt+Tab.
+$script:tries = 0
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 250
+$timer.Add_Tick({
+  $script:tries++
+  $wins = [FgWin]::WindowsOf([uint32]$PID)
+  foreach ($hwnd in $wins) {
+    [FgWin]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, 0x0043) | Out-Null
+    $fgPid = 0
+    $fgThread = [FgWin]::GetWindowThreadProcessId([FgWin]::GetForegroundWindow(), [ref]$fgPid)
+    $cur = [FgWin]::GetCurrentThreadId()
+    [FgWin]::AttachThreadInput($cur, $fgThread, $true) | Out-Null
+    [FgWin]::BringWindowToTop($hwnd) | Out-Null
+    [FgWin]::SetForegroundWindow($hwnd) | Out-Null
+    [FgWin]::AttachThreadInput($cur, $fgThread, $false) | Out-Null
+    if ([FgWin]::GetForegroundWindow() -eq $hwnd) { $timer.Stop(); break }
+  }
+  if ($script:tries -ge 20) { $timer.Stop() }
+})
+$timer.Start()
 if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) }
+$timer.Stop()
 `;
 
 /** Show the host's native "choose folder" dialog; resolves with `supported: false` when unavailable. */

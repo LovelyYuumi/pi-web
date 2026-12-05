@@ -1337,7 +1337,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
       if (this.pendingReloadAfterIdle && !this.isBusy) {
         this.pendingReloadAfterIdle = false;
-        void this.reloadForConfigChange();
+        await this.reloadForConfigChange();
       }
     } catch {
       // Ignore post-settle refresh failure if process just exited

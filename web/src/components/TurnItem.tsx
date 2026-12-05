@@ -4,7 +4,7 @@ import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown } from "../lib/markdown";
-import type { AnswerLink } from "../lib/answer-links";
+import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
 import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, InfoIcon, TargetIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
@@ -51,6 +51,18 @@ const SYSTEM_KIND_LABEL: Record<"command" | "compaction" | "branch_summary" | "g
   goal_continue: "目标模式",
   custom: "系统提示"
 };
+
+function reviewText(text: string, onOpen: TurnItemProps["onOpenFile"]) {
+  if (!onOpen || !/(?:^|\n)(?:代码审查意见|Code review feedback)\n/.test(text)) return text;
+  return text.split("\n").map((line, i) => {
+    const match = /^(.+:\d+) \((旧版|新版|Original|Updated)(?:, [^)]*)?\)$/.exec(line);
+    const reference = match && workspaceAnswerLink(match[1]!);
+    const old = match?.[2] === "旧版" || match?.[2] === "Original";
+    return <>{i > 0 && "\n"}{reference?.line ? <button type="button" class="turn-review-link"
+      data-tooltip={uiText(old ? "打开当前 Git 差异" : "打开当前源文件")}
+      onClick={() => onOpen(reference.path, old ? "diff" : "file", reference.line)}>{line}</button> : line}</>;
+  });
+}
 
 function formatDurationMs(ms: number): string {
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)} s`;
@@ -405,7 +417,7 @@ export const TurnItem = memo(function TurnItem({
           ) : null}
           {userText ? (
             <div class={`turn-user-bubble${promptTag ? " has-prompt-tag" : ""}`}>
-              {promptTag}{promptTag ? <span class="turn-user-prompt">{userText}</span> : userText}
+              {promptTag}{promptTag ? <span class="turn-user-prompt">{userText}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
           {(canShowUserCopy || sentTimeText) ? (

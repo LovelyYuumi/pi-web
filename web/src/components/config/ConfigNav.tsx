@@ -1,8 +1,9 @@
 import type { Ref } from "preact";
-import { useMemo, useState } from "preact/hooks";
+import { useId, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../../lib/i18n";
 import {
   ChevronLeftIcon,
+  ChevronDownIcon,
   CloseIcon,
   FileTextIcon,
   ImageIcon,
@@ -76,6 +77,10 @@ export function ConfigNav({
   mcpCount = 0
 }: ConfigNavProps) {
   const [searchQuery, setSearchQuery] = useState("");
+  const [choosing, setChoosing] = useState(false);
+  const chooser = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  const current = CONFIG_PANELS.find(p => p.id === activePanel);
   const language = useLanguage();
   const q = searchQuery.trim().toLowerCase();
 
@@ -95,12 +100,18 @@ export function ConfigNav({
   }, [q, language]);
 
   return (
-    <aside class="cfg-nav-rail" aria-label={uiText("配置导航")}>
+    <aside class={choosing ? "cfg-nav-rail is-choosing" : "cfg-nav-rail"} aria-label={uiText("配置导航")}
+      onKeyDown={e => {
+        if (choosing && e.key === "Escape") { e.preventDefault(); setChoosing(false); chooser.current?.focus(); }
+      }}>
       <div class="cfg-nav-top">
         <button ref={backButtonRef} type="button" class="cfg-back-btn" onClick={onBackToChat}>
           <ChevronLeftIcon size={14} />
           <span>{uiText("返回对话")}</span>
         </button>
+        <button ref={chooser} type="button" class="cfg-category-chooser" aria-controls={menuId}
+          aria-expanded={choosing} aria-label={uiText("选择设置分类，当前为 {0}", uiText(current?.label ?? ""))}
+          onClick={() => setChoosing(value => !value)}>{uiText(current?.label ?? "")}<ChevronDownIcon size={14} /></button>
       </div>
 
       <label class="cfg-nav-search" aria-label={uiText("搜索配置项")}>
@@ -123,7 +134,7 @@ export function ConfigNav({
         ) : null}
       </label>
 
-      <nav class="cfg-nav-groups">
+      <nav class="cfg-nav-groups" id={menuId}>
         {grouped.map((group) => (
           <div key={group.id}>
             <div class="cfg-nav-group-label">{uiText(group.label)}</div>
@@ -136,7 +147,10 @@ export function ConfigNav({
                     type="button"
                     class="cfg-nav-btn"
                     aria-current={isCurrent ? "page" : undefined}
-                    onClick={() => onSelectPanel(panel.id)}
+                    onClick={() => {
+                      onSelectPanel(panel.id);
+                      if (choosing) { setChoosing(false); chooser.current?.focus(); }
+                    }}
                   >
                     <span class="cfg-nav-btn-left">
                       {panelIcon(panel.id)}

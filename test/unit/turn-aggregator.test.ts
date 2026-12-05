@@ -527,3 +527,28 @@ describe("TurnAggregator", () => {
     expect(isHistoricalCtimeVerified(undefined, 1000, "win32")).toBe(false);
   });
 });
+
+it("publishes a thinking block once, appends deltas by display index, and removes a redacted block immediately", () => {
+  const aggregator = new TurnAggregator();
+  const turn = aggregator.beginOptimisticTurn("test");
+  const update = (type: string, index: number, other: object = {}) => aggregator.applyPiEvent({
+    type: "message_update", assistantMessageEvent: { type, contentIndex: index, ...other }
+  });
+  update("text_delta", 0, { delta: "existing answer" });
+  const initial = update("thinking_delta", 4, { delta: "one" });
+  const block = initial.updatedTurn!.thinkingBlocks[0]!;
+  expect(block.position?.offset).toBe("existing answer".length);
+  expect(update("thinking_delta", 4, { delta: "two" })).toEqual({
+    thinkingDelta: { turnId: turn.id, blockIndex: block.index, delta: "two" }
+  });
+  expect(update("thinking_end", 4, { content: "replacement" }).updatedTurn?.thinkingBlocks[0]?.text).toBe("replacement");
+  expect(update("thinking_delta", 4, { redacted: true, delta: "hidden" }).updatedTurn?.thinkingBlocks).toEqual([]);
+  expect(update("thinking_delta", 4, { delta: "still hidden" })).toEqual({});
+  expect(aggregator.getTurnById(turn.id)?.assistantText).toBe("existing answer");
+  expect(update("thinking_delta", 5, { delta: " " }).updatedTurn?.stats.thinkingBlockCount).toBe(0);
+  expect(update("thinking_delta", 5, { delta: "visible" }).updatedTurn?.stats.thinkingBlockCount).toBe(1);
+  update("thinking_delta", 6, { delta: "second" });
+  update("thinking_end", 5, { redacted: true, content: "" });
+  const next = update("thinking_delta", 7, { delta: "third" }).updatedTurn!;
+  expect(new Set(next.thinkingBlocks.map(block => block.index)).size).toBe(2);
+});

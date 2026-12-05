@@ -136,7 +136,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "多 Agent 角色预设与并行协同（/agent、/team）",
-            text: "使用 /agent <角色名> <任务> 指定单个角色，或用 /team <任务> 并行协作。在「设置 → Agent 角色」可配置工具和模型。项目角色须通过项目信任才能调度。对话中的进度卡支持取消单个任务，也可在工作台查看工具调用和输出。主会话停止后会取消正在运行的子 Agent。",
+            text: "使用 /agent <角色名> <任务> 指定单个角色，或用 /team <任务> 并行协作。在「设置 → Agent 角色」，可以按名称、工具和职责查找角色，配置模型、思考档位和工具权限。编辑内置角色时，保存会在当前作用域生成覆写。项目角色须通过项目信任才能调度。对话中的进度卡支持取消单个任务，也可在工作台查看工具调用和输出。主会话停止后会取消正在运行的子 Agent。",
             example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
@@ -169,6 +169,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "工作台与终端",
         entries: [
           {
+            title: "从搜索到审查",
+            text: "侧栏会搜索会话正文，点击片段可跳到对应轮次。文件面板支持目录续页和跨目录搜索。在输入框键入 @文件名 可选取路径，也可附上 :12-18 行号。打开 Diff 后点击旧版或新版行号，写下批注并加入对话草稿。刷新后文字可在当前标签页恢复，图片附件只留在内存。"
+          },
+          {
             title: "折叠变更摘要、连续审查流与右上角悬浮概览卡",
             text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅（项目内支持上/下一个文件切换、切回 Git 工作区差异，并对 write / edit 修改按冲突校验安全撤销，多轮汇总模式下支持撤销最近一轮；纯 Shell Git 变更及标为「项目外」的文件仅作只读记录而不读取磁盘源码；工作台「变更」对项目外文件会显示清晰的安全边界说明并提供一键「管理项目目录」入口，将其加入授权目录后即可直接审阅 Diff）。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
@@ -199,7 +203,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "全屏配置中心、URL 路由状态保留与作用域切换",
-            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。窄屏可横向滚动设置导航，正文和操作按钮按屏幕宽度排列。返回对话时，键盘焦点会回到原入口或项目导航按钮。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
+            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。窄屏可用顶部分类按钮搜索并切换设置。返回对话时，键盘焦点会回到原入口或项目导航按钮。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
           },
           {
             title: "外观、模型、认证与核心参数",
@@ -215,7 +219,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
-            text: "可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新，并保留未保存的草稿。"
+            text: "可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新。核心参数表单和 JSON 草稿按项目与作用域保留。窄屏可从顶部分类按钮搜索并切换设置。"
           },
           {
             title: "检查服务状态",
@@ -322,7 +326,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Multi-Agent Roles & Parallel Subagents (/agent, /team)",
-            text: "Use /agent <role> <task> to select a role, or /team <task> to work in parallel. Configure tools and models in Settings → Agent Roles. Project roles require project trust before they can run. Cancel individual tasks from their progress cards or open their tool calls and output in Workbench. Stopping the parent session cancels its running subagents.",
+            text: "Use /agent <role> <task> to select a role, or /team <task> to work in parallel. In Settings → Agent Roles, find roles by name, tool or responsibility and configure their model, thinking level and tool permissions. Saving a built-in role creates an override in the active scope. Project roles require project trust before they can run. Cancel individual tasks from their progress cards or open their tool calls and output in Workbench. Stopping the parent session cancels its running subagents.",
             example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
@@ -355,6 +359,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         title: "Workbench and terminal",
         entries: [
           {
+            title: "Search and review",
+            text: "Search the sidebar for a message and select its excerpt to jump to that turn. The file tree supports paging and searches across unopened folders. Type @filename in the composer, optionally with :12-18, to insert a file reference. Click a line number on either side of a diff to leave a review comment and add it to your chat draft. Text drafts survive reloading the tab. Image attachments stay in memory."
+          },
+          {
             title: "Collapsible change cards, continuous Review & floating Overview",
             text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Expand it to inspect file type tags, basenames, paths, and quick revert actions, or click Review to open Workbench’s continuous session/turn diff viewer with previous/next stepping, Git working-tree switching, and conflict-checked atomic revert for in-project write/edit changes (reverting the latest turn in multi-turn session view; shell-only Git diffs and External files stay review/summary-only without reading disk content outside authorized folders, while Workbench → Changes explains the security boundary and offers a one-click Manage folders action if you want to authorize that directory for full diff review). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
@@ -385,7 +393,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Full-width Configuration Center, URL Hash Routing & Scope",
-            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center while keeping your draft and scroll position. On narrow screens, swipe the settings navigation horizontally. The forms and buttons fit the available width. Back to chat returns keyboard focus to the original control or the project navigation button. The scope control adapts to the active panel. The URL tracks the active project, chat, settings panel, scope, archive view, and Workbench tab so you can reload or use browser Back and Forward."
+            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center while keeping your draft and scroll position. On narrow screens, use the category button at the top to search for and switch panels. Back to chat returns keyboard focus to the original control or the project navigation button. The scope control adapts to the active panel. The URL tracks the active project, chat, settings panel, scope, archive view, and Workbench tab so you can reload or use browser Back and Forward."
           },
           {
             title: "Appearance, Models, Auth & Core Settings",
@@ -401,7 +409,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Standalone Settings Routes & Live Config Hot-Refresh",
-            text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt."
+            text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt. Core settings keep separate form and JSON drafts for each scope. On a narrow screen, use the category chooser to search settings."
           },
           {
             title: "Check the service",

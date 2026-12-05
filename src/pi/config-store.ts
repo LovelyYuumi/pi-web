@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type {
@@ -266,6 +266,13 @@ function resolveRawConfigTarget(opts: {
   return { kind: "theme", path: themePath, allowProject: true };
 }
 
+function rawConfigRevision(path: string): string {
+  const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":") : "missing";
+}
+
+export class RawConfigConflictError extends Error {}
+
 export function readRawConfig(opts: {
   file: string;
   scope: ConfigScope;
@@ -287,7 +294,8 @@ export function readRawConfig(opts: {
   const scopeRoot = effectiveScope === "project" && opts.projectCwd ? resolve(opts.projectCwd) : agentDir;
   assertNoSymlinkEscape(target.path, scopeRoot);
   const schema = resolvePiSchema(target.kind, opts.piBin, opts.piVersion);
-  const exists = existsSync(target.path);
+  const revision = rawConfigRevision(target.path);
+  const exists = revision !== "missing";
   if (exists && isSymlinkPath(target.path)) {
     throw new Error("拒绝通过符号链接读取受限配置");
   }
@@ -324,6 +332,7 @@ export function readRawConfig(opts: {
     scope: effectiveScope,
     path: target.path,
     exists,
+    revision,
     rawText,
     redacted: target.kind === "models" || target.kind === "mcp",
     schemaSource: schema.source,
@@ -341,6 +350,7 @@ export function writeRawConfig(opts: {
   projectCwd?: string;
   themeName?: string;
   rawText: string;
+  expectedRevision?: string;
   allowWarnings?: boolean;
   piBin?: string;
   piVersion?: string;
@@ -356,6 +366,13 @@ export function writeRawConfig(opts: {
   const effectiveScope: ConfigScope = target.allowProject ? opts.scope : "global";
   const scopeRoot = effectiveScope === "project" && opts.projectCwd ? resolve(opts.projectCwd) : agentDir;
   assertNoSymlinkEscape(target.path, scopeRoot);
+  const assertRevision = (revision: string) => {
+    if (opts.expectedRevision !== undefined && opts.expectedRevision !== revision) {
+      throw new RawConfigConflictError("配置文件已在磁盘上更新。请保留草稿，重新读取后合并更改。");
+    }
+  };
+  const revision = rawConfigRevision(target.path);
+  assertRevision(revision);
 
   let parsed: unknown;
   try {
@@ -412,7 +429,8 @@ export function writeRawConfig(opts: {
         file: target.kind,
         scope: effectiveScope,
         path: target.path,
-        exists: existsSync(target.path),
+        exists: revision !== "missing",
+        revision,
         rawText: `${JSON.stringify(previewDoc, null, 2)}\n`,
         redacted: target.kind === "models" || target.kind === "mcp",
         schemaSource: schema.source,
@@ -428,6 +446,7 @@ export function writeRawConfig(opts: {
   if (!existsSync(parentDir)) mkdirSync(parentDir, { recursive: true, mode: 0o700 });
   assertNoSymlinkEscape(target.path, scopeRoot);
   withFileLock(target.path, () => {
+    assertRevision(rawConfigRevision(target.path));
     writeAtomicSecure(target.path, `${JSON.stringify(toSave, null, 2)}\n`);
   });
 

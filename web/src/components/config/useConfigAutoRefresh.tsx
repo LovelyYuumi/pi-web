@@ -49,7 +49,7 @@ export function useConfigAutoRefresh({
   useEffect(() => {
     const prevActive = wasActiveRef.current;
     wasActiveRef.current = active;
-    if (active && !prevActive) {
+    if (active && !prevActive && !isDirtyRef.current) {
       triggerOrNotify();
     }
   }, [active, triggerOrNotify]);
@@ -62,7 +62,7 @@ export function useConfigAutoRefresh({
       !lastConfigResource ||
       lastConfigResource === "all" ||
       watchResources.includes(lastConfigResource);
-    if (matched && active) triggerOrNotify(lastConfigResource);
+    if (matched && (active || isDirtyRef.current)) triggerOrNotify(lastConfigResource);
   }, [configRevision, lastConfigResource, watchResources, active, triggerOrNotify]);
 
   // Re-sync on tab focus / visibility change while active (throttled >= 1500ms)
@@ -73,7 +73,7 @@ export function useConfigAutoRefresh({
       const now = Date.now();
       if (now - lastFocusRefreshAtRef.current < 1500) return;
       lastFocusRefreshAtRef.current = now;
-      triggerOrNotify();
+      if (!isDirtyRef.current) triggerOrNotify();
     };
     window.addEventListener("focus", onFocusOrVisible);
     document.addEventListener("visibilitychange", onFocusOrVisible);

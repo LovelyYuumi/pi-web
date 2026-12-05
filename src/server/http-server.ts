@@ -1,3 +1,4 @@
+import { searchSessionText } from "../pi/session-search.js";
 import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -50,7 +51,8 @@ import {
   recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
-  listFolderTree,
+  listFolderTreePage,
+  searchFolderFiles,
   readExternalFilePreview,
   readFolderFilePreview,
   resolveConfinedPath,
@@ -1184,9 +1186,19 @@ export class PiWebHttpServer {
         return;
       }
       try {
-        const entries = listFolderTree(folderRec.folder.folderId, folderRec.folder.path, relPath, showHidden);
-        sendJson(res, 200, { folderId: folderRec.folder.folderId, relPath, entries });
+        const query = url.searchParams.get("q")?.trim();
+        if (query) {
+          const controller = new AbortController();
+          res.once("close", () => controller.abort());
+          const matches = await searchFolderFiles(folderRec.folder.folderId, folderRec.folder.path, query, showHidden, controller.signal);
+          if (!res.destroyed) sendJson(res, 200, matches);
+          return;
+        }
+        const offset = Math.max(0, Number.parseInt(url.searchParams.get("offset") || "0", 10) || 0);
+        const page = await listFolderTreePage(folderRec.folder.folderId, folderRec.folder.path, relPath, showHidden, offset, url.searchParams.get("revision"));
+        sendJson(res, 200, { folderId: folderRec.folder.folderId, relPath, ...page });
       } catch (err) {
+        if (res.destroyed) return;
         if (err instanceof ForbiddenPathError) throw err;
         sendJson(res, 400, { error: err instanceof Error ? err.message : "读取目录树失败" });
       }
@@ -1478,6 +1490,24 @@ export class PiWebHttpServer {
         if (err instanceof ForbiddenPathError) throw err;
         sendJson(res, 400, { error: err instanceof Error ? err.message : "获取 Diff 失败" });
       }
+      return;
+    }
+
+    const searchSessionsMatch = /^\/api\/projects\/([a-f0-9]+)\/sessions\/search$/.exec(path);
+    if (searchSessionsMatch && method === "GET") {
+      const projectId = searchSessionsMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) { sendJson(res, 404, { error: "找不到项目。" }); return; }
+      const query = url.searchParams.get("q")?.trim() ?? "";
+      if (!query || query.length > 512) { sendJson(res, 400, { error: "搜索词应为 1–512 个字符" }); return; }
+      const location = url.searchParams.get("location") === "archive" ? "archive" : "active";
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      try {
+        const library = location === "archive" ? this.options.runtimes.getSessionLibrary(projectId) : undefined;
+        const sessions = library ? [...library.archive, ...library.trash] : this.options.runtimes.listSessionsForProject(projectId);
+        const result = await searchSessionText(sessions, query, controller.signal);
+        if (!res.destroyed) sendJson(res, 200, result);
+      } catch (error) { if (!controller.signal.aborted) throw error; }
       return;
     }
 

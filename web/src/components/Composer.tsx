@@ -7,6 +7,7 @@ import type {
   ExtensionDialogResponsePayload,
   ExtensionWidget,
   ImageContent,
+  RegisteredProject,
   SafeCommandInfo,
   SafeModelInfo,
   SafeSessionStats,
@@ -22,6 +23,8 @@ import {
 import { type ComposerDrafts, joinDraftPrompts, useComposerDrafts } from "../lib/composer-drafts";
 import { readStreamingSendMode, writeStreamingSendMode, type StreamingSendMode } from "../lib/streaming-send-mode";
 import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
+import { findProjectFiles } from "../lib/api";
+import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
@@ -31,6 +34,9 @@ import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
 interface ComposerProps {
+  project?: RegisteredProject;
+  cwd?: string;
+  sessionFile?: string;
   sessionKey: string;
   isStreaming: boolean;
   isGeneratingImage?: boolean;
@@ -68,7 +74,8 @@ interface ComposerProps {
 }
 
 export function Composer(props: ComposerProps) {
-  const drafts = useComposerDrafts();
+  const drafts = useComposerDrafts(true);
+  if (props.project) drafts.bindFile(props.sessionKey, props.project.projectId, props.sessionFile);
   const editorRef = useRef<HTMLDivElement>(null);
   const [streamingMode, setStreamingMode] = useState<StreamingSendMode>(() => readStreamingSendMode());
   const toggleStreamingMode = useCallback(() => {
@@ -117,6 +124,7 @@ interface PromptEdit {
 }
 
 function SessionComposer({
+  project, cwd,
   sessionKey,
   drafts,
   skills,
@@ -224,7 +232,33 @@ function SessionComposer({
   }, []);
 
   const slashMatch = useMemo(() => cursorPos === null ? null : findSlashTrigger(editorText, cursorPos), [editorText, cursorPos]);
-  const triggerKey = slashMatch ? `${slashMatch.start}:${slashMatch.query}` : null;
+  const fileMatch = useMemo(() => {
+    if (cursorPos === null) return null;
+    const match = /(?:^|\s)@([^\s@]+)$/.exec(editorText.slice(0, cursorPos));
+    if (!match) return null;
+    const token = match[1]!;
+    const range = /(:\d+(?:-\d+)?)$/.exec(token)?.[0] ?? "";
+    const query = range ? token.slice(0, -range.length) : token;
+    return query ? { start: cursorPos - token.length - 1, end: cursorPos, query, range } : null;
+  }, [editorText, cursorPos]);
+  const triggerKey = fileMatch ? "file:" + fileMatch.start + ":" + fileMatch.query + fileMatch.range :
+    slashMatch ? slashMatch.start + ":" + slashMatch.query : null;
+  const [fileOptions, setFileOptions] = useState<{ key: string; items: { name: string; description: string; source: string }[] }>();
+  useEffect(() => {
+    if (!fileMatch || !project || !triggerKey || dismissedTriggerKey === triggerKey) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const perFolder = await Promise.all(project.folders.map(async f => {
+          const { entries } = await findProjectFiles(project.projectId, f.folderId, fileMatch.query, false, controller.signal);
+          return entries.slice(0, 12).map(e => ({ name: (f.path === cwd ? e.relPath : toolPath(f.path, e.relPath)) + fileMatch.range,
+            description: f.name, source: f.folderId }));
+        }));
+        if (!controller.signal.aborted) setFileOptions({ key: triggerKey, items: perFolder.flat().slice(0, 16) });
+      } catch { /* Keep editing when the workspace is temporarily unavailable. */ }
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [triggerKey, dismissedTriggerKey, project?.projectId, project?.folders, cwd]);
 
   useEffect(() => {
     if (!triggerKey) {
@@ -233,6 +267,7 @@ function SessionComposer({
   }, [triggerKey]);
 
   const filteredCommands = useMemo(() => {
+    if (fileMatch) return dismissedTriggerKey !== triggerKey && fileOptions?.key === triggerKey ? fileOptions.items : [];
     if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) {
       return [];
     }
@@ -246,7 +281,7 @@ function SessionComposer({
         );
       })
       .slice(0, 12);
-  }, [commands, slashMatch, triggerKey, dismissedTriggerKey]);
+  }, [commands, slashMatch, triggerKey, dismissedTriggerKey, fileMatch, fileOptions]);
 
   useEffect(() => {
     if (selectedCmdIdx >= filteredCommands.length) {
@@ -298,7 +333,12 @@ function SessionComposer({
     savePrompt(previous.prompt, previous.selection, true);
   };
 
-  const selectSlashCommand = (cmdName: string) => {
+  const selectSuggestion = (cmdName: string) => {
+    if (fileMatch) {
+      const reference = "@" + (/\s/.test(cmdName) ? JSON.stringify(cmdName) : cmdName) + " ";
+      replaceDraftAndFocus(replacePrompt(prompt, fileMatch, reference), fileMatch.start + reference.length);
+      return;
+    }
     if (!slashMatch) return;
     const image = `/${cmdName}` === IMAGE_COMMAND;
     const grillMe = `/${cmdName}` === GRILL_ME_COMMAND;
@@ -473,7 +513,7 @@ function SessionComposer({
 
   const handleEnter = () => {
     const chosen = filteredCommands[selectedCmdIdx] ?? filteredCommands[0];
-    if (chosen && slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()) selectSlashCommand(chosen.name);
+    if (chosen && (fileMatch || (slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()))) selectSuggestion(chosen.name);
     else void handleSubmit().catch(() => {});
   };
 
@@ -515,7 +555,7 @@ function SessionComposer({
       if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         const chosen = filteredCommands[selectedCmdIdx];
-        if (chosen) selectSlashCommand(chosen.name);
+        if (chosen) selectSuggestion(chosen.name);
         return;
       }
     }
@@ -623,7 +663,7 @@ function SessionComposer({
         {goalBanner}
 
         {filteredCommands.length > 0 ? (
-          <div ref={menuRef} id={commandsId} class="command-menu" role="listbox" aria-label={uiText("可用斜杠命令与技能")}>
+          <div ref={menuRef} id={commandsId} class="command-menu" role="listbox" aria-label={uiText(fileMatch ? "项目文件引用" : "可用斜杠命令与技能")}>
             {filteredCommands.map((cmd, idx) => (
               <button
                 key={cmd.name}
@@ -633,9 +673,9 @@ function SessionComposer({
                 tabIndex={-1}
                 aria-selected={idx === selectedCmdIdx}
                 class={`command-option ${idx === selectedCmdIdx ? "selected" : ""}`}
-                onClick={() => selectSlashCommand(cmd.name)}
+                onClick={() => selectSuggestion(cmd.name)}
               >
-                <span class="command-option-name">/{cmd.name}</span>
+                <span class="command-option-name">{fileMatch ? "@" : "/"}{cmd.name}</span>
                 <span class="command-option-desc">{cmd.description || cmd.source}</span>
               </button>
             ))}

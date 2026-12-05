@@ -1,3 +1,4 @@
+import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -521,6 +522,18 @@ export function App() {
     };
   }, []);
 
+  const hasToasts = toasts.length > 0;
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const stack = toastPopoverRef.current;
+    if (!phoneLayout || !hasToasts || !shell || !stack) return;
+    const reserve = () => shell.style.setProperty("--notice-space", Math.ceil(stack.getBoundingClientRect().height) + "px");
+    reserve();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(reserve);
+    observer?.observe(stack);
+    return () => { observer?.disconnect(); shell.style.removeProperty("--notice-space"); };
+  }, [phoneLayout, hasToasts]);
+
   useEffect(() => {
     const el = toastPopoverRef.current;
     if (!el || typeof el.showPopover !== "function") return;
@@ -535,6 +548,7 @@ export function App() {
           el.hidePopover();
           el.showPopover();
         }
+        if (phoneLayout && latestId !== lastPromotedToastIdRef.current && !el.contains(document.activeElement)) el.scrollTop = el.scrollHeight;
         lastPromotedToastIdRef.current = latestId;
       } else {
         lastPromotedToastIdRef.current = "";
@@ -545,7 +559,7 @@ export function App() {
     } catch {
       // Fallback safely to fixed positioning if browser restricts popover API
     }
-  }, [toasts]);
+  }, [toasts, phoneLayout]);
 
   useEffect(() => {
     setExtensionTitle(null);
@@ -754,10 +768,43 @@ export function App() {
     }
   }, []);
 
+  const libraryInvalidations = useRef(new Map<string, { timer: number; active: boolean; archive: boolean }>());
+  useEffect(() => () => {
+    for (const change of libraryInvalidations.current.values()) window.clearTimeout(change.timer);
+    libraryInvalidations.current.clear();
+  }, []);
+  const scheduleLibraryRefresh = useCallback((projectId: string, active: boolean, archive: boolean, diskEvent: boolean) => {
+    const pending = libraryInvalidations.current;
+    const previous = pending.get(projectId);
+    const flush = (readActive: boolean, readArchive: boolean) => {
+      pending.delete(projectId);
+      if (readActive) {
+        if (projectId) void refreshSessionsList(projectId);
+        else void refreshAllProjectsAndSessions();
+      }
+      if (readArchive && viewedArchiveProjectRef.current && (!projectId || projectId === viewedArchiveProjectRef.current))
+        setArchiveRefreshSeq(n => n + 1);
+    };
+    // The native watcher already batches file events. Deliver CLI-only changes immediately.
+    if (diskEvent) {
+      if (previous) clearTimeout(previous.timer);
+      flush(active || Boolean(previous?.active), archive || Boolean(previous?.archive));
+    } else if (previous) {
+      previous.active ||= active;
+      previous.archive ||= archive;
+    } else {
+      const change = { active, archive, timer: 0 };
+      change.timer = window.setTimeout(() => flush(change.active, change.archive), 220);
+      pending.set(projectId, change);
+    }
+  }, [refreshSessionsList, refreshAllProjectsAndSessions]);
+
   const openProjectForTab = useCallback((project: RegisteredProject) => {
     const draftKeysByFolder: Record<string, string> = {};
     for (const folder of project.folders) {
-      const key = unfinishedByFolder.current.get(JSON.stringify([project.projectId, folder.path]));
+      const folderKey = JSON.stringify([project.projectId, folder.path]);
+      let key = unfinishedByFolder.current.get(folderKey);
+      try { key ??= sessionStorage.getItem("pi-studio:unfinished:" + folderKey) ?? undefined; } catch { /* optional */ }
       if (key) draftKeysByFolder[folder.folderId] = key;
     }
     return openProjectDefault(project.projectId, draftKeysByFolder);
@@ -1015,6 +1062,11 @@ export function App() {
     const drafts = unfinishedByFolder.current;
     if (!hasTurns) drafts.set(draftFolder, activeSessionKey);
     else if (drafts.get(draftFolder) === activeSessionKey) drafts.delete(draftFolder);
+    try {
+      const storageKey = "pi-studio:unfinished:" + draftFolder;
+      if (!hasTurns) sessionStorage.setItem(storageKey, activeSessionKey);
+      else if (sessionStorage.getItem(storageKey) === activeSessionKey) sessionStorage.removeItem(storageKey);
+    } catch { /* optional */ }
   }, [activeSessionKey, draftFolder, hasTurns]);
 
   const acceptSessionSnapshot = useCallback((next: SessionSnapshot) => {
@@ -1078,14 +1130,8 @@ export function App() {
           return;
         }
         if (msg.type === "sessions_changed") {
-          if (!msg.locations || msg.locations.includes("active")) {
-            if (msg.projectId) void refreshSessionsList(msg.projectId);
-            else void refreshAllProjectsAndSessions();
-          }
-          if (viewedArchiveProjectRef.current && (!msg.projectId || msg.projectId === viewedArchiveProjectRef.current)
-            && (!msg.locations || msg.locations.some((location) => location !== "active"))) {
-            setArchiveRefreshSeq((n) => n + 1);
-          }
+          scheduleLibraryRefresh(msg.projectId ?? "", !msg.locations || msg.locations.includes("active"),
+            !msg.locations || msg.locations.some(location => location !== "active"), Boolean(msg.locations));
           return;
         }
         if (msg.type === "config_updated") {
@@ -1151,7 +1197,7 @@ export function App() {
       connection.abort();
       disconnect();
     };
-  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshAllProjectsAndSessions, refreshSessionsList, refreshQuotas, syncModelConfig]);
+  }, [authState, activeSessionKey, serviceStopped, currentProjectId, pushToast, refreshAllProjectsAndSessions, refreshSessionsList, refreshQuotas, syncModelConfig, scheduleLibraryRefresh]);
 
   const handleManualExchange = async (code: string) => {
     const res = await exchangeAuthCode(code);
@@ -1177,7 +1223,8 @@ export function App() {
   const navigateToSession = async (
     projectId: string,
     open: () => Promise<{ snapshot: SessionSnapshot }>,
-    errorMessage: string
+    errorMessage: string,
+    hit?: SessionTextMatch
   ) => {
     if (projectId !== currentProjectId && !confirmDiscardWorkbenchEdits()) return;
     const seq = ++navigationSeqRef.current;
@@ -1186,6 +1233,14 @@ export function App() {
       if (seq !== navigationSeqRef.current) return;
       hashSyncModeRef.current = "push";
       showSession(next);
+      if (hit) {
+        const users = next.turns.filter(t => !t.userMessage.kind || t.userMessage.kind === "user");
+        const contains = (t: (typeof users)[number]) => (hit.role === "user" ? t.userMessage.text : t.assistantText).includes(hit.excerpt);
+        const target = users.find(t => t.userMessage.timestamp === hit.userTimestamp && contains(t))
+          ?? (users[hit.userOrdinal] && contains(users[hit.userOrdinal]!) ? users[hit.userOrdinal] : users.find(contains));
+        if (target) setSearchJump({ sessionKey: next.sessionKey, turnId: target.id });
+        else pushToast(uiText("此命中不在当前可见的会话分支中。"), "info");
+      } else setSearchJump(null);
       returnToConversation();
       await refreshSessionsList(projectId);
     } catch (err) {
@@ -1214,8 +1269,9 @@ export function App() {
     return navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"));
   };
 
-  const handleResumeSession = (projectId: string, session: string | HistoricalSessionMeta) =>
-    navigateToSession(projectId, () => resumeProjectSession(projectId, session), uiText("恢复会话失败"));
+  const [searchJump, setSearchJump] = useState<{ sessionKey: string; turnId: string } | null>(null);
+  const handleResumeSession = (projectId: string, session: string | HistoricalSessionMeta, hit?: SessionTextMatch) =>
+    navigateToSession(projectId, () => resumeProjectSession(projectId, session), uiText("恢复会话失败"), hit);
 
   const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string) => {
     if (displayedSessionKey.current !== sessionKey || removedSessionKey.current === sessionKey) return;
@@ -1224,7 +1280,10 @@ export function App() {
   };
 
   const handleSessionMoved = (projectId: string, session: HistoricalSessionMeta, from: SessionLocation) => {
-    void refreshSessionsList(projectId);
+    if (connectionState !== "connected") void refreshSessionsList(projectId);
+    if (from === "active") setSessionsByProject(prev => ({
+      ...prev, [projectId]: (prev[projectId] ?? []).filter(item => item.filePath !== session.filePath)
+    }));
     if (from === "archive") {
       setToasts((prev) => prev.filter(({ archivedChat }) => !archivedChat
         || archivedChat.project.projectId !== projectId
@@ -2149,7 +2208,7 @@ export function App() {
         focusSearchSeq={focusSearchSeq}
         onSelectProject={(id) => void handleSelectProject(id)}
         onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
-        onResumeSession={(pid, session) => void handleResumeSession(pid, session)}
+        onResumeSession={(pid, session, hit) => void handleResumeSession(pid, session, hit)}
         onOpenSessionLibrary={openArchiveView}
         onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
@@ -2189,7 +2248,7 @@ export function App() {
           onClose={() => setDeleteDialog(undefined)}
           onDeleted={(session, from) => {
             handleSessionMoved(deleteDialog.project.projectId, session, from);
-            setArchiveRefreshSeq((n) => n + 1);
+            if (connectionState !== "connected") setArchiveRefreshSeq((n) => n + 1);
             pushToast(uiText("已删除会话"), "info");
           }}
         />
@@ -2325,6 +2384,8 @@ export function App() {
         ) : null}
 
         <TurnList
+          searchJump={searchJump}
+          key={snapshot.sessionKey}
           sessionKey={snapshot.sessionKey}
           scrollToBottomSeq={sendScrollSeq}
           projectName={currentProject?.name || snapshot.projectName}
@@ -2357,6 +2418,9 @@ export function App() {
         />
 
         <Composer
+          project={currentProject}
+          sessionFile={snapshot.sessionFile}
+          cwd={snapshot.cwd}
           sessionKey={snapshot.sessionKey}
           isStreaming={snapshot.isStreaming}
           isGeneratingImage={imageCommandRunning || Boolean(snapshot.extensionStatuses["pi-studio-image"])}
@@ -2509,6 +2573,7 @@ export function App() {
             onPointerDown={startResizeWorkbench}
           />
           <WorkbenchPane key={snapshot.projectId}
+            visible={workspaceView === "chat"}
             project={currentProject}
             snapshot={snapshot}
             onError={(message) => pushToast(message, "error")}

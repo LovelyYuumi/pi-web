@@ -75,6 +75,7 @@ export async function saveRawConfig(params: {
   projectId?: string | null;
   themeName?: string;
   rawText: string;
+  expectedRevision?: string;
   allowWarnings?: boolean;
 }): Promise<
   RawConfigPayload & {

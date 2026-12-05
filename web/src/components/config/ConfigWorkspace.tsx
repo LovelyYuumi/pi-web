@@ -140,7 +140,7 @@ export function ConfigWorkspace({
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector("dialog[open]:not(.askq-dock)")) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
       e.preventDefault();
       onClose();
     };
@@ -149,6 +149,11 @@ export function ConfigWorkspace({
   }, [open, onClose]);
 
   const activeProjectId = activeProject?.projectId ?? null;
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+  }, [activePanel]);
+
   const badgeSeqRef = useRef(0);
   const [visitedPanels, setVisitedPanels] = useState(() => new Set<ConfigPanelId>([activePanel]));
 
@@ -247,7 +252,7 @@ export function ConfigWorkspace({
           </div>
         </header>
 
-        <div class="cfg-scroll-body">
+        <div class="cfg-scroll-body" ref={scrollBodyRef}>
           {visitedPanels.has(activePanel) || open ? (
             <>
               <div hidden={activePanel !== "appearance"}>

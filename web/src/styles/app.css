@@ -1704,8 +1704,9 @@ button.overview-float-stat:disabled {
 
 .turn-deferred {
   content-visibility: auto;
-  contain-intrinsic-size: 180px;
+  contain-intrinsic-size: auto 180px;
 }
+.turn-summary-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Right-aligned user messages. */
 .turn-user-row {
@@ -5593,10 +5594,11 @@ dialog.modal-dialog::backdrop {
 .toast-stack {
   position: fixed;
   inset: auto;
-  top: 16px;
-  right: 18px;
+  inset-block-start: max(68px, calc(env(safe-area-inset-top) + 56px));
+  inset-inline: 0;
+  margin-inline: auto;
   z-index: 90;
-  margin: 0;
+  margin-block: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -5657,7 +5659,7 @@ dialog.modal-dialog::backdrop {
 }
 
 .toast-item {
-  pointer-events: auto;
+  pointer-events: none;
   padding: 10px 11px;
   border-radius: 12px;
   border: 1px solid var(--border-strong);
@@ -5730,6 +5732,7 @@ dialog.modal-dialog::backdrop {
 }
 
 .toast-actions > button {
+  pointer-events: auto;
   min-height: 28px;
   padding: 3px 8px;
   font-size: inherit;
@@ -5741,6 +5744,7 @@ dialog.modal-dialog::backdrop {
 }
 
 .toast-close-btn {
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -9704,4 +9708,45 @@ dialog.askq-dock[open] {
   color: var(--warn, #d97706);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.tree-search-status { padding: 5px 12px; font-size: 12px; color: var(--text-muted); }
+.tree-text-match {
+  display: block; width: calc(100% - 16px); margin: 2px 0 4px 16px; padding: 5px 8px;
+  border: 0; border-inline-start: 2px solid var(--border-color); background: transparent; color: var(--text-ink);
+  text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: inherit; font-size: 12px;
+}
+.tree-text-match:hover, .tree-text-match:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.tree-text-match span { font-weight: 600; }
+.wb-comment-line { background: transparent; border: 0; color: var(--text-ink); opacity: 1; font: inherit; cursor: pointer; }
+.wb-comment-line:is(:hover,:focus-visible) { color: var(--accent); background: var(--accent-soft); text-decoration: underline; }
+.wb-review-comments { display: grid; gap: 10px; padding: 12px; border-top: 1px solid var(--border-color); }
+.wb-review-note { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 5px; }
+.wb-review-note label { overflow-wrap: anywhere; font-size: 12px; }
+.wb-review-note code, .wb-review-note textarea, .wb-review-stale { grid-column: 1/-1; }
+.wb-review-stale { color: var(--warn); }
+.wb-review-note code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-muted); font-size: 12px; }
+.wb-review-note textarea {
+  width: 100%; resize: vertical; padding: 7px; border-radius: 6px; border: 1px solid var(--border-strong);
+  background: var(--bg-elevated); color: var(--text-ink); font: inherit;
+}
+.diff-hunk > .wb-line-no, .sidebar-new-hint { color: var(--text-ink); opacity: 1; }
+
+.turn-review-link { font: inherit; text-align: start; color: inherit; background: transparent; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.wb-diff-line.is-reference-line { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.wb-review-scroll { background: var(--code-bg); }
+.wb-review-scroll .wb-diff-viewer { min-height: 0; }
+.wb-review-comments { background: var(--bg-elevated); margin-top: 8px; }
+.wb-review-note-head { grid-column: 1/-1; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+@media (max-width: 760px) {
+  .app-shell > .main-pane, .app-shell > .workbench-pane, .app-shell.config-open > .config-ws-host, .app-shell > .archive-view-pane {
+    height: calc(100dvh - var(--notice-space, 0px));
+  }
+  .toast-stack, .toast-stack.has-archive-toast {
+    inset: auto 0 0; width: 100%; max-height: min(22dvh, 116px);
+    overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px max(4px, env(safe-area-inset-bottom));
+    gap: 3px; background: var(--bg-rail); border-block-start: 1px solid var(--border-color); pointer-events: auto;
+  }
+  .toast-stack .toast-item { flex-shrink: 0; padding: 4px 8px; border-radius: 6px; box-shadow: none; pointer-events: auto; }
 }

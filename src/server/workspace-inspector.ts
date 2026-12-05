@@ -7,7 +7,6 @@ import {
   existsSync,
   lstatSync,
   openSync,
-  readdirSync,
   readSync,
   realpathSync,
   statSync,
@@ -16,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
@@ -33,7 +33,7 @@ import type {
 
 const execFileAsync = promisify(execFile);
 
-const MAX_TREE_ENTRIES = 500;
+const TREE_PAGE_SIZE = 500;
 const MAX_PREVIEW_BYTES = 512 * 1024;
 export const MAX_EDIT_BYTES = MAX_PREVIEW_BYTES;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -201,57 +201,82 @@ function resolveConfinedGitRelPath(folderRoot: string, relPath: string): {
   };
 }
 
-export function listFolderTree(
-  folderId: string,
-  folderRoot: string,
-  relPath = "",
-  showHidden = false
-): WorkspaceTreeEntry[] {
+function isTreePathVisible(root: string, path: string, showHidden: boolean): boolean {
+  if (isBlockedSecretFile(path)) return false;
+  return relative(root, path).split(sep).every((part, index) =>
+    !IGNORED_TREE_NAMES.has(part) && (showHidden || !part.startsWith(".") || (index === 0 && part === GENERATED_IMAGE_DIRECTORY)));
+}
+
+async function treeChildren(folderId: string, root: string, directory: string, showHidden: boolean, signal?: AbortSignal): Promise<WorkspaceTreeEntry[]> {
+  const dir = await realpath(directory);
+  if (!isInsideRoot(root, dir)) throw new ForbiddenPathError("拒绝访问：路径越界");
+  if (!isTreePathVisible(root, dir, showHidden)) return [];
+  const children = await readdir(dir, { withFileTypes: true });
+  const entries: WorkspaceTreeEntry[] = [];
+  for (const child of children) {
+    signal?.throwIfAborted();
+    if (IGNORED_TREE_NAMES.has(child.name)) continue;
+    if (!showHidden && child.name.startsWith(".") && !(dir === root && child.name === GENERATED_IMAGE_DIRECTORY && child.isDirectory())) continue;
+    let path = join(dir, child.name);
+    if (isBlockedSecretFile(path)) continue;
+    let isDir = child.isDirectory();
+    if (child.isSymbolicLink()) {
+      try {
+        path = await realpath(path);
+        if (!isInsideRoot(root, path) || !isTreePathVisible(root, path, showHidden)) continue;
+        const info = await stat(path);
+        isDir = info.isDirectory();
+        if (!isDir && !info.isFile()) continue;
+      } catch { continue; }
+    } else if (!isDir && !child.isFile()) continue;
+    entries.push({ name: child.name, relPath: relative(root, path).split(sep).join("/"), folderId,
+      kind: isDir ? "dir" : "file", ext: !isDir ? extname(child.name).toLowerCase() || undefined : undefined });
+  }
+  return entries;
+}
+
+export async function listFolderTreePage(folderId: string, folderRoot: string, relPath: string, showHidden: boolean, offset: number, previousRevision: string | null) {
   const { rootReal, targetReal } = resolveConfinedPath(folderRoot, relPath);
-  const st = statSync(targetReal);
-  if (!st.isDirectory()) {
-    throw new Error("目标路径不是目录");
-  }
-
-  const entries = readdirSync(targetReal, { withFileTypes: true });
-  const results: WorkspaceTreeEntry[] = [];
-
-  for (const entry of entries) {
-    if (IGNORED_TREE_NAMES.has(entry.name)) continue;
-    const generatedImagesDir = targetReal === rootReal && entry.name === GENERATED_IMAGE_DIRECTORY && entry.isDirectory();
-    if (!showHidden && entry.name.startsWith(".") && !generatedImagesDir) continue;
-
-    const childPath = join(targetReal, entry.name);
-    let childReal: string;
-    let childStat;
+  const directory = await stat(targetReal, { bigint: true });
+  if (!directory.isDirectory()) throw new Error("目标路径不是目录");
+  const revision = [directory.dev, directory.ino, directory.mtimeNs, directory.ctimeNs].join(":");
+  const entries = await treeChildren(folderId, rootReal, targetReal, showHidden);
+  entries.sort((a, b) => a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) :
+    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
+  const start = previousRevision && revision !== previousRevision ? 0 : offset;
+  const page = entries.slice(start, start + TREE_PAGE_SIZE);
+  // Read sizes for the displayed page only. Names and kinds normally come directly from readdir.
+  await Promise.all(page.map(async entry => {
+    if (entry.kind !== "file") return;
     try {
-      childReal = realpathSync(childPath);
-      if (!isInsideRoot(rootReal, childReal)) continue;
-      childStat = statSync(childReal);
-    } catch {
-      continue;
+      const info = await lstat(join(rootReal, entry.relPath));
+      if (info.isFile()) entry.size = info.size;
+    } catch { /* Entry was moved while its directory was being listed. */ }
+  }));
+  return { entries: page, total: entries.length, revision, offset: start };
+}
+
+export async function searchFolderFiles(folderId: string, folderRoot: string, query: string, showHidden: boolean, signal: AbortSignal) {
+  const needle = query.trim().toLowerCase();
+  const entries: WorkspaceTreeEntry[] = [];
+  if (!needle) return { entries, truncated: false };
+  const root = await realpath(folderRoot);
+  const directories = [root];
+  const visited = new Set(directories);
+  for (let index = 0; index < directories.length; index++) {
+    signal.throwIfAborted();
+    const children = await treeChildren(folderId, root, directories[index]!, showHidden, signal).catch(() => { signal.throwIfAborted(); return []; });
+    for (const child of children) {
+      if (child.kind === "dir") {
+        const dir = join(root, child.relPath);
+        if (!visited.has(dir)) { visited.add(dir); directories.push(dir); }
+      } else if (child.relPath.toLowerCase().includes(needle) || child.name.toLowerCase().includes(needle)) {
+        if (entries.length === 100) return { entries, truncated: true };
+        entries.push(child);
+      }
     }
-
-    const kind: "dir" | "file" = childStat.isDirectory() ? "dir" : childStat.isFile() ? "file" : "file";
-    if (!childStat.isDirectory() && !childStat.isFile()) continue;
-
-    const childRel = relative(rootReal, childReal).split(sep).join("/");
-    results.push({
-      name: entry.name,
-      relPath: childRel,
-      folderId,
-      kind,
-      size: kind === "file" ? childStat.size : undefined,
-      ext: kind === "file" ? extname(entry.name).toLowerCase() || undefined : undefined
-    });
   }
-
-  results.sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-  });
-
-  return results.slice(0, MAX_TREE_ENTRIES);
+  return { entries, truncated: false };
 }
 
 function isRedactedConfigFile(absPath: string): boolean {
@@ -734,6 +759,9 @@ export async function getFolderGitDiff(
   relPath: string
 ): Promise<GitFileDiffResponse> {
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folderRoot, relPath);
+  if ([relPath, normalizedRel].some(isBlockedSecretFile)) {
+    throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
+  }
 
   const git = (args: string[]) => execFileAsync("git", ["--literal-pathspecs", ...args, "--", normalizedRel], {
     cwd: rootReal, timeout: 6000, maxBuffer: 2 * 1024 * 1024
@@ -755,7 +783,7 @@ export async function getFolderGitDiff(
   const [staged, unstaged] = await Promise.all([diff(true), diff(false)]);
   let combined = [staged.trimEnd(), unstaged.trimEnd()].filter(Boolean).join("\n\n");
   let isUntracked = false;
-  let isBinary = false;
+  let isBinary = /^Binary files .* differ$/m.test(combined);
 
   if (!combined && exists) {
     const others = await git(["ls-files", "--others", "--exclude-standard", "-z"]);

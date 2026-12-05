@@ -65,6 +65,30 @@ async function setupAuthedServer() {
 }
 
 describe("M2–M4 Config Workspace Control Plane API", () => {
+  it("rejects a stale JSON draft after saving core settings in the form", async () => {
+    const { server, agentDir, headers } = await setupAuthedServer();
+    const rawUrl = `${server.url}/api/config/raw`;
+    const read = async () => (await (await fetch(rawUrl + "?file=settings&scope=global", { headers })).json()) as { revision: string };
+    const first = await read();
+    expect(first.revision).toBe("missing");
+    const patched = await fetch(`${server.url}/api/config/settings`, {
+      method: "PUT", headers, body: JSON.stringify({ scope: "global", patch: { bashTimeout: 123 } })
+    });
+    expect(patched.status).toBe(200);
+    const save = (expectedRevision: string, raw: Record<string, unknown>) => fetch(rawUrl, {
+      method: "PUT", headers,
+      body: JSON.stringify({ file: "settings", scope: "global", rawText: JSON.stringify(raw), expectedRevision })
+    });
+    expect((await save(first.revision, { retry: { maxRetries: 2 } })).status).toBe(409);
+    const onDisk = () => JSON.parse(fs.readFileSync(path.join(agentDir, "settings.json"), "utf8"));
+    expect(onDisk()).toEqual({ bashTimeout: 123 });
+    const updated = await read();
+    expect(updated.revision).not.toBe(first.revision);
+    const merged = { bashTimeout: 123, retry: { maxRetries: 2 } };
+    expect((await save(updated.revision, merged)).status).toBe(200);
+    expect(onDisk()).toEqual(merged);
+  });
+
   it("hot-reloads nested Skills for projects registered after the server starts", async () => {
     const { server, tmp, cookie, headers } = await setupAuthedServer();
     const cwd = path.join(tmp, "new-project");

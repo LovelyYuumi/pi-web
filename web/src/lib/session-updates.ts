@@ -38,6 +38,16 @@ export function applySessionEvent(current: SessionSnapshot | null, event: WsServ
   }
   const seq = event.seq;
   switch (event.type) {
+    case "thinking_delta": {
+      const index = indexOfTurn(current.turns, event.turnId);
+      const turn = current.turns[index];
+      if (!turn) return { ...current, seq };
+      const thinkingBlocks = turn.thinkingBlocks.map(block => block.index === event.blockIndex
+        ? { ...block, text: block.text + event.delta } : block);
+      const turns = current.turns.slice();
+      turns[index] = { ...turn, thinkingBlocks };
+      return { ...current, seq, turns };
+    }
     case "turn_delta": {
       const index = indexOfTurn(current.turns, event.turnId);
       if (index < 0) return { ...current, seq };

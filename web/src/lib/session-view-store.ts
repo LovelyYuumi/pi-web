@@ -74,7 +74,7 @@ export class SessionViewStore {
     const runningUpdate = event.type === "turn_upsert" && event.turn.status === "running"
       && current?.isStreaming && event.isStreaming && event.statusLabel === current.statusLabel
       && event.isCompacting === current.isCompacting && event.isRetrying === current.isRetrying;
-    if (event.type !== "turn_delta" && !runningUpdate) {
+    if (event.type !== "turn_delta" && event.type !== "thinking_delta" && !runningUpdate) {
       this.setSnapshot(next);
       return;
     }

@@ -1,3 +1,4 @@
+import { useSessionSearch } from "../lib/use-session-search";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   HistoricalSessionMeta,
@@ -132,6 +133,8 @@ export function SessionArchiveView({
 
   const effectiveFolderFilter = folderFilter && folderNames.includes(folderFilter) ? folderFilter : "";
 
+  const bodyMatches = useSessionSearch([project.projectId], query.trim(), library, "archive")?.byProject.get(project.projectId);
+  const matchedText = (s: HistoricalSessionMeta) => bodyMatches?.find(hit => hit.filePath === s.filePath)?.excerpt;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return archived.filter(({ session }) => {
@@ -139,11 +142,11 @@ export function SessionArchiveView({
       if (!q) return true;
       return (
         (session.name && session.name.toLowerCase().includes(q)) ||
-        session.firstMessage.toLowerCase().includes(q) ||
+        session.firstMessage.toLowerCase().includes(q) || Boolean(matchedText(session)) ||
         (session.folderName && session.folderName.toLowerCase().includes(q))
       );
     });
-  }, [archived, effectiveFolderFilter, query]);
+  }, [archived, effectiveFolderFilter, query, bodyMatches]);
 
   const handleRestore = async ({ session, from }: ArchivedEntry) => {
     if (restoringPath) return;
@@ -286,7 +289,7 @@ export function SessionArchiveView({
                   <div key={session.filePath} class="archive-row" role="listitem">
                     <div class="archive-row-main">
                       <div class="archive-row-title">{title}</div>
-                      {showPreview ? (
+                      {matchedText(session) ? <div class="archive-row-preview">{matchedText(session)}</div> : showPreview ? (
                         <div class="archive-row-preview">{session.firstMessage}</div>
                       ) : null}
                       <div class="archive-row-meta">

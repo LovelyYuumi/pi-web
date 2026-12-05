@@ -1,5 +1,5 @@
 import type { ComponentChildren, ComponentProps } from "preact";
-import { memo, useSyncExternalStore } from "preact/compat";
+import { flushSync, memo, useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, TurnFileChangeSummary } from "@shared/types";
@@ -11,6 +11,7 @@ import type { AnswerLink } from "../lib/answer-links";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 
 interface TurnListProps {
+  searchJump?: { sessionKey: string; turnId: string } | null;
   sessionKey: string;
   scrollToBottomSeq?: number;
   projectName: string;
@@ -66,6 +67,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
 }
 
 export function TurnList({
+  searchJump,
   sessionKey,
   scrollToBottomSeq = 0,
   projectName,
@@ -89,6 +91,36 @@ export function TurnList({
   const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
+  const deferHistory = turns.length >= 48 && typeof IntersectionObserver !== "undefined";
+  const hydrate = useCallback((ids: string[]) => {
+    setHydrated(prev => ids.every(id => prev.has(id)) ? prev : new Set([...prev, ...ids]));
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    if (!deferHistory || !root) return;
+    const observer = new IntersectionObserver(entries => {
+      const ids = entries.filter(entry => entry.isIntersecting).map(entry => (entry.target as HTMLElement).dataset.turnId!);
+      if (ids.length) hydrate(ids);
+      for (const entry of entries) if (entry.isIntersecting) observer.unobserve(entry.target);
+    }, { root, rootMargin: "400px 0px" });
+    for (const el of root.querySelectorAll("[data-deferred-turn]")) observer.observe(el);
+    // Native Find, print and transcript-wide selection need the complete semantic Markdown.
+    const revealAll = () => flushSync(() => hydrate(Array.from(root.querySelectorAll<HTMLElement>("[data-deferred-turn]"), el => el.dataset.turnId!)));
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "f" || (key === "a" && !(event.target instanceof HTMLElement && event.target.closest("input,textarea,[contenteditable]")))) revealAll();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("beforeprint", revealAll);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("beforeprint", revealAll);
+    };
+  }, [sessionKey, turns.length, deferHistory, hydrate]);
   const nearBottomRef = useRef(true);
   const userScrolledUpRef = useRef(false);
   const sendPinUntilRef = useRef(0);
@@ -279,6 +311,14 @@ export function TurnList({
     const el = scrollRef.current;
     if (!el) return;
     const findTarget = () => el.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
+    const column = el.firstElementChild;
+    const anchor = findTarget();
+    if (column && anchor && column.querySelector("[data-deferred-turn]")) {
+      // Resolve neighbouring heights before measuring the destination of a long jump.
+      const siblings = Array.from(column.children) as HTMLElement[];
+      const index = siblings.indexOf(anchor);
+      flushSync(() => hydrate(siblings.slice(Math.max(0, index - 12), index + 13).map(row => row.dataset.turnId!)));
+    }
     const target = findTarget();
     if (!target) return;
 
@@ -298,6 +338,7 @@ export function TurnList({
 
     const nextTop = computeTop(target);
     await scrollToAsync(el, nextTop);
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
     if (seq !== jumpSeqRef.current) return;
 
     // Re-check once after settle in case `content-visibility: auto` changed intrinsic height mid-scroll
@@ -327,6 +368,16 @@ export function TurnList({
       highlightTimerRef.current = null;
     }, 1100);
   }, []);
+
+  useEffect(() => {
+    if (searchJump?.sessionKey === sessionKey) void jumpToTurn(searchJump.turnId);
+  }, [searchJump, sessionKey, jumpToTurn]);
+
+  const expandForKeyboard = (id: string) => {
+    flushSync(() => hydrate([id]));
+    const card = scrollRef.current?.querySelector<HTMLElement>('[data-turn-id="' + CSS.escape(id) + '"]');
+    card?.querySelector<HTMLElement>("button:not(:disabled),a[href],summary")?.focus({ preventScroll: true });
+  };
 
   const deferCutoff = Math.max(0, turns.length - 6);
   const showRail = railAllowed && turns.length >= 2;
@@ -390,7 +441,14 @@ export function TurnList({
               </h1>
             </section>
           ) : (
-            turns.map((turn, idx) => (
+            turns.map((turn, idx) => deferHistory && idx < deferCutoff && !hydrated.has(turn.id) ? (
+              <article key={sessionKey + ":" + turn.id} class="turn-card turn-deferred turn-summary"
+                data-turn-id={turn.id} data-deferred-turn="" aria-label={uiText("对话轮次")}>
+                <div class="turn-summary-text">{turn.userMessage.text}</div>
+                <div class="turn-summary-text">{turn.assistantText}</div>
+                <button type="button" class="btn-ghost-sm" onFocus={() => expandForKeyboard(turn.id)} onClick={() => expandForKeyboard(turn.id)}>{uiText("展开第 {0} 轮", idx + 1)}</button>
+              </article>
+            ) : (
               <LiveTurnItem
                 key={sessionKey + ":" + turn.id}
                 sessionView={sessionView}
@@ -399,7 +457,7 @@ export function TurnList({
                 projectFolders={projectFolders}
                 sessionKey={sessionKey}
                 turn={turn}
-                deferOffscreen={idx < deferCutoff}
+                deferOffscreen={!deferHistory && idx < deferCutoff}
                 highlighted={turn.id === highlightedTurnId}
                 cancellingSubagentId={cancellingSubagentId}
                 onOpenFile={onOpenFile}

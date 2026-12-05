@@ -127,7 +127,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "core",
     label: "核心参数",
     subtitle: "工具集、Codemode、上下文压缩、重试与网络代理",
-    keywords: "settings.json compaction retry codemode proxy tools timeout 核心 参数 代理 重试",
+    keywords: "settings.json compaction reserveTokens keepRecentTokens branchSummary maxRetries defaultTools httpProxy streamingBehavior retry codemode proxy tools timeout 核心 参数 代理 重试",
     scopeMode: "dual-scope"
   },
   {
@@ -151,7 +151,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "ecosystem",
     label: "包与扩展",
     subtitle: "安装/更新 Pi 包、开关 builtin:*、筛选资源并配置第三方 Agent",
-    keywords: "packages npm git builtin codemode tool-search third-party agents 扩展 包",
+    keywords: "packages npm git builtin codemode tool-search third-party agents Qoder Antigravity ACP 第三方 Agent 扩展 包",
     scopeMode: "dual-scope"
   },
   {

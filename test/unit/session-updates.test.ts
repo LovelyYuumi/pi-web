@@ -187,3 +187,13 @@ describe("streaming view notifications", () => {
     expect(store.getTurnAt("b", 1)).toBeUndefined();
   });
 });
+
+it("applies a thinking delta once to the selected block without touching answer text or the prior snapshot", () => {
+  const turn = { ...current.turns[0]!, thinkingBlocks: [{ index: 2, text: "x" }, { index: 5, text: "y" }] };
+  const before = { ...current, turns: [turn] };
+  const event = { type: "thinking_delta", sessionKey: current.sessionKey, seq: current.seq + 1, turnId: turn.id, blockIndex: 5, delta: "z" } as const;
+  const after = applySessionEvent(before, event)!;
+  expect(after.turns[0]).toMatchObject({ assistantText: turn.assistantText, thinkingBlocks: [{ text: "x" }, { text: "yz" }] });
+  expect(before.turns[0]!.thinkingBlocks[1]!.text).toBe("y");
+  expect(applySessionEvent(after, event)).toBe(after);
+});

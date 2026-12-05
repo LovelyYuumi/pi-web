@@ -35,6 +35,7 @@ import type {
   WebToolsStatus,
   WorkspaceFilePreview,
   WorkspaceTreeEntry,
+  SessionTextMatch,
   WsServerMessage,
   WsTerminalServerMessage
 } from "@shared/types";
@@ -166,6 +167,11 @@ export function fetchSessionLibrary(projectId: string, signal?: AbortSignal): Pr
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, { signal });
 }
 
+export function findSessionText(projectId: string, q: string, signal: AbortSignal, location = "active") {
+  const params = new URLSearchParams({ q, location });
+  return apiFetch<{ matches: SessionTextMatch[]; truncated: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/sessions/search?${params}`, { signal });
+}
+
 export function manageSession(projectId: string, session: HistoricalSessionMeta, from: SessionLocation, action: SessionLibraryAction): Promise<SessionLibrary> {
   const { folderId, sessionId, fileName } = session;
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, {
@@ -240,14 +246,23 @@ export function fetchProjectTree(
   projectId: string,
   folderId?: string,
   relPath = "",
-  showHidden = false
-): Promise<{ folderId: string; relPath: string; entries: WorkspaceTreeEntry[] }> {
+  showHidden = false,
+  offset = 0,
+  revision?: string
+): Promise<{ folderId: string; relPath: string; entries: WorkspaceTreeEntry[]; total?: number; offset?: number; revision?: string }> {
   const params = new URLSearchParams();
+  if (offset) params.set("offset", String(offset));
+  if (offset && revision) params.set("revision", revision);
   if (folderId) params.set("folderId", folderId);
   if (relPath) params.set("relPath", relPath);
   if (showHidden) params.set("showHidden", "1");
   const qs = params.toString();
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/tree${qs ? `?${qs}` : ""}`);
+}
+
+export function findProjectFiles(projectId: string, folderId: string, q: string, hidden: boolean, signal: AbortSignal) {
+  const params = new URLSearchParams({ folderId, q, showHidden: hidden ? "1" : "0" });
+  return apiFetch<{ entries: WorkspaceTreeEntry[]; truncated: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/tree?${params}`, { signal });
 }
 
 export function fetchProjectFile(
@@ -818,7 +833,9 @@ export function connectSessionWs(
     if (closedByCaller) return;
     handlers.onConnectionChange("connecting");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${proto}//${location.host}/ws?sessionKey=${encodeURIComponent(sessionKey)}`);
+    ws = new WebSocket(`${proto}//${location.host}/ws?sessionKey=${encodeURIComponent(sessionKey)}&thinkingDelta=1`);
+    let revision: number | undefined;
+    let awaitingSnapshot = false;
 
     ws.onopen = () => {
       backoffMs = 500;
@@ -833,6 +850,18 @@ export function connectSessionWs(
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data)) as WsServerMessage;
+        if (msg.type === "snapshot") {
+          revision = msg.snapshot.seq;
+          awaitingSnapshot = false;
+        } else if ("seq" in msg && msg.sessionKey === sessionKey) {
+          if (awaitingSnapshot) return;
+          if ((msg.type === "thinking_delta" || msg.type === "turn_delta") && revision !== undefined && msg.seq > revision + 1) {
+            awaitingSnapshot = true;
+            ws?.send(JSON.stringify({ type: "resync" }));
+            return;
+          }
+          revision = Math.max(revision ?? 0, msg.seq);
+        }
         handlers.onMessage(msg);
       } catch {
         // ignore malformed message

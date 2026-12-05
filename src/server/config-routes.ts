@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConfigScope, DefaultProjectTrust, McpImportApplyItem, ThinkingLevel } from "../shared/types.js";
 import { deleteAgentRole, listAgentRoles, upsertAgentRole } from "../pi/agents-store.js";
-import { patchScopedSettings, readDualScopeSettings, readRawConfig, writeRawConfig } from "../pi/config-store.js";
+import { patchScopedSettings, readDualScopeSettings, readRawConfig, RawConfigConflictError, writeRawConfig } from "../pi/config-store.js";
 import { listContextFiles, readContextFile, writeContextFile } from "../pi/context-files.js";
 import { applyMcpImport, scanExternalMcpConfigs } from "../pi/mcp-importer.js";
 import {
@@ -184,17 +184,25 @@ async function dispatchConfigRoute(
     const rawText = typeof body.rawText === "string" ? body.rawText : "";
     const themeName = typeof body.themeName === "string" ? body.themeName : undefined;
     const allowWarnings = Boolean(body.allowWarnings);
-    const result = writeRawConfig({
-      file,
-      scope,
-      agentDirOverride,
-      projectCwd,
-      themeName,
-      rawText,
-      allowWarnings,
-      piBin: ctx.piBin,
-      piVersion: ctx.piVersion
-    });
+    let result;
+    try {
+      result = writeRawConfig({
+        file,
+        scope,
+        agentDirOverride,
+        projectCwd,
+        themeName,
+        rawText,
+        expectedRevision: typeof body.expectedRevision === "string" ? body.expectedRevision : undefined,
+        allowWarnings,
+        piBin: ctx.piBin,
+        piVersion: ctx.piVersion
+      });
+    } catch (err) {
+      if (!(err instanceof RawConfigConflictError)) throw err;
+      ctx.sendJson(res, 409, { error: err.message });
+      return true;
+    }
     if (!result.saved) {
       ctx.sendJson(res, 422, result.payload);
       return true;

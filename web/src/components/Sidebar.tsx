@@ -1,6 +1,7 @@
 import { uiText, currentLanguage, type Language } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { HistoricalSessionMeta, RegisteredProject } from "@shared/types";
+import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch } from "@shared/types";
+import { useSessionSearch } from "../lib/use-session-search";
 import { formatShortcutHint } from "../lib/shortcuts";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
@@ -33,7 +34,7 @@ interface SidebarProps {
   focusSearchSeq?: number;
   onSelectProject: (projectId: string) => void;
   onNewSession: (projectId?: string, folderId?: string) => void;
-  onResumeSession: (projectId: string, session: HistoricalSessionMeta) => void;
+  onResumeSession: (projectId: string, session: HistoricalSessionMeta, hit?: SessionTextMatch) => void;
   onOpenSessionLibrary: (project: RegisteredProject) => void;
   onSessionAction: (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => Promise<void>;
   onRefreshAll: () => void;
@@ -95,6 +96,8 @@ export function Sidebar({
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
+  const [limits, setLimits] = useState<Record<string, number>>({});
+  const treeScroll = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const drawerRef = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -120,6 +123,12 @@ export function Sidebar({
   }, [currentProjectId]);
 
   const trimmedQuery = query.trim().toLowerCase();
+  const extend = (id: string, shown: number) => setLimits(prev =>
+    (prev[id] ?? 0) > shown ? prev : { ...prev, [id]: shown + 64 });
+
+  const bodyResults = useSessionSearch(projects.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, sessionsByProject);
+  const matchesFor = (projectId: string, session: HistoricalSessionMeta) =>
+    bodyResults?.byProject.get(projectId)?.filter(hit => hit.filePath === session.filePath);
 
   const filteredTree = useMemo(() => {
     return projects
@@ -132,7 +141,7 @@ export function Sidebar({
           project.name.toLowerCase().includes(trimmedQuery) ||
           project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery));
         const matchingSessions = list.filter((s) => {
-          return [s.name, s.firstMessage, s.folderName].some((field) =>
+          return Boolean(matchesFor(project.projectId, s)?.length) || [s.name, s.firstMessage, s.folderName].some((field) =>
             field?.toLowerCase().includes(trimmedQuery)
           );
         });
@@ -143,7 +152,21 @@ export function Sidebar({
         };
       })
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
-  }, [projects, sessionsByProject, trimmedQuery]);
+  }, [projects, sessionsByProject, trimmedQuery, bodyResults]);
+
+  useEffect(() => {
+    if (!treeScroll.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const more = entry.target as HTMLButtonElement;
+        extend(more.dataset.moreProject!, Number(more.dataset.shown));
+        observer.unobserve(more);
+      }
+    }, { root: treeScroll.current, rootMargin: "160px" });
+    for (const button of treeScroll.current.querySelectorAll("[data-more-project]")) observer.observe(button);
+    return () => observer.disconnect();
+  }, [filteredTree, limits, expanded, currentProjectId, open]);
 
   const toggleProjectExpand = (projectId: string) => {
     setExpanded((prev) => {
@@ -252,7 +275,9 @@ export function Sidebar({
         </div>
       </div>
 
-      <div class="project-tree-scroll">
+      <div class="project-tree-scroll" ref={treeScroll}>
+        {trimmedQuery && <div class="tree-search-status" role="status">{!bodyResults ? uiText("正在搜索正文…") :
+          bodyResults.failed ? uiText("部分会话正文暂不可用") : bodyResults.truncated ? uiText("匹配较多，请细化关键词") : uiText("已搜索会话正文")}</div>}
         {filteredTree.length === 0 ? (
           <div class="session-empty-hint">
             {trimmedQuery ? uiText("没有匹配的项目或会话。") : uiText("暂无项目，点击右上角文件夹图标添加本地项目。")}
@@ -260,6 +285,8 @@ export function Sidebar({
         ) : (
           filteredTree.map(({ project, sessions }) => {
             const isActiveProject = project.projectId === currentProjectId;
+            const activeIndex = isActiveProject ? sessions.findIndex(s => activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey) : -1;
+            const shown = sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
             const isOpen = trimmedQuery ? true : (expanded[project.projectId] ?? isActiveProject);
             const isMultiFolder = project.folders.length > 1;
             const hasActiveHistoryChild =
@@ -346,7 +373,7 @@ export function Sidebar({
                     ) : sessions.length === 0 ? (
                       <div class="tree-session-empty">{uiText("尚无历史会话")}</div>
                     ) : (
-                      sessions.map((s) => {
+                      sessions.slice(0, shown).map((s) => {
                         const isCurrentSession = project.projectId === currentProjectId && (activeSessionFile
                           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
                         const title = s.name || s.firstMessage || uiText("未命名会话");
@@ -358,12 +385,14 @@ export function Sidebar({
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
 
+                        const hits = matchesFor(project.projectId, s);
                         return (
+                          <div key={s.filePath}>
                           <div class={isCurrentSession ? "tree-session-row is-current" : "tree-session-row"} key={s.filePath}>
                             <button
                               type="button"
                               class="tree-session-item"
-                              onClick={() => onResumeSession(project.projectId, s)}
+                              onClick={() => onResumeSession(project.projectId, s, hits?.[0])}
                               aria-current={isCurrentSession ? "page" : undefined}
                               data-tooltip={`${title}\n${statusLabel}`}
                             >
@@ -386,9 +415,18 @@ export function Sidebar({
                               loadAction={loaded ? (canUnload ? "unload" : undefined) : "load"}
                               onAction={(action) => onSessionAction(project, s, action)} />
                           </div>
+                          {hits?.map((hit, index) => <button type="button" class="tree-text-match" key={index}
+                            onClick={() => onResumeSession(project.projectId, s, hit)}>
+                            <span>{uiText("第 {0} 轮", hit.userOrdinal + 1)}</span> {hit.excerpt}
+                          </button>)}
+                          </div>
                         );
                       })
                     )}
+                    {shown < sessions.length && <button class="btn-ghost-sm" type="button" data-more-project={project.projectId}
+                      data-shown={shown} onClick={() => extend(project.projectId, shown)}>
+                      {uiText("更多会话（{0}/{1}）", shown, sessions.length)}
+                    </button>}
                   </div>
                 ) : null}
               </div>

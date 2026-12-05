@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, RawConfigPayload } from "@shared/types";
 
 type SchemaValidationIssue = RawConfigPayload["errors"][number];
 import { fetchRawConfig, saveRawConfig } from "../../lib/config-api";
+import { ApiError } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
 import { DirtySaveBar } from "./SettingControls";
@@ -18,6 +19,7 @@ interface SchemaJsonEditorProps {
   configRevision?: number;
   lastConfigResource?: string;
   onSaved?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onNotify: NotifyFn;
 }
 
@@ -30,6 +32,7 @@ export function SchemaJsonEditor({
   configRevision = 0,
   lastConfigResource,
   onSaved,
+  onDirtyChange,
   onNotify
 }: SchemaJsonEditorProps) {
   const [payload, setPayload] = useState<RawConfigPayload | null>(null);
@@ -40,6 +43,7 @@ export function SchemaJsonEditor({
   const [errors, setErrors] = useState<SchemaValidationIssue[]>([]);
   const [warnings, setWarnings] = useState<SchemaValidationIssue[]>([]);
   const [errorMsg, setErrorMsg] = useState("");
+  useLayoutEffect(() => onDirtyChange?.(dirty), [dirty]);
   const loadSeqRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -83,6 +87,7 @@ export function SchemaJsonEditor({
   });
 
   const handleSave = async (allowWarnings = false) => {
+    if (!payload || saving) return;
     setSaving(true);
     setErrorMsg("");
     try {
@@ -101,12 +106,13 @@ export function SchemaJsonEditor({
         projectId,
         themeName,
         rawText: text,
+        expectedRevision: payload.revision,
         allowWarnings
       });
-      setPayload(res);
       setErrors(res.errors || []);
       setWarnings(res.warnings || []);
       if (res.saved) {
+        setPayload(res);
         setText(res.rawText);
         setDirty(false);
         onNotify(
@@ -118,7 +124,9 @@ export function SchemaJsonEditor({
         onSaved?.();
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : uiText("保存失败"));
+      setErrorMsg(err instanceof ApiError && err.status === 409
+        ? uiText("配置文件已在磁盘上更新。请复制草稿，重新读取后合并更改。")
+        : err instanceof Error ? err.message : uiText("保存失败"));
     } finally {
       setSaving(false);
     }

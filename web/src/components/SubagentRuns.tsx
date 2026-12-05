@@ -19,7 +19,7 @@ function formatElapsed(startMs: number, endMs?: number, nowMs = Date.now()): str
   return `${m}m ${s}s`;
 }
 
-function statusLabel(status: SubagentRunSummary["status"]): string {
+export function subagentStatusLabel(status: SubagentRunSummary["status"]): string {
   switch (status) {
     case "queued":
       return uiText("排队中");
@@ -78,7 +78,7 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
                   <span class="subagent-role-badge">{run.role}</span>
                   {run.model ? <span class="subagent-model-chip">{run.model}</span> : null}
                   <span class="subagent-meta-right">
-                    <span>{statusLabel(run.status)}</span>
+                    <span>{subagentStatusLabel(run.status)}</span>
                     <span>· {formatElapsed(run.startedAt, run.endedAt, nowMs)}</span>
                     {run.toolCount > 0 ? <span>· {uiText("{0} 工具", run.toolCount)}</span> : null}
                     <ChevronRightIcon size={12} />

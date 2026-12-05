@@ -1,3 +1,4 @@
+import { DiffComments, useDiffComments, type DiffCommentsState, type ReviewComment } from "./DiffComments";
 import { serverText, uiText, useLanguage } from "../lib/i18n";
 import {
   deriveSessionFileChanges,
@@ -12,6 +13,7 @@ import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
 import { memo } from "preact/compat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { subagentStatusLabel } from "./SubagentRuns";
 import type {
   GitChangedFile,
   GitFileDiffResponse,
@@ -34,6 +36,7 @@ import {
   fetchProjectGit,
   fetchProjectGitDiff,
   fetchProjectTree,
+  findProjectFiles,
   fetchSessionFileDiff,
   fetchSubagentDetail,
   fetchTurnFileDiff,
@@ -129,6 +132,7 @@ function getTabFileTarget(tab: WorkbenchTab | undefined, projectId?: string): Fi
 }
 
 interface WorkbenchPaneProps {
+  visible: boolean;
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
   onError: (message: string) => void;
@@ -189,6 +193,59 @@ function formatBytes(n?: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+const SOURCE_CHUNK_LINES = 64;
+
+function SourceLines({ file, line }: { file: WorkspaceFilePreview; line?: number }) {
+  const viewer = useRef<HTMLDivElement>(null);
+  const target = useRef<HTMLDivElement>(null);
+  const lines = useMemo(() => (file.content ?? "").split("\n"), [file.content]);
+  const chunks = useMemo(() => {
+    const result: string[][] = [];
+    for (let i = 0; i < lines.length; i += SOURCE_CHUNK_LINES) result.push(lines.slice(i, i + SOURCE_CHUNK_LINES));
+    return result;
+  }, [lines]);
+  const wrap = file.kind === "markdown";
+  const defer = !wrap && chunks.length > 6 && typeof IntersectionObserver !== "undefined";
+  const [visible, setVisible] = useState(() => new Set([0]));
+  useEffect(() => {
+    const el = viewer.current;
+    if (!el || !defer) return;
+    const observer = new IntersectionObserver(changes => {
+      setVisible(before => {
+        const next = new Set(before);
+        const selection = window.getSelection();
+        for (const entry of changes) {
+          const index = Number((entry.target as HTMLElement).dataset.chunk);
+          if (selection?.rangeCount && !selection.isCollapsed && selection.containsNode(entry.target, true)) continue;
+          if (entry.isIntersecting) next.add(index);
+          else next.delete(index);
+        }
+        return next.size === before.size && [...next].every(id => before.has(id)) ? before : next;
+      });
+    }, { root: el.closest(".wb-preview-scroll"), rootMargin: "320px 0px" });
+    for (const node of el.children) observer.observe(node);
+    return () => observer.disconnect();
+  }, [chunks, defer]);
+  useEffect(() => {
+    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [file, line]);
+  return <div ref={viewer} class={wrap ? "wb-code-viewer is-wrap" : "wb-code-viewer"} role="region" aria-label={file.name} data-line-count={lines.length}>
+    {chunks.map((chunk, index) => {
+      const first = index * SOURCE_CHUNK_LINES + 1;
+      const detailed = !defer || visible.has(index) || (line !== undefined && line >= first && line < first + chunk.length);
+      return <div key={first} data-chunk={index}>{detailed ? chunk.map((text, offset) => {
+        const number = first + offset;
+        return <div key={number} ref={line === number ? target : undefined} class={line === number ? "wb-code-line is-reference-line" : "wb-code-line"}>
+          <span class="wb-line-no">{number}</span><span class="wb-line-code">{renderSyntaxLine(text, file.language)}</span>
+        </div>;
+      }) : <div class="wb-code-line wb-source-plain">
+        <span class="wb-line-no" aria-hidden="true">{chunk.map((_, n) => first + n).join("\n")}</span>
+        <span class="wb-line-code">{chunk.join("\n")}</span>
+      </div>}</div>;
+    })}
+  </div>;
+}
+
 const FilePreview = memo(function FilePreview({
   file,
   sourceMode,
@@ -201,10 +258,6 @@ const FilePreview = memo(function FilePreview({
   onPreviewImages?: WorkbenchPaneProps["onPreviewImages"];
 }) {
   useLanguage();
-  const target = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [file, line, sourceMode]);
   return (
     <div class="wb-preview-scroll">
       {file.truncated ? (
@@ -238,14 +291,7 @@ const FilePreview = memo(function FilePreview({
           <SafeMarkdown text={file.content || ""} />
         </div>
       ) : (
-        <div class={file.kind === "markdown" ? "wb-code-viewer is-wrap" : "wb-code-viewer"} role="region" aria-label={file.name}>
-          {(file.content || "").split("\n").map((text, i) => (
-            <div key={i} ref={line === i + 1 ? target : undefined} class={`wb-code-line${line === i + 1 ? " is-reference-line" : ""}`}>
-              <span class="wb-line-no">{i + 1}</span>
-              <span class="wb-line-code">{renderSyntaxLine(text, file.language)}</span>
-            </div>
-          ))}
-        </div>
+        <SourceLines file={file} line={line} />
       )}
     </div>
   );
@@ -502,18 +548,37 @@ function ExternalBoundaryNotice({
 }
 
 const DiffPreview = memo(function DiffPreview({
-  diff,
+  diff, path, source, review, verify, onAdd, oldLine,
   note,
   emptyMessage
 }: {
   diff: { diff: string; isBinary: boolean; truncated?: boolean };
+  path: string;
+  source: string;
+  oldLine?: number;
+  review: DiffCommentsState;
+  verify: (notes: ReviewComment[]) => Promise<Map<string, "changed" | "unavailable">>;
+  onAdd?: (message: string) => void;
   note?: string;
   emptyMessage?: string;
 }) {
   useLanguage();
   const lines = useMemo(() => (diff.diff.trim() ? parseDiffLines(diff.diff) : []), [diff.diff]);
+  const referenceRow = useRef<HTMLDivElement>(null);
+  useEffect(() => { referenceRow.current?.scrollIntoView({ block: "center" }); }, [diff, oldLine]);
+  const lineNumber = (row: ParsedDiffLine, side: "old" | "new") => {
+    const n = side === "old" ? row.oldNo : row.newNo;
+    const cls = "wb-line-no " + (side === "old" ? "wb-diff-old-no" : "wb-diff-new-no");
+    if (!onAdd || !/^\d+$/.test(n)) return <span class={cls}>{n}</span>;
+    return <button type="button" class={cls + " wb-comment-line"}
+      aria-label={uiText(side === "old" ? "批注旧版第 {0} 行" : "批注新版第 {0} 行", n)}
+      data-tooltip={uiText("添加行批注")} onClick={() => {
+        const id = review.select({ path, source, side, line: n, code: row.text });
+        requestAnimationFrame(() => document.getElementById("review-" + id)?.focus());
+      }}>{n}</button>;
+  };
   return (
-    <div class="wb-preview-scroll">
+    <div class="wb-preview-scroll wb-review-scroll">
       {note ? <div class="wb-truncation-note">{note}</div> : null}
       {diff.truncated ? (
         <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div>
@@ -527,19 +592,24 @@ const DiffPreview = memo(function DiffPreview({
       ) : (
         <div class="wb-diff-viewer">
           {lines.map((row, idx) => (
-            <div key={idx} class={`wb-diff-line ${row.cls}`}>
-              <span class="wb-line-no wb-diff-old-no">{row.oldNo}</span>
-              <span class="wb-line-no wb-diff-new-no">{row.newNo}</span>
+            <div key={idx} ref={oldLine && row.oldNo === String(oldLine) ? referenceRow : undefined}
+              class={`wb-diff-line ${row.cls}${oldLine && row.oldNo === String(oldLine) ? " is-reference-line" : ""}`}>
+              {lineNumber(row, "old")}
+              {lineNumber(row, "new")}
               <span class="wb-line-code">{row.text || "\u00A0"}</span>
             </div>
           ))}
         </div>
       )}
+      {onAdd && <DiffComments key={path + source} state={review} verify={verify} onAdd={onAdd} isStale={note =>
+        note.source === source && note.path === path && !lines.some(row =>
+          (note.side === "old" ? row.oldNo : row.newNo) === note.line && row.text === note.code)} />}
     </div>
   );
 });
 
 export function WorkbenchPane({
+  visible,
   project,
   snapshot,
   onError,
@@ -567,6 +637,36 @@ export function WorkbenchPane({
   onActiveTabChange,
   onPreviewImages
 }: WorkbenchPaneProps) {
+  const review = useDiffComments(snapshot.sessionKey);
+  const verifyComments = async (notes: ReviewComment[]) => {
+    const result = new Map<string, "changed" | "unavailable">();
+    const sources = new Map<string, ReviewComment[]>();
+    for (const note of notes) {
+      const key = JSON.stringify([note.path, note.source]);
+      const group = sources.get(key);
+      if (group) group.push(note);
+      else sources.set(key, [note]);
+    }
+    for (const group of sources.values()) {
+      const { path, source } = group[0]!;
+      const target = project && workspaceFile(project, snapshot.cwd, path);
+      const hint = target ? { folderId: target.folder.folderId, relPath: target.relPath } : undefined;
+      try {
+        const diff = source === "git" ? (project && hint ? await fetchProjectGitDiff(project.projectId, hint.folderId, hint.relPath) : undefined) :
+          source === "session" ? await fetchSessionFileDiff(snapshot.sessionKey, path, hint) :
+          await fetchTurnFileDiff(snapshot.sessionKey, source, path, hint);
+        if (!diff) throw new Error("missing diff");
+        const rows = parseDiffLines(diff.diff);
+        const incomplete = diff.truncated || diff.isBinary || ("tooLarge" in diff && diff.tooLarge);
+        for (const note of group) {
+          if (!rows.some(row => (note.side === "old" ? row.oldNo : row.newNo) === note.line && row.text === note.code)) {
+            result.set(note.id, incomplete ? "unavailable" : "changed");
+          }
+        }
+      } catch { for (const note of group) result.set(note.id, "unavailable"); }
+    }
+    return result;
+  };
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     if (openRequest?.type === "terminal" || openRequest?.type === "changes" || openRequest?.type === "files" || openRequest?.type === "overview") {
@@ -579,9 +679,30 @@ export function WorkbenchPane({
 
   // File tree cache keyed by `${folderId}:${relPath}`
   const [treeCache, setTreeCache] = useState<Record<string, WorkspaceTreeEntry[]>>({});
+  const [treeTotals, setTreeTotals] = useState<Record<string, number>>({});
+  const treeRevisions = useRef(new Map<string, string>());
+  const treeReads = useRef(new Map<string, number>());
+  const treeCacheRef = useRef(treeCache);
+  treeCacheRef.current = treeCache;
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [treeFilter, setTreeFilter] = useState("");
   const [showHidden, setShowHidden] = useState<boolean>(() => readStoredShowHidden());
+  const [fileMatches, setFileMatches] = useState<{ key: string; entries: WorkspaceTreeEntry[]; truncated: boolean; error?: string } | null>(null);
+  const fileQuery = treeFilter.trim();
+  const fileSearchKey = JSON.stringify([project?.projectId, project?.folders.map(f => f.folderId), showHidden, fileQuery]);
+  useEffect(() => {
+    if (!visible || activeTabId !== "files" || !fileQuery || !project) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const groups = await Promise.all(project.folders.map(f => findProjectFiles(project.projectId, f.folderId, fileQuery, showHidden, controller.signal)));
+        if (!controller.signal.aborted) setFileMatches({ key: fileSearchKey, entries: groups.flatMap(g => g.entries), truncated: groups.some(g => g.truncated) });
+      } catch (error) {
+        if (!controller.signal.aborted) setFileMatches({ key: fileSearchKey, entries: [], truncated: false, error: error instanceof Error ? error.message : uiText("搜索失败") });
+      }
+    }, 160);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [visible, activeTabId, fileSearchKey, workspaceRefreshSeq]);
 
   // Git state
   const [gitFolders, setGitFolders] = useState<GitFolderStatus[]>([]);
@@ -755,12 +876,12 @@ export function WorkbenchPane({
   );
 
   useEffect(() => {
-    if (activeTabId !== "changes" || changesScope !== "session" || !selectedReviewItem) {
+    if (!visible || activeTabId !== "changes" || changesScope !== "session" || !selectedReviewItem) {
       return;
     }
     void loadReviewDiff(selectedReviewItem, reviewTurnId);
   }, [
-    activeTabId,
+    visible, activeTabId,
     changesScope,
     reviewTurnId,
     selectedReviewItem?.path,
@@ -782,13 +903,38 @@ export function WorkbenchPane({
     projectId: string,
     folderId: string,
     relPath: string,
-    includeHidden = showHidden
+    includeHidden = showHidden, append = false
   ) => {
     const key = `${folderId}:${relPath}`;
+    const read = (treeReads.current.get(key) ?? 0) + 1;
+    treeReads.current.set(key, read);
+    const previous = treeCacheRef.current[key] ?? [];
     try {
-      const res = await fetchProjectTree(projectId, folderId, relPath, includeHidden);
-      setTreeCache((prev) => ({ ...prev, [key]: res.entries }));
+      const entries = append ? [...previous] : [];
+      let total = entries.length;
+      let wanted = previous.length;
+      let revision = append ? treeRevisions.current.get(key) : undefined;
+      let restarted = false;
+      do {
+        const page = await fetchProjectTree(projectId, folderId, relPath, includeHidden, entries.length, revision);
+        if (treeReads.current.get(key) !== read) return;
+        if (entries.length && page.offset === 0) {
+          // Concurrent changes invalidate offsets. Start with the new first page.
+          entries.length = 0;
+          if (append) wanted = previous.length + page.entries.length;
+          if (restarted) { entries.push(...page.entries); total = page.total ?? entries.length; revision = page.revision; break; }
+          restarted = true;
+        }
+        revision = page.revision;
+        entries.push(...page.entries);
+        total = page.total ?? entries.length;
+        if (!page.entries.length) break;
+      } while ((!append || restarted) && entries.length < Math.min(wanted, total));
+      if (revision) treeRevisions.current.set(key, revision);
+      setTreeCache((prev) => ({ ...prev, [key]: Array.from(new Map(entries.map(e => [e.name, e])).values()) }));
+      setTreeTotals((prev) => ({ ...prev, [key]: total }));
     } catch (err) {
+      if (treeReads.current.get(key) !== read) return;
       if (err instanceof ApiError && err.status === 404 && relPath !== "") {
         setTreeCache((prev) => {
           if (!(key in prev)) return prev;
@@ -799,9 +945,6 @@ export function WorkbenchPane({
       }
     }
   }, [showHidden]);
-
-  const treeCacheRef = useRef(treeCache);
-  treeCacheRef.current = treeCache;
 
   const refreshLoadedTreeNodes = useCallback((includeHidden = showHidden) => {
     if (!project) return;
@@ -827,30 +970,28 @@ export function WorkbenchPane({
       } catch {
         // ignore storage errors
       }
-      refreshLoadedTreeNodes(next);
       return next;
     });
-  }, [refreshLoadedTreeNodes]);
+  }, []);
 
   useEffect(() => {
     if (!project) return;
     setExpandedDirs(prev => ({ ...prev, [`${project.defaultFolderId}:`]: true }));
-    void loadTreeNode(project.projectId, project.defaultFolderId, "", showHidden);
-  }, [project?.projectId, project?.defaultFolderId, loadTreeNode, showHidden]);
+  }, [project?.projectId, project?.defaultFolderId]);
 
   // Refresh loaded tree directories automatically when the Files tab is active and files mutate.
   const activeFilesChangeCount = sessionChanges.length;
   const lastFilesRefreshKey = useRef("");
   useEffect(() => {
-    if (!project || activeTabId !== "files") return;
-    const sig = `${project.projectId}:${workspaceRefreshSeq}:${snapshot.isStreaming ? 1 : 0}:${activeFilesChangeCount}`;
+    if (!visible || !project || activeTabId !== "files") return;
+    const sig = `${project.projectId}:${showHidden}:${workspaceRefreshSeq}:${snapshot.isStreaming ? 1 : 0}:${activeFilesChangeCount}`;
     if (sig === lastFilesRefreshKey.current) return;
     lastFilesRefreshKey.current = sig;
     refreshLoadedTreeNodes(showHidden);
-  }, [project, activeTabId, workspaceRefreshSeq, snapshot.isStreaming, activeFilesChangeCount, refreshLoadedTreeNodes, showHidden]);
+  }, [visible, project, activeTabId, workspaceRefreshSeq, snapshot.isStreaming, activeFilesChangeCount, refreshLoadedTreeNodes, showHidden]);
 
   useEffect(() => {
-    if (!project || !latestImage || latestImage === lastTreeImage.current) return;
+    if (!visible || !project || !latestImage || latestImage === lastTreeImage.current) return;
     lastTreeImage.current = latestImage;
     const target = workspaceFile(project, snapshot.cwd, latestImage);
     if (!target) return;
@@ -859,7 +1000,7 @@ export function WorkbenchPane({
     if (treeCache[`${folderId}:${GENERATED_IMAGE_DIRECTORY}`]) {
       void loadTreeNode(project.projectId, folderId, GENERATED_IMAGE_DIRECTORY);
     }
-  }, [project, latestImage, snapshot.cwd, treeCache, loadTreeNode]);
+  }, [visible, project, latestImage, snapshot.cwd, treeCache, loadTreeNode]);
 
   const refreshGit = useCallback(async (projectId: string) => {
     const request = ++gitRequest.current;
@@ -877,10 +1018,11 @@ export function WorkbenchPane({
   // Fetch once on entry, then refresh the badge after a turn finishes.
   const lastGitProject = useRef<string | undefined>(undefined);
   useEffect(() => {
+    if (!visible) return;
     const projectChanged = lastGitProject.current !== project?.projectId;
     lastGitProject.current = project?.projectId;
     if (project && (projectChanged || !snapshot.isStreaming)) void refreshGit(project.projectId);
-  }, [project?.projectId, snapshot.isStreaming, refreshGit]);
+  }, [visible, project?.projectId, snapshot.isStreaming, refreshGit]);
 
   const isTabDirty = useCallback((tabId: string): boolean => {
     if (!editingTabsRef.current[tabId]) return false;
@@ -927,8 +1069,8 @@ export function WorkbenchPane({
       if (prev.some((t) => t.id === nextTab.id)) return prev;
       if (prev.length < 8) return [...prev, nextTab];
       const evictIdx = prev.findIndex((t) => !isTabDirty(t.id));
-      const dropAt = evictIdx >= 0 ? evictIdx : 0;
-      return [...prev.slice(0, dropAt), ...prev.slice(dropAt + 1), nextTab];
+      if (evictIdx < 0) return [...prev, nextTab];
+      return [...prev.slice(0, evictIdx), ...prev.slice(evictIdx + 1), nextTab];
     },
     [isTabDirty]
   );
@@ -1194,21 +1336,8 @@ export function WorkbenchPane({
         })
       );
       setActiveTabId(tabId);
-      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
-      setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
-      try {
-        const res = await fetchSubagentDetail(snapshot.sessionKey, runId);
-        setSubagentDetails((prev) => ({ ...prev, [runId]: res.run }));
-      } catch (err) {
-        setTabErrors((prev) => ({
-          ...prev,
-          [tabId]: err instanceof Error ? err.message : uiText("读取子 Agent 运行详情失败")
-        }));
-      } finally {
-        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
-      }
     },
-    [snapshot.sessionKey, appendDynamicTab]
+    [appendDynamicTab]
   );
 
   const saveActiveFile = useCallback(
@@ -1290,12 +1419,13 @@ export function WorkbenchPane({
   );
 
   const openDiffTab = useCallback(
-    async (folderId: string, relPath: string) => {
+    async (folderId: string, relPath: string, oldLine?: number) => {
       if (!project) return;
       const tabId = `diff:${folderId}:${relPath}`;
       const baseName = relPath.split("/").pop() || relPath;
       setDynamicTabs((prev) =>
-        appendDynamicTab(prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath })
+        oldLine && prev.some(t => t.id === tabId) ? prev.map(t => t.id === tabId ? { ...t, line: oldLine } : t) :
+        appendDynamicTab(prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath, line: oldLine })
       );
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
@@ -1363,11 +1493,13 @@ export function WorkbenchPane({
     [project]
   );
 
-  // Refresh Git badge, loaded tree nodes, and cached previews silently without stealing tab focus.
+  const handledWorkspaceRefresh = useRef(0);
+  // Reconcile manual workspace refreshes once when the pane is visible.
   useEffect(() => {
-    if (!workspaceRefreshSeq || !project) return;
+    if (!visible || !project || handledWorkspaceRefresh.current === workspaceRefreshSeq) return;
+    handledWorkspaceRefresh.current = workspaceRefreshSeq;
     void refreshGit(project.projectId);
-    for (const key of Object.keys(treeCache)) {
+    for (const key of activeTabId === "files" ? [] : Object.keys(treeCache)) {
       const colon = key.indexOf(":");
       if (colon > 0) {
         void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1));
@@ -1403,7 +1535,7 @@ export function WorkbenchPane({
           .catch(() => {});
       }
     }
-  }, [workspaceRefreshSeq]);
+  }, [visible, workspaceRefreshSeq]);
 
   // Handle external open requests (e.g. clicking file chip inside chat turns or Cmd+J terminal)
   useEffect(() => {
@@ -1440,7 +1572,7 @@ export function WorkbenchPane({
     } else if (openRequest.type === "subagent") {
       void openSubagentTab(openRequest.runId, openRequest.role, openRequest.task);
     } else if (openRequest.type === "diff") {
-      void openDiffTab(openRequest.folderId, openRequest.relPath);
+      void openDiffTab(openRequest.folderId, openRequest.relPath, openRequest.line);
     } else if (openRequest.type === "turn-diff") {
       void openTurnDiffTab({
         sessionKey: openRequest.sessionKey,
@@ -1608,16 +1740,11 @@ export function WorkbenchPane({
     [project, snapshot.cwd, onAddToChat]
   );
 
-  const renderTreeEntries = (folderId: string, relPath: string, depth: number) => {
+  const renderTreeEntries = (folderId: string, relPath: string, depth: number, matches?: WorkspaceTreeEntry[]) => {
     const key = `${folderId}:${relPath}`;
-    const entries = treeCache[key] || [];
+    const entries = matches ?? treeCache[key] ?? [];
     const folderObj = project?.folders.find((f) => f.folderId === folderId);
-    const q = treeFilter.trim().toLowerCase();
-    const visible = q
-      ? entries.filter((e) => e.kind === "dir" || e.name.toLowerCase().includes(q) || e.relPath.toLowerCase().includes(q))
-      : entries;
-
-    return visible.map((entry) => {
+    return <>{entries.map((entry) => {
       const dirKey = `${folderId}:${entry.relPath}`;
       const isDirOpen = Boolean(expandedDirs[dirKey]);
       const indent = { paddingLeft: `${12 + depth * 14}px` };
@@ -1626,7 +1753,7 @@ export function WorkbenchPane({
       if (entry.kind === "dir") {
         const isDot = entry.name.startsWith(".");
         return (
-          <div key={entry.relPath}>
+          <div key={entry.name}>
             <WorkbenchFileRow
               name={entry.name}
               kind="dir"
@@ -1657,7 +1784,7 @@ export function WorkbenchPane({
       const isDot = entry.name.startsWith(".");
       return (
         <WorkbenchFileRow
-          key={entry.relPath}
+          key={matches ? entry.relPath : entry.name}
           name={entry.name}
           kind="file"
           absolutePath={fullPath}
@@ -1676,14 +1803,18 @@ export function WorkbenchPane({
           >
             <span class="wb-tree-spacer" />
             <FileCodeIcon size={13} class="wb-file-icon" />
-            <span class="wb-tree-label">{entry.name}</span>
+            <span class="wb-tree-label">{matches ? entry.relPath : entry.name}</span>
             {entry.size !== undefined ? (
               <span class="wb-tree-size">{formatBytes(entry.size)}</span>
             ) : null}
           </button>
         </WorkbenchFileRow>
       );
-    });
+    })}{!matches && project && entries.length < (treeTotals[key] ?? 0) && (
+      <button type="button" class="btn-ghost-sm" onClick={() => void loadTreeNode(project.projectId, folderId, relPath, showHidden, true)}>
+        {uiText("加载更多文件（{0}/{1}）", entries.length, treeTotals[key])}
+      </button>
+    )}</>;
   };
 
   const openStripRef = useRef<HTMLDivElement>(null);
@@ -1781,29 +1912,36 @@ export function WorkbenchPane({
 
   // Keep open Subagent detail tab synced with live subagent updates
   useEffect(() => {
-    if (activeTab.kind !== "subagent" || !activeTab.runId) return;
+    if (!visible || activeTab.kind !== "subagent" || !activeTab.runId) return;
     let cancelled = false;
+    const tabId = activeTab.id;
+    setLoadingTab(prev => ({ ...prev, [tabId]: true }));
     void fetchSubagentDetail(snapshot.sessionKey, activeTab.runId)
       .then((res) => {
         if (!cancelled) {
+          setTabErrors(prev => ({ ...prev, [tabId]: "" }));
           setSubagentDetails((prev) => ({ ...prev, [activeTab.runId!]: res.run }));
         }
       })
-      .catch(() => {});
+      .catch(err => { if (!cancelled) setTabErrors(prev => ({ ...prev, [tabId]: err instanceof Error ? err.message : uiText("读取子 Agent 运行详情失败") })); })
+      .finally(() => { if (!cancelled) setLoadingTab(prev => ({ ...prev, [tabId]: false })); });
     return () => {
       cancelled = true;
     };
-  }, [snapshot.sessionKey, activeTab.kind, activeTab.runId, subagentUpdateSeq]);
+  }, [visible, snapshot.sessionKey, activeTab.kind, activeTab.runId, subagentUpdateSeq]);
 
+  const paneWasVisible = useRef(visible);
   // Timely auto-refresh for the open file tab: poll every 2s when visible, plus immediate check on focus/visibility.
   useEffect(() => {
-    if (!activeFileTarget) return;
-    if (loadingTab[activeTab.id]) return;
+    const returning = visible && !paneWasVisible.current;
+    paneWasVisible.current = visible;
+    if (!visible || !activeFileTarget || loadingTab[activeTab.id]) return;
     const tabId = activeTab.id;
     const poll = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void refreshFileTab(tabId, activeFileTarget, { silent: true, onlyIfChanged: true });
     };
+    if (returning) poll();
     const timer = window.setInterval(poll, 2000);
     const onFocusOrVisible = () => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
@@ -1817,7 +1955,7 @@ export function WorkbenchPane({
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
     };
-  }, [activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, project?.projectId, loadingTab[activeTab.id], refreshFileTab]);
+  }, [visible, activeTab.id, activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, project?.projectId, loadingTab[activeTab.id], refreshFileTab]);
 
   // Trigger an immediate refresh whenever streaming completes or session file changes update.
   const prevStreamingRef = useRef(snapshot.isStreaming);
@@ -1827,7 +1965,7 @@ export function WorkbenchPane({
     const changesUpdated = prevChangesSigRef.current !== activeSessionChangesSig;
     prevStreamingRef.current = snapshot.isStreaming;
     prevChangesSigRef.current = activeSessionChangesSig;
-    if (!settled && !changesUpdated) return;
+    if (!visible || (!settled && !changesUpdated)) return;
     if (!activeFileTarget) return;
     void refreshFileTab(activeTab.id, activeFileTarget, {
       silent: true,
@@ -1864,8 +2002,8 @@ export function WorkbenchPane({
 
   return (
     <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
-      <div class="wb-tab-bar" role="tablist">
-        <div class="wb-tabs-scroll">
+      <div class="wb-tab-bar">
+        <div class="wb-tabs-scroll" role="tablist" aria-label={uiText("工作台")}>
           {PINNED_TABS.map((tab) => {
             const isActive = activeTab.id === tab.id;
             return (
@@ -1941,6 +2079,7 @@ export function WorkbenchPane({
                 <button
                   type="button"
                   role="tab"
+                  aria-label={tab.label}
                   aria-selected={isActive}
                   class="wb-dyn-tab-btn"
                   onClick={() => setActiveTabId(tab.id)}
@@ -2091,7 +2230,7 @@ export function WorkbenchPane({
                 <input
                   type="text"
                   class="clean-input modal-text-input"
-                  placeholder={uiText("过滤已展开目录中的文件名…")}
+                placeholder={uiText("搜索项目中的文件名或路径…")}
                   value={treeFilter}
                   onInput={(e) => setTreeFilter((e.target as HTMLInputElement).value)}
                 />
@@ -2118,7 +2257,15 @@ export function WorkbenchPane({
             </div>
 
             <div class="wb-tree-scroll">
+              {fileQuery && <div class="wb-empty-note" role="status">
+                {fileMatches?.key !== fileSearchKey ? uiText("正在搜索…") : fileMatches.error || (fileMatches.truncated
+                  ? uiText("每个目录最多显示 100 个匹配，请细化关键词。") : uiText("找到 {0} 个文件", fileMatches.entries.length))}
+              </div>}
               {project.folders.map((folder) => {
+                if (fileQuery) {
+                  const matches = fileMatches?.key === fileSearchKey ? fileMatches.entries.filter(e => e.folderId === folder.folderId) : [];
+                  return matches.length ? <div key={folder.folderId}><strong class="wb-tree-label">{folder.name}</strong>{renderTreeEntries(folder.folderId, "", 1, matches)}</div> : null;
+                }
                 const rootKey = `${folder.folderId}:`;
                 const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;
                 return (
@@ -2421,6 +2568,7 @@ export function WorkbenchPane({
                         />
                       ) : activeReviewDiff ? (
                         <DiffPreview
+                          path={selectedReviewItem?.path ?? activeReviewDiff.path} source={reviewTurnId ?? "session"} review={review} verify={verifyComments} onAdd={onAddToChat}
                           diff={activeReviewDiff}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
@@ -2809,7 +2957,7 @@ export function WorkbenchPane({
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeDiff ? (
-              <DiffPreview diff={activeDiff} />
+              <DiffPreview diff={activeDiff} oldLine={activeTab.line} path={toolPath(project?.folders.find(f => f.folderId === activeDiff.folderId)?.path ?? snapshot.cwd, activeDiff.relPath)} source="git" review={review} verify={verifyComments} onAdd={onAddToChat} />
             ) : null}
           </div>
         ) : null}
@@ -2912,6 +3060,7 @@ export function WorkbenchPane({
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeTurnDiff ? (
               <DiffPreview
+                path={activeTurnDiff.path} source={activeTab.turnDiff.turnId} review={review} verify={verifyComments} onAdd={onAddToChat}
                 diff={activeTurnDiff}
                 note={activeTurnDiff.note ? serverText(activeTurnDiff.note) : undefined}
                 emptyMessage={uiText("本轮前后文件内容无文本差异。")}
@@ -2968,7 +3117,7 @@ export function WorkbenchPane({
                 <div class="wb-subagent-summary">
                   <div class="wb-subagent-meta-row">
                     <span class={`subagent-status-pill is-${activeSubagentDetail.status}`}>
-                      {activeSubagentDetail.status}
+                      {subagentStatusLabel(activeSubagentDetail.status)}
                     </span>
                     {activeSubagentDetail.thinking ? (
                       <span class="mini-tag">thinking: {activeSubagentDetail.thinking}</span>
@@ -2980,6 +3129,7 @@ export function WorkbenchPane({
                   <div class="wb-subagent-task-box">{activeSubagentDetail.task}</div>
                 </div>
 
+                {activeSubagentDetail.summaryOnly && <p class="wb-empty-note">{uiText("历史记录仅保存任务摘要和输出预览。")}</p>}
                 {activeSubagentDetail.errorMessage ? (
                   <div class="turn-error-box" style={{ margin: "10px 0" }}>{activeSubagentDetail.errorMessage}</div>
                 ) : null}

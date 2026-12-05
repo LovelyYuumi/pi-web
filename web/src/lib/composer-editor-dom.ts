@@ -12,6 +12,8 @@ export function readPromptEditor(root: ParentNode): ComposerPrompt {
     else if (node.dataset.promptTag === "grill-me") parts.push({ kind: "grill-me" });
     else if (node.dataset.promptTag === "goal") parts.push({ kind: "goal" });
     else if (node.dataset.promptTag === "export") parts.push({ kind: "export" });
+    else if (node.dataset.promptTag === "agent") parts.push({ kind: "agent" });
+    else if (node.dataset.promptTag === "team") parts.push({ kind: "team" });
     else if (node.dataset.promptTag === "skill" && node.dataset.skill) parts.push({ kind: "skill", name: node.dataset.skill });
     else if (node.tagName === "BR") {
       if (node.nextSibling) parts.push("\n");

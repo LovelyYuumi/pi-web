@@ -15,6 +15,7 @@ interface ClientConn {
   ws: WebSocket;
   sessionKey: string;
   needsResync: boolean;
+  thinkingDeltas: boolean;
 }
 
 export function isAllowedHost(hostHeader: string | undefined, port: number): boolean {
@@ -92,7 +93,7 @@ export class PiWebWsServer {
     }
 
     this.wss.handleUpgrade(req, socket, head, (ws) => {
-      const conn: ClientConn = { ws, sessionKey, needsResync: false };
+      const conn: ClientConn = { ws, sessionKey, needsResync: false, thinkingDeltas: url.searchParams.get("thinkingDelta") === "1" };
       this.clients.add(conn);
 
       if (runtime) {
@@ -145,6 +146,7 @@ export class PiWebWsServer {
   }
 
   broadcast(msg: WsServerMessage): void {
+    let legacyThinkingUpdate: WsServerMessage | undefined;
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
       if (
@@ -170,7 +172,13 @@ export class PiWebWsServer {
         continue;
       }
 
-      this.sendRaw(conn, msg);
+      if (msg.type === "thinking_delta" && !conn.thinkingDeltas) {
+        if (!legacyThinkingUpdate) {
+          legacyThinkingUpdate = this.runtimes.getRuntime(msg.sessionKey)?.getTurnUpdate(msg.turnId, msg.seq);
+          if (!legacyThinkingUpdate) continue;
+        }
+        this.sendRaw(conn, legacyThinkingUpdate);
+      } else this.sendRaw(conn, msg);
     }
   }
 

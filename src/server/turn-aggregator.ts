@@ -77,7 +77,7 @@ function addReplyModel(turn: Turn, message: Record<string, unknown>, configured?
   turn.modelsUsed = [...recorded, info];
 }
 
-function extractTextContent(content: unknown): string {
+export function extractTextContent(content: unknown, separator = "\n"): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   const parts: string[] = [];
@@ -89,7 +89,11 @@ function extractTextContent(content: unknown): string {
       }
     }
   }
-  return parts.join("\n");
+  return parts.join(separator);
+}
+
+export function extractDisplayedUserText(content: unknown): string {
+  return normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(content))));
 }
 
 function extractImagesContent(content: unknown): ImageContent[] | undefined {
@@ -321,6 +325,7 @@ export class TurnAggregator {
   >();
   private streamingTextBlocks = new Map<number, string>();
   private currentThinking = new Map<number, TurnThinkingBlock>();
+  private redactedThinking = new Set<number>();
   private declaredToolOffsets = new Map<string, number>();
   private completedTextPrefix = "";
   private activeMessageHasFinalized = false;
@@ -352,7 +357,8 @@ export class TurnAggregator {
   }
 
   getTurnById(turnId: string): Turn | undefined {
-    return this.turns.find((t) => t.id === turnId);
+    const last = this.turns.at(-1);
+    return last?.id === turnId ? last : this.turns.find(t => t.id === turnId);
   }
 
   setTurnFileChanges(turnId: string, changes: TurnFileChangeSummary[] | undefined): Turn | undefined {
@@ -534,6 +540,7 @@ export class TurnAggregator {
     this.turnTimingAccum.clear();
     this.streamingTextBlocks.clear();
     this.currentThinking.clear();
+    this.redactedThinking.clear();
     this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.turnSeq = 0;
@@ -556,7 +563,7 @@ export class TurnAggregator {
 
       if (role === "user") {
         finalizePrevious();
-        const cleanedText = normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))));
+        const cleanedText = extractDisplayedUserText(msg.content);
         current = this.createTurn(
           cleanedText,
           extractImagesContent(msg.content),
@@ -980,6 +987,7 @@ export class TurnAggregator {
     this.activeStepTiming = null;
     this.streamingTextBlocks.clear();
     this.currentThinking.clear();
+    this.redactedThinking.clear();
     this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.activeMessageHasFinalized = false;
@@ -1052,6 +1060,7 @@ export class TurnAggregator {
     this.activeStepTiming = null;
     this.streamingTextBlocks.clear();
     this.currentThinking.clear();
+    this.redactedThinking.clear();
     this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.activeMessageHasFinalized = false;
@@ -1063,6 +1072,7 @@ export class TurnAggregator {
    */
   applyPiEvent(event: Record<string, unknown>, configuredModel?: CallModel): {
     textDelta?: { turnId: string; delta: string };
+    thinkingDelta?: { turnId: string; blockIndex: number; delta: string };
     updatedTurn?: Turn;
     finalizedTurn?: Turn;
   } {
@@ -1071,7 +1081,7 @@ export class TurnAggregator {
     if (type === "message_start" && event.message && typeof event.message === "object") {
       const msg = event.message as Record<string, unknown>;
       if (msg.role === "user") {
-        const cleanedText = normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(msg.content))));
+        const cleanedText = extractDisplayedUserText(msg.content);
         const images = extractImagesContent(msg.content);
         const ts = typeof msg.timestamp === "number" ? msg.timestamp : Date.now();
         const active = this.getActiveTurn();
@@ -1133,6 +1143,7 @@ export class TurnAggregator {
         };
         this.streamingTextBlocks.clear();
         this.currentThinking.clear();
+        this.redactedThinking.clear();
         this.declaredToolOffsets.clear();
         this.completedTextPrefix = turn.assistantText;
         this.activeMessageHasFinalized = false;
@@ -1152,6 +1163,18 @@ export class TurnAggregator {
       const partial = ame.partial && typeof ame.partial === "object" && "content" in ame.partial
         && Array.isArray(ame.partial.content) ? ame.partial.content[contentIndex] : undefined;
       const redacted = Boolean(ame.redacted || partial?.redacted);
+
+      if (subType.startsWith("thinking_") && redacted) {
+        this.redactedThinking.add(contentIndex);
+        const previous = this.currentThinking.get(contentIndex);
+        if (previous) {
+          this.currentThinking.delete(contentIndex);
+          turn.thinkingBlocks = turn.thinkingBlocks.filter(block => block !== previous);
+          recomputeStats(turn);
+          return { updatedTurn: turn };
+        }
+        return {};
+      }
 
       const isTokenArrival =
         (subType === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
@@ -1206,14 +1229,24 @@ export class TurnAggregator {
       }
 
       if (subType === "thinking_delta" && typeof ame.delta === "string") {
-        if (redacted) return {};
-        const next = (this.currentThinking.get(contentIndex)?.text ?? "") + ame.delta;
-        this.upsertThinkingBlock(turn, contentIndex, next);
+        if (this.redactedThinking.has(contentIndex) || !ame.delta) return {};
+        const block = this.currentThinking.get(contentIndex);
+        if (block) {
+          const firstVisibleText = turn.stats.thinkingBlockCount < turn.thinkingBlocks.length &&
+            /\S/.test(ame.delta) && !block.text.trim();
+          block.text += ame.delta;
+          if (firstVisibleText) {
+            recomputeStats(turn);
+            return { updatedTurn: turn };
+          }
+          return { thinkingDelta: { turnId: turn.id, blockIndex: block.index, delta: ame.delta } };
+        }
+        this.upsertThinkingBlock(turn, contentIndex, ame.delta);
         return { updatedTurn: turn };
       }
 
       if (subType === "thinking_end" && typeof ame.content === "string") {
-        if (!redacted) this.upsertThinkingBlock(turn, contentIndex, ame.content);
+        if (!this.redactedThinking.has(contentIndex)) this.upsertThinkingBlock(turn, contentIndex, ame.content);
         return { updatedTurn: turn };
       }
 
@@ -1289,7 +1322,7 @@ export class TurnAggregator {
         if (b.type === "text" && typeof b.text === "string" && b.text) {
           offset += b.text.length + (finalTexts.length ? 0 : prefixSep.length);
           finalTexts.push(b.text);
-        } else if (b.type === "thinking" && b.redacted) {
+        } else if (b.type === "thinking" && (b.redacted || this.redactedThinking.has(index))) {
           const existing = this.currentThinking.get(index);
           if (existing) {
             turn.thinkingBlocks = turn.thinkingBlocks.filter((item) => item !== existing);
@@ -1470,7 +1503,10 @@ export class TurnAggregator {
       if (offset !== undefined) existing.position = { offset, order: existing.position!.order };
     } else {
       if (!text) return;
-      const order = turn.thinkingBlocks.length + turn.toolCalls.length;
+      // Removing a redacted block must not recycle an index still used by another block.
+      let order = turn.thinkingBlocks.length + turn.toolCalls.length;
+      for (const block of turn.thinkingBlocks) order = Math.max(order, block.index + 1);
+      for (const call of turn.toolCalls) order = Math.max(order, (call.position?.order ?? -1) + 1);
       const block = { index: order, text, position: { offset: offset ?? turn.assistantText.length, order } };
       this.currentThinking.set(contentIndex, block);
       turn.thinkingBlocks.push(block);

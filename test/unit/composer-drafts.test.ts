@@ -52,3 +52,30 @@ describe("composer drafts", () => {
     expect(deliver).toHaveBeenCalledWith("inspect", [image]);
   });
 });
+
+it("restores per-session text and prompt tags without persisting image data or resurrecting a sent draft", async () => {
+  const values = new Map<string, string>();
+  const storage: Storage = {
+    get length() { return values.size; },
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => { values.set(key, value); },
+    removeItem: key => { values.delete(key); },
+    clear: () => values.clear(),
+    key: index => [...values.keys()][index] ?? null
+  };
+  const first = new ComposerDrafts(() => {}, storage);
+  first.update("a", { prompt: ["keep ", { kind: "skill", name: "review" }], images: [image] });
+  first.bindFile("a", "project", "first.jsonl");
+  first.update("b", { prompt: ["other session"] });
+  expect(first.persist()).toBe(true);
+  expect([...values.values()].join("")).not.toContain(image.data);
+  const reopened = new ComposerDrafts(() => {}, storage);
+  reopened.bindFile("resumed", "project", "first.jsonl");
+  expect(reopened.get("resumed")).toMatchObject({ prompt: ["keep ", { kind: "skill", name: "review" }], images: [] });
+  await reopened.send("resumed", async () => {});
+  reopened.persist();
+  const again = new ComposerDrafts(() => {}, storage);
+  again.bindFile("later", "project", "first.jsonl");
+  expect(again.get("later").prompt).toEqual([]);
+  expect(again.get("b").prompt).toEqual(["other session"]);
+});

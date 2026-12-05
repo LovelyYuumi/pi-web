@@ -2,6 +2,12 @@
 
 本清单以 Pi CLI `1.8.0` 为参考，说明当前仓库里的实现。包含开发中的改动，已发布版本的功能以对应版本的更新日志为准。文中的 `<agent-dir>` 默认为 `~/.pi/agent`，`<state-dir>` 默认为 `~/.pi-web`。通过 npm 安装包阅读时，可在 GitHub 仓库中查看对应版本的源码。 [更新日志](CHANGELOG.md) · [源码仓库](https://github.com/LovelyYuumi/pi-web)
 
+## 会话搜索、文件检索与审查
+
+侧栏按需搜索已登记项目所拥有的原生会话。后台从当前分支的用户消息和回答文字构建有界内存缓存，按文件身份、大小与修改时间校验，返回命中摘录。归档面板单独搜索其归档。文件面板按 500 项续页，可在所选项目各根目录内按名或路径检索。工作台和输入框引用共用目录边界。行级批注包含所选文件、差异侧、行号和原文。加入草稿前会重新核对所选差异，用户确认后发送。消息中的新版行号可打开当前源文件，旧版行号可定位当前 Git 差异。
+
+支持增量思考的浏览器在会话 WebSocket 建连时声明能力。新块、替换和结束仍走权威快照或整轮更新，现有块的追加按序号与块索引传输。旧客户端继续接收整轮消息。历史子 Agent 的详细日志不可用时以原生会话保存的任务和输出摘要呈现。文件预览在工作台可见时检查磁盘版本，核心设置的未保存编辑按项目、作用域和表单／JSON 视图分别保留。JSON 编辑器保存时核对读取时的文件版本，遇到并发更新会保留草稿并提示重新读取后合并。
+
 ## Pi 原生能力与工作台职责
 
 Pi 负责 Agent 循环、模型调用、上下文与压缩、资源发现、项目级信任以及原生会话存储。`read`、`bash`、`edit`、`write` 是 Pi 默认启用的核心工具，扩展、技能、提示模板、MCP 和终端 TUI 也由 Pi 提供。Pi Studio 启动官方 `pi --mode rpc` 进程，复用已配置的模型、凭据、扩展和原生 JSONL 会话。工作台增加的功能通过 CLI 参数、Pi 扩展接口、本地守护进程和浏览器实现。 [Pi CLI](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/cli.md) · [Pi RPC](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md) · [Pi 会话格式](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/session-format.md)
@@ -51,7 +57,7 @@ flowchart LR
 | 工作目录与上下文 | 启动 Pi 时选择当前工作目录。新版 Web 会话为同一项目中的其他目录通过 `--append-system-prompt` 提供路径上下文。工作台在已登记目录之间切换。 |
 | 重新启动与移除 | 移除项目会在工作台持久化移除记录。目录若也登记在其他项目中，直接运行 `piw` 仍可打开那个项目。可通过「添加项目」或 `piw .` 显式加回该目录。 |
 | 历史、命名、搜索与恢复 | 扫描 Pi 原生 JSONL，用会话名或首条消息生成列表。点击顶栏会话标题可重命名，名称通过 Pi RPC 保存。侧栏可搜索项目名、目录、会话标题和首条消息。守护进程按文件身份和版本复用有容量上限的内存摘要，同时监听已登记的会话目录并通知浏览器刷新受影响的列表。原生 JSONL 仍是会话记录的唯一来源。Web 会话通过 [`project-session-scope.mjs`](extensions/project-session-scope.mjs) 写入原生 `custom` 归属条目（`pi-studio:project`），在多个项目包含同一目录时实现严格的项目级会话隔离（新建项目或新增重叠目录自动为现有未标记历史锁定原属项目，不继承其他项目的会话；已存在的未标记旧会话按默认主目录优先单归属一个项目）。 |
-| 新会话和草稿 | 新会话可以选工作目录，空会话页展示当前工作区名称（悬停可查看完整目录路径），直接在底部输入框开始对话。未发出的文字与附件暂存在当前网页，切会话可找回，刷新或关闭网页会清空这类草稿。Pi 在有会话内容时写入原生文件。 |
+| 新会话和草稿 | 新会话可以选工作目录，空会话页展示当前工作区名称（悬停可查看完整目录路径），直接在底部输入框开始对话。未发送文字与命令标签按会话暂存于当前标签页 sessionStorage，刷新可恢复。图片附件保存在内存，离开时按浏览器规则提示确认。Pi 在有会话内容时写入原生文件。 |
 | 归档、恢复和删除 | 点击项目旁归档图标打开独立工作区级「已归档的会话」视图，支持搜索、按目录筛选、查看摘要与元信息，一键恢复或唤起确认弹窗永久删除。「归档会话」将原始 `.jsonl` 移至会话目录下的 `.pi-studio-archive/`，恢复时移回原目录。「删除会话」经确认后直接删除对应的 `.jsonl`。旧版 `.pi-studio-trash/` 中的记录可从同一归档视图管理，文件在操作前保留原位。 |
 | 复制会话 | 对会话调用 Pi 原生 RPC `clone` 建立副本，源文件继续保存原会话。复制使用临时离线 Pi 进程，关闭扩展和 MCP，然后在工作台打开新会话。 |
 | 加载和卸载 | 侧栏由服务端进程状态显示「已加载」或「未加载」，运行和等待输入时显示对应状态。打开会话或点「加载会话」会启动 Pi。空闲时点「卸载会话」可释放 Pi RPC 进程，保留原生 JSONL。后台空闲回收使用同样的进程退出路径。 |
@@ -99,6 +105,8 @@ flowchart LR
 - **Skills、Agent 角色、提示词模板与 TUI 高级配置**。采用视口定高双栏工作台（左右独立滚动，全面统一品牌化 `Select` 下拉组件）：多来源发现、搜索与过滤 `agents/*.md` 角色预设、`SKILL.md`（支持只读 Skill 默认 Markdown 渲染阅读视图、Frontmatter 规范校验、[`frontmatter.ts`](src/pi/frontmatter.ts) 多行 YAML 块标量 `|`/`>` 解析与同名遮蔽标记）、`prompts/*.md` 斜杠模板（含空白态起步卡片、变量胶囊与 `$1`/`$@`/`${1:-default}` 实时沙箱预览），以及 `shellPath`/`tuiMode`/`terminal`/`markdown`、`keybindings.json` Schema 编辑器和全局/项目双栏 `themes/*.json` 编辑器。 [角色存储](src/pi/agents-store.ts) · [Frontmatter 解析](src/pi/frontmatter.ts) · [Skills 存储](src/pi/skills-store.ts) · [提示模板存储](src/pi/prompts-store.ts) · [TUI 配置](src/pi/tui-config-store.ts)
 - **Provider 额度和用量看板**。顶栏、弹窗和认证页汇总可用额度、剩余比例、重置时间、余额或本机今日及 7 天 Token 用量。现有在线适配包含 OpenAI/Codex、Antigravity、Qoder、Kimi Coding、MiniMax 海内外、Z.ai/智谱 Coding、OpenRouter 和 DeepSeek。查询结果按 Provider 权限及缓存状态展示。服务端根据代理环境、macOS 系统代理或 Windows 系统代理（注册表 Internet Settings）解析额度请求，并限制各供应商请求目标。 [额度适配](src/pi/provider-quota.ts) · [本机用量](src/pi/local-usage.ts) · [代理解析](src/pi/net-proxy.ts) · [额度界面](web/src/components/QuotaPopover.tsx)
 - **不同额度来源**。OpenAI OAuth 额度可复用本机 Codex 订阅，包含周期、余额和可用重置卡，并去重重复卡片。在线不可用时可回退到本机 Codex 会话的最近额度记录。Antigravity 的展示来自扩展额度命令，优先展示 Gemini 周额度和 5 小时窗口。Qoder 通过官方 CLI 已登录账号的查询协议读取 Credits、适用的资源包和用量明细入口。其他 Provider 根据可用接口或本地用量展示。 [额度适配](src/pi/provider-quota.ts) · [Qoder Credits](src/pi/qoder-quota.ts)
+
+- **配置界面交互**。设置页共享标题与正文的宽度及边距。角色页在窄屏将列表和表单纵向排列。统一的 [Select 组件](web/src/components/Select.tsx) 只在浏览器中呈现选项和触发回调。角色保存继续由配置 API 按全局或项目作用域处理，内置角色保存为同名覆写。
 
 ## 随包提供的 Pi 扩展和按需接入
 
@@ -154,7 +162,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 | `<agent-dir>` 与会话目录 | Pi 的认证、模型与设置、MCP、用户扩展及原生会话。Pi Studio 在对应操作触发后同步配置、安装扩展或移动原生会话文件。通过 `--agent-dir` 或 `PI_CODING_AGENT_DIR` 选择 Pi 配置目录。 |
 | `<agent-dir>/pi-studio/` | 本机托管的 Qoder CLI、网页工具版本目录及 `image-generation.json` 生图选择。 |
 | 工作目录 | 由所选 Agent 和实际工具写入项目。生图文件放在 `.pi-studio-images/`。 |
-| 浏览器和厂商配置 | 浏览器保存外观、布局、通知等偏好，未发送草稿保存在当前标签页内存。Chrome、Qoder 和 Codex 沿用各自已有的认证和存储。 |
+| 浏览器和厂商配置 | 浏览器保存外观、布局、通知等偏好，对话文字草稿与待发送的 Diff 批注使用当前标签页 sessionStorage，图片附件留在内存。Chrome、Qoder 和 Codex 沿用各自已有的认证和存储。 |
 
 默认与终端中的 Pi 共享配置。若希望让工作台使用另一套模型、会话和扩展，可用 `--agent-dir` 选择独立的 Pi 配置目录。给该工作台指定不同的 `PI_WEB_STATE_DIR` 也会单独保存项目登记，并启动使用该配置的服务。
 

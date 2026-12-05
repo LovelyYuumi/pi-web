@@ -379,6 +379,7 @@ export interface SubagentRunSummary {
 }
 
 export interface SubagentRunDetail extends SubagentRunSummary {
+  summaryOnly?: boolean;
   thinkingText: string;
   outputText: string;
   toolCalls: TurnToolCall[];
@@ -517,6 +518,16 @@ export interface HistoricalSessionMeta {
 }
 
 export type SessionLocation = "active" | "archive" | "trash";
+export interface SessionTextMatch {
+  filePath: string;
+  fileName: string;
+  folderId?: string;
+  sessionId: string;
+  userTimestamp?: number;
+  userOrdinal: number;
+  role: "user" | "assistant";
+  excerpt: string;
+}
 export type SessionLibraryAction = "archive" | "trash" | "restore" | "purge" | "delete";
 export interface SessionLibrary {
   archive: HistoricalSessionMeta[];
@@ -592,6 +603,7 @@ export type WsServerMessage =
   | { type: "snapshot"; sessionKey: string; snapshot: SessionSnapshot }
   | { type: "turns_sync"; sessionKey: string; seq: number; turns: Turn[]; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "turn_delta"; sessionKey: string; seq: number; turnId: string; field: "assistantText"; delta: string }
+  | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
   | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId">> }
@@ -943,6 +955,7 @@ export interface RawConfigPayload {
   scope: ConfigScope;
   path: string;
   exists: boolean;
+  revision: string;
   rawText: string;
   redacted: boolean;
   schemaSource: "pi-install" | "bundled";

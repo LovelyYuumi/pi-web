@@ -595,6 +595,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     };
   }
 
+  getTurnUpdate(turnId: string, seq: number): Extract<WsServerMessage, { type: "turn_upsert" }> | undefined {
+    const turn = this.aggregator.getTurnById(turnId);
+    if (!turn) return undefined;
+    return { type: "turn_upsert", sessionKey: this.sessionKey, seq, turn,
+      ...(turn.fileChanges !== undefined ? { sessionFileChanges: this.computeSessionFileChanges() } : {}),
+      statusLabel: this.computeStatusLabel(), isStreaming: this.isStreaming, isCompacting: this.isCompacting, isRetrying: this.isRetrying };
+  }
+
   getFileEdits(turnId: string, absolutePath: string, target: RecordedEditTarget) {
     return this.aggregator.getFileEdits(turnId, absolutePath, this.cwd, target);
   }
@@ -1186,6 +1194,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         field: "assistantText",
         delta: res.textDelta.delta
       });
+    } else if (res.thinkingDelta) {
+      this.emitWs({ type: "thinking_delta", sessionKey: this.sessionKey, seq: this.nextSeq(), ...res.thinkingDelta });
     } else if (res.updatedTurn) {
       this.emitWs({
         type: "turn_upsert",
@@ -2117,7 +2127,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   getSubagentDetail(runId: string) {
-    return this.subagents.getRunDetail(this.sessionKey, runId);
+    const live = this.subagents.getRunDetail(this.sessionKey, runId);
+    if (live) return live;
+    for (const turn of this.aggregator.getTurns()) {
+      const saved = turn.subagentRuns?.find(run => run.runId === runId);
+      if (saved) return { ...saved, summaryOnly: true, thinkingText: "", outputText: saved.outputPreview ?? "", toolCalls: [] };
+    }
+    return undefined;
   }
 
   async cancelSubagentRun(runId: string): Promise<boolean> {

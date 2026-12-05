@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "preact/hooks";
+import { flushSync } from "preact/compat";
 import { uiText } from "../lib/i18n";
 
 export type SessionRowAction = "load" | "unload" | "export" | "clone" | "archive" | "delete";
@@ -85,13 +86,12 @@ export function SessionActionMenu({ title, loadAction, onAction }: {
         }
       }}
       onKeyDown={handleTriggerKey}>
-      <svg width="13" height="13" viewBox="0 0 13 13" fill="currentColor" aria-hidden="true">
-        <circle cx="2.75" cy="6.5" r="1.1" />
-        <circle cx="6.5" cy="6.5" r="1.1" />
-        <circle cx="10.25" cy="6.5" r="1.1" />
-      </svg>
+      <span aria-hidden="true">···</span>
     </button>
     <div ref={menu} id={id + "-menu"} popover="auto" class="session-action-menu" role="menu" aria-labelledby={id}
+      onBeforeToggle={event => {
+        if (event.newState === "open") flushSync(() => setOpen(true));
+      }}
       onToggle={(event) => {
         const isOpen = event.currentTarget.matches(":popover-open");
         setOpen(isOpen);
@@ -106,7 +106,7 @@ export function SessionActionMenu({ title, loadAction, onAction }: {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
           && event.relatedTarget !== trigger.current) event.currentTarget.hidePopover();
       }}>
-      {entries.map(([action, label]) => (
+      {open && entries.map(([action, label]) => (
         <button key={action} type="button" role="menuitem" tabIndex={-1} class={action === "delete" ? "danger" : undefined}
           onClick={() => {
             trigger.current?.focus({ preventScroll: true });

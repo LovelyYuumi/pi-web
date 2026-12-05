@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigOrigin, ConfigScope, DualScopeSettingsPayload } from "@shared/types";
 import { fetchDualScopeSettings, saveDualScopeSettings } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { RefreshIcon, UndoIcon } from "../Icons";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigGroup, DirtySaveBar, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -35,17 +35,42 @@ function asObj(v: unknown): Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-export function CoreSettingsPanel({
+type EditorTarget = Pick<CoreSettingsPanelProps, "scope" | "project" | "editorMode">;
+
+export function CoreSettingsPanel(props: CoreSettingsPanelProps) {
+  const retained = useRef(new Map<string, EditorTarget>());
+  const { project, scope, editorMode } = props;
+  const target = { project, scope, editorMode };
+  const key = JSON.stringify([project?.projectId, scope, editorMode]);
+  // Keep only editors with pending input when switching file, scope or representation.
+  const editors = new Map(retained.current).set(key, target);
+  return <>{[...editors].map(([id, entry]) => {
+    const active = id === key && props.active !== false;
+    const dirtyChanged = (dirty: boolean) => {
+      if (dirty) retained.current.set(id, entry);
+      else retained.current.delete(id);
+    };
+    return <div key={id} hidden={id !== key}>
+      {entry.editorMode === "json" ? (
+        <SchemaJsonEditor file="settings" scope={entry.scope} projectId={entry.project?.projectId}
+          active={active} configRevision={props.configRevision} lastConfigResource={props.lastConfigResource}
+          onNotify={props.onNotify} onSaved={props.onConfigChanged} onDirtyChange={dirtyChanged} />
+      ) : <CoreSettingsForm {...props} {...entry} active={active} onDirtyChange={dirtyChanged} />}
+    </div>;
+  })}</>;
+}
+
+function CoreSettingsForm({
   active = true,
   configRevision = 0,
   lastConfigResource,
   scope,
   project,
-  editorMode,
+  onDirtyChange,
   onNotify,
   onTrustRequired,
   onConfigChanged
-}: CoreSettingsPanelProps) {
+}: CoreSettingsPanelProps & { onDirtyChange: (dirty: boolean) => void }) {
   const [data, setData] = useState<DualScopeSettingsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -126,9 +151,6 @@ export function CoreSettingsPanel({
     void load();
   }, [load]);
 
-  useEffect(() => {
-    if (data) syncFromPayload(data);
-  }, [scope, data, syncFromPayload]);
 
   const dirtyCount = useMemo(() => {
     if (!data) return 0;
@@ -171,32 +193,16 @@ export function CoreSettingsPanel({
     cacheWarming, sessionDir
   ]);
 
+  useLayoutEffect(() => onDirtyChange(dirtyCount > 0), [dirtyCount]);
+
   const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
-    active: active && editorMode === "form",
+    active,
     configRevision,
     lastConfigResource,
     watchResources: CORE_SETTINGS_WATCH_RESOURCES,
     isDirty: dirtyCount > 0,
     onReload: load
   });
-
-  if (editorMode === "json") {
-    return (
-      <SchemaJsonEditor
-        file="settings"
-        scope={scope}
-        projectId={project?.projectId}
-        active={active && editorMode === "json"}
-        configRevision={configRevision}
-        lastConfigResource={lastConfigResource}
-        onNotify={onNotify}
-        onSaved={() => {
-          void load();
-          onConfigChanged?.();
-        }}
-      />
-    );
-  }
 
   const resetProjectField = async (key: string) => {
     if (scope !== "project" || !project) return;
@@ -277,7 +283,7 @@ export function CoreSettingsPanel({
         }
       };
 
-      if (defaultTools !== null) patch.defaultTools = defaultTools;
+      if (defaultTools !== null && JSON.stringify(defaultTools) !== JSON.stringify(prevDoc.defaultTools)) patch.defaultTools = defaultTools;
       setObjDiff("codemode", { enabled: boolOrNull(codemodeEnabled) });
       setObjDiff("compaction", {
         enabled: boolOrNull(compactionEnabled),
@@ -333,16 +339,15 @@ export function CoreSettingsPanel({
     <div class="cfg-panel-inner">
       <div class="cfg-banner">
         <div class="cfg-banner-content">
-          <div>
-            <strong>{scope === "project" ? uiText("正在编辑项目覆写") : uiText("正在编辑全局配置")}</strong>
-            {" · "}
-            <code>{activeFile || "settings.json"}</code>
-          </div>
-          <span class="cfg-field-hint">
-            {scope === "project"
-              ? uiText("仅修改的字段会写入 .pi/settings.json；留空项继续继承全局配置。")
-              : uiText("支持深层合并对象（compaction、retry、codemode 等）的字段保留现有未知属性。")}
-          </span>
+          <details class="cfg-source-details">
+            <summary><strong>{scope === "project" ? uiText("正在编辑项目覆写") : uiText("正在编辑全局配置")}</strong> · <code>settings.json</code></summary>
+            {activeFile && <PathCopyChip path={activeFile} />}
+            <span class="cfg-field-hint">
+              {scope === "project"
+                ? uiText("仅修改的字段会写入 .pi/settings.json；留空项继续继承全局配置。")
+                : uiText("支持深层合并对象（compaction、retry、codemode 等）的字段保留现有未知属性。")}
+            </span>
+          </details>
         </div>
         <button type="button" class="btn-secondary" disabled={loading} onClick={() => void load()}>
           <RefreshIcon size={13} />

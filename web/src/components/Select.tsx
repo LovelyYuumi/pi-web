@@ -1,3 +1,4 @@
+import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CheckIcon, ChevronDownIcon } from "./Icons";
 import "../styles/select.css";
@@ -18,37 +19,26 @@ interface SelectProps<Value extends string> {
   disabled?: boolean;
 }
 
-const supportsPicker = typeof CSS !== "undefined"
-  && CSS.supports("appearance", "base-select") && CSS.supports("selector(::picker(select))");
+const supportsPopover = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 
-export function Select<Value extends string>(props: SelectProps<Value>) {
-  if (!supportsPicker) return <SelectListbox {...props} />;
-  const { id, label, value, options, onChange, className, disabled } = props;
-  const cls = className ? `studio-select ${className}` : "studio-select";
-  return (
-    <select id={id} name={id} class={cls} aria-label={label} value={value} disabled={disabled}
-      onChange={(event) => {
-        const chosen = options[event.currentTarget.selectedIndex];
-        if (chosen) onChange(chosen.value);
-      }}>
-      {options.map(option => <option key={option.value} value={option.value} lang={option.lang}>{option.label}</option>)}
-    </select>
-  );
-}
-
-/** Browsers without a customizable picker use the same menu with select-only combobox semantics. */
-function SelectListbox<Value extends string>({ id, label, value, options, onChange, className, disabled }: SelectProps<Value>) {
+export function Select<Value extends string>({ id, label, value, options, onChange, className, disabled }: SelectProps<Value>) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const search = useRef({ prefix: "", time: 0 });
-  const [active, setActive] = useState<number | null>(null);
-  const open = active !== null;
+  const [highlight, setHighlight] = useState<Value | null>(null);
+  const open = highlight !== null && !disabled && options.length > 0;
   const selected = options.findIndex(option => option.value === value);
+  const highlighted = options.findIndex(option => option.value === highlight);
+  const active = Math.max(0, highlighted >= 0 ? highlighted : selected);
   const listId = id + "-options";
 
   function close() {
-    setActive(null);
+    setHighlight(null);
     search.current.prefix = "";
+  }
+
+  function highlightOption(index: number) {
+    setHighlight(options[index]?.value ?? null);
   }
 
   function choose(index: number) {
@@ -61,7 +51,8 @@ function SelectListbox<Value extends string>({ id, label, value, options, onChan
     const button = trigger.current;
     const list = menu.current;
     if (!open || !button || !list) return;
-    list.showPopover?.();
+    if (supportsPopover) list.showPopover();
+    let frame = 0;
     const place = () => {
       const box = button.getBoundingClientRect();
       const edge = 8;
@@ -81,23 +72,41 @@ function SelectListbox<Value extends string>({ id, label, value, options, onChan
     const dismissOutside = (event: Event) => {
       if (event.target instanceof Node && !button.contains(event.target) && !list.contains(event.target)) close();
     };
+    const schedulePlacement = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && event.target.contains(button)) schedulePlacement();
+    };
+    const observer = typeof IntersectionObserver !== "undefined"
+      ? new IntersectionObserver(([entry]) => {
+        if (entry && !entry.isIntersecting) close();
+      })
+      : undefined;
+    observer?.observe(button);
     const dialog = button.closest("dialog");
     document.addEventListener("pointerdown", dismissOutside, true);
     document.addEventListener("focusin", dismissOutside);
-    document.addEventListener("scroll", dismissOutside, true);
-    window.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", schedulePlacement);
     dialog?.addEventListener("close", close);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("focusin", dismissOutside);
-      document.removeEventListener("scroll", dismissOutside, true);
-      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", schedulePlacement);
       dialog?.removeEventListener("close", close);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
     };
   }, [open]);
 
   useLayoutEffect(() => {
-    if (active === null || !menu.current) return;
+    if (!open || !menu.current) return;
     const list = menu.current;
     const item = list.children[active] as HTMLElement | undefined;
     if (!item) return;
@@ -106,37 +115,44 @@ function SelectListbox<Value extends string>({ id, label, value, options, onChan
     else if (top + item.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = top + item.offsetHeight - list.clientHeight;
     }
-  }, [active]);
+  }, [active, open]);
+
+  useLayoutEffect(() => {
+    if (!open && highlight !== null) close();
+  }, [open, highlight]);
 
   function handleKey(event: KeyboardEvent) {
     if (event.isComposing || event.ctrlKey || event.metaKey || !options.length) return;
     const { key } = event;
     if (key === "Tab") {
-      if (active !== null) choose(active);
+      if (open) choose(active);
       return;
     }
     if (key === "Escape" && !open) return;
     if (key === "Enter" || key === " ") {
-      if (active === null) setActive(Math.max(0, selected));
+      if (!open) highlightOption(Math.max(0, selected));
       else choose(active);
     } else if (key === "Escape") {
       close();
     } else if (key === "Home" || key === "End") {
-      setActive(key === "Home" ? 0 : options.length - 1);
+      highlightOption(key === "Home" ? 0 : options.length - 1);
     } else if (key === "ArrowDown" || key === "ArrowUp") {
-      const next = active === null ? Math.max(0, selected) : active + (key === "ArrowDown" ? 1 : -1);
-      setActive(Math.max(0, Math.min(options.length - 1, next)));
+      if (key === "ArrowUp" && event.altKey && open) choose(active);
+      else {
+        const next = open ? active + (key === "ArrowDown" ? 1 : -1) : Math.max(0, selected);
+        highlightOption(Math.max(0, Math.min(options.length - 1, next)));
+      }
     } else if (key.length === 1 && !event.altKey) {
       const char = key.toLocaleLowerCase();
       const now = Date.now();
       const prefix = now - search.current.time < 700 ? search.current.prefix + char : char;
       search.current = { prefix, time: now };
       const needle = [...prefix].every(letter => letter === char) ? char : prefix;
-      const start = (active ?? selected) + (needle.length === 1 ? 1 : 0);
+      const start = (open ? active : selected) + (needle.length === 1 ? 1 : 0);
       for (let offset = 0; offset < options.length; offset++) {
         const index = (Math.max(0, start) + offset) % options.length;
         if (options[index]!.label.toLocaleLowerCase().startsWith(needle)) {
-          setActive(index);
+          highlightOption(index);
           break;
         }
       }
@@ -145,32 +161,35 @@ function SelectListbox<Value extends string>({ id, label, value, options, onChan
     event.stopPropagation();
   }
 
+  const listbox = open ? (
+    <ul ref={menu} id={listId} role="listbox" aria-label={label} class="studio-select-menu"
+      popover={supportsPopover ? "manual" : undefined}>
+      {options.map((option, i) => (
+        <li id={listId + "-" + i} key={option.value} role="option" lang={option.lang}
+          aria-selected={option.value === value} data-active={active === i || undefined}
+          onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}>
+          <span>{option.label}</span>{option.value === value && <CheckIcon size={14} />}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+
   return (
     <>
       <button id={id} ref={trigger} type="button" role="combobox"
         class={className ? `studio-select ${className}` : "studio-select"}
-        aria-label={label} aria-expanded={open} aria-controls={open ? listId : undefined}
+        aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? listId + "-" + active : undefined}
         disabled={disabled || !options.length} onKeyDown={handleKey}
         onClick={() => {
           trigger.current?.focus({ preventScroll: true });
           if (open) close();
-          else setActive(Math.max(0, selected));
+          else highlightOption(Math.max(0, selected));
         }}>
-        <span lang={options[selected]?.lang}>{options[selected]?.label ?? value}</span>
+        <span lang={options[selected]?.lang} title={options[selected]?.label}>{options[selected]?.label ?? value}</span>
         <ChevronDownIcon size={14} />
       </button>
-      {open && (
-        <ul ref={menu} id={listId} role="listbox" aria-label={label} class="studio-select-menu" popover="manual">
-          {options.map((option, i) => (
-            <li id={listId + "-" + i} key={option.value} role="option" lang={option.lang}
-              aria-selected={option.value === value} data-active={active === i || undefined}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}>
-              {option.label}{option.value === value && <CheckIcon size={14} />}
-            </li>
-          ))}
-        </ul>
-      )}
+      {listbox && (supportsPopover ? listbox : createPortal(listbox, trigger.current?.closest("dialog") ?? document.body))}
     </>
   );
 }

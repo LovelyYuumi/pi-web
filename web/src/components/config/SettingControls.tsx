@@ -150,6 +150,7 @@ export function TriStateControl({
 
 interface DirtySaveBarProps {
   dirtyCount: number;
+  showWhenClean?: boolean;
   scopeText: string;
   saving: boolean;
   saveLabel: string;
@@ -159,6 +160,7 @@ interface DirtySaveBarProps {
 
 export function DirtySaveBar({
   dirtyCount,
+  showWhenClean = false,
   scopeText,
   saving,
   saveLabel,
@@ -166,9 +168,11 @@ export function DirtySaveBar({
   onSave
 }: DirtySaveBarProps) {
   const barRef = useRef<HTMLDivElement>(null);
+  const dirty = dirtyCount > 0;
+  const visible = dirty || showWhenClean;
 
   useEffect(() => {
-    if (dirtyCount <= 0) return;
+    if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         const el = barRef.current;
@@ -179,28 +183,34 @@ export function DirtySaveBar({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [dirtyCount, saving, onSave]);
+  }, [visible, saving, onSave]);
 
-  if (dirtyCount <= 0) return null;
+  if (!visible) return null;
 
   return (
-    <div ref={barRef} class="cfg-dirty-bar" role="region" aria-live="polite" aria-label={uiText("未保存的更改")}>
+    <div ref={barRef} class="cfg-dirty-bar" role="region" aria-live="polite"
+      aria-label={dirty ? uiText("未保存的更改") : saveLabel}>
       <div class="cfg-dirty-info">
-        <span class="cfg-dirty-dot" aria-hidden="true" />
-        <span class="cfg-dirty-text">
-          {uiText("已修改 {0} 项配置", dirtyCount)}
-          <span class="cfg-dirty-scope"> · {scopeText}</span>
-        </span>
+        {dirty ? <>
+          <span class="cfg-dirty-dot" aria-hidden="true" />
+          <span class="cfg-dirty-text">
+            {uiText("已修改 {0} 项配置", dirtyCount)}
+            <span class="cfg-dirty-scope"> · {scopeText}</span>
+          </span>
+        </> : <span class="cfg-dirty-scope">{uiText("将保存到 {0}", scopeText)}</span>}
       </div>
       <div class="cfg-row-actions">
-        <button type="button" class="btn-secondary" disabled={saving} onClick={onReset}>
-          <UndoIcon size={13} />
-          <span>{uiText("放弃更改")}</span>
-        </button>
-        <button type="button" class="btn-primary" disabled={saving} onClick={onSave}>
+        {dirty && (
+          <button type="button" class="btn-secondary" disabled={saving} onClick={onReset}>
+            <UndoIcon size={13} />
+            <span>{uiText("放弃更改")}</span>
+          </button>
+        )}
+        <button type="button" class="btn-primary" aria-keyshortcuts={IS_MAC ? "Meta+S" : "Control+S"}
+          disabled={saving} onClick={onSave}>
           <CheckIcon size={13} />
           <span>{saving ? uiText("保存中…") : saveLabel}</span>
-          <kbd class="cfg-kbd-hint">{IS_MAC ? "⌘S" : "Ctrl+S"}</kbd>
+          <kbd class="cfg-kbd-hint" aria-hidden="true">{IS_MAC ? "⌘S" : "Ctrl+S"}</kbd>
         </button>
       </div>
     </div>

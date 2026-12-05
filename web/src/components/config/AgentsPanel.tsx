@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   AgentRoleEntry,
   AgentsOverviewPayload,
@@ -16,6 +16,12 @@ import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefre
 
 const ALL_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 const READONLY_TOOLS = ["read", "grep", "find", "ls"];
+const DEFAULT_ROLE_BODY = [
+  "# Agent 角色指令",
+  "",
+  "- 说明你的核心职责、关注维度与输出结构。",
+  "- 引用实际读取到的文件路径与验证命令输出。"
+].join("\n");
 
 type RoleFilter = "all" | "builtin" | "editable" | "external";
 
@@ -78,6 +84,11 @@ export function AgentsPanel({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+  const roleNameRef = useRef<HTMLInputElement>(null);
+
+  useLayoutEffect(() => {
+    if (creatingNew) roleNameRef.current?.focus();
+  }, [creatingNew]);
 
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
@@ -129,7 +140,10 @@ export function AgentsPanel({
   );
 
   const isDirty = useMemo(() => {
-    if (creatingNew) return Boolean(name.trim() || description.trim() || body.trim());
+    if (creatingNew) {
+      return Boolean(name.trim() || description.trim() || model || thinking || body !== DEFAULT_ROLE_BODY
+        || tools.join() !== READONLY_TOOLS.join());
+    }
     if (!selectedRole) return false;
     const sameTools =
       tools.length === selectedRole.tools.length &&
@@ -285,19 +299,12 @@ export function AgentsPanel({
     setModel("");
     setThinking("");
     setTools([...READONLY_TOOLS]);
-    setBody(
-      [
-        "# Agent 角色指令",
-        "",
-        "- 说明你的核心职责、关注维度与输出结构。",
-        "- 引用实际读取到的文件路径与验证命令输出。"
-      ].join("\n")
-    );
+    setBody(DEFAULT_ROLE_BODY);
     setErrMsg("");
   };
 
   return (
-    <div class="cfg-panel-stack">
+    <div class="cfg-panel-inner cfg-agents">
       <ExternalUpdateBanner
         visible={autoRefresh.hasExternalUpdate}
         onReload={autoRefresh.acceptExternalUpdate}
@@ -305,7 +312,7 @@ export function AgentsPanel({
       />
 
       {errMsg ? (
-        <div class="cfg-banner-alert is-danger">
+        <div class="cfg-banner-alert is-danger" role="alert">
           <WarningIcon size={14} />
           <span>{errMsg}</span>
         </div>
@@ -314,26 +321,30 @@ export function AgentsPanel({
       <div class="cfg-split-pane">
         <div class="cfg-master-pane">
           <div class="cfg-master-head">
-            <div class="cfg-row-actions" style={{ marginBottom: "8px", justifyContent: "space-between", width: "100%" }}>
-              <label class="cfg-master-search" style={{ flex: "1 1 auto" }} aria-label={uiText("搜索角色名、工具或职责…")}>
-                <SearchIcon size={13} />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onInput={(e) => setSearchQuery(e.currentTarget.value)}
-                  placeholder={uiText("搜索角色名、工具或职责…")}
-                />
-              </label>
-              <button type="button" class="btn-ghost btn-icon-xs" title={uiText("刷新")} onClick={() => void load()}>
-                <RefreshIcon size={13} />
-              </button>
+            <div class="cfg-agent-toolbar">
+              <search>
+                <label class="cfg-master-search">
+                  <SearchIcon size={14} />
+                  <input
+                    type="search"
+                    aria-label={uiText("搜索角色名、工具或职责…")}
+                    value={searchQuery}
+                    onInput={(e) => setSearchQuery(e.currentTarget.value)}
+                    placeholder={uiText("搜索角色")}
+                  />
+                </label>
+              </search>
               <button type="button" class="btn-primary btn-xs" onClick={startNew}>
                 <PlusIcon size={13} />
                 <span>{uiText("新建")}</span>
               </button>
+              <button type="button" class="btn-ghost btn-icon-xs" aria-label={uiText("刷新")}
+                title={uiText("刷新")} disabled={loading} onClick={() => void load()}>
+                <RefreshIcon size={14} />
+              </button>
             </div>
 
-            <div class="cfg-filter-pills">
+            <div class="cfg-master-filters">
               {(
                 [
                   ["all", uiText("全部"), roles.length],
@@ -346,6 +357,7 @@ export function AgentsPanel({
                   key={id}
                   type="button"
                   class={`cfg-filter-pill ${filterMode === id ? "is-active" : ""}`}
+                  aria-pressed={filterMode === id}
                   onClick={() => setFilterMode(id)}
                 >
                   {label} · {count}
@@ -369,6 +381,7 @@ export function AgentsPanel({
                     key={key}
                     type="button"
                     class={`cfg-list-item-btn ${activeItem ? "is-selected" : ""}`}
+                    aria-current={activeItem ? "true" : undefined}
                     onClick={() => selectRole(r)}
                   >
                     <div class="cfg-list-row-main">
@@ -415,7 +428,7 @@ export function AgentsPanel({
                       {creatingNew ? uiText("新建 Agent 角色") : selectedRole!.name}
                     </h3>
                   </div>
-                  <p class="cfg-field-hint" style={{ margin: 0 }}>
+                  <p class="cfg-field-hint">
                     {creatingNew
                       ? uiText("将保存到 {0}", effectiveScope === "project" ? ".pi/agents/<name>.md" : "~/.pi/agent/agents/<name>.md")
                       : selectedRole!.isBuiltin
@@ -442,32 +455,37 @@ export function AgentsPanel({
               </div>
 
               <div class="cfg-detail-body">
-                <div class="cfg-form-grid">
+                <div class="cfg-agent-identity">
                   <label class="cfg-field">
                     <span class="cfg-field-label">{uiText("角色标识（用于 /agent <名称>）")}</span>
                     <input
                       type="text"
+                      ref={roleNameRef}
                       class="cfg-input"
                       value={name}
                       disabled={!creatingNew && Boolean(selectedRole)}
                       onInput={(e) => setName(e.currentTarget.value)}
+                      autoCapitalize="none"
+                      spellcheck={false}
                       placeholder="researcher / tester / sec-audit"
                     />
                   </label>
 
                   <label class="cfg-field">
                     <span class="cfg-field-label">{uiText("职责描述（主 Agent 调度依据）")}</span>
-                    <input
-                      type="text"
-                      class="cfg-input"
+                    <textarea
+                      class="cfg-textarea"
+                      rows={2}
                       value={description}
                       onInput={(e) => setDescription(e.currentTarget.value)}
                       placeholder={uiText("一句话说明该角色擅长处理哪类子任务")}
                     />
                   </label>
+                </div>
 
+                <div class="cfg-agent-defaults">
                   <div class="cfg-field">
-                    <span class="cfg-field-label">{uiText("默认模型")}</span>
+                    <label class="cfg-field-label" for="agent-role-model">{uiText("默认模型")}</label>
                     <Select
                       id="agent-role-model"
                       label={uiText("默认模型")}
@@ -478,7 +496,7 @@ export function AgentsPanel({
                   </div>
 
                   <div class="cfg-field">
-                    <span class="cfg-field-label">{uiText("默认思考档位")}</span>
+                    <label class="cfg-field-label" for="agent-role-thinking">{uiText("默认思考档位")}</label>
                     <Select
                       id="agent-role-thinking"
                       label={uiText("默认思考档位")}
@@ -489,9 +507,9 @@ export function AgentsPanel({
                   </div>
                 </div>
 
-                <div class="cfg-field">
+                <div class="cfg-field cfg-agent-permissions" role="group" aria-labelledby="agent-role-tools">
                   <div class="cfg-field-label-row">
-                    <span class="cfg-field-label">{uiText("允许工具集（--tools）")}</span>
+                    <span class="cfg-field-label" id="agent-role-tools">{uiText("允许工具集（--tools）")}</span>
                     <div class="cfg-row-actions">
                       <button type="button" class="btn-ghost btn-xs" onClick={() => setTools([...READONLY_TOOLS])}>
                         {uiText("仅只读")}
@@ -522,8 +540,7 @@ export function AgentsPanel({
                   <span class="cfg-field-label">{uiText("系统提示词（Markdown 正文）")}</span>
                   <textarea
                     class="cfg-code-editor"
-                    style={{ minHeight: "180px" }}
-                    rows={8}
+                    rows={7}
                     value={body}
                     onInput={(e) => setBody(e.currentTarget.value)}
                     placeholder={uiText("描述该角色的工作纪律、搜索方式与输出要求…")}
@@ -534,7 +551,8 @@ export function AgentsPanel({
               {(isDirty || selectedRole?.isBuiltin) ? (
                 <div class="cfg-detail-foot">
                   <DirtySaveBar
-                    dirtyCount={isDirty || selectedRole?.isBuiltin ? 1 : 0}
+                    dirtyCount={isDirty ? 1 : 0}
+                    showWhenClean={selectedRole?.isBuiltin}
                     scopeText={sourceLabel(!creatingNew && selectedRole?.editable ? selectedRole.source : effectiveScope)}
                     saving={saving}
                     saveLabel={selectedRole?.isBuiltin ? uiText("生成覆写并保存") : uiText("保存角色")}

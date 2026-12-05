@@ -140,7 +140,7 @@ The official Qoder CLI handles turns via ACP using your international account Cr
 - Select any past session in the left sidebar to resume it; Pi native JSONL remains the single source of truth.
 - Choose Simplified Chinese or English in Settings → Appearance or on the pairing screen. The preference is saved in this browser. Chat content, filenames, and terminal output retain their original language.
 - At the end of a reply, Files changed lists the files Pi successfully edited or wrote during that turn. Open a filename for a preview, expand Recorded edits for the original edit, or use Workspace diff for the current Git changes. Repeated edits share one row and their line counts are cumulative. Live edits can also combine verified path aliases. Restored history groups by the paths Pi recorded. Whole-file writes without a baseline show the filename only. Turns that ran shell commands also link to the workspace Changes tab, which includes manual edits. Restored previews are shown only when the original file identity can be verified.
-- Each session keeps its own unsent text and images when you switch conversations in the same tab. Choosing New Session again in the same project and working folder also restores its unsent first message. Reloading or closing the page clears these drafts.
+- Each session keeps its own unsent text and images when you switch conversations in the same tab. Choosing New Session again in the same project and working folder also restores its unsent first message. Text and command tags can be recovered on reload within the same tab. Image attachments stay in memory.
 - **Built-in vs. external TUI**: Inside the Workbench `Terminal` tab, click **Pi TUI Takeover** to hand the active session off to an interactive native `pi` TUI and auto-resume in the browser on exit. If the session is already open in an external standalone terminal `pi` process, exit that external TUI first to prevent concurrent writes to the same JSONL file.
 
 ---
@@ -167,7 +167,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.9.0** adds `/agent` and `/team`, configurable parallel subagent roles, dedicated settings routes, and previews for external files. Settings refresh after changes on disk, including nested Skills on Linux. The chat list follows Pi CLI changes, and settings work better on narrow screens and restore keyboard focus when returning to chat. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
+**v0.10.0** adds conversation text search that jumps to matching turns, file line references, and line comments on diffs. Reloading the current tab restores unsent text. Settings share a consistent layout and dropdown component. Long conversations and source files render around the reading position, and thinking summaries stream as deltas. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

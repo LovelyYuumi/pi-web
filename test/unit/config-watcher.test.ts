@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { classifyConfigFilename, ConfigWatcher } from "../../src/server/config-watcher.js";
 import type { RegisteredProject } from "../../src/shared/types.js";
 
@@ -83,6 +83,17 @@ describe("ConfigWatcher & filename classification", () => {
       await expect.poll(() => events, { timeout: 5000 }).toContain(`${scope}:skills`);
       events.length = 0;
     };
+
+    // Some platforms arm recursive filesystem watches asynchronously.
+    const readyFile = path.join(path.dirname(globalSkill), "watch-ready.txt");
+    let probe = 0;
+    await vi.waitFor(() => {
+      if (!events.includes("global:skills")) {
+        fs.writeFileSync(readyFile, String(++probe));
+      }
+      expect(events).toContain("global:skills");
+    }, { interval: 100, timeout: 5000 });
+    events.length = 0;
 
     fs.writeFileSync(globalSkill, "edited");
     await expectUpdate("global");

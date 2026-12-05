@@ -48,7 +48,9 @@ export function ImageGenerationSettings({
     lastConfigResource,
     watchResources: IMAGE_WATCH_RESOURCES,
     isDirty: false,
-    onReload: () => refresh(true)
+    // Focus/activation/broadcast refreshes reuse the server cache; only the
+    // explicit "re-detect" button forces a fresh (process-spawning) probe.
+    onReload: () => refresh(false)
   });
 
   const select = async (model: string) => {

@@ -1,10 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
+import { canonicalRealpath, isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { killPidTree } from "../platform/process.js";
+import { resolvePosixShell } from "../platform/shell.js";
 import type {
   WorktreeBringBackResult,
   WorktreeCleanupCheck,
@@ -94,7 +95,7 @@ export function inspectWorktreeSetupScript(
   ranAt?: number
 ): WorktreeSetupScriptInfo | null {
   if (!existsSync(worktreePath)) return null;
-  const rootReal = realpathSync(worktreePath);
+  const rootReal = canonicalRealpath(worktreePath);
   const scriptAbs = resolve(rootReal, WORKTREE_SETUP_REL_PATH);
   if (!isPathInsideDir(rootReal, scriptAbs)) return null;
   if (!existsSync(scriptAbs)) return null;
@@ -144,8 +145,8 @@ export async function createIsolatedWorktree(options: {
     throw new Error("当前目录不是 Git 仓库，无法创建隔离 Worktree。");
   }
 
-  const folderReal = realpathSync(options.sourceFolderPath);
-  const toplevelReal = realpathSync(toplevelRaw);
+  const folderReal = canonicalRealpath(options.sourceFolderPath);
+  const toplevelReal = canonicalRealpath(toplevelRaw);
   if (!pathsEqual(folderReal, toplevelReal)) {
     throw new ForbiddenPathError(
       `拒绝在仓库子目录创建 Worktree：请先将仓库根目录（${basename(toplevelReal)}）加入项目后再创建隔离会话。`
@@ -223,7 +224,7 @@ export async function createIsolatedWorktree(options: {
     }
   });
 
-  const worktreeReal = realpathSync(targetPath);
+  const worktreeReal = canonicalRealpath(targetPath);
   const now = Date.now();
   const record = options.store.upsert({
     worktreeId,
@@ -266,12 +267,11 @@ export async function runWorktreeSetupScript(
     throw new FileConflictError("初始化脚本内容已变化（SHA-256 不匹配），请重新查看脚本后再单次授权执行。");
   }
 
-  const rootReal = realpathSync(record.worktreePath);
-  const scriptPath = resolve(rootReal, WORKTREE_SETUP_REL_PATH);
-  const shellBin = process.platform === "win32" ? "bash" : existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+  const rootReal = canonicalRealpath(record.worktreePath);
+  const shellBin = resolvePosixShell();
 
   const execRes = await new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolvePromise, rejectPromise) => {
-    const child = spawn(shellBin, [scriptPath], {
+    const child = spawn(shellBin, [WORKTREE_SETUP_REL_PATH], {
       cwd: rootReal,
       shell: false,
       detached: process.platform !== "win32",
@@ -590,9 +590,11 @@ export async function removeIsolatedWorktree(options: {
       } catch (err) {
         if (options.record.status === "orphan" || options.force) {
           const baseReal = existsSync(options.worktreesBaseDir)
-            ? realpathSync(options.worktreesBaseDir)
+            ? canonicalRealpath(options.worktreesBaseDir)
             : resolve(options.worktreesBaseDir);
-          const wtResolved = resolve(options.record.worktreePath);
+          const wtResolved = existsSync(options.record.worktreePath)
+            ? canonicalRealpath(options.record.worktreePath)
+            : resolve(options.record.worktreePath);
           if (isPathInsideDir(baseReal, wtResolved)) {
             rmSync(wtResolved, { recursive: true, force: true });
           }
@@ -606,9 +608,11 @@ export async function removeIsolatedWorktree(options: {
       }
     } else if (wtExists) {
       const baseReal = existsSync(options.worktreesBaseDir)
-        ? realpathSync(options.worktreesBaseDir)
+        ? canonicalRealpath(options.worktreesBaseDir)
         : resolve(options.worktreesBaseDir);
-      const wtResolved = resolve(options.record.worktreePath);
+      const wtResolved = existsSync(options.record.worktreePath)
+        ? canonicalRealpath(options.record.worktreePath)
+        : resolve(options.record.worktreePath);
       if (isPathInsideDir(baseReal, wtResolved)) {
         rmSync(wtResolved, { recursive: true, force: true });
       }

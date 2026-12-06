@@ -1,8 +1,8 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, lstatSync, readlinkSync, realpathSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
+import { canonicalRealpath, isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import type {
   GitBranchesResponse,
   GitBranchInfo,
@@ -51,10 +51,10 @@ export async function runWithGitRepoRefsLock<T>(repoPath: string, task: () => Pr
     const raw = res.stdout.trim();
     if (raw) {
       const joined = resolve(repoPath, raw);
-      commonDirReal = existsSync(joined) ? realpathSync(joined) : joined;
+      commonDirReal = existsSync(joined) ? canonicalRealpath(joined) : joined;
     }
   } catch {
-    commonDirReal = existsSync(repoPath) ? realpathSync(repoPath) : resolve(repoPath);
+    commonDirReal = existsSync(repoPath) ? canonicalRealpath(repoPath) : resolve(repoPath);
   }
   return runWithGitLock(`refs:${commonDirReal}`, task);
 }
@@ -73,10 +73,10 @@ export async function runWithGitRepoIndexLock<T>(repoPath: string, task: () => P
     const raw = res.stdout.trim();
     if (raw) {
       const joined = resolve(repoPath, raw);
-      gitDirReal = existsSync(joined) ? realpathSync(joined) : joined;
+      gitDirReal = existsSync(joined) ? canonicalRealpath(joined) : joined;
     }
   } catch {
-    gitDirReal = existsSync(repoPath) ? realpathSync(repoPath) : resolve(repoPath);
+    gitDirReal = existsSync(repoPath) ? canonicalRealpath(repoPath) : resolve(repoPath);
   }
   return runWithGitLock(`index:${gitDirReal}`, task);
 }
@@ -109,8 +109,8 @@ async function inspectGitRepoContext(folderPath: string, requireAuthorizedRoot: 
     throw new Error("当前目录不是 Git 仓库");
   }
 
-  const folderReal = realpathSync(folderPath);
-  const toplevelReal = realpathSync(lines[1].trim());
+  const folderReal = canonicalRealpath(folderPath);
+  const toplevelReal = canonicalRealpath(lines[1].trim());
   const repoRootAuthorized = pathsEqual(folderReal, toplevelReal);
   const toplevelName = basename(toplevelReal);
 
@@ -122,8 +122,8 @@ async function inspectGitRepoContext(folderPath: string, requireAuthorizedRoot: 
 
   const gitDirRaw = resolve(folderReal, lines[2].trim());
   const gitCommonDirRaw = resolve(folderReal, lines[3].trim());
-  const gitDirReal = existsSync(gitDirRaw) ? realpathSync(gitDirRaw) : gitDirRaw;
-  const gitCommonDirReal = existsSync(gitCommonDirRaw) ? realpathSync(gitCommonDirRaw) : gitCommonDirRaw;
+  const gitDirReal = existsSync(gitDirRaw) ? canonicalRealpath(gitDirRaw) : gitDirRaw;
+  const gitCommonDirReal = existsSync(gitCommonDirRaw) ? canonicalRealpath(gitCommonDirRaw) : gitCommonDirRaw;
 
   const headHash = await readHeadHash(toplevelReal);
 
@@ -175,7 +175,7 @@ function assertNoEscapingLeafSymlink(repoRoot: string, relPosix: string): void {
   }
   const st = lstatSync(joined);
   if (st.isSymbolicLink()) {
-    const targetReal = realpathSync(joined);
+    const targetReal = canonicalRealpath(joined);
     if (!isPathInsideDir(repoRoot, targetReal)) {
       throw new ForbiddenPathError(`拒绝操作指向仓库外的符号链接：${relPosix}`);
     }

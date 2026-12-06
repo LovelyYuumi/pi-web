@@ -29,6 +29,7 @@ function makeTempRepo(withInitialCommit = true): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-git-ops-"));
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   git(dir, ["init", "-b", "main"]);
+  git(dir, ["config", "core.autocrlf", "false"]);
   git(dir, ["config", "user.name", "Pi Tester"]);
   git(dir, ["config", "user.email", "tester@example.com"]);
   if (withInitialCommit) {

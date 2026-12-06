@@ -38,6 +38,7 @@ function makeTempFixture(withCommit = true) {
   fs.mkdirSync(worktreesDir, { recursive: true });
 
   git(repo, ["init", "-b", "main"]);
+  git(repo, ["config", "core.autocrlf", "false"]);
   git(repo, ["config", "user.name", "Pi Tester"]);
   git(repo, ["config", "user.email", "tester@example.com"]);
   if (withCommit) {

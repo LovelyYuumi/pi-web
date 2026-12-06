@@ -18,7 +18,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { homedir } from "node:os";
 import { lstat, readdir, stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
+import { canonicalRealpath, isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { renameAtomicWithRetry } from "./state-files.js";
@@ -546,16 +546,17 @@ function writeTextAtomicallyToTarget(
 }
 
 export function hasSymlinkSegment(rootReal: string, relPath: string): boolean {
-  const joined = resolve(rootReal, relPath);
-  const rel = relative(rootReal, joined);
+  const rootCanon = canonicalRealpath(rootReal);
+  const joined = resolve(rootCanon, relPath);
+  const rel = relative(rootCanon, joined);
   if (rel) {
-    let cur = rootReal;
+    let cur = rootCanon;
     for (const seg of rel.split(/[\\/]+/).filter(Boolean)) {
       cur = resolve(cur, seg);
       if (lstatSync(cur).isSymbolicLink()) return true;
     }
   }
-  return !pathsEqual(joined, realpathSync(joined));
+  return !pathsEqual(joined, canonicalRealpath(joined));
 }
 
 export function readFolderFilePreview(
@@ -815,8 +816,8 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
       };
     }
     toplevelRaw = lines[1].trim();
-    folderReal = realpathSync(folder.path);
-    toplevelReal = realpathSync(toplevelRaw);
+    folderReal = canonicalRealpath(folder.path);
+    toplevelReal = canonicalRealpath(toplevelRaw);
   } catch {
     return {
       folderId: folder.folderId,

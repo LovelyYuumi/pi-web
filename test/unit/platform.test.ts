@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { getPlatformCapabilities, piAtLeast, resetPlatformCapabilitiesCache } from "../../src/platform/index.js";
-import { isPathInsideDir, listWindowsDriveRoots, normalizePathForCompare, pathsEqual } from "../../src/platform/paths.js";
+import { canonicalRealpath, isPathInsideDir, listWindowsDriveRoots, normalizePathForCompare, pathsEqual } from "../../src/platform/paths.js";
 import { parseNpmCmdShim, resolvePiInvocation } from "../../src/platform/pi-spawn.js";
 import { killPidTree } from "../../src/platform/process.js";
 import { parseNativePickedPaths } from "../../src/platform/fs-ui.js";
 import { getPtyCapability, resetPtyCapabilityCache, spawnPtyProcess } from "../../src/platform/pty.js";
-import { resolveInteractiveShell } from "../../src/platform/shell.js";
+import { resolveInteractiveShell, resolvePosixShell } from "../../src/platform/shell.js";
 import { MANAGED_PI_SHA256, MANAGED_PI_VERSION } from "../../src/pi/install.js";
 import { parseWindowsRegProxy } from "../../src/pi/net-proxy.js";
 import { renameAtomicWithRetry } from "../../src/server/state-files.js";
@@ -148,6 +148,27 @@ describe("interactive shell selection", () => {
     expect(resolveInteractiveShell(undefined, { platform: "linux", env: { SHELL: "/bin/zsh" }, exists: (p) => p === "/bin/zsh" })).toBe("/bin/zsh");
     expect(resolveInteractiveShell(undefined, { platform: "linux", env: {}, exists: (p) => p === "/bin/bash" })).toBe("/bin/bash");
     expect(resolveInteractiveShell(undefined, { platform: "linux", env: {}, exists: () => false })).toBe("/bin/sh");
+  });
+
+  it("prefers Git Bash over Windows System32 WSL bash launcher for POSIX scripts", () => {
+    expect(
+      resolvePosixShell({
+        platform: "win32",
+        env: { PROGRAMFILES: "C:\\Program Files" },
+        exists: (p) => p === "C:\\Program Files\\Git\\bin\\bash.exe",
+        findOnPath: () => "C:\\Windows\\System32\\bash.exe"
+      })
+    ).toBe("C:\\Program Files\\Git\\bin\\bash.exe");
+    expect(
+      resolvePosixShell({
+        platform: "win32",
+        env: {},
+        exists: () => false,
+        findOnPath: () => "D:\\PortableGit\\usr\\bin\\bash.exe"
+      })
+    ).toBe("D:\\PortableGit\\usr\\bin\\bash.exe");
+    expect(resolvePosixShell({ platform: "darwin", exists: (p) => p === "/bin/bash" })).toBe("/bin/bash");
+    expect(canonicalRealpath(process.cwd())).toBeTruthy();
   });
 });
 

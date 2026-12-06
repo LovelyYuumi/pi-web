@@ -1,4 +1,14 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+
+/**
+ * Resolves a path to its OS-native canonical real path.
+ * On Windows, `realpathSync.native` calls `GetFinalPathNameByHandleW` so 8.3 short
+ * path segments (such as `C:\Users\RUNNER~1\...`) expand to the same canonical long
+ * path returned by `git rev-parse --show-toplevel`.
+ */
+export function canonicalRealpath(p: string): string {
+  return typeof realpathSync.native === "function" ? realpathSync.native(p) : realpathSync(p);
+}
 
 /**
  * Normalise a path for equality / containment comparison.

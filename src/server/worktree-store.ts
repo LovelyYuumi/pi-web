@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { pathsEqual } from "../platform/paths.js";
+import { canonicalRealpath, pathsEqual } from "../platform/paths.js";
 import type { WorktreeRecord, WorktreeStatus } from "../shared/types.js";
 import { writeAtomicSecure } from "./state-files.js";
 
@@ -15,7 +15,7 @@ function isValidStatus(v: unknown): v is WorktreeStatus {
 
 function canonicalOrResolved(p: string): string {
   try {
-    return existsSync(p) ? realpathSync(p) : resolve(p);
+    return existsSync(p) ? canonicalRealpath(p) : resolve(p);
   } catch {
     return resolve(p);
   }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import type { FileManagerKind, PlatformCapabilities } from "@shared/types";
+import type { AvailableEditorInfo, ExternalEditorId, FileManagerKind, PlatformCapabilities } from "@shared/types";
 import { fetchPlatformCapabilities } from "./api";
 import { uiText } from "./i18n";
 
@@ -65,4 +65,31 @@ export function revealAriaLabel(kind: FileManagerKind, name: string): string {
 
 export function chooseFolderLabel(kind: FileManagerKind): string {
   return kind === "finder" ? uiText("在访达中选择…") : uiText("选择本地目录…");
+}
+
+const PREFERRED_EDITOR_STORAGE_KEY = "pi-web-preferred-editor";
+
+export function useAvailableEditors(): AvailableEditorInfo[] {
+  const platform = usePlatformCapabilities();
+  return platform?.availableEditors ?? [];
+}
+
+export function readPreferredEditorId(): ExternalEditorId | undefined {
+  try {
+    const raw = localStorage.getItem(PREFERRED_EDITOR_STORAGE_KEY);
+    if (raw === "antigravity" || raw === "cursor" || raw === "vscode" || raw === "zed") {
+      return raw;
+    }
+  } catch {
+    // Storage optional.
+  }
+  return undefined;
+}
+
+export function writePreferredEditorId(id: ExternalEditorId): void {
+  try {
+    localStorage.setItem(PREFERRED_EDITOR_STORAGE_KEY, id);
+  } catch {
+    // Storage optional.
+  }
 }

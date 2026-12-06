@@ -1,6 +1,8 @@
 import { uiText, currentLanguage, type Language } from "../lib/i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch } from "@shared/types";
+import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch, SessionUiStateSnapshot } from "@shared/types";
+import type { WorktreeListItem } from "../lib/api";
+import { sessionUiStateId } from "@shared/types";
 import { useSessionSearch } from "../lib/use-session-search";
 import { formatShortcutHint } from "../lib/shortcuts";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
@@ -11,13 +13,18 @@ import {
   ChevronRightIcon,
   CloseIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   KeyboardIcon,
+  PinIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
   FolderTreeIcon,
   SlidersIcon
 } from "./Icons";
+import "../styles/sidebar-filters.css";
+
+type SidebarFilter = "all" | "active" | "unread" | "pinned";
 
 interface SidebarProps {
   drawer: boolean;
@@ -30,6 +37,7 @@ interface SidebarProps {
   activeSessionStatus?: "running" | "waiting_input";
   activeSessionLoaded: boolean;
   activeSessionCanUnload?: boolean;
+  sessionUiState?: SessionUiStateSnapshot | null;
   loadingSessions: boolean;
   focusSearchSeq?: number;
   onSelectProject: (projectId: string) => void;
@@ -40,6 +48,9 @@ interface SidebarProps {
   onRefreshAll: () => void;
   onOpenCreateProject: () => void;
   onOpenManageProject: (project: RegisteredProject) => void;
+  onOpenCreateWorktree?: (project: RegisteredProject) => void;
+  orphanWorktreesByProject?: Record<string, WorktreeListItem[]>;
+  onOpenOrphanWorktrees?: (project: RegisteredProject) => void;
   onOpenSettings: (trigger: HTMLButtonElement) => void;
   onOpenShortcuts: () => void;
   onCloseMobileSidebar: () => void;
@@ -80,6 +91,7 @@ export function Sidebar({
   activeSessionStatus,
   activeSessionLoaded,
   activeSessionCanUnload,
+  sessionUiState,
   loadingSessions,
   focusSearchSeq,
   onSelectProject,
@@ -90,12 +102,16 @@ export function Sidebar({
   onRefreshAll,
   onOpenCreateProject,
   onOpenManageProject,
+  onOpenCreateWorktree,
+  orphanWorktreesByProject,
+  onOpenOrphanWorktrees,
   onOpenSettings,
   onOpenShortcuts,
   onCloseMobileSidebar
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<SidebarFilter>("all");
   const [limits, setLimits] = useState<Record<string, number>>({});
   const treeScroll = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -142,17 +158,71 @@ export function Sidebar({
   const matchesFor = (projectId: string, session: HistoricalSessionMeta) =>
     bodyResults?.byProject.get(projectId)?.filter(hit => hit.filePath === session.filePath);
 
+  const pinnedSet = useMemo(() => new Set(sessionUiState?.pinned ?? []), [sessionUiState?.pinned]);
+
+  const isUnreadSession = (projectId: string, s: HistoricalSessionMeta, isCurrent: boolean): boolean => {
+    if (isCurrent) return false;
+    const uiId = sessionUiStateId(projectId, s.filePath, s.sessionId);
+    return Boolean(uiId && (sessionUiState?.activitySeq[uiId] ?? 0) > (sessionUiState?.readSeq[uiId] ?? 0));
+  };
+
+  const filterCounts = useMemo(() => {
+    let activeCount = 0;
+    let unreadCount = 0;
+    let pinnedCount = 0;
+    for (const project of projects) {
+      for (const s of sessionsByProject[project.projectId] || []) {
+        const isCurrent = project.projectId === currentProjectId && (activeSessionFile
+          ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
+        const st = isCurrent ? activeSessionStatus : s.activeStatus;
+        if (st === "running" || st === "waiting_input") activeCount++;
+        const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+        if (uiId && pinnedSet.has(uiId)) pinnedCount++;
+        if (isUnreadSession(project.projectId, s, isCurrent)) {
+          unreadCount++;
+        }
+      }
+    }
+    return { activeCount, unreadCount, pinnedCount };
+  }, [projects, sessionsByProject, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus, pinnedSet, sessionUiState]);
+
   const filteredTree = useMemo(() => {
     return projects
       .map((project) => {
-        const list = sessionsByProject[project.projectId] || [];
+        const rawList = sessionsByProject[project.projectId] || [];
+        const sortPinnedFirst = (items: HistoricalSessionMeta[]) => {
+          if (pinnedSet.size === 0) return items;
+          const pinnedRows: HistoricalSessionMeta[] = [];
+          const regularRows: HistoricalSessionMeta[] = [];
+          for (const s of items) {
+            const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+            if (uiId && pinnedSet.has(uiId)) pinnedRows.push(s);
+            else regularRows.push(s);
+          }
+          return pinnedRows.length > 0 ? [...pinnedRows, ...regularRows] : items;
+        };
+
+        const matchesStatusFilter = (s: HistoricalSessionMeta) => {
+          if (statusFilter === "all") return true;
+          const isCurrent = project.projectId === currentProjectId && (activeSessionFile
+            ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
+          const st = isCurrent ? activeSessionStatus : s.activeStatus;
+          const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+          if (statusFilter === "active") return st === "running" || st === "waiting_input";
+          if (statusFilter === "pinned") return Boolean(uiId && pinnedSet.has(uiId));
+          return isUnreadSession(project.projectId, s, isCurrent);
+        };
+
+        const ordered = sortPinnedFirst(rawList).filter(matchesStatusFilter);
         if (!trimmedQuery) {
-          return { project, sessions: list };
+          if (statusFilter !== "all" && ordered.length === 0) return null;
+          return { project, sessions: ordered };
         }
         const projectMatch =
-          project.name.toLowerCase().includes(trimmedQuery) ||
-          project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery));
-        const matchingSessions = list.filter((s) => {
+          statusFilter === "all" &&
+          (project.name.toLowerCase().includes(trimmedQuery) ||
+            project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery)));
+        const matchingSessions = ordered.filter((s) => {
           return Boolean(matchesFor(project.projectId, s)?.length) || [s.name, s.firstMessage, s.folderName].some((field) =>
             field?.toLowerCase().includes(trimmedQuery)
           );
@@ -160,11 +230,11 @@ export function Sidebar({
         if (!projectMatch && matchingSessions.length === 0) return null;
         return {
           project,
-          sessions: projectMatch ? list : matchingSessions
+          sessions: projectMatch ? ordered : matchingSessions
         };
       })
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
-  }, [projects, sessionsByProject, trimmedQuery, bodyResults]);
+  }, [projects, sessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
 
   useEffect(() => {
     if (!treeScroll.current || typeof IntersectionObserver === "undefined") return;
@@ -259,6 +329,48 @@ export function Sidebar({
             </button>
           ) : <kbd class="sidebar-key-hint" aria-hidden="true">{searchHint}</kbd>}
         </div>
+
+        <div class="sidebar-filter-bar" role="tablist" aria-label={uiText("会话状态筛选")}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "all"}
+            class={`sidebar-filter-pill${statusFilter === "all" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("all")}
+          >
+            <span>{uiText("全部")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "active"}
+            class={`sidebar-filter-pill${statusFilter === "active" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("active")}
+          >
+            <span>{uiText("进行中")}</span>
+            {filterCounts.activeCount > 0 ? <span class="sidebar-filter-count">{filterCounts.activeCount}</span> : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "unread"}
+            class={`sidebar-filter-pill${statusFilter === "unread" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("unread")}
+          >
+            <span>{uiText("未读")}</span>
+            {filterCounts.unreadCount > 0 ? <span class="sidebar-filter-count">{filterCounts.unreadCount}</span> : null}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={statusFilter === "pinned"}
+            class={`sidebar-filter-pill${statusFilter === "pinned" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("pinned")}
+          >
+            <span>{uiText("已置顶")}</span>
+            {filterCounts.pinnedCount > 0 ? <span class="sidebar-filter-count">{filterCounts.pinnedCount}</span> : null}
+          </button>
+        </div>
       </div>
 
       <div class="sidebar-section-head">
@@ -351,6 +463,20 @@ export function Sidebar({
                     >
                       <PlusIcon size={14} />
                     </button>
+                    {onOpenCreateWorktree ? (
+                      <button
+                        type="button"
+                        class="tree-action-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenCreateWorktree(project);
+                        }}
+                        data-tooltip={uiText("在 {0} 中新建隔离 Worktree 会话", project.name)}
+                        aria-label={uiText("在 {0} 中新建隔离 Worktree 会话", project.name)}
+                      >
+                        <GitBranchIcon size={13} />
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       class="tree-action-btn"
@@ -380,6 +506,15 @@ export function Sidebar({
 
                 {isOpen ? (
                   <div class="tree-sessions-list" role="group" aria-label={uiText("{0} 的会话", project.name)}>
+                    {(orphanWorktreesByProject?.[project.projectId]?.length ?? 0) > 0 && onOpenOrphanWorktrees ? (
+                      <button
+                        type="button"
+                        class="tree-orphan-wt-btn"
+                        onClick={() => onOpenOrphanWorktrees(project)}
+                      >
+                        {uiText("检测到 {0} 个孤儿 Worktree，点击核对清理", orphanWorktreesByProject![project.projectId]!.length)}
+                      </button>
+                    ) : null}
                     {loadingSessions && sessions.length === 0 ? (
                       <div class="tree-session-empty">{uiText("读取会话中…")}</div>
                     ) : sessions.length === 0 ? (
@@ -396,6 +531,20 @@ export function Sidebar({
                         const canUnload = isCurrentSession ? activeSessionCanUnload : s.canUnload ?? (loaded && status === "idle");
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
+                        const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+                        const isPinned = Boolean(uiId && pinnedSet.has(uiId));
+                        const hasUnread = Boolean(
+                          uiId &&
+                          (sessionUiState?.activitySeq[uiId] ?? 0) > (sessionUiState?.readSeq[uiId] ?? 0) &&
+                          !isCurrentSession
+                        );
+                        const unreadReason = uiId ? sessionUiState?.activityReason[uiId] : undefined;
+                        const unreadTooltip =
+                          unreadReason === "waiting_input"
+                            ? uiText("未读 · 等待你确认输入")
+                            : unreadReason === "error"
+                              ? uiText("未读 · 执行出错")
+                              : uiText("未读 · 后台已完成");
 
                         const hits = matchesFor(project.projectId, s);
                         return (
@@ -406,17 +555,34 @@ export function Sidebar({
                               class="tree-session-item"
                               onClick={() => onResumeSession(project.projectId, s, hits?.[0])}
                               aria-current={isCurrentSession ? "page" : undefined}
-                              data-tooltip={`${title}\n${statusLabel}`}
+                              data-tooltip={`${title}\n${statusLabel}${hasUnread ? `\n${unreadTooltip}` : ""}`}
                             >
                               <span class="tree-session-left">
                                 <span class="tree-session-dot" data-status={rowStatus} aria-hidden="true" />
+                                {isPinned ? (
+                                  <span class="tree-session-pin-badge" aria-label={uiText("已置顶")}><PinIcon size={11} /></span>
+                                ) : null}
                                 <span class="tree-session-title">{title}</span>
                                 <span class="sr-only">{statusLabel}</span>
-                                {showFolderTag ? (
+                                {s.worktreeBranch ? (
+                                  <span
+                                    class="tree-session-wt-tag"
+                                    data-tooltip={uiText("隔离 Worktree 分支：{0}", s.worktreeBranch)}
+                                  >
+                                    <GitBranchIcon size={10} />
+                                    {s.worktreeBranch.replace(/^pi\//, "")}
+                                  </span>
+                                ) : showFolderTag ? (
                                   <span class="tree-session-folder-tag">{s.folderName}</span>
                                 ) : null}
                               </span>
                               <span class="tree-session-meta">
+                                {hasUnread ? (
+                                  <span
+                                    class={`tree-session-unread-dot${unreadReason === "error" ? " is-error" : unreadReason === "waiting_input" ? " is-waiting" : ""}`}
+                                    aria-label={unreadTooltip}
+                                  />
+                                ) : null}
                                 {rowStatus === "running" || rowStatus === "waiting_input" ? (
                                   <span class="tree-session-status" data-status={rowStatus}>{statusLabel}</span>
                                 ) : null}
@@ -424,6 +590,7 @@ export function Sidebar({
                               </span>
                             </button>
                             <SessionActionMenu title={title}
+                              pinned={isPinned}
                               loadAction={loaded ? (canUnload ? "unload" : undefined) : "load"}
                               onAction={(action) => onSessionAction(project, s, action)} />
                           </div>

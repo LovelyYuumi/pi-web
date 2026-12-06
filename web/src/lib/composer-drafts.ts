@@ -24,7 +24,7 @@ const STORAGE_KEY = "pi-studio:tab-prompts:v1";
 function validPrompt(value: unknown): value is ComposerPrompt {
   return Array.isArray(value) && value.every(part => typeof part === "string" ||
     (part && typeof part === "object" && (part.kind === "skill" ? typeof part.name === "string" :
-      ["image", "grill-me", "goal", "export", "agent", "team"].includes(part.kind))));
+      ["image", "grill-me", "goal", "plan", "review", "export", "agent", "team"].includes(part.kind))));
 }
 
 export class ComposerDrafts {
@@ -86,10 +86,10 @@ export class ComposerDrafts {
       this.saveTimer = setTimeout(this.persist, 250);
   }
 
-  async send(key: string, deliver: (text: string, images: ImageContent[]) => Promise<void>) {
+  async send(key: string, deliver: (text: string, images: ImageContent[]) => Promise<void>, allowEmptyText = false) {
     const draft = this.get(key);
     const message = promptMessage(draft.prompt);
-    if (draft.sending || draft.reading || (!message.trim() && !draft.images.length)) return;
+    if (draft.sending || draft.reading || (!allowEmptyText && !message.trim() && !draft.images.length)) return;
     this.update(key, { prompt: EMPTY.prompt, images: [], sending: true, attachmentNotice: "" });
     try {
       await deliver(message, draft.images);

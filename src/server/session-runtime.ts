@@ -1,5 +1,5 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,8 +17,13 @@ import { listAgentRoles } from "../pi/agents-store.js";
 import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
 import { readPiModelSettings } from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
+import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
+import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
+import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
+import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
+import { supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import { SubagentManager } from "./subagent-manager.js";
 import {
   buildExportFilename,
@@ -35,6 +40,8 @@ import {
   imageCommandPrompt,
   parseExportInvocation,
   parseGoalInvocation,
+  parsePlanInvocation,
+  reviewCommandPrompt,
   parseAgentInvocation,
   teamCommandPrompt,
   removePromptToken
@@ -57,17 +64,24 @@ import {
   type SafeModelInfo,
   type SafeSessionStats,
   type SessionFileChangeSummary,
+  type SessionPermissionMode,
+  type SessionPermissionState,
   type SessionProcessState,
   type SessionQueueState,
   type SessionSnapshot,
+  type SessionTreeNodeView,
+  type SessionTreeResponse,
+  type SessionWorktreeContext,
   type ThinkingLevel,
+  type TreeNavigateRequest,
+  type TreeNavigateResponse,
   type Turn,
   type TurnFileChangeSummary,
   type TurnFileDiffResponse,
   type TurnRevertResponse,
   type WsServerMessage
 } from "../shared/types.js";
-import { TurnAggregator } from "./turn-aggregator.js";
+import { extractDisplayedUserText, extractTextContent, TurnAggregator } from "./turn-aggregator.js";
 import { computeUnifiedDiff } from "./turn-diff.js";
 import {
   isBlockedSecretFile,
@@ -95,6 +109,7 @@ export interface SessionRuntimeOptions {
   extraSystemPrompt?: string;
   trustNotice?: ProjectTrustNotice;
   getProject?: () => RegisteredProject | undefined;
+  getWorktreeContext?: () => SessionWorktreeContext | undefined;
 }
 
 const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -103,10 +118,14 @@ const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
 const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
+const codeReviewExtension = fileURLToPath(new URL("../../extensions/code-review.mjs", import.meta.url));
 const goalModeExtension = fileURLToPath(new URL("../../extensions/goal-mode.mjs", import.meta.url));
 const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", import.meta.url));
 const multiAgentExtension = fileURLToPath(new URL("../../extensions/multi-agent.mjs", import.meta.url));
+const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
+const planModeExtension = fileURLToPath(new URL("../../extensions/plan-mode.mjs", import.meta.url));
 const sessionExportExtension = fileURLToPath(new URL("../../extensions/session-export.mjs", import.meta.url));
+const sessionTreeExtension = fileURLToPath(new URL("../../extensions/session-tree.mjs", import.meta.url));
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
@@ -171,6 +190,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   // Keep unsent Web follow-ups here so an individual message can be promoted with its attachments.
   private followUps = new Map<string, PromptRequest & { failed?: boolean }>();
   private followUpDelivery: Promise<{ disposition: string }> | null = null;
+  private deliveringFollowUpId: string | null = null;
   private aborting = false;
   private pendingDialogs = new Map<string, ExtensionDialogRequest>();
   private activeSubagentReqIds = new Set<string>();
@@ -178,6 +198,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private extensionStatuses: Record<string, string> = {};
   private extensionWidgets = new Map<string, ExtensionWidget>();
   private notifications: ExtensionNotification[] = [];
+  private activeLeafId: string | null = null;
+  private diskTailEntryId: string | null = null;
+  private treeBranchCount = 1;
+  private treeNavInFlight = false;
+  private treeNavWaiters = new Map<
+    string,
+    { resolve: (res: { leafId: string | null; cancelled: boolean; error?: string }) => void; timer: NodeJS.Timeout }
+  >();
+  private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
 
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
@@ -215,7 +244,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get isBusy(): boolean {
-    return this.isExecuting || this.revertInFlight || this.followUps.size > 0 || this.aborting;
+    return (
+      this.isExecuting ||
+      this.revertInFlight ||
+      this.treeNavInFlight ||
+      this.treeNavWaiters.size > 0 ||
+      this.followUps.size > 0 ||
+      this.aborting
+    );
+  }
+
+  getEffectiveProject(): RegisteredProject | undefined {
+    return this.options.getProject?.();
   }
 
   private get isExecuting(): boolean {
@@ -381,6 +421,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       extraArgs: [
         ...(this.options.extraSystemPrompt ? ["--append-system-prompt", this.options.extraSystemPrompt] : []),
         "--extension",
+        permissionGuardExtension,
+        "--extension",
+        planModeExtension,
+        "--extension",
+        codeReviewExtension,
+        "--extension",
         askQuestionExtension,
         "--extension",
         goalModeExtension,
@@ -390,6 +436,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         multiAgentExtension,
         "--extension",
         sessionExportExtension,
+        "--extension",
+        sessionTreeExtension,
         "--extension",
         projectSessionScopeExtension,
         "--extension",
@@ -447,11 +495,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const state = (await rpc.sendCommand<Record<string, unknown>>({ type: "get_state" })) || {};
     this.applyRpcState(state);
 
-    const [modelsRes, levelsRes, commandsRes, messagesRes, statsRes] = await Promise.allSettled([
+    const [modelsRes, levelsRes, commandsRes, messagesRes, entriesRes, statsRes] = await Promise.allSettled([
       rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }),
       rpc.sendCommand<{ levels?: ThinkingLevel[] }>({ type: "get_available_thinking_levels" }),
       rpc.sendCommand<{ commands?: Array<Record<string, unknown>> }>({ type: "get_commands" }),
       rpc.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
+      rpc.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
       rpc.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
     ]);
 
@@ -465,20 +514,25 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.availableThinkingLevels = levelsRes.value.levels;
     }
     if (commandsRes.status === "fulfilled" && Array.isArray(commandsRes.value?.commands)) {
-      this.commands = commandsRes.value.commands.filter((c) => c.name !== "cancel-image").map((c) => ({
-        name: String(c.name || ""),
-        description: typeof c.description === "string" ? c.description : undefined,
-        source: (c.source === "prompt" || c.source === "skill" ? c.source : "extension") as SafeCommandInfo["source"],
-        scope:
-          c.sourceInfo && typeof c.sourceInfo === "object"
-            ? String((c.sourceInfo as Record<string, unknown>).scope || "")
-            : undefined
-      }));
+      this.commands = commandsRes.value.commands
+        .filter((c) => c.name !== "cancel-image" && c.name !== TREE_NAV_COMMAND)
+        .map((c) => ({
+          name: String(c.name || ""),
+          description: typeof c.description === "string" ? c.description : undefined,
+          source: (c.source === "prompt" || c.source === "skill" ? c.source : "extension") as SafeCommandInfo["source"],
+          scope:
+            c.sourceInfo && typeof c.sourceInfo === "object"
+              ? String((c.sourceInfo as Record<string, unknown>).scope || "")
+              : undefined
+        }));
     }
     if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
       this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
       const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
       this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+    }
+    if (entriesRes.status === "fulfilled" && entriesRes.value) {
+      this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? null);
     }
     if (statsRes.status === "fulfilled" && statsRes.value) {
       this.stats = statsRes.value;
@@ -561,6 +615,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   getSnapshot(): SessionSnapshot {
+    const worktree = this.options.getWorktreeContext?.();
     return {
       sessionKey: this.sessionKey,
       projectId: this.projectId,
@@ -591,8 +646,36 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       stats: this.stats,
       trustNotice: this.options.trustNotice,
       tuiTerminalId: this.tuiTerminalId,
+      activeLeafId: this.activeLeafId,
+      diskTailEntryId: this.diskTailEntryId,
+      treeBranchCount: this.treeBranchCount,
+      ...(worktree ? { worktree } : {}),
       seq: this.seq
     };
+  }
+
+  private applyEntriesMeta(entries: Array<Record<string, unknown>>, leafId: string | null): boolean {
+    const safeEntries = Array.isArray(entries) ? entries : [];
+    const safeLeaf = typeof leafId === "string" && leafId ? leafId : null;
+    this.activeLeafId = safeLeaf;
+    const last = safeEntries.length > 0 ? safeEntries[safeEntries.length - 1] : undefined;
+    this.diskTailEntryId = last && typeof last.id === "string" ? last.id : null;
+
+    if (safeEntries.length === 0) {
+      this.treeBranchCount = 1;
+    } else {
+      const parentIds = new Set<string>();
+      for (const e of safeEntries) {
+        if (typeof e?.parentId === "string" && e.parentId) parentIds.add(e.parentId);
+      }
+      let leaves = 0;
+      for (const e of safeEntries) {
+        if (typeof e?.id === "string" && e.id && !parentIds.has(e.id)) leaves++;
+      }
+      this.treeBranchCount = Math.max(1, leaves);
+    }
+
+    return this.aggregator.syncBranchEntries(safeEntries, safeLeaf);
   }
 
   getTurnUpdate(turnId: string, seq: number): Extract<WsServerMessage, { type: "turn_upsert" }> | undefined {
@@ -1321,13 +1404,30 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!this.rpc?.isAlive) return;
     const epoch = this.runEpoch;
     try {
-      const [state, stats] = await Promise.all([
+      const [state, stats, entriesRes] = await Promise.all([
         this.rpc.sendCommand<Record<string, unknown>>({ type: "get_state" }),
-        this.rpc.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
+        this.rpc.sendCommand<SafeSessionStats>({ type: "get_session_stats" }),
+        this.rpc.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }).catch(() => null)
       ]);
       if (epoch !== this.runEpoch) return;
       if (state) this.applyRpcState(state);
       if (stats) this.stats = stats;
+      const turnsUpdated = entriesRes
+        ? this.applyEntriesMeta(entriesRes.entries ?? [], entriesRes.leafId ?? null)
+        : false;
+      if (turnsUpdated) {
+        this.emitWs({
+          type: "turns_sync",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          turns: this.aggregator.getTurns(),
+          sessionFileChanges: this.computeSessionFileChanges(),
+          statusLabel: this.computeStatusLabel(),
+          isStreaming: this.isStreaming,
+          isCompacting: this.isCompacting,
+          isRetrying: this.isRetrying
+        });
+      }
       this.emitWs({
         type: "state_patch",
         sessionKey: this.sessionKey,
@@ -1342,7 +1442,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           isCompacting: this.isCompacting,
           isRetrying: this.isRetrying,
           statusLabel: this.computeStatusLabel(),
-          stats: this.stats
+          stats: this.stats,
+          activeLeafId: this.activeLeafId,
+          diskTailEntryId: this.diskTailEntryId,
+          treeBranchCount: this.treeBranchCount
         }
       });
       if (this.pendingReloadAfterIdle && !this.isBusy) {
@@ -1425,6 +1528,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         const timer = setTimeout(() => {
           this.pendingDialogs.delete(dialog.id);
           this.dialogTimers.delete(dialog.id);
+          if (this.rpc?.isAlive) {
+            this.rpc.sendExtensionUIResponse({
+              type: "extension_ui_response",
+              id: dialog.id,
+              cancelled: true
+            });
+          }
           this.aggregator.markWaitingInput(this.pendingDialogs.size > 0);
           this.emitWs({
             type: "dialog_resolved",
@@ -1473,6 +1583,24 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           this.antigravityPolicyReady = req.statusText === "ready";
           return;
         }
+        if (key === TREE_NAV_STATUS_KEY && typeof req.statusText === "string" && req.statusText) {
+          try {
+            const parsed = JSON.parse(req.statusText) as { reqId?: string; leafId?: string | null; cancelled?: boolean; error?: string };
+            if (parsed.reqId && this.treeNavWaiters.has(parsed.reqId)) {
+              const waiter = this.treeNavWaiters.get(parsed.reqId)!;
+              clearTimeout(waiter.timer);
+              this.treeNavWaiters.delete(parsed.reqId);
+              waiter.resolve({
+                leafId: parsed.leafId ?? null,
+                cancelled: Boolean(parsed.cancelled),
+                error: parsed.error
+              });
+            }
+          } catch {
+            // ignore invalid bridge status
+          }
+          return;
+        }
         if (typeof req.statusText === "string" && req.statusText.length > 0) {
           this.extensionStatuses[key] = req.statusText;
         } else {
@@ -1485,6 +1613,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           action: "setStatus",
           payload: { statusKey: key, statusText: req.statusText }
         });
+        if (key === PERMISSION_STATUS_KEY && this.permissionWaiters.size > 0) {
+          for (const waiter of this.permissionWaiters) {
+            clearTimeout(waiter.timer);
+            waiter.resolve();
+          }
+          this.permissionWaiters.clear();
+        }
         if (key === "pi-studio-image") this.emitStatusPatch();
       } else if (method === "setWidget") {
         const key = String(req.widgetKey || "widget");
@@ -1588,6 +1723,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isRetrying = false;
     delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
+    this.treeNavInFlight = false;
+    for (const waiter of this.treeNavWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ leafId: null, cancelled: true, error: "Pi 子进程意外退出，分支切换已中止。" });
+    }
+    this.treeNavWaiters.clear();
+    for (const waiter of this.permissionWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+    this.permissionWaiters.clear();
     void this.cancelPendingSubagentRequests();
 
     const interruptedTurn = this.aggregator.markProcessCrashed(msg);
@@ -1665,22 +1811,32 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const grillMeCommand = grillMeDesc !== undefined;
     const goalInvocation = !skill && !imageCommand && !grillMeCommand ? parseGoalInvocation(params.message) : undefined;
     const goalStartCommand = Boolean(goalInvocation && goalInvocation.action === "start" && goalInvocation.objective);
-    const exportInvocation = !skill && !imageCommand && !grillMeCommand && !goalInvocation
+    const planInvocation =
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation
+        ? parsePlanInvocation(params.message)
+        : undefined;
+    const planStartCommand = Boolean(planInvocation && planInvocation.action === "start");
+    const reviewPrompt =
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation
+        ? reviewCommandPrompt(params.message)
+        : undefined;
+    const reviewCommandTrigger = reviewPrompt !== undefined;
+    const exportInvocation = !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger
       ? parseExportInvocation(params.message)
       : undefined;
     const exportHandoffCommand = Boolean(exportInvocation && !exportInvocation.raw);
     const agentInvocation =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !exportInvocation
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation
         ? parseAgentInvocation(params.message)
         : undefined;
     const agentCommandTrigger = Boolean(agentInvocation && agentInvocation.role && agentInvocation.task);
     const teamPrompt =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !exportInvocation && !agentInvocation
+      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation && !agentInvocation
         ? teamCommandPrompt(params.message)
         : undefined;
     const teamCommandTrigger = Boolean(teamPrompt);
     const isExtensionLlmTrigger =
-      imageCommand || grillMeCommand || goalStartCommand || exportHandoffCommand || agentCommandTrigger || teamCommandTrigger;
+      imageCommand || grillMeCommand || goalStartCommand || planStartCommand || reviewCommandTrigger || exportHandoffCommand || agentCommandTrigger || teamCommandTrigger;
     let msg = params.message;
     let displayMsg = params.message;
     if (skill) {
@@ -1702,6 +1858,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       !skill &&
       !grillMeCommand &&
       !goalStartCommand &&
+      !planStartCommand &&
+      !reviewCommandTrigger &&
       !exportHandoffCommand &&
       !agentCommandTrigger &&
       !teamCommandTrigger &&
@@ -1717,6 +1875,36 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (/^\/(?:antigravity-acp|gemini-acp)\s+(?:setup|qualify|permissions)(?=\s|$)/.test(msg.trim())) {
       throw new Error("Pi Studio 的 Antigravity 会话使用普通审批模式。");
     }
+    if (planStartCommand && !supportsPiToolGuard(this.model?.provider)) {
+      throw new Error(
+        `当前模型供应商「${this.model?.provider}」使用独立工具通道，不支持 Pi 只读规划守卫；请切换原生 Pi 模型后再启用 /plan。`
+      );
+    }
+    if (reviewCommandTrigger && !supportsPiToolGuard(this.model?.provider)) {
+      throw new Error(
+        `当前模型供应商「${this.model?.provider}」使用独立工具通道，不支持 Pi 只读审查守卫；请切换原生 Pi 模型后再运行 /review。`
+      );
+    }
+    const isPlanExitOrStatus = planInvocation?.action === "stop" || planInvocation?.action === "status";
+    const isPermissionReleaseOrStatus = /^\/permission(?:\s+(?:status|standard|clear-rules))?(?=\s|$)/i.test(
+      msg.trim()
+    );
+    if (
+      !isPlanExitOrStatus &&
+      !isPermissionReleaseOrStatus &&
+      (this.isPlanModeActive() || this.isToolGuardEnforced()) &&
+      !supportsPiToolGuard(this.model?.provider)
+    ) {
+      throw new Error(
+        `当前模型供应商「${this.model?.provider}」不支持 Pi 工具拦截守卫，禁止在只读/规划/高危确认模式下继续执行。请切回原生 Pi 模型、发送 /plan stop 或切换为 /permission standard。`
+      );
+    }
+    if (this.treeNavInFlight || this.treeNavWaiters.size > 0) {
+      throw new TurnBusyError("正在切换会话分支，请稍后重试。");
+    }
+    if (goalStartCommand && this.isPlanModeActive()) {
+      throw new Error("当前处于只读规划模式，请先批准方案转入 /goal 或退出规划后再启动目标模式。");
+    }
     const state = !imageCommand ? await this.assertActiveModelPolicy(rpc) : undefined;
     if (this.aborting) throw new Error("正在停止当前任务，请稍后重试。");
     if (steerRun !== undefined && (steerRun !== this.runEpoch || !this.isStreaming || state?.isStreaming === false)) {
@@ -1731,6 +1919,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.broadcastQueue();
       this.dispatchNextFollowUp();
       return { disposition: "queued" };
+    }
+
+    let reviewBundleFile: string | undefined;
+    if (reviewCommandTrigger && /^--session(?=\s|$)/i.test(reviewPrompt ?? "")) {
+      const orderedTurnIds = this.aggregator.getTurns().map((t) => t.id);
+      const bundle = await this.turnFiles.buildSessionReviewBundle(orderedTurnIds, this.computeSessionFileChanges());
+      const targetDir = this.snapDir || tmpdir();
+      if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+      reviewBundleFile = join(targetDir, `review-bundle-${crypto.randomUUID()}.md`);
+      writeFileSync(reviewBundleFile, bundle, { encoding: "utf8", mode: 0o600 });
+      const rest = reviewPrompt!.replace(/^--session(?=\s|$)/i, "").trim();
+      msg = `/review --session --bundle-file ${JSON.stringify(reviewBundleFile)}${rest ? ` ${rest}` : ""}`;
     }
 
     const shouldInterrupt = steerRun === undefined && params.streamingBehavior === "interrupt" && !isSlash;
@@ -1828,6 +2028,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
       return { disposition };
     } catch (err) {
+      if (reviewBundleFile) {
+        try { unlinkSync(reviewBundleFile); } catch {}
+      }
       if (optimisticTurnId) {
         const active = this.aggregator.getActiveTurn();
         if (active && active.id === optimisticTurnId && active.assistantText === "") {
@@ -1861,6 +2064,63 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     await this.deliverFollowUp(id, this.isStreaming ? this.runEpoch : undefined);
   }
 
+  updateFollowUp(id: string, message: string): SessionQueueState {
+    this.touch();
+    if (this.deliveringFollowUpId === id) {
+      throw new Error("该追问正在投递中，无法编辑。");
+    }
+    const existing = this.followUps.get(id);
+    if (!existing) {
+      throw new Error("该追问已进入执行或已移除，无法编辑。");
+    }
+    const trimmed = message.trim();
+    if (!trimmed && !existing.images?.length) {
+      throw new Error("追问内容不能为空。");
+    }
+    existing.message = trimmed;
+    existing.failed = false;
+    this.broadcastQueue();
+    this.dispatchNextFollowUp();
+    return this.getQueue();
+  }
+
+  reorderFollowUps(orderedIds: string[]): SessionQueueState {
+    this.touch();
+    if (this.followUpDelivery) {
+      throw new Error("正在投递队列，请稍后调整顺序。");
+    }
+    if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+      return this.getQueue();
+    }
+    const next = new Map<string, PromptRequest & { failed?: boolean }>();
+    for (const id of orderedIds) {
+      const item = this.followUps.get(id);
+      if (item && !next.has(id)) {
+        next.set(id, item);
+      }
+    }
+    for (const [id, item] of this.followUps.entries()) {
+      if (!next.has(id)) {
+        next.set(id, item);
+      }
+    }
+    this.followUps = next;
+    this.broadcastQueue();
+    return this.getQueue();
+  }
+
+  deleteFollowUp(id: string): SessionQueueState {
+    this.touch();
+    if (this.deliveringFollowUpId === id) {
+      throw new Error("该追问正在投递中，无法移除。");
+    }
+    if (!this.followUps.delete(id)) {
+      throw new Error("该追问已离开队列。");
+    }
+    this.broadcastQueue();
+    return this.getQueue();
+  }
+
   private dispatchNextFollowUp(): void {
     if (this.isExecuting || this.aborting || this.followUpDelivery || this.processState !== "ready" || !this.rpc?.isAlive) return;
     const id = Array.from(this.followUps).find(([, prompt]) => !prompt.failed)?.[0];
@@ -1874,6 +2134,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.followUpDelivery || this.aborting) throw new Error("正在处理队列，请稍后重试。");
     const delivery = this.executeSendPrompt(prompt, steerRun);
     this.followUpDelivery = delivery;
+    this.deliveringFollowUpId = id;
     try {
       await delivery;
       this.followUps.delete(id);
@@ -1882,6 +2143,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw error;
     } finally {
       this.followUpDelivery = null;
+      this.deliveringFollowUpId = null;
       this.broadcastQueue();
       this.dispatchNextFollowUp();
     }
@@ -2079,6 +2341,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.activeSubagentReqIds.add(reqId);
     const activeTurnId = this.aggregator.getActiveTurn()?.id;
     const parentModel = this.model ? { provider: this.model.provider, id: this.model.id } : undefined;
+    const readOnlyOnly = this.isReadOnlyEnforced();
     void this.subagents
       .dispatchBatch({
         sessionKey: this.sessionKey,
@@ -2090,6 +2353,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         approveMode: this.options.approveMode,
         extraSystemPrompt: this.options.extraSystemPrompt,
         parentModel,
+        readOnlyOnly,
         tasks: tasks.map((t) => ({
           role: t.role,
           task: t.task,
@@ -2145,6 +2409,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.touch();
     await this.ensureStarted();
     this.assertModelPolicy({ provider, id: modelId });
+    if (!supportsPiToolGuard(provider) && this.isToolGuardEnforced()) {
+      throw new Error(
+        `当前模型供应商「${provider}」不支持 Pi 工具拦截守卫，请先将权限模式切换为「标准（standard）」或退出只读/规划模式后再切换。`
+      );
+    }
     const raw = await this.rpc!.sendCommand<RawPiModel>({ type: "set_model", provider, modelId });
     this.model = sanitizeModelInfo(raw);
     const levelsRes = await this.rpc!.sendCommand<{ levels?: ThinkingLevel[] }>({
@@ -2181,8 +2450,132 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         stats: this.stats
       }
     });
+    if (this.model && !supportsPiToolGuard(this.model.provider) && this.isReadOnlyEnforced()) {
+      this.pushNotification(
+        `当前模型供应商「${this.model.provider}」不支持 Pi 只读工具守卫，建议退出 /plan 或切回原生 Pi 模型。`,
+        "warning"
+      );
+    }
     if (!this.model) throw new Error("切换模型失败");
     return this.model;
+  }
+
+  private isPlanModeActive(): boolean {
+    const raw = this.extensionStatuses[PLAN_STATUS_KEY];
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as { active?: boolean };
+      return Boolean(parsed?.active);
+    } catch {
+      return false;
+    }
+  }
+
+  getPermissionState(): SessionPermissionState {
+    const raw = this.extensionStatuses[PERMISSION_STATUS_KEY];
+    if (!raw) {
+      return {
+        baseMode: "standard",
+        effectiveReadOnly: this.isPlanModeActive(),
+        locks: [],
+        forced: false,
+        sessionRuleCount: 0
+      };
+    }
+    try {
+      const parsed = JSON.parse(raw) as Partial<SessionPermissionState>;
+      const baseMode =
+        parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "standard"
+          ? parsed.baseMode
+          : "standard";
+      const locks = Array.isArray(parsed.locks)
+        ? parsed.locks.filter((item): item is string => typeof item === "string")
+        : [];
+      const forced = Boolean(parsed.forced);
+      const effectiveReadOnly = Boolean(parsed.effectiveReadOnly) || baseMode === "read-only" || locks.length > 0;
+      const sessionRuleCount =
+        typeof parsed.sessionRuleCount === "number" && Number.isFinite(parsed.sessionRuleCount)
+          ? parsed.sessionRuleCount
+          : 0;
+      return { baseMode, effectiveReadOnly, locks, forced, sessionRuleCount };
+    } catch {
+      return {
+        baseMode: "standard",
+        effectiveReadOnly: this.isPlanModeActive(),
+        locks: [],
+        forced: false,
+        sessionRuleCount: 0
+      };
+    }
+  }
+
+  private isToolGuardEnforced(): boolean {
+    return this.isReadOnlyEnforced() || this.getPermissionState().baseMode === "ask-risky";
+  }
+
+  async setPermissionMode(mode: SessionPermissionMode): Promise<SessionPermissionState> {
+    this.touch();
+    if (this.isBusy) {
+      throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换权限模式。");
+    }
+    await this.ensureStarted();
+    if (mode !== "standard" && !supportsPiToolGuard(this.model?.provider)) {
+      throw new Error(`当前模型供应商「${this.model?.provider}」不支持 Pi 工具拦截守卫，无法启用「${mode}」模式。`);
+    }
+    if (this.getPermissionState().forced && mode !== "read-only") {
+      throw new Error("当前子进程处于强制只读锁（PI_STUDIO_FORCE_READ_ONLY），无法解除只读模式。");
+    }
+    let statusUpdated = false;
+    let waiterEntry: { resolve: () => void; timer: NodeJS.Timeout } | null = null;
+    const waitStatus = new Promise<void>((resolveWait) => {
+      waiterEntry = {
+        resolve: () => {
+          statusUpdated = true;
+          resolveWait();
+        },
+        timer: setTimeout(() => {
+          if (waiterEntry) this.permissionWaiters.delete(waiterEntry);
+          resolveWait();
+        }, 1500)
+      };
+      this.permissionWaiters.add(waiterEntry);
+    });
+    try {
+      await this.rpc!.sendCommand({ type: "prompt", message: `/permission ${mode}` });
+      if (!statusUpdated && this.getPermissionState().baseMode !== mode) {
+        await waitStatus;
+      }
+    } finally {
+      if (waiterEntry) {
+        clearTimeout((waiterEntry as { resolve: () => void; timer: NodeJS.Timeout }).timer);
+        this.permissionWaiters.delete(waiterEntry);
+      }
+    }
+    const next = this.getPermissionState();
+    if (next.baseMode !== mode) {
+      throw new Error(`切换权限模式「${mode}」未能生效，请确认权限守卫扩展已正确加载。`);
+    }
+    return next;
+  }
+
+  private isReadOnlyEnforced(): boolean {
+    if (this.isPlanModeActive()) return true;
+    const reviewRaw = this.extensionStatuses[REVIEW_STATUS_KEY];
+    if (reviewRaw) {
+      try {
+        if ((JSON.parse(reviewRaw) as { active?: boolean })?.active) return true;
+      } catch {
+        // Ignore invalid status payload.
+      }
+    }
+    const raw = this.extensionStatuses[PERMISSION_STATUS_KEY];
+    if (!raw) return false;
+    try {
+      const parsed = JSON.parse(raw) as { effectiveReadOnly?: boolean };
+      return Boolean(parsed?.effectiveReadOnly);
+    } catch {
+      return false;
+    }
   }
 
   async setThinkingLevel(level: ThinkingLevel): Promise<ThinkingLevel> {
@@ -2220,14 +2613,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.emitStatusPatch();
     try {
       await this.rpc!.sendCommand({ type: "compact", customInstructions }, 60_000);
-      const [messagesRes, statsRes] = await Promise.allSettled([
+      const [messagesRes, entriesRes, statsRes] = await Promise.allSettled([
         this.rpc!.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
+        this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
         this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
       ]);
       if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
         this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
         const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
         this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+      }
+      if (entriesRes.status === "fulfilled" && entriesRes.value) {
+        this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? null);
       }
       if (statsRes.status === "fulfilled" && statsRes.value) {
         this.stats = statsRes.value;
@@ -2357,6 +2754,209 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.getSnapshot();
   }
 
+  async getSessionTree(): Promise<SessionTreeResponse> {
+    this.touch();
+    await this.ensureStarted();
+    const [treeRes, entriesRes] = await Promise.all([
+      this.rpc!.sendCommand<{ tree?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_tree" }),
+      this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" })
+    ]);
+    const entries = Array.isArray(entriesRes?.entries) ? entriesRes.entries : [];
+    const activeLeafId = (treeRes?.leafId ?? entriesRes?.leafId ?? null) || null;
+    this.applyEntriesMeta(entries, activeLeafId);
+
+    const activeBranchIds = new Set<string>();
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const e of entries) {
+      if (typeof e?.id === "string") byId.set(e.id, e);
+    }
+    let cursor = activeLeafId;
+    while (cursor && !activeBranchIds.has(cursor)) {
+      activeBranchIds.add(cursor);
+      const entry = byId.get(cursor);
+      cursor = typeof entry?.parentId === "string" ? entry.parentId : null;
+    }
+
+    const diskTailId = this.diskTailEntryId;
+    const summarizeEntry = (entry: Record<string, unknown>): {
+      role: SessionTreeNodeView["role"];
+      excerpt: string;
+      forkable: boolean;
+    } => {
+      const type = String(entry.type || "other");
+      if (type === "message") {
+        const msg = (entry.message as Record<string, unknown> | undefined) ?? {};
+        const role = String(msg.role || "");
+        if (role === "user") {
+          const text = extractDisplayedUserText(msg.content);
+          return { role: "user", excerpt: text.slice(0, 140) || "（图片或空白消息）", forkable: true };
+        }
+        if (role === "assistant") {
+          const text = extractTextContent(msg.content).trim();
+          return { role: "assistant", excerpt: text.slice(0, 140) || "（助手工具/思考步骤）", forkable: false };
+        }
+        if (role === "toolResult") {
+          const toolName = typeof msg.toolName === "string" ? msg.toolName : "tool";
+          return { role: "assistant", excerpt: `工具结果：${toolName}`, forkable: false };
+        }
+        return { role: "other", excerpt: role || "message", forkable: false };
+      }
+      if (type === "compaction") {
+        const summary = typeof entry.summary === "string" ? entry.summary : "";
+        return { role: "compaction", excerpt: summary.slice(0, 120) || "上下文压缩检查点", forkable: false };
+      }
+      if (type === "branch_summary") {
+        const summary = typeof entry.summary === "string" ? entry.summary : "";
+        return { role: "branch_summary", excerpt: summary.slice(0, 120) || "分支摘要", forkable: false };
+      }
+      if (type === "custom" || type === "custom_message") {
+        const ct = typeof entry.customType === "string" ? entry.customType : "custom";
+        return { role: "custom", excerpt: ct, forkable: false };
+      }
+      return { role: "other", excerpt: type, forkable: false };
+    };
+
+    const rawRoots = Array.isArray(treeRes?.tree) ? treeRes.tree : [];
+    const mapNode = (node: Record<string, unknown>, depth: number): SessionTreeNodeView | null => {
+      const entry = node.entry && typeof node.entry === "object" ? (node.entry as Record<string, unknown>) : null;
+      if (!entry || typeof entry.id !== "string") return null;
+      const id = entry.id;
+      const summary = summarizeEntry(entry);
+      const rawChildren = Array.isArray(node.children) ? (node.children as Array<Record<string, unknown>>) : [];
+      const children = rawChildren
+        .map((c) => mapNode(c, depth + 1))
+        .filter((c): c is SessionTreeNodeView => Boolean(c));
+      return {
+        id,
+        parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+        type: String(entry.type || "unknown"),
+        role: summary.role,
+        ...(typeof node.label === "string" && node.label ? { label: node.label } : {}),
+        ...(typeof entry.timestamp === "string" ? { timestamp: entry.timestamp } : {}),
+        excerpt: summary.excerpt,
+        forkable: summary.forkable,
+        isActiveLeaf: id === activeLeafId,
+        isDiskTail: id === diskTailId,
+        isOnActiveBranch: activeBranchIds.has(id),
+        depth,
+        children
+      };
+    };
+
+    const roots = rawRoots.map((n) => mapNode(n, 0)).filter((n): n is SessionTreeNodeView => Boolean(n));
+    return {
+      sessionKey: this.sessionKey,
+      activeLeafId,
+      diskTailEntryId: diskTailId,
+      isDetachedFromDiskTail: Boolean(activeLeafId && diskTailId && activeLeafId !== diskTailId),
+      branchCount: this.treeBranchCount,
+      roots
+    };
+  }
+
+  async navigateTree(req: TreeNavigateRequest): Promise<TreeNavigateResponse> {
+    this.touch();
+    const targetId = typeof req.targetId === "string" ? req.targetId.trim() : "";
+    if (!targetId) {
+      throw new Error("请提供目标分支节点 ID。");
+    }
+    if (
+      this.treeNavInFlight ||
+      this.treeNavWaiters.size > 0 ||
+      this.inFlightRequests.size > 0 ||
+      this.isBusy ||
+      Boolean(this.tuiTerminalId)
+    ) {
+      throw new TurnBusyError("请等待当前生成、队列、压缩、子 Agent 或交互确认完成后再切换分支节点。");
+    }
+
+    this.treeNavInFlight = true;
+    try {
+      await this.ensureStarted();
+
+      const preEntries = await this.rpc!
+        .sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" })
+        .catch(() => null);
+      const targetEntry = preEntries?.entries?.find((e) => e && e.id === targetId);
+      if (!targetEntry) {
+        throw new Error(`找不到目标分支节点：${targetId}`);
+      }
+      let editorText: string | undefined;
+      if (targetEntry.type === "message") {
+        const msg = (targetEntry.message as Record<string, unknown> | undefined) ?? {};
+        if (msg.role === "user") editorText = extractDisplayedUserText(msg.content);
+      } else if (targetEntry.type === "custom_message") {
+        editorText = extractTextContent(targetEntry.content);
+      }
+
+      const reqId = crypto.randomUUID();
+      const waitResult = new Promise<{ leafId: string | null; cancelled: boolean; error?: string }>((resolveWait, rejectWait) => {
+        const timer = setTimeout(() => {
+          this.treeNavWaiters.delete(reqId);
+          rejectWait(new Error("切换分支超时，请确认扩展是否正常加载。"));
+        }, 65_000);
+        this.treeNavWaiters.set(reqId, { resolve: resolveWait, timer });
+      });
+
+      const bridgePayload = JSON.stringify({
+        reqId,
+        targetId,
+        summarize: Boolean(req.summarize),
+        ...(req.customInstructions ? { customInstructions: req.customInstructions } : {}),
+        ...(req.label ? { label: req.label } : {})
+      });
+
+      try {
+        await this.rpc!.sendCommand({
+          type: "prompt",
+          message: `/${TREE_NAV_COMMAND} ${bridgePayload}`
+        });
+      } catch (err) {
+        const pending = this.treeNavWaiters.get(reqId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.treeNavWaiters.delete(reqId);
+        }
+        throw err;
+      }
+
+      const navResult = await waitResult;
+      if (navResult.error) {
+        throw new Error(navResult.error);
+      }
+
+      const [state, messagesRes, entriesRes, statsRes] = await Promise.allSettled([
+        this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
+        this.rpc!.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
+        this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
+        this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
+      ]);
+      if (state.status === "fulfilled" && state.value) this.applyRpcState(state.value);
+      if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
+        this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
+        const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
+        this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+      }
+      if (entriesRes.status === "fulfilled" && entriesRes.value) {
+        this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? navResult.leafId ?? null);
+      }
+      if (statsRes.status === "fulfilled" && statsRes.value) {
+        this.stats = statsRes.value;
+      }
+      this.broadcastSnapshot();
+
+      return {
+        cancelled: navResult.cancelled,
+        leafId: this.activeLeafId,
+        diskTailEntryId: this.diskTailEntryId,
+        ...(editorText ? { editorText } : {}),
+        snapshot: this.getSnapshot()
+      };
+    } finally {
+      this.treeNavInFlight = false;
+    }
+  }
+
   async recover(): Promise<SessionSnapshot> {
     this.touch();
     if (this.tuiTerminalId) {
@@ -2375,6 +2975,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.stopPromise) return this.stopPromise;
     this.tuiTerminalId = undefined;
     this.clearAllDialogs();
+    this.treeNavInFlight = false;
+    for (const waiter of this.treeNavWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ leafId: null, cancelled: true, error: "会话已关闭" });
+    }
+    this.treeNavWaiters.clear();
+    for (const waiter of this.permissionWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+    this.permissionWaiters.clear();
     const cancellingSubagents = this.cancelPendingSubagentRequests();
     this.processState = reason;
     const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents]).then(() => {});

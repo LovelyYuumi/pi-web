@@ -1,3 +1,5 @@
+import { supportsPiToolGuard } from "./provider-capabilities.js";
+
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ImageContent {
@@ -46,6 +48,7 @@ export interface SafeModelInfo {
   name: string;
   provider: string;
   reasoning: boolean;
+  supportsPiToolGuard?: boolean;
   input: Array<"text" | "image">;
   contextWindow: number;
   maxTokens: number;
@@ -144,6 +147,7 @@ export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeMod
     id: String(model.id),
     name: String(model.name || model.id),
     provider: String(model.provider),
+    supportsPiToolGuard: supportsPiToolGuard(String(model.provider)),
     reasoning: Boolean(model.reasoning),
     input: inputs,
     contextWindow: Number(model.contextWindow || 0),
@@ -316,6 +320,7 @@ export interface TurnFileDiffResponse {
   tooLarge?: boolean;
   truncated?: boolean;
   diff: string;
+  fingerprint?: string;
   added: number;
   removed: number;
   revertible: boolean;
@@ -357,6 +362,37 @@ export interface GoalModeState {
   reason?: string;
 }
 
+export interface PlanModeStep {
+  title: string;
+  detail?: string;
+}
+
+export interface PlanModeFileRef {
+  path: string;
+  action: "create" | "modify" | "delete" | "verify";
+  reason?: string;
+}
+
+export interface StructuredPlanPayload {
+  title: string;
+  summary: string;
+  steps: PlanModeStep[];
+  files: PlanModeFileRef[];
+  verification: string[];
+  risks: string[];
+}
+
+export interface PlanModeState {
+  active: boolean;
+  status: "planning" | "awaiting_approval" | "approved" | "stopped";
+  topic: string;
+  revision: number;
+  leafId: string | null;
+  sessionId: string | null;
+  plan: StructuredPlanPayload | null;
+  updatedAt: number;
+}
+
 export type SubagentRunStatus = "queued" | "running" | "completed" | "error" | "cancelled";
 
 export interface SubagentRunSummary {
@@ -387,6 +423,8 @@ export interface SubagentRunDetail extends SubagentRunSummary {
 
 export interface Turn {
   id: string;
+  userEntryId?: string;
+  assistantLeafEntryId?: string;
   userMessage: {
     text: string;
     images?: ImageContent[];
@@ -515,6 +553,106 @@ export interface HistoricalSessionMeta {
   canUnload?: boolean;
   activeSessionKey?: string;
   activeStatus?: TurnStatus | "idle";
+  worktreeId?: string;
+  worktreeBranch?: string;
+  worktreeStatus?: WorktreeStatus;
+}
+
+export type WorktreeStatus = "active" | "orphan" | "merged" | "removed";
+
+export interface WorktreeSetupScriptInfo {
+  relPath: string;
+  sha256: string;
+  content: string;
+  truncated: boolean;
+  alreadyApproved: boolean;
+  ranAt?: number;
+}
+
+export interface WorktreeRecord {
+  worktreeId: string;
+  projectId: string;
+  sourceFolderId: string;
+  sourceRepoRoot: string;
+  worktreePath: string;
+  branchName: string;
+  baseBranch: string;
+  baseCommit: string;
+  authorizedRoot: string;
+  nativeSessionFile?: string;
+  sessionId?: string;
+  taskLabel?: string;
+  setupScriptApprovedHash?: string;
+  setupScriptRanAt?: number;
+  status: WorktreeStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SessionWorktreeContext {
+  worktreeId: string;
+  folderId: string;
+  worktreePath: string;
+  branchName: string;
+  baseBranch: string;
+  baseCommit: string;
+  sourceFolderId: string;
+  sourceRepoRoot: string;
+  status: WorktreeStatus;
+  taskLabel?: string;
+  setupScriptPending?: boolean;
+}
+
+export interface WorktreeDiffSummary {
+  worktreeId: string;
+  branchName: string;
+  baseBranch: string;
+  baseCommit: string;
+  aheadCommits: Array<{ hash: string; subject: string }>;
+  diffStat: string;
+  uncommittedFiles: string[];
+  sourceCurrentBranch: string;
+  sourceClean: boolean;
+  sourceDirtyFiles: string[];
+  canBringBack: boolean;
+  blockedReason?: string;
+}
+
+export interface WorktreeCleanupCheck {
+  worktreeId: string;
+  hasActiveSession: boolean;
+  isBusy: boolean;
+  uncommittedFiles: string[];
+  ignoredFiles: string[];
+  unmergedCommits: Array<{ hash: string; subject: string }>;
+  safeToRemove: boolean;
+  warnings: string[];
+}
+
+export interface WorktreeBringBackResult {
+  ok: true;
+  mergedCommit: string;
+  shortHash: string;
+  summary: string;
+  worktree: WorktreeRecord;
+}
+
+export interface WorktreeSetupRunResult {
+  ok: boolean;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  sha256: string;
+  ranAt: number;
+  worktree: WorktreeRecord;
+}
+
+export interface TextAttachmentPreviewResponse {
+  fileName: string;
+  sanitized: string;
+  redactedCount: number;
+  truncated: boolean;
+  charCount: number;
 }
 
 export type SessionLocation = "active" | "archive" | "trash";
@@ -562,6 +700,16 @@ export interface ClearedSessionQueue {
 
 export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
 
+export type SessionPermissionMode = "read-only" | "ask-risky" | "standard";
+
+export interface SessionPermissionState {
+  baseMode: SessionPermissionMode;
+  effectiveReadOnly: boolean;
+  locks: string[];
+  forced: boolean;
+  sessionRuleCount: number;
+}
+
 export function isSessionLoaded(processState: SessionProcessState, tuiTerminalId?: string): boolean {
   return processState === "ready" || processState === "starting" || Boolean(tuiTerminalId);
 }
@@ -596,6 +744,10 @@ export interface SessionSnapshot {
   stats?: SafeSessionStats;
   trustNotice?: ProjectTrustNotice;
   tuiTerminalId?: string;
+  activeLeafId?: string | null;
+  diskTailEntryId?: string | null;
+  treeBranchCount?: number;
+  worktree?: SessionWorktreeContext;
   seq: number;
 }
 
@@ -606,7 +758,7 @@ export type WsServerMessage =
   | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -630,7 +782,99 @@ export type WsServerMessage =
       source?: "ui" | "external";
       revision?: number;
     }
+  | { type: "session_ui_state_updated"; state: SessionUiStateSnapshot }
+  | { type: "git_status_updated"; projectId: string; folderId: string }
+  | { type: "worktree_updated"; projectId: string; worktreeId?: string }
   | { type: "pong" };
+
+export type SessionActivityReason = "completed" | "waiting_input" | "error";
+
+export interface SessionUiStateSnapshot {
+  pinned: string[];
+  activitySeq: Record<string, number>;
+  readSeq: Record<string, number>;
+  activityReason: Record<string, SessionActivityReason>;
+  updatedAt: number;
+}
+
+export type SessionUiStatePatchRequest =
+  | { action: "pin"; id: string }
+  | { action: "unpin"; id: string }
+  | { action: "mark_read"; id: string; readSeq?: number };
+
+/**
+ * Stable identifier for per-session UI state (pinning & monotonic unread cursor),
+ * shared identically by daemon stores and browser components.
+ */
+export function sessionUiStateId(projectId: string, filePath?: string, sessionId?: string): string | null {
+  if (!projectId) return null;
+  if (filePath) return `${projectId}:${filePath}`;
+  if (sessionId) return `${projectId}:id:${sessionId}`;
+  return null;
+}
+
+export type ExternalEditorId = "antigravity" | "cursor" | "vscode" | "zed";
+
+export interface SessionTreeNodeView {
+  id: string;
+  parentId: string | null;
+  type: string;
+  role?: "user" | "assistant" | "custom" | "compaction" | "branch_summary" | "label" | "other";
+  label?: string;
+  timestamp?: string;
+  excerpt: string;
+  forkable: boolean;
+  isActiveLeaf: boolean;
+  isDiskTail: boolean;
+  isOnActiveBranch: boolean;
+  depth: number;
+  children: SessionTreeNodeView[];
+}
+
+export interface SessionTreeResponse {
+  sessionKey: string;
+  activeLeafId: string | null;
+  diskTailEntryId: string | null;
+  isDetachedFromDiskTail: boolean;
+  branchCount: number;
+  roots: SessionTreeNodeView[];
+}
+
+export interface ForkSessionRequest {
+  entryId: string;
+  editedText?: string;
+  keepImages?: boolean;
+}
+
+export interface ForkSessionResponse {
+  kind: "session" | "draft";
+  sessionKey: string;
+  sessionId?: string;
+  sessionFile?: string;
+  text: string;
+  images?: ImageContent[];
+  snapshot: SessionSnapshot;
+}
+
+export interface TreeNavigateRequest {
+  targetId: string;
+  summarize?: boolean;
+  customInstructions?: string;
+  label?: string;
+}
+
+export interface TreeNavigateResponse {
+  cancelled: boolean;
+  leafId: string | null;
+  diskTailEntryId: string | null;
+  editorText?: string;
+  snapshot: SessionSnapshot;
+}
+
+export interface AvailableEditorInfo {
+  id: ExternalEditorId;
+  label: string;
+}
 
 export interface DaemonInfo {
   pid: number;
@@ -659,6 +903,8 @@ export interface PlatformCapabilities {
   pty: { available: boolean; backend: PtyBackendKind; reason?: string };
   fileManager: { kind: FileManagerKind; labelZh: string; labelEn: string };
   nativeDirectoryPicker: boolean;
+  availableEditors?: AvailableEditorInfo[];
+  unsupportedToolGuardProviders?: string[];
   /** Feature flags derived from the connected Pi version (true when Pi >= 1.8.0). */
   pi: {
     mcpStateless2026: boolean;
@@ -749,6 +995,9 @@ export interface GitChangedFile {
   status: string;
   staged: boolean;
   unstaged: boolean;
+  untracked?: boolean;
+  mtimeMs?: number;
+  size?: number;
   folderId: string;
   folderName: string;
 }
@@ -758,14 +1007,61 @@ export interface GitFolderStatus {
   folderName: string;
   folderPath: string;
   isGitRepo: boolean;
+  repoRootAuthorized?: boolean;
+  toplevelName?: string;
   branch: string;
+  detached?: boolean;
+  hasHead?: boolean;
+  stagedCount?: number;
+  indexFingerprint?: string;
   changes: GitChangedFile[];
+}
+
+export interface GitBranchInfo {
+  name: string;
+  current: boolean;
+  upstream?: string;
+  track?: string;
+}
+
+export interface GitBranchesResponse {
+  folderId: string;
+  current: string;
+  detached: boolean;
+  hasHead: boolean;
+  repoRootAuthorized: boolean;
+  branches: GitBranchInfo[];
+}
+
+export interface GitDiscardFileItem {
+  path: string;
+  mtimeMs?: number;
+  size?: number;
+}
+
+export interface GitCommitResult {
+  ok: boolean;
+  commitHash: string;
+  shortHash: string;
+  summary: string;
+  folderId: string;
+}
+
+export type DiffLayerKind = "git-staged" | "git-unstaged" | "git-untracked" | "session" | "turn";
+
+export interface DiffLayerPayload {
+  layer: DiffLayerKind;
+  diff: string;
+  fingerprint: string;
+  truncated?: boolean;
 }
 
 export interface GitFileDiffResponse {
   folderId: string;
   relPath: string;
   diff: string;
+  fingerprint?: string;
+  layers?: DiffLayerPayload[];
   truncated: boolean;
   isUntracked: boolean;
   isBinary: boolean;

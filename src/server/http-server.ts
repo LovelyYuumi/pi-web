@@ -1,7 +1,7 @@
 import { searchSessionText } from "../pi/session-search.js";
 import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,11 @@ import type {
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
+import {
+  isSensitiveAttachmentPath,
+  MAX_TEXT_ATTACHMENT_BYTES,
+  sanitizeTextAttachment
+} from "../shared/secret-file-guard.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
 import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
@@ -35,8 +40,11 @@ import {
 import { McpAuthFlowManager } from "../pi/mcp-manager.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
 import { handleConfigRoute } from "./config-routes.js";
+import { handleGitRoute } from "./git-routes.js";
+import { handleWorktreeRoute } from "./worktree-routes.js";
 import { ConfigWatcher, type ConfigWatchEvent } from "./config-watcher.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
+import { isExternalEditorId, openFileInEditor, resolveEditorBinary } from "../platform/editor-ui.js";
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
@@ -51,10 +59,15 @@ import {
   recordedEditTarget,
   getFolderGitDiff,
   getProjectGitStatus,
+  hasExternalSymlinkSegment,
+  hasSymlinkSegment,
+  isBlockedExternalSecretFile,
+  isRedactedConfigFile,
   listFolderTreePage,
   searchFolderFiles,
   readExternalFilePreview,
   readFolderFilePreview,
+  readFolderFileSlice,
   resolveConfinedPath,
   resolveExternalFilePath,
   statExternalFileMeta,
@@ -612,6 +625,122 @@ export class PiWebHttpServer {
 
     if (path === "/api/platform/capabilities" && method === "GET") {
       sendJson(res, 200, getPlatformCapabilities(this.options.piVersion));
+      return;
+    }
+
+    if (path === "/api/sessions/ui-state" && method === "GET") {
+      sendJson(res, 200, this.options.runtimes.getSessionUiState());
+      return;
+    }
+
+    if (path === "/api/sessions/ui-state" && method === "PATCH") {
+      const body = await readJsonBody(req);
+      const action = body.action;
+      const id = typeof body.id === "string" ? body.id.trim() : "";
+      if (!id || (action !== "pin" && action !== "unpin" && action !== "mark_read")) {
+        sendJson(res, 400, { error: "无效的会话状态更新参数。" });
+        return;
+      }
+      const readSeq =
+        typeof body.readSeq === "number" && Number.isFinite(body.readSeq) && body.readSeq >= 0
+          ? Math.trunc(body.readSeq)
+          : undefined;
+      const nextState = this.options.runtimes.patchSessionUiState(
+        action === "mark_read" ? { action, id, ...(readSeq !== undefined ? { readSeq } : {}) } : { action, id }
+      );
+      sendJson(res, 200, nextState);
+      return;
+    }
+
+    if (path === "/api/open-in-editor" && method === "POST") {
+      const body = await readJsonBody(req);
+      const requestedEditor = body.editorId;
+      if (requestedEditor !== undefined && !isExternalEditorId(requestedEditor)) {
+        sendJson(res, 400, { error: "不支持的外部编辑器类型。" });
+        return;
+      }
+      const targetEditor = requestedEditor
+        ? (resolveEditorBinary(requestedEditor) ? requestedEditor : undefined)
+        : getPlatformCapabilities(this.options.piVersion).availableEditors?.[0]?.id;
+      if (!targetEditor) {
+        sendJson(res, 400, { error: "未检测到受支持的本地编辑器（VS Code / Cursor / Zed / Antigravity）。" });
+        return;
+      }
+
+      const line =
+        typeof body.line === "number" && Number.isInteger(body.line) && body.line > 0 ? body.line : undefined;
+      const column =
+        typeof body.column === "number" && Number.isInteger(body.column) && body.column > 0 ? body.column : undefined;
+
+      let resolvedTarget: string | null = null;
+      let isSymlinkTarget = false;
+      if (typeof body.projectId === "string" && typeof body.folderId === "string" && typeof body.relPath === "string") {
+        const folder = this.options.runtimes.getProjectFolder(body.projectId, body.folderId)?.folder;
+        if (!folder) {
+          sendJson(res, 404, { error: "未找到指定的项目或目录" });
+          return;
+        }
+        try {
+          const { rootReal, targetReal } = resolveConfinedPath(folder.path, body.relPath);
+          if (!pathsEqual(rootReal, folder.path)) {
+            throw new ForbiddenPathError("项目目录已改变");
+          }
+          isSymlinkTarget = hasSymlinkSegment(rootReal, body.relPath);
+          resolvedTarget = targetReal;
+        } catch (err) {
+          if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+            return;
+          }
+          sendJson(res, 404, { error: "目标文件不存在。" });
+          return;
+        }
+      } else if (typeof body.absPath === "string" && body.absPath.trim()) {
+        try {
+          const { absPath, targetReal } = resolveExternalFilePath(body.absPath);
+          isSymlinkTarget = hasExternalSymlinkSegment(absPath);
+          resolvedTarget = targetReal;
+        } catch (err) {
+          if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+            return;
+          }
+          if (err instanceof FileNotFoundError) {
+            sendJson(res, 404, { error: err.message });
+            return;
+          }
+          sendJson(res, 400, { error: "无效的文件路径。" });
+          return;
+        }
+      } else {
+        sendJson(res, 400, { error: "请提供项目文件或外部文件路径。" });
+        return;
+      }
+
+      if (isBlockedExternalSecretFile(resolvedTarget) || isRedactedConfigFile(resolvedTarget)) {
+        sendJson(res, 403, { error: "出于安全红线保护，禁止在外部编辑器中快捷打开敏感凭据或配置密钥文件。" });
+        return;
+      }
+      if (isSymlinkTarget) {
+        sendJson(res, 400, { error: "仅支持在外部编辑器中打开普通文件。" });
+        return;
+      }
+      try {
+        const lst = lstatSync(resolvedTarget);
+        if (lst.isSymbolicLink() || !statSync(resolvedTarget).isFile()) {
+          sendJson(res, 400, { error: "仅支持在外部编辑器中打开普通文件。" });
+          return;
+        }
+      } catch {
+        sendJson(res, 404, { error: "目标文件不存在。" });
+        return;
+      }
+      try {
+        await openFileInEditor(targetEditor, resolvedTarget, line, column);
+        sendJson(res, 200, { ok: true, editorId: targetEditor });
+      } catch (err) {
+        sendJson(res, 502, { error: err instanceof Error ? err.message : "无法在外部编辑器中打开文件。" });
+      }
       return;
     }
 
@@ -1477,12 +1606,53 @@ export class PiWebHttpServer {
       return;
     }
 
+    const projectFileSliceMatch = /^\/api\/projects\/([a-f0-9]+)\/file-slice$/.exec(path);
+    if (projectFileSliceMatch && method === "GET") {
+      const projectId = projectFileSliceMatch[1]!;
+      const folderId = url.searchParams.get("folderId") || undefined;
+      const relPath = url.searchParams.get("relPath") || "";
+      const startLine = Number(url.searchParams.get("startLine") || "1");
+      const endLine = Number(url.searchParams.get("endLine") || String(startLine + 19));
+      const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+      if (!folderRec) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      if (!Number.isFinite(startLine) || !Number.isFinite(endLine) || startLine < 1 || endLine < startLine) {
+        sendJson(res, 400, { error: "无效的行号范围。" });
+        return;
+      }
+      try {
+        const slice = readFolderFileSlice(folderRec.folder.path, relPath, startLine, endLine, { enforcePinnedRoot: true });
+        sendJson(res, 200, slice);
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+        if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+          return;
+        }
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "读取文件切片失败" });
+      }
+      return;
+    }
+
     const projectGitMatch = /^\/api\/projects\/([a-f0-9]+)\/git$/.exec(path);
     if (projectGitMatch && method === "GET") {
       const projectId = projectGitMatch[1]!;
       const projectRec = this.options.runtimes.getProject(projectId);
       if (!projectRec) {
         sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      const folderId = url.searchParams.get("folderId") || undefined;
+      if (folderId) {
+        const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
+        if (!folderRec) {
+          sendJson(res, 404, { error: "未找到指定的项目或目录" });
+          return;
+        }
+        const folders = await getProjectGitStatus([folderRec.folder]);
+        sendJson(res, 200, { folders });
         return;
       }
       const folders = await getProjectGitStatus(projectRec.project.folders);
@@ -1507,6 +1677,41 @@ export class PiWebHttpServer {
         if (err instanceof ForbiddenPathError) throw err;
         sendJson(res, 400, { error: err instanceof Error ? err.message : "获取 Diff 失败" });
       }
+      return;
+    }
+
+    if (
+      await handleGitRoute(
+        {
+          runtimes: this.options.runtimes,
+          wsServer: this.wsServer,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        url,
+        path,
+        method
+      )
+    ) {
+      return;
+    }
+
+    if (
+      await handleWorktreeRoute(
+        {
+          runtimes: this.options.runtimes,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        url,
+        path,
+        method
+      )
+    ) {
       return;
     }
 
@@ -1871,7 +2076,8 @@ export class PiWebHttpServer {
 
       if (action === "edit-diff" && method === "GET") {
         const absolute = resolve(runtime.cwd, url.searchParams.get("path") || ".");
-        const project = this.options.runtimes.getProject(runtime.projectId)?.project;
+        const project =
+          runtime.getEffectiveProject() ?? this.options.runtimes.getProject(runtime.projectId)?.project;
         const file = project && workspaceFile(project, runtime.cwd, absolute);
         if (!file) {
           sendJson(res, 403, { error: "File is outside the project folders" });
@@ -2028,6 +2234,129 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "permission" && method === "POST") {
+        const body = await readJsonBody(req);
+        const mode = typeof body.mode === "string" ? body.mode.trim() : "";
+        if (mode !== "read-only" && mode !== "ask-risky" && mode !== "standard") {
+          sendJson(res, 400, { error: "无效的权限模式，请使用 read-only、ask-risky 或 standard。" });
+          return;
+        }
+        try {
+          const permission = await runtime.setPermissionMode(mode);
+          sendJson(res, 200, { permission });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "切换会话权限模式失败。" });
+        }
+        return;
+      }
+
+      if (action === "fork" && method === "POST") {
+        const body = await readJsonBody(req);
+        const entryId = typeof body.entryId === "string" ? body.entryId.trim() : "";
+        if (!entryId) {
+          sendJson(res, 400, { error: "请提供要分叉的消息节点 ID。" });
+          return;
+        }
+        try {
+          const forked = await this.options.runtimes.forkSession(sessionKey, {
+            entryId,
+            ...(typeof body.editedText === "string" ? { editedText: body.editedText } : {}),
+            ...(typeof body.keepImages === "boolean" ? { keepImages: body.keepImages } : {})
+          });
+          sendJson(res, 200, forked);
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "会话分叉失败。" });
+        }
+        return;
+      }
+
+      if (action === "tree" && !subId && method === "GET") {
+        try {
+          const tree = await runtime.getSessionTree();
+          sendJson(res, 200, tree);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "读取会话分支树失败。" });
+        }
+        return;
+      }
+
+      if (action === "tree" && subId === "navigate" && method === "POST") {
+        const body = await readJsonBody(req);
+        const targetId = typeof body.targetId === "string" ? body.targetId.trim() : "";
+        if (!targetId) {
+          sendJson(res, 400, { error: "请提供目标分支节点 ID。" });
+          return;
+        }
+        try {
+          const result = await runtime.navigateTree({
+            targetId,
+            summarize: body.summarize === true,
+            ...(typeof body.customInstructions === "string" ? { customInstructions: body.customInstructions } : {}),
+            ...(typeof body.label === "string" ? { label: body.label } : {})
+          });
+          sendJson(res, 200, result);
+        } catch (err) {
+          if (err instanceof TurnBusyError) {
+            sendJson(res, 409, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "切换分支失败。" });
+          }
+        }
+        return;
+      }
+
+      if (action === "queue" && subId === "reorder" && method === "POST") {
+        const body = await readJsonBody(req);
+        const orderedIds = Array.isArray(body.orderedIds)
+          ? body.orderedIds.filter((item): item is string => typeof item === "string" && item.length > 0)
+          : [];
+        try {
+          const queue = runtime.reorderFollowUps(orderedIds);
+          sendJson(res, 200, { ok: true, queue });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "调整排队顺序失败。" });
+        }
+        return;
+      }
+
+      if (action === "queue" && subId === "promote" && method === "POST") {
+        const body = await readJsonBody(req);
+        const id = typeof body.id === "string" ? body.id : "";
+        if (!id) {
+          sendJson(res, 400, { error: "无效的追问。" });
+          return;
+        }
+        try {
+          await runtime.promoteFollowUp(id);
+          sendJson(res, 200, { ok: true });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "引导消息发送失败。" });
+        }
+        return;
+      }
+
+      if (action === "queue" && subId && method === "PUT") {
+        const body = await readJsonBody(req);
+        const message = typeof body.message === "string" ? body.message : "";
+        try {
+          const queue = runtime.updateFollowUp(subId, message);
+          sendJson(res, 200, { ok: true, queue });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "更新排队消息失败。" });
+        }
+        return;
+      }
+
+      if (action === "queue" && subId && method === "DELETE") {
+        try {
+          const queue = runtime.deleteFollowUp(subId);
+          sendJson(res, 200, { ok: true, queue });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "移除排队消息失败。" });
+        }
+        return;
+      }
+
       if (action === "recover" && method === "POST") {
         const snapshot = await runtime.recover();
         sendJson(res, 200, { snapshot });
@@ -2079,6 +2408,39 @@ export class PiWebHttpServer {
         sendJson(res, 200, { snapshot });
         return;
       }
+    }
+
+    if (path === "/api/attachments/preview-text" && method === "POST") {
+      const body = await readJsonBody(req);
+      const rawName = typeof body.fileName === "string" ? body.fileName.trim() : "";
+      const content = typeof body.content === "string" ? body.content : "";
+      if (!rawName) {
+        sendJson(res, 400, { error: "请提供文本附件名称。" });
+        return;
+      }
+      if (isBlockedExternalSecretFile(rawName) || isRedactedConfigFile(rawName) || isSensitiveAttachmentPath(rawName)) {
+        sendJson(res, 403, {
+          error: "出于安全保护，拒绝附加包含凭据、私钥或环境密钥的文件（如 .env、auth.json、models.json、mcp.json、私钥等）。"
+        });
+        return;
+      }
+      if (Buffer.byteLength(content, "utf8") > MAX_TEXT_ATTACHMENT_BYTES) {
+        sendJson(res, 400, { error: "单个外部文本附件不能超过 128 KiB。" });
+        return;
+      }
+      const checked = sanitizeTextAttachment(content);
+      if (checked.isBinary) {
+        sendJson(res, 400, { error: "检测到二进制内容，仅支持附加纯文本文件。" });
+        return;
+      }
+      sendJson(res, 200, {
+        fileName: basename(rawName.replace(/\\/g, "/")) || rawName,
+        sanitized: checked.sanitized,
+        redactedCount: checked.redactedCount,
+        truncated: checked.truncated,
+        charCount: checked.charCount
+      });
+      return;
     }
 
     if (path === "/api/terminals" && method === "GET") {

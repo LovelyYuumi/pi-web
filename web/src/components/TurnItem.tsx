@@ -6,7 +6,7 @@ import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } f
 import { SafeMarkdown } from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, InfoIcon, TargetIcon } from "./Icons";
+import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { SubagentRuns } from "./SubagentRuns";
@@ -41,6 +41,9 @@ interface TurnItemProps {
   onCancelSubagent?: (runId: string) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
+  sessionBusy?: boolean;
+  onForkTurn?: (entryId: string) => Promise<void>;
+  onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -164,6 +167,9 @@ export const TurnItem = memo(function TurnItem({
   onCancelSubagent,
   onNotify,
   onOpenAnswerLink,
+  sessionBusy = false,
+  onForkTurn,
+  onEditAndResendTurn,
   onPreviewImages
 }: TurnItemProps) {
   const language = useLanguage();
@@ -172,6 +178,9 @@ export const TurnItem = memo(function TurnItem({
   const [savingExport, setSavingExport] = useState(false);
   const [savedExportPath, setSavedExportPath] = useState<string | undefined>(turn.exportMeta?.savedRelPath);
   const [userCopied, setUserCopied] = useState(false);
+  const [editingPrompt, setEditingPrompt] = useState(false);
+  const [editDraftText, setEditDraftText] = useState("");
+  const [forkBusy, setForkBusy] = useState(false);
   const [tpsTipOpen, setTpsTipOpen] = useState(false);
   const [tpsHover, setTpsHover] = useState(false);
   const [tpsPlacement, setTpsPlacement] = useState<{ down: boolean; maxHeight?: number; left?: number }>({ down: false });
@@ -421,8 +430,40 @@ export const TurnItem = memo(function TurnItem({
               {promptTag}{promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
-          {(canShowUserCopy || sentTimeText) ? (
+          {(canShowUserCopy || sentTimeText || (turn.userEntryId && (onEditAndResendTurn || onForkTurn))) ? (
             <div class="turn-user-meta">
+              {turn.userEntryId && onEditAndResendTurn ? (
+                <button
+                  type="button"
+                  class="turn-time-trigger"
+                  disabled={sessionBusy || forkBusy}
+                  onClick={() => {
+                    setEditDraftText(turn.userMessage.text);
+                    setEditingPrompt((prev) => !prev);
+                  }}
+                  aria-label={uiText("编辑并重发")}
+                  data-tooltip={uiText("从此处分叉编辑并重发")}
+                >
+                  <PencilIcon size={12} />
+                </button>
+              ) : null}
+              {turn.userEntryId && onForkTurn ? (
+                <button
+                  type="button"
+                  class="turn-time-trigger"
+                  disabled={sessionBusy || forkBusy}
+                  onClick={() => {
+                    setForkBusy(true);
+                    void onForkTurn(turn.userEntryId!)
+                      .catch(() => {})
+                      .finally(() => setForkBusy(false));
+                  }}
+                  aria-label={uiText("从此处分叉")}
+                  data-tooltip={uiText("从此轮新建分叉会话 (/fork)")}
+                >
+                  <GitBranchIcon size={12} />
+                </button>
+              ) : null}
               {canShowUserCopy ? (
                 <button
                   type="button"
@@ -445,6 +486,56 @@ export const TurnItem = memo(function TurnItem({
                 </button>
               ) : null}
             </div>
+          ) : null}
+          {editingPrompt && turn.userEntryId && onEditAndResendTurn ? (
+            <form
+              class="turn-inline-edit-box"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editDraftText.trim() || forkBusy || sessionBusy) return;
+                setForkBusy(true);
+                void onEditAndResendTurn(turn.userEntryId!, editDraftText)
+                  .then(() => setEditingPrompt(false))
+                  .catch(() => {})
+                  .finally(() => setForkBusy(false));
+              }}
+            >
+              <textarea
+                class="turn-inline-edit-textarea"
+                rows={3}
+                value={editDraftText}
+                onInput={(e) => setEditDraftText((e.target as HTMLTextAreaElement).value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    if (editDraftText.trim() && !forkBusy && !sessionBusy) {
+                      setForkBusy(true);
+                      void onEditAndResendTurn(turn.userEntryId!, editDraftText)
+                        .then(() => setEditingPrompt(false))
+                        .catch(() => {})
+                        .finally(() => setForkBusy(false));
+                    }
+                  } else if (e.key === "Escape") {
+                    setEditingPrompt(false);
+                  }
+                }}
+              />
+              <div class="turn-inline-edit-foot">
+                <span class="turn-inline-edit-note">
+                  {turn.userMessage.images?.length
+                    ? uiText("将保留原消息附带的 {0} 张图片并在新分叉中发送", turn.userMessage.images.length)
+                    : uiText("将在独立分叉会话中发送（原会话保持不变）")}
+                </span>
+                <div class="turn-inline-edit-actions">
+                  <button type="button" class="btn-ghost-sm" disabled={forkBusy} onClick={() => setEditingPrompt(false)}>
+                    {uiText("取消")}
+                  </button>
+                  <button type="submit" class="btn-primary btn-xs" disabled={forkBusy || sessionBusy || !editDraftText.trim()}>
+                    {forkBusy ? uiText("分叉中…") : uiText("分叉并发送")}
+                  </button>
+                </div>
+              </div>
+            </form>
           ) : null}
         </div>
       )}

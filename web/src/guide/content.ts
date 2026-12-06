@@ -110,8 +110,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "不同项目即便关联了同一个默认主目录或附加目录，会话列表、归档与恢复/删除操作也会按所属项目严格隔离；新建项目或添加已有项目的重叠目录时不会自动带走原有会话。想暂时收起会话可点「归档会话」，再从侧栏项目右侧归档图标打开「已归档的会话」视图按关键词或目录筛选并一键恢复；确认永久删除则会移除本地会话记录。管理项目目录时支持访达多选添加，默认主目录自动置顶。"
           },
           {
-            title: "运行中「排队追问 / 立即发送」与队列引导",
-            text: "Pi 正在思考或输出时，可在输入框右下角切换「排队追问」（等本轮完成后按顺序自动发送）或「立即发送」（立刻中止当前生成并马上发送新消息，同时保留队列中其他追问），切换结果会记住并跨会话、跨刷新生效。点击排队条中的「引导」仍可按 Pi 原生 Steer 方式在当前一批工具调用结束后插入。发送失败的追问会保留在队列里，方便重试或撤回。"
+            title: "运行中「排队追问 / 立即发送」、行内队列管理与安全外部文本附件",
+            text: "Pi 正在思考或输出时，可在输入框右下角切换「排队追问」（暂存于「宿主待投递队列（尚未进入 Pi）」，支持单条行内编辑文字、上下重排、单独删除或点「引导」以 Pi 原生 Steer 插入，Pi 内部原生队列项则只读标识）或「立即发送」（立刻中止当前生成并马上发送新消息，同时保留队列中其他追问），切换结果跨会话、跨刷新生效。项目内文件可从工作台拖拽或键入 @ 精准引用；点击输入框左侧的「附加外部文本文件」图标（或拖入本地纯文本文件）时，系统会先拦阻 .env / auth.json / models.json / 私钥等敏感文件并展示脱敏后的内容预览与字符配额，经确认后才附入本轮消息。"
           },
           {
             title: "把 Skill 加到正文",
@@ -140,8 +140,38 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
+            title: "置顶会话、未读状态点与快速筛选",
+            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；右键或点击会话「···」即可置顶/取消置顶重要对话。后台会话完成、等待确认或出错时会显示语义未读提示点，打开或切回该会话自动清除未读且支持多标签页同步。"
+          },
+          {
+            title: "输入框 ↑/↓ 方向键翻阅历史输入",
+            text: "光标停在输入框第一行且未弹出命令菜单或使用输入法组字时，按 ↑ 键可立即恢复上一条发送过的提示词，连续按 ↑ 继续回溯更早输入，按 ↓ 键逐条回到新输入并还原切换前的草稿内容。"
+          },
+          {
+            title: "/plan 只读方案规划与批准执行",
+            text: "输入 /plan <目标> 可在不改动任何文件的前提下只读调研代码、用 ask_question 澄清边界并提交结构化方案（通过 plan_ready）。规划完成后，输入框上方会显示规划控制条，支持一键「批准并执行」、安全升级为「转入 /goal 执行」或输入「提出修改意见」迭代修订。",
+            example: "/plan 为多项目切换增加工作区隔离"
+          },
+          {
+            title: "/review 只读 AI 代码审查",
+            text: "在对话输入 /review（支持 --base <分支>、--commit <SHA> 或 --focus <关注点>），或在右侧工作台「变更」页签直接点击「AI 审查」，即可在只读守卫下按正确性、安全、性能与测试维度生成带文件行号和 P0–P2 分级的审查报告。",
+            example: "/review --focus 权限守卫与 Diff 批注"
+          },
+          {
             title: "随时切换模型与查看消息时间戳",
             text: "无论空闲还是生成中，都可以直接打开输入框底部的模型选择器切换模型或调整思考强度（运行中切换会在下一次模型调用或下一轮追问生效）。用户气泡下方提供一键复制与轻量时钟图标（悬浮/聚焦查看发送精确时间）；Agent 回复下方收拢为纯图标「复制」与「回答详情」按钮，悬浮或点击详情图标即可集中查看本轮耗时、发送/完成时间及实际使用模型。"
+          },
+          {
+            title: "原位编辑重发、/fork 会话分叉与 /tree 分支树探索",
+            text: "悬停或聚焦历史提问气泡即可点击「编辑并重发」或「从此处分叉」（也可发送 /fork）基于该轮消息新建独立分叉会话，原会话保留不动。点击顶部「分支」按钮或输入 /tree 可打开右侧分支树抽屉，查看整棵对话树、切换历史叶节点并可选自动总结离开分支。"
+          },
+          {
+            title: "三档会话权限胶囊与 /permission 护栏",
+            text: "输入框左下角提供「只读 / 高危确认 / 标准」权限胶囊（对应斜杠命令 /permission）：「只读」严格拦截所有写盘与 Shell 工具；「高危确认」直接放行项目内常规编辑，对越界写盘、符号链接逃逸、敏感凭据及高危命令弹出 60 秒倒计时确认横幅（超时自动拒绝，支持按精确范围记住本会话规则）；/plan 与 /review 激活期间会叠加只读锁。该机制基于 Pi 工具拦截与路径校验，并非操作系统级沙箱。"
+          },
+          {
+            title: "Git Worktree 隔离并行会话、单次脚本授权与保守回流",
+            text: "在侧栏点击项目右侧的分支图标即可创建隔离 Worktree 会话：服务端在 `<state-dir>/worktrees/` 下新建独立分支与副本，将 Pi 的工作目录、唯一授权根、工作台文件树、Git 面板、终端与子 Agent 严格隔离在副本内（重启服务后依然自动恢复归属）。若仓库存在 `.pi/worktree-setup.sh`，系统绝不自动执行，而是展示全文与 SHA-256 哈希供你仅对当前 Worktree 单次授权运行。完成后可通过顶部控制条「对比与回流」核对母工作区干净并保守合入（冲突自动中止保持母工作区干净），或通过「清理 Worktree」核对未提交/忽略文件与未合入提交后安全移除。"
           }
         ]
       },
@@ -173,8 +203,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "侧栏会搜索会话正文，点击片段可跳到对应轮次。文件面板支持目录续页和跨目录搜索。在输入框键入 @文件名 可选取路径，也可附上 :12-18 行号。打开 Diff 后点击旧版或新版行号，写下批注并加入对话草稿。刷新后文字可在当前标签页恢复，图片附件只留在内存。"
           },
           {
-            title: "折叠变更摘要、连续审查流与右上角悬浮概览卡",
-            text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅（项目内支持上/下一个文件切换、切回 Git 工作区差异，并对 write / edit 修改按冲突校验安全撤销，多轮汇总模式下支持撤销最近一轮；纯 Shell Git 变更及标为「项目外」的文件仅作只读记录而不读取磁盘源码；工作台「变更」对项目外文件会显示清晰的安全边界说明并提供一键「管理项目目录」入口，将其加入授权目录后即可直接审阅 Diff）。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
+            title: "分层 Git Diff、双栏语法高亮对比、批注与外部编辑器打开",
+            text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅；在 Git 工作区模式中会清晰拆分为「已暂存更改 / 未暂存更改」与三层 Diff（已暂存 / 未暂存 / 新增文件），支持切换或新建本地分支、单文件/全部暂存、取消暂存、带磁盘防碰撞检查与二次弹窗确认的放弃更改，以及核对 `HEAD + 暂存区` 指纹的显式 Commit 提交弹窗。Diff 查看器支持单栏与双栏 Split 对比、语法高亮、行内变更强调、未变更上下文折叠以及一键「AI 审查」或快速在本地已安装的 VS Code / Cursor / Zed / Antigravity 中打开原文件（自动拦截符号链接与凭据文件）。纯 Shell Git 变更及未授权项目外文件会清晰提示安全边界与「管理项目目录」入口。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
           {
             title: "文件树隐藏文件显示与右键操作：打开、编辑、复制路径与添加到聊天",
@@ -222,9 +252,9 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新。核心参数表单和 JSON 草稿按项目与作用域保留。窄屏可从顶部分类按钮搜索并切换设置。"
           },
           {
-            title: "检查服务状态",
-            text: "打开「工作台 → 本地服务」查看运行状态、构建指纹与通知授权。终端也可用下面的命令检查服务，更新后可在任务空闲时运行 piw restart。",
-            example: "piw status"
+            title: "检查服务状态与 piw doctor 环境诊断",
+            text: "打开「工作台 → 本地服务」查看运行状态、构建指纹与通知授权。终端也可用 `piw status` 检查守护进程，或运行 `piw doctor`（可选 `--json`、`--network`）对 Node.js、Pi CLI、PTY、配置文件及工具链做纯本地优先健康诊断；更新后可在任务空闲时运行 piw restart。",
+            example: "piw doctor"
           }
         ]
       }
@@ -300,8 +330,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Each project’s chats, archives, and restore/delete actions remain strictly isolated even when two projects share the same primary or secondary folder—creating a new project or adding an overlapping directory never inherits existing chats. Choose Archive chat to tuck a conversation away, open the dedicated Archived chats view beside any project to search or filter by folder and restore with one click, or confirm Delete chat to remove its local record. Multi-select folder pickers and pinned primary folders keep directories organized."
           },
           {
-            title: "Queue follow-ups, Send now & Steer",
-            text: "While Pi is working, switch the bottom-right composer toggle between Follow up (queues your message until the current turn finishes) and Send now (aborts the active generation and submits immediately while keeping any other queued follow-ups). Your preference is remembered across chat switches and reloads. You can still select Steer beside a queued item to deliver it via Pi’s native steering hook after the current batch of tool calls; failed items stay in the queue to retry or return to the composer."
+            title: "Queue follow-ups, inline queue editing, Send now & safe external text attachments",
+            text: "While Pi is working, switch the bottom-right composer toggle between Follow up (staged in the host pending queue—not yet sent to Pi—where you can inline-edit, reorder up/down, remove individual items, or click Steer; Pi native queue items remain clearly marked read-only) and Send now (aborts the active generation and submits immediately while keeping any other queued follow-ups). Your preference persists across chat switches and reloads. Drag files from Workbench or type @ to cite project paths cleanly. To attach an external plain-text file, use the composer text-attachment button or drop a local text file: secret/config files (.env, auth.json, models.json, mcp.json, private keys) are blocked on both client and server, inline secrets are redacted, and a safety preview modal displays exact content and character quota before attaching."
           },
           {
             title: "Add a skill to your message",
@@ -330,8 +360,38 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
+            title: "Pin conversations, unread dots & quick filters",
+            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar, and pin important chats from the row menu. Background completions, confirmation prompts, and errors show semantic unread indicators that clear when opened and stay synced across tabs."
+          },
+          {
+            title: "Composer Up/Down prompt history navigation",
+            text: "When your caret is on the first visual line of the composer (without an active slash/@ menu or IME composition), press ↑ to recall previous prompts you sent and ↓ to step forward back to newer entries or restore your in-progress draft."
+          },
+          {
+            title: "/plan read-only planning & PlanBanner approval",
+            text: "Run /plan <task> to explore code read-only, clarify edge cases via ask_question, and submit a structured proposal with plan_ready. Once ready, the PlanBanner above the composer lets you Approve & Execute, escalate to Approve as /goal, or Request Revisions.",
+            example: "/plan Add workspace isolation for multi-project switching"
+          },
+          {
+            title: "/review read-only AI code review",
+            text: "Run /review (optionally with --base <branch>, --commit <SHA>, or --focus <area>), or click AI Review directly in Workbench → Changes, to generate a read-only P0–P2 code review with file and line citations.",
+            example: "/review --focus permission guard and diff comments"
+          },
+          {
             title: "Switch models anytime & message timestamps",
             text: "You can open the composer model picker even while a reply is streaming to change models or thinking levels (taking effect on the next LLM call or follow-up). User bubbles include quick copy and clock icons (hover or focus to view the sent timestamp), while settled agent replies keep clean icon-only Copy and Reply Details buttons that open the popover with duration, sent/completed timestamps, and model parameters."
+          },
+          {
+            title: "Inline edit & resend, /fork & /tree branch navigation",
+            text: "Use Edit & Resend or Fork from here on any user prompt (or run /fork) to branch an independent conversation without altering the original session. Click the header Branch button or run /tree to open the branch tree drawer, inspect branches, and switch the active leaf (with optional automatic branch summary)."
+          },
+          {
+            title: "3-mode Session Permission Guard (/permission)",
+            text: "The bottom-left composer capsule (and /permission command) lets you switch between Read-only (read/grep/find/ls only), Ask Risky (routine in-root edits run directly while risky shell commands, out-of-root/symlink writes, and sensitive files pause for a 60s default-deny confirmation with scoped session memory), and Standard. Plan and Review modes hold temporary read-only locks over the active mode. Enforced via Pi tool hooks and path checks, not an OS-level sandbox."
+          },
+          {
+            title: "Git Worktree isolated parallel sessions, hash-gated setup & conservative bring-back",
+            text: "Click the branch icon beside any full Git repository project in the sidebar to spin up an isolated Git Worktree session persisted in `<state-dir>/worktrees.json`. Authorized roots, file tree, Git panel, terminal, and subagents are strictly confined to the worktree copy and survive daemon restarts. Any `.pi/worktree-setup.sh` script is never auto-executed; inspect its contents and SHA-256 digest for single-use authorization on that worktree only. Use Diff & Bring back to merge conservatively once both workspaces are clean (aborting automatically on conflict), and Clean up Worktree after reviewing active sessions, uncommitted/ignored files, and unmerged commits."
           }
         ]
       },
@@ -363,8 +423,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Search the sidebar for a message and select its excerpt to jump to that turn. The file tree supports paging and searches across unopened folders. Type @filename in the composer, optionally with :12-18, to insert a file reference. Click a line number on either side of a diff to leave a review comment and add it to your chat draft. Text drafts survive reloading the tab. Image attachments stay in memory."
           },
           {
-            title: "Collapsible change cards, continuous Review & floating Overview",
-            text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Expand it to inspect file type tags, basenames, paths, and quick revert actions, or click Review to open Workbench’s continuous session/turn diff viewer with previous/next stepping, Git working-tree switching, and conflict-checked atomic revert for in-project write/edit changes (reverting the latest turn in multi-turn session view; shell-only Git diffs and External files stay review/summary-only without reading disk content outside authorized folders, while Workbench → Changes explains the security boundary and offers a one-click Manage folders action if you want to authorize that directory for full diff review). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
+            title: "Layered Git Diff, Split syntax view, comments & external IDE open",
+            text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Click Review to inspect turn or session diffs in Workbench → Changes, or switch to Git working-tree mode for Staged / Unstaged grouping, branch switching & creation, per-file or batch Stage / Unstage / confirmed Discard (with mtime/size guard), and an explicit Commit modal bound to the staging fingerprint, plus Unified or Split comparison, syntax highlighting, intraline emphasis, context folding, layer-bound review comments, one-click AI Review (/review), and quick Open in VS Code / Cursor / Zed / Antigravity (symlinks and credential files are always blocked). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
           {
             title: "File tree hidden files & context menu: Reveal, Edit, Copy Path & Add to Chat",
@@ -412,9 +472,9 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt. Core settings keep separate form and JSON drafts for each scope. On a narrow screen, use the category chooser to search settings."
           },
           {
-            title: "Check the service",
-            text: "See daemon status, build fingerprint, and notification options in Studio → Local service. Use the command below from your terminal and run piw restart when tasks are idle.",
-            example: "piw status"
+            title: "Check service status & piw doctor diagnostics",
+            text: "See daemon status, build fingerprint, and notification options in Studio → Local service. From your terminal, run `piw status` or `piw doctor` (with optional `--json` / `--network`) for local-first Node, Pi CLI, PTY, config, and toolchain diagnostics, and run piw restart when tasks are idle.",
+            example: "piw doctor"
           }
         ]
       }

@@ -5,6 +5,10 @@ import "./styles/app.css";
 import "./styles/navigation.css";
 import "./styles/palettes.css";
 import "./styles/tooltip.css";
+import "./styles/git.css";
+import "./styles/composer-permission.css";
+import "./styles/worktree.css";
+import "./styles/composer-m3.css";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { App } from "./App";
 

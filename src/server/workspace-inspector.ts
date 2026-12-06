@@ -1,5 +1,5 @@
-import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -25,6 +25,8 @@ import { renameAtomicWithRetry } from "./state-files.js";
 import { computeUnifiedDiff } from "./turn-diff.js";
 import { isBlockedSecretFile, redactFileTextForBrowser } from "./turn-file-store.js";
 import type {
+  DiffLayerKind,
+  DiffLayerPayload,
   GitChangedFile,
   GitFileDiffResponse,
   GitFolderStatus,
@@ -304,7 +306,7 @@ export async function searchFolderFiles(
   return { entries, truncated: false };
 }
 
-function isRedactedConfigFile(absPath: string): boolean {
+export function isRedactedConfigFile(absPath: string): boolean {
   const name = basename(absPath).toLowerCase();
   return name === "models.json" || name === "mcp.json" || name === ".env" || name.startsWith(".env.") || name.endsWith(".env");
 }
@@ -543,7 +545,7 @@ function writeTextAtomicallyToTarget(
   }
 }
 
-function hasSymlinkSegment(rootReal: string, relPath: string): boolean {
+export function hasSymlinkSegment(rootReal: string, relPath: string): boolean {
   const joined = resolve(rootReal, relPath);
   const rel = relative(rootReal, joined);
   if (rel) {
@@ -584,6 +586,55 @@ export function readFolderFilePreview(
     readOnlyReason,
     allowLargeImage: isGeneratedImagePath(normalizedRel)
   });
+}
+
+export function hasExternalSymlinkSegment(absPath: string): boolean {
+  const macSystemRoots = process.platform === "darwin" ? new Set(["/tmp", "/var", "/etc"]) : null;
+  let cur = absPath;
+  while (true) {
+    try {
+      if (lstatSync(cur).isSymbolicLink()) {
+        if (!macSystemRoots?.has(cur)) return true;
+      }
+    } catch {
+      return true;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+/**
+ * Reads a bounded line slice (1-based inclusive, max 200 lines) of an authorized regular text file
+ * for on-demand Diff context expansion. Rejects secrets, symlinks, and binaries.
+ */
+export function readFolderFileSlice(
+  folderRoot: string,
+  relPath: string,
+  startLine: number,
+  endLine: number,
+  options?: { enforcePinnedRoot?: boolean }
+): { relPath: string; startLine: number; endLine: number; totalLines: number; lines: string[] } {
+  const safeStart = Math.max(1, Math.trunc(startLine));
+  const safeEnd = Math.max(safeStart, Math.min(safeStart + 199, Math.trunc(endLine)));
+  const preview = readFolderFilePreview("__slice__", "slice", folderRoot, relPath, options);
+  if (preview.kind === "binary" || preview.kind === "image" || typeof preview.content !== "string") {
+    throw new Error("目标文件不支持按文本行切片预览");
+  }
+  const allLines = preview.content.replace(/\r\n/g, "\n").split("\n");
+  if (allLines.at(-1) === "") allLines.pop();
+  const clampedStart = Math.min(safeStart, Math.max(1, allLines.length));
+  const clampedEnd = Math.min(safeEnd, allLines.length);
+  const sliced = clampedEnd >= clampedStart ? allLines.slice(clampedStart - 1, clampedEnd) : [];
+  return {
+    relPath: preview.relPath,
+    startLine: clampedStart,
+    endLine: clampedEnd,
+    totalLines: allLines.length,
+    lines: sliced
+  };
 }
 
 export function readExternalFilePreview(rawPath: string): WorkspaceFilePreview {
@@ -697,17 +748,63 @@ function readHeadBytes(filePath: string, maxBytes: number): Buffer {
   }
 }
 
+export async function computeGitIndexFingerprint(repoRoot: string, headHash: string | null): Promise<string> {
+  return new Promise<string>((resolvePromise, rejectPromise) => {
+    const hash = createHash("sha256");
+    hash.update(headHash ?? "UNBORN");
+    hash.update("\0");
+    const child = spawn("git", ["--no-optional-locks", "ls-files", "--stage", "-z"], {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stderr = "";
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { child.kill("SIGTERM"); } catch {}
+      rejectPromise(new Error("读取 Git 暂存区指纹超时"));
+    }, 6000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      hash.update(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 4096) stderr += chunk.toString("utf8");
+    });
+    child.once("error", (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectPromise(err);
+    });
+    child.once("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code !== 0) {
+        rejectPromise(new Error(stderr.trim() || `git ls-files 退出码 ${code ?? "unknown"}`));
+        return;
+      }
+      resolvePromise(hash.digest("hex").slice(0, 24));
+    });
+  });
+}
+
 export async function getProjectGitStatus(folders: ProjectFolder[]): Promise<GitFolderStatus[]> {
   return Promise.all(folders.map((f) => inspectFolderGitStatus(f)));
 }
 
 async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderStatus> {
+  let toplevelRaw = "";
+  let folderReal = "";
+  let toplevelReal = "";
   try {
-    const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], {
+    const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel"], {
       cwd: folder.path,
       timeout: 4000
     });
-    if (inside.stdout.trim() !== "true") {
+    const lines = inside.stdout.trim().split(/\r?\n/);
+    if (lines[0]?.trim() !== "true" || !lines[1]) {
       return {
         folderId: folder.folderId,
         folderName: folder.name,
@@ -717,6 +814,9 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
         changes: []
       };
     }
+    toplevelRaw = lines[1].trim();
+    folderReal = realpathSync(folder.path);
+    toplevelReal = realpathSync(toplevelRaw);
   } catch {
     return {
       folderId: folder.folderId,
@@ -728,41 +828,108 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
     };
   }
 
+  const repoRootAuthorized = pathsEqual(folderReal, toplevelReal);
+  const toplevelName = basename(toplevelReal);
+
   let branch = "HEAD";
+  let detached = false;
   try {
-    const br = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+    const sym = await execFileAsync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
       cwd: folder.path,
       timeout: 4000
     });
-    branch = br.stdout.trim() || "HEAD";
+    branch = sym.stdout.trim() || "HEAD";
   } catch {
-    // Empty repo before first commit
+    try {
+      const br = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd: folder.path,
+        timeout: 4000
+      });
+      const short = br.stdout.trim();
+      branch = short || "HEAD";
+      if (short === "HEAD") {
+        const rev = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], {
+          cwd: folder.path,
+          timeout: 4000
+        }).catch(() => null);
+        branch = rev?.stdout.trim() ? `HEAD (${rev.stdout.trim()})` : "HEAD";
+        detached = Boolean(rev?.stdout.trim());
+      }
+    } catch {
+      // Empty repo before first commit
+    }
   }
 
-  const statusRes = await execFileAsync("git", ["status", "--porcelain=v1", "-z", "-uall"], {
-    cwd: folder.path,
-    timeout: 6000,
-    maxBuffer: 2 * 1024 * 1024
-  });
+  let headHash: string | null = null;
+  try {
+    const headRes = await execFileAsync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      cwd: folder.path,
+      timeout: 4000
+    });
+    headHash = headRes.stdout.trim() || null;
+  } catch {
+    headHash = null;
+  }
+
+  const statusArgs = repoRootAuthorized
+    ? ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall"]
+    : ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--", "."];
+
+  const [statusRes, indexFingerprint] = await Promise.all([
+    execFileAsync("git", statusArgs, {
+      cwd: folder.path,
+      timeout: 6000,
+      maxBuffer: 2 * 1024 * 1024
+    }),
+    repoRootAuthorized
+      ? computeGitIndexFingerprint(folderReal, headHash).catch(() => undefined)
+      : Promise.resolve(undefined)
+  ]);
 
   const changes: GitChangedFile[] = [];
   const tokens = statusRes.stdout.split("\0").filter(Boolean);
+  let stagedCount = 0;
   for (let i = 0; i < tokens.length; i++) {
     const entry = tokens[i]!;
     if (entry.length < 4) continue;
     const x = entry[0]!;
     const y = entry[1]!;
-    let filePath = entry.slice(3);
+    const filePath = entry.slice(3);
     if (x === "R" || x === "C" || y === "R" || y === "C") {
       // Next NUL-delimited field is the original path when using -z
       i++;
     }
     const status = `${x}${y}`.trim() || "?";
+    const untracked = x === "?" && y === "?";
+    const staged = x !== " " && x !== "?";
+    const unstaged = (y !== " " && y !== "?") || untracked;
+    if (staged) stagedCount += 1;
+
+    let mtimeMs: number | undefined;
+    let size: number | undefined;
+    if (repoRootAuthorized && !filePath.startsWith(".git")) {
+      try {
+        const full = resolve(folderReal, filePath);
+        if (isPathInsideDir(folderReal, full)) {
+          const st = lstatSync(full);
+          if (st.isFile() || st.isSymbolicLink()) {
+            mtimeMs = st.mtimeMs;
+            size = st.size;
+          }
+        }
+      } catch {
+        // Deleted or unreadable entry
+      }
+    }
+
     changes.push({
       path: filePath,
       status: status === "??" ? "U" : status,
-      staged: x !== " " && x !== "?",
-      unstaged: y !== " " && y !== "?",
+      staged,
+      unstaged,
+      untracked,
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
+      ...(size !== undefined ? { size } : {}),
       folderId: folder.folderId,
       folderName: folder.name
     });
@@ -773,7 +940,13 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
     folderName: folder.name,
     folderPath: folder.path,
     isGitRepo: true,
+    repoRootAuthorized,
+    toplevelName,
     branch,
+    detached,
+    hasHead: headHash !== null,
+    stagedCount,
+    ...(indexFingerprint ? { indexFingerprint } : {}),
     changes
   };
 }
@@ -915,6 +1088,8 @@ export async function getFolderGitDiff(
     throw new Error("无法读取 Git 差异，请确认目录属于 Git 工作区。");
   }
   let truncated = false;
+  let stagedTruncated = false;
+  let unstagedTruncated = false;
   const diff = async (cached: boolean) => {
     try {
       const result = await git(["diff", "--no-ext-diff", "--no-color", ...(cached ? ["--cached"] : [])]);
@@ -926,17 +1101,23 @@ export async function getFolderGitDiff(
           && "stdout" in error && typeof error.stdout === "string") {
         assertSingleFilePatch(error.stdout, normalizedRel);
         truncated = true;
+        if (cached) stagedTruncated = true;
+        else unstagedTruncated = true;
         return error.stdout;
       }
       throw new Error("无法读取 Git 差异，请确认目录属于 Git 工作区。");
     }
   };
   const [staged, unstaged] = await Promise.all([diff(true), diff(false)]);
-  let combined = [staged.trimEnd(), unstaged.trimEnd()].filter(Boolean).join("\n\n");
+  let stagedText = staged.trimEnd();
+  let unstagedText = unstaged.trimEnd();
+  let combined = [stagedText, unstagedText].filter(Boolean).join("\n\n");
   let isUntracked = false;
   let isBinary = /^Binary files .* differ$/m.test(combined);
   const full = join(rootReal, normalizedRel);
   const mustRedact = isRedactedConfigFile(full);
+  const hashDiff = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+  const layers: DiffLayerPayload[] = [];
 
   if (mustRedact && combined && !isBinary) {
     const [headBlob, indexBlob] = await Promise.all([
@@ -946,26 +1127,55 @@ export async function getFolderGitDiff(
     const worktreeBlob = exists ? readConfinedFileTextForDiff(full) : { text: null, isBinary: false };
     if (headBlob.isBinary || indexBlob.isBinary || worktreeBlob.isBinary) {
       isBinary = true;
+      stagedText = "";
+      unstagedText = "";
       combined = "";
     } else {
       const redactedHead = redactStrictlyForGitDiff(full, headBlob.text);
       const redactedIndex = redactStrictlyForGitDiff(full, indexBlob.text);
       const redactedWorktree = redactStrictlyForGitDiff(full, worktreeBlob.text);
+      stagedText = "";
+      unstagedText = "";
       const parts: string[] = [];
       if (staged.trim()) {
         const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedHead, afterText: redactedIndex });
         if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
-        if (res.diff) parts.push(res.diff);
+        if (res.diff) {
+          stagedText = res.diff.trimEnd();
+          parts.push(res.diff);
+        }
         truncated ||= res.truncated;
+        stagedTruncated ||= res.truncated;
       }
       if (unstaged.trim()) {
         const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedIndex, afterText: redactedWorktree });
         if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
-        if (res.diff) parts.push(res.diff);
+        if (res.diff) {
+          unstagedText = res.diff.trimEnd();
+          parts.push(res.diff);
+        }
         truncated ||= res.truncated;
+        unstagedTruncated ||= res.truncated;
       }
       combined = parts.join("\n\n");
     }
+  }
+
+  const appendCappedLayer = (layer: DiffLayerKind, text: string, alreadyTruncated: boolean) => {
+    const capped = Buffer.byteLength(text, "utf8") > MAX_DIFF_BYTES
+      ? Buffer.from(text, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8")
+      : text;
+    layers.push({
+      layer,
+      diff: capped,
+      fingerprint: hashDiff(capped),
+      ...(alreadyTruncated || capped.length < text.length ? { truncated: true } : {})
+    });
+  };
+
+  if (!isBinary) {
+    if (stagedText) appendCappedLayer("git-staged", stagedText, stagedTruncated);
+    if (unstagedText) appendCappedLayer("git-unstaged", unstagedText, unstagedTruncated);
   }
 
   if (!combined && exists && !isBinary) {
@@ -1005,6 +1215,9 @@ export async function getFolderGitDiff(
           combined = [...header, ...lines.map((l) => `+${l}`)].join("\n");
         }
       }
+      if (!isBinary && combined) {
+        appendCappedLayer("git-untracked", combined, truncated);
+      }
     }
   }
 
@@ -1017,6 +1230,8 @@ export async function getFolderGitDiff(
     folderId,
     relPath: normalizedRel,
     diff: combined,
+    fingerprint: hashDiff(combined),
+    layers,
     truncated,
     isUntracked,
     isBinary

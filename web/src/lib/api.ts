@@ -1,11 +1,18 @@
 import { uiText, serverText } from "./i18n";
 import type {
   AgentSetupAction,
+  AvailableEditorInfo,
   ClearedSessionQueue,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
+  ExternalEditorId,
   ExtensionDialogResponsePayload,
+  ForkSessionRequest,
+  ForkSessionResponse,
   FsBrowseResponse,
+  GitBranchesResponse,
+  GitCommitResult,
+  GitDiscardFileItem,
   GitFileDiffResponse,
   GitFolderStatus,
   HistoricalSessionMeta,
@@ -23,16 +30,30 @@ import type {
   SessionLibrary,
   SessionLibraryAction,
   SessionLocation,
+  SessionPermissionMode,
+  SessionPermissionState,
+  SessionUiStatePatchRequest,
+  SessionUiStateSnapshot,
+  SessionTreeResponse,
   SubagentRunDetail,
   TerminalSessionInfo,
+  TextAttachmentPreviewResponse,
   ThinkingLevel,
   ThirdPartyAgentId,
   ThirdPartyAgentStatus,
+  TreeNavigateRequest,
+  TreeNavigateResponse,
   TurnFileDiffResponse,
   TurnRevertResponse,
   WebPagePreviewResult,
   WebBrowserMode,
   WebToolsStatus,
+  WorktreeBringBackResult,
+  WorktreeCleanupCheck,
+  WorktreeDiffSummary,
+  WorktreeRecord,
+  WorktreeSetupRunResult,
+  WorktreeSetupScriptInfo,
   WorkspaceFilePreview,
   WorkspaceTreeEntry,
   SessionTextMatch,
@@ -390,8 +411,9 @@ export function revealProjectEntry(projectId: string, folderId: string, relPath:
   });
 }
 
-export function fetchProjectGit(projectId: string): Promise<{ folders: GitFolderStatus[] }> {
-  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git`);
+export function fetchProjectGit(projectId: string, folderId?: string): Promise<{ folders: GitFolderStatus[] }> {
+  const qs = folderId ? `?${new URLSearchParams({ folderId }).toString()}` : "";
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git${qs}`);
 }
 
 export function fetchProjectGitDiff(
@@ -401,6 +423,166 @@ export function fetchProjectGitDiff(
 ): Promise<GitFileDiffResponse> {
   const params = new URLSearchParams({ folderId, relPath });
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/diff?${params.toString()}`);
+}
+
+export function fetchProjectGitBranches(projectId: string, folderId?: string): Promise<GitBranchesResponse> {
+  const params = new URLSearchParams();
+  if (folderId) params.set("folderId", folderId);
+  const qs = params.toString();
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/branches${qs ? `?${qs}` : ""}`);
+}
+
+export function checkoutProjectGitBranch(
+  projectId: string,
+  payload: { folderId?: string; branch: string; create?: boolean }
+): Promise<{ ok: boolean; folderId: string; branch: string; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/branch`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function stageProjectGitFiles(
+  projectId: string,
+  folderId: string,
+  paths: string[]
+): Promise<{ ok: boolean; folderId: string; staged: string[]; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/stage`, {
+    method: "POST",
+    body: JSON.stringify({ folderId, paths })
+  });
+}
+
+export function unstageProjectGitFiles(
+  projectId: string,
+  folderId: string,
+  paths: string[]
+): Promise<{ ok: boolean; folderId: string; unstaged: string[]; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/unstage`, {
+    method: "POST",
+    body: JSON.stringify({ folderId, paths })
+  });
+}
+
+export function discardProjectGitFiles(
+  projectId: string,
+  folderId: string,
+  files: GitDiscardFileItem[]
+): Promise<{ ok: boolean; folderId: string; discarded: string[]; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/discard`, {
+    method: "POST",
+    body: JSON.stringify({ folderId, files })
+  });
+}
+
+export function commitProjectGitChanges(
+  projectId: string,
+  payload: { folderId?: string; message: string; expectedFingerprint: string }
+): Promise<GitCommitResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/commit`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export type WorktreeListItem = WorktreeRecord & {
+  folderId: string;
+  hasActiveSession: boolean;
+  isBusy: boolean;
+  setupScriptPending: boolean;
+};
+
+export function fetchProjectWorktrees(projectId: string): Promise<{ worktrees: WorktreeListItem[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/worktrees`);
+}
+
+export function createProjectWorktree(
+  projectId: string,
+  payload: { folderId?: string; taskLabel?: string; baseBranch?: string }
+): Promise<{ worktree: WorktreeRecord; setupScript: WorktreeSetupScriptInfo | null; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/worktrees`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchWorktreeSetupScript(
+  projectId: string,
+  worktreeId: string
+): Promise<{ setupScript: WorktreeSetupScriptInfo | null }> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/setup`
+  );
+}
+
+export function runWorktreeSetupScriptApi(
+  projectId: string,
+  worktreeId: string,
+  expectedSha256: string
+): Promise<WorktreeSetupRunResult> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/setup/run`,
+    {
+      method: "POST",
+      body: JSON.stringify({ expectedSha256 })
+    }
+  );
+}
+
+export function fetchWorktreeDiff(projectId: string, worktreeId: string): Promise<WorktreeDiffSummary> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/diff`
+  );
+}
+
+export function bringBackProjectWorktreeApi(
+  projectId: string,
+  worktreeId: string
+): Promise<WorktreeBringBackResult> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/bring-back`,
+    {
+      method: "POST",
+      body: JSON.stringify({})
+    }
+  );
+}
+
+export function fetchWorktreeCleanupCheck(projectId: string, worktreeId: string): Promise<WorktreeCleanupCheck> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}/cleanup-check`
+  );
+}
+
+export function deleteProjectWorktreeApi(
+  projectId: string,
+  worktreeId: string,
+  opts?: { force?: boolean; deleteBranch?: boolean }
+): Promise<{ ok: true; worktreeId: string; removedBranch: boolean }> {
+  const params = new URLSearchParams();
+  if (opts?.force) params.set("force", "1");
+  if (opts?.deleteBranch) params.set("deleteBranch", "1");
+  const qs = params.toString();
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/worktrees/${encodeURIComponent(worktreeId)}${qs ? `?${qs}` : ""}`,
+    { method: "DELETE" }
+  );
+}
+
+export function fetchProjectFileSlice(
+  projectId: string,
+  folderId: string,
+  relPath: string,
+  startLine: number,
+  endLine: number
+): Promise<{ relPath: string; startLine: number; endLine: number; totalLines: number; lines: string[] }> {
+  const params = new URLSearchParams({
+    folderId,
+    relPath,
+    startLine: String(startLine),
+    endLine: String(endLine)
+  });
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/file-slice?${params.toString()}`);
 }
 
 export function fetchProjectSessions(projectId: string): Promise<{ project: RegisteredProject; sessions: HistoricalSessionMeta[] }> {
@@ -432,6 +614,34 @@ export function resumeProjectSession(projectId: string, session: string | Histor
 
 export function fetchSessionSnapshot(sessionKey: string, signal?: AbortSignal): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/snapshot`, { signal });
+}
+
+export function forkSession(sessionKey: string, payload: ForkSessionRequest): Promise<ForkSessionResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/fork`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function setSessionPermissionMode(
+  sessionKey: string,
+  mode: SessionPermissionMode
+): Promise<{ permission: SessionPermissionState }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/permission`, {
+    method: "POST",
+    body: JSON.stringify({ mode })
+  });
+}
+
+export function fetchSessionTree(sessionKey: string): Promise<SessionTreeResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tree`);
+}
+
+export function navigateSessionTree(sessionKey: string, payload: TreeNavigateRequest): Promise<TreeNavigateResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tree/navigate`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
 }
 
 export function sendPrompt(
@@ -509,6 +719,46 @@ export function downloadMarkdownFile(filename: string, markdown: string): void {
 export function promoteFollowUp(sessionKey: string, id: string): Promise<{ ok: boolean }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/promote-follow-up`, {
     method: "POST", body: JSON.stringify({ id })
+  });
+}
+
+export function updateFollowUpMessage(
+  sessionKey: string,
+  itemId: string,
+  message: string
+): Promise<{ ok: boolean; queue: SessionSnapshot["queue"] }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/queue/${encodeURIComponent(itemId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ message })
+  });
+}
+
+export function reorderFollowUpMessages(
+  sessionKey: string,
+  orderedIds: string[]
+): Promise<{ ok: boolean; queue: SessionSnapshot["queue"] }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/queue/reorder`, {
+    method: "POST",
+    body: JSON.stringify({ orderedIds })
+  });
+}
+
+export function deleteFollowUpMessage(
+  sessionKey: string,
+  itemId: string
+): Promise<{ ok: boolean; queue: SessionSnapshot["queue"] }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/queue/${encodeURIComponent(itemId)}`, {
+    method: "DELETE"
+  });
+}
+
+export function previewTextAttachment(
+  fileName: string,
+  content: string
+): Promise<TextAttachmentPreviewResponse> {
+  return apiFetch("/api/attachments/preview-text", {
+    method: "POST",
+    body: JSON.stringify({ fileName, content })
   });
 }
 
@@ -621,6 +871,32 @@ export function fetchServiceStatus(): Promise<DaemonStatusPayload> {
 
 export function fetchPlatformCapabilities(): Promise<PlatformCapabilities> {
   return apiFetch("/api/platform/capabilities");
+}
+
+export function fetchSessionUiState(): Promise<SessionUiStateSnapshot> {
+  return apiFetch("/api/sessions/ui-state");
+}
+
+export function patchSessionUiState(patch: SessionUiStatePatchRequest): Promise<SessionUiStateSnapshot> {
+  return apiFetch("/api/sessions/ui-state", {
+    method: "PATCH",
+    body: JSON.stringify(patch)
+  });
+}
+
+export function openFileInExternalEditor(params: {
+  editorId?: ExternalEditorId;
+  projectId?: string;
+  folderId?: string;
+  relPath?: string;
+  absPath?: string;
+  line?: number;
+  column?: number;
+}): Promise<{ ok: true; editorId: ExternalEditorId }> {
+  return apiFetch("/api/open-in-editor", {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
 }
 
 export function stopService(force: boolean): Promise<{ stopping: boolean }> {

@@ -2,7 +2,7 @@ import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { isSessionLoaded } from "@shared/types";
+import { isSessionLoaded, sessionUiStateId } from "@shared/types";
 import type {
   ConfigScope,
   ExtensionDialogResponsePayload,
@@ -15,23 +15,37 @@ import type {
   RegisteredProject,
   SafeModelInfo,
   SessionLocation,
+  SessionPermissionMode,
+  SessionPermissionState,
   SessionSnapshot,
+  SessionUiStateSnapshot,
   SubagentRunSummary,
   ThinkingLevel,
   TurnFileChangeSummary,
+  WorktreeSetupScriptInfo,
   WsServerMessage
 } from "@shared/types";
 import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
+import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
+import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, StopIcon, TargetIcon } from "./components/Icons";
+import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
+import {
+  WorktreeBringBackModal,
+  WorktreeCleanupModal,
+  WorktreeCreateModal,
+  WorktreeOrphansModal,
+  WorktreeSetupScriptModal
+} from "./components/worktree/WorktreeModals";
 import {
   parseStudioLocation,
   serializeStudioLocation,
@@ -75,6 +89,7 @@ import {
   connectSessionWs,
   createNewSession,
   createProject,
+  deleteFollowUpMessage,
   deleteProject,
   downloadMarkdownFile,
   exchangeAuthCode,
@@ -83,14 +98,22 @@ import {
   fetchModelConfig,
   fetchProjects,
   fetchProjectSessions,
+  fetchProjectWorktrees,
   fetchProviderQuotas,
   fetchSessionSnapshot,
+  fetchSessionUiState,
+  type WorktreeListItem,
+  forkSession,
   installManagedPi,
   manageSession,
   openProjectDefault,
+  patchSessionUiState,
   promoteFollowUp,
   recoverSession,
   removeProjectFolder,
+  reorderFollowUpMessages,
+  setSessionPermissionMode,
+  updateFollowUpMessage,
   renameSession,
   respondExtensionDialog,
   restartService,
@@ -166,6 +189,34 @@ function resolveExternalCandidatePath(rawPath: string, cwd?: string): string {
     }
   }
   return baseParts.join(sep) || (isWin ? cwd : "/");
+}
+
+function parsePermissionStatus(raw?: string): SessionPermissionState {
+  if (!raw) {
+    return { baseMode: "standard", effectiveReadOnly: false, locks: [], forced: false, sessionRuleCount: 0 };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<SessionPermissionState>;
+    const baseMode =
+      parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "standard"
+        ? parsed.baseMode
+        : "standard";
+    const locks = Array.isArray(parsed.locks)
+      ? parsed.locks.filter((item): item is string => typeof item === "string")
+      : [];
+    return {
+      baseMode,
+      effectiveReadOnly: Boolean(parsed.effectiveReadOnly) || baseMode === "read-only" || locks.length > 0,
+      locks,
+      forced: Boolean(parsed.forced),
+      sessionRuleCount:
+        typeof parsed.sessionRuleCount === "number" && Number.isFinite(parsed.sessionRuleCount)
+          ? parsed.sessionRuleCount
+          : 0
+    };
+  } catch {
+    return { baseMode: "standard", effectiveReadOnly: false, locks: [], forced: false, sessionRuleCount: 0 };
+  }
 }
 
 function readStoredOverviewHidden(): boolean {
@@ -254,6 +305,7 @@ export function App() {
     () => initialRoute.projectId ?? lastChatRouteRef.current?.projectId ?? ""
   );
   const [sessionsByProject, setSessionsByProject] = useState<Record<string, HistoricalSessionMeta[]>>({});
+  const [sessionUiState, setSessionUiState] = useState<SessionUiStateSnapshot | null>(null);
   const [archiveProjectId, setArchiveProjectId] = useState<string>(() => initialRoute.archiveProject ?? initialRoute.projectId ?? "");
   const [archiveRefreshSeq, setArchiveRefreshSeq] = useState(0);
   const [deleteDialog, setDeleteDialog] = useState<{
@@ -344,7 +396,7 @@ export function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [restoringArchive, setRestoringArchive] = useState<ReadonlySet<string>>(new Set());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; seq: number; append?: boolean } | null>(null);
+  const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
   const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
@@ -353,10 +405,31 @@ export function App() {
   const [stoppingGoal, setStoppingGoal] = useState(false);
   const [goalNowMs, setGoalNowMs] = useState(() => Date.now());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
   const [sendScrollSeq, setSendScrollSeq] = useState(0);
   const [workspaceRefreshSeq, setWorkspaceRefreshSeq] = useState(0);
+  const [gitRefreshSeq, setGitRefreshSeq] = useState(0);
+  const [permissionUpdating, setPermissionUpdating] = useState(false);
+  const [worktreesByProject, setWorktreesByProject] = useState<Record<string, WorktreeListItem[]>>({});
+  const [worktreeCreateProject, setWorktreeCreateProject] = useState<RegisteredProject | null>(null);
+  const [worktreeSetupModal, setWorktreeSetupModal] = useState<{
+    projectId: string;
+    worktreeId: string;
+    branchName: string;
+    initialScript?: WorktreeSetupScriptInfo | null;
+  } | null>(null);
+  const [worktreeBringBackModal, setWorktreeBringBackModal] = useState<{
+    projectId: string;
+    worktreeId: string;
+  } | null>(null);
+  const [worktreeCleanupModal, setWorktreeCleanupModal] = useState<{
+    projectId: string;
+    worktreeId: string;
+    branchName: string;
+  } | null>(null);
+  const [worktreeOrphansProject, setWorktreeOrphansProject] = useState<RegisteredProject | null>(null);
   const [terminalDockMode, setTerminalDockMode] = useState<TerminalDockMode>(() => readStoredTerminalDock());
   const [terminalMinimized, setTerminalMinimized] = useState(false);
   const [terminalSubMode, setTerminalSubMode] = useState<TerminalSubMode>("console");
@@ -1134,6 +1207,25 @@ export function App() {
             !msg.locations || msg.locations.some(location => location !== "active"), Boolean(msg.locations));
           return;
         }
+        if (msg.type === "session_ui_state_updated") {
+          setSessionUiState(msg.state);
+          return;
+        }
+        if (msg.type === "git_status_updated") {
+          if (msg.projectId === currentProjectId) {
+            setGitRefreshSeq((n) => n + 1);
+          }
+          return;
+        }
+        if (msg.type === "worktree_updated") {
+          void fetchProjectWorktrees(msg.projectId)
+            .then((res) => setWorktreesByProject((prev) => ({ ...prev, [msg.projectId]: res.worktrees })))
+            .catch(() => {});
+          if (msg.projectId === currentProjectId) {
+            setGitRefreshSeq((n) => n + 1);
+          }
+          return;
+        }
         if (msg.type === "config_updated") {
           const resource = msg.resource || "all";
           const all = resource === "all";
@@ -1316,6 +1408,17 @@ export function App() {
   };
 
   const handleSessionAction = async (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => {
+    if (action === "pin" || action === "unpin") {
+      const id = sessionUiStateId(project.projectId, session.filePath, session.sessionId);
+      if (!id) return;
+      try {
+        const nextState = await patchSessionUiState({ action, id });
+        setSessionUiState(nextState);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : uiText("更新置顶状态失败"), "error");
+      }
+      return;
+    }
     if (action === "delete") {
       setDeleteDialog({ project, session, from: "active" });
       return;
@@ -1461,12 +1564,66 @@ export function App() {
     pushToast(uiText("已从 Pi Studio 移除项目（本地文件与会话未受影响）"), "info");
   };
 
+  const handleForkTurn = async (entryId: string, editedText?: string, autoSend = false) => {
+    if (!snapshot) return;
+    try {
+      const res = await forkSession(snapshot.sessionKey, {
+        entryId,
+        ...(editedText !== undefined ? { editedText } : {}),
+        keepImages: true
+      });
+      showSession(res.snapshot);
+      if (res.kind === "session") {
+        void refreshSessionsList(res.snapshot.projectId);
+      }
+      if (autoSend && res.text.trim()) {
+        setSendScrollSeq((n) => n + 1);
+        const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        await sendPrompt(res.snapshot.sessionKey, {
+          message: res.text,
+          ...(res.images?.length ? { images: res.images } : {}),
+          clientRequestId
+        });
+      } else {
+        setExternalDraft({
+          sessionKey: res.snapshot.sessionKey,
+          text: res.text,
+          ...(res.images?.length ? { images: res.images } : {}),
+          seq: ++draftSeqRef.current
+        });
+        pushToast(
+          res.kind === "draft"
+            ? uiText("已创建空白分叉草稿并还原原提问，可直接修改发送。")
+            : uiText("已基于选中轮次创建新分叉会话，原会话保持不变。"),
+          "info"
+        );
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : uiText("会话分叉失败。"), "error");
+      throw err;
+    }
+  };
+
   const handleSend = async (params: {
     message: string;
     images?: ImageContent[];
     streamingBehavior?: "steer" | "followUp" | "interrupt";
   }) => {
     if (!snapshot) return;
+    const trimmedCmd = params.message.trim();
+    if (/^\/tree\s*$/i.test(trimmedCmd) && !params.images?.length) {
+      setTreeDrawerOpen(true);
+      return;
+    }
+    if (/^\/fork\s*$/i.test(trimmedCmd) && !params.images?.length) {
+      const latestForkable = [...snapshot.turns].reverse().find((t) => Boolean(t.userEntryId));
+      if (!latestForkable?.userEntryId) {
+        pushToast(uiText("当前会话尚未写入可分叉的用户消息记录。"), "warning");
+        return;
+      }
+      await handleForkTurn(latestForkable.userEntryId, undefined, false);
+      return;
+    }
     setSendScrollSeq((n) => n + 1);
     const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
@@ -1497,6 +1654,34 @@ export function App() {
       await promoteFollowUp(snapshot.sessionKey, id);
     } catch (error) {
       pushToast(error instanceof Error ? error.message : uiText("引导消息发送失败。"), "error");
+    }
+  };
+
+  const handleUpdateFollowUp = async (itemId: string, message: string) => {
+    if (!snapshot) return;
+    try {
+      await updateFollowUpMessage(snapshot.sessionKey, itemId, message);
+    } catch (error) {
+      pushToast(error instanceof Error ? serverText(error.message) : uiText("更新排队消息失败。"), "error");
+      throw error;
+    }
+  };
+
+  const handleReorderFollowUps = async (orderedIds: string[]) => {
+    if (!snapshot) return;
+    try {
+      await reorderFollowUpMessages(snapshot.sessionKey, orderedIds);
+    } catch (error) {
+      pushToast(error instanceof Error ? serverText(error.message) : uiText("调整排队顺序失败。"), "error");
+    }
+  };
+
+  const handleDeleteFollowUp = async (itemId: string) => {
+    if (!snapshot) return;
+    try {
+      await deleteFollowUpMessage(snapshot.sessionKey, itemId);
+    } catch (error) {
+      pushToast(error instanceof Error ? serverText(error.message) : uiText("移除排队消息失败。"), "error");
     }
   };
 
@@ -1596,6 +1781,25 @@ export function App() {
     }
   };
 
+  const effectiveWorkbenchProject: RegisteredProject | undefined = useMemo(() => {
+    const base = projects.find((p) => p.projectId === currentProjectId);
+    if (!base) return undefined;
+    if (!snapshot?.worktree) return base;
+    return {
+      ...base,
+      cwd: snapshot.worktree.worktreePath,
+      defaultFolderId: snapshot.worktree.folderId,
+      folders: [
+        {
+          folderId: snapshot.worktree.folderId,
+          name: `Worktree · ${snapshot.worktree.branchName}`,
+          path: snapshot.worktree.worktreePath,
+          addedAt: base.addedAt
+        }
+      ]
+    };
+  }, [projects, currentProjectId, snapshot?.worktree]);
+
   const sessionCwd = snapshot?.cwd;
   const openFileInWorkbench = useCallback(
     (
@@ -1604,7 +1808,7 @@ export function App() {
       line?: number,
       override?: { folderId?: string; relPath?: string }
     ) => {
-      const currentProj = projects.find((p) => p.projectId === currentProjectId);
+      const currentProj = effectiveWorkbenchProject;
       if (!currentProj || !sessionCwd) return;
 
       const overrideFolder =
@@ -1635,7 +1839,7 @@ export function App() {
         seq: ++wbReqSeqRef.current
       });
     },
-    [projects, currentProjectId, sessionCwd, setWorkbenchOpen]
+    [effectiveWorkbenchProject, sessionCwd, setWorkbenchOpen]
   );
 
   const openAnswerLink = useCallback((link: AnswerLink) => {
@@ -1649,7 +1853,7 @@ export function App() {
 
   const openTurnDiffInWorkbench = useCallback(
     (turnId: string, item: TurnFileChangeSummary) => {
-      const currentProj = projects.find((p) => p.projectId === currentProjectId);
+      const currentProj = effectiveWorkbenchProject;
       const sKey = snapshot?.sessionKey;
       if (!currentProj || !sessionCwd || !sKey) return;
       const explicitFolder =
@@ -1680,7 +1884,7 @@ export function App() {
         seq: ++wbReqSeqRef.current
       });
     },
-    [projects, currentProjectId, sessionCwd, snapshot?.sessionKey, setWorkbenchOpen]
+    [effectiveWorkbenchProject, sessionCwd, snapshot?.sessionKey, setWorkbenchOpen]
   );
 
   const handleInspectSubagent = useCallback(
@@ -2024,7 +2228,112 @@ export function App() {
     applyPendingWorkbenchRoute
   ]);
 
+  const projectIdsKey = useMemo(() => projects.map((p) => p.projectId).join(","), [projects]);
+  useEffect(() => {
+    if (authState !== "authenticated" || !projectIdsKey) return;
+    let cancelled = false;
+    const ids = projectIdsKey.split(",").filter(Boolean);
+    void Promise.all(
+      ids.map((pid) =>
+        fetchProjectWorktrees(pid)
+          .then((res) => [pid, res.worktrees] as const)
+          .catch(() => null)
+      )
+    ).then((results) => {
+      if (cancelled) return;
+      setWorktreesByProject((prev) => {
+        const next = { ...prev };
+        for (const item of results) {
+          if (item) next[item[0]] = item[1];
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authState, projectIdsKey]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || !currentProjectId) return;
+    void fetchProjectWorktrees(currentProjectId)
+      .then((res) => setWorktreesByProject((prev) => ({ ...prev, [currentProjectId]: res.worktrees })))
+      .catch(() => {});
+  }, [authState, currentProjectId]);
+
+  const orphanWorktreesByProject = useMemo(() => {
+    const out: Record<string, WorktreeListItem[]> = {};
+    for (const [pid, list] of Object.entries(worktreesByProject)) {
+      const orphans = list.filter((w) => w.status === "orphan");
+      if (orphans.length > 0) out[pid] = orphans;
+    }
+    return out;
+  }, [worktreesByProject]);
+
   const goalState = parseGoalStatus(snapshot?.extensionStatuses["pi-studio-goal"]);
+  const planState = parsePlanStatus(snapshot?.extensionStatuses["pi-studio-plan"]);
+  const permissionState = useMemo(
+    () => parsePermissionStatus(snapshot?.extensionStatuses["pi-studio-permission"]),
+    [snapshot?.extensionStatuses["pi-studio-permission"]]
+  );
+
+  const handleChangePermissionMode = useCallback(
+    async (mode: SessionPermissionMode) => {
+      if (!snapshot?.sessionKey || permissionUpdating) return;
+      setPermissionUpdating(true);
+      try {
+        const res = await setSessionPermissionMode(snapshot.sessionKey, mode);
+        const label =
+          res.permission.baseMode === "read-only"
+            ? uiText("只读")
+            : res.permission.baseMode === "ask-risky"
+              ? uiText("高危确认")
+              : uiText("标准");
+        pushToast(uiText("会话权限模式已切换为：{0}", label), "info");
+      } catch (err) {
+        pushToast(err instanceof Error ? serverText(err.message) : uiText("切换会话权限模式失败"), "error");
+      } finally {
+        setPermissionUpdating(false);
+      }
+    },
+    [snapshot?.sessionKey, permissionUpdating, pushToast]
+  );
+
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    void fetchSessionUiState().then(setSessionUiState).catch(() => {});
+  }, [authState]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || !snapshot || !sessionUiState) return;
+    const uiId = sessionUiStateId(snapshot.projectId, snapshot.sessionFile, snapshot.sessionId);
+    if (!uiId) return;
+    const actSeq = sessionUiState.activitySeq[uiId] ?? 0;
+    const readSeq = sessionUiState.readSeq[uiId] ?? 0;
+    if (actSeq <= readSeq) return;
+
+    const markVisibleRead = () => {
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+      void patchSessionUiState({ action: "mark_read", id: uiId, readSeq: actSeq })
+        .then(setSessionUiState)
+        .catch(() => {});
+    };
+
+    markVisibleRead();
+    document.addEventListener("visibilitychange", markVisibleRead);
+    window.addEventListener("focus", markVisibleRead);
+    return () => {
+      document.removeEventListener("visibilitychange", markVisibleRead);
+      window.removeEventListener("focus", markVisibleRead);
+    };
+  }, [authState, snapshot?.projectId, snapshot?.sessionFile, snapshot?.sessionId, sessionUiState]);
+  const sessionUserPrompts = useMemo(
+    () =>
+      (snapshot?.turns ?? [])
+        .map((turn) => turn.userMessage.text.trim())
+        .filter(Boolean),
+    [snapshot?.turns]
+  );
 
   useEffect(() => {
     if (!goalState?.active) return;
@@ -2158,7 +2467,12 @@ export function App() {
     : snapshot.statusLabel === "运行中" ? "running" : undefined;
   const imageCommandRunning = currentTurn?.status === "running" && currentTurn.userMessage.kind === "command";
   const extEntries = Object.entries(snapshot.extensionStatuses).filter(
-    ([key]) => key !== "pi-studio-goal" && (key !== "pi-studio-image" || !imageCommandRunning)
+    ([key]) =>
+      key !== "pi-studio-goal" &&
+      key !== "pi-studio-plan" &&
+      key !== "pi-studio-permission" &&
+      key !== "pi-studio-review" &&
+      (key !== "pi-studio-image" || !imageCommandRunning)
   );
   const sessionChanges = deriveSessionFileChanges(snapshot, currentProject?.folders);
   const showFloatingOverview = !workbenchOpen && snapshot.turns.length > 0;
@@ -2208,6 +2522,7 @@ export function App() {
         activeSessionLoaded={isSessionLoaded(snapshot.processState, snapshot.tuiTerminalId)}
         activeSessionCanUnload={!activeSessionStatus && !snapshot.tuiTerminalId && !snapshot.queue.followUp.length
           && snapshot.processState === "ready"}
+        sessionUiState={sessionUiState}
         loadingSessions={loadingSessions}
         focusSearchSeq={focusSearchSeq}
         onSelectProject={(id) => void handleSelectProject(id)}
@@ -2220,6 +2535,9 @@ export function App() {
         onOpenManageProject={(proj) =>
           setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
         }
+        onOpenCreateWorktree={(proj) => setWorktreeCreateProject(proj)}
+        orphanWorktreesByProject={orphanWorktreesByProject}
+        onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
@@ -2285,6 +2603,7 @@ export function App() {
             }
           }}
           onOpenServiceDialog={() => openConfigPanel("service")}
+          onOpenTreeDrawer={() => setTreeDrawerOpen(true)}
           onExportHandoff={() => {
             if (!snapshot.isStreaming) {
               void handleSend({ message: "/export" });
@@ -2363,6 +2682,61 @@ export function App() {
           </div>
         ) : null}
 
+        {snapshot.worktree ? (
+          <div class="wt-banner" role="region" aria-label={uiText("隔离 Worktree 控制条")}>
+            <div class="wt-banner-info">
+              <span class={`wt-banner-badge${snapshot.worktree.status === "merged" ? " is-merged" : ""}`}>
+                <GitBranchIcon size={12} />
+                {snapshot.worktree.branchName}
+              </span>
+              <span class="wt-banner-meta">
+                {uiText("基线：{0}", snapshot.worktree.baseBranch)}
+                {snapshot.worktree.status === "merged" ? ` · ${uiText("已保守回流")}` : ""}
+              </span>
+            </div>
+            <div class="wt-banner-actions">
+              <button
+                type="button"
+                class={snapshot.worktree.setupScriptPending ? "btn-primary-sm" : "btn-ghost-sm"}
+                onClick={() =>
+                  setWorktreeSetupModal({
+                    projectId: snapshot.projectId,
+                    worktreeId: snapshot.worktree!.worktreeId,
+                    branchName: snapshot.worktree!.branchName
+                  })
+                }
+              >
+                {snapshot.worktree.setupScriptPending ? uiText("待授权初始化脚本") : uiText("初始化脚本")}
+              </button>
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                onClick={() =>
+                  setWorktreeBringBackModal({
+                    projectId: snapshot.projectId,
+                    worktreeId: snapshot.worktree!.worktreeId
+                  })
+                }
+              >
+                {uiText("对比与回流")}
+              </button>
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                onClick={() =>
+                  setWorktreeCleanupModal({
+                    projectId: snapshot.projectId,
+                    worktreeId: snapshot.worktree!.worktreeId,
+                    branchName: snapshot.worktree!.branchName
+                  })
+                }
+              >
+                {uiText("清理 Worktree")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {snapshot.tuiTerminalId ? (
           <div class="tui-banner" role="status">
             <span class="top-notice-content">
@@ -2395,7 +2769,7 @@ export function App() {
           scrollToBottomSeq={sendScrollSeq}
           projectName={currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
-          projectFolders={currentProject?.folders}
+          projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
           hasExpandedOverview={showFloatingOverview && !overviewHidden}
           overviewSlot={showFloatingOverview ? (
@@ -2419,11 +2793,22 @@ export function App() {
           onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
           onNotify={pushToast}
           onOpenAnswerLink={openAnswerLink}
+          sessionBusy={
+            snapshot.isStreaming ||
+            snapshot.isCompacting ||
+            snapshot.isRetrying ||
+            snapshot.pendingDialogs.length > 0 ||
+            snapshot.queue.steering.length > 0 ||
+            snapshot.queue.followUp.length > 0 ||
+            Boolean(snapshot.tuiTerminalId)
+          }
+          onForkTurn={(entryId) => handleForkTurn(entryId, undefined, false)}
+          onEditAndResendTurn={(entryId, editedText) => handleForkTurn(entryId, editedText, true)}
           onPreviewImages={openImageLightbox}
         />
 
         <Composer
-          project={currentProject}
+          project={effectiveWorkbenchProject}
           sessionFile={snapshot.sessionFile}
           cwd={snapshot.cwd}
           sessionKey={snapshot.sessionKey}
@@ -2436,6 +2821,8 @@ export function App() {
           enabledModels={snapshot.enabledModels}
           thinkingLevel={snapshot.thinkingLevel}
           availableThinkingLevels={snapshot.availableThinkingLevels}
+          permissionState={permissionState}
+          permissionUpdating={permissionUpdating}
           updatingContextWindow={updatingContextWindow}
           stats={snapshot.stats}
           latestTurnMetrics={latestTurnMetrics}
@@ -2444,6 +2831,54 @@ export function App() {
           widgets={snapshot.extensionWidgets}
           pendingDialogs={snapshot.pendingDialogs}
           externalDraftInjection={externalDraft}
+          sessionUserPrompts={sessionUserPrompts}
+          planBanner={
+            planState?.active ? (
+              <PlanBanner
+                state={planState}
+                busy={snapshot.isStreaming || snapshot.isCompacting}
+                disabled={
+                  snapshot.processState === "crashed" ||
+                  snapshot.processState === "stopped" ||
+                  Boolean(snapshot.tuiTerminalId)
+                }
+                providerSupported={supportsPiToolGuard(snapshot.model?.provider)}
+                onApprove={async (activePlan) => {
+                  const flags = [
+                    `--rev ${activePlan.revision}`,
+                    activePlan.leafId ? `--leaf ${activePlan.leafId}` : "",
+                    activePlan.sessionId ? `--session ${activePlan.sessionId}` : ""
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  await handleSend({ message: `/plan approve ${flags}` });
+                }}
+                onApproveAsGoal={async (activePlan) => {
+                  const flags = [
+                    `--rev ${activePlan.revision}`,
+                    activePlan.leafId ? `--leaf ${activePlan.leafId}` : "",
+                    activePlan.sessionId ? `--session ${activePlan.sessionId}` : "",
+                    "--goal"
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  await handleSend({ message: `/plan approve ${flags}` });
+                }}
+                onRevise={(activePlan) => {
+                  const title = activePlan.plan?.title ? `「${activePlan.plan.title}」` : "";
+                  setExternalDraft((prev) => ({
+                    sessionKey: snapshot.sessionKey,
+                    text: uiText("请调整方案{0}：", title),
+                    seq: (prev?.seq ?? 0) + 1
+                  }));
+                }}
+                onStop={async () => {
+                  await handleSend({ message: "/plan stop" });
+                }}
+                onOpenFile={(filePath) => openFileInWorkbench(filePath, "file")}
+              />
+            ) : null
+          }
           goalBanner={
             goalState?.active ? (
               <div class="goal-mode-banner" role="status" aria-label={uiText("目标模式")}>
@@ -2492,6 +2927,9 @@ export function App() {
           onSend={handleSend}
           onAbort={handleAbort}
           onPromoteFollowUp={handlePromoteFollowUp}
+          onUpdateFollowUp={handleUpdateFollowUp}
+          onReorderFollowUps={handleReorderFollowUps}
+          onDeleteFollowUp={handleDeleteFollowUp}
           onRespondDialog={handleRespondDialog}
           onChangeModel={(provider, modelId) => {
             const wasStreaming = snapshot.isStreaming;
@@ -2517,6 +2955,7 @@ export function App() {
                 pushToast(err instanceof Error ? err.message : uiText("切换思考档位失败"), "error")
               );
           }}
+          onChangePermissionMode={handleChangePermissionMode}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;
             setUpdatingContextWindow(true);
@@ -2577,15 +3016,16 @@ export function App() {
             aria-label={uiText("调整工作台宽度")}
             onPointerDown={startResizeWorkbench}
           />
-          <WorkbenchPane key={snapshot.projectId}
+          <WorkbenchPane key={`${snapshot.projectId}:${snapshot.worktree?.worktreeId ?? "main"}`}
             visible={workspaceView === "chat"}
-            project={currentProject}
+            project={effectiveWorkbenchProject}
             snapshot={snapshot}
             onError={(message) => pushToast(message, "error")}
             onNotify={pushToast}
             openRequest={wbOpenReq}
             onRequestHandled={consumeWorkbenchRequest}
             workspaceRefreshSeq={workspaceRefreshSeq}
+            gitRefreshSeq={gitRefreshSeq}
             subagentUpdateSeq={subagentUpdateSeq}
             cancellingSubagentId={cancellingSubagentId}
             onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
@@ -2609,6 +3049,15 @@ export function App() {
               });
               pushToast(uiText("已添加到聊天输入框"), "info");
             }}
+            onRunReview={(command) => void handleSend({ message: command }).catch(() => {})}
+            reviewDisabled={
+              snapshot.isStreaming ||
+              snapshot.isCompacting ||
+              snapshot.processState === "crashed" ||
+              snapshot.processState === "stopped" ||
+              Boolean(snapshot.tuiTerminalId) ||
+              !supportsPiToolGuard(snapshot.model?.provider)
+            }
             maximized={workbenchMaximized && !phoneLayout}
             canMaximize={!phoneLayout}
             onToggleMaximize={toggleWorkbenchMaximize}
@@ -2623,7 +3072,7 @@ export function App() {
       <TerminalPanel
         sessionView={sessionView}
         palette={appearance.palette}
-        project={currentProject}
+        project={effectiveWorkbenchProject}
         snapshot={snapshot}
         workbenchOpen={workbenchOpen}
         workbenchTerminalActive={wbTerminalActive}
@@ -2757,7 +3206,130 @@ export function App() {
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <SessionTreeDrawer
+        open={treeDrawerOpen}
+        sessionKey={snapshot.sessionKey}
+        sessionBusy={
+          snapshot.isStreaming ||
+          snapshot.isCompacting ||
+          snapshot.queue.followUp.length > 0 ||
+          Boolean(snapshot.tuiTerminalId)
+        }
+        onClose={() => setTreeDrawerOpen(false)}
+        onNavigated={(res) => {
+          showSession(res.snapshot);
+          if (!res.cancelled && res.editorText) {
+            setExternalDraft({
+              sessionKey: res.snapshot.sessionKey,
+              text: res.editorText,
+              seq: ++draftSeqRef.current
+            });
+          }
+          if (!res.cancelled) {
+            pushToast(uiText("已切换到目标分支节点。"), "info");
+          }
+        }}
+        onForkFromEntry={(entryId) => handleForkTurn(entryId, undefined, false)}
+        onError={(message) => pushToast(message, "error")}
+      />
       <ImageLightbox state={lightbox} onClose={() => setLightbox(null)} onNotify={pushToast} />
+      {worktreeCreateProject ? (
+        <WorktreeCreateModal
+          project={worktreeCreateProject}
+          onClose={() => setWorktreeCreateProject(null)}
+          onCreated={(res) => {
+            const projId = worktreeCreateProject.projectId;
+            setWorktreeCreateProject(null);
+            setCurrentProjectId(projId);
+            setWorkspaceView("chat");
+            showSession(res.snapshot);
+            void refreshSessionsList(projId);
+            void fetchProjectWorktrees(projId)
+              .then((w) => setWorktreesByProject((prev) => ({ ...prev, [projId]: w.worktrees })))
+              .catch(() => {});
+            pushToast(uiText("已创建隔离 Worktree 会话：{0}", res.worktree.branchName), "info");
+            if (res.setupScript && !res.setupScript.alreadyApproved) {
+              setWorktreeSetupModal({
+                projectId: projId,
+                worktreeId: res.worktree.worktreeId,
+                branchName: res.worktree.branchName,
+                initialScript: res.setupScript
+              });
+            }
+          }}
+        />
+      ) : null}
+      {worktreeSetupModal ? (
+        <WorktreeSetupScriptModal
+          projectId={worktreeSetupModal.projectId}
+          worktreeId={worktreeSetupModal.worktreeId}
+          branchName={worktreeSetupModal.branchName}
+          initialScript={worktreeSetupModal.initialScript}
+          onClose={() => setWorktreeSetupModal(null)}
+          onRan={(res) => {
+            pushToast(
+              res.ok ? uiText("初始化脚本执行成功") : uiText("初始化脚本执行失败（退出码 {0}）", res.exitCode),
+              res.ok ? "info" : "error"
+            );
+            if (snapshot?.sessionKey) {
+              void fetchSessionSnapshot(snapshot.sessionKey)
+                .then((fresh) => showSession(fresh.snapshot))
+                .catch(() => {});
+            }
+          }}
+        />
+      ) : null}
+      {worktreeBringBackModal ? (
+        <WorktreeBringBackModal
+          projectId={worktreeBringBackModal.projectId}
+          worktreeId={worktreeBringBackModal.worktreeId}
+          onClose={() => setWorktreeBringBackModal(null)}
+          onMerged={(res) => {
+            setWorktreeBringBackModal(null);
+            pushToast(uiText("已保守回流到母分支（{0}）：{1}", res.shortHash, res.summary), "info");
+            if (snapshot?.sessionKey) {
+              void fetchSessionSnapshot(snapshot.sessionKey)
+                .then((fresh) => showSession(fresh.snapshot))
+                .catch(() => {});
+            }
+          }}
+        />
+      ) : null}
+      {worktreeCleanupModal ? (
+        <WorktreeCleanupModal
+          projectId={worktreeCleanupModal.projectId}
+          worktreeId={worktreeCleanupModal.worktreeId}
+          branchName={worktreeCleanupModal.branchName}
+          onClose={() => setWorktreeCleanupModal(null)}
+          onRemoved={(wtId) => {
+            const pid = worktreeCleanupModal.projectId;
+            setWorktreeCleanupModal(null);
+            setWorktreeOrphansProject(null);
+            pushToast(uiText("已安全清理隔离 Worktree"), "info");
+            void refreshSessionsList(pid);
+            void fetchProjectWorktrees(pid)
+              .then((w) => setWorktreesByProject((prev) => ({ ...prev, [pid]: w.worktrees })))
+              .catch(() => {});
+            if (snapshot?.worktree?.worktreeId === wtId) {
+              void openProjectDefault(pid).then((r) => showSession(r.snapshot)).catch(() => {});
+            }
+          }}
+        />
+      ) : null}
+      {worktreeOrphansProject ? (
+        <WorktreeOrphansModal
+          project={worktreeOrphansProject}
+          orphans={orphanWorktreesByProject[worktreeOrphansProject.projectId] ?? []}
+          onClose={() => setWorktreeOrphansProject(null)}
+          onSelectCleanup={(wt) => {
+            setWorktreeCleanupModal({
+              projectId: worktreeOrphansProject.projectId,
+              worktreeId: wt.worktreeId,
+              branchName: wt.branchName
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

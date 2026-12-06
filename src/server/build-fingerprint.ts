@@ -12,6 +12,13 @@ const SERVER_FILES = [
   "server/turn-diff",
   "server/turn-file-store",
   "server/web-page-preview",
+  "server/git-ops",
+  "server/git-routes",
+  "server/worktree-manager",
+  "server/worktree-routes",
+  "server/worktree-store",
+  "server/session-ui-state",
+  "server/workspace-inspector",
   "pi/provider-quota",
   "pi/qoder-quota",
   "pi/third-party-agents",
@@ -21,7 +28,10 @@ const SERVER_FILES = [
   "pi/session-store",
   "pi/web-tools",
   "pi/settings-store",
-  "shared/prompt-invocations"
+  "shared/prompt-invocations",
+  "shared/secret-file-guard",
+  "shared/provider-capabilities",
+  "platform/editor-ui"
 ] as const;
 
 /**
@@ -56,7 +66,7 @@ export function computeServerBuildId(): string {
   }
 
   for (const relative of [
-    "extensions/agent-setup.js", "extensions/antigravity-policy.mjs", "extensions/ask-question.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/turn-file-tracker.mjs",
+    "extensions/agent-setup.js", "extensions/antigravity-policy.mjs", "extensions/ask-question.mjs", "extensions/code-review.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/turn-file-tracker.mjs",
     "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs",
     "extensions/qoder/index.js", "extensions/qoder/cli.mjs",
     "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs"

@@ -1,4 +1,6 @@
+import { UNSUPPORTED_ACP_PROVIDERS } from "../shared/provider-capabilities.js";
 import type { PlatformCapabilities } from "../shared/types.js";
+import { detectAvailableEditors } from "./editor-ui.js";
 import { canUseNativeDirectoryPicker, getFileManagerInfo } from "./fs-ui.js";
 import { getPtyCapability } from "./pty.js";
 
@@ -28,7 +30,9 @@ function hostCapabilities(): Omit<PlatformCapabilities, "pi"> {
     arch: process.arch,
     pty: getPtyCapability(),
     fileManager: getFileManagerInfo(platform),
-    nativeDirectoryPicker: canUseNativeDirectoryPicker(platform)
+    nativeDirectoryPicker: canUseNativeDirectoryPicker(platform),
+    availableEditors: detectAvailableEditors(platform),
+    unsupportedToolGuardProviders: [...UNSUPPORTED_ACP_PROVIDERS]
   };
   hostCache = { expiresAt: now + HOST_CACHE_TTL_MS, value };
   return value;

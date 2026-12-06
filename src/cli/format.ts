@@ -104,6 +104,7 @@ export function renderHelp(version: string): string {
     ["piw [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
     ["piw setup [--managed]", "检测 Pi CLI，缺失时（或传 --managed 时）安装官方发布包"],
     ["piw status", "查看本地服务状态、已打开项目与活跃会话"],
+    ["piw doctor [--json]", "诊断 Node、Pi CLI、PTY、服务指纹、配置与工具链环境"],
     ["piw restart [--force]", "重启本地后台服务以应用最新版本或配置"],
     ["piw stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
     ["piw update [--check]", "检查或安装 Pi Studio 的最新 GitHub Release"]
@@ -118,6 +119,7 @@ export function renderHelp(version: string): string {
     ["--foreground", "在前台运行服务（便于调试，按 Ctrl+C 停止）"],
     ["--approve / --no-approve", "显式向 Pi 传递项目信任覆盖参数"],
     ["-y, --yes", "与 update 搭配使用，跳过更新确认"],
+    ["--json / --network", "与 doctor 搭配使用，输出 JSON 报告或执行网络代理探测"],
     ["-h, --help", "显示此帮助信息"],
     ["-v, --version", "显示版本号"]
   ];

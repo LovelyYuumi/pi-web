@@ -1,10 +1,12 @@
 import { uiText } from "../lib/i18n";
-import { CloseIcon, DownloadIcon, FileCodeIcon, HelpCircleIcon, ImageIcon, TargetIcon, UsersIcon } from "./Icons";
+import { CloseIcon, DownloadIcon, FileCodeIcon, HelpCircleIcon, ImageIcon, ShieldIcon, TargetIcon, UsersIcon } from "./Icons";
 
 type PromptTagProps = (
   | { kind: "image" }
   | { kind: "grill-me" }
   | { kind: "goal" }
+  | { kind: "plan" }
+  | { kind: "review" }
   | { kind: "export" }
   | { kind: "agent" }
   | { kind: "team" }
@@ -23,7 +25,11 @@ export function PromptTag(props: PromptTagProps) {
         ? uiText("深度访谈 /grill-me")
         : props.kind === "goal"
           ? uiText("目标模式 /goal")
-          : props.kind === "export"
+          : props.kind === "plan"
+            ? uiText("规划模式 /plan")
+            : props.kind === "review"
+              ? uiText("代码审查 /review")
+              : props.kind === "export"
             ? uiText("导出交接 /export")
             : props.kind === "agent"
               ? uiText("指定角色 /agent")
@@ -37,7 +43,11 @@ export function PromptTag(props: PromptTagProps) {
         ? uiText("移除深度访谈命令")
         : props.kind === "goal"
           ? uiText("移除目标模式命令")
-          : props.kind === "export"
+          : props.kind === "plan"
+            ? uiText("移除规划模式命令")
+            : props.kind === "review"
+              ? uiText("移除代码审查命令")
+              : props.kind === "export"
             ? uiText("移除导出交接命令")
             : props.kind === "agent"
               ? uiText("移除指定角色命令")
@@ -52,6 +62,8 @@ export function PromptTag(props: PromptTagProps) {
         <HelpCircleIcon size={13} />
       ) : props.kind === "goal" ? (
         <TargetIcon size={13} />
+      ) : props.kind === "plan" || props.kind === "review" ? (
+        <ShieldIcon size={13} />
       ) : props.kind === "export" ? (
         <DownloadIcon size={13} />
       ) : props.kind === "agent" || props.kind === "team" ? (

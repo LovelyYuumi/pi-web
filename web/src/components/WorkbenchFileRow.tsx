@@ -14,6 +14,7 @@ interface WorkbenchFileRowProps {
   kind: "file" | "dir";
   absolutePath: string;
   relPath: string;
+  chatMention?: string;
   children: ComponentChildren;
   onReveal: () => Promise<void>;
   onCopyPath: (value: string, mode: "absolute" | "relative") => Promise<void>;
@@ -26,6 +27,7 @@ export function WorkbenchFileRow({
   kind,
   absolutePath,
   relPath,
+  chatMention,
   children,
   onReveal,
   onCopyPath,
@@ -138,6 +140,19 @@ export function WorkbenchFileRow({
   return (
     <div
       class="wb-tree-item"
+      draggable={kind === "file"}
+      onDragStart={
+        kind === "file"
+          ? (event) => {
+              const mention = chatMention || (/\s/.test(relPath) ? `@${JSON.stringify(relPath)}` : `@${relPath}`);
+              event.dataTransfer?.setData(
+                "application/x-pi-studio-file",
+                JSON.stringify({ relPath, name, mention })
+              );
+              event.dataTransfer?.setData("text/plain", mention);
+            }
+          : undefined
+      }
       onPointerDown={
         hasPopover
           ? (event) => {

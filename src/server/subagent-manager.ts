@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { PiRpcProcess, type PiRpcProcessOptions } from "../pi/rpc-process.js";
+import { isToolListStrictlyReadOnly, supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import type {
   AgentRoleEntry,
   SubagentRunDetail,
@@ -8,6 +10,8 @@ import type {
   ThinkingLevel,
   TurnToolCall
 } from "../shared/types.js";
+
+const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
 
 export const MAX_CONCURRENT_SUBAGENTS = 4;
 export const MAX_BATCH_TASKS = 8;
@@ -34,6 +38,7 @@ export interface SubagentDispatchOptions {
   approveMode?: "approve" | "no-approve";
   extraSystemPrompt?: string;
   parentModel?: { provider: string; id: string };
+  readOnlyOnly?: boolean;
   tasks: SubagentDispatchTask[];
   onUpdate?: (summary: SubagentRunSummary) => void;
 }
@@ -240,6 +245,21 @@ export class SubagentManager {
         (opts.parentModel ? `${opts.parentModel.provider}/${opts.parentModel.id}` : undefined);
       const effectiveThinking = taskSpec.thinking || matchedRole?.thinking;
       const tools = matchedRole ? [...matchedRole.tools] : ["read", "grep", "find", "ls"];
+      const resolvedProvider =
+        effectiveModel && effectiveModel.includes("/")
+          ? effectiveModel.slice(0, effectiveModel.indexOf("/")).trim()
+          : opts.parentModel?.provider;
+
+      let rejectionReason: string | undefined;
+      if (!matchedRole) {
+        rejectionReason = `未知 Agent 角色「${taskSpec.role}」。可用角色：${activeRoles.map((r) => r.name).join(", ")}`;
+      } else if (opts.readOnlyOnly) {
+        if (!isToolListStrictlyReadOnly(matchedRole.tools)) {
+          rejectionReason = `只读模式下禁止派发包含非只读或未验证工具的角色「${matchedRole.name}」（工具：${matchedRole.tools.join(", ") || "无"}）`;
+        } else if (!supportsPiToolGuard(resolvedProvider)) {
+          rejectionReason = `只读模式下禁止派发不支持 Pi 工具守卫的模型供应商「${resolvedProvider}」`;
+        }
+      }
 
       const detail: SubagentRunDetail = {
         runId,
@@ -251,23 +271,18 @@ export class SubagentManager {
         ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(effectiveThinking ? { thinking: effectiveThinking } : {}),
         tools,
-        status: matchedRole ? "queued" : "error",
+        status: rejectionReason ? "error" : "queued",
         startedAt: Date.now(),
-        ...(matchedRole ? {} : { endedAt: Date.now() }),
-        toolCount: 0,
-        ...(matchedRole
-          ? {}
-          : {
-              errorMessage: `未知 Agent 角色「${taskSpec.role}」。可用角色：${activeRoles.map((r) => r.name).join(", ")}`
-            }),
+        ...(rejectionReason ? { endedAt: Date.now(), errorMessage: rejectionReason } : {}),
         thinkingText: "",
         outputText: "",
+        toolCount: 0,
         toolCalls: []
       };
 
       const record: InternalRunRecord = {
         detail,
-        ...(matchedRole ? { onUpdate: opts.onUpdate } : {}),
+        ...(rejectionReason ? {} : { onUpdate: opts.onUpdate }),
         lastEmittedAt: 0
       };
       this.storeRun(opts.sessionKey, record);
@@ -277,7 +292,10 @@ export class SubagentManager {
 
     const queue = records
       .map((rec, idx) => ({ rec, matchedRole: resolveRole(tasks[idx]!.role, activeRoles) }))
-      .filter((item): item is { rec: InternalRunRecord; matchedRole: AgentRoleEntry } => Boolean(item.matchedRole));
+      .filter(
+        (item): item is { rec: InternalRunRecord; matchedRole: AgentRoleEntry } =>
+          Boolean(item.matchedRole) && item.rec.detail.status === "queued"
+      );
 
     let nextIdx = 0;
     const workerCount = Math.min(MAX_CONCURRENT_SUBAGENTS, Math.max(1, queue.length));
@@ -298,6 +316,7 @@ export class SubagentManager {
         "--no-session",
         "--tools",
         role.tools.join(","),
+        ...(opts.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
         "--append-system-prompt",
         buildSubagentSystemPrompt(role, opts.extraSystemPrompt)
       ];
@@ -317,7 +336,8 @@ export class SubagentManager {
         extraArgs,
         // Never pass PI_STUDIO_SUBAGENT to children — physically prevents recursive subagent calls.
         extraEnv: {
-          PI_STUDIO_IS_SUBAGENT: "1"
+          PI_STUDIO_IS_SUBAGENT: "1",
+          ...(opts.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {})
         }
       });
       record.rpc = rpc;

@@ -6,6 +6,7 @@ import { formatShortcutHint } from "../lib/shortcuts";
 import {
   DownloadIcon,
   FolderIcon,
+  GitBranchIcon,
   MoonIcon,
   PanelRightIcon,
   PencilIcon,
@@ -35,6 +36,7 @@ interface HeaderBarProps {
   onToggleTheme: () => void;
   onRenameSession: (name: string) => Promise<void>;
   onOpenServiceDialog: () => void;
+  onOpenTreeDrawer?: () => void;
   onExportHandoff?: () => void;
   onExportRaw?: () => Promise<void> | void;
 }
@@ -57,6 +59,7 @@ export function HeaderBar({
   onToggleTheme,
   onRenameSession,
   onOpenServiceDialog,
+  onOpenTreeDrawer,
   onExportHandoff,
   onExportRaw
 }: HeaderBarProps) {
@@ -218,6 +221,21 @@ export function HeaderBar({
             <FolderIcon size={12} />
             <span>{activeFolder.name}</span>
           </span>
+        ) : null}
+
+        {!isEmptySession && onOpenTreeDrawer ? (
+          <button
+            type="button"
+            class="control-btn header-tree-btn"
+            onClick={onOpenTreeDrawer}
+            data-tooltip={uiText("浏览或切换会话分支树 (/tree)")}
+            aria-label={uiText("会话分支树")}
+          >
+            <GitBranchIcon size={13} />
+            {(snapshot.treeBranchCount ?? 1) > 1 ? (
+              <span class="header-tree-count">{snapshot.treeBranchCount}</span>
+            ) : null}
+          </button>
         ) : null}
 
         {!isEmptySession && (onExportHandoff || onExportRaw) ? (

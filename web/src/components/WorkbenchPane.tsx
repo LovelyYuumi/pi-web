@@ -1,4 +1,6 @@
-import { DiffComments, useDiffComments, type DiffCommentsState, type ReviewComment } from "./DiffComments";
+import { useDiffComments, type ReviewComment } from "./DiffComments";
+import { DiffViewer } from "./diff/DiffViewer";
+import { parseDiffLines } from "./diff/diff-parse";
 import { serverText, uiText, useLanguage } from "../lib/i18n";
 import {
   deriveSessionFileChanges,
@@ -10,6 +12,7 @@ import {
   turnFileStatusBadge
 } from "../lib/turn-file-ui";
 import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
+import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
 import { flushSync, memo } from "preact/compat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -31,8 +34,10 @@ import {
   cancelSubagentRun,
   createExternalPreviewSession,
   createProjectPreviewSession,
+  discardProjectGitFiles,
   fetchExternalFile,
   fetchProjectFile,
+  fetchProjectFileSlice,
   fetchProjectGit,
   fetchProjectGitDiff,
   fetchProjectTree,
@@ -40,17 +45,23 @@ import {
   fetchSessionFileDiff,
   fetchSubagentDetail,
   fetchTurnFileDiff,
+  openFileInExternalEditor,
   pollExternalFile,
   pollProjectFile,
   revealProjectEntry,
   saveExternalFile,
-  saveProjectFile
+  saveProjectFile,
+  stageProjectGitFiles,
+  unstageProjectGitFiles
 } from "../lib/api";
+import { readPreferredEditorId, useAvailableEditors, writePreferredEditorId } from "../lib/platform";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
+import { GitControlBar } from "./git/GitControlBar";
+import { GitCommitModal } from "./git/GitCommitModal";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -140,6 +151,7 @@ interface WorkbenchPaneProps {
   openRequest: WorkbenchOpenRequest | null;
   onRequestHandled: (seq: number) => void;
   workspaceRefreshSeq?: number;
+  gitRefreshSeq?: number;
   subagentUpdateSeq?: number;
   cancellingSubagentId?: string | null;
   onCancelSubagent?: (runId: string) => void;
@@ -152,6 +164,8 @@ interface WorkbenchPaneProps {
   onManageProject: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
   onAddToChat?: (referenceText: string) => void;
+  onRunReview?: (command: string) => void;
+  reviewDisabled?: boolean;
   maximized?: boolean;
   canMaximize?: boolean;
   onToggleMaximize?: () => void;
@@ -422,88 +436,6 @@ const FileSourceEditor = memo(function FileSourceEditor({
   );
 });
 
-interface ParsedDiffLine {
-  cls: "diff-hunk" | "diff-meta" | "diff-add" | "diff-del" | "diff-ctx";
-  oldNo: string;
-  newNo: string;
-  text: string;
-}
-
-function parseDiffLines(diffText: string): ParsedDiffLine[] {
-  const rawLines = diffText.split("\n");
-  const out: ParsedDiffLine[] = [];
-  let oldLine = 0;
-  let newLine = 0;
-  let oldRem = 0;
-  let newRem = 0;
-  let inHunk = false;
-
-  for (const line of rawLines) {
-    const hunkMatch = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/.exec(line);
-    if (hunkMatch) {
-      oldLine = Number(hunkMatch[1]);
-      oldRem = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
-      newLine = Number(hunkMatch[3]);
-      newRem = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
-      inHunk = true;
-      out.push({ cls: "diff-hunk", oldNo: "··", newNo: "··", text: line });
-      if (oldRem === 0 && newRem === 0) inHunk = false;
-      continue;
-    }
-
-    if (inHunk && (oldRem > 0 || newRem > 0)) {
-      if (line === "\\ No newline at end of file") {
-        out.push({ cls: "diff-meta", oldNo: "", newNo: "", text: line });
-        continue;
-      }
-      if (line.startsWith("+")) {
-        out.push({ cls: "diff-add", oldNo: "", newNo: String(newLine++), text: line });
-        if (newRem > 0) newRem--;
-        if (oldRem === 0 && newRem === 0) inHunk = false;
-        continue;
-      }
-      if (line.startsWith("-")) {
-        out.push({ cls: "diff-del", oldNo: String(oldLine++), newNo: "", text: line });
-        if (oldRem > 0) oldRem--;
-        if (oldRem === 0 && newRem === 0) inHunk = false;
-        continue;
-      }
-      out.push({ cls: "diff-ctx", oldNo: String(oldLine++), newNo: String(newLine++), text: line });
-      if (oldRem > 0) oldRem--;
-      if (newRem > 0) newRem--;
-      if (oldRem === 0 && newRem === 0) inHunk = false;
-      continue;
-    }
-
-    inHunk = false;
-    if (
-      line.startsWith("+++") ||
-      line.startsWith("---") ||
-      line.startsWith("diff ") ||
-      line.startsWith("index ") ||
-      line.startsWith("new file ") ||
-      line.startsWith("deleted file ")
-    ) {
-      out.push({ cls: "diff-meta", oldNo: "", newNo: "", text: line });
-      continue;
-    }
-
-    // Pi display-style recorded edit lines (`+12 code` / `-12 code` / ` 12 ctx`)
-    const piLine = /^([+-])\s*(\d+)\s(.*)$/.exec(line);
-    if (piLine) {
-      out.push({
-        cls: piLine[1] === "+" ? "diff-add" : "diff-del",
-        oldNo: piLine[1] === "-" ? piLine[2]! : "",
-        newNo: piLine[1] === "+" ? piLine[2]! : "",
-        text: line
-      });
-      continue;
-    }
-    out.push({ cls: line === "..." ? "diff-hunk" : "diff-ctx", oldNo: "", newNo: "", text: line });
-  }
-  return out;
-}
-
 function isCredentialBlockedError(err: unknown): boolean {
   if (!(err instanceof ApiError) || err.status !== 403) return false;
   const msg = err.message.toLowerCase();
@@ -563,67 +495,6 @@ function ExternalBoundaryNotice({
   );
 }
 
-const DiffPreview = memo(function DiffPreview({
-  diff, path, source, review, verify, onAdd, oldLine,
-  note,
-  emptyMessage
-}: {
-  diff: { diff: string; isBinary: boolean; truncated?: boolean };
-  path: string;
-  source: string;
-  oldLine?: number;
-  review: DiffCommentsState;
-  verify: (notes: ReviewComment[]) => Promise<Map<string, "changed" | "unavailable">>;
-  onAdd?: (message: string) => void;
-  note?: string;
-  emptyMessage?: string;
-}) {
-  useLanguage();
-  const lines = useMemo(() => (diff.diff.trim() ? parseDiffLines(diff.diff) : []), [diff.diff]);
-  const referenceRow = useRef<HTMLDivElement>(null);
-  useEffect(() => { referenceRow.current?.scrollIntoView({ block: "center" }); }, [diff, oldLine]);
-  const lineNumber = (row: ParsedDiffLine, side: "old" | "new") => {
-    const n = side === "old" ? row.oldNo : row.newNo;
-    const cls = "wb-line-no " + (side === "old" ? "wb-diff-old-no" : "wb-diff-new-no");
-    if (!onAdd || !/^\d+$/.test(n)) return <span class={cls}>{n}</span>;
-    return <button type="button" class={cls + " wb-comment-line"}
-      aria-label={uiText(side === "old" ? "批注旧版第 {0} 行" : "批注新版第 {0} 行", n)}
-      data-tooltip={uiText("添加行批注")} onClick={() => {
-        const id = review.select({ path, source, side, line: n, code: row.text });
-        requestAnimationFrame(() => document.getElementById("review-" + id)?.focus());
-      }}>{n}</button>;
-  };
-  return (
-    <div class="wb-preview-scroll wb-review-scroll">
-      {note ? <div class="wb-truncation-note">{note}</div> : null}
-      {diff.truncated ? (
-        <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div>
-      ) : null}
-      {diff.isBinary ? (
-        <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制文件变更，不支持文本 Diff。")}</div>
-      ) : lines.length === 0 ? (
-        <div class="wb-empty-note" style={{ padding: "20px" }}>
-          {emptyMessage || uiText("当前文件没有未提交的文本差异。")}
-        </div>
-      ) : (
-        <div class="wb-diff-viewer">
-          {lines.map((row, idx) => (
-            <div key={idx} ref={oldLine && row.oldNo === String(oldLine) ? referenceRow : undefined}
-              class={`wb-diff-line ${row.cls}${oldLine && row.oldNo === String(oldLine) ? " is-reference-line" : ""}`}>
-              {lineNumber(row, "old")}
-              {lineNumber(row, "new")}
-              <span class="wb-line-code">{row.text || "\u00A0"}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {onAdd && <DiffComments key={`${review.sessionKey}::${source}::${path}`} state={review} verify={verify} onAdd={onAdd} isStale={note =>
-        note.source === source && note.path === path && !lines.some(row =>
-          (note.side === "old" ? row.oldNo : row.newNo) === note.line && row.text === note.code)} />}
-    </div>
-  );
-});
-
 export function WorkbenchPane({
   visible,
   project,
@@ -633,6 +504,7 @@ export function WorkbenchPane({
   openRequest,
   onRequestHandled,
   workspaceRefreshSeq = 0,
+  gitRefreshSeq = 0,
   subagentUpdateSeq = 0,
   cancellingSubagentId,
   onCancelSubagent,
@@ -645,6 +517,8 @@ export function WorkbenchPane({
   onManageProject,
   onNewSessionInFolder,
   onAddToChat,
+  onRunReview,
+  reviewDisabled = false,
   maximized = false,
   canMaximize = false,
   onToggleMaximize,
@@ -672,9 +546,24 @@ export function WorkbenchPane({
           source === "session" ? await fetchSessionFileDiff(snapshot.sessionKey, path, hint) :
           await fetchTurnFileDiff(snapshot.sessionKey, source, path, hint);
         if (!diff) throw new Error("missing diff");
-        const rows = parseDiffLines(diff.diff);
         const incomplete = diff.truncated || diff.isBinary || ("tooLarge" in diff && diff.tooLarge);
         for (const note of group) {
+          let targetDiffText = diff.diff;
+          let targetFingerprint = "fingerprint" in diff ? diff.fingerprint : undefined;
+          if ("layers" in diff && Array.isArray(diff.layers) && note.layer) {
+            const matchedLayer = diff.layers.find((l) => l.layer === note.layer);
+            if (!matchedLayer) {
+              result.set(note.id, incomplete ? "unavailable" : "changed");
+              continue;
+            }
+            targetDiffText = matchedLayer.diff;
+            targetFingerprint = matchedLayer.fingerprint;
+          }
+          if (note.fingerprint && targetFingerprint && note.fingerprint !== targetFingerprint) {
+            result.set(note.id, "changed");
+            continue;
+          }
+          const rows = targetDiffText.trim() ? parseDiffLines(targetDiffText) : [];
           if (!rows.some(row => (note.side === "old" ? row.oldNo : row.newNo) === note.line && row.text === note.code)) {
             result.set(note.id, incomplete ? "unavailable" : "changed");
           }
@@ -723,6 +612,13 @@ export function WorkbenchPane({
   // Git state
   const [gitFolders, setGitFolders] = useState<GitFolderStatus[]>([]);
   const [gitLoading, setGitLoading] = useState(false);
+  const [gitOpBusy, setGitOpBusy] = useState(false);
+  const [commitFolderId, setCommitFolderId] = useState<string | null>(null);
+  const [pendingGitDiscard, setPendingGitDiscard] = useState<{
+    folderId: string;
+    folderName: string;
+    file: GitChangedFile;
+  } | null>(null);
   const gitRequest = useRef(0);
 
   // Preview caches keyed by tabId
@@ -730,6 +626,36 @@ export function WorkbenchPane({
   const [subagentDetails, setSubagentDetails] = useState<Record<string, SubagentRunDetail>>({});
   const [diffPreviews, setDiffPreviews] = useState<Record<string, GitFileDiffResponse>>({});
   const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
+  const availableEditors = useAvailableEditors();
+  const [preferredEditorId, setPreferredEditorId] = useState(readPreferredEditorId);
+  const activeEditor = useMemo(() => {
+    if (!availableEditors.length) return undefined;
+    return availableEditors.find((e) => e.id === preferredEditorId) ?? availableEditors[0];
+  }, [availableEditors, preferredEditorId]);
+  const openTargetInEditor = useCallback(
+    async (target: FileTabTarget, line?: number) => {
+      if (!activeEditor) return;
+      try {
+        await openFileInExternalEditor({
+          editorId: activeEditor.id,
+          ...(target.kind === "project"
+            ? { projectId: target.projectId, folderId: target.folderId, relPath: target.relPath }
+            : { absPath: target.absPath }),
+          ...(line ? { line } : {})
+        });
+      } catch (err) {
+        onError(err instanceof Error ? err.message : uiText("无法在外部编辑器中打开此文件。"));
+      }
+    },
+    [activeEditor, onError]
+  );
+  const cyclePreferredEditor = useCallback(() => {
+    if (availableEditors.length <= 1) return;
+    const idx = availableEditors.findIndex((e) => e.id === activeEditor?.id);
+    const next = availableEditors[(idx + 1) % availableEditors.length]!;
+    writePreferredEditorId(next.id);
+    setPreferredEditorId(next.id);
+  }, [availableEditors, activeEditor]);
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
   const [tabExternalBlocked, setTabExternalBlocked] = useState<Record<string, boolean>>({});
@@ -1018,27 +944,102 @@ export function WorkbenchPane({
     }
   }, [visible, project, latestImage, snapshot.cwd, treeCache, loadTreeNode]);
 
+  const worktreeGitFolderId = snapshot.worktree?.folderId;
   const refreshGit = useCallback(async (projectId: string) => {
     const request = ++gitRequest.current;
     setGitLoading(true);
     try {
-      const res = await fetchProjectGit(projectId);
+      const res = await fetchProjectGit(projectId, worktreeGitFolderId);
       if (request === gitRequest.current) setGitFolders(res.folders);
     } catch {
       if (request === gitRequest.current) setGitFolders([]);
     } finally {
       if (request === gitRequest.current) setGitLoading(false);
     }
-  }, []);
+  }, [worktreeGitFolderId]);
 
   // Fetch once on entry, then refresh the badge after a turn finishes.
   const lastGitProject = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!visible) return;
-    const projectChanged = lastGitProject.current !== project?.projectId;
-    lastGitProject.current = project?.projectId;
+    const gitScopeKey = `${project?.projectId ?? ""}:${worktreeGitFolderId ?? ""}`;
+    const projectChanged = lastGitProject.current !== gitScopeKey;
+    lastGitProject.current = gitScopeKey;
     if (project && (projectChanged || !snapshot.isStreaming)) void refreshGit(project.projectId);
-  }, [visible, project?.projectId, snapshot.isStreaming, refreshGit]);
+  }, [visible, project?.projectId, worktreeGitFolderId, snapshot.isStreaming, refreshGit]);
+
+  useEffect(() => {
+    if (!visible || !project || gitRefreshSeq === 0) return;
+    void refreshGit(project.projectId);
+  }, [visible, project?.projectId, gitRefreshSeq, refreshGit]);
+
+  const handleGitStageFile = async (folderId: string, relPath: string) => {
+    if (!project || gitOpBusy) return;
+    setGitOpBusy(true);
+    try {
+      const res = await stageProjectGitFiles(project.projectId, folderId, [relPath]);
+      setGitFolders(res.folders);
+    } catch (err) {
+      onError(err instanceof Error ? serverText(err.message) : uiText("暂存文件失败"));
+    } finally {
+      setGitOpBusy(false);
+    }
+  };
+
+  const handleGitUnstageFile = async (folderId: string, relPath: string) => {
+    if (!project || gitOpBusy) return;
+    setGitOpBusy(true);
+    try {
+      const res = await unstageProjectGitFiles(project.projectId, folderId, [relPath]);
+      setGitFolders(res.folders);
+    } catch (err) {
+      onError(err instanceof Error ? serverText(err.message) : uiText("取消暂存失败"));
+    } finally {
+      setGitOpBusy(false);
+    }
+  };
+
+  const confirmGitDiscardFile = async () => {
+    if (!project || !pendingGitDiscard || gitOpBusy) return;
+    const { folderId, file } = pendingGitDiscard;
+    setGitOpBusy(true);
+    try {
+      const res = await discardProjectGitFiles(project.projectId, folderId, [
+        {
+          path: file.path,
+          ...(file.mtimeMs !== undefined ? { mtimeMs: file.mtimeMs } : {}),
+          ...(file.size !== undefined ? { size: file.size } : {})
+        }
+      ]);
+      setGitFolders(res.folders);
+      setPendingGitDiscard(null);
+      onNotify?.(uiText("已放弃更改：{0}", file.path), "info");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        await refreshGit(project.projectId);
+        setPendingGitDiscard(null);
+      }
+      onError(err instanceof Error ? serverText(err.message) : uiText("放弃更改失败"));
+    } finally {
+      setGitOpBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingGitDiscard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !gitOpBusy) {
+        setPendingGitDiscard(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [pendingGitDiscard, gitOpBusy]);
+
+  const activeCommitFolder = useMemo(
+    () => (commitFolderId ? gitFolders.find((gf) => gf.folderId === commitFolderId) ?? null : null),
+    [commitFolderId, gitFolders]
+  );
 
   const isTabDirty = useCallback((tabId: string): boolean => {
     if (!editingTabsRef.current[tabId]) return false;
@@ -1799,6 +1800,8 @@ export function WorkbenchPane({
 
       const isActiveFile = activeTabId === `file:${folderId}:${entry.relPath}`;
       const isDot = entry.name.startsWith(".");
+      const rawMention = folderObj?.path === snapshot.cwd && entry.relPath ? entry.relPath : fullPath;
+      const chatMention = "@" + (/\s/.test(rawMention) ? JSON.stringify(rawMention) : rawMention);
       return (
         <WorkbenchFileRow
           key={matches ? entry.relPath : entry.name}
@@ -1806,6 +1809,7 @@ export function WorkbenchPane({
           kind="file"
           absolutePath={fullPath}
           relPath={entry.relPath}
+          chatMention={chatMention}
           onReveal={() => reveal(folderId, entry.relPath)}
           onCopyPath={copyPath}
           onAddToChat={onAddToChat ? () => addPathToChat(folderId, entry.relPath) : undefined}
@@ -2346,19 +2350,38 @@ export function WorkbenchPane({
                   <span class="wb-scope-count mono">{totalGitChanges}</span>
                 </button>
               </div>
-              <button
-                type="button"
-                class="btn-ghost btn-icon-xs"
-                disabled={changesScope === "git" ? gitLoading : reviewLoading}
-                onClick={() => {
-                  if (changesScope === "git") void refreshGit(project.projectId);
-                  else if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
-                }}
-                aria-label={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
-                data-tooltip={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
-              >
-                <RefreshIcon size={13} />
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                {onRunReview && (changesScope === "git" ? totalGitChanges > 0 : reviewList.length > 0) ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    disabled={reviewDisabled}
+                    data-tooltip={
+                      !supportsPiToolGuard(snapshot.model?.provider)
+                        ? uiText("当前模型供应商不支持 Pi 只读守卫，请切换原生 Pi 模型后再运行 AI 审查")
+                        : uiText(changesScope === "git" ? "启动只读 /review 审查当前 Git 工作区变更" : "启动只读 /review 审查本会话净改动")
+                    }
+                    onClick={() => {
+                      onRunReview(changesScope === "git" ? "/review --uncommitted" : "/review --session");
+                    }}
+                  >
+                    <ShieldIcon size={12} /> {uiText("AI 审查")}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class="btn-ghost btn-icon-xs"
+                  disabled={changesScope === "git" ? gitLoading : reviewLoading}
+                  onClick={() => {
+                    if (changesScope === "git") void refreshGit(project.projectId);
+                    else if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                  }}
+                  aria-label={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
+                  data-tooltip={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
+                >
+                  <RefreshIcon size={13} />
+                </button>
+              </div>
             </div>
 
             {changesScope === "session" ? (
@@ -2584,11 +2607,19 @@ export function WorkbenchPane({
                           onPreviewImages={onPreviewImages}
                         />
                       ) : activeReviewDiff ? (
-                        <DiffPreview
+                        <DiffViewer
                           path={selectedReviewItem?.path ?? activeReviewDiff.path} source={reviewTurnId ?? "session"} review={review} verify={verifyComments} onAdd={onAddToChat}
                           diff={activeReviewDiff}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
+                          onLoadContextSlice={
+                            project && resolvedReviewRef
+                              ? (sLine, eLine) =>
+                                  fetchProjectFileSlice(project.projectId, resolvedReviewRef.folderId, resolvedReviewRef.relPath, sLine, eLine)
+                                    .then((res) => res.lines)
+                                    .catch(() => null)
+                              : undefined
+                          }
                         />
                       ) : null}
                     </>
@@ -2600,37 +2631,121 @@ export function WorkbenchPane({
                 {gitLoading && gitFolders.length === 0 ? (
                   <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在检查 Git 状态…")}</div>
                 ) : (
-                  gitFolders.map((gf) => (
-                    <div key={gf.folderId} class="wb-git-folder">
-                      <div class="wb-git-folder-head">
-                        <span class="wb-git-folder-name">{gf.folderName}</span>
-                        {gf.isGitRepo ? (
-                          <span class="wb-branch-pill">
-                            <GitBranchIcon size={11} /> {gf.branch}
-                          </span>
-                        ) : (
-                          <span class="wb-empty-tag">{uiText("非 Git 仓库")}</span>
-                        )}
+                  gitFolders.map((gf) => {
+                    const authorized = gf.repoRootAuthorized !== false;
+                    const stagedFiles = gf.changes.filter((c) => c.staged);
+                    const unstagedFiles = gf.changes.filter((c) => c.unstaged || c.untracked);
+                    return (
+                      <div key={gf.folderId} class="wb-git-folder">
+                        <GitControlBar
+                          projectId={project.projectId}
+                          folder={gf}
+                          busy={gitOpBusy}
+                          onBusyChange={setGitOpBusy}
+                          onFoldersUpdated={setGitFolders}
+                          onOpenCommitModal={(target) => setCommitFolderId(target.folderId)}
+                          onNotify={onNotify}
+                          onError={onError}
+                        />
+
+                        {gf.isGitRepo && !authorized ? (
+                          <div class="wb-git-subroot-warn">
+                            {uiText("当前目录位于 Git 仓库子目录（仓库根：{0}），仅授权目录为仓库根目录时支持暂存、放弃与提交。", gf.toplevelName || "")}
+                          </div>
+                        ) : null}
+
+                        {gf.isGitRepo && gf.changes.length === 0 ? (
+                          <div class="wb-empty-note" style={{ padding: "6px 12px 12px" }}>{uiText("工作区干净")}</div>
+                        ) : null}
+
+                        {stagedFiles.length > 0 ? (
+                          <div class="wb-git-group">
+                            <div class="wb-git-group-head">
+                              <span>{uiText("已暂存更改")}</span>
+                              <span class="wb-git-group-count">{stagedFiles.length}</span>
+                            </div>
+                            {stagedFiles.map((chg: GitChangedFile) => (
+                              <div key={`${gf.folderId}:staged:${chg.path}`} class="wb-git-item-row">
+                                <button
+                                  type="button"
+                                  class="wb-git-row"
+                                  onClick={() => void openDiffTab(gf.folderId, chg.path)}
+                                  data-tooltip={uiText("查看 {0} 的 Diff", chg.path)}
+                                >
+                                  <span class={`git-badge st-${chg.status[0] || "M"}`}>{chg.status[0] || "M"}</span>
+                                  <span class="wb-git-path">{chg.path}</span>
+                                </button>
+                                <div class="wb-git-row-actions">
+                                  <button
+                                    type="button"
+                                    class="wb-git-icon-btn"
+                                    disabled={!authorized || gitOpBusy}
+                                    onClick={() => void handleGitUnstageFile(gf.folderId, chg.path)}
+                                    aria-label={uiText("取消暂存 {0}", chg.path)}
+                                    data-tooltip={uiText("取消暂存")}
+                                  >
+                                    −
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        {unstagedFiles.length > 0 ? (
+                          <div class="wb-git-group">
+                            <div class="wb-git-group-head">
+                              <span>{uiText("未暂存更改")}</span>
+                              <span class="wb-git-group-count">{unstagedFiles.length}</span>
+                            </div>
+                            {unstagedFiles.map((chg: GitChangedFile) => (
+                              <div key={`${gf.folderId}:unstaged:${chg.path}`} class="wb-git-item-row">
+                                <button
+                                  type="button"
+                                  class="wb-git-row"
+                                  onClick={() => void openDiffTab(gf.folderId, chg.path)}
+                                  data-tooltip={uiText("查看 {0} 的 Diff", chg.path)}
+                                >
+                                  <span class={`git-badge st-${chg.untracked ? "U" : chg.status[1] || chg.status[0] || "M"}`}>
+                                    {chg.untracked ? "U" : chg.status}
+                                  </span>
+                                  <span class="wb-git-path">{chg.path}</span>
+                                </button>
+                                <div class="wb-git-row-actions">
+                                  <button
+                                    type="button"
+                                    class="wb-git-icon-btn danger"
+                                    disabled={!authorized || gitOpBusy}
+                                    onClick={() =>
+                                      setPendingGitDiscard({
+                                        folderId: gf.folderId,
+                                        folderName: gf.folderName,
+                                        file: chg
+                                      })
+                                    }
+                                    aria-label={uiText("放弃 {0} 的更改", chg.path)}
+                                    data-tooltip={chg.untracked ? uiText("删除未跟踪文件") : uiText("放弃工作区修改")}
+                                  >
+                                    <UndoIcon size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="wb-git-icon-btn"
+                                    disabled={!authorized || gitOpBusy}
+                                    onClick={() => void handleGitStageFile(gf.folderId, chg.path)}
+                                    aria-label={uiText("暂存 {0}", chg.path)}
+                                    data-tooltip={uiText("暂存")}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
-
-                      {gf.isGitRepo && gf.changes.length === 0 ? (
-                        <div class="wb-empty-note" style={{ padding: "6px 12px 12px" }}>{uiText("工作区干净")}</div>
-                      ) : null}
-
-                      {gf.changes.map((chg: GitChangedFile) => (
-                        <button
-                          key={`${gf.folderId}:${chg.path}`}
-                          type="button"
-                          class="wb-git-row"
-                          onClick={() => void openDiffTab(gf.folderId, chg.path)}
-                          data-tooltip={uiText("查看 {0} 的 Diff", chg.path)}
-                        >
-                          <span class={`git-badge st-${chg.status[0] || "M"}`}>{chg.status}</span>
-                          <span class="wb-git-path">{chg.path}</span>
-                        </button>
-                      ))}
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             )}
@@ -2804,6 +2919,29 @@ export function WorkbenchPane({
                     <CopyIcon size={12} /> {copiedId === activeTab.id ? uiText("已复制") : uiText(absoluteImagePath ? "复制完整路径" : "复制")}
                   </button>
                 ) : null}
+                {activeEditor && activeFile && activeFile.kind !== "binary" && activeFile.kind !== "image" && !activeFile.readOnlyReason ? (
+                  <span class="wb-editor-btn-group">
+                    <button
+                      type="button"
+                      class="btn-ghost-sm"
+                      onClick={() => void openTargetInEditor(activeFileTarget, activeTab.line)}
+                      data-tooltip={uiText("在 {0} 中打开", activeEditor.label)}
+                    >
+                      <ExternalLinkIcon size={12} /> {uiText("在 {0} 中打开", activeEditor.label)}
+                    </button>
+                    {availableEditors.length > 1 ? (
+                      <button
+                        type="button"
+                        class="btn-ghost btn-icon-xs wb-editor-switch"
+                        onClick={cyclePreferredEditor}
+                        aria-label={uiText("切换外部编辑器")}
+                        data-tooltip={uiText("切换外部编辑器")}
+                      >
+                        <ChevronDownIcon size={11} />
+                      </button>
+                    ) : null}
+                  </span>
+                ) : null}
               </div>
             </div>
 
@@ -2958,6 +3096,21 @@ export function WorkbenchPane({
                     onClick={() => void openFileTab(activeTab.folderId!, activeTab.relPath!)}
                   >{uiText("打开源文件")}</button>
                 ) : null}
+                {activeEditor && project && activeTab.folderId && activeTab.relPath ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() =>
+                      void openTargetInEditor(
+                        { kind: "project", projectId: project.projectId, folderId: activeTab.folderId!, relPath: activeTab.relPath! },
+                        activeTab.line
+                      )
+                    }
+                    data-tooltip={uiText("在 {0} 中打开", activeEditor.label)}
+                  >
+                    <ExternalLinkIcon size={12} /> {uiText("在 {0} 中打开", activeEditor.label)}
+                  </button>
+                ) : null}
                 {activeTab.folderId && activeTab.relPath ? (
                   <button
                     type="button"
@@ -2974,7 +3127,23 @@ export function WorkbenchPane({
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeDiff ? (
-              <DiffPreview diff={activeDiff} oldLine={activeTab.line} path={toolPath(project?.folders.find(f => f.folderId === activeDiff.folderId)?.path ?? snapshot.cwd, activeDiff.relPath)} source="git" review={review} verify={verifyComments} onAdd={onAddToChat} />
+              <DiffViewer
+                diff={activeDiff}
+                oldLine={activeTab.line}
+                path={toolPath(project?.folders.find(f => f.folderId === activeDiff.folderId)?.path ?? snapshot.cwd, activeDiff.relPath)}
+                source="git"
+                review={review}
+                verify={verifyComments}
+                onAdd={onAddToChat}
+                onLoadContextSlice={
+                  project
+                    ? (sLine, eLine) =>
+                        fetchProjectFileSlice(project.projectId, activeDiff.folderId, activeDiff.relPath, sLine, eLine)
+                          .then((res) => res.lines)
+                          .catch(() => null)
+                    : undefined
+                }
+              />
             ) : null}
           </div>
         ) : null}
@@ -3076,7 +3245,7 @@ export function WorkbenchPane({
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
             ) : activeTurnDiff ? (
-              <DiffPreview
+              <DiffViewer
                 path={activeTurnDiff.path} source={activeTab.turnDiff.turnId} review={review} verify={verifyComments} onAdd={onAddToChat}
                 diff={activeTurnDiff}
                 note={activeTurnDiff.note ? serverText(activeTurnDiff.note) : undefined}
@@ -3192,6 +3361,76 @@ export function WorkbenchPane({
           </div>
         ) : null}
       </div>
+
+      {project && activeCommitFolder ? (
+        <GitCommitModal
+          projectId={project.projectId}
+          folder={activeCommitFolder}
+          onClose={() => setCommitFolderId(null)}
+          onFoldersRefreshed={setGitFolders}
+          onCommitted={(folders, summary, shortHash) => {
+            setGitFolders(folders);
+            setCommitFolderId(null);
+            onNotify?.(uiText("已提交 {0}：{1}", shortHash, summary), "info");
+          }}
+        />
+      ) : null}
+
+      {pendingGitDiscard ? (
+        <div
+          class="git-modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !gitOpBusy) setPendingGitDiscard(null);
+          }}
+        >
+          <div class="git-modal-card" role="dialog" aria-modal="true" aria-label={uiText("确认放弃工作区更改")}>
+            <div class="git-modal-head">
+              <h3 class="git-modal-title">
+                {pendingGitDiscard.file.untracked ? uiText("确认删除未跟踪文件？") : uiText("确认放弃工作区修改？")}
+              </h3>
+            </div>
+            <div class="git-modal-meta">
+              <span>{uiText("目录：{0}", pendingGitDiscard.folderName)}</span>
+            </div>
+            <div class="git-commit-files">
+              <div class="git-commit-file-line">
+                <span class={`git-badge st-${pendingGitDiscard.file.untracked ? "U" : pendingGitDiscard.file.status[0] || "M"}`}>
+                  {pendingGitDiscard.file.untracked ? "U" : pendingGitDiscard.file.status}
+                </span>
+                <span>{pendingGitDiscard.file.path}</span>
+              </div>
+            </div>
+            <div class="wb-empty-note" style={{ margin: 0, lineHeight: 1.5 }}>
+              {pendingGitDiscard.file.untracked
+                ? uiText("该文件尚未被 Git 跟踪，此操作将永久删除磁盘上的文件且无法恢复。")
+                : uiText("此操作将丢弃该文件尚未暂存的本地改动，并恢复为暂存区 / HEAD 的内容。")}
+            </div>
+            <div class="git-modal-footer">
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                disabled={gitOpBusy}
+                onClick={() => setPendingGitDiscard(null)}
+              >
+                {uiText("取消")}
+              </button>
+              <button
+                type="button"
+                class="btn-danger-sm"
+                disabled={gitOpBusy}
+                onClick={() => void confirmGitDiscardFile()}
+              >
+                {gitOpBusy
+                  ? uiText("处理中…")
+                  : pendingGitDiscard.file.untracked
+                    ? uiText("确认永久删除")
+                    : uiText("确认放弃修改")}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

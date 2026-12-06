@@ -5,6 +5,7 @@ import http from "node:http";
 import { dirname, resolve } from "node:path";
 import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { formatDoctorReport, runDoctorChecks } from "./cli/doctor.js";
 import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
@@ -34,7 +35,7 @@ function readPackageVersion(): string {
 }
 
 interface ParsedCli {
-  command: "open" | "setup" | "status" | "restart" | "stop" | "update" | "help" | "version";
+  command: "open" | "setup" | "status" | "restart" | "stop" | "update" | "doctor" | "help" | "version";
   targetDir: string;
   implicitTargetDir: boolean;
   noOpen: boolean;
@@ -47,6 +48,8 @@ interface ParsedCli {
   force: boolean;
   checkOnly: boolean;
   yes: boolean;
+  json: boolean;
+  network: boolean;
   approveMode?: "approve" | "no-approve";
   sessionDirOverride?: string;
   agentDirOverride?: string;
@@ -66,6 +69,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
   let force = false;
   let checkOnly = false;
   let yes = false;
+  let json = false;
+  let network = false;
   let approveMode: "approve" | "no-approve" | undefined;
   let sessionDirOverride: string | undefined;
   let agentDirOverride: string | undefined;
@@ -88,6 +93,9 @@ function parseCliArgs(argv: string[]): ParsedCli {
   } else if (args[0] === "setup") {
     command = "setup";
     args.shift();
+  } else if (args[0] === "doctor") {
+    command = "doctor";
+    args.shift();
   }
 
   for (let i = 0; i < args.length; i++) {
@@ -106,6 +114,10 @@ function parseCliArgs(argv: string[]): ParsedCli {
       checkOnly = true;
     } else if (a === "-y" || a === "--yes") {
       yes = true;
+    } else if (a === "--json") {
+      json = true;
+    } else if (a === "--network") {
+      network = true;
     } else if (a === "--offline") {
       offline = true;
     } else if (a === "--managed") {
@@ -156,6 +168,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
     force,
     checkOnly,
     yes,
+    json,
+    network,
     approveMode,
     sessionDirOverride,
     agentDirOverride,
@@ -808,6 +822,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
 
   const stateDir = resolveStateDir();
+  if (parsed.command === "doctor") {
+    const report = await runDoctorChecks({
+      version,
+      stateDir,
+      agentDir: parsed.agentDirOverride,
+      piBin: parsed.piBin,
+      includeNetwork: parsed.network
+    });
+    process.stdout.write(formatDoctorReport(report, parsed.json));
+    return report.ok ? 0 : 1;
+  }
   if (parsed.command === "setup") {
     const pi = await preparePi(stateDir, parsed);
     process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);

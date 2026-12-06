@@ -578,7 +578,7 @@ export class TurnFileStore {
     isGitRepo: boolean,
     overrides: Partial<TurnFileDiffResponse>
   ): TurnFileDiffResponse {
-    return {
+    const base: TurnFileDiffResponse = {
       turnId,
       path: entry.displayPath,
       folderId: entry.folderId,
@@ -593,6 +593,10 @@ export class TurnFileStore {
       revertible: entry.revertible && !entry.reverted,
       reverted: entry.reverted,
       ...overrides
+    };
+    return {
+      ...base,
+      fingerprint: base.fingerprint ?? crypto.createHash("sha256").update(base.diff).digest("hex").slice(0, 16)
     };
   }
 
@@ -1586,6 +1590,63 @@ export class TurnFileStore {
       reverted: false,
       note: "缺少改前快照，无法展示跨轮净文本差异。"
     });
+  }
+
+  /**
+   * Assembles a bounded, redacted Markdown bundle of actual net diffs for all modified files in the session
+   * so read-only `/review --session` reviews concrete changes rather than only filenames.
+   */
+  async buildSessionReviewBundle(
+    orderedTurnIds: string[],
+    sessionChanges: readonly TurnFileChangeSummary[],
+    maxBytes = 64 * 1024
+  ): Promise<string> {
+    if (!sessionChanges.length) {
+      return "当前会话尚无追踪到的文件改动。";
+    }
+    const parts: string[] = [];
+    let usedBytes = 0;
+    let omittedCount = 0;
+
+    for (const item of sessionChanges) {
+      let section = "";
+      if (item.external || !item.folderId || !item.relPath) {
+        section = `### ${item.path} (${item.kind})\n[项目外或未关联授权目录，仅作只读摘要；不可读取磁盘内容]`;
+      } else {
+        try {
+          const diff = await this.getSessionFileDiff(orderedTurnIds, item.path, {
+            folderId: item.folderId,
+            relPath: item.relPath
+          });
+          if (diff?.diff) {
+            section = `### ${item.path} (+${diff.added}/-${diff.removed})\n\`\`\`diff\n${diff.diff.trimEnd()}\n\`\`\``;
+          } else {
+            section = `### ${item.path} (${item.kind})\n[${diff?.note || "无文本差异预览（可能是二进制或超限文件）"}]`;
+          }
+        } catch (err) {
+          section = `### ${item.path} (${item.kind})\n[不可读取差异：${err instanceof Error ? err.message : "受保护或不可访问"}]`;
+        }
+      }
+
+      const sectionBytes = Buffer.byteLength(section, "utf8") + 2;
+      if (usedBytes > 0 && usedBytes + sectionBytes > maxBytes) {
+        omittedCount++;
+        continue;
+      }
+      if (sectionBytes > maxBytes) {
+        const clipped = Buffer.from(section, "utf8").subarray(0, Math.max(1024, maxBytes - 128)).toString("utf8");
+        parts.push(`${clipped}\n... [单文件 Diff 超出审查上下文上限已截断]`);
+        usedBytes = maxBytes;
+        continue;
+      }
+      parts.push(section);
+      usedBytes += sectionBytes;
+    }
+
+    if (omittedCount > 0) {
+      parts.push(`... [另有 ${omittedCount} 个改动文件超出 64 KiB 上限；请结合 read/grep 工具按需查阅]`);
+    }
+    return parts.join("\n\n");
   }
 
   async checkFolderIsGitRepo(folderRoot: string): Promise<boolean> {

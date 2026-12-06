@@ -1,4 +1,4 @@
-import { uiText } from "../lib/i18n";
+import { serverText, uiText } from "../lib/i18n";
 import { useEffect, useState } from "preact/hooks";
 import type { ExtensionDialogRequest, ExtensionDialogResponsePayload } from "@shared/types";
 import { AskQuestionDialog } from "./AskQuestionDialog";
@@ -12,16 +12,35 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
   const active = dialogs[0];
   const [textVal, setTextVal] = useState("");
   const [busy, setBusy] = useState(false);
+  const [remainingSec, setRemainingSec] = useState<number | null>(null);
+
+  const activeTimeout = active && "timeout" in active && typeof active.timeout === "number" ? active.timeout : undefined;
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setRemainingSec(null);
+      return;
+    }
     if (active.method === "editor") {
       setTextVal(active.prefill || "");
     } else {
       setTextVal("");
     }
     setBusy(false);
-  }, [active?.id]);
+
+    if (!activeTimeout || activeTimeout <= 0) {
+      setRemainingSec(null);
+      return;
+    }
+    const deadline = active.createdAt + activeTimeout;
+    const syncRemaining = () => {
+      const secs = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setRemainingSec(secs);
+    };
+    syncRemaining();
+    const timer = window.setInterval(syncRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [active?.id, activeTimeout, active?.createdAt]);
 
   if (!active) return null;
   if (active.method === "ask_question") {
@@ -42,7 +61,12 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
     <section class="ext-dialog-banner" role="alertdialog" aria-labelledby="ext-dialog-title">
       <div class="ext-dialog-head">
         <span id="ext-dialog-title">{uiText("扩展交互请求 · ")}{active.title}</span>
-        {dialogs.length > 1 ? <span style={{ fontSize: "12px" }}>{uiText("队列中还有 ")}{dialogs.length - 1}{uiText(" 项")}</span> : null}
+        <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+          {remainingSec !== null ? (
+            <span class="ext-dialog-timeout">{uiText("剩余 {0}s · 超时默认拒绝", remainingSec)}</span>
+          ) : null}
+          {dialogs.length > 1 ? <span style={{ fontSize: "12px" }}>{uiText("队列中还有 ")}{dialogs.length - 1}{uiText(" 项")}</span> : null}
+        </div>
       </div>
 
       {active.method === "confirm" ? (
@@ -60,7 +84,7 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
         <div class="ext-dialog-actions">
           {active.options.map((opt) => (
             <button key={opt} type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ value: opt })}>
-              {opt}
+              {serverText(opt)}
             </button>
           ))}
           <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>

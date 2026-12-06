@@ -156,6 +156,9 @@ export class PiWebWsServer {
         && msg.type !== "session_status"
         && msg.type !== "sessions_changed"
         && msg.type !== "config_updated"
+        && msg.type !== "session_ui_state_updated"
+        && msg.type !== "git_status_updated"
+        && msg.type !== "worktree_updated"
         && msg.sessionKey !== conn.sessionKey
       ) {
         continue;

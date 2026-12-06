@@ -1,13 +1,17 @@
 import crypto from "node:crypto";
 import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
 import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
 import { readSessionFileRawMarkdown } from "../pi/session-export.js";
 import {
   sanitizeModelInfo,
+  sessionUiStateId,
   type ActiveSessionSummary,
+  type ForkSessionRequest,
+  type ForkSessionResponse,
   type HistoricalSessionMeta,
   type ProjectFolder,
   type RawPiModel,
@@ -16,13 +20,36 @@ import {
   type SessionLibrary,
   type SessionLibraryAction,
   type SessionLocation,
+  type SessionUiStatePatchRequest,
+  type SessionUiStateSnapshot,
+  type SessionWorktreeContext,
+  type WorktreeBringBackResult,
+  type WorktreeCleanupCheck,
+  type WorktreeDiffSummary,
+  type WorktreeRecord,
+  type WorktreeSetupRunResult,
+  type WorktreeSetupScriptInfo,
   type WsServerMessage
 } from "../shared/types.js";
+import { extractDisplayedUserText, extractImagesContent } from "./turn-aggregator.js";
 import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import { hashProjectId } from "./auth.js";
 import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
+import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
+import {
+  bringBackWorktree,
+  createIsolatedWorktree,
+  inspectWorktreeCleanup,
+  inspectWorktreeDiff,
+  inspectWorktreeSetupScript,
+  parseWorktreeFolderId,
+  removeIsolatedWorktree,
+  runWorktreeSetupScript,
+  worktreeFolderId
+} from "./worktree-manager.js";
+import { WorktreeStore } from "./worktree-store.js";
 
 export interface RuntimeManagerOptions {
   piBin: string;
@@ -32,6 +59,9 @@ export interface RuntimeManagerOptions {
   offline?: boolean;
   approveMode?: "approve" | "no-approve";
   projectsFilePath?: string;
+  sessionUiStateFilePath?: string;
+  worktreesFilePath?: string;
+  worktreesDir?: string;
 }
 
 interface InternalFolderRecord {
@@ -80,10 +110,26 @@ export class RuntimeManager {
   );
   private idleTimer: NodeJS.Timeout | null = null;
   private draftCounter = 0;
+  private readonly sessionUiState: SessionUiStateStore;
+  private readonly worktreeStore: WorktreeStore;
+  private readonly worktreesBaseDir: string;
   readonly options: RuntimeManagerOptions;
 
   constructor(options: RuntimeManagerOptions) {
     this.options = options;
+    const stateDirFromProjects = options.projectsFilePath ? dirname(options.projectsFilePath) : undefined;
+    const uiStatePath =
+      options.sessionUiStateFilePath ??
+      (stateDirFromProjects ? join(stateDirFromProjects, "session-ui-state.json") : undefined);
+    this.sessionUiState = new SessionUiStateStore(uiStatePath);
+    const worktreesFilePath =
+      options.worktreesFilePath ??
+      (stateDirFromProjects ? join(stateDirFromProjects, "worktrees.json") : undefined);
+    this.worktreesBaseDir =
+      options.worktreesDir ??
+      (stateDirFromProjects ? join(stateDirFromProjects, "worktrees") : join(tmpdir(), "pi-web-worktrees"));
+    this.worktreeStore = new WorktreeStore(worktreesFilePath);
+    this.worktreeStore.scanOrphans(this.worktreesBaseDir);
     if (options.projectsFilePath) {
       const persisted = loadPersistedProjects(options.projectsFilePath);
       this.removedProjectFolders = new Set(persisted.removedProjectFolders);
@@ -144,6 +190,10 @@ export class RuntimeManager {
     const targets: SessionWatchTarget[] = [];
     for (const [projectId, record] of this.projects) {
       const roots = new Set(Array.from(record.folderRecords.values(), (folder) => folder.sessionDir));
+      for (const wt of this.worktreeStore.list(projectId)) {
+        if (wt.status === "orphan" || !existsSync(wt.worktreePath)) continue;
+        roots.add(this.buildWorktreeFolderRecord(wt).sessionDir);
+      }
       for (const root of roots) {
         for (const location of ["active", "archive", "trash"] as const) {
           targets.push({ directory: sessionLocationPath(root, location), projectId, location });
@@ -169,10 +219,34 @@ export class RuntimeManager {
     this.persistProjects();
   }
 
+  getSessionUiState(): SessionUiStateSnapshot {
+    return this.sessionUiState.getSnapshot();
+  }
+
+  patchSessionUiState(patch: SessionUiStatePatchRequest): SessionUiStateSnapshot {
+    const next = this.sessionUiState.applyPatch(patch);
+    this.emitBroadcast({ type: "session_ui_state_updated", state: next });
+    return next;
+  }
+
   private observeRuntime(runtime: SessionRuntime): void {
     let previous = "";
     runtime.on("broadcast", (msg) => {
       this.emitBroadcast(msg);
+      if (msg.type === "task_finished" || msg.type === "dialog_request") {
+        const resolvedFile = runtime.currentSessionFile && resolve(runtime.currentSessionFile);
+        const uiId = sessionUiStateId(runtime.projectId, resolvedFile, runtime.currentSessionId);
+        if (uiId) {
+          const reason =
+            msg.type === "dialog_request"
+              ? "waiting_input"
+              : msg.outcome === "error"
+                ? "error"
+                : "completed";
+          const nextUi = this.sessionUiState.recordActivity(uiId, reason);
+          this.emitBroadcast({ type: "session_ui_state_updated", state: nextUi });
+        }
+      }
       if (msg.type !== "snapshot" && msg.type !== "state_patch" && msg.type !== "turn_upsert"
         && msg.type !== "dialog_request" && msg.type !== "dialog_resolved" && msg.type !== "queue_update") return;
       const sessionId = runtime.currentSessionId;
@@ -182,6 +256,18 @@ export class RuntimeManager {
       if (sessionFile) {
         this.sessionFileIndex.set(`${runtime.projectId}:${sessionFile}`, runtime.sessionKey);
         this.recordSessionOwner(runtime.projectId, sessionId, sessionFile);
+        const boundWt = this.worktreeStore.findByWorktreePath(runtime.cwd);
+        if (
+          boundWt &&
+          boundWt.projectId === runtime.projectId &&
+          (boundWt.nativeSessionFile !== sessionFile || (sessionId && boundWt.sessionId !== sessionId))
+        ) {
+          this.worktreeStore.upsert({
+            ...boundWt,
+            nativeSessionFile: sessionFile,
+            ...(sessionId ? { sessionId } : {})
+          });
+        }
       }
       if (!sessionId || previous === signature) return;
       previous = signature;
@@ -649,10 +735,67 @@ export class RuntimeManager {
     return rec ? { project: rec.project } : undefined;
   }
 
+  private buildWorktreeFolderRecord(wt: WorktreeRecord): InternalFolderRecord {
+    return this.buildFolderRecord(
+      wt.worktreePath,
+      wt.createdAt,
+      worktreeFolderId(wt.worktreeId),
+      `Worktree · ${wt.branchName}`
+    );
+  }
+
+  private buildWorktreeContext(wt: WorktreeRecord): SessionWorktreeContext {
+    let setupScriptPending = false;
+    try {
+      const script = inspectWorktreeSetupScript(wt.worktreePath, wt.setupScriptApprovedHash, wt.setupScriptRanAt);
+      setupScriptPending = Boolean(script && !script.alreadyApproved);
+    } catch {
+      setupScriptPending = false;
+    }
+    return {
+      worktreeId: wt.worktreeId,
+      folderId: worktreeFolderId(wt.worktreeId),
+      worktreePath: wt.worktreePath,
+      branchName: wt.branchName,
+      baseBranch: wt.baseBranch,
+      baseCommit: wt.baseCommit,
+      sourceFolderId: wt.sourceFolderId,
+      sourceRepoRoot: wt.sourceRepoRoot,
+      status: wt.status,
+      ...(wt.taskLabel ? { taskLabel: wt.taskLabel } : {}),
+      setupScriptPending
+    };
+  }
+
+  private buildIsolatedWorktreeProjectGetter(
+    projectId: string,
+    wt: WorktreeRecord,
+    wtFolder: ProjectFolder
+  ): () => RegisteredProject | undefined {
+    return () => {
+      const base = this.projects.get(projectId)?.project;
+      if (!base) return undefined;
+      return {
+        ...base,
+        cwd: wt.worktreePath,
+        defaultFolderId: wtFolder.folderId,
+        folders: [wtFolder]
+      };
+    };
+  }
+
   getProjectFolder(projectId: string, folderId?: string): InternalFolderRecord | undefined {
     const rec = this.projects.get(projectId);
     if (!rec) return undefined;
     if (folderId) {
+      const wtId = parseWorktreeFolderId(folderId);
+      if (wtId) {
+        const wt = this.worktreeStore.get(wtId);
+        if (wt && wt.projectId === projectId && existsSync(wt.worktreePath)) {
+          return this.buildWorktreeFolderRecord(wt);
+        }
+        return undefined;
+      }
       return rec.folderRecords.get(folderId);
     }
     return rec.folderRecords.get(rec.project.defaultFolderId) ?? rec.folderRecords.values().next().value;
@@ -693,6 +836,28 @@ export class RuntimeManager {
           folderName: fr.folder.name,
           ...status,
           activeSessionKey: active?.sessionKey
+        });
+      }
+    }
+
+    for (const wt of this.worktreeStore.list(projectId)) {
+      if (wt.status === "orphan" || !existsSync(wt.worktreePath)) continue;
+      const fr = this.buildWorktreeFolderRecord(wt);
+      const rawList = listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir, location);
+      for (const meta of rawList) {
+        const canonicalFile = resolve(meta.filePath);
+        if (dedup.has(canonicalFile)) continue;
+        const active = location === "active" ? activeByFile.get(canonicalFile) : undefined;
+        const status = active?.libraryStatus ?? { isActiveInWeb: false, isLoaded: false, canUnload: false };
+        dedup.set(canonicalFile, {
+          ...meta,
+          folderId: fr.folder.folderId,
+          folderName: fr.folder.name,
+          ...status,
+          activeSessionKey: active?.sessionKey,
+          worktreeId: wt.worktreeId,
+          worktreeBranch: wt.branchName,
+          worktreeStatus: wt.status
         });
       }
     }
@@ -757,6 +922,11 @@ export class RuntimeManager {
         if (this.sessionOwners.delete(sessionOwnerKey(meta))) {
           this.persistProjects();
         }
+        const uiId = sessionUiStateId(projectId, meta.filePath, meta.sessionId);
+        if (uiId) {
+          const nextUi = this.sessionUiState.pruneDeleted(uiId);
+          this.emitBroadcast({ type: "session_ui_state_updated", state: nextUi });
+        }
       }
     } finally {
       this.movingFiles.delete(file);
@@ -809,6 +979,131 @@ export class RuntimeManager {
       this.movingFiles.delete(file);
     }
     return this.resumeSession(projectId, clonedId);
+  }
+
+  /**
+   * Forks an existing session at `req.entryId` inside a short-lived isolated `--no-extensions --no-mcp` RPC
+   * process so other tabs observing the original `SessionRuntime` remain completely unaffected.
+   */
+  async forkSession(sessionKey: string, req: ForkSessionRequest): Promise<ForkSessionResponse> {
+    const runtime = this.runtimes.get(sessionKey);
+    if (!runtime) {
+      throw new Error("找不到源会话运行时。");
+    }
+    const sourceFile = runtime.currentSessionFile;
+    if (!sourceFile || !existsSync(sourceFile)) {
+      throw new Error("当前会话尚未写入历史文件，无法执行原生分叉；请直接编辑发送。");
+    }
+    const rec = this.projects.get(runtime.projectId);
+    if (!rec) {
+      throw new Error("找不到会话所属项目。");
+    }
+    const boundWt = this.worktreeStore.findByWorktreePath(runtime.cwd);
+    const ownerFolder =
+      (boundWt && boundWt.projectId === runtime.projectId && existsSync(boundWt.worktreePath)
+        ? this.buildWorktreeFolderRecord(boundWt)
+        : undefined) ??
+      Array.from(rec.folderRecords.values()).find((f) => f.folder.path === runtime.cwd) ??
+      this.getProjectFolder(runtime.projectId);
+    if (!ownerFolder) {
+      throw new Error("找不到会话对应的工作目录。");
+    }
+
+    const entryId = typeof req.entryId === "string" ? req.entryId.trim() : "";
+    if (!entryId) {
+      throw new Error("请提供要分叉的消息节点 ID。");
+    }
+
+    const fileReal = realpathSync(sourceFile);
+    if (this.movingFiles.has(fileReal)) {
+      throw new Error("会话正在变更，请稍后重试。");
+    }
+    this.movingFiles.add(fileReal);
+
+    const rpc = new PiRpcProcess({
+      piBin: this.options.piBin,
+      cwd: ownerFolder.folder.path,
+      sessionFile: sourceFile,
+      sessionDir: ownerFolder.sessionDir,
+      agentDir: this.options.agentDirOverride,
+      offline: true,
+      extraArgs: ["--no-extensions", "--no-mcp"]
+    });
+
+    let forkedId: string | undefined;
+    let forkedFile: string | undefined;
+    let selectedText = "";
+    let selectedImages: ForkSessionResponse["images"];
+    let hadParent = false;
+    let draftFallback = false;
+
+    try {
+      await rpc.start();
+      const entriesRes = await rpc.sendCommand<{ entries?: Array<Record<string, unknown>> }>({ type: "get_entries" });
+      const entries = Array.isArray(entriesRes?.entries) ? entriesRes.entries : [];
+      const selected = entries.find((e) => e && e.id === entryId);
+      if (!selected || selected.type !== "message") {
+        throw new Error("找不到可分叉的用户消息节点。");
+      }
+      const msg = selected.message as Record<string, unknown> | undefined;
+      if (!msg || msg.role !== "user") {
+        throw new Error("仅支持从用户消息节点分叉。");
+      }
+      selectedText = extractDisplayedUserText(msg.content);
+      if (req.keepImages !== false) {
+        selectedImages = extractImagesContent(msg.content);
+      }
+      hadParent = Boolean(selected.parentId);
+
+      const forkRes = await rpc.sendCommand<{ text?: string; cancelled?: boolean }>({
+        type: "fork",
+        entryId
+      });
+      if (forkRes?.cancelled) {
+        throw new Error("Pi 已取消分叉操作。");
+      }
+
+      const state = await rpc.sendCommand<{ sessionId?: string; sessionFile?: string }>({ type: "get_state" });
+      forkedId = state?.sessionId;
+      forkedFile = state?.sessionFile;
+      if (!hadParent || !forkedFile || !existsSync(forkedFile) || !forkedId || forkedId === runtime.currentSessionId) {
+        draftFallback = true;
+      }
+    } finally {
+      await rpc.shutdown();
+      this.movingFiles.delete(fileReal);
+    }
+
+    const finalText = typeof req.editedText === "string" ? req.editedText : selectedText;
+    if (draftFallback || !forkedId || !forkedFile) {
+      const draft = await this.createDraftSession(runtime.projectId, ownerFolder.folder.folderId);
+      return {
+        kind: "draft",
+        sessionKey: draft.sessionKey,
+        text: finalText,
+        ...(selectedImages?.length ? { images: selectedImages } : {}),
+        snapshot: draft.getSnapshot()
+      };
+    }
+
+    const forkedFileName = basename(forkedFile);
+    this.sessionOwners.set(sessionOwnerKey({ sessionId: forkedId, fileName: forkedFileName }), runtime.projectId);
+    this.persistProjects();
+    this.emitBroadcast({ type: "sessions_changed", projectId: runtime.projectId });
+
+    const resumed = await this.resumeSession(runtime.projectId, forkedId, {
+      folderId: ownerFolder.folder.folderId,
+      fileName: forkedFileName
+    });
+    return {
+      kind: "session",
+      sessionKey: resumed.sessionKey,
+      sessionId: forkedId,
+      sessionFile: forkedFile,
+      text: finalText,
+      ...(selectedImages?.length ? { images: selectedImages } : {}),
+      snapshot: resumed.getSnapshot()
+    };
   }
 
   /**
@@ -867,7 +1162,9 @@ export class RuntimeManager {
       }
     }
 
-    const sessionKey = `${projectId}:draft-${Date.now()}-${++this.draftCounter}`;
+    const wtId = parseWorktreeFolderId(folderId);
+    const worktree = wtId ? this.worktreeStore.get(wtId) : undefined;
+    const sessionKey = `${projectId}:${worktree ? `wt-${worktree.worktreeId}` : "draft"}-${Date.now()}-${++this.draftCounter}`;
     const runtime = new SessionRuntime({
       sessionKey,
       projectId,
@@ -878,9 +1175,17 @@ export class RuntimeManager {
       agentDir: this.options.agentDirOverride,
       offline: this.options.offline,
       approveMode: this.options.approveMode,
-      extraSystemPrompt: this.buildExtraSystemPrompt(record.project, targetFolder.folder.path),
+      extraSystemPrompt: worktree ? undefined : this.buildExtraSystemPrompt(record.project, targetFolder.folder.path),
       trustNotice: targetFolder.folder.trustNotice,
-      getProject: () => this.projects.get(projectId)?.project
+      getProject: worktree
+        ? this.buildIsolatedWorktreeProjectGetter(projectId, worktree, targetFolder.folder)
+        : () => this.projects.get(projectId)?.project,
+      getWorktreeContext: worktree
+        ? () => {
+            const latest = this.worktreeStore.get(worktree.worktreeId);
+            return latest ? this.buildWorktreeContext(latest) : undefined;
+          }
+        : undefined
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
@@ -888,6 +1193,13 @@ export class RuntimeManager {
     if (runtime.currentSessionFile) {
       this.sessionFileIndex.set(`${projectId}:${resolve(runtime.currentSessionFile)}`, sessionKey);
       this.recordSessionOwner(projectId, runtime.currentSessionId, runtime.currentSessionFile);
+      if (worktree) {
+        this.worktreeStore.upsert({
+          ...worktree,
+          nativeSessionFile: resolve(runtime.currentSessionFile),
+          ...(runtime.currentSessionId ? { sessionId: runtime.currentSessionId } : {})
+        });
+      }
     }
     return runtime;
   }
@@ -900,6 +1212,7 @@ export class RuntimeManager {
     record: InternalProjectRecord;
     matchedMeta: Omit<HistoricalSessionMeta, "isActiveInWeb">;
     ownerFolder: InternalFolderRecord;
+    worktree?: WorktreeRecord;
   } {
     const record = this.projects.get(projectId);
     if (!record) {
@@ -908,21 +1221,45 @@ export class RuntimeManager {
 
     let matchedMeta: Omit<HistoricalSessionMeta, "isActiveInWeb"> | null = null;
     let ownerFolder: InternalFolderRecord | undefined;
-    const folders = selection?.folderId
-      ? [record.folderRecords.get(selection.folderId)]
-      : record.folderRecords.values();
-    for (const fr of folders) {
-      if (!fr) continue;
-      const candidate = this.resolveAuthorizedSessionForProject(
-        projectId,
-        fr,
-        sessionIdOrFile,
-        "active",
-        selection?.fileName
-      );
+    let matchedWorktree: WorktreeRecord | undefined;
+
+    const candidates: Array<{ fr: InternalFolderRecord; wt?: WorktreeRecord }> = [];
+    if (selection?.folderId) {
+      const wtId = parseWorktreeFolderId(selection.folderId);
+      if (wtId) {
+        const wt = this.worktreeStore.get(wtId);
+        if (wt && wt.projectId === projectId && existsSync(wt.worktreePath)) {
+          candidates.push({ fr: this.buildWorktreeFolderRecord(wt), wt });
+        }
+      } else {
+        const fr = record.folderRecords.get(selection.folderId);
+        if (fr) candidates.push({ fr });
+      }
+    } else {
+      for (const fr of record.folderRecords.values()) {
+        candidates.push({ fr });
+      }
+      for (const wt of this.worktreeStore.list(projectId)) {
+        if (wt.status === "orphan" || !existsSync(wt.worktreePath)) continue;
+        candidates.push({ fr: this.buildWorktreeFolderRecord(wt), wt });
+      }
+    }
+
+    for (const { fr, wt } of candidates) {
+      const candidate = wt
+        ? listProjectSessions(fr.folder.path, fr.sessionDir, fr.isCustomSharedDir, "active").find((item) => {
+            if (selection?.fileName && item.fileName !== selection.fileName) return false;
+            return (
+              item.sessionId === sessionIdOrFile ||
+              item.fileName === sessionIdOrFile ||
+              resolve(item.filePath) === resolve(sessionIdOrFile)
+            );
+          }) ?? null
+        : this.resolveAuthorizedSessionForProject(projectId, fr, sessionIdOrFile, "active", selection?.fileName);
       if (candidate) {
         matchedMeta = candidate;
         ownerFolder = fr;
+        matchedWorktree = wt;
         break;
       }
     }
@@ -930,7 +1267,7 @@ export class RuntimeManager {
     if (!matchedMeta || !ownerFolder) {
       throw new Error(`在当前项目中找不到指定的会话：${sessionIdOrFile}`);
     }
-    return { record, matchedMeta, ownerFolder };
+    return { record, matchedMeta, ownerFolder, worktree: matchedWorktree };
   }
 
   /**
@@ -938,7 +1275,11 @@ export class RuntimeManager {
    * Single-writer guarantee: if already open, reuses the exact same `SessionRuntime`.
    */
   async resumeSession(projectId: string, sessionIdOrFile: string, selection?: { folderId: string; fileName: string }): Promise<SessionRuntime> {
-    const { record, matchedMeta, ownerFolder } = this.resolveSessionAcrossFolders(projectId, sessionIdOrFile, selection);
+    const { record, matchedMeta, ownerFolder, worktree } = this.resolveSessionAcrossFolders(
+      projectId,
+      sessionIdOrFile,
+      selection
+    );
 
     const file = resolve(matchedMeta.filePath);
     if (this.movingFiles.has(realpathSync(file))) throw new Error("会话正在移动，请稍后重试。");
@@ -969,15 +1310,170 @@ export class RuntimeManager {
       agentDir: this.options.agentDirOverride,
       offline: this.options.offline,
       approveMode: this.options.approveMode,
-      extraSystemPrompt: this.buildExtraSystemPrompt(record.project, ownerFolder.folder.path),
+      extraSystemPrompt: worktree ? undefined : this.buildExtraSystemPrompt(record.project, ownerFolder.folder.path),
       trustNotice: ownerFolder.folder.trustNotice,
-      getProject: () => this.projects.get(projectId)?.project
+      getProject: worktree
+        ? this.buildIsolatedWorktreeProjectGetter(projectId, worktree, ownerFolder.folder)
+        : () => this.projects.get(projectId)?.project,
+      getWorktreeContext: worktree
+        ? () => {
+            const latest = this.worktreeStore.get(worktree.worktreeId);
+            return latest ? this.buildWorktreeContext(latest) : undefined;
+          }
+        : undefined
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
     this.sessionFileIndex.set(fileKey, sessionKey);
     await runtime.ensureStarted();
     return runtime;
+  }
+
+  private getWorktreeRuntimeState(wt: WorktreeRecord): {
+    runtimes: SessionRuntime[];
+    hasActiveSession: boolean;
+    isBusy: boolean;
+  } {
+    const matched = Array.from(this.runtimes.values()).filter(
+      (rt) => rt.projectId === wt.projectId && resolve(rt.cwd) === resolve(wt.worktreePath)
+    );
+    return {
+      runtimes: matched,
+      hasActiveSession: matched.some((rt) => rt.isActiveInWeb),
+      isBusy: matched.some((rt) => rt.isBusy || rt.waitingInput || Boolean(rt.currentTuiTerminalId))
+    };
+  }
+
+  private requireProjectWorktree(projectId: string, worktreeId: string): WorktreeRecord {
+    const wt = this.worktreeStore.get(worktreeId);
+    if (!wt || wt.projectId !== projectId) {
+      throw new Error(`找不到隔离工作区：${worktreeId}`);
+    }
+    return wt;
+  }
+
+  listWorktrees(projectId: string): {
+    worktrees: Array<WorktreeRecord & { folderId: string; hasActiveSession: boolean; isBusy: boolean; setupScriptPending: boolean }>;
+  } {
+    if (!this.projects.has(projectId)) {
+      throw new Error(`未授权或不存在的项目：${projectId}`);
+    }
+    const items = this.worktreeStore.list(projectId).map((wt) => {
+      const state = this.getWorktreeRuntimeState(wt);
+      const ctx = this.buildWorktreeContext(wt);
+      return {
+        ...wt,
+        folderId: ctx.folderId,
+        hasActiveSession: state.hasActiveSession,
+        isBusy: state.isBusy,
+        setupScriptPending: Boolean(ctx.setupScriptPending)
+      };
+    });
+    return { worktrees: items };
+  }
+
+  async createWorktreeSession(
+    projectId: string,
+    opts?: { folderId?: string; taskLabel?: string; baseBranch?: string }
+  ): Promise<{
+    worktree: WorktreeRecord;
+    setupScript: WorktreeSetupScriptInfo | null;
+    snapshot: ReturnType<SessionRuntime["getSnapshot"]>;
+  }> {
+    const folderRec = this.getProjectFolder(projectId, opts?.folderId);
+    if (!folderRec) {
+      throw new Error("未找到指定的项目或源目录。");
+    }
+    if (parseWorktreeFolderId(folderRec.folder.folderId)) {
+      throw new Error("不支持从已有隔离 Worktree 嵌套创建新的 Worktree。");
+    }
+
+    const { worktree, setupScript } = await createIsolatedWorktree({
+      store: this.worktreeStore,
+      worktreesBaseDir: this.worktreesBaseDir,
+      projectId,
+      sourceFolderId: folderRec.folder.folderId,
+      sourceFolderPath: folderRec.folder.path,
+      taskLabel: opts?.taskLabel,
+      baseBranch: opts?.baseBranch
+    });
+
+    this.syncProjectWatches();
+    const runtime = await this.createDraftSession(projectId, worktreeFolderId(worktree.worktreeId));
+    this.emitBroadcast({ type: "worktree_updated", projectId, worktreeId: worktree.worktreeId });
+    this.emitBroadcast({ type: "sessions_changed", projectId });
+    return {
+      worktree: this.worktreeStore.get(worktree.worktreeId) ?? worktree,
+      setupScript,
+      snapshot: runtime.getSnapshot()
+    };
+  }
+
+  getWorktreeSetupScript(projectId: string, worktreeId: string): WorktreeSetupScriptInfo | null {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    return inspectWorktreeSetupScript(wt.worktreePath, wt.setupScriptApprovedHash, wt.setupScriptRanAt);
+  }
+
+  async approveAndRunWorktreeSetup(
+    projectId: string,
+    worktreeId: string,
+    expectedSha256: string
+  ): Promise<WorktreeSetupRunResult> {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    const result = await runWorktreeSetupScript(this.worktreeStore, wt, expectedSha256);
+    this.emitBroadcast({ type: "worktree_updated", projectId, worktreeId });
+    return result;
+  }
+
+  async getWorktreeDiff(projectId: string, worktreeId: string): Promise<WorktreeDiffSummary> {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    return inspectWorktreeDiff(wt);
+  }
+
+  async bringBackProjectWorktree(projectId: string, worktreeId: string): Promise<WorktreeBringBackResult> {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    const result = await bringBackWorktree(this.worktreeStore, wt);
+    this.emitBroadcast({ type: "worktree_updated", projectId, worktreeId });
+    this.emitBroadcast({ type: "git_status_updated", projectId, folderId: wt.sourceFolderId });
+    return result;
+  }
+
+  async getWorktreeCleanupCheck(projectId: string, worktreeId: string): Promise<WorktreeCleanupCheck> {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    const state = this.getWorktreeRuntimeState(wt);
+    return inspectWorktreeCleanup(wt, {
+      hasActiveSession: state.hasActiveSession,
+      isBusy: state.isBusy
+    });
+  }
+
+  async deleteProjectWorktree(
+    projectId: string,
+    worktreeId: string,
+    opts?: { force?: boolean; deleteBranch?: boolean }
+  ): Promise<{ ok: true; worktreeId: string; removedBranch: boolean }> {
+    const wt = this.requireProjectWorktree(projectId, worktreeId);
+    const state = this.getWorktreeRuntimeState(wt);
+    const res = await removeIsolatedWorktree({
+      store: this.worktreeStore,
+      worktreesBaseDir: this.worktreesBaseDir,
+      record: wt,
+      force: opts?.force,
+      deleteBranch: opts?.deleteBranch,
+      hasActiveSession: state.hasActiveSession,
+      isBusy: state.isBusy,
+      stopIdleSession: async () => {
+        for (const rt of state.runtimes) {
+          await rt.shutdown("stopped");
+          this.runtimes.delete(rt.sessionKey);
+          this.emitBroadcast({ type: "session_closed", sessionKey: rt.sessionKey });
+        }
+      }
+    });
+    this.syncProjectWatches();
+    this.emitBroadcast({ type: "worktree_updated", projectId, worktreeId });
+    this.emitBroadcast({ type: "sessions_changed", projectId });
+    return res;
   }
 
   /**

@@ -29,6 +29,9 @@ interface TurnListProps {
   onCancelSubagent?: (runId: string) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
+  sessionBusy?: boolean;
+  onForkTurn?: (entryId: string) => Promise<void>;
+  onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
   onSearchJumpConsumed?: () => void;
 }
@@ -86,6 +89,9 @@ export function TurnList({
   onCancelSubagent,
   onNotify,
   onOpenAnswerLink,
+  sessionBusy = false,
+  onForkTurn,
+  onEditAndResendTurn,
   onPreviewImages,
   onSearchJumpConsumed
 }: TurnListProps) {
@@ -494,6 +500,9 @@ export function TurnList({
                 onCancelSubagent={onCancelSubagent}
                 onNotify={onNotify}
                 onOpenAnswerLink={onOpenAnswerLink}
+                sessionBusy={sessionBusy}
+                onForkTurn={onForkTurn}
+                onEditAndResendTurn={onEditAndResendTurn}
                 onPreviewImages={onPreviewImages}
               />
             ))

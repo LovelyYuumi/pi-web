@@ -1,7 +1,14 @@
-import { uiText } from "../lib/i18n";
+import { serverText, uiText } from "../lib/i18n";
 import { render, type ComponentChildren, type RefObject } from "preact";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { AGENT_COMMAND, EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND, TEAM_COMMAND } from "@shared/prompt-invocations";
+import { AGENT_COMMAND, EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND, PLAN_COMMAND, REVIEW_COMMAND, TEAM_COMMAND } from "@shared/prompt-invocations";
+import { supportsPiToolGuard } from "@shared/provider-capabilities";
+import {
+  isSensitiveAttachmentPath,
+  MAX_TEXT_ATTACHMENT_BYTES,
+  MAX_TEXT_ATTACHMENT_FILES,
+  MAX_TOTAL_TEXT_ATTACHMENT_CHARS
+} from "@shared/secret-file-guard";
 import type {
   ExtensionDialogRequest,
   ExtensionDialogResponsePayload,
@@ -11,7 +18,10 @@ import type {
   SafeCommandInfo,
   SafeModelInfo,
   SafeSessionStats,
+  SessionPermissionMode,
+  SessionPermissionState,
   SessionQueueState,
+  TextAttachmentPreviewResponse,
   ThinkingLevel,
   TurnMetrics
 } from "@shared/types";
@@ -21,15 +31,26 @@ import {
   type ComposerPrompt, type ComposerTag, type PromptRange
 } from "../lib/commands";
 import { type ComposerDrafts, joinDraftPrompts, useComposerDrafts } from "../lib/composer-drafts";
+import {
+  appendStoredPromptHistory,
+  buildMergedPromptHistory,
+  INITIAL_PROMPT_HISTORY_STATE,
+  loadStoredPromptHistory,
+  promptTextToComposerPrompt,
+  stepPromptHistoryDown,
+  stepPromptHistoryUp,
+  type PromptHistoryState
+} from "../lib/prompt-history";
 import { readStreamingSendMode, writeStreamingSendMode, type StreamingSendMode } from "../lib/streaming-send-mode";
 import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
-import { findProjectFiles } from "../lib/api";
+import { findProjectFiles, previewTextAttachment } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
-import { ArrowDownIcon, BoltIcon, CloseIcon, ExpandIcon, ImageIcon, SendIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
+import { TextAttachmentModal } from "./TextAttachmentModal";
+import { ArrowDownIcon, BoltIcon, CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, SendIcon, ShieldIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
@@ -47,6 +68,8 @@ interface ComposerProps {
   enabledModels?: string[];
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
+  permissionState?: SessionPermissionState;
+  permissionUpdating?: boolean;
   updatingContextWindow?: boolean;
   stats?: SafeSessionStats;
   latestTurnMetrics?: TurnMetrics;
@@ -54,7 +77,7 @@ interface ComposerProps {
   queue: SessionQueueState;
   widgets: ExtensionWidget[];
   pendingDialogs: ExtensionDialogRequest[];
-  externalDraftInjection?: { sessionKey: string; text: string; seq: number; append?: boolean } | null;
+  externalDraftInjection?: { sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null;
   disabled: boolean;
   onSend: (params: {
     message: string;
@@ -63,14 +86,20 @@ interface ComposerProps {
   }) => Promise<void>;
   onAbort: () => Promise<{ messages: string[]; images?: ImageContent[] }>;
   onPromoteFollowUp: (id: string) => Promise<void>;
+  onUpdateFollowUp?: (id: string, message: string) => Promise<void>;
+  onReorderFollowUps?: (orderedIds: string[]) => Promise<void>;
+  onDeleteFollowUp?: (id: string) => Promise<void>;
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
+  onChangePermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
+  planBanner?: ComponentChildren;
   goalBanner?: ComponentChildren;
+  sessionUserPrompts?: readonly string[];
 }
 
 export function Composer(props: ComposerProps) {
@@ -94,7 +123,10 @@ export function Composer(props: ComposerProps) {
     const current = drafts.get(injection.sessionKey).prompt;
     const incoming = recognizePromptTags(injection.text ? [injection.text] : [], injection.text.length, skills).prompt;
     const prompt = injection.append ? joinDraftPrompts(current, incoming) : incoming;
-    drafts.update(injection.sessionKey, { prompt });
+    drafts.update(injection.sessionKey, {
+      prompt,
+      ...(injection.images ? { images: injection.images } : {})
+    });
     if (injection.sessionKey === props.sessionKey) {
       const editor = editorRef.current;
       requestAnimationFrame(() => {
@@ -123,6 +155,43 @@ interface PromptEdit {
   selection: PromptRange;
 }
 
+const INTERNAL_CONTROL_PROMPT_RE = /^\/(?:goal\s+(?:stop|cancel|status|_preserve)|plan\s+(?:stop|cancel|status|approve(?:\s+.*)?)|cancel-image)\s*$/i;
+
+function isCaretAtVisualBoundary(
+  editor: HTMLElement | null,
+  prompt: ComposerPrompt,
+  range: PromptRange,
+  direction: "up" | "down"
+): boolean {
+  if (range.start !== range.end) return false;
+  const text = editorPromptText(prompt);
+  if (text.length === 0) return direction === "up";
+  if (direction === "up" && range.start === 0) return true;
+  if (direction === "down" && range.end === text.length) return true;
+
+  if (editor && typeof window !== "undefined") {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+      const domRange = sel.getRangeAt(0);
+      const caretRect = domRange.getClientRects()[0] ?? domRange.getBoundingClientRect();
+      const editorRect = editor.getBoundingClientRect();
+      if (caretRect && editorRect && editorRect.height > 0 && caretRect.height > 0) {
+        const lineHeight = parseFloat(window.getComputedStyle(editor).lineHeight) || caretRect.height || 20;
+        const paddingTop = parseFloat(window.getComputedStyle(editor).paddingTop) || 0;
+        const paddingBottom = parseFloat(window.getComputedStyle(editor).paddingBottom) || 0;
+        if (direction === "up") {
+          return caretRect.top <= editorRect.top + paddingTop + lineHeight * 0.65;
+        }
+        return caretRect.bottom >= editorRect.bottom - paddingBottom - lineHeight * 0.65;
+      }
+    }
+  }
+
+  return direction === "up"
+    ? !text.slice(0, range.start).includes("\n")
+    : !text.slice(range.end).includes("\n");
+}
+
 function SessionComposer({
   project, cwd,
   sessionKey,
@@ -138,6 +207,8 @@ function SessionComposer({
   enabledModels,
   thinkingLevel,
   availableThinkingLevels,
+  permissionState,
+  permissionUpdating = false,
   updatingContextWindow = false,
   stats,
   latestTurnMetrics,
@@ -149,14 +220,20 @@ function SessionComposer({
   onSend,
   onAbort,
   onPromoteFollowUp,
+  onUpdateFollowUp,
+  onReorderFollowUps,
+  onDeleteFollowUp,
   onRespondDialog,
   onChangeModel,
   onChangeThinking,
+  onChangePermissionMode,
   onChangeContextWindow,
   onCompact,
   onOpenModelSettings,
   onPreviewImages,
+  planBanner,
   goalBanner,
+  sessionUserPrompts = [],
   streamingMode,
   onToggleStreamingMode
 }: ComposerProps & {
@@ -185,6 +262,18 @@ function SessionComposer({
   const renderedPrompt = useRef<ComposerPrompt>();
   const removeTag = useRef<(kind: ComposerTag["kind"]) => void>();
   const history = useRef({ undo: [] as PromptEdit[], redo: [] as PromptEdit[], group: undefined as { kind: string; caret: number; time: number } | undefined });
+  const historyStateRef = useRef<PromptHistoryState>(INITIAL_PROMPT_HISTORY_STATE);
+  const [storedHistory, setStoredHistory] = useState<string[]>(() => {
+    try {
+      return typeof window !== "undefined" ? loadStoredPromptHistory(window.localStorage) : [];
+    } catch {
+      return [];
+    }
+  });
+  const mergedPromptHistory = useMemo(
+    () => buildMergedPromptHistory(sessionUserPrompts, storedHistory),
+    [sessionUserPrompts, storedHistory]
+  );
   const [cursorPos, setCursorPos] = useState<number | null>(editorText.length);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(null);
   const [aborting, setAborting] = useState(false);
@@ -266,14 +355,102 @@ function SessionComposer({
     }
   }, [triggerKey]);
 
+  const toolGuardSupported = supportsPiToolGuard(model?.provider);
+  const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const permWrapRef = useRef<HTMLDivElement>(null);
+  const textFileInputRef = useRef<HTMLInputElement>(null);
+  const [textAttachments, setTextAttachments] = useState<Array<TextAttachmentPreviewResponse & { id: string }>>([]);
+  const [pendingTextPreview, setPendingTextPreview] = useState<TextAttachmentPreviewResponse | null>(null);
+  const [textAttachmentBusy, setTextAttachmentBusy] = useState(false);
+  const [dragOverBox, setDragOverBox] = useState(false);
+  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
+  const [editingQueueText, setEditingQueueText] = useState("");
+  const [queueOpBusy, setQueueOpBusy] = useState(false);
+
+  const usedTextChars = useMemo(
+    () => textAttachments.reduce((acc, item) => acc + item.charCount, 0),
+    [textAttachments]
+  );
+
+  const openTextFileForPreview = async (file: File) => {
+    if (textAttachmentBusy) return;
+    if (isSensitiveAttachmentPath(file.name)) {
+      drafts.update(sessionKey, {
+        attachmentNotice: uiText("出于安全保护，拒绝附加包含凭据、私钥或环境密钥的文件：{0}", file.name)
+      });
+      return;
+    }
+    if (textAttachments.length >= MAX_TEXT_ATTACHMENT_FILES) {
+      drafts.update(sessionKey, {
+        attachmentNotice: uiText("每轮最多附加 {0} 个外部文本文件。", MAX_TEXT_ATTACHMENT_FILES)
+      });
+      return;
+    }
+    if (file.size > MAX_TEXT_ATTACHMENT_BYTES) {
+      drafts.update(sessionKey, {
+        attachmentNotice: uiText("外部文本文件 {0} 超过 128 KiB 上限。", file.name)
+      });
+      return;
+    }
+    setTextAttachmentBusy(true);
+    try {
+      const rawText = await file.text();
+      const preview = await previewTextAttachment(file.name, rawText);
+      drafts.update(sessionKey, { attachmentNotice: "" });
+      setPendingTextPreview(preview);
+    } catch (err) {
+      drafts.update(sessionKey, {
+        attachmentNotice: err instanceof Error ? serverText(err.message) : uiText("读取或校验文本附件失败。")
+      });
+    } finally {
+      setTextAttachmentBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    setPermMenuOpen(false);
+  }, [sessionKey, disabled, toolGuardSupported]);
+
+  useEffect(() => {
+    if (!permMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (permWrapRef.current && !permWrapRef.current.contains(e.target as Node)) {
+        setPermMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPermMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [permMenuOpen]);
+
+  const effectiveCommands = useMemo(() => {
+    const base = [...commands];
+    if (!base.some((c) => c.name === "fork")) {
+      base.push({ name: "fork", description: uiText("从最近提问新建独立分叉会话"), source: "extension" });
+    }
+    if (!base.some((c) => c.name === "tree")) {
+      base.push({ name: "tree", description: uiText("打开会话分支树并切换历史叶节点"), source: "extension" });
+    }
+    if (!base.some((c) => c.name === "permission")) {
+      base.push({ name: "permission", description: uiText("切换或查看工具权限模式（read-only / ask-risky / standard）"), source: "extension" });
+    }
+    return base;
+  }, [commands]);
   const filteredCommands = useMemo(() => {
     if (fileMatch) return dismissedTriggerKey !== triggerKey && fileOptions?.key === triggerKey ? fileOptions.items : [];
     if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) {
       return [];
     }
     const q = slashMatch.query.toLowerCase();
-    return commands
+    return effectiveCommands
       .filter((c) => {
+        if (!toolGuardSupported && (c.name === "plan" || c.name === "review")) return false;
         if (!q) return true;
         return (
           c.name.toLowerCase().includes(q) ||
@@ -281,7 +458,7 @@ function SessionComposer({
         );
       })
       .slice(0, 12);
-  }, [commands, slashMatch, triggerKey, dismissedTriggerKey, fileMatch, fileOptions]);
+  }, [effectiveCommands, slashMatch, triggerKey, dismissedTriggerKey, fileMatch, fileOptions, toolGuardSupported]);
 
   useEffect(() => {
     if (selectedCmdIdx >= filteredCommands.length) {
@@ -309,7 +486,14 @@ function SessionComposer({
     state.redo.length = 0;
   };
 
-  const savePrompt = (next: ComposerPrompt, range: PromptRange, focus = false) => {
+  useEffect(() => {
+    historyStateRef.current = INITIAL_PROMPT_HISTORY_STATE;
+  }, [sessionKey]);
+
+  const savePrompt = (next: ComposerPrompt, range: PromptRange, focus = false, opts?: { keepHistoryState?: boolean }) => {
+    if (!opts?.keepHistoryState) {
+      historyStateRef.current = INITIAL_PROMPT_HISTORY_STATE;
+    }
     selection.current = range;
     setCursorPos(!composition.current && range.start === range.end ? range.start : null);
     setDismissedTriggerKey(null);
@@ -319,9 +503,9 @@ function SessionComposer({
     drafts.update(sessionKey, { prompt: next });
   };
 
-  const replaceDraftAndFocus = (next: ComposerPrompt, caret: number) => {
+  const replaceDraftAndFocus = (next: ComposerPrompt, caret: number, opts?: { keepHistoryState?: boolean }) => {
     rememberEdit(snapshot(), caret);
-    savePrompt(next, { start: caret, end: caret }, true);
+    savePrompt(next, { start: caret, end: caret }, true, opts);
   };
 
   const restoreEdit = (undoing: boolean) => {
@@ -343,11 +527,13 @@ function SessionComposer({
     const image = `/${cmdName}` === IMAGE_COMMAND;
     const grillMe = `/${cmdName}` === GRILL_ME_COMMAND;
     const goal = `/${cmdName}` === GOAL_COMMAND;
+    const plan = `/${cmdName}` === PLAN_COMMAND;
+    const review = `/${cmdName}` === REVIEW_COMMAND;
     const exportCmd = `/${cmdName}` === EXPORT_COMMAND;
     const agentCmd = `/${cmdName}` === AGENT_COMMAND;
     const teamCmd = `/${cmdName}` === TEAM_COMMAND;
     const skill = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : undefined;
-    if (image || grillMe || goal || exportCmd || agentCmd || teamCmd || (skill && skills.has(skill))) {
+    if (image || grillMe || goal || plan || review || exportCmd || agentCmd || teamCmd || (skill && skills.has(skill))) {
       const next = insertPromptTag(
         prompt,
         slashMatch,
@@ -357,13 +543,17 @@ function SessionComposer({
             ? { kind: "grill-me" }
             : goal
               ? { kind: "goal" }
-              : exportCmd
-                ? { kind: "export" }
-                : agentCmd
-                  ? { kind: "agent" }
-                  : teamCmd
-                    ? { kind: "team" }
-                    : { kind: "skill", name: skill! }
+              : plan
+                ? { kind: "plan" }
+                : review
+                  ? { kind: "review" }
+                  : exportCmd
+                  ? { kind: "export" }
+                  : agentCmd
+                    ? { kind: "agent" }
+                    : teamCmd
+                      ? { kind: "team" }
+                      : { kind: "skill", name: skill! }
       );
       replaceDraftAndFocus(next.prompt, next.caret);
       return;
@@ -471,23 +661,46 @@ function SessionComposer({
   const handleSubmit = async () => {
     if (!canSend || composition.current) return;
     history.current = { undo: [], redo: [], group: undefined };
+    historyStateRef.current = INITIAL_PROMPT_HISTORY_STATE;
     selection.current = { start: 0, end: 0 };
     setCursorPos(0);
     setDismissedTriggerKey(null);
     const trimmedMsg = promptMessage(drafts.get(sessionKey).prompt).trim();
     const isImmediateLocalSlash =
-      /^\/goal\s+(?:stop|cancel|status|_preserve)\s*$/i.test(trimmedMsg) ||
+      /^\/(?:goal\s+(?:stop|cancel|status|_preserve)|plan\s+(?:stop|cancel|status|approve(?:\s+.*)?))\s*$/i.test(trimmedMsg) ||
       (/^\/export(?=\s|$)/i.test(trimmedMsg) && /(?:^|\s)--raw(?=\s|$)/.test(trimmedMsg));
     const supportsStreamingMode =
       !isImmediateLocalSlash &&
-      (draft.skill || draft.grillMe || draft.goal || draft.exportMode || draft.agent || draft.team || !trimmedMsg.startsWith("/"));
-    await drafts.send(sessionKey, (message, attached) =>
-      onSend({
-        message,
+      (draft.skill || draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.agent || draft.team || !trimmedMsg.startsWith("/"));
+    const currentTextAttachments = [...textAttachments];
+    const attachmentSuffix = currentTextAttachments
+      .map((att) => {
+        const backtickRuns = att.sanitized.match(/`+/g);
+        const maxRun = backtickRuns ? Math.max(...backtickRuns.map((m) => m.length)) : 0;
+        const fence = "`".repeat(Math.max(3, maxRun + 1));
+        return `\n\n[外部文本附件: ${att.fileName}]\n${fence}text\n${att.sanitized}\n${fence}`;
+      })
+      .join("");
+    await drafts.send(sessionKey, async (message, attached) => {
+      const finalMessage = attachmentSuffix ? `${message}${attachmentSuffix}`.trim() : message;
+      await onSend({
+        message: finalMessage,
         images: attached.length > 0 ? attached : undefined,
         streamingBehavior: isStreaming && supportsStreamingMode ? streamingMode : undefined
-      })
-    );
+      });
+      if (currentTextAttachments.length > 0) {
+        setTextAttachments([]);
+      }
+      if (trimmedMsg && !INTERNAL_CONTROL_PROMPT_RE.test(trimmedMsg)) {
+        try {
+          if (typeof window !== "undefined") {
+            setStoredHistory(appendStoredPromptHistory(trimmedMsg, window.localStorage));
+          }
+        } catch {
+          // Ignore browser storage access restrictions.
+        }
+      }
+    }, currentTextAttachments.length > 0);
   };
 
   const handleAbortClick = async () => {
@@ -560,6 +773,34 @@ function SessionComposer({
       }
     }
 
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      if (e.key === "ArrowUp" && isCaretAtVisualBoundary(editorRef.current, prompt, currentSelection(), "up")) {
+        const result = stepPromptHistoryUp(historyStateRef.current, mergedPromptHistory, drafts.get(sessionKey).prompt);
+        if (result.changed && result.restoredText !== undefined) {
+          e.preventDefault();
+          const nextPrompt = promptTextToComposerPrompt(result.restoredText, skills);
+          replaceDraftAndFocus(nextPrompt, editorPromptText(nextPrompt).length, { keepHistoryState: true });
+          historyStateRef.current = result.state;
+          return;
+        }
+      }
+      if (
+        e.key === "ArrowDown" &&
+        historyStateRef.current.cursor !== null &&
+        isCaretAtVisualBoundary(editorRef.current, prompt, currentSelection(), "down")
+      ) {
+        const result = stepPromptHistoryDown(historyStateRef.current, mergedPromptHistory);
+        if (result.changed) {
+          e.preventDefault();
+          const nextPrompt =
+            result.restoredDraft ?? promptTextToComposerPrompt(result.restoredText ?? "", skills);
+          replaceDraftAndFocus(nextPrompt, editorPromptText(nextPrompt).length, { keepHistoryState: true });
+          historyStateRef.current = result.state;
+          return;
+        }
+      }
+    }
+
     if (e.key === "Enter") {
       e.preventDefault();
       if (e.shiftKey) insertEditorText("\n");
@@ -580,14 +821,18 @@ function SessionComposer({
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
   const canSend = !disabled && !isGeneratingImage && !reading && !sending && !modelMismatch && canSubmitPrompt
-    && (draft.image || Boolean(draft.grillMe || draft.goal || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0);
+    && (draft.image || Boolean(draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0 || textAttachments.length > 0);
   const placeholder = draft.image
     ? uiText("描述想生成的图片…")
     : draft.grillMe
       ? uiText("描述你想澄清的需求或直接发送开始访谈…")
       : draft.goal
         ? uiText("描述希望自主推进并验收的目标（可选 --max-rounds N）…")
-        : draft.exportMode
+        : draft.plan
+          ? uiText("描述你想先只读规划并审批执行的任务…")
+          : draft.review
+            ? uiText("可选 --base <分支> / --commit <SHA> / --focus <侧重点>，直接发送启动只读代码审查…")
+            : draft.exportMode
           ? uiText("可选补充交接侧重点或 --raw / --save，直接发送生成导出…")
           : draft.skill
             ? uiText("补充技能要求…")
@@ -620,39 +865,157 @@ function SessionComposer({
                 {uiText("等待引导 ({0})", queue.steering.length)} · {queue.steering.join(" · ")}
               </p>
             ) : null}
-            {queue.followUp.length > 0 ? (
-              <>
-                <p>{uiText("排队追问 ({0})", queue.followUp.length)}</p>
-                <ul class="queue-follow-ups" role="list">
-                  {queue.followUp.map((message, index) => {
-                    const id = queue.followUpIds?.[index];
-                    const failed = Boolean(id && queue.failedFollowUpIds?.includes(id));
-                    const text = message || uiText("[图片]");
-                    return (
-                      <li key={id ?? index}>
-                        <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
-                        {id ? (
-                          <button class="queue-promote-btn" type="button"
-                            disabled={disabled || aborting || Boolean(promotingFollowUp)}
-                            aria-label={uiText(failed ? "重试追问 {0}" : "引导追问 {0}", index + 1)}
-                            data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "在当前工具调用结束后引导模型")}
-                            onClick={async () => {
-                              setPromotingFollowUp(id);
-                              try {
-                                await onPromoteFollowUp(id);
-                              } finally {
-                                setPromotingFollowUp(undefined);
-                              }
-                            }}>
-                            {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "引导")}
-                          </button>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            ) : null}
+            {queue.followUp.length > 0 ? (() => {
+              const hostIds = (queue.followUpIds ?? []).filter((x): x is string => Boolean(x));
+              const moveHostItem = async (id: string, delta: -1 | 1) => {
+                if (!onReorderFollowUps || queueOpBusy) return;
+                const pos = hostIds.indexOf(id);
+                const nextPos = pos + delta;
+                if (pos < 0 || nextPos < 0 || nextPos >= hostIds.length) return;
+                const nextOrder = [...hostIds];
+                [nextOrder[pos], nextOrder[nextPos]] = [nextOrder[nextPos]!, nextOrder[pos]!];
+                setQueueOpBusy(true);
+                try {
+                  await onReorderFollowUps(nextOrder);
+                } finally {
+                  setQueueOpBusy(false);
+                }
+              };
+              return (
+                <>
+                  <div class="queue-strip-head">
+                    <p style={{ margin: 0 }}>{uiText("排队追问 ({0})", queue.followUp.length)}</p>
+                    {hostIds.length > 0 ? (
+                      <span class="queue-strip-caption">{uiText("宿主待投递队列（尚未进入 Pi，支持行内编辑/重排/删除）")}</span>
+                    ) : null}
+                  </div>
+                  <ul class="queue-follow-ups" role="list">
+                    {queue.followUp.map((message, index) => {
+                      const id = queue.followUpIds?.[index];
+                      const hostPos = id ? hostIds.indexOf(id) : -1;
+                      const failed = Boolean(id && queue.failedFollowUpIds?.includes(id));
+                      const text = message || uiText("[图片]");
+                      const isEditing = Boolean(id && editingQueueId === id);
+                      return (
+                        <li key={id ?? index}>
+                          {isEditing && id ? (
+                            <form
+                              class="queue-edit-row"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!onUpdateFollowUp || queueOpBusy) return;
+                                setQueueOpBusy(true);
+                                void onUpdateFollowUp(id, editingQueueText)
+                                  .then(() => setEditingQueueId(null))
+                                  .finally(() => setQueueOpBusy(false));
+                              }}
+                            >
+                              <input
+                                type="text"
+                                class="queue-edit-input"
+                                value={editingQueueText}
+                                disabled={queueOpBusy}
+                                onInput={(e) => setEditingQueueText((e.target as HTMLInputElement).value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setEditingQueueId(null);
+                                  }
+                                }}
+                              />
+                              <button type="submit" class="queue-action-btn" disabled={queueOpBusy || !editingQueueText.trim()}>
+                                {uiText("保存")}
+                              </button>
+                              <button type="button" class="queue-action-btn" disabled={queueOpBusy} onClick={() => setEditingQueueId(null)}>
+                                {uiText("取消")}
+                              </button>
+                            </form>
+                          ) : (
+                            <>
+                              <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
+                              {id ? (
+                                <div class="queue-item-actions">
+                                  {onReorderFollowUps && hostIds.length > 1 ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        class="queue-action-btn"
+                                        disabled={disabled || aborting || queueOpBusy || hostPos <= 0}
+                                        aria-label={uiText("上移排队消息")}
+                                        data-tooltip={uiText("上移")}
+                                        onClick={() => void moveHostItem(id, -1)}
+                                      >
+                                        ↑
+                                      </button>
+                                      <button
+                                        type="button"
+                                        class="queue-action-btn"
+                                        disabled={disabled || aborting || queueOpBusy || hostPos >= hostIds.length - 1}
+                                        aria-label={uiText("下移排队消息")}
+                                        data-tooltip={uiText("下移")}
+                                        onClick={() => void moveHostItem(id, 1)}
+                                      >
+                                        ↓
+                                      </button>
+                                    </>
+                                  ) : null}
+                                  {onUpdateFollowUp ? (
+                                    <button
+                                      type="button"
+                                      class="queue-action-btn"
+                                      disabled={disabled || aborting || queueOpBusy}
+                                      aria-label={uiText("编辑排队消息")}
+                                      data-tooltip={uiText("编辑")}
+                                      onClick={() => {
+                                        setEditingQueueId(id);
+                                        setEditingQueueText(message);
+                                      }}
+                                    >
+                                      {uiText("编辑")}
+                                    </button>
+                                  ) : null}
+                                  <button class="queue-promote-btn" type="button"
+                                    disabled={disabled || aborting || Boolean(promotingFollowUp) || queueOpBusy}
+                                    aria-label={uiText(failed ? "重试追问 {0}" : "引导追问 {0}", index + 1)}
+                                    data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "在当前工具调用结束后引导模型")}
+                                    onClick={async () => {
+                                      setPromotingFollowUp(id);
+                                      try {
+                                        await onPromoteFollowUp(id);
+                                      } finally {
+                                        setPromotingFollowUp(undefined);
+                                      }
+                                    }}>
+                                    {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "引导")}
+                                  </button>
+                                  {onDeleteFollowUp ? (
+                                    <button
+                                      type="button"
+                                      class="queue-action-btn danger"
+                                      disabled={disabled || aborting || queueOpBusy}
+                                      aria-label={uiText("移除排队消息")}
+                                      data-tooltip={uiText("移除")}
+                                      onClick={() => {
+                                        setQueueOpBusy(true);
+                                        void onDeleteFollowUp(id).finally(() => setQueueOpBusy(false));
+                                      }}
+                                    >
+                                      ×
+                                    </button>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <span class="queue-native-tag">{uiText("Pi 内部队列")}</span>
+                              )}
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              );
+            })() : null}
           </div>
         ) : null}
 
@@ -660,6 +1023,7 @@ function SessionComposer({
           <div class="composer-hint-banner">{uiText("提示：")}<code>/{tuiOnlyCmd}</code>{uiText(" 是 Pi 终端（TUI）内置交互命令，无法通过 RPC 执行；请使用下方控件或在终端 ")}<code>pi</code>{uiText(" 中运行。")}</div>
         ) : null}
 
+        {planBanner}
         {goalBanner}
 
         {filteredCommands.length > 0 ? (
@@ -682,7 +1046,68 @@ function SessionComposer({
           </div>
         ) : null}
 
-        <div class="composer-box">
+        <div
+          class={`composer-box${dragOverBox ? " is-drag-over" : ""}`}
+          onDragOver={(e) => {
+            if (disabled) return;
+            e.preventDefault();
+            if (!dragOverBox) setDragOverBox(true);
+          }}
+          onDragLeave={(e) => {
+            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+            setDragOverBox(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverBox(false);
+            if (disabled || !e.dataTransfer) return;
+            const internalPayload = e.dataTransfer.getData("application/x-pi-studio-file");
+            if (internalPayload) {
+              try {
+                const parsed = JSON.parse(internalPayload) as { relPath?: string; mention?: string };
+                const mention = parsed.mention || (parsed.relPath ? `@${parsed.relPath}` : "");
+                if (mention) {
+                  insertEditorText(`${mention} `);
+                  return;
+                }
+              } catch {
+                // Ignore invalid internal drag payload
+              }
+            }
+            const droppedFiles = Array.from(e.dataTransfer.files ?? []);
+            if (droppedFiles.length === 0) return;
+            const imgFiles = droppedFiles.filter((f) => f.type.startsWith("image/"));
+            const textFiles = droppedFiles.filter((f) => !f.type.startsWith("image/"));
+            if (imgFiles.length > 0 && supportsImages) {
+              void addImageFiles(imgFiles);
+            }
+            if (textFiles.length > 0) {
+              void openTextFileForPreview(textFiles[0]!);
+            }
+          }}
+        >
+          {textAttachments.length > 0 ? (
+            <div class="composer-text-attachments" aria-label={uiText("已确认的外部文本附件")}>
+              {textAttachments.map((att) => (
+                <span key={att.id} class="text-att-chip" data-tooltip={uiText("{0}（{1} 字）", att.fileName, att.charCount)}>
+                  <FileCodeIcon size={12} />
+                  <span class="text-att-name">{att.fileName}</span>
+                  <span class="text-att-meta">{att.charCount}</span>
+                  <button
+                    type="button"
+                    class="text-att-remove"
+                    aria-label={uiText("移除附件 {0}", att.fileName)}
+                    onClick={() => setTextAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              <span class="text-att-quota">
+                {uiText("{0}/{1} 字", usedTextChars, MAX_TOTAL_TEXT_ATTACHMENT_CHARS)}
+              </span>
+            </div>
+          ) : null}
           {attachmentStatus ? (
             <div class="composer-file-feedback" role="status">
               <span>{attachmentStatus}</span>
@@ -809,6 +1234,28 @@ function SessionComposer({
                 </>
               ) : null}
 
+              <input
+                ref={textFileInputRef}
+                type="file"
+                accept=".txt,.md,.json,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.yaml,.yml,.toml,.css,.html,.xml,.csv,.log,.sql,.sh"
+                hidden
+                onChange={(e) => {
+                  const files = (e.target as HTMLInputElement).files;
+                  if (files?.[0]) void openTextFileForPreview(files[0]);
+                  (e.target as HTMLInputElement).value = "";
+                }}
+              />
+              <button
+                type="button"
+                class="composer-pill composer-pill-icon"
+                disabled={disabled || textAttachmentBusy}
+                onClick={() => textFileInputRef.current?.click()}
+                data-tooltip={uiText("附加外部文本文件（自动拦截密钥文件并先脱敏预览）")}
+                aria-label={uiText("附加外部文本文件")}
+              >
+                <FileCodeIcon size={14} />
+              </button>
+
               {commands.length > 0 ? (
                 <button
                   type="button"
@@ -856,6 +1303,137 @@ function SessionComposer({
                 onChangeContextWindow={onChangeContextWindow}
                 onOpenModelSettings={onOpenModelSettings}
               />
+
+              {(() => {
+                const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
+                const permLocks = permissionState?.locks ?? [];
+                const permForced = Boolean(permissionState?.forced);
+                const effectiveRo = Boolean(permissionState?.effectiveReadOnly);
+                const permLabel = !toolGuardSupported
+                  ? uiText("标准（ACP）")
+                  : effectiveRo && permBase !== "read-only"
+                    ? uiText("只读锁")
+                    : permBase === "read-only"
+                      ? uiText("只读")
+                      : permBase === "ask-risky"
+                        ? uiText("高危确认")
+                        : uiText("标准");
+                const capsuleClass = !toolGuardSupported
+                  ? "composer-pill perm-capsule-btn"
+                  : effectiveRo || permBase === "read-only"
+                    ? "composer-pill perm-capsule-btn is-read-only"
+                    : permBase === "ask-risky"
+                      ? "composer-pill perm-capsule-btn is-ask-risky"
+                      : "composer-pill perm-capsule-btn";
+                const permDisabled = disabled || isStreaming || permissionUpdating || !toolGuardSupported || !onChangePermissionMode;
+                const modeOptions: Array<{ mode: SessionPermissionMode; title: string; desc: string }> = [
+                  {
+                    mode: "read-only",
+                    title: uiText("只读 (read-only)"),
+                    desc: uiText("仅允许 read/grep/find/ls 等只读工具，拦截写入与命令执行")
+                  },
+                  {
+                    mode: "ask-risky",
+                    title: uiText("高危确认 (ask-risky)"),
+                    desc: uiText("项目内常规编辑放行；高危命令、越界写入或敏感文件需 60s 内确认")
+                  },
+                  {
+                    mode: "standard",
+                    title: uiText("标准 (standard)"),
+                    desc: uiText("允许当前模型已启用的全部工具直接执行")
+                  }
+                ];
+
+                return (
+                  <div class="perm-capsule-wrap" ref={permWrapRef}>
+                    <button
+                      type="button"
+                      class={capsuleClass}
+                      disabled={permDisabled}
+                      aria-expanded={permMenuOpen}
+                      aria-haspopup="dialog"
+                      onClick={() => setPermMenuOpen((open) => !open)}
+                      data-tooltip={
+                        !toolGuardSupported
+                          ? uiText("当前模型供应商不支持 Pi 工具拦截守卫，请切回原生 Pi 模型后切换权限模式")
+                          : uiText("会话权限模式（点击切换：只读 / 高危确认 / 标准）")
+                      }
+                    >
+                      <ShieldIcon size={13} />
+                      <span>{permLabel}</span>
+                      {permLocks.length > 0 || (permissionState?.sessionRuleCount ?? 0) > 0 ? (
+                        <span class="perm-lock-dot" aria-hidden="true" />
+                      ) : null}
+                    </button>
+
+                    {permMenuOpen ? (
+                      <div class="perm-popover" role="dialog" aria-label={uiText("会话权限模式")}>
+                        <div class="perm-popover-head">
+                          <span>{uiText("工具权限护栏")}</span>
+                          {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
+                            <span style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 500 }}>
+                              {uiText("本会话已记住 {0} 项", permissionState!.sessionRuleCount)}
+                            </span>
+                          ) : null}
+                        </div>
+
+                        {permLocks.length > 0 ? (
+                          <div class="perm-lock-note">
+                            {uiText("当前存在只读锁（{0}），结束对应流程后将恢复你选择的模式。", permLocks.join(", "))}
+                          </div>
+                        ) : null}
+
+                        {modeOptions.map((item) => {
+                          const active = permBase === item.mode;
+                          const optionDisabled =
+                            Boolean(permissionUpdating) || (permForced && item.mode !== "read-only");
+                          return (
+                            <button
+                              key={item.mode}
+                              type="button"
+                              class={`perm-mode-option ${active ? "is-active" : ""}`}
+                              disabled={optionDisabled}
+                              onClick={() => {
+                                setPermMenuOpen(false);
+                                if (!active) {
+                                  void onChangePermissionMode?.(item.mode);
+                                }
+                              }}
+                            >
+                              <span class="perm-mode-option-title">
+                                <span>{item.title}</span>
+                                {active ? <CheckIcon size={13} /> : null}
+                              </span>
+                              <span class="perm-mode-option-desc">{item.desc}</span>
+                            </button>
+                          );
+                        })}
+
+                        {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
+                          <div class="perm-popover-rules-row">
+                            <span>{uiText("本会话已记住 {0} 项", permissionState!.sessionRuleCount)}</span>
+                            <button
+                              type="button"
+                              class="btn-ghost-sm"
+                              disabled={permDisabled}
+                              onClick={() => {
+                                setPermMenuOpen(false);
+                                void onSend({ message: "/permission clear-rules" });
+                              }}
+                            >
+                              {uiText("清空规则")}
+                            </button>
+                          </div>
+                        ) : null}
+
+                        <div class="perm-popover-disclaimer">
+                          {uiText("基于 Pi 工具拦截与路径校验，并非操作系统级沙箱")}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </div>
 
             <div class="composer-actions">
@@ -925,6 +1503,21 @@ function SessionComposer({
           </div>
         ))}
       </div>
+      {pendingTextPreview ? (
+        <TextAttachmentModal
+          candidate={pendingTextPreview}
+          usedChars={usedTextChars}
+          usedFiles={textAttachments.length}
+          onClose={() => setPendingTextPreview(null)}
+          onConfirm={(confirmed) => {
+            setTextAttachments((prev) => [
+              ...prev,
+              { ...confirmed, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }
+            ]);
+            setPendingTextPreview(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

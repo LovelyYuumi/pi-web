@@ -4,6 +4,30 @@
 
 ## 未发布
 
+## [0.11.0] - 2026-12-06
+
+### 新增
+
+- **一等 Git Worktree 隔离并行会话（M3.1）**：支持在完整 Git 仓库项目一键新建独立隔离 Worktree 与任务分支（持久化于 `<state-dir>/worktrees.json`，冷重启自动恢复归属），将 Pi 工作目录、唯一授权根、工作台文件树、Git 面板、终端与子 Agent 严格隔离于副本目录内（绝不泄漏母项目目录）；对 `.pi/worktree-setup.sh` 实行内容预览与 SHA-256 哈希单次显式授权执行；提供单一路径保守回流（先校验 Worktree 与母工作区干净，冲突自动 `git merge --abort`）、带活跃会话/未提交/忽略文件/未合入提交预检的安全清理与启动孤儿 Worktree 扫描提醒。
+- **宿主待投递队列行内编辑/重排与安全外部文本附件（M3.2）**：在排队追问条清晰区分「宿主待投递队列（尚未进入 Pi）」与 Pi 内部队列，支持单条行内编辑、上下重排、单独删除与一键 `steer`；支持从工作台文件树拖拽插入项目内 `@相对路径`，以及通过安全脱敏预览弹窗附加外部纯文本文件（前后端双重复用 [`secret-file-guard.ts`](src/shared/secret-file-guard.ts) 严格拦截 `.env`/`.env.*`/`auth.json`/`models.json`/`mcp.json`/私钥并脱敏疑似密钥，带 128 KiB 单文件与 5 文件 / 64,000 字配额）。
+- **原生会话分支树 `/tree`、隔离 `/fork` 与原位编辑重发**：新增 `extensions/session-tree.mjs`（`/pi-studio-tree-nav`）、顶栏分支计数按钮与 `SessionTreeDrawer` 分支树抽屉（支持可选脱离分支摘要）；支持用户轮次一键「从此处分叉」与「编辑并重发」（保留文本或图片附件，在隔离离线 Pi 进程内通过原生 `fork` 新建独立分叉会话，原 `.jsonl` 保持不变）。
+- **工作台安全 Git 控制面**：工作台「变更 → Git 工作区」支持本地分支切换与新建、已暂存/未暂存分层列表、单文件与全部暂存/取消暂存、带 `mtimeMs`/`size` 防碰撞校验与二次确认弹窗的放弃更改/删除未跟踪文件，以及绑定 `HEAD + 暂存区` 指纹与 `git commit -F -` stdin 传入说明的显式提交模态框；严格拒绝子目录越权写操作并经 WebSocket `git_status_updated` 同步多标签页。
+- **三档会话权限胶囊（`只读 / 高危确认 / 标准`）与 `/permission`**：扩展 [`permission-guard.mjs`](extensions/permission-guard.mjs) 与输入框左下角权限胶囊，在既有硬性 `read-only` 之上新增 `ask-risky` 高危确认档（自动放行项目内常规修改，拦截并按 60 秒倒计时默认拒绝确认高危 Shell 命令、越界写入、符号链接逃逸、子 Agent 派发与敏感凭据路径，支持按精确命令/目标范围记住本会话放行规则与一键清空；明确提示基于 Pi 工具拦截与路径校验而非 OS 级沙箱），并与 `/plan`、`/review` 只读锁及外部 ACP 模型阻断逻辑完整联动。
+- **只读权限守卫与多 Agent 能力门控**：新增共享只读守卫扩展 `permission-guard.mjs`（支持 `PI_STUDIO_FORCE_READ_ONLY`）与 Provider 能力检测；主从子 Agent 在只读模式下严格校验 `researcher` / 审查任务工具白名单，并阻止将只读子任务派发给不受 Pi 工具守卫保护的外部 ACP 通道。
+- **输入框 `↑`/`↓` 历史输入导航**：支持在输入框首行按 `↑` 连续回溯本会话发送过与跨会话保留的历史 Prompt、按 `↓` 前进并还原原有草稿，兼容中文 IME 输入法、命令/文件补全菜单及 Undo 栈保护。
+- **一等公民 `/plan` 只读规划模式**：新增 `plan-mode.mjs` 扩展与输入框上方 `PlanBanner`，在只读锁保护下调研并调用 `plan_ready`（绑定同分支 `session + leafId + planRevision` 幂等校验），支持一键「批准并执行」、原子化「转入 `/goal` 执行」或提交修改意见。
+- **分层 Split/语法高亮 Diff 与只读 `/review`**：Git 工作区差异按「已暂存 / 未暂存 / 新增文件」三层返回与切换（含跨层上下文切片展开与双栏 `lowlight` 语法高亮/行内对比），支持绑定变更层与指纹的行内批注；新增只读审查扩展 `code-review.mjs`（支持真实 Diff 注入与 `--session` 净改动包）与工作台「AI 审查」快捷按钮。
+- **侧栏会话置顶、单调未读与状态筛选**：支持「全部 / 进行中 / 未读 / 已置顶」筛选、会话置顶及基于 `<state-dir>/session-ui-state.json` 单调游标的多标签页同步未读提示（不修改原生会话 `.jsonl`，并结合窗口聚焦状态消除误标记）。
+- **允许列表外部编辑器快捷打开**：在工作台文件预览与变更头部新增一键打开按钮（严格硬编码白名单 `Antigravity`、`Cursor`、`VS Code`、`Zed`，经 `shell: false` 与 Windows Electron 直连启动并拦截全链路符号链接与敏感凭据文件）。
+- **本地优先环境诊断命令 `piw doctor`**：支持一键检查 Node.js、Pi CLI 与基线版本、PTY、守护进程带控制鉴权的构建指纹一致性、核心配置 JSON + Schema 校验、Git/编辑器与项目路径，支持 `--json` 机器可读输出与按需开启 `--network` 公网探测（含代理连通性提示，默认零外网请求且绝不输出密钥）。
+
+### 加固与修复
+
+- 权限守卫规范化 `@` 与 `file://` 路径输入前缀、检查多重定向全部目标路径，并在 `ask-risky` 下覆盖 `run_subagent` / `run_subagents`；`session_tree` 切换分支时清空本会话临时放行规则，对话框超时主动向 Pi RPC 回发 `{ cancelled: true }` 避免挂起。
+- Git 暂存区指纹改为纯只读流式 `git --no-optional-locks ls-files --stage -z`（彻底消除 `.git/index.lock` 并发竞争与大仓 `maxBuffer` 截断）；全链路路径操作启用 `--literal-pathspecs`，切换分支先校验 `refs/heads/<branch>` 防止误覆盖同名改动文件，放弃改动强制要求 `mtimeMs`/`size`。
+- 修复隔离 Worktree 内 `/fork`、`/edit-diff`、点击文件路径与 Shell PTY 绑定边界，确保隔离副本内分叉、Diff、终端与工作台 Git 提交 409 刷新均严格保持在 Worktree 目录内；保守回流同时串行持有 refs 与 index 锁，初始化脚本仅退出码为 0 时记录已批准哈希。
+- 统一分支树、Git、Worktree、权限胶囊与队列样式表至架构级设计 Token（补齐 `.btn-primary-sm` / `.btn-danger-sm` / `.btn-xs` 与浅深色边框对比度），修复权限胶囊在宽屏开启工作台时的右侧裁切与外部文本附件动态 Markdown 围栏转义。
+
 ## [0.10.8] - 2026-12-06
 
 ### 修复

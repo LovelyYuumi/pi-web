@@ -426,6 +426,14 @@ function SessionTerminal({
     }
   }, [snapshot.tuiTerminalId, snapshot.projectId, snapshot.cwd, snapshot.sessionKey, activeTerminal?.terminalId, xtermModule]);
 
+  // Rebind shell PTY when switching between a project workspace and an isolated Worktree cwd
+  useEffect(() => {
+    if (activeTerminal?.kind === "shell" && activeTerminal.cwd !== snapshot.cwd) {
+      setActiveTerminal(null);
+      ptyAutoAttemptedRef.current = "";
+    }
+  }, [activeTerminal?.kind, activeTerminal?.cwd, snapshot.cwd]);
+
   // Lazily open shell PTY when user views PTY tab and none is open yet
   useEffect(() => {
     if (!ptyVisible || !xtermModule || !project || activeTerminal || snapshot.tuiTerminalId) return;

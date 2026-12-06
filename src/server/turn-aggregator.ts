@@ -96,7 +96,7 @@ export function extractDisplayedUserText(content: unknown): string {
   return normalizeGrillMeDisplayPrompt(compactSkillPrompt(stripPiImageDimensionNotes(extractTextContent(content))));
 }
 
-function extractImagesContent(content: unknown): ImageContent[] | undefined {
+export function extractImagesContent(content: unknown): ImageContent[] | undefined {
   if (!Array.isArray(content)) return undefined;
   const images: ImageContent[] = [];
   for (const item of content) {
@@ -1527,5 +1527,66 @@ export class TurnAggregator {
     if (details.imageAborted === true) turn.assistantText = "图片生成已中断。";
     recomputeStats(turn);
     return turn;
+  }
+
+  /**
+   * Aligns existing UI turns with Pi's authoritative active branch `entries` (`get_entries`) so
+   * every persisted user turn carries its stable native `entryId` even after re-aggregation.
+   */
+  syncBranchEntries(entries: Array<Record<string, unknown>>, leafId: string | null): boolean {
+    if (!Array.isArray(entries) || entries.length === 0 || !leafId) {
+      return false;
+    }
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const entry of entries) {
+      if (entry && typeof entry.id === "string") {
+        byId.set(entry.id, entry);
+      }
+    }
+
+    const branch: Array<Record<string, unknown>> = [];
+    const seen = new Set<string>();
+    let cursor: string | null = leafId;
+    while (cursor && !seen.has(cursor)) {
+      seen.add(cursor);
+      const entry = byId.get(cursor);
+      if (!entry) break;
+      branch.push(entry);
+      cursor = typeof entry.parentId === "string" ? entry.parentId : null;
+    }
+    branch.reverse();
+
+    const userGroups: Array<{ userEntryId: string; lastEntryId: string }> = [];
+    for (const entry of branch) {
+      const id = typeof entry.id === "string" ? entry.id : "";
+      if (!id) continue;
+      const type = typeof entry.type === "string" ? entry.type : "";
+      const msg = entry.message && typeof entry.message === "object" ? (entry.message as Record<string, unknown>) : null;
+      if (type === "message" && msg?.role === "user") {
+        userGroups.push({ userEntryId: id, lastEntryId: id });
+      } else if (userGroups.length > 0 && type === "message") {
+        userGroups[userGroups.length - 1]!.lastEntryId = id;
+      }
+    }
+
+    const userTurns = this.turns.filter((t) => {
+      const k = t.userMessage.kind;
+      return k === undefined || k === "user";
+    });
+
+    let changed = false;
+    const matchedCount = Math.min(userTurns.length, userGroups.length);
+    const turnOffset = 0;
+    const groupOffset = userGroups.length - matchedCount;
+    for (let i = 0; i < matchedCount; i++) {
+      const turn = userTurns[turnOffset + i]!;
+      const group = userGroups[groupOffset + i]!;
+      if (turn.userEntryId !== group.userEntryId || turn.assistantLeafEntryId !== group.lastEntryId) {
+        turn.userEntryId = group.userEntryId;
+        turn.assistantLeafEntryId = group.lastEntryId;
+        changed = true;
+      }
+    }
+    return changed;
   }
 }

@@ -7,6 +7,8 @@ export const GOAL_MAX_ROUNDS_LIMIT = 100;
 export const EXPORT_COMMAND = "/export";
 export const AGENT_COMMAND = "/agent";
 export const TEAM_COMMAND = "/team";
+export const PLAN_COMMAND = "/plan";
+export const REVIEW_COMMAND = "/review";
 
 export function imageCommand(text: string): { argumentsStart: number } | undefined {
   const match = /^\s*\/generate-image(?=\s|$)[ \t]?/.exec(text);
@@ -185,6 +187,116 @@ export function teamCommand(text: string): { argumentsStart: number } | undefine
 
 export function teamCommandPrompt(text: string): string | undefined {
   const command = teamCommand(text);
+  return command ? text.slice(command.argumentsStart).trim() : undefined;
+}
+
+export function planCommand(text: string): { argumentsStart: number } | undefined {
+  const match = /^\s*\/plan(?=\s|$)[ \t]?/.exec(text);
+  return match ? { argumentsStart: match[0].length } : undefined;
+}
+
+export function planCommandPrompt(text: string): string | undefined {
+  const command = planCommand(text);
+  return command ? text.slice(command.argumentsStart).trim() : undefined;
+}
+
+export interface ParsedPlanInvocation {
+  action: "start" | "stop" | "status" | "approve";
+  topic: string;
+  revision?: number;
+  leafId?: string;
+  sessionId?: string;
+  noRun?: boolean;
+  goal?: boolean;
+}
+
+/**
+ * Parses `/plan <topic>`, `/plan stop|cancel|--cancel|exit`, `/plan status`, or
+ * `/plan approve --rev N [--leaf ID] [--session ID] [--no-run] [--goal]`.
+ */
+export function parsePlanInvocation(text: string): ParsedPlanInvocation | undefined {
+  const args = planCommandPrompt(text);
+  if (args === undefined) return undefined;
+
+  const trimmed = args.trim();
+  if (/^(?:stop|cancel|--cancel|exit)$/i.test(trimmed)) {
+    return { action: "stop", topic: "" };
+  }
+  if (/^status$/i.test(trimmed)) {
+    return { action: "status", topic: "" };
+  }
+
+  const approveMatch = /^approve(?=\s|$)(.*)$/i.exec(trimmed);
+  if (approveMatch) {
+    const rest = approveMatch[1]?.trim() ?? "";
+    const tokens = rest ? rest.split(/\s+/) : [];
+    let revision: number | undefined;
+    let leafId: string | undefined;
+    let sessionId: string | undefined;
+    let noRun = false;
+    let goal = false;
+
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (token === "--no-run") {
+        noRun = true;
+        continue;
+      }
+      if (token === "--goal") {
+        goal = true;
+        continue;
+      }
+      if ((token === "--rev" || token === "-r") && tokens[i + 1]) {
+        const parsed = Number(tokens[++i]);
+        if (Number.isInteger(parsed) && parsed > 0) revision = parsed;
+        continue;
+      }
+      if (token.startsWith("--rev=")) {
+        const parsed = Number(token.slice("--rev=".length));
+        if (Number.isInteger(parsed) && parsed > 0) revision = parsed;
+        continue;
+      }
+      if (token === "--leaf" && tokens[i + 1]) {
+        leafId = tokens[++i];
+        continue;
+      }
+      if (token.startsWith("--leaf=")) {
+        leafId = token.slice("--leaf=".length) || undefined;
+        continue;
+      }
+      if (token === "--session" && tokens[i + 1]) {
+        sessionId = tokens[++i];
+        continue;
+      }
+      if (token.startsWith("--session=")) {
+        sessionId = token.slice("--session=".length) || undefined;
+      }
+    }
+
+    return {
+      action: "approve",
+      topic: "",
+      ...(revision !== undefined ? { revision } : {}),
+      ...(leafId ? { leafId } : {}),
+      ...(sessionId ? { sessionId } : {}),
+      ...(noRun ? { noRun: true } : {}),
+      ...(goal ? { goal: true } : {})
+    };
+  }
+
+  return {
+    action: "start",
+    topic: trimmed
+  };
+}
+
+export function reviewCommand(text: string): { argumentsStart: number } | undefined {
+  const match = /^\s*\/review(?=\s|$)[ \t]?/.exec(text);
+  return match ? { argumentsStart: match[0].length } : undefined;
+}
+
+export function reviewCommandPrompt(text: string): string | undefined {
+  const command = reviewCommand(text);
   return command ? text.slice(command.argumentsStart).trim() : undefined;
 }
 

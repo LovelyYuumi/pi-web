@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 
 export const WORKBENCH_OPEN_KEY = "pi-web-workbench-open";
-const DRAWER_QUERY = "(max-width: 1180px)";
+const DRAWER_QUERY = "(max-width: 1100px)";
 const PHONE_QUERY = "(max-width: 760px)";
 
 function useMediaQuery(query: string) {

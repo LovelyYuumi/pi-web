@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pi Studio · 空会话（输入框居中）</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<script src="mock.js"></script>
+<style>
+  .picker-wrap { position: relative; }
+  /* In centered hero state, open model popover downward so it never covers the hero title */
+  .model-pop { position: absolute; left: 0; top: calc(100% + 8px); width: 22rem; padding: 0; z-index: var(--z-popover); display: none; }
+  html.show-picker .model-pop { display: block; }
+  .mp-search { padding: var(--space-2); border-bottom: 1px solid var(--line); }
+  .mp-list { padding: var(--space-1); max-height: 17rem; overflow: auto; }
+  .mp-item { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: center; padding: var(--space-1-5) var(--space-2-5); border-radius: var(--radius-sm); }
+  .mp-item:hover, .mp-item.is-active { background: var(--surface); }
+  .mp-item .n { font-weight: var(--weight-medium); }
+  .mp-item .p { font-size: var(--text-xs); color: var(--ink-3); }
+  .mp-item .caps { display: flex; align-items: center; gap: var(--space-1-5); color: var(--ink-3); }
+  .mp-foot { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2-5); border-top: 1px solid var(--line); background: var(--rail); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+  .mp-foot .grow { flex: 1; }
+</style>
+</head>
+<body>
+<script>if (new URLSearchParams(location.search).get("picker")) document.documentElement.classList.add("show-picker");</script>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">π</span><span class="brand-name">Pi Studio</span>
+      <button class="icon-btn icon-btn-sm" aria-label="收起侧栏"><svg class="i"><use href="#i-panel-left"/></svg></button>
+    </div>
+    <div class="sb-actions">
+      <button class="sb-new"><svg class="i"><use href="#i-plus"/></svg>新建会话<span class="kbd">⌥⌘N</span></button>
+      <div class="search"><svg class="i i-sm"><use href="#i-search"/></svg><span>搜索会话</span><span class="kbd">⇧⌘F</span></div>
+    </div>
+    <div class="sb-filter"><div class="seg seg-block"><button aria-pressed="true">全部</button><button>进行中</button><button>未读</button><button>已置顶</button></div></div>
+    <nav class="sb-tree">
+      <div class="sb-group">
+        <div class="sb-group-head"><svg class="i i-sm"><use href="#i-chev-down"/></svg>pi-web<span class="count">6</span><button class="icon-btn icon-btn-xs" aria-label="在此项目新建会话"><svg class="i"><use href="#i-plus"/></svg></button></div>
+        <a class="sb-item is-active"><span class="t">新会话</span></a>
+        <a class="sb-item"><span class="dot dot-run"></span><span class="t">重构工作台 Diff 组件</span><span class="when">运行中</span></a>
+        <a class="sb-item"><span class="t">把 3 个 Gemini 模型上下文设为 500K</span><span class="when">1 天</span></a>
+        <a class="sb-item"><span class="dot dot-wait"></span><span class="t">分析三个 GitHub 项目的差异</span><span class="when">2 天</span></a>
+        <a class="sb-item"><span class="t">修复 Windows 8.3 短路径</span><span class="when">3 天</span></a>
+      </div>
+      <div class="sb-group">
+        <div class="sb-group-head"><svg class="i i-sm"><use href="#i-chev-right"/></svg>pvz-game<span class="count">12</span></div>
+      </div>
+    </nav>
+    <div class="sb-foot">
+      <button class="btn btn-ghost btn-sm"><svg class="i"><use href="#i-settings"/></svg>设置</button>
+      <button class="icon-btn icon-btn-sm" aria-label="更多"><svg class="i"><use href="#i-more"/></svg></button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="header">
+      <div class="crumb"><span class="proj"><svg class="i i-sm"><use href="#i-folder"/></svg>pi-web</span><span class="sep">/</span><span class="title">新会话</span></div>
+      <div class="grow"></div>
+      <button class="status-pill" aria-label="额度与服务状态"><span class="dot dot-active"></span>额度 56%<span class="meter"><i style="width:56%"></i></span></button>
+      <span class="vsep"></span>
+      <button class="icon-btn" aria-label="打开工作台"><svg class="i"><use href="#i-panel-right"/></svg></button>
+    </header>
+
+    <section class="stream">
+      <div class="hero">
+        <div class="hero-inner">
+          <h1 class="hero-title">在 pi-web 中，想做点什么？</h1>
+          <p class="hero-sub">描述任务，Pi 会读代码、改文件、跑命令。所有改动都可以在工作台里核对和撤销。</p>
+
+          <div class="composer">
+            <div class="composer-input">描述任务，或输入 / 查找命令、@ 引用文件…</div>
+            <div class="composer-bar">
+              <button class="icon-btn icon-btn-sm" aria-label="添加附件"><svg class="i"><use href="#i-clip"/></svg></button>
+              <button class="chip"><svg class="i i-sm"><use href="#i-slash"/></svg>命令</button>
+              <span class="vsep"></span>
+              <div class="picker-wrap">
+                <button class="chip"><span class="model">DeepSeek V4.1 Flash</span><span class="sub">· 高</span><svg class="i i-sm"><use href="#i-chev-down"/></svg></button>
+                <div class="popover model-pop" role="listbox" aria-label="选择模型">
+                  <div class="mp-search"><div class="search"><svg class="i i-sm"><use href="#i-search"/></svg><span>搜索模型或 Provider</span></div></div>
+                  <div class="mp-list">
+                    <div class="menu-label">常用</div>
+                    <div class="mp-item is-active"><div><div class="n">DeepSeek V4.1 Flash</div><div class="p">deepseek · 128K</div></div><div class="caps"><svg class="i i-sm"><use href="#i-check"/></svg></div></div>
+                    <div class="mp-item"><div><div class="n">Claude Opus 5.5</div><div class="p">anthropic · 1M</div></div><div class="caps"><svg class="i i-sm"><use href="#i-image"/></svg></div></div>
+                    <div class="mp-item"><div><div class="n">Gemini 4 Neon</div><div class="p">antigravity-acp · 500K</div></div><div class="caps"><svg class="i i-sm"><use href="#i-image"/></svg></div></div>
+                    <div class="mp-item"><div><div class="n">GPT-6 Codex</div><div class="p">openai · 400K</div></div><div class="caps"></div></div>
+                  </div>
+                  <div class="mp-foot"><span class="faint" style="font-size:var(--text-xs)">思考强度</span><div class="seg"><button>低</button><button aria-pressed="true">高</button><button>最大</button></div><span class="grow"></span><button class="btn btn-ghost btn-xs">管理模型</button></div>
+                </div>
+              </div>
+              <button class="chip"><svg class="i i-sm"><use href="#i-shield"/></svg>标准</button>
+              <span class="grow"></span>
+              <button class="send" disabled aria-label="发送"><svg class="i"><use href="#i-send"/></svg></button>
+            </div>
+          </div>
+
+          <div class="starters">
+            <button class="starter"><span class="k"><svg class="i i-sm"><use href="#i-branch"/></svg>未提交的改动</span><span class="v">审查 3 个文件的改动</span></button>
+            <button class="starter"><span class="k"><svg class="i i-sm"><use href="#i-history"/></svg>继续上次</span><span class="v">重构工作台 Diff 组件</span></button>
+            <button class="starter"><span class="k"><svg class="i i-sm"><use href="#i-file"/></svg>最近编辑</span><span class="v">src/server/git-delivery.ts</span></button>
+          </div>
+          <div class="hero-hints">
+            <span><span class="kbd">⌘K</span>命令面板</span>
+            <span><span class="kbd">@</span>引用文件</span>
+            <span><span class="kbd">/</span>斜杠命令</span>
+            <span><span class="kbd">↑</span>上一条输入</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</body>
+</html>

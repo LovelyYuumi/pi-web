@@ -176,6 +176,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "全局五域 ⌘K 命令面板、Hunk 暂存/Push/PR、原子 Checkpoint 与定时巡检",
             text: "按 ⌘K（Ctrl+K）打开全局五域命令面板，即时检索会话、项目、增量索引文件（⇧Enter 直接插入 @引用）、斜杠命令与设置操作；按 ⇧⌘F（Shift+Ctrl+F）聚焦侧栏过滤。Git 差异支持单 Hunk 精准暂存/取消暂存、基于已暂存 Diff（脱敏并标注模型来源）的 AI 提交说明起草，以及非强制 Push 与防重复 GitHub PR 交付。历史提问操作栏支持真原子联合 Checkpoint 回退（从活跃叶节点连续倒序回滚文件与对话节点，100% 预检通过才写盘并自动补偿）；侧栏底部时钟入口或 ⌘K 可管理仅限只读或隔离 Worktree 的 Cron 定时自治巡检并查看 Markdown 报告。"
+          },
+          {
+            title: "安静的仪器（v3 设计系统）：空态居中、工作轨迹与响应式抽屉",
+            text: "新建空会话时输入框默认垂直居中并附带 3 张项目感知快捷起步卡，模型选择器自动向下展开不遮挡标题；发出首条消息后输入框平滑停靠至底部。每轮工具调用与思考摘要升级为「工作轨迹（Work Trace）」，以顶部彩色微条形图与左侧垂直时间线主干清晰呈现读/写/命令节奏。顶栏收敛为 5 个高频槽位（次要入口统一收进「⋯」菜单），窄屏与平板宽度（≤ 1100px）下工作台自动转为右侧覆盖式抽屉，4 套调色板（青瓷 / 蓝晒 / 琥珀 / 鸢尾）× 浅深双色与 3 档密度同步适配全站。"
           }
         ]
       },
@@ -465,7 +469,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Appearance, Models, Auth & Core Settings",
-            text: "Customize theme and typography under Appearance; manage default models, OAuth/API keys, and models.json custom endpoints under Models & Auth; and tune built-in tools, Codemode, compaction, retries, and proxy under Core Settings (with a Schema-validated JSON toggle)."
+            text: "Customize theme, 4 architectural palettes (Jade / Blueprint / Amber / Iris × Light & Dark), typography, and 3 UI density tiers under Appearance; manage default models, OAuth/API keys, and models.json custom endpoints under Models & Auth; and tune built-in tools, Codemode, compaction, retries, and proxy under Core Settings (with a Schema-validated JSON toggle). New empty chats open with a centered hero composer (smart downward model picker) that docks smoothly on first send, while each turn renders a color-coded Work Trace sparkline and timeline spine."
           },
           {
             title: "Project Trust Audit & Context Chain (Safe Global Symlinks)",

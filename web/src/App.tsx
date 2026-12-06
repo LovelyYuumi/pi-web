@@ -31,7 +31,7 @@ import { Composer } from "./components/Composer";
 import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
+import { AlertIcon, ArchiveIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
@@ -132,7 +132,7 @@ import {
   unloadSession
 } from "./lib/api";
 import { workspaceFile } from "@shared/workspace-path";
-import { matchAppShortcut } from "./lib/shortcuts";
+import { formatShortcutHint, matchAppShortcut } from "./lib/shortcuts";
 import { applySessionSnapshot } from "./lib/session-updates";
 import { SessionViewStore } from "./lib/session-view-store";
 import { deriveSessionFileChanges } from "./lib/turn-file-ui";
@@ -743,7 +743,7 @@ export function App() {
       const target = e.target as HTMLElement | null;
       const isInsideTerminal = Boolean(target?.closest(".terminal-host"));
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (workspaceView === "chat" && phoneLayout && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
+      if (workspaceView === "chat" && (phoneLayout || sidebarIsDrawer) && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
           !document.querySelector("dialog[open]:not(.askq-dock)") && !target?.matches("input, textarea")) {
         e.preventDefault();
         if (confirmDiscardWorkbenchEdits()) setWorkbenchOpen(false);
@@ -2567,6 +2567,7 @@ export function App() {
         onOpenAutomations={() => setAutomationsOpen(true)}
         activeAutomationRuns={activeAutomationRuns}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
         onCloseMobileSidebar={closeDrawer}
       />
 
@@ -2603,7 +2604,7 @@ export function App() {
         />
       ) : null}
 
-      <main class="main-pane">
+      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId ? " is-empty-hero" : ""}`}>
         <HeaderBar
           key={snapshot.sessionKey}
           project={currentProject}
@@ -3033,11 +3034,80 @@ export function App() {
           }}
           onOpenModelSettings={() => openConfigPanel("models")}
           onPreviewImages={openImageLightbox}
+          emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId}
         />
+
+        {snapshot.turns.length === 0 && !snapshot.tuiTerminalId ? (() => {
+          const projectSessions = sessionsByProject[currentProjectId] || [];
+          const recentOther = projectSessions.find((s) =>
+            snapshot.sessionFile ? s.filePath !== snapshot.sessionFile : s.activeSessionKey !== snapshot.sessionKey
+          );
+          const injectStarter = (text: string) => {
+            setExternalDraft({
+              sessionKey: snapshot.sessionKey,
+              text,
+              seq: ++draftSeqRef.current
+            });
+          };
+          return (
+            <div class="empty-hero-below">
+              <div class="empty-hero-below-inner">
+                <div class="hero-starters">
+                  <button
+                    type="button"
+                    class="hero-starter"
+                    onClick={() => injectStarter(uiText("请查看当前仓库的 Git 状态与改动，帮我审查代码质量与潜在风险。"))}
+                  >
+                    <span class="hero-starter-k"><GitBranchIcon size={13} />{uiText("审查改动")}</span>
+                    <span class="hero-starter-v">{uiText("检查当前分支的未提交变更")}</span>
+                  </button>
+                  {recentOther ? (
+                    <button
+                      type="button"
+                      class="hero-starter"
+                      onClick={() => void handleResumeSession(currentProjectId, recentOther)}
+                    >
+                      <span class="hero-starter-k"><ClockIcon size={13} />{uiText("继续上次")}</span>
+                      <span class="hero-starter-v">{recentOther.name || recentOther.firstMessage || uiText("未命名会话")}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      class="hero-starter"
+                      onClick={() => injectStarter(uiText("请快速浏览当前项目结构，总结核心模块、入口文件与构建命令。"))}
+                    >
+                      <span class="hero-starter-k"><FileCodeIcon size={13} />{uiText("了解项目")}</span>
+                      <span class="hero-starter-v">{uiText("梳理模块架构与关键入口")}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    class="hero-starter"
+                    onClick={() => injectStarter(uiText("请运行当前项目的类型检查与测试，如有失败请帮我定位原因。"))}
+                  >
+                    <span class="hero-starter-k"><FileCodeIcon size={13} />{uiText("检查构建")}</span>
+                    <span class="hero-starter-v">{uiText("运行类型检查与测试套件")}</span>
+                  </button>
+                </div>
+                <div class="hero-hints" aria-hidden="true">
+                  <span><kbd class="ui-kbd">{formatShortcutHint("command_palette")}</kbd>{uiText("命令面板")}</span>
+                  <span><kbd class="ui-kbd">@</kbd>{uiText("引用文件")}</span>
+                  <span><kbd class="ui-kbd">/</kbd>{uiText("斜杠命令")}</span>
+                  <span><kbd class="ui-kbd">↑</kbd>{uiText("上一条输入")}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })() : null}
       </main>
 
       {workbenchOpen ? (
         <>
+          <div
+            class="workbench-drawer-scrim"
+            aria-hidden="true"
+            onClick={toggleWorkbench}
+          />
           <div
             class="workbench-resizer"
             role="separator"

@@ -100,6 +100,7 @@ interface ComposerProps {
   planBanner?: ComponentChildren;
   goalBanner?: ComponentChildren;
   sessionUserPrompts?: readonly string[];
+  emptyCentered?: boolean;
 }
 
 export function Composer(props: ComposerProps) {
@@ -234,6 +235,7 @@ function SessionComposer({
   planBanner,
   goalBanner,
   sessionUserPrompts = [],
+  emptyCentered = false,
   streamingMode,
   onToggleStreamingMode
 }: ComposerProps & {
@@ -847,8 +849,39 @@ function SessionComposer({
   const hasQueuedMessages = queue.steering.length > 0 || queue.followUp.length > 0;
   const stopLabel = isStreaming || isGeneratingImage ? uiText("停止生成") : uiText("撤回队列到输入框");
 
+  const dockRef = useRef<HTMLDivElement>(null);
+  const prevCenteredRef = useRef(emptyCentered);
+  const prevDockTopRef = useRef<number | null>(null);
+
+  // Smooth FLIP dock animation when transitioning from centered empty hero -> docked active chat
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const wasCentered = prevCenteredRef.current;
+    const prevTop = prevDockTopRef.current;
+    prevCenteredRef.current = emptyCentered;
+    prevDockTopRef.current = rect.top;
+
+    if (
+      wasCentered &&
+      !emptyCentered &&
+      prevTop !== null &&
+      typeof el.animate === "function" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      const dy = prevTop - rect.top;
+      if (Math.abs(dy) > 4) {
+        el.animate(
+          [{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+          { duration: 280, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
+        );
+      }
+    }
+  }, [emptyCentered]);
+
   return (
-    <div class="composer-dock">
+    <div ref={dockRef} class={`composer-dock ${emptyCentered ? "is-centered" : ""}`}>
       <ExtensionDialogBanner dialogs={pendingDialogs} onRespond={onRespondDialog} />
 
       <div class="composer-inner">
@@ -1297,7 +1330,7 @@ function SessionComposer({
                 isStreaming={isStreaming}
                 disabled={disabled}
                 updatingContextWindow={updatingContextWindow}
-                direction="up"
+                direction={emptyCentered ? "down" : "up"}
                 onSelectModel={onChangeModel}
                 onSelectThinking={onChangeThinking}
                 onChangeContextWindow={onChangeContextWindow}

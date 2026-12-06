@@ -1,11 +1,17 @@
 import { useEffect, useState } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
 import { SafeMarkdown } from "../../lib/markdown";
-import { DirtySaveBar, PathCopyChip } from "./SettingControls";
+import { CheckIcon } from "../Icons";
+import { PathText } from "../ui";
+import { DirtySaveBar } from "./SettingControls";
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
 interface MarkdownResourceEditorProps {
   title: string;
   filePath?: string;
+  effective?: boolean;
+  exists?: boolean;
   symlinkTarget?: string;
   initialContent: string;
   saving?: boolean;
@@ -20,6 +26,8 @@ interface MarkdownResourceEditorProps {
 export function MarkdownResourceEditor({
   title,
   filePath,
+  effective,
+  exists,
   symlinkTarget,
   initialContent,
   saving = false,
@@ -42,7 +50,7 @@ export function MarkdownResourceEditor({
   }, [initialContent, filePath, readOnly, onDirtyChange]);
 
   const triggerSave = () => {
-    if (!onSave) return;
+    if (!onSave || readOnly || !dirty || saving) return;
     void Promise.resolve(onSave(content))
       .then(() => {
         setDirty(false);
@@ -53,65 +61,82 @@ export function MarkdownResourceEditor({
       });
   };
 
+  const lineCount = content ? content.split(/\r?\n/).length : 0;
+  const statusDot = dirty ? "ui-dot-wait" : effective ? "ui-dot-active" : exists === false ? "ui-dot-off" : "ui-dot-active";
+  const statusLabel = readOnly && readOnlyReason
+    ? readOnlyReason
+    : dirty
+      ? uiText("未保存")
+      : effective
+        ? uiText("生效中")
+        : exists === false
+          ? uiText("未创建")
+          : uiText("已保存");
+
   return (
-    <div class={embedded ? "cfg-detail-pane" : "cfg-editor-card"} style={embedded ? { height: "100%" } : undefined}>
-      <div class={embedded ? "cfg-detail-head" : "cfg-section-head"}>
-        <div class={embedded ? "cfg-detail-head-main" : undefined}>
-          <div class="cfg-detail-title-row">
-            <h4 class="cfg-detail-title">{title}</h4>
-            {readOnly && readOnlyReason ? (
-              <span class="cfg-origin-pill">{readOnlyReason}</span>
-            ) : (
-              <span class={`cfg-origin-pill ${dirty ? "is-warn" : ""}`}>
-                {dirty ? uiText("已修改（{0} 字符）", content.length) : uiText("内容已同步")}
-              </span>
-            )}
+    <div
+      class={embedded ? "cfg-editor-pane" : "cfg-editor-card"}
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          e.stopPropagation();
+          triggerSave();
+        }
+      }}
+    >
+      <div class="cfg-editor-head">
+        <div class="cfg-editor-head-main">
+          <div class="cfg-editor-title-row">
+            <h4 class="cfg-editor-title">{title}</h4>
+            <span class="ui-status">
+              <span class={`ui-dot ${statusDot}`} aria-hidden="true" />
+              <span>{statusLabel}</span>
+            </span>
           </div>
-          {filePath ? <PathCopyChip path={filePath} /> : null}
+          {filePath ? <PathText path={filePath} maxChars={62} copyable /> : null}
           {symlinkTarget ? (
             <div
               class="cfg-symlink-target-row"
               title={uiText("当前为符号链接；保存将原子写入真实目标文件并保留软链本身")}
             >
-              <span class="cfg-origin-pill">{uiText("软链 →")}</span>
-              <PathCopyChip path={symlinkTarget} />
+              <span class="faint" style={{ fontSize: "var(--text-xs)" }}>{uiText("软链 →")}</span>
+              <PathText path={symlinkTarget} maxChars={52} copyable />
             </div>
           ) : null}
         </div>
 
-        <div class="cfg-detail-actions">
-          <div class="cfg-mode-toggle" role="group" aria-label={uiText("上下文文档视图")}>
-            <button
-              type="button"
-              class={`cfg-mode-btn ${viewMode === "edit" ? "is-active" : ""}`}
-              onClick={() => setViewMode("edit")}
-            >
-              {readOnly ? uiText("查看源码") : uiText("编辑源码")}
-            </button>
-            <button
-              type="button"
-              class={`cfg-mode-btn ${viewMode === "preview" ? "is-active" : ""}`}
-              onClick={() => setViewMode("preview")}
-            >
-              {uiText("渲染预览")}
-            </button>
-          </div>
+        <div class="ui-seg" role="group" aria-label={uiText("上下文文档视图")}>
+          <button
+            type="button"
+            class="ui-seg-btn"
+            aria-pressed={viewMode === "edit"}
+            onClick={() => setViewMode("edit")}
+          >
+            {readOnly ? uiText("源码") : uiText("编辑")}
+          </button>
+          <button
+            type="button"
+            class="ui-seg-btn"
+            aria-pressed={viewMode === "preview"}
+            onClick={() => setViewMode("preview")}
+          >
+            {uiText("预览")}
+          </button>
         </div>
       </div>
 
-      <div class={embedded ? "cfg-detail-body" : undefined} style={!embedded ? { display: "flex", flexDirection: "column", gap: "14px" } : undefined}>
+      <div class="cfg-editor-body">
         {viewMode === "preview" ? (
           <div class="cfg-md-preview">
             {content.trim() ? (
               <SafeMarkdown text={content} />
             ) : (
-              <span class="cfg-field-hint">{placeholder || uiText("当前文件为空，切换到编辑源码即可开始撰写。")}</span>
+              <span class="cfg-field-hint">{placeholder || uiText("当前文件为空，切换到编辑即可开始撰写。")}</span>
             )}
           </div>
         ) : (
           <textarea
-            class="cfg-code-editor"
-            style={embedded ? { flex: "1 1 auto", minHeight: "320px" } : undefined}
+            class="cfg-code-editor cfg-editor-textarea"
             readOnly={readOnly}
             value={content}
             placeholder={placeholder}
@@ -125,7 +150,7 @@ export function MarkdownResourceEditor({
       </div>
 
       {!readOnly && onSave && dirty ? (
-        <div class={embedded ? "cfg-detail-foot" : undefined}>
+        <div class="cfg-detail-foot">
           <DirtySaveBar
             dirtyCount={1}
             scopeText={title}
@@ -139,7 +164,21 @@ export function MarkdownResourceEditor({
             onSave={triggerSave}
           />
         </div>
-      ) : null}
+      ) : (
+        <div class="cfg-editor-foot">
+          <span class="ui-status">
+            <CheckIcon size={12} class="cfg-editor-saved-icon" />
+            <span>{dirty ? uiText("有未保存修改") : uiText("已保存")}</span>
+          </span>
+          <span class="num">{uiText("Markdown · {0} 行", lineCount)}</span>
+          <span class="cfg-editor-foot-grow" />
+          {!readOnly && onSave ? (
+            <span class="cfg-editor-shortcut">
+              <kbd class="ui-kbd">{IS_MAC ? "⌘S" : "Ctrl+S"}</kbd> {uiText("保存")}
+            </span>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

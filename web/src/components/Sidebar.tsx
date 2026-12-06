@@ -21,6 +21,7 @@ import {
   RefreshIcon,
   SearchIcon,
   FolderTreeIcon,
+  SidebarIcon,
   SlidersIcon
 } from "./Icons";
 import "../styles/sidebar-filters.css";
@@ -56,6 +57,7 @@ interface SidebarProps {
   onOpenAutomations?: () => void;
   activeAutomationRuns?: number;
   onOpenShortcuts: () => void;
+  onToggleSidebar?: () => void;
   onCloseMobileSidebar: () => void;
 }
 
@@ -112,6 +114,7 @@ export function Sidebar({
   onOpenAutomations,
   activeAutomationRuns = 0,
   onOpenShortcuts,
+  onToggleSidebar,
   onCloseMobileSidebar
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -279,6 +282,17 @@ export function Sidebar({
             </span>
             <span>Pi Studio</span>
           </div>
+          {!drawer && onToggleSidebar ? (
+            <button
+              type="button"
+              class="ui-icon-btn ui-icon-btn-sm sidebar-collapse-btn"
+              onClick={onToggleSidebar}
+              data-tooltip={uiText("收起侧栏 ({0})", formatShortcutHint("toggle_sidebar"))}
+              aria-label={uiText("收起侧栏")}
+            >
+              <SidebarIcon size={15} />
+            </button>
+          ) : null}
           <button
             type="button"
             class="btn-ghost mobile-sidebar-close"
@@ -622,7 +636,7 @@ export function Sidebar({
       <div class="sidebar-footer">
         <button
           type="button"
-          class="footer-pill-btn"
+          class="ui-btn ui-btn-ghost ui-btn-sm sidebar-settings-btn"
           onClick={(event) => onOpenSettings(event.currentTarget)}
           data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
         >
@@ -630,22 +644,10 @@ export function Sidebar({
           <span>{uiText("设置")}</span>
         </button>
 
-        <a
-          class="footer-pill-btn"
-          href="/guide.html"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={uiText("使用指南（在新标签页打开）")}
-          data-tooltip={uiText("使用指南（在新标签页打开）")}
-        >
-          <BookOpenIcon size={14} />
-          <span>{uiText("使用指南")}</span>
-        </a>
-
         {onOpenAutomations ? (
           <button
             type="button"
-            class="footer-pill-icon-btn"
+            class="ui-icon-btn ui-icon-btn-sm"
             style={{ position: "relative" }}
             onClick={onOpenAutomations}
             data-tooltip={
@@ -662,13 +664,24 @@ export function Sidebar({
 
         <button
           type="button"
-          class="footer-pill-icon-btn"
+          class="ui-icon-btn ui-icon-btn-sm"
           onClick={onOpenShortcuts}
-          data-tooltip={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
+          data-tooltip={uiText("键盘快捷键 ({0})", shortcutsHint)}
           aria-label={uiText("查看键盘快捷键 ({0})", shortcutsHint)}
         >
           <KeyboardIcon size={14} />
         </button>
+
+        <a
+          class="ui-icon-btn ui-icon-btn-sm"
+          href="/guide.html"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={uiText("使用指南（在新标签页打开）")}
+          data-tooltip={uiText("使用指南")}
+        >
+          <BookOpenIcon size={14} />
+        </a>
       </div>
     </nav>
   );

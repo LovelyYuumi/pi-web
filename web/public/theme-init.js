@@ -38,6 +38,7 @@
     var fontSize = localStorage.getItem("pi-web-font-size");
     if (fontSize === "compact" || fontSize === "comfortable") {
       root.dataset.fontSize = fontSize;
+      root.dataset.density = fontSize;
     }
   } catch (e) {
     // Ignore storage restriction

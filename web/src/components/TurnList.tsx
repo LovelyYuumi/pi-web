@@ -4,7 +4,6 @@ import { uiText } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, TurnFileChangeSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
-import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import type { AnswerLink } from "../lib/answer-links";
@@ -161,8 +160,6 @@ export function TurnList({
   const jumpSeqRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
-  const [railAllowed, setRailAllowed] = useState(true);
-  const [activeTurnId, setActiveTurnId] = useState<string>("");
   const [highlightedTurnId, setHighlightedTurnId] = useState<string>("");
 
   const syncScrollBottom = useCallback((el: HTMLElement) => {
@@ -173,27 +170,6 @@ export function TurnList({
       clientHeight: el.clientHeight
     };
   }, []);
-
-  const syncActiveTurn = () => {
-    const el = scrollRef.current;
-    if (!el || !railAllowed || turns.length < 2) return;
-    if (nearBottomRef.current) {
-      setActiveTurnId(turns[turns.length - 1]!.id);
-      return;
-    }
-    const anchorY = el.getBoundingClientRect().top + Math.min(180, el.clientHeight * 0.35);
-    const cards = el.firstElementChild?.children;
-    if (!cards?.length) return;
-    // Turn cards follow document order. Find the last card starting above the reading line.
-    let low = 0;
-    let high = cards.length - 1;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      if (cards[mid]!.getBoundingClientRect().top <= anchorY) low = mid;
-      else high = mid - 1;
-    }
-    setActiveTurnId(turns[low]!.id);
-  };
 
   const checkNearBottom = () => {
     const el = scrollRef.current;
@@ -206,7 +182,6 @@ export function TurnList({
       syncScrollBottom(el);
       nearBottomRef.current = true;
       setShowJumpBtn(false);
-      syncActiveTurn();
       return;
     }
     const isNear = distance <= 72;
@@ -221,7 +196,6 @@ export function TurnList({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight
     };
-    syncActiveTurn();
   };
 
   useLayoutEffect(() => {
@@ -264,19 +238,6 @@ export function TurnList({
   }, [scrollToBottomSeq, syncScrollBottom]);
 
   useEffect(() => {
-    const wrap = wrapRef.current;
-    if (!wrap || typeof ResizeObserver === "undefined") return;
-    const updateWidth = (w: number) => setRailAllowed(w >= 720);
-    updateWidth(wrap.clientWidth);
-    const ro = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) updateWidth(entry.contentRect.width);
-    });
-    ro.observe(wrap);
-    return () => ro.disconnect();
-  }, []);
-
-  useEffect(() => {
     return () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
@@ -314,9 +275,6 @@ export function TurnList({
       syncScrollBottom(el);
       nearBottomRef.current = true;
       setShowJumpBtn(false);
-      setActiveTurnId(lastTurn.id);
-    } else if (!activeTurnId) {
-      setActiveTurnId(lastTurn.id);
     }
   }, [turns.length, lastTurn?.id, syncScrollBottom, needsScrollFallback ? lastTurn : null]);
 
@@ -329,7 +287,6 @@ export function TurnList({
     userScrolledUpRef.current = false;
     sendPinUntilRef.current = 0;
     setShowJumpBtn(false);
-    if (lastTurn) setActiveTurnId(lastTurn.id);
     const targetTop = el.scrollHeight - el.clientHeight;
     await scrollToAsync(el, targetTop);
     if (seq !== jumpSeqRef.current) return;
@@ -360,7 +317,6 @@ export function TurnList({
     userScrolledUpRef.current = true;
     sendPinUntilRef.current = 0;
     setShowJumpBtn(true);
-    setActiveTurnId(turnId);
 
     const computeTop = (node: HTMLElement) => {
       const elRect = el.getBoundingClientRect();
@@ -389,7 +345,6 @@ export function TurnList({
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottomRef.current = distance <= 72;
     setShowJumpBtn(!nearBottomRef.current);
-    setActiveTurnId(turnId);
 
     setHighlightedTurnId(turnId);
     if (highlightTimerRef.current !== null) {
@@ -408,28 +363,49 @@ export function TurnList({
     }
   }, [searchJump, sessionKey, jumpToTurn, onSearchJumpConsumed]);
 
+  // Alt+ArrowUp / Alt+ArrowDown (⌥↑ / ⌥↓) jump between conversation turns (docs/design/03-pages.md §3.3)
+  useEffect(() => {
+    if (turns.length < 2) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable='true'], .terminal-host, dialog[open]")) return;
+      const el = scrollRef.current;
+      if (!el) return;
+      const anchorY = el.getBoundingClientRect().top + 96;
+      const cards = Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]"));
+      if (cards.length === 0) return;
+      let currentIdx = 0;
+      for (let i = 0; i < cards.length; i++) {
+        if (cards[i]!.getBoundingClientRect().top <= anchorY) currentIdx = i;
+      }
+      const nextIdx = e.key === "ArrowUp"
+        ? Math.max(0, currentIdx - 1)
+        : Math.min(cards.length - 1, currentIdx + 1);
+      const nextId = cards[nextIdx]?.dataset.turnId;
+      if (nextId) {
+        e.preventDefault();
+        void jumpToTurn(nextId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [turns.length, jumpToTurn]);
+
   const expandForKeyboard = (id: string) => {
     flushSync(() => hydrate([id]));
     focusCard(id);
   };
 
   const deferCutoff = Math.max(0, turns.length - 6);
-  const showRail = railAllowed && turns.length >= 2;
-  const [emptyPromptBefore = "", emptyPromptAfter = ""] = uiText("想在 {0} 中处理什么？", "\u0000").split("\u0000");
+  const [emptyPromptBefore = "", emptyPromptAfter = ""] = uiText("在 {0} 中，想做点什么？", "\u0000").split("\u0000");
 
   return (
     <div
       ref={wrapRef}
-      class={`feed-wrap ${showRail ? "has-conv-rail" : ""} ${hasExpandedOverview ? "has-overview-card" : ""}`}
+      class={`feed-wrap ${hasExpandedOverview ? "has-overview-card" : ""}`}
     >
-      {showRail ? (
-        <ConversationRail
-          sessionView={sessionView}
-          activeTurnId={activeTurnId || (lastTurn?.id ?? "")}
-          onJumpToTurn={jumpToTurn}
-        />
-      ) : null}
-
       {overviewSlot}
 
       <div
@@ -457,22 +433,14 @@ export function TurnList({
         <div class="feed-column">
           {turns.length === 0 ? (
             <section class="empty-hero" aria-labelledby="workspace-title">
-              <span class="empty-hero-mark" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M2.5 4.25h11M5.75 4.25v6.85c0 .9-.35 1.65-1.15 2.15M10.25 4.25v6.65c0 1.25.55 1.85 1.55 1.85.45 0 .85-.12 1.15-.32"
-                    stroke="currentColor"
-                    stroke-width="1.65"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
-                </svg>
-              </span>
               <h1 id="workspace-title" class="empty-hero-title">
                 {emptyPromptBefore}
-                <span class="empty-hero-project" data-tooltip={cwd}>{projectName}</span>
+                <span data-tooltip={cwd}>{projectName}</span>
                 {emptyPromptAfter}
               </h1>
+              <p class="empty-hero-sub">
+                {uiText("描述任务，Pi 会读代码、改文件、跑命令。所有改动都可以在工作台里核对和撤销。")}
+              </p>
             </section>
           ) : (
             turns.map((turn, idx) => deferHistory && idx < deferCutoff && !hydrated.has(turn.id) ? (
@@ -513,6 +481,8 @@ export function TurnList({
           )}
         </div>
       </div>
+
+      {turns.length > 0 ? <div class="feed-fade-band" aria-hidden="true" /> : null}
 
       {showJumpBtn ? (
         <button type="button" class="scroll-latest-btn" onClick={scrollToLatest}>{uiText("↓ 回到最新")}</button>

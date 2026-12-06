@@ -6,7 +6,7 @@ import type {
   ProviderQuotasPayload,
   ProviderQuotaWindow
 } from "@shared/types";
-import { ActivityIcon, ChevronRightIcon, RefreshIcon } from "./Icons";
+import { ChevronRightIcon, RefreshIcon } from "./Icons";
 
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return "0";
@@ -251,17 +251,21 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
 interface QuotaPopoverProps {
   quotas: ProviderQuotasPayload | null;
   loading: boolean;
+  connectionState?: "connecting" | "connected" | "disconnected";
   onEnsureFresh: () => void;
   onRefresh: () => void;
   onOpenProviderSettings: () => void;
+  onOpenServiceDialog?: () => void;
 }
 
 export function QuotaPopover({
   quotas,
   loading,
+  connectionState = "connected",
   onEnsureFresh,
   onRefresh,
-  onOpenProviderSettings
+  onOpenProviderSettings,
+  onOpenServiceDialog
 }: QuotaPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -321,6 +325,18 @@ export function QuotaPopover({
 
   const hasAnyProvider = Boolean(quotas && (quotas.live.length > 0 || quotas.localOnly.length > 0));
 
+  const statusDotClass =
+    connectionState === "disconnected"
+      ? "ui-dot ui-dot-error"
+      : connectionState === "connecting"
+        ? "ui-dot ui-dot-wait"
+        : pillTone === "is-danger"
+          ? "ui-dot ui-dot-error"
+          : pillTone === "is-warn"
+            ? "ui-dot ui-dot-wait"
+            : "ui-dot ui-dot-active";
+  const meterPct = lowest !== undefined ? Math.max(0, Math.min(100, lowest)) : null;
+
   return (
     <div ref={wrapRef} class="header-quota-wrap">
       <button
@@ -331,9 +347,14 @@ export function QuotaPopover({
         onClick={() => setOpen((v) => !v)}
         data-tooltip={pillTooltip}
       >
-        <ActivityIcon size={13} />
+        <span class={statusDotClass} aria-hidden="true" />
         <span class="header-quota-title">{uiText("额度")}</span>
-        <span class="header-quota-val mono">{pillBadgeText}</span>
+        <span class="header-quota-val num">{pillBadgeText}</span>
+        {meterPct !== null ? (
+          <span class={`header-quota-meter ${pillTone}`} aria-hidden="true">
+            <i style={{ width: `${meterPct}%` }} />
+          </span>
+        ) : null}
       </button>
 
       {open ? (
@@ -463,6 +484,16 @@ export function QuotaPopover({
                 onOpenProviderSettings();
               }}
             >{uiText("管理 Provider 认证与自定义端点 →")}</button>
+            {onOpenServiceDialog ? (
+              <button
+                type="button"
+                class="picker-footer-btn"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenServiceDialog();
+                }}
+              >{uiText("本地服务状态")}</button>
+            ) : null}
           </div>
         </div>
       ) : null}

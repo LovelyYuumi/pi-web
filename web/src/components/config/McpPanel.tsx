@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type {
   ConfigScope,
   McpExposureMode,
@@ -21,8 +21,9 @@ import {
   upsertMcpServerApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreHorizontalIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
 import { Select } from "../Select";
+import { useMenuNavigation } from "../ui";
 import { WebToolsSettings } from "../WebToolsSettings";
 import { McpImportModal } from "./McpImportModal";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
@@ -66,6 +67,12 @@ export function McpPanel({
   const [showWebTools, setShowWebTools] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [mcpLogText, setMcpLogText] = useState("");
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreWrapRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeMoreMenu = useCallback(() => setMoreMenuOpen(false), []);
+
+  useMenuNavigation(moreMenuOpen, closeMoreMenu, moreWrapRef, moreTriggerRef);
   const [oauthFlow, setOauthFlow] = useState<McpOAuthFlowState | null>(null);
   const [oauthInput, setOauthInput] = useState("");
   const [errMsg, setErrMsg] = useState("");
@@ -378,44 +385,79 @@ export function McpPanel({
         description={uiText("兼容 Pi 1.8.0 stdio（command 与 args 分离）与 Streamable HTTP；支持单服务隔离测试连接。")}
         badge={<span class="cfg-nav-badge">{data?.servers.length ?? 0}</span>}
         actions={
-          <>
-            <button type="button" class="btn-secondary" disabled={loading} onClick={() => void load()}>
-              <RefreshIcon size={13} />
-              <span>{uiText("刷新")}</span>
-            </button>
-            <button type="button" class="btn-secondary" onClick={() => setImportOpen(true)}>
-              <DownloadIcon size={13} />
-              <span>{uiText("从其他工具导入")}</span>
-            </button>
+          <div class="ui-btn-group" ref={moreWrapRef} style={{ position: "relative" }}>
             <button
+              ref={moreTriggerRef}
               type="button"
-              class="btn-secondary"
-              onClick={async () => {
-                if (!showLog) {
-                  try {
-                    const log = await fetchMcpLogApi();
-                    setMcpLogText(log.exists ? log.content : uiText("暂无 ~/.pi/agent/mcp.log 日志。"));
-                  } catch {
-                    setMcpLogText(uiText("读取 mcp.log 失败"));
-                  }
-                }
-                setShowLog((v) => !v);
-              }}
+              class={`ui-icon-btn ui-icon-btn-sm ${moreMenuOpen ? "is-on" : ""}`}
+              aria-label={uiText("更多操作")}
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((v) => !v)}
             >
-              <span>{showLog ? uiText("隐藏 mcp.log") : uiText("查看 mcp.log")}</span>
+              <MoreHorizontalIcon size={16} />
             </button>
             <button
               type="button"
-              class="btn-primary"
+              class="ui-btn ui-btn-primary ui-btn-sm"
               onClick={() => {
                 resetForm();
                 setFormOpen(true);
               }}
             >
               <PlusIcon size={13} />
-              <span>{uiText("新增 MCP 服务")}</span>
+              <span>{uiText("添加服务")}</span>
             </button>
-          </>
+            {moreMenuOpen ? (
+              <div class="header-more-menu" role="menu" aria-label={uiText("MCP 服务操作")}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setImportOpen(true);
+                  }}
+                >
+                  <DownloadIcon size={14} />
+                  <span>{uiText("从其他工具导入…")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  disabled={loading}
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    void load();
+                  }}
+                >
+                  <RefreshIcon size={14} />
+                  <span>{uiText("重新加载配置")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={async () => {
+                    setMoreMenuOpen(false);
+                    if (!showLog) {
+                      try {
+                        const log = await fetchMcpLogApi();
+                        setMcpLogText(log.exists ? log.content : uiText("暂无 ~/.pi/agent/mcp.log 日志。"));
+                      } catch {
+                        setMcpLogText(uiText("读取 mcp.log 失败"));
+                      }
+                    }
+                    setShowLog((v) => !v);
+                  }}
+                >
+                  <FileTextIcon size={14} />
+                  <span>{showLog ? uiText("隐藏 mcp.log") : uiText("查看 mcp.log")}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         }
       >
         {showLog ? (
@@ -775,28 +817,27 @@ export function McpPanel({
             {data.servers.map((srv) => {
               const probe = testResults[`${srv.scope}:${srv.name}`];
               const isTesting = testingName === `${srv.scope}:${srv.name}`;
+              const cmdLine =
+                typeof srv.config.command === "string"
+                  ? `${srv.config.command} ${Array.isArray(srv.config.args) ? srv.config.args.join(" ") : ""}`.trim()
+                  : typeof srv.config.url === "string"
+                    ? srv.config.url
+                    : "";
               return (
                 <div key={`${srv.scope}:${srv.name}`} class="cfg-setting-row is-vertical">
-                  <div class="cfg-row-header">
+                  <div class="cfg-mcp-row-v3">
                     <div class="cfg-list-row-main">
                       <div class="cfg-list-row-title">
-                        <span class={`cfg-status-dot ${srv.enabled ? "" : "is-off"}`} aria-hidden="true" />
-                        <PlugIcon size={13} />
+                        <span class={`ui-dot ${srv.enabled ? "ui-dot-active" : "ui-dot-off"}`} aria-hidden="true" />
                         <span>{srv.name}</span>
-                        <span class={`cfg-origin-pill ${srv.scope === "project" ? "is-project" : ""}`}>
-                          {srv.scope === "project" ? uiText("项目") : uiText("全局")}
+                        {srv.managedPreset ? <span class="ui-badge ui-badge-sm">{uiText("内置")}</span> : null}
+                        {!srv.enabled ? <span class="ui-badge ui-badge-sm ui-badge-warn">{uiText("已停用")}</span> : null}
+                        <span class="cfg-mcp-meta">
+                          {srv.transport} · {srv.scope === "project" ? uiText("项目") : uiText("全局")}
                         </span>
-                        <span class="mini-tag">{srv.transport}</span>
-                        <span class="mini-tag">{srv.exposure}</span>
-                        {srv.managedPreset ? <span class="primary-badge">{uiText("内置预设")}</span> : null}
-                        {!srv.enabled ? <span class="cfg-origin-pill is-warn">{uiText("已停用")}</span> : null}
                       </div>
-                      <div class="cfg-list-row-sub mono">
-                        {typeof srv.config.command === "string"
-                          ? `${srv.config.command} ${Array.isArray(srv.config.args) ? srv.config.args.join(" ") : ""}`
-                          : typeof srv.config.url === "string"
-                            ? srv.config.url
-                            : uiText("继承自全局定义")}
+                      <div class="cfg-list-row-sub mono" title={cmdLine || undefined}>
+                        {cmdLine || uiText("继承自全局定义")}
                       </div>
                     </div>
 

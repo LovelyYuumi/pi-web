@@ -325,7 +325,9 @@ export function applyAppearanceToDocument(prefs: AppearancePrefs): void {
 
   if (prefs.fontSize && prefs.fontSize !== "default") {
     root.dataset.fontSize = prefs.fontSize;
+    root.dataset.density = prefs.fontSize;
   } else {
     delete root.dataset.fontSize;
+    delete root.dataset.density;
   }
 }

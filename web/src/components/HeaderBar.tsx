@@ -1,13 +1,15 @@
 import { uiText } from "../lib/i18n";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
 import { formatShortcutHint } from "../lib/shortcuts";
+import { useMenuNavigation } from "./ui";
 import {
   DownloadIcon,
   FolderIcon,
   GitBranchIcon,
   MoonIcon,
+  MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
   SearchIcon,
@@ -43,6 +45,14 @@ interface HeaderBarProps {
   onExportRaw?: () => Promise<void> | void;
 }
 
+/**
+ * Slim 44px 5-slot HeaderBar (docs/design/03-pages.md §1.2):
+ *   1. Conditional sidebar toggle (visible when sidebar is collapsed or viewport <= 1100px)
+ *   2. Breadcrumb: folder icon + project / session title (+ compact status dot when active/error)
+ *   3. Status + Quota meter button (opens Quota & Service popover)
+ *   4. Overflow menu (`⋯`): command palette, session tree, export, theme toggle, local service
+ *   5. Divider + Workbench icon toggle
+ */
 export function HeaderBar({
   project,
   snapshot,
@@ -68,32 +78,18 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(snapshot.sessionName || "");
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const titleRef = useRef<HTMLButtonElement>(null);
-  const exportWrapRef = useRef<HTMLDivElement>(null);
+  const moreWrapRef = useRef<HTMLDivElement>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const closeMoreMenu = useCallback(() => setMoreMenuOpen(false), []);
 
   useEffect(() => {
     setDraftName(snapshot.sessionName || "");
-    setExportMenuOpen(false);
+    setMoreMenuOpen(false);
   }, [snapshot.sessionName, snapshot.sessionKey]);
 
-  useEffect(() => {
-    if (!exportMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (exportWrapRef.current && !exportWrapRef.current.contains(e.target as Node)) {
-        setExportMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setExportMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [exportMenuOpen]);
+  useMenuNavigation(moreMenuOpen, closeMoreMenu, moreWrapRef, moreTriggerRef);
 
   const commitName = async (value: string) => {
     setEditingName(false);
@@ -102,69 +98,73 @@ export function HeaderBar({
     await onRenameSession(trimmed);
   };
 
-  const badgeVariant =
+  const dotState =
     snapshot.statusLabel === "运行中"
-      ? "running"
+      ? "ui-dot-run"
       : snapshot.statusLabel === "等待输入"
-        ? "waiting"
-        : snapshot.statusLabel === "出错" ||
-            snapshot.statusLabel === "已中断" ||
-            connectionState === "disconnected"
-          ? "error"
-          : "";
-
-  const dotVariant =
-    snapshot.statusLabel === "运行中"
-      ? "running"
-      : snapshot.statusLabel === "等待输入"
-        ? "waiting_input"
+        ? "ui-dot-wait"
         : snapshot.statusLabel === "已中断" ||
             snapshot.statusLabel === "出错" ||
             connectionState === "disconnected"
-          ? "error"
-          : connectionState === "connected"
-            ? "connected"
-            : "";
+          ? "ui-dot-error"
+          : connectionState === "connecting"
+            ? "ui-dot-wait"
+            : "ui-dot-off";
 
   const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
   const isMultiFolder = (project?.folders.length ?? 0) > 1;
   const projectDisplayName = project?.name || snapshot.projectName;
   const isEmptySession = snapshot.turns.length === 0;
-  const showStatusBadge =
+  const showStatusIndicator =
     connectionState !== "connected" ||
     snapshot.processState === "reclaimed" ||
     snapshot.statusLabel === "运行中" ||
     snapshot.statusLabel === "等待输入" ||
     snapshot.statusLabel === "出错" ||
     snapshot.statusLabel === "已中断";
+
   const sidebarKeyHint = formatShortcutHint("toggle_sidebar");
   const workbenchKeyHint = formatShortcutHint("toggle_workbench");
   const themeKeyHint = formatShortcutHint("toggle_theme");
-  const themeTitle = resolvedTheme === "dark" ? uiText("切换到浅色模式 ({0})", themeKeyHint) : uiText("切换到深色模式 ({0})", themeKeyHint);
+  const paletteKeyHint = formatShortcutHint("command_palette");
   const displaySessionTitle = snapshot.sessionName || fallbackSessionTitle || uiText("新会话");
   const sessionTitleTooltip = snapshot.sessionId
     ? uiText("点击重命名会话（会话 ID：{0}）", snapshot.sessionId)
     : uiText("点击重命名当前会话");
+
+  const statusText =
+    connectionState === "disconnected"
+      ? uiText("重连中")
+      : connectionState === "connecting"
+        ? uiText("连接中")
+        : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel);
 
   return (
     <header class={`header-bar ${isEmptySession ? "is-empty" : ""}`}>
       <div class="header-left">
         <button
           type="button"
-          class="control-btn control-icon-only"
+          class={`ui-icon-btn ui-icon-btn-sm header-sidebar-toggle ${sidebarCollapsed ? "is-needed" : ""}`}
           onClick={onToggleSidebar}
           data-tooltip={sidebarCollapsed ? uiText("展开项目与会话栏 ({0})", sidebarKeyHint) : uiText("收起项目与会话栏 ({0})", sidebarKeyHint)}
           aria-controls="workspace-navigation"
           aria-expanded={!sidebarCollapsed}
           aria-label={sidebarCollapsed ? uiText("展开项目与会话栏") : uiText("收起项目与会话栏")}
         >
-          <SidebarIcon />
+          <SidebarIcon size={16} />
         </button>
 
         <div class="header-breadcrumb">
           <span class="header-project-crumb" data-tooltip={snapshot.cwd}>
-            {projectDisplayName}
+            <FolderIcon size={14} class="header-project-icon" />
+            <span>{projectDisplayName}</span>
           </span>
+          {isMultiFolder && activeFolder && activeFolder.name !== projectDisplayName ? (
+            <>
+              <span class="header-sep" aria-hidden="true">/</span>
+              <span class="header-folder-crumb" data-tooltip={activeFolder.path}>{activeFolder.name}</span>
+            </>
+          ) : null}
           <span class="header-sep" aria-hidden="true">/</span>
 
           {editingName ? (
@@ -197,152 +197,170 @@ export function HeaderBar({
               data-tooltip={sessionTitleTooltip}
             >
               <span class="session-title-text">{displaySessionTitle}</span>
-              <PencilIcon class="session-title-edit-icon" />
+              <PencilIcon class="session-title-edit-icon" size={12} />
             </button>
           )}
         </div>
 
-        {showStatusBadge ? (
-          <span class={`status-badge ${snapshot.processState === "reclaimed" ? "" : badgeVariant}`} data-tooltip={snapshot.processState === "reclaimed"
-            ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
-            : uiText("连接状态：{0}", connectionState)}>
-            {snapshot.processState !== "reclaimed" ? <span class={`status-dot ${dotVariant}`} /> : null}
-            <span>
-              {connectionState === "disconnected"
-                ? uiText("重连中")
-                : connectionState === "connecting"
-                  ? uiText("连接中")
-                  : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel)}
-            </span>
+        {showStatusIndicator ? (
+          <span
+            class="ui-status header-live-status"
+            data-tooltip={
+              snapshot.processState === "reclaimed"
+                ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
+                : uiText("连接状态：{0}", connectionState)
+            }
+          >
+            <span class={`ui-dot ${dotState}`} aria-hidden="true" />
+            <span>{statusText}</span>
           </span>
         ) : null}
       </div>
 
       <div class="header-right">
-        {isMultiFolder && activeFolder && activeFolder.name !== projectDisplayName ? (
-          <span class="header-folder-pill" data-tooltip={uiText("当前会话工作目录：{0}", activeFolder.path)}>
-            <FolderIcon size={12} />
-            <span>{activeFolder.name}</span>
-          </span>
-        ) : null}
-
-        {onOpenCommandPalette ? (
-          <button
-            type="button"
-            class="control-btn control-icon-only"
-            onClick={onOpenCommandPalette}
-            data-tooltip={uiText("全局命令面板 ({0})", formatShortcutHint("command_palette"))}
-            aria-label={uiText("打开全局命令面板")}
-          >
-            <SearchIcon size={13} />
-          </button>
-        ) : null}
-
-        {!isEmptySession && onOpenTreeDrawer ? (
-          <button
-            type="button"
-            class="control-btn header-tree-btn"
-            onClick={onOpenTreeDrawer}
-            data-tooltip={uiText("浏览或切换会话分支树 (/tree)")}
-            aria-label={uiText("会话分支树")}
-          >
-            <GitBranchIcon size={13} />
-            {(snapshot.treeBranchCount ?? 1) > 1 ? (
-              <span class="header-tree-count">{snapshot.treeBranchCount}</span>
-            ) : null}
-          </button>
-        ) : null}
-
-        {!isEmptySession && (onExportHandoff || onExportRaw) ? (
-          <div ref={exportWrapRef} class="header-export-wrap">
-            <button
-              type="button"
-              class={`control-btn control-icon-only ${exportMenuOpen ? "is-active" : ""}`}
-              onClick={() => setExportMenuOpen((v) => !v)}
-              data-tooltip={uiText("导出会话交接摘要或原始记录")}
-              aria-label={uiText("导出会话")}
-              aria-haspopup="menu"
-              aria-expanded={exportMenuOpen}
-            >
-              <DownloadIcon />
-            </button>
-            {exportMenuOpen ? (
-              <div class="header-export-menu" role="menu" aria-label={uiText("导出会话方式")}>
-                {onExportHandoff ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="header-export-item"
-                    disabled={snapshot.isStreaming}
-                    onClick={() => {
-                      setExportMenuOpen(false);
-                      onExportHandoff();
-                    }}
-                  >
-                    <span class="header-export-item-title">{uiText("AI 总结交接 (/export)")}</span>
-                    <span class="header-export-item-sub">{uiText("提炼结构化跨 Agent 接力提示词")}</span>
-                  </button>
-                ) : null}
-                {onExportRaw ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    class="header-export-item"
-                    onClick={() => {
-                      setExportMenuOpen(false);
-                      void onExportRaw();
-                    }}
-                  >
-                    <span class="header-export-item-title">{uiText("导出原始记录 (.md)")}</span>
-                    <span class="header-export-item-sub">{uiText("零消耗直接下载脱敏 Markdown")}</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         <QuotaPopover
           quotas={quotas}
           loading={quotasLoading}
+          connectionState={connectionState}
           onEnsureFresh={onEnsureFreshQuotas}
           onRefresh={onRefreshQuotas}
           onOpenProviderSettings={onOpenProviderSettings}
+          onOpenServiceDialog={onOpenServiceDialog}
         />
 
-        <button
-          type="button"
-          class="control-btn control-icon-only header-theme-btn"
-          onClick={onToggleTheme}
-          data-tooltip={themeTitle}
-          aria-label={themeTitle}
-        >
-          {resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
-        </button>
-
-        {sidebarCollapsed ? (
+        <div ref={moreWrapRef} class="header-more-wrap">
           <button
+            ref={moreTriggerRef}
             type="button"
-            class="control-btn control-icon-only header-service-btn"
-            onClick={onOpenServiceDialog}
-            data-tooltip={uiText("查看本地后台服务状态与停止服务")}
-            aria-label={uiText("查看本地后台服务状态")}
+            class={`ui-icon-btn ui-icon-btn-sm ${moreMenuOpen ? "is-on" : ""}`}
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            data-tooltip={uiText("会话操作与视图菜单")}
+            aria-label={uiText("会话菜单")}
+            aria-haspopup="menu"
+            aria-expanded={moreMenuOpen}
           >
-            <ServerIcon />
+            <MoreHorizontalIcon size={16} />
           </button>
-        ) : null}
+
+          {moreMenuOpen ? (
+            <div class="header-more-menu" role="menu" aria-label={uiText("会话与工具菜单")}>
+              {onOpenCommandPalette ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenCommandPalette();
+                  }}
+                >
+                  <SearchIcon size={14} />
+                  <span>{uiText("命令面板")}</span>
+                  <kbd class="ui-kbd">{paletteKeyHint}</kbd>
+                </button>
+              ) : null}
+
+              {!isEmptySession && onOpenTreeDrawer ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenTreeDrawer();
+                  }}
+                >
+                  <GitBranchIcon size={14} />
+                  <span>{uiText("会话分支树 (/tree)")}</span>
+                  {(snapshot.treeBranchCount ?? 1) > 1 ? (
+                    <span class="ui-count">{snapshot.treeBranchCount}</span>
+                  ) : null}
+                </button>
+              ) : null}
+
+              {!isEmptySession && (onExportHandoff || onExportRaw) ? (
+                <>
+                  <div class="header-menu-sep" role="separator" />
+                  {onExportHandoff ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="header-menu-item"
+                      disabled={snapshot.isStreaming}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        onExportHandoff();
+                      }}
+                    >
+                      <DownloadIcon size={14} />
+                      <span>{uiText("AI 总结交接 (/export)")}</span>
+                    </button>
+                  ) : null}
+                  {onExportRaw ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="header-menu-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void onExportRaw();
+                      }}
+                    >
+                      <DownloadIcon size={14} />
+                      <span>{uiText("导出原始记录 (.md)")}</span>
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+
+              <div class="header-menu-sep" role="separator" />
+
+              <button
+                type="button"
+                role="menuitem"
+                class="header-menu-item"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onToggleTheme();
+                }}
+              >
+                {resolvedTheme === "dark" ? <SunIcon size={14} /> : <MoonIcon size={14} />}
+                <span>{resolvedTheme === "dark" ? uiText("切换到浅色模式") : uiText("切换到深色模式")}</span>
+                <kbd class="ui-kbd">{themeKeyHint}</kbd>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                class="header-menu-item"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenServiceDialog();
+                }}
+              >
+                <ServerIcon size={14} />
+                <span>{uiText("本地服务与更新")}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <span class="header-vsep" aria-hidden="true" />
 
         <button
           type="button"
-          class={`control-btn header-workbench-btn ${workbenchOpen ? "is-active" : ""}`}
+          class={`ui-icon-btn ui-icon-btn-sm header-workbench-btn ${workbenchOpen ? "is-on" : ""}`}
           onClick={onToggleWorkbench}
           aria-controls="workspace-workbench"
           aria-label={workbenchOpen ? uiText("收起工作台") : uiText("打开工作台")}
           aria-expanded={workbenchOpen}
-          data-tooltip={workbenchOpen ? uiText("收起右侧工作台预览 ({0})", workbenchKeyHint) : uiText("展开右侧工作台预览 ({0})", workbenchKeyHint)}
+          data-tooltip={
+            workbenchOpen
+              ? uiText("收起工作台 ({0})", workbenchKeyHint)
+              : uiText("打开工作台 ({0})", workbenchKeyHint)
+          }
         >
-          <PanelRightIcon class="control-icon" />
-          <span>{uiText("工作台")}</span>
+          <PanelRightIcon size={16} />
         </button>
       </div>
     </header>

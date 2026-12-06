@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, CopyIcon, UndoIcon } from "../Icons";
+import { CheckIcon, UndoIcon } from "../Icons";
+import { PathText } from "../ui";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
@@ -174,6 +175,7 @@ export function DirtySaveBar({
   useEffect(() => {
     if (!visible) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         const el = barRef.current;
         if (!el || el.closest("[hidden]") || document.querySelector("dialog[open]:not(.askq-dock)")) return;
@@ -222,26 +224,14 @@ interface PathCopyChipProps {
 }
 
 export function PathCopyChip({ path }: PathCopyChipProps) {
-  const [copied, setCopied] = useState(false);
-
   return (
-    <div class="cfg-path-bar" title={path}>
-      <span class="cfg-path-text">{path}</span>
-      <button
-        type="button"
-        class={`cfg-path-copy ${copied ? "is-copied" : ""}`}
-        aria-label={uiText("复制路径")}
-        data-tooltip={copied ? uiText("已复制路径") : uiText("复制路径")}
-        onClick={() => {
-          void navigator.clipboard?.writeText(path).then(() => {
-            setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
-          });
-        }}
-      >
-        {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-      </button>
-    </div>
+    <PathText
+      path={path}
+      maxChars={62}
+      copyable
+      copyLabel={uiText("复制路径")}
+      copiedLabel={uiText("已复制路径")}
+    />
   );
 }
 

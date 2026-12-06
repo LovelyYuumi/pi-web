@@ -104,7 +104,12 @@ export function AppearancePanel({
           data-mode={resolvedScheme}
         >
           {PALETTES.map((preset) => (
-            <label class="palette-choice" data-swatch={preset.id} key={preset.id}>
+            <label
+              class="palette-choice"
+              data-swatch={preset.id}
+              data-swatch-theme={resolvedScheme}
+              key={preset.id}
+            >
               <input
                 type="radio"
                 name="studio-palette"

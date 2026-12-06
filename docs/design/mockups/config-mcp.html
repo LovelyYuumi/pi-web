@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pi Studio · 配置中心 · MCP 服务</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<script src="mock.js"></script>
+<style>
+  .menu-demo { position: absolute; right: 0; top: calc(100% + 4px); z-index: var(--z-popover); display: none; }
+  html.show-menu .menu-demo { display: block; }
+  .rel { position: relative; }
+</style>
+</head>
+<body>
+<script>if (new URLSearchParams(location.search).get("menu")) document.documentElement.classList.add("show-menu");</script>
+<div class="cfg">
+  <aside class="cfg-nav">
+    <div class="cfg-nav-top"><button class="btn btn-ghost btn-sm"><svg class="i"><use href="#i-chev-left"/></svg>返回对话</button></div>
+    <div class="cfg-nav-search"><div class="search"><svg class="i i-sm"><use href="#i-search"/></svg><span>搜索设置</span><span class="kbd">⌘,</span></div></div>
+    <nav class="cfg-nav-list">
+      <div class="cfg-nav-group">工作台</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-palette"/></svg>外观与排版</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-server"/></svg>本地服务</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-image"/></svg>图片生成</a>
+      <div class="cfg-nav-group">模型与认证</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-cpu"/></svg>模型目录</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-key"/></svg>Provider 认证</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-globe"/></svg>自定义端点</a>
+      <div class="cfg-nav-group">Pi 核心与安全</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-sliders"/></svg>核心参数</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-shield"/></svg>项目信任</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-filetext"/></svg>上下文与提示词</a>
+      <div class="cfg-nav-group">扩展与生态</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-package"/></svg>包与扩展</a>
+      <a class="cfg-nav-item" aria-current="page"><svg class="i"><use href="#i-plug"/></svg>MCP 服务<span class="count">2</span></a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-bot"/></svg>Agent 角色</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-wand"/></svg>Skill 技能</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-slash"/></svg>提示词模板</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-terminal"/></svg>终端与快捷键</a>
+    </nav>
+  </aside>
+
+  <main class="cfg-main">
+    <div class="cfg-page">
+      <div class="cfg-page-head">
+        <div>
+          <h1 class="cfg-page-title">MCP 服务</h1>
+          <p class="cfg-page-desc">管理 mcp.json 中的工具服务器。支持 stdio 与 Streamable HTTP，可单独测试连接。</p>
+        </div>
+        <div class="btn-group">
+          <div class="seg"><button aria-pressed="true">列表</button><button>JSON</button></div>
+          <div class="seg"><button aria-pressed="true">全局</button><button>项目</button></div>
+        </div>
+      </div>
+
+      <section class="section">
+        <div class="section-head">
+          <div><h2 class="section-title">服务器</h2><p class="section-desc">2 个服务，均已连接。</p></div>
+          <div class="btn-group rel">
+            <button class="icon-btn" aria-label="更多操作"><svg class="i"><use href="#i-more"/></svg></button>
+            <button class="btn btn-primary btn-sm"><svg class="i"><use href="#i-plus"/></svg>添加服务</button>
+            <div class="menu menu-demo" role="menu">
+              <div class="menu-item"><svg class="i"><use href="#i-download"/></svg>从其他工具导入…</div>
+              <div class="menu-item"><svg class="i"><use href="#i-refresh"/></svg>重新加载配置</div>
+              <div class="menu-item"><svg class="i"><use href="#i-filetext"/></svg>查看 mcp.log</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="server">
+            <div style="min-width:0">
+              <div class="server-name"><span class="dot dot-active"></span>pi-studio-web<span class="badge badge-sm">内置</span><span class="faint" style="font-size:var(--text-xs);font-weight:400">stdio · 全局</span></div>
+              <div class="server-cmd path"><span>node ~/.pi/agent/pi-studio/web-tools/0.48.0/node_modules/pi-web-access/dist/mcp-cli.js</span></div>
+            </div>
+            <div class="server-acts">
+              <span class="status">已连接 · 6 个工具</span>
+              <span class="switch is-on" role="switch" aria-checked="true"></span>
+              <button class="icon-btn icon-btn-sm" aria-label="更多"><svg class="i"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+          <div class="server">
+            <div style="min-width:0">
+              <div class="server-name"><span class="dot dot-active"></span>pi-studio-browser<span class="badge badge-sm">内置</span><span class="faint" style="font-size:var(--text-xs);font-weight:400">stdio · 全局</span></div>
+              <div class="server-cmd path"><span>node ~/.pi/agent/pi-studio/web-tools/0.48.0/playwright-mcp.cjs --browser chromium --headless --isolated</span></div>
+            </div>
+            <div class="server-acts">
+              <span class="status">已连接 · 21 个工具</span>
+              <span class="switch is-on" role="switch" aria-checked="true"></span>
+              <button class="icon-btn icon-btn-sm" aria-label="更多"><svg class="i"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+          <div class="server">
+            <div style="min-width:0">
+              <div class="server-name"><span class="dot dot-error"></span>github<span class="faint" style="font-size:var(--text-xs);font-weight:400">http · 项目</span></div>
+              <div class="server-cmd path"><span>https://api.githubcopilot.com/mcp/</span></div>
+            </div>
+            <div class="server-acts">
+              <button class="btn btn-ghost btn-xs" style="color:var(--danger)">认证已过期 · 重新登录</button>
+              <span class="switch is-on" role="switch" aria-checked="true"></span>
+              <button class="icon-btn icon-btn-sm" aria-label="更多"><svg class="i"><use href="#i-more"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><div><h2 class="section-title">连接策略</h2></div></div>
+        <div>
+          <div class="setting">
+            <div><div class="setting-label">自动启用 Codemode</div><div class="setting-desc">把 MCP 工具放进轻量脚本沙箱，减少长会话的上下文占用。</div></div>
+            <div class="setting-control"><span class="switch is-on" role="switch" aria-checked="true"></span></div>
+          </div>
+          <div class="setting">
+            <div><div class="setting-label">网页搜索与浏览器</div><div class="setting-desc">一键部署 Web Fetch、Search 与无头浏览器 MCP。</div></div>
+            <div class="setting-control"><button class="btn btn-secondary btn-sm">配置网页工具</button></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

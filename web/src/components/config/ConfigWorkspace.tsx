@@ -1,4 +1,5 @@
 import "../../styles/config.css";
+import "../../styles/config-v3.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload, SafeModelInfo } from "@shared/types";
 import type { AppearancePrefs } from "../../lib/appearance";

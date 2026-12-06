@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pi Studio · 配置中心 · 上下文与提示词</title>
+<link rel="stylesheet" href="tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="cfg">
+  <aside class="cfg-nav">
+    <div class="cfg-nav-top"><button class="btn btn-ghost btn-sm"><svg class="i"><use href="#i-chev-left"/></svg>返回对话</button></div>
+    <div class="cfg-nav-search"><div class="search"><svg class="i i-sm"><use href="#i-search"/></svg><span>搜索设置</span><span class="kbd">⌘,</span></div></div>
+    <nav class="cfg-nav-list">
+      <div class="cfg-nav-group">工作台</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-palette"/></svg>外观与排版</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-server"/></svg>本地服务</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-image"/></svg>图片生成</a>
+      <div class="cfg-nav-group">模型与认证</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-cpu"/></svg>模型目录</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-key"/></svg>Provider 认证</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-globe"/></svg>自定义端点</a>
+      <div class="cfg-nav-group">Pi 核心与安全</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-sliders"/></svg>核心参数</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-shield"/></svg>项目信任</a>
+      <a class="cfg-nav-item" aria-current="page"><svg class="i"><use href="#i-filetext"/></svg>上下文与提示词</a>
+      <div class="cfg-nav-group">扩展与生态</div>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-package"/></svg>包与扩展</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-plug"/></svg>MCP 服务<span class="count">2</span></a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-bot"/></svg>Agent 角色</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-wand"/></svg>Skill 技能</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-slash"/></svg>提示词模板</a>
+      <a class="cfg-nav-item"><svg class="i"><use href="#i-terminal"/></svg>终端与快捷键</a>
+    </nav>
+  </aside>
+
+  <main class="cfg-main">
+    <div class="cfg-page">
+      <div class="cfg-page-head">
+        <div>
+          <h1 class="cfg-page-title">上下文与提示词</h1>
+          <p class="cfg-page-desc">Pi 每次启动会按下面的顺序合并这些文件，作为系统提示词的一部分。</p>
+        </div>
+        <div class="seg"><button aria-pressed="true">全局 ~/.pi</button><button>项目 pi-web</button></div>
+      </div>
+
+      <section class="section">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">加载顺序</h2>
+            <p class="section-desc">同一目录下优先级：AGENTS.override.md › AGENTS.md › CLAUDE.md。项目级的 .pi/ 文件需要先在「项目信任」中授权。</p>
+          </div>
+          <button class="btn btn-ghost btn-sm"><svg class="i"><use href="#i-refresh"/></svg>重新扫描</button>
+        </div>
+
+        <div class="split">
+          <div class="chain" role="listbox" aria-label="上下文文件">
+            <div class="chain-item is-selected" role="option" aria-selected="true">
+              <span class="chain-node"><span class="dot dot-active"></span></span>
+              <div><div class="chain-name"><span>AGENTS.md</span></div><div class="chain-sub">全局指令 · 2.4 KB</div></div>
+              <span class="chain-scope">全局</span>
+            </div>
+            <div class="chain-item" role="option">
+              <span class="chain-node"><span class="dot dot-active"></span></span>
+              <div><div class="chain-name"><span>AGENTS.md</span></div><div class="chain-sub">项目指令 · 4.1 KB</div></div>
+              <span class="chain-scope">项目</span>
+            </div>
+            <div class="chain-item is-off" role="option">
+              <span class="chain-node"><span class="dot dot-off"></span></span>
+              <div><div class="chain-name"><span>SYSTEM.md</span></div><div class="chain-sub">替换默认系统提示词 · 未创建</div></div>
+              <span class="chain-scope">全局</span>
+            </div>
+            <div class="chain-item is-off" role="option">
+              <span class="chain-node"><span class="dot dot-off"></span></span>
+              <div><div class="chain-name"><span>.pi/SYSTEM.md</span><svg class="i i-sm" aria-label="需要项目信任"><use href="#i-lock"/></svg></div><div class="chain-sub">项目级替换 · 未创建</div></div>
+              <span class="chain-scope">项目</span>
+            </div>
+            <div class="chain-item is-off" role="option">
+              <span class="chain-node"><span class="dot dot-off"></span></span>
+              <div><div class="chain-name"><span>APPEND_SYSTEM.md</span></div><div class="chain-sub">追加到系统提示词末尾 · 未创建</div></div>
+              <span class="chain-scope">全局</span>
+            </div>
+            <div class="chain-item is-off" role="option">
+              <span class="chain-node"><span class="dot dot-off"></span></span>
+              <div><div class="chain-name"><span>.pi/APPEND_SYSTEM.md</span><svg class="i i-sm" aria-label="需要项目信任"><use href="#i-lock"/></svg></div><div class="chain-sub">项目级追加 · 未创建</div></div>
+              <span class="chain-scope">项目</span>
+            </div>
+          </div>
+
+          <div class="editor">
+            <div class="editor-head">
+              <div class="grow">
+                <div class="editor-title">AGENTS.md <span class="status"><span class="dot dot-active"></span>生效中</span></div>
+                <div class="path" style="margin-top:2px"><span>~/.pi/agent/AGENTS.md</span><button class="icon-btn icon-btn-xs" aria-label="复制路径"><svg class="i"><use href="#i-copy"/></svg></button></div>
+              </div>
+              <div class="seg"><button aria-pressed="true">编辑</button><button>预览</button></div>
+            </div>
+<div class="editor-body"><span class="h"># Pi Desktop 全局指令</span>
+
+项目内的 AGENTS.md 优先于本文件；本文件只放跨项目通用规则。
+
+<span class="h">## 浏览器操作统一使用 OpenCLI</span>
+
+- 只要任务需要控制浏览器，就通过终端调用 OpenCLI 操作本机 Chrome。
+- 优先使用 `opencli`；若终端提示找不到命令，使用 `"$HOME/.npm-global/bin/opencli"`。
+- 每个浏览器任务使用独立且有意义的 `--session` 名称，同一任务沿用该会话。
+
+<span class="c">常用命令示例（将 task-name 替换为当前任务的会话名）：</span>
+
+```bash
+opencli browser --session task-name open https://example.com
+opencli browser --session task-name state
+```
+
+<span class="h">## 代码质量</span>
+
+- 保证逻辑正确、代码易读易维护：命名准确，函数职责清晰。
+- 遵循项目的编码规范和格式配置。</div>
+            <div class="editor-foot"><span class="status"><svg class="i i-sm" style="color:var(--success)"><use href="#i-check"/></svg>已保存</span><span>·</span><span class="num">Markdown · 41 行</span><span class="grow"></span><span><span class="kbd">⌘S</span> 保存</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

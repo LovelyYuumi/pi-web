@@ -612,3 +612,22 @@ export function UsersIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function MoreHorizontalIcon({ size = 15, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="3.5" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="8" r="1.15" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function LockIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <rect x="3.2" y="7.2" width="9.6" height="6.3" rx="1.6" />
+      <path d="M5.4 7.2V5.3a2.6 2.6 0 0 1 5.2 0v1.9" />
+    </svg>
+  );
+}

@@ -4,6 +4,19 @@
 
 ## 未发布
 
+## [0.13.0] - 2026-12-07
+
+### 新增
+
+- **「安静的仪器」前端设计系统 v3（[`docs/design/`](docs/design/README.md)）**：重构全站视觉令牌（[`tokens.css`](web/src/styles/tokens.css)）与基础原语（[`web/src/components/ui/`](web/src/components/ui/index.ts)、[`ui.css`](web/src/styles/ui.css)），保留全部 4 套低饱和建筑调色板（青瓷 Jade / 蓝晒 Blueprint / 琥珀 Amber / 鸢尾 Iris）× 浅/深双色（Amber 警告色自动偏朱红避撞、全量 WCAG AA 对比度验算），统一 7 级字阶、4px 间距网格、5 级圆角、3 档密度联动及触屏/高对比度媒体适配；新增设计系统防退化单测 [`design-system-v3.test.ts`](test/unit/design-system-v3.test.ts)。
+- **空会话居中英雄态与平滑停靠动效**：新建空会话时输入框垂直居中，配合项目感知标题、3 张快捷起步卡与跨平台快捷键提示；居中态模型与权限选择器自动向下展开不遮挡标题，发出首条消息后通过 280ms FLIP 动效平滑停靠到底部且不丢输入焦点。
+- **视觉记忆点「工作轨迹（Work Trace）」**：重构 [`TurnProcessPanel`](web/src/components/TurnProcessPanel.tsx) 为顶部彩色行为微条形图（读/写/命令/出错色块）+ 左侧连续垂直时间线主干，流式运行中始终展示最新步骤并支持逐项展开/折叠；退役右侧常驻 9 点悬浮导航条，新增 `⌥↑ / ⌥↓` 对话轮次键盘跳转。
+
+### 改进
+
+- **顶栏瘦身、侧栏与响应式覆盖抽屉**：顶栏（[`HeaderBar`](web/src/components/HeaderBar.tsx)）收敛为 44px 5 槽位布局，新增无边框状态+额度进度条胶囊与统一「⋯」溢出菜单（带方向键导航与 `Esc` 焦点归还）；侧栏筛选统一为分段控件；平板/窄屏（≤ 1100px，以及侧栏展开时的 1101–1228px）下工作台自动转为右侧覆盖式抽屉并支持 `Esc` 关闭，不再挤压主阅读栏。
+- **工作台与配置中心去噪音重构**：工作台头部统一 44px 下划线标签页与素色计数，收口分支/提交/Diff 分段控件与语义行内高亮；配置中心「上下文与提示词」（[`ContextFilesPanel`](web/src/components/config/ContextFilesPanel.tsx)）改为垂直加载顺序主干 + `StatusDot` + 锁图标 + 无框 JS 中间省略 `PathText`（禁用 CSS `direction: rtl`）+ 编辑器底栏与防并发 `⌘S/Ctrl+S` 保存；「MCP 服务」（[`McpPanel`](web/src/components/config/McpPanel.tsx)）收拢为单一 `+ 添加服务` + `⋯` 菜单与单行不折行双列服务器行；同步更新中英文界面文案与使用指南。
+
 ## [0.12.1] - 2026-12-06
 
 ### 修复

@@ -1,0 +1,133 @@
+/*
+ * Pi Studio v3 — Command Palette, Unified Dialogs & Toast Styling
+ * Implements docs/design/03-pages.md §7 & §8 + docs/design/04-interactions.md §7.
+ */
+
+/* ---------- Command Palette (⌘K) ---------- */
+.cmdp-backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+}
+
+.cmdp-dialog {
+  width: min(40rem, calc(100vw - 2rem));
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev-2);
+  overflow: hidden;
+}
+
+.cmdp-input-row {
+  height: 3.25rem;
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.cmdp-scope-bar {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  gap: var(--space-1);
+}
+
+.cmdp-scope-chip {
+  height: var(--control-xs);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+.cmdp-scope-chip.is-active {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.cmdp-item {
+  border-radius: var(--radius-sm);
+  min-height: 2.75rem;
+}
+.cmdp-item.is-selected {
+  background: var(--accent-soft);
+}
+.cmdp-item.is-selected kbd {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+
+.cmdp-footer {
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: var(--text-2xs);
+}
+
+/* ---------- Toast Stack (top-right, calm elevation, max 3) ---------- */
+.toast-stack,
+.toast-stack.has-archive-toast {
+  top: calc(var(--header-h) + var(--space-3));
+  right: var(--space-4);
+  bottom: auto;
+  left: auto;
+  transform: none;
+  width: min(22.5rem, calc(100vw - 2rem));
+  gap: var(--space-2);
+}
+
+.toast {
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev-2);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+  .toast-stack,
+  .toast-stack.has-archive-toast {
+    top: auto;
+    right: var(--space-3);
+    left: var(--space-3);
+    bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+    width: auto;
+  }
+}
+
+/* ---------- Unified Modal Surfaces (legacy modal cards aligned to v3 Dialog) ---------- */
+.git-modal-backdrop,
+.wt-modal-backdrop,
+.auto-modal-backdrop,
+.modal-backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+}
+
+.git-modal-card,
+.wt-modal-card,
+.auto-modal-card,
+.modal-card,
+dialog.shortcuts-modal,
+dialog.service-dialog,
+dialog.project-modal,
+dialog.session-library-dialog {
+  border-radius: var(--radius-lg);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev-2);
+  color: var(--ink);
+}
+
+/* Quiet Popover surfaces */
+.quota-popover,
+.picker-popover,
+.perm-popover,
+.session-action-menu {
+  border-radius: var(--radius-md);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--elev-1);
+}

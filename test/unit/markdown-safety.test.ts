@@ -71,6 +71,10 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain('href="https://example.com/docs"');
     expect(html).not.toContain('href="javascript:');
     expect(workspaceAnswerLink("CHANGELOG.md:12")).toEqual({ type: "file", path: "CHANGELOG.md", line: 12 });
+    expect(workspaceAnswerLink("Makefile:12")).toEqual({ type: "file", path: "Makefile", line: 12 });
+    expect(workspaceAnswerLink("Dockerfile:4")).toEqual({ type: "file", path: "Dockerfile", line: 4 });
+    expect(workspaceAnswerLink("javascript:1")).toBeUndefined();
+    expect(workspaceAnswerLink("data:1")).toBeUndefined();
     expect(workspaceAnswerLink("./docs/Foo%20Bar.md#L7-L10")).toEqual({ type: "file", path: "./docs/Foo Bar.md", line: 7 });
     expect(workspaceAnswerLink("file:///C:/My%20Repo/a.ts#L4")).toEqual({ type: "file", path: "C:/My Repo/a.ts", line: 4 });
     expect(workspaceAnswerLink("file://external-host/share/file.ts")).toBeUndefined();

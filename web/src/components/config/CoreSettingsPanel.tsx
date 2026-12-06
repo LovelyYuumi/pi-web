@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigOrigin, ConfigScope, DualScopeSettingsPayload } from "@shared/types";
 import { fetchDualScopeSettings, saveDualScopeSettings } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
@@ -41,7 +41,8 @@ export function CoreSettingsPanel(props: CoreSettingsPanelProps) {
   const retained = useRef(new Map<string, EditorTarget>());
   const { project, scope, editorMode } = props;
   const target = { project, scope, editorMode };
-  const key = JSON.stringify([project?.projectId, scope, editorMode]);
+  const scopeOwner = scope === "global" ? null : (project?.projectId ?? null);
+  const key = JSON.stringify([scopeOwner, scope, editorMode]);
   // Keep only editors with pending input when switching file, scope or representation.
   const editors = new Map(retained.current).set(key, target);
   return <>{[...editors].map(([id, entry]) => {
@@ -71,6 +72,12 @@ function CoreSettingsForm({
   onTrustRequired,
   onConfigChanged
 }: CoreSettingsPanelProps & { onDirtyChange: (dirty: boolean) => void }) {
+  const fieldIdPrefix = useId();
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  const loadSeqRef = useRef(0);
+  const dirtyRef = useRef(false);
+
   const [data, setData] = useState<DualScopeSettingsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -133,19 +140,28 @@ function CoreSettingsForm({
     [scope]
   );
 
-  const load = useCallback(async () => {
+  const effectiveProjectId = scope === "global" ? undefined : project?.projectId;
+
+  const load = useCallback(async (force = false) => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setErrMsg("");
     try {
-      const res = await fetchDualScopeSettings(project?.projectId);
+      const res = await fetchDualScopeSettings(effectiveProjectId);
+      if (seq !== loadSeqRef.current) return;
+      if (!force && dirtyRef.current) return;
       setData(res);
       syncFromPayload(res);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : uiText("读取 Pi 设置失败"));
+      if (seq === loadSeqRef.current) {
+        setErrMsg(err instanceof Error ? err.message : uiText("读取 Pi 设置失败"));
+      }
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [project?.projectId, syncFromPayload]);
+  }, [effectiveProjectId, syncFromPayload]);
 
   useEffect(() => {
     void load();
@@ -193,7 +209,8 @@ function CoreSettingsForm({
     cacheWarming, sessionDir
   ]);
 
-  useLayoutEffect(() => onDirtyChange(dirtyCount > 0), [dirtyCount]);
+  dirtyRef.current = dirtyCount > 0;
+  useLayoutEffect(() => onDirtyChangeRef.current(dirtyCount > 0), [dirtyCount]);
 
   const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
     active,
@@ -201,7 +218,7 @@ function CoreSettingsForm({
     lastConfigResource,
     watchResources: CORE_SETTINGS_WATCH_RESOURCES,
     isDirty: dirtyCount > 0,
-    onReload: load
+    onReload: () => load(true)
   });
 
   const resetProjectField = async (key: string) => {
@@ -423,7 +440,7 @@ function CoreSettingsForm({
             badge={renderOriginBadge("cacheWarming")}
             control={
               <Select
-                id="core-cache-warming"
+                id={`${fieldIdPrefix}-core-cache-warming`}
                 label={uiText("缓存预热")}
                 value={cacheWarming}
                 options={[

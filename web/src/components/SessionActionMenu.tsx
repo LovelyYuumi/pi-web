@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { flushSync } from "preact/compat";
 import { uiText } from "../lib/i18n";
 
@@ -25,6 +25,17 @@ export function SessionActionMenu({ title, loadAction, onAction }: {
   const enterMenu = useRef<"first" | "last">();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const el = menu.current;
+    if (!el) return;
+    const onBeforeToggle = (event: Event) => {
+      const toggleEvent = event as ToggleEvent;
+      if (toggleEvent.newState === "open") flushSync(() => setOpen(true));
+    };
+    el.addEventListener("beforetoggle", onBeforeToggle);
+    return () => el.removeEventListener("beforetoggle", onBeforeToggle);
+  }, []);
   const entries = loadAction ? [[loadAction, loadAction === "load" ? "加载会话" : "卸载会话"] as const, ...actions] : actions;
 
   const items = () => Array.from(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
@@ -89,9 +100,6 @@ export function SessionActionMenu({ title, loadAction, onAction }: {
       <span aria-hidden="true">···</span>
     </button>
     <div ref={menu} id={id + "-menu"} popover="auto" class="session-action-menu" role="menu" aria-labelledby={id}
-      onBeforeToggle={event => {
-        if (event.newState === "open") flushSync(() => setOpen(true));
-      }}
       onToggle={(event) => {
         const isOpen = event.currentTarget.matches(":popover-open");
         setOpen(isOpen);

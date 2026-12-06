@@ -1192,12 +1192,27 @@ export class PiWebHttpServer {
         if (query) {
           const controller = new AbortController();
           res.once("close", () => controller.abort());
-          const matches = await searchFolderFiles(folderRec.folder.folderId, folderRec.folder.path, query, showHidden, controller.signal);
+          const matches = await searchFolderFiles(
+            folderRec.folder.folderId,
+            folderRec.folder.path,
+            query,
+            showHidden,
+            controller.signal,
+            { enforcePinnedRoot: true }
+          );
           if (!res.destroyed) sendJson(res, 200, matches);
           return;
         }
         const offset = Math.max(0, Number.parseInt(url.searchParams.get("offset") || "0", 10) || 0);
-        const page = await listFolderTreePage(folderRec.folder.folderId, folderRec.folder.path, relPath, showHidden, offset, url.searchParams.get("revision"));
+        const page = await listFolderTreePage(
+          folderRec.folder.folderId,
+          folderRec.folder.path,
+          relPath,
+          showHidden,
+          offset,
+          url.searchParams.get("revision"),
+          { enforcePinnedRoot: true }
+        );
         sendJson(res, 200, { folderId: folderRec.folder.folderId, relPath, ...page });
       } catch (err) {
         if (res.destroyed) return;
@@ -1486,7 +1501,7 @@ export class PiWebHttpServer {
         return;
       }
       try {
-        const diff = await getFolderGitDiff(folderRec.folder.folderId, folderRec.folder.path, relPath);
+        const diff = await getFolderGitDiff(folderRec.folder.folderId, folderRec.folder.path, relPath, { enforcePinnedRoot: true });
         sendJson(res, 200, diff);
       } catch (err) {
         if (err instanceof ForbiddenPathError) throw err;

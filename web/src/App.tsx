@@ -1350,6 +1350,7 @@ export function App() {
       const { snapshot: cloned } = await cloneProjectSession(project.projectId, session);
       void refreshSessionsList(project.projectId);
       if (seq === navigationSeqRef.current) {
+        setSearchJump(null);
         showSession(cloned);
         returnToConversation();
       }
@@ -1956,6 +1957,7 @@ export function App() {
           .then(({ snapshot: next }) => {
             if (seq === navigationSeqRef.current) {
               hashSyncModeRef.current = "skip";
+              setSearchJump(null);
               showSession(next);
             }
           })
@@ -1972,6 +1974,7 @@ export function App() {
             .then(({ snapshot: next }) => {
               if (seq === navigationSeqRef.current) {
                 hashSyncModeRef.current = "skip";
+                setSearchJump(null);
                 showSession(next);
               }
             })
@@ -1981,6 +1984,7 @@ export function App() {
             .then(({ snapshot: next }) => {
               if (seq === navigationSeqRef.current && next.projectId === projId) {
                 hashSyncModeRef.current = "skip";
+                setSearchJump(null);
                 showSession(next);
               }
             })
@@ -2385,6 +2389,7 @@ export function App() {
 
         <TurnList
           searchJump={searchJump}
+          onSearchJumpConsumed={() => setSearchJump(null)}
           key={snapshot.sessionKey}
           sessionKey={snapshot.sessionKey}
           scrollToBottomSeq={sendScrollSeq}

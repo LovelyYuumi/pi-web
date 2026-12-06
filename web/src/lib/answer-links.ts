@@ -6,7 +6,8 @@ export type AnswerLink =
 
 const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]/;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
-const BARE_FILE_LOCATION = /^[\w-]+(?:\.[\w.-]+)+:\d+(?::\d+)?(?:#.*)?$/;
+const KNOWN_URI_SCHEME = /^(?:javascript|data|vbscript|mailto|tel|http|https|file|ftp|blob|about):/i;
+const BARE_FILE_LOCATION = /^[\w.-]+:\d+(?::\d+)?(?:#.*)?$/;
 const DISALLOWED = /[\x00-\x1f\x7f]/;
 
 export function generatedImageAnswerLink(raw: string): Extract<AnswerLink, { type: "file" }> | undefined {
@@ -29,13 +30,13 @@ export function workspaceAnswerLink(raw: string): Extract<AnswerLink, { type: "f
     } catch {
       return;
     }
-  } else if (SCHEME.test(href) && !WINDOWS_ABSOLUTE.test(href) && !BARE_FILE_LOCATION.test(href)) return;
+  } else if (SCHEME.test(href) && !WINDOWS_ABSOLUTE.test(href) && (KNOWN_URI_SCHEME.test(href) || !BARE_FILE_LOCATION.test(href))) return;
 
   const [encoded, anchor] = href.split("#", 2);
   let path: string;
   try { path = decodeURIComponent(encoded ?? ""); } catch { return; }
   if (!path || /^[\\/]{2}/.test(path) || DISALLOWED.test(path) || path.includes("?")
-    || (SCHEME.test(path) && !WINDOWS_ABSOLUTE.test(path) && !BARE_FILE_LOCATION.test(path))) return;
+    || (SCHEME.test(path) && !WINDOWS_ABSOLUTE.test(path) && (KNOWN_URI_SCHEME.test(path) || !BARE_FILE_LOCATION.test(path)))) return;
   const inlineLine = /:(\d+)(?::\d+)?$/.exec(path);
   if (inlineLine) path = path.slice(0, inlineLine.index);
   if (!path) return;

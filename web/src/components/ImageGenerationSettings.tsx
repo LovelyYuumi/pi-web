@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { ImageGenerationSettings as Settings } from "@shared/types";
 import { fetchImageSettings, setImageModel } from "../lib/api";
 import { uiText } from "../lib/i18n";
@@ -23,23 +23,35 @@ export function ImageGenerationSettings({
   const [settings, setSettings] = useState<Settings>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const reqSeqRef = useRef(0);
+  const activeCtrlRef = useRef<AbortController | null>(null);
 
-  const refresh = async (force = false, signal?: AbortSignal) => {
+  const refresh = async (force = false, callerSignal?: AbortSignal) => {
+    const seq = ++reqSeqRef.current;
+    activeCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    activeCtrlRef.current = ctrl;
+    const signal = callerSignal ? AbortSignal.any([callerSignal, ctrl.signal]) : ctrl.signal;
     setPending(true);
     setError("");
     try {
       const result = await fetchImageSettings(force, signal);
-      if (!signal?.aborted) setSettings(result);
+      if (seq === reqSeqRef.current && !signal.aborted) setSettings(result);
     } catch (error) {
-      if (!signal?.aborted) setError(error instanceof Error ? error.message : uiText("读取生图模型失败。"));
+      if (seq === reqSeqRef.current && !signal.aborted) {
+        setError(error instanceof Error ? error.message : uiText("读取生图模型失败。"));
+      }
     } finally {
-      if (!signal?.aborted) setPending(false);
+      if (seq === reqSeqRef.current && !callerSignal?.aborted) setPending(false);
     }
   };
   useEffect(() => {
     const controller = new AbortController();
     void refresh(false, controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      activeCtrlRef.current?.abort();
+    };
   }, []);
 
   const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({

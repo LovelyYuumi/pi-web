@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const spawnSyncMock = vi.hoisted(() => vi.fn());
+const execFileMock = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({
+  execFile: (...args: unknown[]) => execFileMock(...args),
   spawn: vi.fn(),
   spawnSync: (...args: unknown[]) => spawnSyncMock(...args)
 }));
@@ -13,6 +15,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
   spawnSyncMock.mockReset();
+  execFileMock.mockReset();
 });
 
 async function load() {
@@ -50,6 +53,42 @@ describe("resolveCodexCli", () => {
     spawnSyncMock.mockReturnValue({ status: 1, stdout: "", stderr: "" });
     const { resolveCodexCli } = await load();
     expect(resolveCodexCli()).toBe("codex");
+  });
+
+  it("resolves Windows PATH executables while ignoring relative/CWD entries and supporting spaces", async () => {
+    const { resolveWindowsCmdInPath, resolveCodexSpawnSpec } = await load();
+    const files = new Set([
+      "codex.exe",
+      ".\\codex.cmd",
+      "C:\\Program Files\\Codex CLI\\codex.exe",
+      "C:\\Tools\\codex.cmd"
+    ]);
+    const pathEnv = `.;relative-dir;"C:\\Program Files\\Codex CLI";C:\\Tools`;
+    expect(resolveWindowsCmdInPath("codex", pathEnv, (p: string) => files.has(p))).toBe(
+      "C:\\Program Files\\Codex CLI\\codex.exe"
+    );
+
+    const spec = await resolveCodexSpawnSpec(new AbortController().signal, {
+      platform: "win32",
+      cli: "codex",
+      pathEnv,
+      exists: (p: string) => files.has(p)
+    });
+    expect(spec).toEqual({
+      file: "C:\\Program Files\\Codex CLI\\codex.exe",
+      args: ["app-server", "--listen", "stdio://"]
+    });
+  });
+
+  it("caches negative lookups on Windows discovery without spawning when absent on POSIX", async () => {
+    vi.stubEnv("PI_STUDIO_CODEX_BIN", "");
+    execFileMock.mockImplementation((_f: unknown, _a: unknown, _o: unknown, cb: (err: Error | null, stdout: string, stderr: string) => void) => {
+      cb(new Error("not installed"), "", "");
+    });
+    const { resolveCodexCliAsync } = await load();
+    expect(await resolveCodexCliAsync()).toBe("codex");
+    expect(await resolveCodexCliAsync()).toBe("codex");
+    expect(execFileMock.mock.calls.length).toBeLessThanOrEqual(1);
   });
 });
 

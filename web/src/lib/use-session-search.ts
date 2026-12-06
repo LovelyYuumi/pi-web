@@ -4,6 +4,7 @@ import { findSessionText } from "./api";
 
 interface SearchResult {
   key: string;
+  revision: unknown;
   byProject: Map<string, SessionTextMatch[]>;
   truncated: boolean;
   failed: boolean;
@@ -14,7 +15,10 @@ export function useSessionSearch(projectIds: string[], query: string, revision: 
   const key = JSON.stringify([ids, location, query]);
   const [result, setResult] = useState<SearchResult>();
   useEffect(() => {
-    if (!query || !projectIds.length) return;
+    if (!query || !projectIds.length) {
+      setResult(undefined);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       const byProject = new Map<string, SessionTextMatch[]>();
@@ -27,9 +31,9 @@ export function useSessionSearch(projectIds: string[], query: string, revision: 
         } catch { failed = true; }
         if (controller.signal.aborted) return;
       }
-      setResult({ key, byProject, truncated, failed });
+      setResult({ key, revision, byProject, truncated, failed });
     }, 220);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [key, revision]);
-  return query && result?.key === key ? result : undefined;
+  return query && result?.key === key && Object.is(result.revision, revision) ? result : undefined;
 }

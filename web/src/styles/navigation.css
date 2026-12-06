@@ -115,8 +115,13 @@
     min-height: 32px;
   }
 
-  .workbench-open .header-project-crumb,
-  .workbench-open .header-sep,
+  .workbench-open .header-project-crumb {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .workbench-open .header-service-btn,
   .workbench-open .header-folder-pill {
     display: none;
@@ -125,6 +130,13 @@
   .workbench-open .header-bar {
     gap: 5px;
     padding-inline: 8px;
+  }
+}
+
+@media (max-width: 640px) {
+  .workbench-open .header-project-crumb,
+  .workbench-open .header-sep {
+    display: none;
   }
 }
 

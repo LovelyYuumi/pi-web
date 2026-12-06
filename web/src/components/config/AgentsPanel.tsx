@@ -457,7 +457,7 @@ export function AgentsPanel({
               <div class="cfg-detail-body">
                 <div class="cfg-agent-identity">
                   <label class="cfg-field">
-                    <span class="cfg-field-label">{uiText("角色标识（用于 /agent <名称>）")}</span>
+                    <span class="cfg-field-label" title={uiText("用于 /agent <名称> 调用")}>{uiText("角色标识 (/agent)")}</span>
                     <input
                       type="text"
                       ref={roleNameRef}

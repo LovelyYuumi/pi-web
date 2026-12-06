@@ -5,7 +5,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ImageGenerationSettings, ImageGenerationModel } from "../shared/types.js";
 import { writeAtomicSecure } from "../server/state-files.js";
-import { resolveCodexCli } from "../../extensions/codex-image.mjs";
+import { resolveCodexCliAsync } from "../../extensions/codex-image.mjs";
 import { resolveAgentDir } from "./discovery.js";
 import { runSetupProcess } from "./setup-process.js";
 
@@ -18,7 +18,8 @@ export class ImageGenerationManager {
   private readonly file: string;
   private cached?: { at: number; catalog: Catalog };
   private inFlight?: Promise<Catalog>;
-  private controller?: AbortController;
+  private readonly controllers = new Set<AbortController>();
+  private generation = 0;
 
   constructor(private readonly piBin: string, agentDir?: string, private readonly offline?: boolean) {
     this.agentDir = resolveAgentDir(agentDir);
@@ -35,13 +36,42 @@ export class ImageGenerationManager {
     }
     if (this.offline) return { model, models: [], automatic: null, status: "offline" };
     // Auto-refreshes (focus/broadcast) arrive with refresh=false and reuse the cache;
-    // only the explicit re-detect button forces a probe, so it must never be debounced.
+    // only explicit re-detect forces a fresh probe and supersedes any older in-flight probe
+    // without aborting an earlier caller's active request.
+    if (refresh && this.inFlight) {
+      this.generation++;
+      this.inFlight = undefined;
+    }
     const age = this.cached ? Date.now() - this.cached.at : Number.POSITIVE_INFINITY;
     if (!this.inFlight && (refresh || !this.cached || age > 30_000)) {
-      this.controller = new AbortController();
-      this.inFlight = this.probe(this.controller.signal).catch((): Catalog => ({ models: [], automatic: null, status: "unavailable" }))
-        .then((catalog) => { this.cached = { at: Date.now(), catalog }; return catalog; })
-        .finally(() => { this.inFlight = undefined; this.controller = undefined; });
+      const gen = ++this.generation;
+      const controller = new AbortController();
+      this.controllers.add(controller);
+      const task: Promise<Catalog> = this.probe(controller.signal)
+        .catch((): Catalog => ({ models: [], automatic: null, status: "unavailable" }))
+        .then(async (catalog): Promise<Catalog> => {
+          if (!controller.signal.aborted && gen === this.generation) {
+            this.cached = { at: Date.now(), catalog };
+            return catalog;
+          }
+          if (!controller.signal.aborted) {
+            if (this.inFlight && this.inFlight !== task) {
+              return this.inFlight;
+            }
+            if (this.cached) {
+              return this.cached.catalog;
+            }
+          }
+          return catalog;
+        })
+        .finally(() => {
+          this.controllers.delete(controller);
+          if (this.inFlight === task) {
+            this.inFlight = undefined;
+          }
+        });
+      this.inFlight = task;
+      return { model, ...(await task) };
     }
     return { model, ...(this.inFlight ? await this.inFlight : this.cached!.catalog) };
   }
@@ -57,15 +87,25 @@ export class ImageGenerationManager {
   }
 
   invalidateCache(): void {
+    this.generation++;
     this.cached = undefined;
+    this.inFlight = undefined;
   }
 
-  cancel(): void { this.controller?.abort(); }
+  cancel(): void {
+    this.generation++;
+    for (const controller of this.controllers) {
+      controller.abort();
+    }
+    this.controllers.clear();
+    this.inFlight = undefined;
+  }
 
   private async probe(signal: AbortSignal): Promise<Catalog> {
     const cwd = await mkdtemp(join(tmpdir(), "pi-studio-image-catalog-"));
     let catalog: Catalog | undefined;
     try {
+      const codexCli = await resolveCodexCliAsync();
       const success = await runSetupProcess(this.piBin, [
         "--mode", "rpc", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
       ], cwd, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), {
@@ -73,7 +113,7 @@ export class ImageGenerationManager {
           PI_STUDIO_IMAGE_CATALOG: "1",
           // Only pin a discovered absolute path; injecting the bare "codex" fallback
           // would disable the extension's own discovery in the probe child.
-          ...(isAbsolute(resolveCodexCli()) ? { PI_STUDIO_CODEX_BIN: resolveCodexCli() } : {})
+          ...(isAbsolute(codexCli) ? { PI_STUDIO_CODEX_BIN: codexCli } : {})
         },
         onResultLine: (line) => {
           try {

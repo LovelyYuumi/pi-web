@@ -373,6 +373,7 @@ export const TurnItem = memo(function TurnItem({
   return (
     <article
       data-turn-id={turn.id}
+      tabIndex={-1}
       class={`turn-card ${shouldDefer ? "turn-deferred" : ""} ${highlighted ? "is-jump-highlight" : ""}`}
       aria-label={uiText("对话轮次")}
     >
@@ -417,7 +418,7 @@ export const TurnItem = memo(function TurnItem({
           ) : null}
           {userText ? (
             <div class={`turn-user-bubble${promptTag ? " has-prompt-tag" : ""}`}>
-              {promptTag}{promptTag ? <span class="turn-user-prompt">{userText}</span> : reviewText(userText, onOpenFile)}
+              {promptTag}{promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
           {(canShowUserCopy || sentTimeText) ? (

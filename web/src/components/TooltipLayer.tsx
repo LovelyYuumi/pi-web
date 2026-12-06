@@ -132,7 +132,10 @@ export function TooltipLayer() {
       }
     }, options);
     document.addEventListener("pointerdown", (event) => {
-      if (event.target !== hint) close();
+      if (event.target !== hint) {
+        dismissedAt = { x: pointerX, y: pointerY };
+        close();
+      }
     }, options);
     document.addEventListener("close", (event) => {
       if (event.target instanceof HTMLDialogElement && event.target.contains(hint)) close();

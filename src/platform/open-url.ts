@@ -9,31 +9,41 @@ export function openBrowserUrl(url: string): Promise<boolean> {
     return Promise.resolve(false);
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return Promise.resolve(false);
-  // No shell is involved on any platform, but refuse characters that would split
-  // or reinterpret the argument (quotes, whitespace, cmd metacharacters).
-  if (/["\s<>|^]/.test(url)) return Promise.resolve(false);
+  // No shell is involved on any platform, but refuse control bytes, backslashes,
+  // quotes, whitespace, and cmd metacharacters on both raw and canonical URLs.
+  const UNSAFE_URL_CHAR_RE = /[\x00-\x1f\x7f"\\<>|^]/;
+  const href = parsed.href;
+  if (UNSAFE_URL_CHAR_RE.test(url) || /\s/.test(url) || UNSAFE_URL_CHAR_RE.test(href) || /\s/.test(href)) {
+    return Promise.resolve(false);
+  }
 
   return new Promise((resolveOpen) => {
     let cmd: string;
     let args: string[];
     if (process.platform === "darwin") {
       cmd = "open";
-      args = [url];
+      args = [href];
     } else if (process.platform === "win32") {
       // rundll32 hands the URL to the shell protocol handler without cmd.exe
       // parsing; quoting through cmd breaks because argv escaping emits \".
       cmd = "rundll32.exe";
-      args = ["url.dll,FileProtocolHandler", url];
+      args = ["url.dll,FileProtocolHandler", href];
     } else {
       cmd = "xdg-open";
-      args = [url];
+      args = [href];
     }
 
-    const child = spawn(cmd, args, {
-      stdio: "ignore",
-      detached: true,
-      shell: false
-    });
+    let child;
+    try {
+      child = spawn(cmd, args, {
+        stdio: "ignore",
+        detached: true,
+        shell: false
+      });
+    } catch {
+      resolveOpen(false);
+      return;
+    }
     let settled = false;
     child.once("error", () => {
       if (!settled) {

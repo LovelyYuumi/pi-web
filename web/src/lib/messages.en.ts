@@ -2039,6 +2039,13 @@ export const english: Readonly<Record<string, string>> = {
   "保存角色": "Save Role",
   "刷新中…": "Refreshing…",
   "检测到磁盘配置已在外部更新，当前保留您的未保存草稿。": "Disk configuration changed externally; your unsaved draft has been preserved.",
+  "角色标识 (/agent)": "Role ID (/agent)",
+  "用于 /agent <名称> 调用": "Invoked via /agent <name>",
+  "正在检测 Provider 认证状态…": "Checking provider authentication status…",
+  "尚未配置认证凭据": "Credentials not configured",
+  "认证凭据无效": "Invalid credentials",
+  "登录已过期，请重新登录": "Session expired; please sign in again",
+  "未配置 API Key": "API key not configured",
   "重载最新配置": "Reload Latest",
   "暂不重载": "Keep Draft"
 };

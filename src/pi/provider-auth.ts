@@ -152,12 +152,20 @@ function assertProviderId(providerId: string): string {
  * First URL printed on a line that reads like a login instruction, skipping
  * help/docs lines so a documentation link never hijacks the auto-open.
  */
+const DOCS_LINE_RE = /docs|documentation|help|guide|文档|帮助/i;
+const LOGIN_PROMPT_RE = /open|visit|browser|authoriz|login|sign in|登录|打开|授权/i;
+
 export function selectAutoOpenUrl(lines: string[]): string | null {
-  for (const line of lines) {
-    if (/docs|documentation|help|guide|文档|帮助/i.test(line)) continue;
-    if (!/open|visit|browser|authoriz|login|sign in|登录|打开|授权/i.test(line)) continue;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (DOCS_LINE_RE.test(line)) continue;
     const match = /https:\/\/[^\s"'<>]+/.exec(line);
-    if (match) return match[0];
+    if (!match) continue;
+    if (LOGIN_PROMPT_RE.test(line)) return match[0];
+    if (i > 0) {
+      const prev = lines[i - 1]!;
+      if (!DOCS_LINE_RE.test(prev) && LOGIN_PROMPT_RE.test(prev)) return match[0];
+    }
   }
   return null;
 }
@@ -166,8 +174,13 @@ interface ActiveFlowInternal {
   state: ProviderLoginFlowState;
   pty: PtyProcessHandle;
   timer: NodeJS.Timeout;
+  rawBuffer: string;
   rawText: string;
   openedAuthUrl?: boolean;
+  openingAuthUrl?: boolean;
+  closed?: boolean;
+  urlOpenTimer?: NodeJS.Timeout;
+  cleanupTimer?: NodeJS.Timeout;
 }
 
 /**
@@ -534,31 +547,83 @@ export class ProviderAuthManager {
       state,
       pty,
       timer,
+      rawBuffer: "",
       rawText: ""
     };
     this.activeFlows.set(flowId, flow);
 
+    const scheduleCleanup = () => {
+      if (flow.cleanupTimer) clearTimeout(flow.cleanupTimer);
+      flow.cleanupTimer = setTimeout(() => {
+        if (this.activeFlows.get(flowId) === flow) {
+          this.activeFlows.delete(flowId);
+        }
+      }, 5 * 60_000);
+      flow.cleanupTimer.unref();
+    };
+
+    const launchAutoOpen = (targetUrl: string) => {
+      if (flow.closed || flow.openedAuthUrl || flow.openingAuthUrl) return;
+      flow.openingAuthUrl = true;
+      if (flow.urlOpenTimer) {
+        clearTimeout(flow.urlOpenTimer);
+        flow.urlOpenTimer = undefined;
+      }
+      void openBrowserUrl(targetUrl)
+        .then((opened) => {
+          if (opened) {
+            flow.openedAuthUrl = true;
+            state.browserOpened = true;
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          flow.openingAuthUrl = false;
+        });
+    };
+
     const processChunk = (chunk: string) => {
-      flow.rawText += stripAnsi(chunk);
+      if (flow.closed) return;
+      flow.rawBuffer += chunk;
+      if (flow.rawBuffer.length > 65_536) {
+        flow.rawBuffer = flow.rawBuffer.slice(-65_536);
+      }
+      flow.rawText = stripAnsi(flow.rawBuffer);
       const lines = flow.rawText
         .split("\n")
         .map((l) => l.trim())
         .filter(Boolean);
       state.logLines = lines.slice(-12);
 
-      const urlMatch = /https:\/\/[^\s"'<>]+/.exec(flow.rawText);
-      if (urlMatch) {
-        state.authUrl = urlMatch[0];
-        // The OAuth callback lands on this machine, so only auto-open for local
-        // clients; remote browsers still get the copyable link.
-        if (opts.autoOpenBrowser && !flow.openedAuthUrl) {
-          const autoUrl = selectAutoOpenUrl(lines);
-          if (autoUrl) {
-            flow.openedAuthUrl = true;
-            void openBrowserUrl(autoUrl).then((opened) => {
-              if (opened) state.browserOpened = true;
-            });
-          }
+      const autoUrl = selectAutoOpenUrl(lines);
+      const nonDocsLineUrl = lines
+        .filter((l) => !DOCS_LINE_RE.test(l))
+        .map((l) => /https:\/\/[^\s"'<>]+/.exec(l)?.[0])
+        .find((u): u is string => Boolean(u));
+      const fallbackUrl = /https:\/\/[^\s"'<>]+/.exec(flow.rawText)?.[0];
+      const preferredUrl = autoUrl || nonDocsLineUrl || fallbackUrl;
+      if (preferredUrl) {
+        state.authUrl = preferredUrl;
+      }
+
+      if (autoUrl && opts.autoOpenBrowser && !flow.openedAuthUrl && !flow.openingAuthUrl) {
+        const idx = flow.rawText.lastIndexOf(autoUrl);
+        const nextChar = idx >= 0 ? flow.rawText[idx + autoUrl.length] : undefined;
+        const isTerminated = nextChar !== undefined && /[\s"'<>)\]]/.test(nextChar);
+        if (isTerminated) {
+          launchAutoOpen(autoUrl);
+        } else {
+          if (flow.urlOpenTimer) clearTimeout(flow.urlOpenTimer);
+          // Wait long enough for slow multi-chunk URLs to finish arriving before falling back.
+          flow.urlOpenTimer = setTimeout(() => {
+            flow.urlOpenTimer = undefined;
+            if (flow.closed || flow.openedAuthUrl || flow.openingAuthUrl) return;
+            if (state.status !== "running" && state.status !== "waiting_input") return;
+            const currentLines = flow.rawText.split("\n").map((l) => l.trim()).filter(Boolean);
+            const completeUrl = selectAutoOpenUrl(currentLines);
+            if (completeUrl) launchAutoOpen(completeUrl);
+          }, 1200);
+          flow.urlOpenTimer.unref();
         }
       }
 
@@ -582,14 +647,28 @@ export class ProviderAuthManager {
     pty.onData((chunk) => processChunk(chunk.toString("utf8")));
 
     pty.onError((err) => {
+      if (flow.closed) return;
       clearTimeout(timer);
+      if (flow.urlOpenTimer) {
+        clearTimeout(flow.urlOpenTimer);
+        flow.urlOpenTimer = undefined;
+      }
       state.status = "failed";
       state.error = err.message;
+      scheduleCleanup();
     });
 
     pty.onExit((code) => {
+      if (flow.closed) return;
       clearTimeout(timer);
-      if (state.status === "cancelled") return;
+      if (flow.urlOpenTimer) {
+        clearTimeout(flow.urlOpenTimer);
+        flow.urlOpenTimer = undefined;
+      }
+      if (state.status === "cancelled") {
+        scheduleCleanup();
+        return;
+      }
       if (code === 0) {
         state.status = "completed";
         state.promptMessage = undefined;
@@ -603,6 +682,7 @@ export class ProviderAuthManager {
           state.error = state.logLines[state.logLines.length - 1] || `登录进程退出 (${code})`;
         }
       }
+      scheduleCleanup();
     });
 
     return { ...state, logLines: [...state.logLines] };
@@ -634,7 +714,18 @@ export class ProviderAuthManager {
   cancelFlow(flowId: string): void {
     const flow = this.activeFlows.get(flowId);
     if (!flow) return;
+    flow.closed = true;
+    flow.rawBuffer = "";
+    flow.rawText = "";
     clearTimeout(flow.timer);
+    if (flow.urlOpenTimer) {
+      clearTimeout(flow.urlOpenTimer);
+      flow.urlOpenTimer = undefined;
+    }
+    if (flow.cleanupTimer) {
+      clearTimeout(flow.cleanupTimer);
+      flow.cleanupTimer = undefined;
+    }
     if (flow.state.status === "running" || flow.state.status === "waiting_input") {
       flow.state.status = "cancelled";
       try {
@@ -643,10 +734,11 @@ export class ProviderAuthManager {
         // ignore
       }
     }
+    this.activeFlows.delete(flowId);
   }
 
   cancelAll(): void {
-    for (const flowId of this.activeFlows.keys()) {
+    for (const flowId of [...this.activeFlows.keys()]) {
       this.cancelFlow(flowId);
     }
   }

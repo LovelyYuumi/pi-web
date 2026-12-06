@@ -11,7 +11,7 @@ import {
 } from "../lib/turn-file-ui";
 import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
-import { memo } from "preact/compat";
+import { flushSync, memo } from "preact/compat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { subagentStatusLabel } from "./SubagentRuns";
 import type {
@@ -207,9 +207,14 @@ function SourceLines({ file, line }: { file: WorkspaceFilePreview; line?: number
   const wrap = file.kind === "markdown";
   const defer = !wrap && chunks.length > 6 && typeof IntersectionObserver !== "undefined";
   const [visible, setVisible] = useState(() => new Set([0]));
+  const [expandAll, setExpandAll] = useState(false);
+  useEffect(() => {
+    setVisible(new Set([0]));
+    setExpandAll(false);
+  }, [file.folderId, file.absPath, file.relPath]);
   useEffect(() => {
     const el = viewer.current;
-    if (!el || !defer) return;
+    if (!el || !defer || expandAll) return;
     const observer = new IntersectionObserver(changes => {
       setVisible(before => {
         const next = new Set(before);
@@ -224,15 +229,26 @@ function SourceLines({ file, line }: { file: WorkspaceFilePreview; line?: number
       });
     }, { root: el.closest(".wb-preview-scroll"), rootMargin: "320px 0px" });
     for (const node of el.children) observer.observe(node);
-    return () => observer.disconnect();
-  }, [chunks, defer]);
+    const revealAll = () => flushSync(() => setExpandAll(true));
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() === "f") revealAll();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("beforeprint", revealAll);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("beforeprint", revealAll);
+    };
+  }, [chunks, defer, expandAll]);
   useEffect(() => {
     target.current?.scrollIntoView({ block: "center", inline: "nearest" });
   }, [file, line]);
   return <div ref={viewer} class={wrap ? "wb-code-viewer is-wrap" : "wb-code-viewer"} role="region" aria-label={file.name} data-line-count={lines.length}>
     {chunks.map((chunk, index) => {
       const first = index * SOURCE_CHUNK_LINES + 1;
-      const detailed = !defer || visible.has(index) || (line !== undefined && line >= first && line < first + chunk.length);
+      const detailed = !defer || expandAll || visible.has(index) || (line !== undefined && line >= first && line < first + chunk.length);
       return <div key={first} data-chunk={index}>{detailed ? chunk.map((text, offset) => {
         const number = first + offset;
         return <div key={number} ref={line === number ? target : undefined} class={line === number ? "wb-code-line is-reference-line" : "wb-code-line"}>
@@ -240,7 +256,7 @@ function SourceLines({ file, line }: { file: WorkspaceFilePreview; line?: number
         </div>;
       }) : <div class="wb-code-line wb-source-plain">
         <span class="wb-line-no" aria-hidden="true">{chunk.map((_, n) => first + n).join("\n")}</span>
-        <span class="wb-line-code">{chunk.join("\n")}</span>
+        <span class="wb-line-code">{chunk.map(l => (l === "" ? "\u00A0" : l)).join("\n")}</span>
       </div>}</div>;
     })}
   </div>;
@@ -291,7 +307,7 @@ const FilePreview = memo(function FilePreview({
           <SafeMarkdown text={file.content || ""} />
         </div>
       ) : (
-        <SourceLines file={file} line={line} />
+        <SourceLines key={`${file.folderId ?? "ext"}:${file.absPath ?? file.relPath}`} file={file} line={line} />
       )}
     </div>
   );
@@ -601,7 +617,7 @@ const DiffPreview = memo(function DiffPreview({
           ))}
         </div>
       )}
-      {onAdd && <DiffComments key={path + source} state={review} verify={verify} onAdd={onAdd} isStale={note =>
+      {onAdd && <DiffComments key={`${review.sessionKey}::${source}::${path}`} state={review} verify={verify} onAdd={onAdd} isStale={note =>
         note.source === source && note.path === path && !lines.some(row =>
           (note.side === "old" ? row.oldNo : row.newNo) === note.line && row.text === note.code)} />}
     </div>
@@ -1424,7 +1440,7 @@ export function WorkbenchPane({
       const tabId = `diff:${folderId}:${relPath}`;
       const baseName = relPath.split("/").pop() || relPath;
       setDynamicTabs((prev) =>
-        oldLine && prev.some(t => t.id === tabId) ? prev.map(t => t.id === tabId ? { ...t, line: oldLine } : t) :
+        prev.some(t => t.id === tabId) ? prev.map(t => t.id === tabId ? { ...t, line: oldLine } : t) :
         appendDynamicTab(prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath, line: oldLine })
       );
       setActiveTabId(tabId);
@@ -1729,12 +1745,13 @@ export function WorkbenchPane({
       if (!project || !onAddToChat) return;
       const folder = project.folders.find((f) => f.folderId === folderId);
       if (!folder) return;
-      const refText =
+      const raw =
         folder.path === snapshot.cwd && relPath
-          ? `@${relPath}`
+          ? relPath
           : relPath
             ? toolPath(folder.path, relPath)
             : folder.path;
+      const refText = "@" + (/\s/.test(raw) ? JSON.stringify(raw) : raw);
       onAddToChat(refText);
     },
     [project, snapshot.cwd, onAddToChat]
@@ -2264,7 +2281,7 @@ export function WorkbenchPane({
               {project.folders.map((folder) => {
                 if (fileQuery) {
                   const matches = fileMatches?.key === fileSearchKey ? fileMatches.entries.filter(e => e.folderId === folder.folderId) : [];
-                  return matches.length ? <div key={folder.folderId}><strong class="wb-tree-label">{folder.name}</strong>{renderTreeEntries(folder.folderId, "", 1, matches)}</div> : null;
+                  return matches.length ? <div key={folder.folderId}><div class="wb-search-folder-head"><FolderIcon size={13} class="wb-dir-icon" /><strong class="wb-tree-label">{folder.name}</strong></div>{renderTreeEntries(folder.folderId, "", 1, matches)}</div> : null;
                 }
                 const rootKey = `${folder.folderId}:`;
                 const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;

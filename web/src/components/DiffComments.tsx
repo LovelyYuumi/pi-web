@@ -37,16 +37,18 @@ export function useDiffComments(sessionKey: string) {
     refresh(n => n + 1);
   };
   const select = (anchor: CommentAnchor) => {
-    const existing = comments.find(c => c.path === anchor.path && c.source === anchor.source &&
+    const current = memory.current.get(sessionKey) ?? comments;
+    const existing = current.find(c => c.path === anchor.path && c.source === anchor.source &&
       c.side === anchor.side && c.line === anchor.line && c.code === anchor.code);
     if (existing) return existing.id;
     const id = crypto.randomUUID();
-    update([...comments, { ...anchor, id, text: "" }]);
+    update([...current, { ...anchor, id, text: "" }]);
     return id;
   };
   const removeSubmitted = (sent: ReviewComment[]) => update((memory.current.get(sessionKey) ?? []).filter(note =>
     !sent.some(item => item.id === note.id && item.text === note.text)));
-  return { comments, update, select, removeSubmitted };
+  const getLatest = () => memory.current.get(sessionKey) ?? [];
+  return { sessionKey, comments, update, select, removeSubmitted, getLatest };
 }
 export type DiffCommentsState = ReturnType<typeof useDiffComments>;
 
@@ -59,6 +61,9 @@ export function DiffComments({ state, isStale, verify, onAdd }: {
   const { comments, update } = state;
   const [checking, setChecking] = useState(false);
   const mounted = useRef(true);
+  const latestSessionKeyRef = useRef(state.sessionKey);
+  latestSessionKeyRef.current = state.sessionKey;
+  const submitSeqRef = useRef(0);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   if (!comments.length) return null;
   const sendable = comments.filter(note => note.text.trim());
@@ -75,16 +80,31 @@ export function DiffComments({ state, isStale, verify, onAdd }: {
         onInput={e => update(comments.map(c => c.id === note.id ? { ...c, text: e.currentTarget.value } : c))} />
     </div>)}
     <button type="button" class="btn-secondary" disabled={!sendable.length || checking} onClick={async () => {
+      const seq = ++submitSeqRef.current;
+      const startedSessionKey = state.sessionKey;
       setChecking(true);
-      const states = await verify(sendable);
-      if (!mounted.current) return;
-      setChecking(false);
-      const text = sendable.map(note => [
+      let states: Map<string, "changed" | "unavailable">;
+      try {
+        states = await verify(sendable);
+      } catch {
+        states = new Map(sendable.map(note => [note.id, "unavailable" as const]));
+      } finally {
+        if (mounted.current && submitSeqRef.current === seq) {
+          setChecking(false);
+        }
+      }
+      if (!mounted.current || submitSeqRef.current !== seq || latestSessionKeyRef.current !== startedSessionKey) return;
+      const latest = state.getLatest();
+      const stillSendable = sendable.filter(note =>
+        latest.some(current => current.id === note.id && current.text === note.text && current.text.trim())
+      );
+      if (!stillSendable.length) return;
+      const text = stillSendable.map(note => [
         note.path + ":" + note.line + " (" + sideLabel(note.side) + (states.has(note.id) ? ", " + uiText(states.get(note.id) === "changed" ? "原差异行已变动" : "暂无法核对原差异") : "") + ")",
         note.code, note.text.trim()
       ].join("\n")).join("\n\n");
       onAdd(uiText("代码审查意见") + "\n\n" + text);
-      state.removeSubmitted(sendable);
+      state.removeSubmitted(stillSendable);
     }}>{uiText("将 {0} 条批注加入对话", sendable.length)}</button>
   </section>;
 }

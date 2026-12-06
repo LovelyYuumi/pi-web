@@ -114,13 +114,17 @@ export function ModelControlPicker({
   const [ctxExpanded, setCtxExpanded] = useState(false);
   const [customCtxK, setCustomCtxK] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setShowAll(false);
       setCtxExpanded(false);
-      requestAnimationFrame(() => searchRef.current?.focus());
+      requestAnimationFrame(() => {
+        searchRef.current?.focus();
+        listRef.current?.querySelector<HTMLElement>(".picker-option.is-selected")?.scrollIntoView({ block: "nearest" });
+      });
     }
   }, [open]);
 
@@ -226,7 +230,7 @@ export function ModelControlPicker({
         </div>
       ) : null}
 
-      <div class="picker-list picker-list-unified">
+      <div ref={listRef} class="picker-list picker-list-unified">
         {grouped.length === 0 ? (
           <div class="picker-empty">{uiText("没有匹配的模型")}</div>
         ) : (

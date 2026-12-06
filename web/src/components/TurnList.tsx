@@ -30,6 +30,7 @@ interface TurnListProps {
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
+  onSearchJumpConsumed?: () => void;
 }
 
 const LiveTurnItem = memo(function LiveTurnItem({
@@ -85,16 +86,29 @@ export function TurnList({
   onCancelSubagent,
   onNotify,
   onOpenAnswerLink,
-  onPreviewImages
+  onPreviewImages,
+  onSearchJumpConsumed
 }: TurnListProps) {
   const needsScrollFallback = typeof ResizeObserver === "undefined";
   const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
   const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
-  const deferHistory = turns.length >= 48 && typeof IntersectionObserver !== "undefined";
+  const startedUnderDeferThresholdRef = useRef(turns.length < 48);
+  if (turns.length < 48) {
+    startedUnderDeferThresholdRef.current = true;
+  }
+  const deferHistory =
+    turns.length >= 48 &&
+    !startedUnderDeferThresholdRef.current &&
+    typeof IntersectionObserver !== "undefined";
   const hydrate = useCallback((ids: string[]) => {
     setHydrated(prev => ids.every(id => prev.has(id)) ? prev : new Set([...prev, ...ids]));
+  }, []);
+
+  const focusCard = useCallback((id: string) => {
+    const card = scrollRef.current?.querySelector<HTMLElement>('[data-turn-id="' + CSS.escape(id) + '"]');
+    (card?.querySelector<HTMLElement>("button:not(:disabled),a[href],summary") ?? card)?.focus({ preventScroll: true });
   }, []);
 
   useLayoutEffect(() => {
@@ -102,7 +116,17 @@ export function TurnList({
     if (!deferHistory || !root) return;
     const observer = new IntersectionObserver(entries => {
       const ids = entries.filter(entry => entry.isIntersecting).map(entry => (entry.target as HTMLElement).dataset.turnId!);
-      if (ids.length) hydrate(ids);
+      if (ids.length) {
+        const focusedTurnId = document.activeElement instanceof Element
+          ? document.activeElement.closest<HTMLElement>("[data-deferred-turn]")?.dataset.turnId
+          : undefined;
+        if (focusedTurnId && ids.includes(focusedTurnId)) {
+          flushSync(() => hydrate(ids));
+          focusCard(focusedTurnId);
+        } else {
+          hydrate(ids);
+        }
+      }
       for (const entry of entries) if (entry.isIntersecting) observer.unobserve(entry.target);
     }, { root, rootMargin: "400px 0px" });
     for (const el of root.querySelectorAll("[data-deferred-turn]")) observer.observe(el);
@@ -120,7 +144,7 @@ export function TurnList({
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("beforeprint", revealAll);
     };
-  }, [sessionKey, turns.length, deferHistory, hydrate]);
+  }, [sessionKey, turns.length, deferHistory, hydrate, focusCard]);
   const nearBottomRef = useRef(true);
   const userScrolledUpRef = useRef(false);
   const sendPinUntilRef = useRef(0);
@@ -370,13 +394,15 @@ export function TurnList({
   }, []);
 
   useEffect(() => {
-    if (searchJump?.sessionKey === sessionKey) void jumpToTurn(searchJump.turnId);
-  }, [searchJump, sessionKey, jumpToTurn]);
+    if (searchJump?.sessionKey === sessionKey) {
+      void jumpToTurn(searchJump.turnId);
+      onSearchJumpConsumed?.();
+    }
+  }, [searchJump, sessionKey, jumpToTurn, onSearchJumpConsumed]);
 
   const expandForKeyboard = (id: string) => {
     flushSync(() => hydrate([id]));
-    const card = scrollRef.current?.querySelector<HTMLElement>('[data-turn-id="' + CSS.escape(id) + '"]');
-    card?.querySelector<HTMLElement>("button:not(:disabled),a[href],summary")?.focus({ preventScroll: true });
+    focusCard(id);
   };
 
   const deferCutoff = Math.max(0, turns.length - 6);
@@ -442,11 +468,11 @@ export function TurnList({
             </section>
           ) : (
             turns.map((turn, idx) => deferHistory && idx < deferCutoff && !hydrated.has(turn.id) ? (
-              <article key={sessionKey + ":" + turn.id} class="turn-card turn-deferred turn-summary"
+              <article key={sessionKey + ":" + turn.id} tabIndex={-1} class="turn-card turn-deferred turn-summary"
                 data-turn-id={turn.id} data-deferred-turn="" aria-label={uiText("对话轮次")}>
                 <div class="turn-summary-text">{turn.userMessage.text}</div>
                 <div class="turn-summary-text">{turn.assistantText}</div>
-                <button type="button" class="btn-ghost-sm" onFocus={() => expandForKeyboard(turn.id)} onClick={() => expandForKeyboard(turn.id)}>{uiText("展开第 {0} 轮", idx + 1)}</button>
+                <button type="button" class="btn-ghost-sm" onClick={() => expandForKeyboard(turn.id)}>{uiText("展开第 {0} 轮", idx + 1)}</button>
               </article>
             ) : (
               <LiveTurnItem

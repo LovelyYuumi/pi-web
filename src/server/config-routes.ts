@@ -207,7 +207,8 @@ async function dispatchConfigRoute(
       ctx.sendJson(res, 422, result.payload);
       return true;
     }
-    const reload = await notifyAndReload(ctx, scope, file);
+    const notifyResource = file === "theme" ? "themes" : file;
+    const reload = await notifyAndReload(ctx, scope, notifyResource);
     ctx.sendJson(res, 200, { ...result.payload, trustRequired: result.trustRequired, ...reload });
     return true;
   }

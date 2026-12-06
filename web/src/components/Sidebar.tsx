@@ -126,7 +126,19 @@ export function Sidebar({
   const extend = (id: string, shown: number) => setLimits(prev =>
     (prev[id] ?? 0) > shown ? prev : { ...prev, [id]: shown + 64 });
 
-  const bodyResults = useSessionSearch(projects.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, sessionsByProject);
+  const searchRevision = useMemo(() => {
+    return projects
+      .map((p) => {
+        const list = sessionsByProject[p.projectId] || [];
+        const sig = list
+          .map((s) => `${s.filePath}:${s.modifiedAt}:${s.messageCount}:${s.name ?? ""}:${s.firstMessage}`)
+          .join("|");
+        return `${p.projectId}=${sig}`;
+      })
+      .join(";");
+  }, [projects, sessionsByProject]);
+
+  const bodyResults = useSessionSearch(projects.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, searchRevision);
   const matchesFor = (projectId: string, session: HistoricalSessionMeta) =>
     bodyResults?.byProject.get(projectId)?.filter(hit => hit.filePath === session.filePath);
 

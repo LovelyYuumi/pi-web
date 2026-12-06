@@ -35,10 +35,20 @@ describe("openBrowserUrl launching", () => {
     expect(args).not.toContain("/c");
   });
 
-  it("refuses URLs with quotes or whitespace", async () => {
+  it("refuses URLs with quotes, whitespace, NUL, or control bytes", async () => {
     spawnMock.mockClear();
     expect(await openBrowserUrl('https://x.com/"a')).toBe(false);
     expect(await openBrowserUrl("https://x.com/a b")).toBe(false);
+    expect(await openBrowserUrl("https://x.com/\u0000a")).toBe(false);
+    expect(await openBrowserUrl("https://x.com/\u0007a")).toBe(false);
+    expect(await openBrowserUrl("https://x.com/a\\b")).toBe(false);
     expect(spawnMock).not.toHaveBeenCalled();
+  });
+
+  it("resolves false if spawn throws synchronously", async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw new Error("spawn failure");
+    });
+    expect(await openBrowserUrl("https://auth.openai.com/ok")).toBe(false);
   });
 });

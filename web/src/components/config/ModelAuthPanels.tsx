@@ -649,6 +649,22 @@ export function ProvidersPanel({
     return map;
   }, [quotas]);
 
+function formatProviderReason(reason?: string): string | undefined {
+  if (!reason) return undefined;
+  switch (reason) {
+    case "credentials_not_configured":
+      return uiText("尚未配置认证凭据");
+    case "invalid_credentials":
+      return uiText("认证凭据无效");
+    case "token_expired":
+      return uiText("登录已过期，请重新登录");
+    case "missing_api_key":
+      return uiText("未配置 API Key");
+    default:
+      return reason;
+  }
+}
+
   const filteredProviders = useMemo(() => {
     const q = providerSearch.trim().toLowerCase();
     const list = providers.filter((p) => !q || p.id.toLowerCase().includes(q) || p.label.toLowerCase().includes(q));
@@ -936,7 +952,11 @@ export function ProvidersPanel({
         </ConfigBlock>
       ) : null}
 
-      {filteredProviders.ready.length === 0 && filteredProviders.unconfigured.length === 0 ? (
+      {providersLoading && providers.length === 0 ? (
+        <div class="cfg-empty-inline" role="status">
+          <span class="cfg-empty-inline-main">{uiText("正在检测 Provider 认证状态…")}</span>
+        </div>
+      ) : filteredProviders.ready.length === 0 && filteredProviders.unconfigured.length === 0 ? (
         <div class="cfg-empty-inline">
           <span class="cfg-empty-inline-main">{uiText("未找到匹配的 Provider。")}</span>
           {providerSearch ? (
@@ -951,7 +971,9 @@ export function ProvidersPanel({
           badge={<span class="cfg-nav-badge">{filteredProviders.unconfigured.length}</span>}
         >
           <div class="cfg-inset-list">
-            {filteredProviders.unconfigured.map((p) => (
+            {filteredProviders.unconfigured.map((p) => {
+              const reasonText = formatProviderReason(p.reason);
+              return (
               <div key={p.id} class="cfg-setting-row is-vertical">
                 <div class="cfg-row-header" style={{ alignItems: "flex-start" }}>
                   <div class="cfg-list-row-main">
@@ -960,7 +982,7 @@ export function ProvidersPanel({
                       <code class="cfg-key-chip">{p.id}</code>
                       <span class={p.status === "invalid" ? "cfg-origin-pill is-warn" : "cfg-origin-pill"}>{authMethodBadge(p)}</span>
                     </div>
-                    {p.reason ? <div class="cfg-list-row-sub">{p.reason}</div> : null}
+                    {reasonText ? <div class="cfg-list-row-sub">{reasonText}</div> : null}
                   </div>
                   <div class="cfg-row-actions">
                     {p.supportsOAuth ? (
@@ -1027,7 +1049,8 @@ export function ProvidersPanel({
                   </div>
                 ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
         </ConfigBlock>
       ) : null}

@@ -1,9 +1,22 @@
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { createInterface } from "node:readline";
+
+function execFileAsync(file, args, options) {
+  return new Promise((resolveExec, rejectExec) => {
+    if (typeof execFile !== "function") {
+      rejectExec(new Error("execFile unavailable"));
+      return;
+    }
+    execFile(file, args, options, (err, stdout, stderr) => {
+      if (err) rejectExec(err);
+      else resolveExec({ stdout, stderr });
+    });
+  });
+}
 
 export const CODEX_IMAGE = { id: "codex/image-generation", provider: "codex", name: "Codex · Image generation" };
 export const CODEX_IMAGE_ERRORS = {
@@ -37,6 +50,20 @@ class AppServerRequestError extends Error {
 }
 
 let cachedCodexCli;
+let lastNegativeDiscoveryAt = 0;
+let pendingDiscovery;
+const NEGATIVE_CACHE_TTL_MS = 30_000;
+
+function pickCodexExeFromStdout(stdout) {
+  for (const line of (stdout || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+    const exe = join(line, "app", "resources", "codex.exe");
+    if (existsSync(exe)) return exe;
+  }
+  return null;
+}
+
+const WINDOWS_APPX_CMD =
+  "Get-AppxPackage *OpenAI.Codex* | Where-Object { $_.Name -notlike '*PrimaryRuntime*' } | Sort-Object Version -Descending | Select-Object -ExpandProperty InstallLocation";
 
 /** Windows store builds of ChatGPT/Codex ship codex.exe inside the app package but
  *  never put it on PATH, so discover it instead of forcing a manual env var. */
@@ -44,38 +71,132 @@ function discoverWindowsCodex() {
   if (process.platform !== "win32") return null;
   try {
     const res = spawnSync("powershell.exe", [
-      "-NoProfile", "-NonInteractive", "-Command",
-      "Get-AppxPackage *OpenAI.Codex* | Where-Object { $_.Name -notlike '*PrimaryRuntime*' } | Sort-Object Version -Descending | Select-Object -ExpandProperty InstallLocation"
+      "-NoProfile", "-NonInteractive", "-Command", WINDOWS_APPX_CMD
     ], { encoding: "utf8", timeout: 8000, windowsHide: true });
     if (res.status !== 0) return null;
-    for (const line of (res.stdout || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
-      const exe = join(line, "app", "resources", "codex.exe");
-      if (existsSync(exe)) return exe;
-    }
+    return pickCodexExeFromStdout(res.stdout);
   } catch {
     // Fall back to PATH lookup below.
   }
   return null;
 }
 
+async function discoverWindowsCodexAsync() {
+  if (process.platform !== "win32") return null;
+  try {
+    const res = await execFileAsync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-Command", WINDOWS_APPX_CMD
+    ], { encoding: "utf8", timeout: 8000, windowsHide: true });
+    return pickCodexExeFromStdout(res.stdout);
+  } catch {
+    return null;
+  }
+}
+
 export function resolveCodexCli() {
   const explicit = process.env.PI_STUDIO_CODEX_BIN?.trim();
   if (explicit) return explicit;
-  // Cache successes only: a negative cache would keep returning "codex" forever
-  // even after the user installs the desktop app later.
-  if (cachedCodexCli === undefined) {
-    const found = discoverWindowsCodex();
-    if (found) cachedCodexCli = found;
-    return found || "codex";
+  if (cachedCodexCli) return cachedCodexCli;
+  if (Date.now() - lastNegativeDiscoveryAt < NEGATIVE_CACHE_TTL_MS) return "codex";
+  const found = discoverWindowsCodex();
+  if (found) {
+    cachedCodexCli = found;
+    return found;
   }
-  return cachedCodexCli;
+  lastNegativeDiscoveryAt = Date.now();
+  return "codex";
+}
+
+export async function resolveCodexCliAsync() {
+  const explicit = process.env.PI_STUDIO_CODEX_BIN?.trim();
+  if (explicit) return explicit;
+  if (cachedCodexCli) return cachedCodexCli;
+  if (Date.now() - lastNegativeDiscoveryAt < NEGATIVE_CACHE_TTL_MS) return "codex";
+  if (!pendingDiscovery) {
+    pendingDiscovery = discoverWindowsCodexAsync()
+      .then((found) => {
+        if (found) {
+          cachedCodexCli = found;
+          return found;
+        }
+        lastNegativeDiscoveryAt = Date.now();
+        return "codex";
+      })
+      .finally(() => {
+        pendingDiscovery = undefined;
+      });
+  }
+  return pendingDiscovery;
+}
+
+function parseNpmCmdEntry(cmdFilePath) {
+  try {
+    const text = readFileSync(cmdFilePath, "utf8");
+    const flavor = /^[A-Za-z]:|\\/.test(cmdFilePath) ? win32 : { dirname: (p) => join(p, ".."), resolve };
+    const dir = flavor.dirname(cmdFilePath);
+    const pattern = /"(?:%~dp0%?|%dp0%)[\\/]+([^"\r\n]+?\.(?:c|m)?js)"/gi;
+    let match;
+    let found = null;
+    while ((match = pattern.exec(text)) !== null) found = match[1];
+    if (!found) return null;
+    return flavor.resolve(dir, ...found.split(/[\\/]+/));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a bare command strictly from explicit absolute directories in PATH on Windows.
+ * Deliberately avoids `where`, which searches the caller's working directory first and
+ * could execute an untrusted `codex.exe` / `codex.cmd` inside a project repository.
+ */
+export function resolveWindowsCmdInPath(cmd, pathEnv = process.env.PATH || "", exists = existsSync) {
+  const dirs = String(pathEnv)
+    .split(";")
+    .map((d) => d.trim().replace(/^"(.*)"$/, "$1"))
+    .filter((d) => Boolean(d) && (win32.isAbsolute(d) || isAbsolute(d)));
+  const exts = /\.(exe|cmd|bat)$/i.test(cmd) ? [""] : [".exe", ".cmd", ".bat"];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = win32.join(dir, cmd + ext);
+      if (exists(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+export async function resolveCodexSpawnSpec(signal, deps = {}) {
+  const cli = deps.cli ?? (await resolveCodexCliAsync());
+  const platform = deps.platform ?? process.platform;
+  const pathEnv = deps.pathEnv ?? process.env.PATH ?? "";
+  const exists = deps.exists ?? existsSync;
+  const baseArgs = ["app-server", "--listen", "stdio://"];
+  if (platform !== "win32") return { file: cli, args: baseArgs };
+
+  let target = cli;
+  const hasSep = target.includes("/") || target.includes("\\") || win32.isAbsolute(target) || isAbsolute(target);
+  if (!hasSep) {
+    const resolved = resolveWindowsCmdInPath(target, pathEnv, exists);
+    if (!resolved) throw Object.assign(new Error(CODEX_IMAGE_ERRORS.cli), { code: "ENOENT", syscall: "spawn" });
+    target = resolved;
+  } else if (!win32.isAbsolute(target) && !isAbsolute(target)) {
+    throw Object.assign(new Error(CODEX_IMAGE_ERRORS.cli), { code: "ENOENT", syscall: "spawn" });
+  }
+  const ext = extname(target).toLowerCase();
+  if (ext === ".cmd" || ext === ".bat") {
+    const entry = parseNpmCmdEntry(target);
+    if (entry && exists(entry)) return { file: process.execPath, args: [entry, ...baseArgs] };
+    return { file: process.env.ComSpec || "cmd.exe", args: ["/d", "/s", "/c", target, ...baseArgs] };
+  }
+  return { file: target, args: baseArgs };
 }
 
 async function withAppServer(signal, callback) {
   signal.throwIfAborted();
+  const spec = await resolveCodexSpawnSpec(signal);
+  signal.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(), "pi-studio-codex-image-"));
-  const cli = resolveCodexCli();
-  const child = spawn(cli, ["app-server", "--listen", "stdio://"], { cwd, stdio: ["pipe", "pipe", "ignore"], signal });
+  const child = spawn(spec.file, spec.args, { cwd, stdio: ["pipe", "pipe", "ignore"], signal, windowsHide: true });
   const pending = new Map();
   const listeners = new Set();
   let sequence = 0;

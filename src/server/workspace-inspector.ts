@@ -22,6 +22,7 @@ import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { renameAtomicWithRetry } from "./state-files.js";
+import { computeUnifiedDiff } from "./turn-diff.js";
 import { isBlockedSecretFile, redactFileTextForBrowser } from "./turn-file-store.js";
 import type {
   GitChangedFile,
@@ -238,8 +239,19 @@ async function treeChildren(folderId: string, root: string, directory: string, s
   return entries;
 }
 
-export async function listFolderTreePage(folderId: string, folderRoot: string, relPath: string, showHidden: boolean, offset: number, previousRevision: string | null) {
+export async function listFolderTreePage(
+  folderId: string,
+  folderRoot: string,
+  relPath: string,
+  showHidden: boolean,
+  offset: number,
+  previousRevision: string | null,
+  options?: { enforcePinnedRoot?: boolean }
+) {
   const { rootReal, targetReal } = resolveConfinedPath(folderRoot, relPath);
+  if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
   const directory = await stat(targetReal, { bigint: true });
   if (!directory.isDirectory()) throw new Error("目标路径不是目录");
   const revision = [directory.dev, directory.ino, directory.mtimeNs, directory.ctimeNs].join(":");
@@ -259,11 +271,21 @@ export async function listFolderTreePage(folderId: string, folderRoot: string, r
   return { entries: page, total: entries.length, revision, offset: start };
 }
 
-export async function searchFolderFiles(folderId: string, folderRoot: string, query: string, showHidden: boolean, signal: AbortSignal) {
+export async function searchFolderFiles(
+  folderId: string,
+  folderRoot: string,
+  query: string,
+  showHidden: boolean,
+  signal: AbortSignal,
+  options?: { enforcePinnedRoot?: boolean }
+) {
   const needle = query.trim().toLowerCase();
   const entries: WorkspaceTreeEntry[] = [];
-  if (!needle) return { entries, truncated: false };
   const root = await realpathAsync(folderRoot);
+  if (options?.enforcePinnedRoot && !pathsEqual(root, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
+  if (!needle) return { entries, truncated: false };
   const directories = [root];
   const visited = new Set(directories);
   for (let index = 0; index < directories.length; index++) {
@@ -284,7 +306,7 @@ export async function searchFolderFiles(folderId: string, folderRoot: string, qu
 
 function isRedactedConfigFile(absPath: string): boolean {
   const name = basename(absPath).toLowerCase();
-  return name === "models.json" || name === "mcp.json" || name === ".env" || name.startsWith(".env.");
+  return name === "models.json" || name === "mcp.json" || name === ".env" || name.startsWith(".env.") || name.endsWith(".env");
 }
 
 export function isBlockedExternalSecretFile(absPath: string): boolean {
@@ -756,27 +778,153 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   };
 }
 
+function assertSingleFilePatch(patch: string, expectedRel: string): void {
+  if (!patch) return;
+  const headers = patch.split(/\r?\n/).filter((line) => line.startsWith("diff --git "));
+  if (headers.length !== 1 || headers[0] !== `diff --git a/${expectedRel} b/${expectedRel}`) {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+  }
+}
+
+function redactStrictlyForGitDiff(absPath: string, text: string | null): string | null {
+  if (text === null) return null;
+  if (Buffer.byteLength(text, "utf8") > MAX_DIFF_BYTES) {
+    throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+  }
+  const name = basename(absPath).toLowerCase();
+  if (name === "models.json" || name === "mcp.json") {
+    try {
+      const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new ForbiddenPathError("拒绝访问：受保护的配置文件无法安全脱敏，禁止查看差异");
+      }
+    } catch (err) {
+      if (err instanceof ForbiddenPathError) throw err;
+      throw new ForbiddenPathError("拒绝访问：受保护的配置文件无法安全脱敏，禁止查看差异");
+    }
+  }
+  const redacted = redactFileTextForBrowser(absPath, text);
+  if (redacted === null) {
+    throw new ForbiddenPathError("拒绝访问：受保护的配置文件无法安全脱敏，禁止查看差异");
+  }
+  return redacted;
+}
+
+function readConfinedFileTextForDiff(fullPath: string): { text: string | null; isBinary: boolean } {
+  const noFollow = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+  let fd: number | undefined;
+  try {
+    fd = openSync(fullPath, fsConstants.O_RDONLY | noFollow);
+    const linfo = lstatSync(fullPath);
+    if (linfo.isSymbolicLink() || !linfo.isFile()) {
+      throw new ForbiddenPathError("拒绝访问：受保护的配置文件符号链接或类型不可预览差异");
+    }
+    if (linfo.size > MAX_DIFF_BYTES) {
+      throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+    }
+    const buf = Buffer.alloc(linfo.size);
+    let offset = 0;
+    while (offset < buf.length) {
+      const read = readSync(fd, buf, offset, buf.length - offset, offset);
+      if (read === 0) break;
+      offset += read;
+    }
+    const slice = buf.subarray(0, offset);
+    for (let i = 0; i < Math.min(slice.length, 8192); i++) {
+      if (slice[i] === 0) return { text: null, isBinary: true };
+    }
+    return { text: slice.toString("utf8"), isBinary: false };
+  } catch (err) {
+    if (err instanceof ForbiddenPathError) throw err;
+    if (err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { text: null, isBinary: false };
+    }
+    throw new ForbiddenPathError("拒绝访问：无法安全读取受保护配置文件");
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch {}
+    }
+  }
+}
+
+async function readGitBlobText(rootReal: string, spec: string): Promise<{ text: string | null; isBinary: boolean }> {
+  try {
+    const res = await execFileAsync("git", ["show", spec], {
+      cwd: rootReal,
+      timeout: 6000,
+      maxBuffer: MAX_DIFF_BYTES + 1024
+    });
+    const stdout = res.stdout;
+    const sampleLen = Math.min(stdout.length, 8192);
+    for (let i = 0; i < sampleLen; i++) {
+      if (stdout.charCodeAt(i) === 0) return { text: null, isBinary: true };
+    }
+    return { text: stdout, isBinary: false };
+  } catch (err) {
+    if (err instanceof Error && "code" in err && err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+    }
+    return { text: null, isBinary: false };
+  }
+}
+
 export async function getFolderGitDiff(
   folderId: string,
   folderRoot: string,
-  relPath: string
+  relPath: string,
+  options?: { enforcePinnedRoot?: boolean }
 ): Promise<GitFileDiffResponse> {
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folderRoot, relPath);
+  if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
+    throw new ForbiddenPathError("项目目录已改变");
+  }
   if ([relPath, normalizedRel].some(isBlockedSecretFile)) {
     throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
   }
+  if (!normalizedRel || normalizedRel === ".") {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+  }
+  if (exists && lstatSync(join(rootReal, normalizedRel)).isDirectory()) {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+  }
 
-  const git = (args: string[]) => execFileAsync("git", ["--literal-pathspecs", ...args, "--", normalizedRel], {
+  const git = (args: string[]) => execFileAsync("git", ["-c", "core.quotePath=false", "--literal-pathspecs", ...args, "--", normalizedRel], {
     cwd: rootReal, timeout: 6000, maxBuffer: 2 * 1024 * 1024
   });
+
+  // Prevent deleted-directory or directory pathspecs from expanding into secret files (auth.json / mcp-auth.json).
+  try {
+    const [stagedNames, unstagedNames] = await Promise.all([
+      git(["diff", "--cached", "--name-only", "-z"]),
+      git(["diff", "--name-only", "-z"])
+    ]);
+    const touched = new Set([
+      ...stagedNames.stdout.split("\0").filter(Boolean),
+      ...unstagedNames.stdout.split("\0").filter(Boolean)
+    ]);
+    for (const file of touched) {
+      if (isBlockedSecretFile(file)) {
+        throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
+      }
+      if (file !== normalizedRel) {
+        throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+      }
+    }
+  } catch (error) {
+    if (error instanceof ForbiddenPathError) throw error;
+    throw new Error("无法读取 Git 差异，请确认目录属于 Git 工作区。");
+  }
   let truncated = false;
   const diff = async (cached: boolean) => {
     try {
       const result = await git(["diff", "--no-ext-diff", "--no-color", ...(cached ? ["--cached"] : [])]);
+      assertSingleFilePatch(result.stdout, normalizedRel);
       return result.stdout;
     } catch (error) {
+      if (error instanceof ForbiddenPathError) throw error;
       if (error instanceof Error && "code" in error && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
           && "stdout" in error && typeof error.stdout === "string") {
+        assertSingleFilePatch(error.stdout, normalizedRel);
         truncated = true;
         return error.stdout;
       }
@@ -787,31 +935,75 @@ export async function getFolderGitDiff(
   let combined = [staged.trimEnd(), unstaged.trimEnd()].filter(Boolean).join("\n\n");
   let isUntracked = false;
   let isBinary = /^Binary files .* differ$/m.test(combined);
+  const full = join(rootReal, normalizedRel);
+  const mustRedact = isRedactedConfigFile(full);
 
-  if (!combined && exists) {
-    const others = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
-    const full = join(rootReal, normalizedRel);
-    const info = statSync(full);
-    if (others.stdout === normalizedRel + "\0" && info.isFile()) {
-      isUntracked = true;
-      const size = info.size;
-      const sample = readHeadBytes(full, Math.min(size, MAX_DIFF_BYTES));
-      truncated = size > sample.length;
-      for (let i = 0; i < Math.min(sample.length, 8192); i++) {
-        if (sample[i] === 0) {
-          isBinary = true;
-          break;
-        }
+  if (mustRedact && combined && !isBinary) {
+    const [headBlob, indexBlob] = await Promise.all([
+      readGitBlobText(rootReal, `HEAD:${normalizedRel}`),
+      readGitBlobText(rootReal, `:${normalizedRel}`)
+    ]);
+    const worktreeBlob = exists ? readConfinedFileTextForDiff(full) : { text: null, isBinary: false };
+    if (headBlob.isBinary || indexBlob.isBinary || worktreeBlob.isBinary) {
+      isBinary = true;
+      combined = "";
+    } else {
+      const redactedHead = redactStrictlyForGitDiff(full, headBlob.text);
+      const redactedIndex = redactStrictlyForGitDiff(full, indexBlob.text);
+      const redactedWorktree = redactStrictlyForGitDiff(full, worktreeBlob.text);
+      const parts: string[] = [];
+      if (staged.trim()) {
+        const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedHead, afterText: redactedIndex });
+        if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+        if (res.diff) parts.push(res.diff);
+        truncated ||= res.truncated;
       }
-      if (!isBinary) {
-        const lines = sample.toString("utf8").split("\n");
-        if (lines.at(-1) === "") lines.pop();
-        const header = [
-          `--- /dev/null`,
-          `+++ b/${normalizedRel}`,
-          `@@ -0,0 +1,${lines.length} @@`
-        ];
-        combined = [...header, ...lines.map((l) => `+${l}`)].join("\n");
+      if (unstaged.trim()) {
+        const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedIndex, afterText: redactedWorktree });
+        if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+        if (res.diff) parts.push(res.diff);
+        truncated ||= res.truncated;
+      }
+      combined = parts.join("\n\n");
+    }
+  }
+
+  if (!combined && exists && !isBinary) {
+    const others = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
+    const info = lstatSync(full);
+    if (others.stdout === normalizedRel + "\0" && info.isFile() && !info.isSymbolicLink()) {
+      isUntracked = true;
+      if (mustRedact) {
+        const worktreeBlob = readConfinedFileTextForDiff(full);
+        if (worktreeBlob.isBinary) {
+          isBinary = true;
+        } else {
+          const redactedText = redactStrictlyForGitDiff(full, worktreeBlob.text);
+          const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: null, afterText: redactedText });
+          if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
+          combined = res.diff;
+          truncated = res.truncated;
+        }
+      } else {
+        const size = info.size;
+        const sample = readHeadBytes(full, Math.min(size, MAX_DIFF_BYTES));
+        truncated = size > sample.length;
+        for (let i = 0; i < Math.min(sample.length, 8192); i++) {
+          if (sample[i] === 0) {
+            isBinary = true;
+            break;
+          }
+        }
+        if (!isBinary) {
+          const lines = sample.toString("utf8").split("\n");
+          if (lines.at(-1) === "") lines.pop();
+          const header = [
+            `--- /dev/null`,
+            `+++ b/${normalizedRel}`,
+            `@@ -0,0 +1,${lines.length} @@`
+          ];
+          combined = [...header, ...lines.map((l) => `+${l}`)].join("\n");
+        }
       }
     }
   }

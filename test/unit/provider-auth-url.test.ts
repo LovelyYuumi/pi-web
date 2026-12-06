@@ -14,6 +14,15 @@ describe("selectAutoOpenUrl", () => {
     expect(selectAutoOpenUrl(["请打开 https://auth.openai.com/xyz 完成登录"])).toBe("https://auth.openai.com/xyz");
   });
 
+  it("matches a URL on the line immediately following a login instruction", () => {
+    const lines = [
+      "See https://docs.example.com/guide for docs",
+      "Open the following URL to sign in:",
+      "https://auth.openai.com/authorize?code=123"
+    ];
+    expect(selectAutoOpenUrl(lines)).toBe("https://auth.openai.com/authorize?code=123");
+  });
+
   it("returns null when no line reads like a login instruction", () => {
     expect(selectAutoOpenUrl(["https://example.com/xyz", "waiting..."])).toBeNull();
   });

@@ -91,7 +91,7 @@ interface RepoContext {
   headHash: string | null;
 }
 
-async function inspectGitRepoContext(folderPath: string, requireAuthorizedRoot: boolean): Promise<RepoContext> {
+export async function inspectGitRepoContext(folderPath: string, requireAuthorizedRoot: boolean): Promise<RepoContext> {
   let stdout = "";
   try {
     const res = await execFileAsync(
@@ -193,7 +193,7 @@ function hasParentSymlinkSegment(rootReal: string, relPosix: string): boolean {
   return false;
 }
 
-function normalizeGitRelPath(repoRoot: string, rawPath: string): string {
+export function normalizeGitRelPath(repoRoot: string, rawPath: string): string {
   if (typeof rawPath !== "string") {
     throw new ForbiddenPathError("无效的 Git 文件路径");
   }

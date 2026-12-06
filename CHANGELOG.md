@@ -4,6 +4,20 @@
 
 ## 未发布
 
+## [0.12.0] - 2026-12-06
+
+### 新增
+
+- **全局五域 `⌘K` 命令面板、独立 `⇧⌘F` 聚焦侧栏与项目级增量文件索引（§7.3）**：新增后端 [`WorkspaceFileIndex`](src/server/workspace-file-index.ts)（支持 macOS 单路径递归增量更新、Windows 无句柄占用与 Linux TTL 兜底、凭据/越界软链过滤、独立请求取消隔离及模糊排序）与 `GET /api/projects/:id/files/index`；`⌘K` 聚合「会话 / 项目 / 文件 / 命令与技能 / 操作与设置」五域（支持 `@`/`#`/`/`/`>`/`!` 前缀与 `⇧Enter` 插入文件 `@引用`），`⇧⌘F` 独立负责侧栏搜索聚焦。
+- **Git 高级交付扩展（§7.4）**：为未脱敏、未截断差异层签发 `diffVersion + hunkIds`（保留 CRLF 与空上下文行），支持在 Unified / Split Diff 中逐 Hunk 暂存与取消暂存（窄工作台按钮吸顶右对齐，过时返回 `409`）；提交弹窗新增基于已暂存 Diff 脱敏起草提交说明的「AI 生成说明」（校验 `expectedFingerprint`、拦截 `.env`/凭据/受保护配置文件并显式标注实际推理 Provider/Model）；新增「推送 / PR」交付弹窗，支持绑定分支与 `HEAD` 指纹的非强制 `git push` 及带 fail-closed 重复 PR 拦截（`409`）的 `gh pr create`。
+- **真原子化联合 Checkpoint 撤销（§7.2）**：用户轮次操作栏支持从当前活跃叶节点连续倒序原子回退尾部多轮文件修改与会话树叶节点；两阶段预检必须 100% 通过轮次间连续性、冷重启写工具快照校验、`expectedLeafId + planFingerprint` 与磁盘指纹校验才写盘（取消部分成功 HTTP `200`），写入 `<state-dir>/checkpoint-journal/` 恢复日志，在文件写入或分支树切换失败时自动补偿恢复全部磁盘文件，守护进程启动时自动恢复崩溃遗留日志。
+- **定时 Automations 自治调度（§7.1）**：新增持久化于 `<state-dir>/automations.json` 的 Cron 定时巡检与手动「立即巡检」调度器，内置重启崩溃恢复、槽位去重、休眠错过策略（`skip` / 合并至多 1 次 `run-once`）、ACP 工具守卫门控、子 Agent 硬上限（`PI_STUDIO_MAX_SUBAGENTS`）、默认单次费用上限（`maxCostUsd`）、无人审批自动拒绝、POSIX 进程组 `SIGTERM → SIGKILL` 强制清理及 `piw status` 停机保护；永久禁止无人值守直接写入母项目目录与自动执行 `.pi/worktree-setup.sh`。
+
+### 修复
+
+- **Windows 8.3 短路径、Git Bash 与 CRLF 兼容性修复**：新增 [`canonicalRealpath`](src/platform/paths.ts)（基于 `fs.realpathSync.native`）与 [`resolvePosixShell`](src/platform/shell.ts)，修复 Windows 下临时目录或短路径（如 `C:\Users\RUNNER~1\...`）与 `git rev-parse --show-toplevel` 返回长路径不一致导致 Git 写入及 Worktree 创建被误判为仓库子目录的问题；Windows 执行 `.pi/worktree-setup.sh` 改为优先解析 Git Bash 而非 `System32\bash.exe`；Hunk 差异解析保留 CRLF 回车符与末尾空上下文行，确保 Windows CRLF 仓库逐块暂存/取消暂存正常工作。
+- **窄屏排版与弹窗 Toast 精修**：`.sidebar-footer` 改为单行弹性布局避免 4 图标换行；弹窗打开时顶部 `.toast-stack` 自动避让弹窗标题栏；修复离群进程组关闭超时未发送 `SIGKILL` 的问题。
+
 ## [0.11.0] - 2026-12-06
 
 ### 新增

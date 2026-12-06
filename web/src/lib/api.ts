@@ -1,7 +1,15 @@
 import { uiText, serverText } from "./i18n";
 import type {
   AgentSetupAction,
+  AutomationDefinition,
+  AutomationMisfirePolicy,
+  AutomationMode,
+  AutomationRunRecord,
+  AutomationsOverviewPayload,
   AvailableEditorInfo,
+  CheckpointPreviewResponse,
+  CheckpointRevertRequest,
+  CheckpointRevertResponse,
   ClearedSessionQueue,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
@@ -10,11 +18,16 @@ import type {
   ForkSessionRequest,
   ForkSessionResponse,
   FsBrowseResponse,
+  GitAiCommitMessageResult,
   GitBranchesResponse,
   GitCommitResult,
+  GitCreatePrRequest,
+  GitCreatePrResult,
   GitDiscardFileItem,
   GitFileDiffResponse,
   GitFolderStatus,
+  GitPushResult,
+  GitRemoteDeliveryStatus,
   HistoricalSessionMeta,
   ImageContent,
   ImageGenerationSettings,
@@ -54,6 +67,7 @@ import type {
   WorktreeRecord,
   WorktreeSetupRunResult,
   WorktreeSetupScriptInfo,
+  WorkspaceFileIndexResponse,
   WorkspaceFilePreview,
   WorkspaceTreeEntry,
   SessionTextMatch,
@@ -633,6 +647,28 @@ export function setSessionPermissionMode(
   });
 }
 
+export function fetchCheckpointPreview(
+  sessionKey: string,
+  turnId: string
+): Promise<CheckpointPreviewResponse> {
+  return apiFetch<CheckpointPreviewResponse>(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/checkpoint/preview?turnId=${encodeURIComponent(turnId)}`
+  );
+}
+
+export function revertSessionCheckpoint(
+  sessionKey: string,
+  req: CheckpointRevertRequest
+): Promise<CheckpointRevertResponse> {
+  return apiFetch<CheckpointRevertResponse>(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/checkpoint/revert`,
+    {
+      method: "POST",
+      body: JSON.stringify(req)
+    }
+  );
+}
+
 export function fetchSessionTree(sessionKey: string): Promise<SessionTreeResponse> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tree`);
 }
@@ -1208,6 +1244,158 @@ export function returnFromTui(sessionKey: string): Promise<{ snapshot: SessionSn
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tui-return`, {
     method: "POST",
     body: JSON.stringify({})
+  });
+}
+
+export async function stageProjectGitHunk(
+  projectId: string,
+  payload: { folderId: string; relPath: string; diffVersion: string; hunkId: string }
+): Promise<{ applied: true; relPath: string; hunkId: string; mode: "stage"; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/stage-hunk`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function unstageProjectGitHunk(
+  projectId: string,
+  payload: { folderId: string; relPath: string; diffVersion: string; hunkId: string }
+): Promise<{ applied: true; relPath: string; hunkId: string; mode: "unstage"; folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/unstage-hunk`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function generateAiGitCommitMessage(
+  projectId: string,
+  payload: {
+    folderId: string;
+    provider?: string;
+    modelId?: string;
+    language?: "zh-CN" | "en";
+    expectedFingerprint?: string;
+  }
+): Promise<GitAiCommitMessageResult> {
+  return apiFetch<GitAiCommitMessageResult>(
+    `/api/projects/${encodeURIComponent(projectId)}/git/ai-commit-message`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }
+  );
+}
+
+export async function fetchProjectGitRemoteStatus(
+  projectId: string,
+  folderId?: string
+): Promise<GitRemoteDeliveryStatus> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch<GitRemoteDeliveryStatus>(
+    `/api/projects/${encodeURIComponent(projectId)}/git/remote-status${qs}`
+  );
+}
+
+export async function pushProjectGitBranch(
+  projectId: string,
+  payload: { folderId: string; expectedBranch: string; expectedHead?: string; remote?: string }
+): Promise<GitPushResult & { remoteStatus: GitRemoteDeliveryStatus }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/push`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function createProjectGitPr(
+  projectId: string,
+  payload: GitCreatePrRequest
+): Promise<GitCreatePrResult & { remoteStatus: GitRemoteDeliveryStatus }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pr`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function fetchAutomations(): Promise<AutomationsOverviewPayload> {
+  return apiFetch<AutomationsOverviewPayload>("/api/automations");
+}
+
+export async function createAutomationApi(payload: {
+  name: string;
+  projectId: string;
+  prompt: string;
+  cron: string;
+  timezone?: string;
+  mode: AutomationMode;
+  enabled?: boolean;
+  misfirePolicy?: AutomationMisfirePolicy;
+  maxDurationSec?: number;
+  maxSubagents?: number;
+  maxCostUsd?: number;
+}): Promise<{ automation: AutomationDefinition; overview: AutomationsOverviewPayload }> {
+  return apiFetch("/api/automations", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function updateAutomationApi(
+  id: string,
+  patch: Partial<{
+    name: string;
+    prompt: string;
+    cron: string;
+    timezone: string;
+    mode: AutomationMode;
+    enabled: boolean;
+    misfirePolicy: AutomationMisfirePolicy;
+    maxDurationSec: number;
+    maxSubagents: number;
+    maxCostUsd: number | null;
+  }>
+): Promise<{ automation: AutomationDefinition; overview: AutomationsOverviewPayload }> {
+  return apiFetch(`/api/automations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch)
+  });
+}
+
+export async function deleteAutomationApi(id: string): Promise<{ ok: true; overview: AutomationsOverviewPayload }> {
+  return apiFetch(`/api/automations/${encodeURIComponent(id)}`, {
+    method: "DELETE"
+  });
+}
+
+export async function runAutomationNowApi(
+  id: string
+): Promise<{ run: AutomationRunRecord; overview: AutomationsOverviewPayload }> {
+  return apiFetch(`/api/automations/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export async function cancelAutomationRunApi(
+  runId: string
+): Promise<{ ok: true; overview: AutomationsOverviewPayload }> {
+  return apiFetch(`/api/automations/runs/${encodeURIComponent(runId)}/cancel`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export async function searchProjectFileIndex(
+  projectId: string,
+  query: string,
+  opts?: { folderId?: string; limit?: number; showHidden?: boolean; signal?: AbortSignal }
+): Promise<WorkspaceFileIndexResponse> {
+  const qs = new URLSearchParams();
+  if (query.trim()) qs.set("q", query.trim());
+  if (opts?.folderId) qs.set("folderId", opts.folderId);
+  if (opts?.limit) qs.set("limit", String(opts.limit));
+  if (opts?.showHidden === false) qs.set("showHidden", "0");
+  return apiFetch<WorkspaceFileIndexResponse>(`/api/projects/${encodeURIComponent(projectId)}/files/index?${qs.toString()}`, {
+    signal: opts?.signal
   });
 }
 

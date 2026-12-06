@@ -52,7 +52,9 @@ import {
   saveExternalFile,
   saveProjectFile,
   stageProjectGitFiles,
-  unstageProjectGitFiles
+  stageProjectGitHunk,
+  unstageProjectGitFiles,
+  unstageProjectGitHunk
 } from "../lib/api";
 import { readPreferredEditorId, useAvailableEditors, writePreferredEditorId } from "../lib/platform";
 import { SafeMarkdown } from "../lib/markdown";
@@ -62,6 +64,7 @@ import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
 import { GitControlBar } from "./git/GitControlBar";
 import { GitCommitModal } from "./git/GitCommitModal";
+import { GitDeliveryModal } from "./git/GitDeliveryModal";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -614,6 +617,7 @@ export function WorkbenchPane({
   const [gitLoading, setGitLoading] = useState(false);
   const [gitOpBusy, setGitOpBusy] = useState(false);
   const [commitFolderId, setCommitFolderId] = useState<string | null>(null);
+  const [deliveryFolderId, setDeliveryFolderId] = useState<string | null>(null);
   const [pendingGitDiscard, setPendingGitDiscard] = useState<{
     folderId: string;
     folderName: string;
@@ -1039,6 +1043,10 @@ export function WorkbenchPane({
   const activeCommitFolder = useMemo(
     () => (commitFolderId ? gitFolders.find((gf) => gf.folderId === commitFolderId) ?? null : null),
     [commitFolderId, gitFolders]
+  );
+  const activeDeliveryFolder = useMemo(
+    () => (deliveryFolderId ? gitFolders.find((gf) => gf.folderId === deliveryFolderId) ?? null : null),
+    [deliveryFolderId, gitFolders]
   );
 
   const isTabDirty = useCallback((tabId: string): boolean => {
@@ -2644,6 +2652,7 @@ export function WorkbenchPane({
                           onBusyChange={setGitOpBusy}
                           onFoldersUpdated={setGitFolders}
                           onOpenCommitModal={(target) => setCommitFolderId(target.folderId)}
+                          onOpenDeliveryModal={(target) => setDeliveryFolderId(target.folderId)}
                           onNotify={onNotify}
                           onError={onError}
                         />
@@ -3143,6 +3152,34 @@ export function WorkbenchPane({
                           .catch(() => null)
                     : undefined
                 }
+                hunkBusy={gitOpBusy}
+                onHunkAction={
+                  project && gitFolders.find((f) => f.folderId === activeDiff.folderId)?.repoRootAuthorized !== false
+                    ? async (layer, diffVersion, hunkId) => {
+                        setGitOpBusy(true);
+                        try {
+                          const fn = layer === "git-staged" ? unstageProjectGitHunk : stageProjectGitHunk;
+                          const res = await fn(project.projectId, {
+                            folderId: activeDiff.folderId,
+                            relPath: activeDiff.relPath,
+                            diffVersion,
+                            hunkId
+                          });
+                          setGitFolders(res.folders);
+                          await openDiffTab(activeDiff.folderId, activeDiff.relPath);
+                          onNotify?.(
+                            layer === "git-staged" ? uiText("已取消暂存该 Hunk") : uiText("已暂存该 Hunk"),
+                            "info"
+                          );
+                        } catch (err) {
+                          onError(err instanceof Error ? serverText(err.message) : uiText("Hunk 暂存操作失败"));
+                          await openDiffTab(activeDiff.folderId, activeDiff.relPath);
+                        } finally {
+                          setGitOpBusy(false);
+                        }
+                      }
+                    : undefined
+                }
               />
             ) : null}
           </div>
@@ -3366,6 +3403,11 @@ export function WorkbenchPane({
         <GitCommitModal
           projectId={project.projectId}
           folder={activeCommitFolder}
+          preferredModel={
+            snapshot.model
+              ? { provider: snapshot.model.provider, modelId: snapshot.model.id }
+              : undefined
+          }
           onClose={() => setCommitFolderId(null)}
           onFoldersRefreshed={setGitFolders}
           onCommitted={(folders, summary, shortHash) => {
@@ -3373,6 +3415,15 @@ export function WorkbenchPane({
             setCommitFolderId(null);
             onNotify?.(uiText("已提交 {0}：{1}", shortHash, summary), "info");
           }}
+        />
+      ) : null}
+
+      {project && activeDeliveryFolder ? (
+        <GitDeliveryModal
+          projectId={project.projectId}
+          folder={activeDeliveryFolder}
+          onClose={() => setDeliveryFolderId(null)}
+          onNotify={onNotify}
         />
       ) : null}
 

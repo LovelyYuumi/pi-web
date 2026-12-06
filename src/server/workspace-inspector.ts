@@ -23,6 +23,7 @@ import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/gener
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { renameAtomicWithRetry } from "./state-files.js";
 import { computeUnifiedDiff } from "./turn-diff.js";
+import { parseUnifiedDiffHunks } from "./diff-hunks.js";
 import { isBlockedSecretFile, redactFileTextForBrowser } from "./turn-file-store.js";
 import type {
   DiffLayerKind,
@@ -1162,21 +1163,34 @@ export async function getFolderGitDiff(
     }
   }
 
-  const appendCappedLayer = (layer: DiffLayerKind, text: string, alreadyTruncated: boolean) => {
+  const appendCappedLayer = (
+    layer: DiffLayerKind,
+    text: string,
+    alreadyTruncated: boolean,
+    rawForHunks?: string
+  ) => {
     const capped = Buffer.byteLength(text, "utf8") > MAX_DIFF_BYTES
       ? Buffer.from(text, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8")
       : text;
+    const isTruncated = alreadyTruncated || capped.length < text.length;
+    const parsedHunks = rawForHunks && !isTruncated ? parseUnifiedDiffHunks(rawForHunks) : null;
     layers.push({
       layer,
       diff: capped,
       fingerprint: hashDiff(capped),
-      ...(alreadyTruncated || capped.length < text.length ? { truncated: true } : {})
+      ...(parsedHunks && parsedHunks.hunks.length > 0
+        ? {
+            diffVersion: parsedHunks.diffVersion,
+            hunkIds: parsedHunks.hunks.map((h) => h.hunkId)
+          }
+        : {}),
+      ...(isTruncated ? { truncated: true } : {})
     });
   };
 
   if (!isBinary) {
-    if (stagedText) appendCappedLayer("git-staged", stagedText, stagedTruncated);
-    if (unstagedText) appendCappedLayer("git-unstaged", unstagedText, unstagedTruncated);
+    if (stagedText) appendCappedLayer("git-staged", stagedText, stagedTruncated, !mustRedact ? staged : undefined);
+    if (unstagedText) appendCappedLayer("git-unstaged", unstagedText, unstagedTruncated, !mustRedact ? unstaged : undefined);
   }
 
   if (!combined && exists && !isBinary) {

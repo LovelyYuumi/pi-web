@@ -439,7 +439,16 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
 
 export default function (pi) {
   const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
-  let baseMode = forcedReadOnly ? "read-only" : "standard";
+  const initialEnvMode = forcedReadOnly
+    ? "read-only"
+    : normalizePermissionMode(process.env.PI_STUDIO_INITIAL_PERMISSION_MODE) ?? "standard";
+  const rawMaxSubagents = process.env.PI_STUDIO_MAX_SUBAGENTS;
+  const maxSubagents =
+    typeof rawMaxSubagents === "string" && /^\d+$/.test(rawMaxSubagents.trim())
+      ? Number(rawMaxSubagents.trim())
+      : null;
+  let spawnedSubagentsCount = 0;
+  let baseMode = initialEnvMode;
   const readOnlyLocks = new Set();
   const sessionRules = new Set();
   let standardBaselineTools = null;
@@ -511,7 +520,7 @@ export default function (pi) {
     if (clearRules) {
       sessionRules.clear();
     }
-    let restoredMode = forcedReadOnly ? "read-only" : "standard";
+    let restoredMode = initialEnvMode;
     if (!forcedReadOnly) {
       const entries = ctx?.sessionManager?.getBranch?.() ?? [];
       for (const entry of entries) {
@@ -609,6 +618,20 @@ export default function (pi) {
 
   pi.on("tool_call", async (event, ctx) => {
     const toolName = typeof event?.toolName === "string" ? event.toolName : "";
+    if (maxSubagents !== null && (toolName === "run_subagent" || toolName === "run_subagents")) {
+      const requested =
+        toolName === "run_subagents" && Array.isArray(event?.input?.tasks)
+          ? Math.max(1, event.input.tasks.length)
+          : 1;
+      if (maxSubagents === 0 || spawnedSubagentsCount + requested > maxSubagents) {
+        return {
+          block: true,
+          reason: `无人值守子 Agent 数量上限（${maxSubagents}）已达到，已阻断 ${toolName}。`
+        };
+      }
+      spawnedSubagentsCount += requested;
+    }
+
     if (isEffectiveReadOnly()) {
       if (isToolAllowedInReadOnly(toolName)) return undefined;
       return {

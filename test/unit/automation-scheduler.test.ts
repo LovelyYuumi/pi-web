@@ -1,0 +1,177 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  AutomationScheduler,
+  cronMatchesParts,
+  getLocalMinuteParts,
+  parseCronExpression
+} from "../../src/server/automation-scheduler.js";
+import { RuntimeManager } from "../../src/server/runtime-manager.js";
+
+const fakePiPath = fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url));
+const tempDirs: string[] = [];
+const schedulers: AutomationScheduler[] = [];
+
+function makeEnv() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "pi-auto-test-"));
+  tempDirs.push(base);
+  const projectDir = path.join(base, "proj");
+  const stateDir = path.join(base, "state");
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  const runtimes = new RuntimeManager({
+    piBin: fakePiPath,
+    projectsFilePath: path.join(stateDir, "projects.json"),
+    sessionUiStateFilePath: path.join(stateDir, "session-ui-state.json"),
+    worktreesFilePath: path.join(stateDir, "worktrees.json"),
+    worktreesBaseDir: path.join(stateDir, "worktrees")
+  });
+  const project = runtimes.registerProject(projectDir);
+  return { base, projectDir, stateDir, runtimes, project };
+}
+
+afterEach(async () => {
+  while (schedulers.length > 0) {
+    await schedulers.pop()!.stop();
+  }
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("§7.1 Scheduled Automations Scheduler", () => {
+  it("parses 5-field cron expressions accurately across timezones and rejects invalid syntax", () => {
+    const spec = parseCronExpression("30 9 * * 1-5");
+    // 2026-12-07 is a Monday; 09:30 Asia/Shanghai == 01:30 UTC
+    const monMorning = Date.UTC(2026, 11, 7, 1, 30, 0);
+    const parts = getLocalMinuteParts(monMorning, "Asia/Shanghai");
+    expect(parts.hour).toBe(9);
+    expect(parts.minute).toBe(30);
+    expect(parts.weekday).toBe(1);
+    expect(cronMatchesParts(spec, parts)).toBe(true);
+
+    // Sunday 09:30 Asia/Shanghai should NOT match 1-5
+    const sunMorning = Date.UTC(2026, 11, 6, 1, 30, 0);
+    expect(cronMatchesParts(spec, getLocalMinuteParts(sunMorning, "Asia/Shanghai"))).toBe(false);
+
+    expect(() => parseCronExpression("invalid cron")).toThrow();
+    expect(() => parseCronExpression("99 * * * *")).toThrow();
+  });
+
+  it("forbids unattended main-directory write mode, reconciles crashed runs on restart, deduplicates slots, and coalesces misfires", () => {
+    const { stateDir, runtimes, project } = makeEnv();
+    const filePath = path.join(stateDir, "automations.json");
+
+    // Seed a crashed running record on disk
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify({
+        version: 1,
+        automations: [
+          {
+            id: "auto-1",
+            name: "Daily Audit",
+            projectId: project.projectId,
+            prompt: "Audit code",
+            cron: "0 * * * *",
+            timezone: "UTC",
+            mode: "read-only",
+            enabled: true,
+            misfirePolicy: "run-once",
+            maxDurationSec: 300,
+            maxSubagents: 0,
+            createdAt: 1000,
+            updatedAt: 1000,
+            lastEvaluatedAt: Date.UTC(2026, 11, 7, 0, 0, 0),
+            lastRunStatus: "running"
+          }
+        ],
+        runs: [
+          {
+            runId: "run-crashed",
+            automationId: "auto-1",
+            automationName: "Daily Audit",
+            projectId: project.projectId,
+            mode: "read-only",
+            trigger: "scheduled",
+            scheduleSlot: "2026-12-07T00:00@UTC",
+            status: "running",
+            startedAt: Date.UTC(2026, 11, 7, 0, 0, 0),
+            deniedDialogsCount: 0
+          }
+        ]
+      })
+    );
+
+    const scheduler = new AutomationScheduler({ filePath, runtimes });
+    schedulers.push(scheduler);
+
+    // Startup crash reconciliation marks ghost running record as interrupted
+    const overview = scheduler.getOverview();
+    expect(overview.runs[0]?.status).toBe("interrupted");
+    expect(overview.automations[0]?.lastRunStatus).toBe("interrupted");
+
+    // Host wakes up 5 hours later (5 missed hourly slots: 01:00..05:00) -> run-once coalesces to AT MOST 1 (05:00)!
+    // dryRun=true MUST NOT mutate lastEvaluatedAt in memory
+    const prevEval = scheduler.getOverview().automations[0]!.lastEvaluatedAt;
+    const dueCatchup = scheduler.evaluateTick(Date.UTC(2026, 11, 7, 5, 10, 0), true);
+    expect(dueCatchup).toEqual([{ automationId: "auto-1", scheduleSlot: "2026-12-07T05:00@UTC" }]);
+    expect(scheduler.getOverview().automations[0]!.lastEvaluatedAt).toBe(prevEval);
+
+    // Skip policy ignores missed slots when current minute does not match
+    scheduler.updateAutomation("auto-1", { misfirePolicy: "skip" });
+    const dueSkip = scheduler.evaluateTick(Date.UTC(2026, 11, 7, 6, 10, 0), true);
+    expect(dueSkip).toEqual([]);
+
+    // Slot already executed -> deduplicated
+    expect(scheduler.hasSlotExecuted("auto-1", "2026-12-07T00:00@UTC")).toBe(true);
+
+    // Permanent ban on direct write mode
+    expect(() =>
+      scheduler.createAutomation({
+        name: "Unsafe",
+        projectId: project.projectId,
+        prompt: "edit files",
+        cron: "0 9 * * *",
+        mode: "standard"
+      })
+    ).toThrow(/永久禁止/);
+  });
+
+  it("executes a manual read-only automation run against fake-pi, persists Markdown report, and reports busy summary", async () => {
+    const { stateDir, runtimes, project } = makeEnv();
+    const filePath = path.join(stateDir, "automations.json");
+    const scheduler = new AutomationScheduler({ filePath, runtimes });
+    schedulers.push(scheduler);
+
+    const auto = scheduler.createAutomation({
+      name: "Quick Read-Only Check",
+      projectId: project.projectId,
+      prompt: "Summarize project health",
+      cron: "0 9 * * *",
+      timezone: "UTC",
+      mode: "read-only"
+    });
+    expect(auto.maxCostUsd).toBeGreaterThan(0);
+
+    const run = await scheduler.triggerRun(auto.id, "manual");
+    expect(run.status).toBe("running");
+
+    // Wait for fake-pi run to complete cleanly
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const latest = scheduler.getOverview().runs.find((r) => r.runId === run.runId);
+      if (latest && latest.status !== "running") {
+        expect(latest.status).toBe("completed");
+        expect(latest.reportMarkdown).toBeTruthy();
+        expect(scheduler.getActiveRunCount()).toBe(0);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("Timed out waiting for fake-pi automation run to finish");
+  });
+});

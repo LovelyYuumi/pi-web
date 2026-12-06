@@ -11,6 +11,7 @@ import {
   BookOpenIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  ClockIcon,
   CloseIcon,
   FolderPlusIcon,
   GitBranchIcon,
@@ -52,6 +53,8 @@ interface SidebarProps {
   orphanWorktreesByProject?: Record<string, WorktreeListItem[]>;
   onOpenOrphanWorktrees?: (project: RegisteredProject) => void;
   onOpenSettings: (trigger: HTMLButtonElement) => void;
+  onOpenAutomations?: () => void;
+  activeAutomationRuns?: number;
   onOpenShortcuts: () => void;
   onCloseMobileSidebar: () => void;
 }
@@ -106,6 +109,8 @@ export function Sidebar({
   orphanWorktreesByProject,
   onOpenOrphanWorktrees,
   onOpenSettings,
+  onOpenAutomations,
+  activeAutomationRuns = 0,
   onOpenShortcuts,
   onCloseMobileSidebar
 }: SidebarProps) {
@@ -636,6 +641,24 @@ export function Sidebar({
           <BookOpenIcon size={14} />
           <span>{uiText("使用指南")}</span>
         </a>
+
+        {onOpenAutomations ? (
+          <button
+            type="button"
+            class="footer-pill-icon-btn"
+            style={{ position: "relative" }}
+            onClick={onOpenAutomations}
+            data-tooltip={
+              activeAutomationRuns > 0
+                ? uiText("定时自治巡检（{0} 个运行中）", activeAutomationRuns)
+                : uiText("定时自治巡检 (Automations)")
+            }
+            aria-label={uiText("打开定时自治巡检")}
+          >
+            <ClockIcon size={14} />
+            {activeAutomationRuns > 0 ? <span class="auto-active-dot" aria-hidden="true" /> : null}
+          </button>
+        ) : null}
 
         <button
           type="button"

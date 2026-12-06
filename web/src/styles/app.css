@@ -731,8 +731,8 @@ textarea.clean-input:focus-visible {
   --footer-control-size: 32px;
   padding: 8px;
   border-top: 1px solid color-mix(in oklab, var(--border-color) 65%, transparent);
-  display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr) var(--footer-control-size);
+  display: flex;
+  align-items: center;
   gap: 4px;
 }
 
@@ -750,6 +750,7 @@ textarea.clean-input:focus-visible {
 }
 
 .footer-pill-btn {
+  flex: 1 1 auto;
   min-width: 0;
   gap: 5px;
   padding-inline: 6px;
@@ -769,6 +770,8 @@ textarea.clean-input:focus-visible {
 }
 
 .footer-pill-icon-btn {
+  flex: 0 0 var(--footer-control-size);
+  width: var(--footer-control-size);
   min-inline-size: var(--footer-control-size);
   padding: 0;
 }
@@ -5712,6 +5715,12 @@ dialog.modal-dialog::backdrop {
   inset-block-start: 58px;
   inset-inline: 0;
   margin-inline: auto;
+}
+
+@media (min-width: 761px) {
+  body:has(.git-modal-backdrop, .cmdp-backdrop, .tree-drawer-backdrop, dialog.modal-dialog[open]) .toast-stack {
+    inset-block-start: max(10px, env(safe-area-inset-top));
+  }
 }
 
 .toast-stack[popover] {

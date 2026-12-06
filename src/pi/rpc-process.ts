@@ -15,6 +15,7 @@ export interface PiRpcProcessOptions {
   approveMode?: "approve" | "no-approve";
   commandTimeoutMs?: number;
   extraEnv?: Record<string, string>;
+  detached?: boolean;
 }
 
 export interface RpcCommandResponse<T = unknown> {
@@ -121,6 +122,7 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
         cwd: this.options.cwd,
         env: this.options.extraEnv ? { ...process.env, ...this.options.extraEnv } : process.env,
         shell: false,
+        detached: Boolean(this.options.detached) && process.platform !== "win32",
         windowsHide: true,
         stdio: ["pipe", "pipe", "pipe"]
       });
@@ -321,11 +323,15 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
         // ignore
       }
 
+      const killGroup = Boolean(this.options.detached) && process.platform !== "win32";
       const termTimer = setTimeout(() => {
         if (!this.exited) {
           try {
-            if (process.platform === "win32") killPidTree(child.pid);
-            else child.kill("SIGTERM");
+            if (process.platform === "win32" || killGroup) {
+              killPidTree(child.pid, { killGroup });
+            } else {
+              child.kill("SIGTERM");
+            }
           } catch {
             finish();
           }
@@ -335,8 +341,11 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       const killTimer = setTimeout(() => {
         if (!this.exited) {
           try {
-            if (process.platform === "win32") killPidTree(child.pid);
-            else child.kill("SIGKILL");
+            if (process.platform === "win32" || killGroup) {
+              killPidTree(child.pid, { signal: "SIGKILL", killGroup });
+            } else {
+              child.kill("SIGKILL");
+            }
           } catch {
             finish();
           }

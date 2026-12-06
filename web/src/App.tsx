@@ -38,7 +38,10 @@ import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { CommandPalette } from "./components/CommandPalette";
+import { AutomationsModal } from "./components/AutomationsModal";
 import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
+import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
 import {
   WorktreeBringBackModal,
   WorktreeCleanupModal,
@@ -95,6 +98,7 @@ import {
   exchangeAuthCode,
   exportHistoricalSessionRaw,
   exportSessionRaw,
+  fetchAutomations,
   fetchModelConfig,
   fetchProjects,
   fetchProjectSessions,
@@ -405,7 +409,12 @@ export function App() {
   const [stoppingGoal, setStoppingGoal] = useState(false);
   const [goalNowMs, setGoalNowMs] = useState(() => Date.now());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const [automationsRefreshSeq, setAutomationsRefreshSeq] = useState(0);
+  const [activeAutomationRuns, setActiveAutomationRuns] = useState(0);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
+  const [checkpointTurnId, setCheckpointTurnId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
   const [sendScrollSeq, setSendScrollSeq] = useState(0);
@@ -742,10 +751,16 @@ export function App() {
       }
       const action = matchAppShortcut(e, { isInsideTerminal });
       if (!action) return;
-      if (action !== "show_shortcuts" && document.querySelector("dialog[open]:not(.navigation-drawer):not(.askq-dock)")) return;
+      if (
+        action !== "show_shortcuts" &&
+        action !== "command_palette" &&
+        document.querySelector("dialog[open]:not(.navigation-drawer):not(.askq-dock)")
+      ) return;
 
       e.preventDefault();
-      if (action === "toggle_sidebar") {
+      if (action === "command_palette") {
+        setCommandPaletteOpen((v) => !v);
+      } else if (action === "toggle_sidebar") {
         setSidebarOpen((prev) => !prev);
       } else if (action === "toggle_workbench") {
         if (!workbenchOpen || confirmDiscardWorkbenchEdits()) setWorkbenchOpen(!workbenchOpen);
@@ -1215,6 +1230,13 @@ export function App() {
           if (msg.projectId === currentProjectId) {
             setGitRefreshSeq((n) => n + 1);
           }
+          return;
+        }
+        if (msg.type === "automations_updated") {
+          setAutomationsRefreshSeq((n) => n + 1);
+          void fetchAutomations()
+            .then((res) => setActiveAutomationRuns(res.activeRunCount))
+            .catch(() => {});
           return;
         }
         if (msg.type === "worktree_updated") {
@@ -2302,6 +2324,9 @@ export function App() {
   useEffect(() => {
     if (authState !== "authenticated") return;
     void fetchSessionUiState().then(setSessionUiState).catch(() => {});
+    void fetchAutomations()
+      .then((res) => setActiveAutomationRuns(res.activeRunCount))
+      .catch(() => {});
   }, [authState]);
 
   useEffect(() => {
@@ -2539,6 +2564,8 @@ export function App() {
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
+        onOpenAutomations={() => setAutomationsOpen(true)}
+        activeAutomationRuns={activeAutomationRuns}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onCloseMobileSidebar={closeDrawer}
       />
@@ -2603,6 +2630,7 @@ export function App() {
             }
           }}
           onOpenServiceDialog={() => openConfigPanel("service")}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenTreeDrawer={() => setTreeDrawerOpen(true)}
           onExportHandoff={() => {
             if (!snapshot.isStreaming) {
@@ -2802,6 +2830,7 @@ export function App() {
             snapshot.queue.followUp.length > 0 ||
             Boolean(snapshot.tuiTerminalId)
           }
+          onCheckpointRevertTurn={(turnId) => setCheckpointTurnId(turnId)}
           onForkTurn={(entryId) => handleForkTurn(entryId, undefined, false)}
           onEditAndResendTurn={(entryId, editedText) => handleForkTurn(entryId, editedText, true)}
           onPreviewImages={openImageLightbox}
@@ -3206,6 +3235,101 @@ export function App() {
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <AutomationsModal
+        open={automationsOpen}
+        projects={projects}
+        currentProjectId={currentProjectId}
+        refreshSeq={automationsRefreshSeq}
+        onClose={() => setAutomationsOpen(false)}
+        onNotify={pushToast}
+      />
+      <CommandPalette
+        open={commandPaletteOpen}
+        projects={projects}
+        currentProjectId={currentProjectId}
+        effectiveProject={effectiveWorkbenchProject}
+        activeSessionKey={snapshot?.sessionKey}
+        activeWorktreeFolderId={snapshot?.worktree?.folderId}
+        sessionsByProject={sessionsByProject}
+        sessionUiState={sessionUiState}
+        commands={snapshot?.commands ?? []}
+        hasBranchTree={Boolean(snapshot && snapshot.turns.length > 0)}
+        onClose={() => setCommandPaletteOpen(false)}
+        onSelectProject={(pid) => {
+          setWorkspaceView("chat");
+          void handleSelectProject(pid);
+        }}
+        onResumeSession={(pid, sess) => {
+          setWorkspaceView("chat");
+          void handleResumeSession(pid, sess);
+        }}
+        onOpenFile={(folderId, relPath) => {
+          setWorkspaceView("chat");
+          openFileInWorkbench(relPath, "file", undefined, { folderId, relPath });
+        }}
+        onAddFileToChat={(mention) => {
+          if (!snapshot?.sessionKey) return;
+          setWorkspaceView("chat");
+          setExternalDraft({
+            sessionKey: snapshot.sessionKey,
+            text: mention,
+            seq: ++draftSeqRef.current,
+            append: true
+          });
+          pushToast(uiText("已添加到聊天输入框"), "info");
+        }}
+        onRunCommand={(cmdText) => {
+          if (!snapshot?.sessionKey) return;
+          setWorkspaceView("chat");
+          setExternalDraft({
+            sessionKey: snapshot.sessionKey,
+            text: cmdText,
+            seq: ++draftSeqRef.current
+          });
+        }}
+        onNewSession={() => {
+          setWorkspaceView("chat");
+          void handleNewSession();
+        }}
+        onOpenCreateWorktree={
+          currentProject
+            ? () => {
+                setWorkspaceView("chat");
+                setWorktreeCreateProject(currentProject);
+              }
+            : undefined
+        }
+        onOpenBranchTree={() => {
+          setWorkspaceView("chat");
+          setTreeDrawerOpen(true);
+        }}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+        onToggleWorkbench={() => {
+          setWorkspaceView("chat");
+          toggleWorkbench();
+        }}
+        onMaximizeWorkbench={() => {
+          setWorkspaceView("chat");
+          toggleWorkbenchMaximize();
+        }}
+        onToggleTerminal={() => {
+          setWorkspaceView("chat");
+          if (terminalDockMode === "unpinned") {
+            setTerminalMinimized((m) => !m);
+          } else {
+            setWorkbenchOpen(true);
+            setWbOpenReq({ type: "terminal", seq: ++wbReqSeqRef.current });
+          }
+        }}
+        onToggleTheme={toggleQuickTheme}
+        onOpenSettingsPanel={(panel) => openConfigPanel(panel)}
+        onOpenAutomations={() => setAutomationsOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onFocusSidebarSearch={() => {
+          setSidebarOpen(true);
+          setFocusSearchSeq((n) => n + 1);
+        }}
+      />
       <SessionTreeDrawer
         open={treeDrawerOpen}
         sessionKey={snapshot.sessionKey}
@@ -3232,6 +3356,29 @@ export function App() {
         onForkFromEntry={(entryId) => handleForkTurn(entryId, undefined, false)}
         onError={(message) => pushToast(message, "error")}
       />
+      {checkpointTurnId ? (
+        <CheckpointRevertModal
+          sessionKey={snapshot.sessionKey}
+          turnId={checkpointTurnId}
+          onClose={() => setCheckpointTurnId(null)}
+          onReverted={(res) => {
+            setCheckpointTurnId(null);
+            showSession(res.snapshot);
+            if (res.editorText) {
+              setExternalDraft({
+                sessionKey: res.snapshot.sessionKey,
+                text: res.editorText,
+                seq: ++draftSeqRef.current
+              });
+            }
+            setGitRefreshSeq((n) => n + 1);
+            pushToast(
+              uiText("已原子回退 {0} 轮（恢复 {1} 个文件）", res.revertedTurnIds.length, res.revertedPaths.length),
+              "info"
+            );
+          }}
+        />
+      ) : null}
       <ImageLightbox state={lightbox} onClose={() => setLightbox(null)} onNotify={pushToast} />
       {worktreeCreateProject ? (
         <WorktreeCreateModal

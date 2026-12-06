@@ -60,6 +60,8 @@ interface DiffInputLike {
 interface ResolvedLayerBlock {
   layer: DiffLayerKind;
   fingerprint?: string;
+  diffVersion?: string;
+  hunkIds?: string[];
   truncated?: boolean;
   lines: ParsedDiffLine[];
 }
@@ -73,6 +75,8 @@ function resolveLayerBlocks(
       .map((item) => ({
         layer: item.layer,
         fingerprint: item.fingerprint,
+        diffVersion: item.diffVersion,
+        hunkIds: item.hunkIds,
         truncated: item.truncated,
         lines: item.diff.trim() ? parseDiffLines(item.diff) : []
       }))
@@ -171,7 +175,9 @@ export const DiffViewer = memo(function DiffViewer({
   oldLine,
   note,
   emptyMessage,
-  onLoadContextSlice
+  onLoadContextSlice,
+  onHunkAction,
+  hunkBusy
 }: {
   diff: DiffInputLike;
   path: string;
@@ -183,6 +189,8 @@ export const DiffViewer = memo(function DiffViewer({
   note?: string;
   emptyMessage?: string;
   onLoadContextSlice?: (startLine: number, endLine: number) => Promise<string[] | null>;
+  onHunkAction?: (layer: "git-staged" | "git-unstaged", diffVersion: string, hunkId: string) => Promise<void>;
+  hunkBusy?: boolean;
 }) {
   useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -351,6 +359,40 @@ export const DiffViewer = memo(function DiffViewer({
             }
           };
 
+          const canActOnHunks =
+            Boolean(onHunkAction) &&
+            (block.layer === "git-staged" || block.layer === "git-unstaged") &&
+            Boolean(block.diffVersion) &&
+            Array.isArray(block.hunkIds) &&
+            block.hunkIds.length > 0;
+          const hunkIdByRowIdx = new Map<number, string>();
+          if (canActOnHunks && block.hunkIds) {
+            let hPos = 0;
+            for (let li = 0; li < block.lines.length; li++) {
+              const ln = block.lines[li]!;
+              if (ln.cls === "diff-hunk" && /^@@\s+-\d+/.test(ln.text)) {
+                const hid = block.hunkIds[hPos++];
+                if (hid) hunkIdByRowIdx.set(li, hid);
+              }
+            }
+          }
+          const renderHunkButton = (hunkId: string | undefined) => {
+            if (!hunkId || !canActOnHunks || !block.diffVersion) return null;
+            const isStaged = block.layer === "git-staged";
+            return (
+              <button
+                type="button"
+                class={`wb-hunk-action-btn${isStaged ? " is-unstage" : ""}`}
+                disabled={hunkBusy}
+                onClick={() => void onHunkAction?.(block.layer as "git-staged" | "git-unstaged", block.diffVersion!, hunkId)}
+                data-tooltip={isStaged ? uiText("仅取消暂存此 Hunk") : uiText("仅暂存此 Hunk")}
+              >
+                {isStaged ? uiText("− 取消暂存块") : uiText("+ 暂存此块")}
+              </button>
+            );
+          };
+
+          let splitHunkCounter = 0;
           return (
             <div key={`${block.layer}:${block.fingerprint || ""}`} class="wb-diff-layer-block">
               {showLayerHeaders && layerLabel ? (
@@ -364,9 +406,14 @@ export const DiffViewer = memo(function DiffViewer({
                 <div class="wb-diff-split-viewer">
                   {buildSplitRows(block.lines).map((entry, idx) => {
                     if (entry.kind === "banner") {
+                      const hid =
+                        entry.row.cls === "diff-hunk" && /^@@\s+-\d+/.test(entry.row.text)
+                          ? block.hunkIds?.[splitHunkCounter++]
+                          : undefined;
                       return (
                         <div key={idx} class="wb-diff-split-banner">
-                          {entry.row.text}
+                          <span class="wb-diff-hunk-text">{entry.row.text}</span>
+                          {renderHunkButton(hid)}
                         </div>
                       );
                     }
@@ -487,6 +534,7 @@ export const DiffViewer = memo(function DiffViewer({
                         }
                       }
                     }
+                    const hunkId = hunkIdByRowIdx.get(idx);
                     return (
                       <div key={idx}>
                         {gapControl}
@@ -497,6 +545,7 @@ export const DiffViewer = memo(function DiffViewer({
                           {lineNumberButton(row, "old", block.layer, block.fingerprint)}
                           {lineNumberButton(row, "new", block.layer, block.fingerprint)}
                           <span class="wb-line-code">{renderCodeCell(row, intraline.get(idx))}</span>
+                          {renderHunkButton(hunkId)}
                         </div>
                       </div>
                     );

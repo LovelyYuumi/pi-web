@@ -1,6 +1,13 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { GitDiscardFileItem } from "../shared/types.js";
 import {
+  createGitPullRequest,
+  generateAiCommitMessage,
+  getGitRemoteDeliveryStatus,
+  pushGitBranch,
+  stageOrUnstageGitHunk
+} from "./git-delivery.js";
+import {
   checkoutOrCreateBranch,
   commitStagedChanges,
   discardGitFiles,
@@ -40,7 +47,7 @@ export async function handleGitRoute(
   path: string,
   method: string
 ): Promise<boolean> {
-  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|stage|unstage|discard|commit)$/.exec(path);
+  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|stage|unstage|discard|commit|stage-hunk|unstage-hunk|ai-commit-message|remote-status|push|pr)$/.exec(path);
   if (!match) return false;
 
   const projectId = match[1]!;
@@ -63,6 +70,22 @@ export async function handleGitRoute(
       ctx.sendJson(res, 200, payload);
     } catch (err) {
       sendGitRouteError(ctx.sendJson, res, err, "读取 Git 分支列表失败");
+    }
+    return true;
+  }
+
+  if (action === "remote-status" && method === "GET") {
+    const folderId = url.searchParams.get("folderId") || undefined;
+    const folderRec = ctx.runtimes.getProjectFolder(projectId, folderId);
+    if (!folderRec) {
+      ctx.sendJson(res, 404, { error: "未找到指定的项目目录" });
+      return true;
+    }
+    try {
+      const payload = await getGitRemoteDeliveryStatus(folderRec.folder.folderId, folderRec.folder.path);
+      ctx.sendJson(res, 200, payload);
+    } catch (err) {
+      sendGitRouteError(ctx.sendJson, res, err, "读取远端与 PR 状态失败");
     }
     return true;
   }
@@ -110,6 +133,22 @@ export async function handleGitRoute(
       return true;
     }
 
+    if (action === "stage-hunk" || action === "unstage-hunk") {
+      const relPath = typeof body.relPath === "string" ? body.relPath : "";
+      const diffVersion = typeof body.diffVersion === "string" ? body.diffVersion : "";
+      const hunkId = typeof body.hunkId === "string" ? body.hunkId : "";
+      const result = await stageOrUnstageGitHunk(resolvedFolderId, resolvedFolderPath, {
+        relPath,
+        mode: action === "stage-hunk" ? "stage" : "unstage",
+        diffVersion,
+        hunkId
+      });
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
     if (action === "discard") {
       const files: GitDiscardFileItem[] = Array.isArray(body.files)
         ? body.files
@@ -134,6 +173,60 @@ export async function handleGitRoute(
       const folders = await getProjectGitStatus(statusFolders);
       ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
       ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "ai-commit-message") {
+      const provider = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
+      const modelId = typeof body.modelId === "string" && body.modelId.trim() ? body.modelId.trim() : undefined;
+      const expectedFingerprint =
+        typeof body.expectedFingerprint === "string" && body.expectedFingerprint.trim()
+          ? body.expectedFingerprint.trim()
+          : undefined;
+      const language = body.language === "en" ? "en" : "zh-CN";
+      const result = await generateAiCommitMessage({
+        folderPath: resolvedFolderPath,
+        piBin: ctx.runtimes.options.piBin,
+        agentDirOverride: ctx.runtimes.options.agentDirOverride,
+        preferredModel: provider && modelId ? { provider, modelId } : undefined,
+        language,
+        expectedFingerprint
+      });
+      ctx.sendJson(res, 200, result);
+      return true;
+    }
+
+    if (action === "push") {
+      const expectedBranch = typeof body.expectedBranch === "string" ? body.expectedBranch : "";
+      const expectedHead =
+        typeof body.expectedHead === "string" && body.expectedHead.trim() ? body.expectedHead.trim() : undefined;
+      const remote = typeof body.remote === "string" && body.remote.trim() ? body.remote.trim() : undefined;
+      const result = await pushGitBranch(resolvedFolderId, resolvedFolderPath, {
+        expectedBranch,
+        expectedHead,
+        remote
+      });
+      const status = await getGitRemoteDeliveryStatus(resolvedFolderId, resolvedFolderPath);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, remoteStatus: status });
+      return true;
+    }
+
+    if (action === "pr") {
+      const expectedBranch = typeof body.expectedBranch === "string" ? body.expectedBranch : "";
+      const title = typeof body.title === "string" ? body.title : "";
+      const prBody = typeof body.body === "string" ? body.body : "";
+      const base = typeof body.base === "string" && body.base.trim() ? body.base.trim() : undefined;
+      const draft = Boolean(body.draft);
+      const result = await createGitPullRequest(resolvedFolderId, resolvedFolderPath, {
+        expectedBranch,
+        title,
+        body: prBody,
+        base,
+        draft
+      });
+      const status = await getGitRemoteDeliveryStatus(resolvedFolderId, resolvedFolderPath);
+      ctx.sendJson(res, 200, { ...result, remoteStatus: status });
       return true;
     }
   } catch (err) {

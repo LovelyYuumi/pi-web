@@ -38,6 +38,7 @@ import { loadPersistedProjects, savePersistedProjects } from "./projects-store.j
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
 import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
+import { reconcileInterruptedCheckpointJournals } from "./turn-file-store.js";
 import {
   bringBackWorktree,
   createIsolatedWorktree,
@@ -111,8 +112,8 @@ export class RuntimeManager {
   private idleTimer: NodeJS.Timeout | null = null;
   private draftCounter = 0;
   private readonly sessionUiState: SessionUiStateStore;
-  private readonly worktreeStore: WorktreeStore;
-  private readonly worktreesBaseDir: string;
+  readonly worktreeStore: WorktreeStore;
+  readonly worktreesBaseDir: string;
   readonly options: RuntimeManagerOptions;
 
   constructor(options: RuntimeManagerOptions) {
@@ -160,6 +161,18 @@ export class RuntimeManager {
       }
     }
     this.syncProjectWatches();
+
+    // Startup crash recovery for any interrupted §7.2 Checkpoint journals
+    if (stateDirFromProjects) {
+      const authorizedRoots: string[] = [];
+      for (const rec of this.projects.values()) {
+        for (const f of rec.project.folders) authorizedRoots.push(f.path);
+      }
+      for (const wt of this.worktreeStore.list()) {
+        if (wt.worktreePath) authorizedRoots.push(wt.worktreePath);
+      }
+      reconcileInterruptedCheckpointJournals(join(stateDirFromProjects, "checkpoint-journal"), authorizedRoots);
+    }
 
     if (options.idleTimeoutMs > 0) {
       const interval = Math.min(30_000, Math.max(1000, Math.floor(options.idleTimeoutMs / 3)));
@@ -1185,6 +1198,9 @@ export class RuntimeManager {
             const latest = this.worktreeStore.get(worktree.worktreeId);
             return latest ? this.buildWorktreeContext(latest) : undefined;
           }
+        : undefined,
+      checkpointJournalDir: this.options.projectsFilePath
+        ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
         : undefined
     });
     this.observeRuntime(runtime);
@@ -1320,6 +1336,9 @@ export class RuntimeManager {
             const latest = this.worktreeStore.get(worktree.worktreeId);
             return latest ? this.buildWorktreeContext(latest) : undefined;
           }
+        : undefined,
+      checkpointJournalDir: this.options.projectsFilePath
+        ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
         : undefined
     });
     this.observeRuntime(runtime);

@@ -172,6 +172,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "Git Worktree 隔离并行会话、单次脚本授权与保守回流",
             text: "在侧栏点击项目右侧的分支图标即可创建隔离 Worktree 会话：服务端在 `<state-dir>/worktrees/` 下新建独立分支与副本，将 Pi 的工作目录、唯一授权根、工作台文件树、Git 面板、终端与子 Agent 严格隔离在副本内（重启服务后依然自动恢复归属）。若仓库存在 `.pi/worktree-setup.sh`，系统绝不自动执行，而是展示全文与 SHA-256 哈希供你仅对当前 Worktree 单次授权运行。完成后可通过顶部控制条「对比与回流」核对母工作区干净并保守合入（冲突自动中止保持母工作区干净），或通过「清理 Worktree」核对未提交/忽略文件与未合入提交后安全移除。"
+          },
+          {
+            title: "全局五域 ⌘K 命令面板、Hunk 暂存/Push/PR、原子 Checkpoint 与定时巡检",
+            text: "按 ⌘K（Ctrl+K）打开全局五域命令面板，即时检索会话、项目、增量索引文件（⇧Enter 直接插入 @引用）、斜杠命令与设置操作；按 ⇧⌘F（Shift+Ctrl+F）聚焦侧栏过滤。Git 差异支持单 Hunk 精准暂存/取消暂存、基于已暂存 Diff（脱敏并标注模型来源）的 AI 提交说明起草，以及非强制 Push 与防重复 GitHub PR 交付。历史提问操作栏支持真原子联合 Checkpoint 回退（从活跃叶节点连续倒序回滚文件与对话节点，100% 预检通过才写盘并自动补偿）；侧栏底部时钟入口或 ⌘K 可管理仅限只读或隔离 Worktree 的 Cron 定时自治巡检并查看 Markdown 报告。"
           }
         ]
       },
@@ -392,6 +396,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "Git Worktree isolated parallel sessions, hash-gated setup & conservative bring-back",
             text: "Click the branch icon beside any full Git repository project in the sidebar to spin up an isolated Git Worktree session persisted in `<state-dir>/worktrees.json`. Authorized roots, file tree, Git panel, terminal, and subagents are strictly confined to the worktree copy and survive daemon restarts. Any `.pi/worktree-setup.sh` script is never auto-executed; inspect its contents and SHA-256 digest for single-use authorization on that worktree only. Use Diff & Bring back to merge conservatively once both workspaces are clean (aborting automatically on conflict), and Clean up Worktree after reviewing active sessions, uncommitted/ignored files, and unmerged commits."
+          },
+          {
+            title: "Global 5-domain ⌘K palette, Hunk/AI Commit/PR delivery, Atomic Checkpoint & Automations",
+            text: "Press ⌘K (Ctrl+K) for the 5-domain Command Palette across sessions, projects, incrementally indexed files (⇧Enter inserts @mention), slash commands, and settings/actions; press ⇧⌘F (Shift+Ctrl+F) to focus sidebar filtering. Git diffs support server-verified per-hunk stage/unstage, staged-only AI commit drafting (with explicit provider/model attribution), non-force Push, and duplicate-checked GitHub PR creation. User turns support true atomic joint Checkpoint rollback (two-phase 100% preflight + recovery journal + compensation from the active leaf), and the sidebar clock / ⌘K opens Scheduled Automations for read-only or isolated-Worktree Cron inspections with persistent Markdown reports."
           }
         ]
       },

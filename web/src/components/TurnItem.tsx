@@ -6,7 +6,7 @@ import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } f
 import { SafeMarkdown } from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon } from "./Icons";
+import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { SubagentRuns } from "./SubagentRuns";
@@ -42,6 +42,8 @@ interface TurnItemProps {
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   sessionBusy?: boolean;
+  canCheckpointRevert?: boolean;
+  onCheckpointRevertTurn?: (turnId: string) => void;
   onForkTurn?: (entryId: string) => Promise<void>;
   onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
@@ -168,6 +170,8 @@ export const TurnItem = memo(function TurnItem({
   onNotify,
   onOpenAnswerLink,
   sessionBusy = false,
+  canCheckpointRevert = false,
+  onCheckpointRevertTurn,
   onForkTurn,
   onEditAndResendTurn,
   onPreviewImages
@@ -445,6 +449,18 @@ export const TurnItem = memo(function TurnItem({
                   data-tooltip={uiText("从此处分叉编辑并重发")}
                 >
                   <PencilIcon size={12} />
+                </button>
+              ) : null}
+              {canCheckpointRevert && turn.userEntryId && onCheckpointRevertTurn ? (
+                <button
+                  type="button"
+                  class="turn-time-trigger"
+                  disabled={sessionBusy || forkBusy}
+                  onClick={() => onCheckpointRevertTurn(turn.id)}
+                  aria-label={uiText("原子回退至此轮之前")}
+                  data-tooltip={uiText("原子联合回退至此轮之前（同步回滚文件与对话叶节点）")}
+                >
+                  <UndoIcon size={12} />
                 </button>
               ) : null}
               {turn.userEntryId && onForkTurn ? (

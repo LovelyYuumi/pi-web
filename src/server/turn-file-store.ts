@@ -10,7 +10,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   unlinkSync,
   writeSync
 } from "node:fs";
@@ -32,8 +31,10 @@ import {
   type CapturedToolPreFile
 } from "../../extensions/turn-file-tracker.mjs";
 import { REDACTED_SENTINEL, redactConfigForBrowser, redactPreviewText } from "../pi/config-redaction.js";
-import { isPathInsideDir } from "../platform/paths.js";
+import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import type {
+  CheckpointBlocker,
+  CheckpointFilePlanSummary,
   RegisteredProject,
   SessionFileChangeSummary,
   Turn,
@@ -44,9 +45,10 @@ import type {
   TurnRevertFileOutcome,
   TurnRevertResponse
 } from "../shared/types.js";
+import { renameAtomicWithRetry, writeAtomicSecure } from "./state-files.js";
 import { workspaceFile, workspacePathKey } from "../shared/workspace-path.js";
 import { computeUnifiedDiff } from "./turn-diff.js";
-import { ForbiddenPathError } from "./workspace-inspector.js";
+import { FileConflictError, ForbiddenPathError } from "./workspace-inspector.js";
 
 export const MAX_SESSION_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_FALLBACK_DIFF_BYTES = 64 * 1024;
@@ -113,6 +115,32 @@ export interface TurnRevertSelector {
   rawPath?: string;
   folderId?: string;
   relPath?: string;
+}
+
+export interface AtomicTailFilePlanItem {
+  canonicalKey: string;
+  absPath: string;
+  displayPath: string;
+  action: "restore" | "delete";
+  turnCount: number;
+  targetBefore: MaterializedSnapshot;
+  expectedAfter: MaterializedSnapshot;
+  backupCurrent: MaterializedSnapshot;
+  entries: StoredFileEntry[];
+}
+
+export interface AtomicTailPreflightResult {
+  ok: boolean;
+  plannedFiles: CheckpointFilePlanSummary[];
+  blockers: CheckpointBlocker[];
+  planItems: AtomicTailFilePlanItem[];
+}
+
+export interface AtomicTailApplyResult {
+  checkpointId: string;
+  journalPath?: string;
+  mutatedItems: AtomicTailFilePlanItem[];
+  revertedPaths: string[];
 }
 
 export class TurnBusyError extends Error {
@@ -277,7 +305,7 @@ function writeTempAndReplaceAtomic(targetPath: string, data: Buffer, mode?: numb
     if (process.platform !== "win32" && mode !== undefined) {
       chmodSync(tmpPath, mode);
     }
-    renameSync(tmpPath, targetPath);
+    renameAtomicWithRetry(tmpPath, targetPath);
   } catch (err) {
     if (fd !== undefined) {
       try { closeSync(fd); } catch {}
@@ -1909,8 +1937,476 @@ export class TurnFileStore {
     };
   }
 
+  hasTurnRecord(turnId: string): boolean {
+    return this.turns.has(turnId);
+  }
+
+  /**
+   * §7.2 Phase 1: All-or-nothing preflight across a contiguous tail of turns (`T_k .. T_n`).
+   * Validates 100% of touched files (authorization, symlink guard, snapshot integrity, inter-turn continuity,
+   * and exact disk match) BEFORE mutating a single byte on disk.
+   */
+  preflightAtomicTailRevert(tailTurnIds: string[]): AtomicTailPreflightResult {
+    const roots = this.getAuthorizedRoots();
+    const blockers: CheckpointBlocker[] = [];
+    const grouped = new Map<string, StoredFileEntry[]>();
+
+    for (const turnId of tailTurnIds) {
+      const record = this.turns.get(turnId);
+      if (!record) continue;
+      for (const [key, entry] of record.files.entries()) {
+        const list = grouped.get(key) ?? [];
+        list.push(entry);
+        grouped.set(key, list);
+      }
+    }
+
+    const planItems: AtomicTailFilePlanItem[] = [];
+    const plannedFiles: CheckpointFilePlanSummary[] = [];
+
+    for (const [canonicalKey, chain] of grouped.entries()) {
+      const activeChain = chain.filter((e) => !e.reverted);
+      if (activeChain.length === 0) continue;
+
+      const first = activeChain[0]!;
+      const last = activeChain[activeChain.length - 1]!;
+      if (!isWithinAuthorizedRoots(last.absPath, roots)) {
+        blockers.push({
+          code: "outside_project",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 超出当前授权项目目录，拒绝原子回退。`
+        });
+        continue;
+      }
+
+      const unrevertibleEntry = activeChain.find(
+        (e) => !e.revertible || !e.before || !e.after || e.before.tooLarge || e.before.isBinary
+      );
+      if (unrevertibleEntry || !first.before || !last.after) {
+        blockers.push({
+          code: "missing_snapshot",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 缺少完整的改前/改后快照（二进制、超大文件或仅 Shell 推断），无法保证真原子回退。`
+        });
+        continue;
+      }
+
+      // Verify strict continuity between consecutive turns so manual inter-turn edits are NEVER silently wiped
+      let interTurnBroken = false;
+      for (let idx = 0; idx < activeChain.length - 1; idx++) {
+        const prevEntry = activeChain[idx]!;
+        const nextEntry = activeChain[idx + 1]!;
+        if (!prevEntry.after || !nextEntry.before || !snapshotsEqual(prevEntry.after, nextEntry.before)) {
+          interTurnBroken = true;
+          break;
+        }
+      }
+      if (interTurnBroken) {
+        blockers.push({
+          code: "file_conflict",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 在连续轮次之间存在外部手动修改，为避免覆盖中间改动已阻止原子回退。`
+        });
+        continue;
+      }
+
+      let existingLstat = null;
+      try {
+        existingLstat = lstatSync(last.absPath);
+      } catch (err) {
+        if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+          blockers.push({
+            code: "file_conflict",
+            path: last.displayPath,
+            message: `无法检查文件 ${last.displayPath} 的磁盘状态。`
+          });
+          continue;
+        }
+      }
+      if (existingLstat?.isSymbolicLink()) {
+        blockers.push({
+          code: "symlink",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 是符号链接，禁止原子覆盖或删除。`
+        });
+        continue;
+      }
+
+      const current = this.readDiskSnapshot(last.absPath);
+      if (!current) {
+        blockers.push({
+          code: "outside_project",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 解析路径越界，拒绝原子回退。`
+        });
+        continue;
+      }
+
+      if (!snapshotsEqual(last.after, current)) {
+        blockers.push({
+          code: "file_conflict",
+          path: last.displayPath,
+          message: `文件 ${last.displayPath} 在目标轮次之后已被外部或后续操作修改，已阻止回退以防覆盖改动。`
+        });
+        continue;
+      }
+
+      const action: "restore" | "delete" = first.before.existed ? "restore" : "delete";
+      planItems.push({
+        canonicalKey,
+        absPath: last.absPath,
+        displayPath: last.displayPath,
+        action,
+        turnCount: activeChain.length,
+        targetBefore: first.before,
+        expectedAfter: last.after,
+        backupCurrent: current,
+        entries: activeChain
+      });
+      plannedFiles.push({
+        path: last.displayPath,
+        action,
+        turnCount: activeChain.length
+      });
+    }
+
+    return {
+      ok: blockers.length === 0,
+      plannedFiles,
+      blockers,
+      planItems
+    };
+  }
+
+  /**
+   * §7.2 Phase 2: Writes a crash-recovery journal, re-verifies 100% of file fingerprints,
+   * and applies every rollback atomically with immediate rollback compensation on any write error.
+   */
+  applyAtomicTailPlan(
+    planItems: AtomicTailFilePlanItem[],
+    meta: {
+      journalDir?: string;
+      sessionKey: string;
+      originalLeafId: string | null;
+      targetLeafId: string | null;
+    }
+  ): AtomicTailApplyResult {
+    const roots = this.getAuthorizedRoots();
+    const checkpointId = crypto.randomUUID();
+    let journalPath: string | undefined;
+
+    if (meta.journalDir && planItems.length > 0) {
+      mkdirSync(meta.journalDir, { recursive: true, mode: 0o700 });
+      journalPath = join(meta.journalDir, `${checkpointId}.json`);
+      writeAtomicSecure(
+        journalPath,
+        JSON.stringify(
+          {
+            version: 1,
+            status: "applying",
+            checkpointId,
+            sessionKey: meta.sessionKey,
+            originalLeafId: meta.originalLeafId,
+            targetLeafId: meta.targetLeafId,
+            createdAt: Date.now(),
+            files: planItems.map((item) => ({
+              absPath: item.absPath,
+              displayPath: item.displayPath,
+              action: item.action,
+              backupExisted: item.backupCurrent.existed,
+              backupMode: item.backupCurrent.mode,
+              backupBase64: item.backupCurrent.bytes ? item.backupCurrent.bytes.toString("base64") : null
+            }))
+          },
+          null,
+          2
+        )
+      );
+    }
+
+    // Re-verify 100% of targets BEFORE mutating the first byte on disk
+    for (const item of planItems) {
+      if (!isWithinAuthorizedRoots(item.absPath, roots)) {
+        if (journalPath) try { unlinkSync(journalPath); } catch {}
+        throw new ForbiddenPathError(`拒绝原子回退：${item.displayPath} 超出当前授权目录。`);
+      }
+      let st = null;
+      try {
+        st = lstatSync(item.absPath);
+      } catch (err) {
+        if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+          if (journalPath) try { unlinkSync(journalPath); } catch {}
+          throw new Error(`无法复核文件状态：${item.displayPath}`);
+        }
+      }
+      if (st?.isSymbolicLink()) {
+        if (journalPath) try { unlinkSync(journalPath); } catch {}
+        throw new ForbiddenPathError(`拒绝原子回退：${item.displayPath} 为符号链接。`);
+      }
+      const latest = this.readDiskSnapshot(item.absPath);
+      if (!latest || !snapshotsEqual(item.expectedAfter, latest)) {
+        if (journalPath) try { unlinkSync(journalPath); } catch {}
+        throw new FileConflictError(`文件 ${item.displayPath} 在执行前发生变化，已取消全部原子回退（零文件被修改）。`);
+      }
+    }
+
+    const mutatedItems: AtomicTailFilePlanItem[] = [];
+    const revertedPaths: string[] = [];
+
+    try {
+      for (const item of planItems) {
+        if (!item.targetBefore.existed) {
+          try {
+            if (lstatSync(item.absPath).isFile()) {
+              unlinkSync(item.absPath);
+            }
+          } catch (err) {
+            if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+              throw err;
+            }
+          }
+        } else {
+          if (!isWithinAuthorizedRoots(item.absPath, roots)) {
+            throw new ForbiddenPathError(`拒绝原子回退：${item.displayPath} 路径越界。`);
+          }
+          const parentDir = resolve(item.absPath, "..");
+          if (!roots.some((r) => pathsEqual(r, parentDir))) {
+            if (!isWithinAuthorizedRoots(parentDir, roots)) {
+              throw new ForbiddenPathError(`拒绝原子回退：${item.displayPath} 父目录越界。`);
+            }
+            mkdirSync(parentDir, { recursive: true });
+          }
+          if (!isWithinAuthorizedRoots(item.absPath, roots)) {
+            throw new ForbiddenPathError(`拒绝原子回退：${item.displayPath} 父目录越界。`);
+          }
+          writeTempAndReplaceAtomic(
+            item.absPath,
+            item.targetBefore.bytes ?? Buffer.alloc(0),
+            item.targetBefore.mode
+          );
+        }
+        mutatedItems.push(item);
+        revertedPaths.push(item.displayPath);
+      }
+    } catch (err) {
+      this.compensateAtomicTailPlan(mutatedItems, journalPath);
+      throw err;
+    }
+
+    return {
+      checkpointId,
+      journalPath,
+      mutatedItems,
+      revertedPaths
+    };
+  }
+
+  /**
+   * Restores all files mutated by Phase 2 back to their exact pre-rollback backup state.
+   */
+  compensateAtomicTailPlan(
+    mutatedItems: AtomicTailFilePlanItem[],
+    journalPath?: string
+  ): { ok: boolean; failedPaths: string[] } {
+    const roots = this.getAuthorizedRoots();
+    const failedPaths: string[] = [];
+    for (let i = mutatedItems.length - 1; i >= 0; i--) {
+      const item = mutatedItems[i]!;
+      try {
+        if (!isWithinAuthorizedRoots(item.absPath, roots)) {
+          failedPaths.push(item.displayPath);
+          continue;
+        }
+        try {
+          if (lstatSync(item.absPath).isSymbolicLink()) {
+            failedPaths.push(item.displayPath);
+            continue;
+          }
+        } catch (err) {
+          if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+            throw err;
+          }
+        }
+        if (!item.backupCurrent.existed) {
+          try {
+            if (lstatSync(item.absPath).isFile()) unlinkSync(item.absPath);
+          } catch (err) {
+            if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+              throw err;
+            }
+          }
+        } else {
+          const parentDir = resolve(item.absPath, "..");
+          if (!roots.some((r) => pathsEqual(r, parentDir))) {
+            if (!isWithinAuthorizedRoots(parentDir, roots)) {
+              failedPaths.push(item.displayPath);
+              continue;
+            }
+            mkdirSync(parentDir, { recursive: true });
+          }
+          writeTempAndReplaceAtomic(
+            item.absPath,
+            item.backupCurrent.bytes ?? Buffer.alloc(0),
+            item.backupCurrent.mode
+          );
+        }
+      } catch {
+        failedPaths.push(item.displayPath);
+      }
+    }
+
+    if (journalPath) {
+      if (failedPaths.length === 0) {
+        try { unlinkSync(journalPath); } catch {}
+      } else {
+        try {
+          const prev = JSON.parse(readFileSync(journalPath, "utf8")) as Record<string, unknown>;
+          writeAtomicSecure(
+            journalPath,
+            JSON.stringify({ ...prev, status: "compensation_failed", failedPaths, updatedAt: Date.now() }, null, 2)
+          );
+        } catch {
+          // Leave original journal intact for manual recovery
+        }
+      }
+    }
+    return { ok: failedPaths.length === 0, failedPaths };
+  }
+
+  commitAtomicTailPlan(planItems: AtomicTailFilePlanItem[], journalPath?: string): void {
+    for (const item of planItems) {
+      for (const entry of item.entries) {
+        entry.reverted = true;
+        entry.revertible = false;
+        entry.revision += 1;
+      }
+    }
+    if (journalPath) {
+      try { unlinkSync(journalPath); } catch {}
+    }
+  }
+
   clear(): void {
     this.turns.clear();
     this.totalCachedBytes = 0;
   }
+}
+
+interface PersistedCheckpointJournalFile {
+  version?: number;
+  status?: string;
+  checkpointId?: string;
+  files?: Array<{
+    absPath?: string;
+    displayPath?: string;
+    backupExisted?: boolean;
+    backupMode?: number;
+    backupBase64?: string | null;
+  }>;
+}
+
+/**
+ * Startup crash recovery for interrupted §7.2 Checkpoint journals.
+ * Any `status === "applying"` journal means the daemon crashed before `navigateTree` committed;
+ * this safely compensates disk files back to their pre-rollback backup within authorized roots
+ * and removes the journal so raw backups are never orphaned on disk.
+ */
+export function reconcileInterruptedCheckpointJournals(
+  journalDir: string,
+  authorizedRoots: string[]
+): { recovered: number; failed: number } {
+  let recovered = 0;
+  let failed = 0;
+  let entries: string[];
+  try {
+    entries = readdirSync(journalDir).filter((name) => name.endsWith(".json"));
+  } catch {
+    return { recovered, failed };
+  }
+
+  for (const name of entries) {
+    const journalPath = join(journalDir, name);
+    let parsed: PersistedCheckpointJournalFile;
+    try {
+      parsed = JSON.parse(readFileSync(journalPath, "utf8")) as PersistedCheckpointJournalFile;
+    } catch {
+      continue;
+    }
+    if (parsed.status !== "applying" || !Array.isArray(parsed.files)) {
+      continue;
+    }
+
+    const failedPaths: string[] = [];
+    for (let i = parsed.files.length - 1; i >= 0; i--) {
+      const f = parsed.files[i];
+      if (!f?.absPath) continue;
+      const absPath = resolve(f.absPath);
+      const displayPath = f.displayPath || basename(absPath);
+      try {
+        if (!isWithinAuthorizedRoots(absPath, authorizedRoots)) {
+          failedPaths.push(displayPath);
+          continue;
+        }
+        try {
+          if (lstatSync(absPath).isSymbolicLink()) {
+            failedPaths.push(displayPath);
+            continue;
+          }
+        } catch (err) {
+          if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+            throw err;
+          }
+        }
+        if (!f.backupExisted) {
+          try {
+            if (lstatSync(absPath).isFile()) unlinkSync(absPath);
+          } catch (err) {
+            if (!(err && typeof err === "object" && "code" in err && (err as NodeJS.ErrnoException).code === "ENOENT")) {
+              throw err;
+            }
+          }
+        } else {
+          const parentDir = resolve(absPath, "..");
+          if (!authorizedRoots.some((r) => pathsEqual(r, parentDir))) {
+            if (!isWithinAuthorizedRoots(parentDir, authorizedRoots)) {
+              failedPaths.push(displayPath);
+              continue;
+            }
+            mkdirSync(parentDir, { recursive: true });
+          }
+          const bytes = typeof f.backupBase64 === "string" ? Buffer.from(f.backupBase64, "base64") : Buffer.alloc(0);
+          writeTempAndReplaceAtomic(absPath, bytes, typeof f.backupMode === "number" ? f.backupMode : undefined);
+        }
+      } catch {
+        failedPaths.push(displayPath);
+      }
+    }
+
+    if (failedPaths.length === 0) {
+      try { unlinkSync(journalPath); } catch {}
+      recovered += 1;
+    } else {
+      failed += 1;
+      try {
+        writeAtomicSecure(
+          journalPath,
+          JSON.stringify(
+            {
+              version: parsed.version ?? 1,
+              status: "recovery_failed",
+              checkpointId: parsed.checkpointId,
+              failedPaths,
+              updatedAt: Date.now()
+            },
+            null,
+            2
+          )
+        );
+      } catch {
+        // Ignore write error during best-effort startup recovery
+      }
+    }
+  }
+
+  return { recovered, failed };
 }

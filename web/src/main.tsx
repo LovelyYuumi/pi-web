@@ -9,6 +9,8 @@ import "./styles/git.css";
 import "./styles/composer-permission.css";
 import "./styles/worktree.css";
 import "./styles/composer-m3.css";
+import "./styles/command-palette.css";
+import "./styles/automations.css";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { App } from "./App";
 

@@ -440,7 +440,12 @@ async function handleStatus(stateDir: string): Promise<number> {
     },
     { label: "启动时间", value: s.startedAt || "" },
     { label: "已打开项目", value: `${s.projects.length} 个` },
-    { label: "活跃会话", value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个）` }
+    {
+      label: "活跃会话",
+      value: `${s.activeSessions.length} 个（运行/等待中 ${s.busySessions.length} 个${
+        s.activeAutomationRuns ? `，含定时巡检 ${s.activeAutomationRuns} 个` : ""
+      }）`
+    }
   ];
   if (s.piWarning) {
     rows.push({

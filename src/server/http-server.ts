@@ -64,7 +64,6 @@ import {
   isBlockedExternalSecretFile,
   isRedactedConfigFile,
   listFolderTreePage,
-  searchFolderFiles,
   readExternalFilePreview,
   readFolderFilePreview,
   readFolderFileSlice,
@@ -75,6 +74,9 @@ import {
   writeExternalFile,
   writeFolderFile
 } from "./workspace-inspector.js";
+import { AutomationScheduler } from "./automation-scheduler.js";
+import { handleAutomationRoute } from "./automation-routes.js";
+import { WorkspaceFileIndex } from "./workspace-file-index.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
 const MAX_JSON_BODY_BYTES = 12 * 1024 * 1024; // Allow base64 image attachments up to ~8MB
@@ -193,6 +195,8 @@ export class PiWebHttpServer {
   private readonly terminals: TerminalManager;
   private readonly mcpAuthFlows: McpAuthFlowManager;
   private readonly configWatcher: ConfigWatcher;
+  private readonly fileIndex: WorkspaceFileIndex;
+  private readonly automations: AutomationScheduler;
   private readonly unsubscribeProjectFolders: () => void;
   private configRevision = 0;
   private readonly previewSessions = new Map<
@@ -263,8 +267,18 @@ export class PiWebHttpServer {
         void this.handleExternalConfigChange(event);
       }
     });
+    this.fileIndex = new WorkspaceFileIndex();
+    this.automations = new AutomationScheduler({
+      filePath: options.stateDir ? join(options.stateDir, "automations.json") : undefined,
+      runtimes: options.runtimes,
+      onChanged: () => {
+        this.wsServer.broadcast({ type: "automations_updated" });
+      }
+    });
+    this.automations.start();
     this.unsubscribeProjectFolders = options.runtimes.onProjectFoldersChanged((projects) => {
       this.configWatcher.syncProjects(projects);
+      this.fileIndex.invalidateAll();
     });
     this.server = http.createServer((req, res) => {
       void this.handleRequest(req, res);
@@ -327,6 +341,8 @@ export class PiWebHttpServer {
   async close(): Promise<void> {
     this.unsubscribeProjectFolders();
     this.configWatcher.close();
+    this.fileIndex.dispose();
+    await this.automations.stop();
     this.agents.cancel();
     this.webTools.cancel();
     this.images.cancel();
@@ -381,6 +397,10 @@ export class PiWebHttpServer {
     };
   }
 
+  private getAllBusySummaries() {
+    return [...this.options.runtimes.getBusySummaries(), ...this.automations.getActiveBusySummaries()];
+  }
+
   private getStatusPayload(): DaemonStatusPayload {
     const build = this.checkBuildStatus();
     const managedPath = this.options.stateDir ? getManagedPiBinaryPath(this.options.stateDir) : undefined;
@@ -414,7 +434,8 @@ export class PiWebHttpServer {
       canRestart: Boolean(this.options.onRequestRestart),
       projects: this.options.runtimes.getProjects(),
       activeSessions: this.options.runtimes.getActiveSummaries(),
-      busySessions: this.options.runtimes.getBusySummaries()
+      busySessions: this.getAllBusySummaries(),
+      activeAutomationRuns: this.automations.getActiveRunCount()
     };
   }
 
@@ -515,7 +536,7 @@ export class PiWebHttpServer {
     if (method === "POST" && path === "/internal/shutdown") {
       const body = await readJsonBody(req);
       const force = Boolean(body.force);
-      const busy = this.options.runtimes.getBusySummaries();
+      const busy = this.getAllBusySummaries();
       if (busy.length > 0 && !force) {
         sendJson(res, 409, {
           error: "仍有运行中或等待确认的任务，请确认后传入 force 停止。",
@@ -747,7 +768,7 @@ export class PiWebHttpServer {
     if (path === "/api/service/stop" && method === "POST") {
       const body = await readJsonBody(req);
       const confirmStop = Boolean(body.confirm);
-      const busy = this.options.runtimes.getBusySummaries();
+      const busy = this.getAllBusySummaries();
       if (!confirmStop) {
         sendJson(res, 400, { error: "停止服务需要明确确认", busySessions: busy });
         return;
@@ -769,7 +790,7 @@ export class PiWebHttpServer {
     if (path === "/api/service/restart" && method === "POST") {
       const body = await readJsonBody(req);
       const confirmRestart = Boolean(body.confirm);
-      const busy = this.options.runtimes.getBusySummaries();
+      const busy = this.getAllBusySummaries();
       if (!confirmRestart) {
         sendJson(res, 400, { error: "重启服务需要明确确认", busySessions: busy });
         return;
@@ -812,7 +833,7 @@ export class PiWebHttpServer {
         sendJson(res, 409, { error: "离线模式下无法下载托管版 Pi CLI。" });
         return;
       }
-      const busy = this.options.runtimes.getBusySummaries();
+      const busy = this.getAllBusySummaries();
       if (wantsRestart && busy.length > 0 && !force) {
         sendJson(res, 409, {
           error: "当前仍有运行中或等待确认的会话任务",
@@ -1305,6 +1326,45 @@ export class PiWebHttpServer {
       return;
     }
 
+    const projectFileIndexMatch = /^\/api\/projects\/([a-f0-9]+)\/files\/index$/.exec(path);
+    if (projectFileIndexMatch && method === "GET") {
+      const projectId = projectFileIndexMatch[1]!;
+      const projectRec = this.options.runtimes.getProject(projectId);
+      if (!projectRec) {
+        sendJson(res, 404, { error: `未知项目：${projectId}` });
+        return;
+      }
+      const folderId = url.searchParams.get("folderId") || undefined;
+      const query = url.searchParams.get("q") || "";
+      const limit = Math.max(1, Math.min(100, Number.parseInt(url.searchParams.get("limit") || "40", 10) || 40));
+      const showHidden = url.searchParams.get("showHidden") !== "0";
+      const targetFolders = folderId
+        ? (() => {
+            const rec = this.options.runtimes.getProjectFolder(projectId, folderId);
+            return rec ? [rec.folder] : null;
+          })()
+        : projectRec.project.folders;
+      if (!targetFolders || targetFolders.length === 0) {
+        sendJson(res, 404, { error: "未找到指定的项目或目录" });
+        return;
+      }
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      try {
+        const result = await this.fileIndex.search(targetFolders, query, {
+          limit,
+          showHidden,
+          signal: controller.signal
+        });
+        if (!res.destroyed) sendJson(res, 200, result);
+      } catch (err) {
+        if (res.destroyed) return;
+        if (err instanceof ForbiddenPathError) throw err;
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "检索项目文件索引失败" });
+      }
+      return;
+    }
+
     const projectTreeMatch = /^\/api\/projects\/([a-f0-9]+)\/tree$/.exec(path);
     if (projectTreeMatch && method === "GET") {
       const projectId = projectTreeMatch[1]!;
@@ -1321,14 +1381,21 @@ export class PiWebHttpServer {
         if (query) {
           const controller = new AbortController();
           res.once("close", () => controller.abort());
-          const matches = await searchFolderFiles(
-            folderRec.folder.folderId,
-            folderRec.folder.path,
-            query,
+          const indexed = await this.fileIndex.search([folderRec.folder], query, {
+            limit: 100,
             showHidden,
-            controller.signal,
-            { enforcePinnedRoot: true }
-          );
+            signal: controller.signal
+          });
+          const matches = {
+            entries: indexed.entries.map((entry) => ({
+              name: entry.name,
+              relPath: entry.relPath,
+              folderId: entry.folderId,
+              kind: "file" as const,
+              ...(entry.ext ? { ext: entry.ext } : {})
+            })),
+            truncated: indexed.truncated
+          };
           if (!res.destroyed) sendJson(res, 200, matches);
           return;
         }
@@ -1454,6 +1521,7 @@ export class PiWebHttpServer {
           content,
           { expectedMtimeMs, expectedSize, force, enforcePinnedRoot: true }
         );
+        this.fileIndex.invalidateFolder(folderRec.folder.path);
         sendJson(res, 200, updated);
       } catch (err) {
         if (err instanceof ForbiddenPathError) {
@@ -1677,6 +1745,22 @@ export class PiWebHttpServer {
         if (err instanceof ForbiddenPathError) throw err;
         sendJson(res, 400, { error: err instanceof Error ? err.message : "获取 Diff 失败" });
       }
+      return;
+    }
+
+    if (
+      await handleAutomationRoute(
+        {
+          scheduler: this.automations,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        path,
+        method
+      )
+    ) {
       return;
     }
 
@@ -2266,6 +2350,64 @@ export class PiWebHttpServer {
           sendJson(res, 200, forked);
         } catch (err) {
           sendJson(res, 409, { error: err instanceof Error ? err.message : "会话分叉失败。" });
+        }
+        return;
+      }
+
+      if (action === "checkpoint" && subId === "preview" && method === "GET") {
+        const turnId = url.searchParams.get("turnId")?.trim() || "";
+        if (!turnId) {
+          sendJson(res, 400, { error: "请提供目标轮次 turnId。" });
+          return;
+        }
+        try {
+          const preview = await runtime.previewCheckpointRevert(turnId);
+          sendJson(res, 200, preview);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "预览联合 Checkpoint 失败。" });
+        }
+        return;
+      }
+
+      if (action === "checkpoint" && subId === "revert" && method === "POST") {
+        const body = await readJsonBody(req);
+        const turnId = typeof body.turnId === "string" ? body.turnId.trim() : "";
+        const expectedLeafId =
+          body.expectedLeafId === null
+            ? null
+            : typeof body.expectedLeafId === "string"
+              ? body.expectedLeafId
+              : undefined;
+        const planFingerprint =
+          typeof body.planFingerprint === "string" && body.planFingerprint.trim()
+            ? body.planFingerprint.trim()
+            : undefined;
+        if (!turnId || expectedLeafId === undefined) {
+          sendJson(res, 400, { error: "请提供要回退的目标轮次 ID 与预览叶节点指纹。" });
+          return;
+        }
+        try {
+          const result = await runtime.executeAtomicCheckpointRevert({ turnId, expectedLeafId, planFingerprint });
+          if (result.revertedPaths.length > 0) {
+            this.fileIndex.invalidateAll();
+            this.wsServer.broadcast({
+              type: "git_status_updated",
+              projectId: runtime.projectId,
+              folderId: runtime.getEffectiveProject()?.defaultFolderId ?? ""
+            });
+          }
+          sendJson(res, 200, result);
+        } catch (err) {
+          if (err instanceof TurnBusyError) {
+            sendJson(res, 409, { error: err.message });
+          } else if (err instanceof FileConflictError) {
+            const blockers = (err as FileConflictError & { blockers?: unknown }).blockers;
+            sendJson(res, 409, { error: err.message, ...(blockers ? { blockers } : {}) });
+          } else if (err instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: err.message });
+          } else {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "联合 Checkpoint 原子回退失败。" });
+          }
         }
         return;
       }

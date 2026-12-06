@@ -16,6 +16,7 @@ interface GitControlBarProps {
   onBusyChange: (busy: boolean) => void;
   onFoldersUpdated: (folders: GitFolderStatus[]) => void;
   onOpenCommitModal: (folder: GitFolderStatus) => void;
+  onOpenDeliveryModal?: (folder: GitFolderStatus) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onError: (message: string) => void;
 }
@@ -27,6 +28,7 @@ export function GitControlBar({
   onBusyChange,
   onFoldersUpdated,
   onOpenCommitModal,
+  onOpenDeliveryModal,
   onNotify,
   onError
 }: GitControlBarProps) {
@@ -261,6 +263,17 @@ export function GitControlBar({
           >
             {uiText("提交 ({0})", stagedCount)}
           </button>
+          {onOpenDeliveryModal ? (
+            <button
+              type="button"
+              class="btn-ghost-sm"
+              disabled={!authorized || busy}
+              onClick={() => onOpenDeliveryModal(folder)}
+              data-tooltip={uiText("推送分支到远端或创建 GitHub Pull Request")}
+            >
+              {uiText("推送 / PR")}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

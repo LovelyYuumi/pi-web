@@ -30,6 +30,7 @@ interface TurnListProps {
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   sessionBusy?: boolean;
+  onCheckpointRevertTurn?: (turnId: string) => void;
   onForkTurn?: (entryId: string) => Promise<void>;
   onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
@@ -90,6 +91,7 @@ export function TurnList({
   onNotify,
   onOpenAnswerLink,
   sessionBusy = false,
+  onCheckpointRevertTurn,
   onForkTurn,
   onEditAndResendTurn,
   onPreviewImages,
@@ -501,6 +503,8 @@ export function TurnList({
                 onNotify={onNotify}
                 onOpenAnswerLink={onOpenAnswerLink}
                 sessionBusy={sessionBusy}
+                canCheckpointRevert={idx > 0 && Boolean(turn.userEntryId)}
+                onCheckpointRevertTurn={onCheckpointRevertTurn}
                 onForkTurn={onForkTurn}
                 onEditAndResendTurn={onEditAndResendTurn}
                 onPreviewImages={onPreviewImages}

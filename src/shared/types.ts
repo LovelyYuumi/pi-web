@@ -785,6 +785,7 @@ export type WsServerMessage =
   | { type: "session_ui_state_updated"; state: SessionUiStateSnapshot }
   | { type: "git_status_updated"; projectId: string; folderId: string }
   | { type: "worktree_updated"; projectId: string; worktreeId?: string }
+  | { type: "automations_updated" }
   | { type: "pong" };
 
 export type SessionActivityReason = "completed" | "waiting_input" | "error";
@@ -937,6 +938,7 @@ export interface DaemonStatusPayload {
   projects: RegisteredProject[];
   activeSessions: ActiveSessionSummary[];
   busySessions: ActiveSessionSummary[];
+  activeAutomationRuns?: number;
 }
 
 export interface FsBrowseEntry {
@@ -1053,6 +1055,8 @@ export interface DiffLayerPayload {
   layer: DiffLayerKind;
   diff: string;
   fingerprint: string;
+  diffVersion?: string;
+  hunkIds?: string[];
   truncated?: boolean;
 }
 
@@ -1563,4 +1567,198 @@ export interface AgentsOverviewPayload {
   roles: AgentRoleEntry[];
   activeRoles: AgentRoleEntry[];
   trustStatus?: ProjectTrustNotice;
+}
+
+// === §7.3 Incremental Project File Index ===
+
+export interface WorkspaceIndexedFile {
+  folderId: string;
+  folderName: string;
+  relPath: string;
+  name: string;
+  ext?: string;
+}
+
+export interface WorkspaceFileIndexResponse {
+  query: string;
+  entries: WorkspaceIndexedFile[];
+  totalIndexed: number;
+  truncated: boolean;
+}
+
+// === §7.4 Git Advanced Delivery (Hunk Stage, AI Commit, Push/PR) ===
+
+export interface GitHunkActionRequest {
+  folderId: string;
+  relPath: string;
+  diffVersion: string;
+  hunkId: string;
+}
+
+export interface GitAiCommitMessageResult {
+  message: string;
+  provider: string;
+  modelId: string;
+  redactedCount: number;
+  truncated: boolean;
+}
+
+export interface GitExistingPrInfo {
+  number: number;
+  url: string;
+  title: string;
+  isDraft: boolean;
+}
+
+export interface GitRemoteDeliveryStatus {
+  folderId: string;
+  branch: string;
+  detached: boolean;
+  headHash?: string | null;
+  remotes: string[];
+  defaultRemote: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  ghAvailable: boolean;
+  ghAuthenticated: boolean;
+  ghUser?: string;
+  existingPr: GitExistingPrInfo | null;
+  defaultBaseBranch?: string;
+}
+
+export interface GitPushResult {
+  ok: true;
+  branch: string;
+  remote: string;
+  upstream: string;
+  output: string;
+}
+
+export interface GitCreatePrRequest {
+  folderId: string;
+  expectedBranch: string;
+  title: string;
+  body?: string;
+  base?: string;
+  draft?: boolean;
+}
+
+export interface GitCreatePrResult {
+  ok: true;
+  url: string;
+  title: string;
+  draft: boolean;
+}
+
+// === §7.2 Atomic Joint Checkpoint Revert ===
+
+export interface CheckpointFilePlanSummary {
+  path: string;
+  action: "restore" | "delete";
+  turnCount: number;
+}
+
+export interface CheckpointBlocker {
+  code:
+    | "busy"
+    | "no_parent_leaf"
+    | "leaf_mismatch"
+    | "outside_project"
+    | "missing_snapshot"
+    | "symlink"
+    | "file_conflict"
+    | "unrevertible_change";
+  path?: string;
+  message: string;
+}
+
+export interface CheckpointPreviewResponse {
+  canRevert: boolean;
+  targetTurnId: string;
+  targetEntryId: string | null;
+  targetParentLeafId: string | null;
+  activeLeafId: string | null;
+  planFingerprint?: string;
+  tailTurnIds: string[];
+  tailTurnCount: number;
+  plannedFiles: CheckpointFilePlanSummary[];
+  blockers: CheckpointBlocker[];
+  editorText?: string;
+}
+
+export interface CheckpointRevertRequest {
+  turnId: string;
+  expectedLeafId?: string | null;
+  planFingerprint?: string;
+}
+
+export interface CheckpointRevertResponse {
+  ok: true;
+  checkpointId: string;
+  revertedTurnIds: string[];
+  revertedPaths: string[];
+  activeLeafId: string | null;
+  editorText?: string;
+  snapshot: SessionSnapshot;
+}
+
+// === §7.1 Scheduled Automations ===
+
+export type AutomationMode = "read-only" | "isolated-worktree";
+export type AutomationMisfirePolicy = "skip" | "run-once";
+export type AutomationRunStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "timed_out"
+  | "budget_exceeded"
+  | "interrupted";
+
+export interface AutomationDefinition {
+  id: string;
+  name: string;
+  projectId: string;
+  prompt: string;
+  cron: string;
+  timezone: string;
+  mode: AutomationMode;
+  enabled: boolean;
+  misfirePolicy: AutomationMisfirePolicy;
+  maxDurationSec: number;
+  maxSubagents: number;
+  maxCostUsd?: number;
+  createdAt: number;
+  updatedAt: number;
+  lastEvaluatedAt?: number;
+  lastRunAt?: number;
+  lastRunStatus?: AutomationRunStatus;
+}
+
+export interface AutomationRunRecord {
+  runId: string;
+  automationId: string;
+  automationName: string;
+  projectId: string;
+  mode: AutomationMode;
+  trigger: "scheduled" | "manual";
+  scheduleSlot?: string;
+  status: AutomationRunStatus;
+  startedAt: number;
+  endedAt?: number;
+  worktreeId?: string;
+  worktreeBranch?: string;
+  provider?: string;
+  modelId?: string;
+  costUsd?: number;
+  deniedDialogsCount: number;
+  reportMarkdown?: string;
+  errorMessage?: string;
+}
+
+export interface AutomationsOverviewPayload {
+  automations: AutomationDefinition[];
+  runs: AutomationRunRecord[];
+  activeRunCount: number;
 }

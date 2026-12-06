@@ -72,6 +72,10 @@ import {
   type SessionTreeNodeView,
   type SessionTreeResponse,
   type SessionWorktreeContext,
+  type CheckpointBlocker,
+  type CheckpointPreviewResponse,
+  type CheckpointRevertRequest,
+  type CheckpointRevertResponse,
   type ThinkingLevel,
   type TreeNavigateRequest,
   type TreeNavigateResponse,
@@ -91,7 +95,7 @@ import {
   TurnFileStore,
   type TurnRevertSelector
 } from "./turn-file-store.js";
-import { ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
+import { FileConflictError, ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
 import { ANTIGRAVITY_POLICY_STATUS, ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 
@@ -110,6 +114,7 @@ export interface SessionRuntimeOptions {
   trustNotice?: ProjectTrustNotice;
   getProject?: () => RegisteredProject | undefined;
   getWorktreeContext?: () => SessionWorktreeContext | undefined;
+  checkpointJournalDir?: string;
 }
 
 const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -2854,6 +2859,349 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     };
   }
 
+  private async runTreeNavigateBridge(
+    targetId: string,
+    opts?: { summarize?: boolean; customInstructions?: string; label?: string }
+  ): Promise<{ leafId: string | null; cancelled: boolean; error?: string }> {
+    const reqId = crypto.randomUUID();
+    const waitResult = new Promise<{ leafId: string | null; cancelled: boolean; error?: string }>((resolveWait, rejectWait) => {
+      const timer = setTimeout(() => {
+        this.treeNavWaiters.delete(reqId);
+        rejectWait(new Error("切换分支超时，请确认扩展是否正常加载。"));
+      }, 65_000);
+      this.treeNavWaiters.set(reqId, { resolve: resolveWait, timer });
+    });
+
+    const bridgePayload = JSON.stringify({
+      reqId,
+      targetId,
+      summarize: Boolean(opts?.summarize),
+      ...(opts?.customInstructions ? { customInstructions: opts.customInstructions } : {}),
+      ...(opts?.label ? { label: opts.label } : {})
+    });
+
+    try {
+      await this.rpc!.sendCommand({
+        type: "prompt",
+        message: `/${TREE_NAV_COMMAND} ${bridgePayload}`
+      });
+    } catch (err) {
+      const pending = this.treeNavWaiters.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.treeNavWaiters.delete(reqId);
+      }
+      throw err;
+    }
+
+    return waitResult;
+  }
+
+  private async reloadSessionAfterTreeMutation(fallbackLeafId: string | null): Promise<void> {
+    const [state, messagesRes, entriesRes, statsRes] = await Promise.allSettled([
+      this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
+      this.rpc!.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
+      this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
+      this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
+    ]);
+    if (state.status === "fulfilled" && state.value) this.applyRpcState(state.value);
+    if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
+      this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
+      const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
+      this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+    }
+    if (entriesRes.status === "fulfilled" && entriesRes.value) {
+      this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? fallbackLeafId);
+    }
+    if (statsRes.status === "fulfilled" && statsRes.value) {
+      this.stats = statsRes.value;
+    }
+    this.broadcastSnapshot();
+  }
+
+  private async buildCheckpointPreflightInternal(
+    targetTurnId: string,
+    expectedLeafId?: string | null,
+    expectedPlanFingerprint?: string
+  ) {
+    if (this.pendingFileFinalize) {
+      await this.pendingFileFinalize;
+    }
+    const blockers: CheckpointBlocker[] = [];
+    const turns = this.aggregator.getTurns();
+    const targetIdx = turns.findIndex((t) => t.id === targetTurnId);
+    if (targetIdx < 0) {
+      throw new Error(`找不到目标轮次：${targetTurnId}`);
+    }
+    const targetTurn = turns[targetIdx]!;
+    const tailTurns = turns.slice(targetIdx);
+    const tailTurnIds = tailTurns.map((t) => t.id);
+
+    if (tailTurns.some((t) => t.status === "running" || t.status === "waiting_input")) {
+      blockers.push({
+        code: "busy",
+        message: "目标轮次及之后仍有运行中或等待确认的轮次，请等待完成后再执行原子回退。"
+      });
+    }
+
+    await this.ensureStarted();
+    const entriesRes = await this.rpc!
+      .sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" })
+      .catch(() => null);
+    const entries = Array.isArray(entriesRes?.entries) ? entriesRes.entries : [];
+    const liveLeafId = typeof entriesRes?.leafId === "string" ? entriesRes.leafId : this.activeLeafId;
+
+    if (expectedLeafId !== undefined && expectedLeafId !== liveLeafId) {
+      blockers.push({
+        code: "leaf_mismatch",
+        message: "会话活跃叶节点自预览后已变化，请重新预览后再确认回退。"
+      });
+    }
+
+    const targetEntryId = targetTurn.userEntryId ?? null;
+    const targetEntry = targetEntryId ? entries.find((e) => e && e.id === targetEntryId) : undefined;
+    const targetParentLeafId =
+      targetEntry && typeof targetEntry.parentId === "string" && targetEntry.parentId
+        ? targetEntry.parentId
+        : null;
+
+    if (!targetEntryId || !targetEntry) {
+      blockers.push({
+        code: "no_parent_leaf",
+        message: "目标轮次尚未映射到已持久化的会话树节点，无法执行联合 Checkpoint 回退。"
+      });
+    } else if (!targetParentLeafId) {
+      blockers.push({
+        code: "no_parent_leaf",
+        message: "首轮对话之前没有父历史节点，无法在当前会话内倒回树叶节点（请改用单轮文件撤销或新建会话）。"
+      });
+    } else if (liveLeafId) {
+      // Ensure targetEntryId is actually an ancestor of (or equal to) the current active leaf!
+      const byId = new Map<string, Record<string, unknown>>();
+      for (const e of entries) {
+        if (typeof e?.id === "string") byId.set(e.id, e);
+      }
+      let cursor: string | null = liveLeafId;
+      let isAncestor = false;
+      const seen = new Set<string>();
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        if (cursor === targetEntryId) {
+          isAncestor = true;
+          break;
+        }
+        const node = byId.get(cursor);
+        cursor = node && typeof node.parentId === "string" ? node.parentId : null;
+      }
+      if (!isAncestor) {
+        blockers.push({
+          code: "leaf_mismatch",
+          message: "仅允许从当前活跃叶节点连续倒序回退；目标轮次不在当前活跃分支上。"
+        });
+      }
+    }
+
+    const readOnlyTools = new Set([
+      "read",
+      "grep",
+      "find",
+      "ls",
+      "ask_question",
+      "plan_ready",
+      "web_search",
+      "web_fetch"
+    ]);
+    for (const t of tailTurns) {
+      if (!this.turnFiles.hasTurnRecord(t.id)) {
+        const hasPotentiallyMutatingTool = (t.toolCalls ?? []).some((tc) => !readOnlyTools.has(tc.toolName));
+        if (hasPotentiallyMutatingTool) {
+          blockers.push({
+            code: "missing_snapshot",
+            message: "部分待回退轮次包含写文件或 Shell 工具调用，但其内存快照已因服务重启失效；为保证真原子回退禁止静默跳过磁盘恢复。"
+          });
+        }
+      }
+      for (const chg of t.fileChanges ?? []) {
+        if (chg.external) {
+          blockers.push({
+            code: "outside_project",
+            path: chg.path,
+            message: `轮次包含授权项目外文件修改（${chg.path}），无法执行真原子回退。`
+          });
+        } else if (!chg.reverted && !chg.revertible) {
+          blockers.push({
+            code: "unrevertible_change",
+            path: chg.path,
+            message: `文件 ${chg.path} 标记为不可自动撤销（如仅 Shell 修改或缺失快照），已阻止原子回退。`
+          });
+        }
+      }
+    }
+
+    const filePreflight = this.turnFiles.preflightAtomicTailRevert(tailTurnIds);
+    const seenBlockerKey = new Set(blockers.map((b) => `${b.code}:${b.path ?? ""}`));
+    for (const b of filePreflight.blockers) {
+      const k = `${b.code}:${b.path ?? ""}`;
+      if (!seenBlockerKey.has(k)) {
+        seenBlockerKey.add(k);
+        blockers.push(b);
+      }
+    }
+
+    const planFingerprint = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify({
+          activeLeafId: liveLeafId,
+          targetParentLeafId,
+          tailTurnIds,
+          files: filePreflight.planItems.map((item) => [
+            item.displayPath,
+            item.action,
+            item.targetBefore.existed,
+            item.targetBefore.sha256 ?? null,
+            item.expectedAfter.existed,
+            item.expectedAfter.sha256 ?? null
+          ])
+        })
+      )
+      .digest("hex")
+      .slice(0, 16);
+
+    if (expectedPlanFingerprint !== undefined && expectedPlanFingerprint !== planFingerprint) {
+      blockers.push({
+        code: "file_conflict",
+        message: "联合回退计划自预览后已发生变化，请重新预览后再确认回退。"
+      });
+    }
+
+    const editorText = targetTurn.userMessage.text || undefined;
+    return {
+      preview: {
+        canRevert: blockers.length === 0 && Boolean(targetParentLeafId),
+        targetTurnId,
+        targetEntryId,
+        targetParentLeafId,
+        activeLeafId: liveLeafId,
+        planFingerprint,
+        tailTurnIds,
+        tailTurnCount: tailTurnIds.length,
+        plannedFiles: filePreflight.plannedFiles,
+        blockers,
+        ...(editorText ? { editorText } : {})
+      } satisfies CheckpointPreviewResponse,
+      filePreflight
+    };
+  }
+
+  async previewCheckpointRevert(targetTurnId: string): Promise<CheckpointPreviewResponse> {
+    this.touch();
+    if (this.isBusy || this.revertInFlight || this.treeNavInFlight || Boolean(this.tuiTerminalId)) {
+      return {
+        canRevert: false,
+        targetTurnId,
+        targetEntryId: null,
+        targetParentLeafId: null,
+        activeLeafId: this.activeLeafId,
+        tailTurnIds: [],
+        tailTurnCount: 0,
+        plannedFiles: [],
+        blockers: [
+          {
+            code: "busy",
+            message: "当前会话正在生成、排队或等待交互确认，请等待空闲后再预览联合回退。"
+          }
+        ]
+      };
+    }
+    const { preview } = await this.buildCheckpointPreflightInternal(targetTurnId);
+    return preview;
+  }
+
+  /**
+   * §7.2 True Atomic Joint Checkpoint Revert:
+   * Phase 1 preflights 100% of affected files & active leaf ancestry (0 bytes written on any conflict).
+   * Phase 2 writes a crash-recovery journal, restores all files, and rewinds session leaf to parentId.
+   * If tree navigation fails or cancels, compensates all mutated files back to exact pre-rollback bytes.
+   */
+  async executeAtomicCheckpointRevert(req: CheckpointRevertRequest): Promise<CheckpointRevertResponse> {
+    this.touch();
+    const turnId = typeof req.turnId === "string" ? req.turnId.trim() : "";
+    if (!turnId) {
+      throw new Error("请提供要回退的目标轮次 ID。");
+    }
+    if (
+      this.revertInFlight ||
+      this.treeNavInFlight ||
+      this.treeNavWaiters.size > 0 ||
+      this.inFlightRequests.size > 0 ||
+      this.isBusy ||
+      this.aggregator.hasActiveTurn() ||
+      Boolean(this.tuiTerminalId)
+    ) {
+      throw new TurnBusyError("请等待当前生成、队列、压缩、子 Agent 或交互确认完成后再执行原子回退。");
+    }
+
+    if (req.expectedLeafId === undefined) {
+      throw new FileConflictError("缺少预览叶节点指纹（expectedLeafId），请先预览后再确认原子回退。");
+    }
+
+    this.revertInFlight = true;
+    try {
+      const { preview, filePreflight } = await this.buildCheckpointPreflightInternal(
+        turnId,
+        req.expectedLeafId,
+        req.planFingerprint
+      );
+      if (!preview.canRevert || !preview.targetParentLeafId || !filePreflight.ok) {
+        const err = new FileConflictError(
+          preview.blockers[0]?.message || "联合 Checkpoint 预检未通过，已取消全部写入。"
+        ) as FileConflictError & { blockers?: CheckpointBlocker[] };
+        err.blockers = preview.blockers;
+        throw err;
+      }
+
+      const applied = this.turnFiles.applyAtomicTailPlan(filePreflight.planItems, {
+        journalDir: this.options.checkpointJournalDir,
+        sessionKey: this.sessionKey,
+        originalLeafId: preview.activeLeafId,
+        targetLeafId: preview.targetParentLeafId
+      });
+
+      let navResult: { leafId: string | null; cancelled: boolean; error?: string };
+      try {
+        navResult = await this.runTreeNavigateBridge(preview.targetParentLeafId, { summarize: false });
+      } catch (err) {
+        const comp = this.turnFiles.compensateAtomicTailPlan(applied.mutatedItems, applied.journalPath);
+        const compNote = comp.ok ? "已自动补偿恢复全部磁盘文件。" : `部分文件补偿失败（请检查恢复日志）：${comp.failedPaths.join(", ")}`;
+        throw new Error(`会话分支树回退失败：${err instanceof Error ? err.message : String(err)}；${compNote}`);
+      }
+
+      if (navResult.error || navResult.cancelled) {
+        const comp = this.turnFiles.compensateAtomicTailPlan(applied.mutatedItems, applied.journalPath);
+        const compNote = comp.ok ? "已自动补偿恢复全部磁盘文件。" : `部分文件补偿失败：${comp.failedPaths.join(", ")}`;
+        throw new FileConflictError(
+          `${navResult.error || "分支树回退被取消"}；${compNote}`
+        );
+      }
+
+      this.turnFiles.commitAtomicTailPlan(filePreflight.planItems, applied.journalPath);
+      await this.reloadSessionAfterTreeMutation(navResult.leafId ?? preview.targetParentLeafId);
+
+      return {
+        ok: true,
+        checkpointId: applied.checkpointId,
+        revertedTurnIds: preview.tailTurnIds,
+        revertedPaths: applied.revertedPaths,
+        activeLeafId: this.activeLeafId,
+        ...(preview.editorText ? { editorText: preview.editorText } : {}),
+        snapshot: this.getSnapshot()
+      };
+    } finally {
+      this.revertInFlight = false;
+    }
+  }
+
   async navigateTree(req: TreeNavigateRequest): Promise<TreeNavigateResponse> {
     this.touch();
     const targetId = typeof req.targetId === "string" ? req.targetId.trim() : "";
@@ -2889,61 +3237,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         editorText = extractTextContent(targetEntry.content);
       }
 
-      const reqId = crypto.randomUUID();
-      const waitResult = new Promise<{ leafId: string | null; cancelled: boolean; error?: string }>((resolveWait, rejectWait) => {
-        const timer = setTimeout(() => {
-          this.treeNavWaiters.delete(reqId);
-          rejectWait(new Error("切换分支超时，请确认扩展是否正常加载。"));
-        }, 65_000);
-        this.treeNavWaiters.set(reqId, { resolve: resolveWait, timer });
-      });
-
-      const bridgePayload = JSON.stringify({
-        reqId,
-        targetId,
+      const navResult = await this.runTreeNavigateBridge(targetId, {
         summarize: Boolean(req.summarize),
-        ...(req.customInstructions ? { customInstructions: req.customInstructions } : {}),
-        ...(req.label ? { label: req.label } : {})
+        customInstructions: req.customInstructions,
+        label: req.label
       });
-
-      try {
-        await this.rpc!.sendCommand({
-          type: "prompt",
-          message: `/${TREE_NAV_COMMAND} ${bridgePayload}`
-        });
-      } catch (err) {
-        const pending = this.treeNavWaiters.get(reqId);
-        if (pending) {
-          clearTimeout(pending.timer);
-          this.treeNavWaiters.delete(reqId);
-        }
-        throw err;
-      }
-
-      const navResult = await waitResult;
       if (navResult.error) {
         throw new Error(navResult.error);
       }
 
-      const [state, messagesRes, entriesRes, statsRes] = await Promise.allSettled([
-        this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
-        this.rpc!.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
-        this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
-        this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
-      ]);
-      if (state.status === "fulfilled" && state.value) this.applyRpcState(state.value);
-      if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
-        this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
-        const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
-        this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
-      }
-      if (entriesRes.status === "fulfilled" && entriesRes.value) {
-        this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? navResult.leafId ?? null);
-      }
-      if (statsRes.status === "fulfilled" && statsRes.value) {
-        this.stats = statsRes.value;
-      }
-      this.broadcastSnapshot();
+      await this.reloadSessionAfterTreeMutation(navResult.leafId ?? null);
 
       return {
         cancelled: navResult.cancelled,

@@ -1,4 +1,5 @@
 export type AppShortcutAction =
+  | "command_palette"
   | "toggle_sidebar"
   | "toggle_workbench"
   | "maximize_workbench"
@@ -18,6 +19,20 @@ export interface ShortcutItem {
 }
 
 export const SHORTCUT_ITEMS: ShortcutItem[] = [
+  {
+    action: "command_palette",
+    group: "布局导航",
+    label: "打开全局命令面板（会话/项目/文件/命令/操作）",
+    macKeys: ["⌘", "K"],
+    otherKeys: ["Ctrl", "K"]
+  },
+  {
+    action: "focus_search",
+    group: "布局导航",
+    label: "聚焦过滤项目与会话",
+    macKeys: ["⇧", "⌘", "F"],
+    otherKeys: ["Shift", "Ctrl", "F"]
+  },
   {
     action: "toggle_sidebar",
     group: "布局导航",
@@ -52,13 +67,6 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
     label: "打开 / 切换工作台终端",
     macKeys: ["⌘", "J"],
     otherKeys: ["Ctrl", "J"]
-  },
-  {
-    action: "focus_search",
-    group: "布局导航",
-    label: "聚焦过滤项目与会话",
-    macKeys: ["⌘", "K"],
-    otherKeys: ["Ctrl", "K"]
   },
   {
     action: "new_session",
@@ -149,7 +157,7 @@ export function matchAppShortcut(
     if (code === "KeyB" || lower === "b") return "toggle_sidebar";
     if (code === "Backslash" || e.key === "\\") return "toggle_workbench";
     if (code === "KeyJ" || lower === "j") return "toggle_terminal";
-    if (code === "KeyK" || lower === "k") return "focus_search";
+    if (code === "KeyK" || lower === "k") return "command_palette";
     if (code === "Comma" || e.key === ",") return "open_settings";
     if (code === "Slash" || e.key === "/") return "show_shortcuts";
   }
@@ -162,6 +170,7 @@ export function matchAppShortcut(
   }
 
   if (!e.altKey && e.shiftKey) {
+    if (code === "KeyF" || lower === "f") return "focus_search";
     if (code === "KeyM" || lower === "m") return "maximize_workbench";
   }
 

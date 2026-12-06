@@ -10,6 +10,7 @@ import {
   MoonIcon,
   PanelRightIcon,
   PencilIcon,
+  SearchIcon,
   ServerIcon,
   SidebarIcon,
   SunIcon
@@ -36,6 +37,7 @@ interface HeaderBarProps {
   onToggleTheme: () => void;
   onRenameSession: (name: string) => Promise<void>;
   onOpenServiceDialog: () => void;
+  onOpenCommandPalette?: () => void;
   onOpenTreeDrawer?: () => void;
   onExportHandoff?: () => void;
   onExportRaw?: () => Promise<void> | void;
@@ -59,6 +61,7 @@ export function HeaderBar({
   onToggleTheme,
   onRenameSession,
   onOpenServiceDialog,
+  onOpenCommandPalette,
   onOpenTreeDrawer,
   onExportHandoff,
   onExportRaw
@@ -221,6 +224,18 @@ export function HeaderBar({
             <FolderIcon size={12} />
             <span>{activeFolder.name}</span>
           </span>
+        ) : null}
+
+        {onOpenCommandPalette ? (
+          <button
+            type="button"
+            class="control-btn control-icon-only"
+            onClick={onOpenCommandPalette}
+            data-tooltip={uiText("全局命令面板 ({0})", formatShortcutHint("command_palette"))}
+            aria-label={uiText("打开全局命令面板")}
+          >
+            <SearchIcon size={13} />
+          </button>
         ) : null}
 
         {!isEmptySession && onOpenTreeDrawer ? (

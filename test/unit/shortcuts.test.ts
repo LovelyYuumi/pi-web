@@ -69,6 +69,40 @@ describe("Keyboard shortcut matching & terminal focus guard", () => {
     expect(formatShortcutHint("toggle_workbench", false)).toBe("Alt+Ctrl+B");
     expect(formatShortcutHint("maximize_workbench", true)).toBe("⌥⌘M");
     expect(formatShortcutHint("maximize_workbench", false)).toBe("Alt+Ctrl+M");
+    expect(formatShortcutHint("command_palette", true)).toBe("⌘K");
+    expect(formatShortcutHint("command_palette", false)).toBe("Ctrl+K");
+    expect(formatShortcutHint("focus_search", true)).toBe("⇧⌘F");
+    expect(formatShortcutHint("focus_search", false)).toBe("Shift+Ctrl+F");
+  });
+
+  it("separates Cmd/Ctrl+K command palette from Shift+Cmd/Ctrl+F sidebar focus without conflict", () => {
+    expect(
+      matchAppShortcut(
+        { code: "KeyK", key: "k", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+        { isMac: true }
+      )
+    ).toBe("command_palette");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyK", key: "k", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false },
+        { isMac: false }
+      )
+    ).toBe("command_palette");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyF", key: "F", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true },
+        { isMac: true }
+      )
+    ).toBe("focus_search");
+
+    expect(
+      matchAppShortcut(
+        { code: "KeyF", key: "F", metaKey: false, ctrlKey: true, altKey: false, shiftKey: true },
+        { isMac: false }
+      )
+    ).toBe("focus_search");
   });
 
   it("matches maximize_workbench with Option/Alt+M and Shift+Cmd/Ctrl+M", () => {

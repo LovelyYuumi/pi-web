@@ -745,6 +745,10 @@ export class AutomationScheduler {
       return false;
     };
 
+    let finalStatus: AutomationRunStatus = "failed";
+    let finalError: string | undefined;
+    let finalReport: string | undefined;
+
     try {
       // Deterministic unattended auto-deny on EVERY interactive dialog request
       rpc.on("extension_ui_request", (req) => {
@@ -762,8 +766,8 @@ export class AutomationScheduler {
       if (getOverride()) {
         if (rpc.pid) killPidTree(rpc.pid, { killGroup: process.platform !== "win32" });
         const ov = getOverride()!;
-        record.status = ov.status;
-        record.errorMessage = ov.reason;
+        finalStatus = ov.status;
+        finalError = ov.reason;
         return;
       }
 
@@ -780,8 +784,8 @@ export class AutomationScheduler {
 
       if (getOverride()) {
         const ov = getOverride()!;
-        record.status = ov.status;
-        record.errorMessage = ov.reason;
+        finalStatus = ov.status;
+        finalError = ov.reason;
         return;
       }
 
@@ -847,8 +851,8 @@ export class AutomationScheduler {
 
       const override = getOverride();
       if (override) {
-        record.status = override.status;
-        record.errorMessage = override.reason;
+        finalStatus = override.status;
+        finalError = override.reason;
       } else {
         const [msgRes, statsRes] = await Promise.allSettled([
           rpc.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }, 8000),
@@ -862,17 +866,17 @@ export class AutomationScheduler {
             ? extractLastAssistantReport(msgRes.value.messages)
             : "";
         const sanitized = sanitizeTextAttachment(rawReport || "（巡检已完成，未产生正文输出）");
-        record.reportMarkdown = sanitized.sanitized.slice(0, MAX_REPORT_CHARS);
-        record.status = "completed";
+        finalReport = sanitized.sanitized.slice(0, MAX_REPORT_CHARS);
+        finalStatus = "completed";
       }
     } catch (err) {
       const override = getOverride();
       if (override) {
-        record.status = override.status;
-        record.errorMessage = override.reason;
+        finalStatus = override.status;
+        finalError = override.reason;
       } else {
-        record.status = "failed";
-        record.errorMessage = err instanceof Error ? err.message : String(err);
+        finalStatus = "failed";
+        finalError = err instanceof Error ? err.message : String(err);
       }
     } finally {
       clearTimeout(durationTimer);
@@ -880,6 +884,10 @@ export class AutomationScheduler {
         killPidTree(rpc.pid, { killGroup: process.platform !== "win32" });
       }
       await rpc.shutdown(1000).catch(() => {});
+      // Commit terminal status, report, and activeRuns removal atomically AFTER child shutdown
+      if (finalReport !== undefined) record.reportMarkdown = finalReport;
+      if (finalError !== undefined) record.errorMessage = finalError;
+      record.status = finalStatus;
       record.endedAt = Date.now();
       const latestDef = this.automations.get(def.id);
       if (latestDef) {

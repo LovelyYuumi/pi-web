@@ -6,6 +6,13 @@ const versions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const bodyLimit = 32 * 1024;
 
 export async function startImageMcp(tool, generate, signal) {
+  return startLocalToolMcp("pi_studio_images", [tool], async (_name, args, requestSignal) => {
+    if (typeof args.prompt !== "string" || !args.prompt.trim() || args.prompt.length > 4000) throw new Error("Invalid image tool arguments.");
+    return generate(args.prompt.trim(), requestSignal);
+  }, signal);
+}
+
+export async function startLocalToolMcp(name, tools, execute, signal) {
   signal.throwIfAborted();
   const token = `Bearer ${randomBytes(32).toString("base64url")}`;
   const expected = Buffer.from(token);
@@ -76,7 +83,7 @@ export async function startImageMcp(tool, generate, signal) {
         const requested = message.params?.protocolVersion;
         result({
           protocolVersion: versions.includes(requested) ? requested : versions[0],
-          serverInfo: { name: "pi-studio-images", version: "1" },
+          serverInfo: { name, version: "1" },
           capabilities: { tools: {} }
         });
         return;
@@ -85,23 +92,25 @@ export async function startImageMcp(tool, generate, signal) {
         result({});
         return;
       case "tools/list":
-        result({ tools: [tool] });
+        result({ tools });
         return;
       case "tools/call": {
-        const prompt = message.params?.arguments?.prompt;
-        if (message.params?.name !== tool.name || typeof prompt !== "string" || !prompt.trim() || prompt.length > 4000) {
-          error(-32602, "Invalid image tool arguments.");
+        const args = message.params?.arguments ?? {};
+        if (!tools.some(tool => tool.name === message.params?.name) || typeof args !== "object" || Array.isArray(args) || args === null) {
+          error(-32602, "Invalid tool arguments.");
           return;
         }
         if (generating) {
-          result({ isError: true, content: [{ type: "text", text: "Wait for the current image generation to finish." }] });
+          result({ isError: true, content: [{ type: "text", text: "Wait for the current operation to finish." }] });
           return;
         }
         const requestController = new AbortController();
         response.once("close", () => requestController.abort());
         generating = true;
         try {
-          result(await generate(prompt.trim(), AbortSignal.any([signal, requestController.signal])));
+          result(await execute(message.params.name, args, AbortSignal.any([signal, requestController.signal])));
+        } catch (cause) {
+          result({ isError: true, content: [{ type: "text", text: cause instanceof Error ? cause.message : "Tool request failed." }] });
         } finally {
           generating = false;
         }
@@ -124,5 +133,5 @@ export async function startImageMcp(tool, generate, signal) {
   }
   signal.addEventListener("abort", close, { once: true });
   server.unref();
-  return { type: "http", name: "pi_studio_images", url: `http://${authority}/mcp`, headers: [{ name: "Authorization", value: token }] };
+  return { type: "http", name, url: `http://${authority}/mcp`, headers: [{ name: "Authorization", value: token }] };
 }

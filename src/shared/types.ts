@@ -94,9 +94,20 @@ export interface ThirdPartyAgentStatus {
 export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | "config_conflict"
   | "install_failed" | "check_failed" | "save_failed";
 
-export type WebBrowserMode = "chrome" | "isolated";
+export type WebBrowserMode = "chrome" | "msedge" | "isolated";
 
+export interface ComputerControlsStatus {
+  browserEnabled: boolean;
+  browserChannel: "chrome" | "msedge";
+  browserConflict: boolean;
+  desktopEnabled: boolean;
+  desktopConflict: boolean;
+  driverInstalled: boolean;
+  platform: string;
+  display: "x11" | "wayland" | "none" | "native";
+}
 export interface WebToolsStatus {
+  searchEnabled?: boolean;
   installed: boolean;
   enabledCount: number;
   browserMode?: WebBrowserMode;

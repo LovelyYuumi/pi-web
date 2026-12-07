@@ -1,3 +1,4 @@
+import { computerControlsStatus } from "../pi/computer-controls.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
@@ -258,6 +259,13 @@ export async function runDoctorChecks(opts: {
     }
   }
 
+  const controls = computerControlsStatus(agentDir);
+  checks.push({
+    id: "computer-controls", label: "浏览器与 Computer Use",
+    status: controls.browserConflict || controls.desktopConflict || !controls.driverInstalled ? "warn" : "ok",
+    summary: `${controls.browserChannel === "msedge" ? "Edge" : "Chrome"} ${controls.browserConflict ? "配置冲突" : controls.browserEnabled ? "已启用" : "已停用"} · 桌面 ${controls.desktopConflict ? "配置冲突" : controls.desktopEnabled ? "已启用" : "已停用"} · 原生驱动${controls.driverInstalled ? "已安装" : "缺失"}`,
+    fixHint: "可在设置 → 浏览器与 Computer Use 中检查连接与系统权限。"
+  });
   // 5. Core Pi config JSON parseability & Schema status (never reads or prints secret values)
   const configFiles = ["settings.json", "models.json", "mcp.json", "trust.json"];
   const badConfigs: string[] = [];

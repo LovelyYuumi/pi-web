@@ -8,6 +8,7 @@ import {
   FileTextIcon,
   ImageIcon,
   KeyboardIcon,
+  MonitorIcon,
   KeyIcon,
   PackageIcon,
   PaletteIcon,
@@ -37,6 +38,8 @@ function panelIcon(id: ConfigPanelId) {
   switch (id) {
     case "appearance":
       return <PaletteIcon size={14} />;
+    case "computer-use":
+      return <MonitorIcon size={14} />;
     case "service":
       return <ServerIcon size={14} />;
     case "images":
@@ -92,6 +95,7 @@ export function ConfigNav({
         return (
           panel.label.toLowerCase().includes(q) ||
           uiText(panel.label).toLowerCase().includes(q) ||
+          uiText(panel.subtitle).toLowerCase().includes(q) ||
           panel.keywords.toLowerCase().includes(q)
         );
       });
@@ -135,6 +139,7 @@ export function ConfigNav({
       </label>
 
       <nav class="cfg-nav-groups" id={menuId}>
+        {!grouped.length && <p class="wb-empty-note" role="status">{uiText("没有匹配的设置。试试搜索功能名称。")}</p>}
         {grouped.map((group) => (
           <div key={group.id}>
             <div class="cfg-nav-group-label">{uiText(group.label)}</div>

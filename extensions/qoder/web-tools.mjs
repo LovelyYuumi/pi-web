@@ -15,7 +15,7 @@ export const BROWSER_VERSION = "0.0.86";
 export const SEARCH_ENTRY = "node_modules/pi-web-access/dist/mcp-cli.js";
 export const BROWSER_LAUNCHER = "playwright-mcp.cjs";
 
-const browserTools = {
+export const browserTools = {
   browser_navigate: "direct",
   browser_snapshot: "direct",
   browser_click: "direct",
@@ -35,9 +35,9 @@ export function webToolsBundle(agentDir) {
   return join(agentDir, "pi-studio", "web-tools", `${WEB_VERSION}-${BROWSER_VERSION}`);
 }
 
-export function managedWebTools(agentDir, mode = "isolated") {
+export function managedWebTools(agentDir, mode = "chrome", legacyLauncher = false) {
   const bundle = webToolsBundle(agentDir);
-  const chrome = mode === "chrome";
+  const shared = mode !== "isolated";
   return {
     "pi-studio-web": {
       command: process.execPath,
@@ -49,15 +49,15 @@ export function managedWebTools(agentDir, mode = "isolated") {
     },
     "pi-studio-browser": {
       command: process.execPath,
-      args: [join(bundle, BROWSER_LAUNCHER), ...(chrome
-        ? ["--browser", "chrome", "--extension", "--session-name", "Pi Studio"]
+      args: [shared && !legacyLauncher ? join(agentDir, "pi-studio", "browser", BROWSER_LAUNCHER) : join(bundle, BROWSER_LAUNCHER), ...(shared
+        ? ["--browser", mode, "--extension", "--session-name", "Pi Studio"]
         : ["--browser", "chromium", "--headless", "--isolated", "--sandbox"]), "--no-webmcp"],
       env: { PLAYWRIGHT_BROWSERS_PATH: join(bundle, "browsers") },
       exposure: "hidden",
       // ACP bridges project the tool list at the start of the turn.
       toolExposure: Object.fromEntries(Object.keys(browserTools).map((name) => [name, "direct"])),
-      description: chrome
-        ? "Navigate and interact with Chrome tabs explicitly connected through Playwright Extension."
+      description: shared
+        ? `Navigate and interact with ${mode === "msedge" ? "Edge" : "Chrome"} tabs explicitly connected through Playwright Extension.`
         : "Navigate, inspect and interact with pages in an isolated Chromium browser."
     }
   };
@@ -82,10 +82,10 @@ export function managedWebToolState(name, entry, expected) {
 }
 
 export function configuredWebTool(agentDir, name, entry) {
-  for (const mode of name === "pi-studio-browser" ? ["isolated", "chrome"] : ["isolated"]) {
-    const definition = managedWebTools(agentDir, mode)[name];
+  for (const [mode, legacyLauncher] of [["chrome", false], ["msedge", false], ["chrome", true], ["isolated", true]]) {
+    const definition = managedWebTools(agentDir, mode, legacyLauncher)[name];
     const state = definition && managedWebToolState(name, entry, definition);
-    if (state) return { ...state, mode, definition: { ...definition, command: entry.command } };
+    if (state) return { ...state, mode, legacy: state.legacy || (name === "pi-studio-browser" && legacyLauncher), definition: { ...definition, command: entry.command } };
   }
 }
 
@@ -100,7 +100,7 @@ export function enabledWebTools(agentDir) {
       const alias = name.replaceAll("-", "_");
       if (names.some((key) => key !== name && key.replaceAll("-", "_") === alias)) return [];
       const current = configuredWebTool(agentDir, name, entries[name]);
-      return current?.enabled && existsSync(current.definition.args[0]) ? [[name, current.definition]] : [];
+      return current?.enabled && current.mode !== "isolated" && existsSync(current.definition.args[0]) ? [[name, current.definition]] : [];
     });
   } catch {
     return [];
@@ -112,7 +112,8 @@ export function qoderWebMcpServers(agentDir) {
   return enabledWebTools(agentDir).map(([name, definition]) => ({
     name,
     command: definition.command || process.execPath,
-    args: [launcher, agentDir, name],
+    args: name === "pi-studio-browser" && definition.args[0] === managedWebTools(agentDir, "chrome")[name].args[0]
+      ? definition.args : [launcher, agentDir, name],
     env: []
   }));
 }

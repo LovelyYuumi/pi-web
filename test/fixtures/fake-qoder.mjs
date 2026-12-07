@@ -113,7 +113,7 @@ if (process.argv[2] === "--sdk") {
     } else if (method === "session/new") {
       imageServer = params.mcpServers.find(server => server.name === "pi_studio_images");
       appendFileSync(`${marker}.mcp`, JSON.stringify(params.mcpServers.map(server =>
-        server === imageServer ? { name: server.name, type: server.type } : server
+        server.type === "http" ? { name: server.name, type: server.type } : server
       )) + "\n");
       if (!existsSync(marker)) send({ id, error: { code: -32000, message: "sign-in required" } });
       else answer(id, { sessionId, configOptions: [option] });

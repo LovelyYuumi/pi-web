@@ -1051,8 +1051,8 @@ export function fetchWebTools(signal?: AbortSignal): Promise<WebToolsStatus> {
   return apiFetch("/api/web-tools", { signal });
 }
 
-export function setWebToolsEnabled(enabled: boolean, browserMode?: WebBrowserMode): Promise<WebToolsStatus> {
-  return apiFetch(`/api/web-tools/${enabled ? "enable" : "disable"}`, { method: "POST", body: JSON.stringify({ browserMode }) });
+export function setWebToolsEnabled(enabled: boolean, browserMode?: WebBrowserMode, searchOnly = false): Promise<WebToolsStatus> {
+  return apiFetch(`/api/web-tools/${enabled ? "enable" : "disable"}`, { method: "POST", body: JSON.stringify({ browserMode, searchOnly }) });
 }
 
 export function fetchImageSettings(refresh = false, signal?: AbortSignal): Promise<ImageGenerationSettings> {

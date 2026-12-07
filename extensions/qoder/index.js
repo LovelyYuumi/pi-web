@@ -138,6 +138,12 @@ function runCompletion(model, context, options, extensionContext, events) {
       const { session, images } = await client.openSession(cwd, signal, async (capabilities) => {
         const servers = qoderWebMcpServers(getAgentDir());
         if (extensionContext && capabilities?.mcpCapabilities?.http) {
+          let desktop;
+          events.emit("pi-studio:qoder-desktop-server", { ctx: extensionContext, signal, resolve: value => { desktop = value; } });
+          if (desktop) {
+            const bridge = await desktop.catch(() => undefined);
+            if (bridge) servers.push(bridge);
+          }
           let server;
           events.emit("pi-studio:qoder-image-server", { ctx: extensionContext, signal, resolve: (value) => { server = value; } });
           if (server) {

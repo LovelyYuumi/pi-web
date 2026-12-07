@@ -1,5 +1,6 @@
 export const WEB_VERSION: string;
 export const BROWSER_VERSION: string;
+export const browserTools: Record<string, string>;
 export const SEARCH_ENTRY: string;
 export const BROWSER_LAUNCHER: string;
 
@@ -13,11 +14,11 @@ export interface ManagedWebTool {
 }
 
 export function webToolsBundle(agentDir: string): string;
-export function managedWebTools(agentDir: string, mode?: "chrome" | "isolated"): Record<string, ManagedWebTool>;
+export function managedWebTools(agentDir: string, mode?: "chrome" | "msedge" | "isolated"): Record<string, ManagedWebTool>;
 export function managedWebToolState(name: string, entry: unknown, expected: ManagedWebTool):
   { enabled: boolean; legacy: boolean } | undefined;
 export function configuredWebTool(agentDir: string, name: string, entry: unknown):
-  { enabled: boolean; legacy: boolean; mode: "chrome" | "isolated"; definition: ManagedWebTool } | undefined;
+  { enabled: boolean; legacy: boolean; mode: "chrome" | "msedge" | "isolated"; definition: ManagedWebTool } | undefined;
 export function enabledWebTools(agentDir: string): [string, ManagedWebTool][];
 export function qoderWebMcpServers(agentDir: string): {
   name: string;

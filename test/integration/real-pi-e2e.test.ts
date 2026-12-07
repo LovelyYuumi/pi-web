@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { computerControlsStatus } from "../../src/pi/computer-controls.js";
 import { managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { startPiWebServer } from "../../src/daemon.js";
 import { resolvePiInvocation } from "../../src/platform/pi-spawn.js";
@@ -155,7 +156,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(JSON.stringify(answer.mock.calls[0])).toContain("Qoder (test-selected, yes): Verify the ACP path");
   expect(mockSessions().at(-1)).toEqual(Object.keys(mcpServers).map((name) => ({
     name, command: process.execPath,
-    args: [expect.stringMatching(/pi-studio-qoder[/\\]filtered-web-mcp\.mjs$/), agentDir, name], env: []
+    args: name === "pi-studio-browser" ? mcpServers[name].args : [expect.stringMatching(/pi-studio-qoder[/\\]filtered-web-mcp\.mjs$/), agentDir, name], env: []
   })));
 
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(mcpServers).map(
@@ -208,7 +209,10 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   };
   expect(updatedAgents.agents.find((a) => a.id === "qoder")?.permissionMode).toBe("bypass_permissions");
   expect(updatedAgents.acpPermissions.providers["qoder-acp"]).toBe("allow_all");
-  expect(mockSessions().at(-1)).toEqual([{ name: "pi_studio_images", type: "http" }]);
+  expect(mockSessions().at(-1)).toEqual([
+    ...(computerControlsStatus(agentDir).driverInstalled ? [{ name: "pi_studio_desktop", type: "http" }] : []),
+    { name: "pi_studio_images", type: "http" }
+  ]);
   const artifact = chat.getSnapshot().turns[0]!.generatedImages![0]!;
   expect(fs.readFileSync(path.join(tmp, artifact), "base64")).toBe(FIXTURE_PNG);
   expect(fs.readFileSync(`${accountFile}.images`, "utf8")).toBe("ImageGen\n");

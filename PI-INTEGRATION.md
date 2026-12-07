@@ -33,7 +33,7 @@ flowchart LR
 | Provider 额度 | 工作台读取额度时按凭据、可用接口和缓存状态查询 | 本地 JSONL 用量统计，部分 Provider 的网络查询或专用 CLI 子进程。 |
 | 交互 Shell 和 Pi TUI | 打开交互 Shell 或请求 TUI 接管时 | 统一 PTY 层 `src/platform/pty.ts`：优先使用可选依赖 `@lydell/node-pty`（Windows ConPTY、macOS、Linux 均有预编译包，无需 Python），macOS 和 Linux 上缺失时回退到 `python3` PTY 桥；两者都不可用时终端入口显示原因，不影响对话和工作台。可用 `PI_WEB_PTY_BACKEND=node-pty\|python3\|none` 强制指定。项目 Shell 或 Pi TUI 子进程按需启动，前端终端模块按需加载。 |
 | 网页阅读器 | 在工作台打开公开网页链接时 | 后端抓取正文并解析，使用随包分发的 `@mozilla/readability` 和 `linkedom`。 |
-| 联网搜索和浏览器操作 | 在「设置 → 网页工具」启用后 | 安装 `pi-web-access` 和 Playwright MCP，连接时启动对应 MCP。Chrome 模式需要官方扩展，隔离模式会额外下载 Chromium。 |
+| 浏览器和桌面操作 | 首次安装默认启用，可在「浏览器与 Computer Use」独立关闭 | 随包安装浏览器连接服务与平台 Cua Driver，首次使用由用户授权。公开网页搜索独立按需启用。 |
 | Qoder 和 Antigravity | 在「设置 → 第三方 Agent」接入，或使用同一 Pi 配置中已有的接入 | Pi 配置目录里的扩展、相应的 CLI 和账号。已由 Pi Studio 管理的 Qoder 扩展会随新版守护进程同步。 |
 | 生图和图片下载 | Agent 调用生图工具，或用户使用生图按钮、`/generate-image` 时 | 调用配置好的生图 Provider。选中 Codex 或 Qoder 时临时启动对应的本机 CLI。每次成功生成会在项目内保存图片。 |
 | 后台完成通知 | 在「设置 → 本地服务」开启并授予浏览器通知权限后 | 复用已连接页面的 WebSocket 和浏览器通知。 |
@@ -136,7 +136,7 @@ flowchart LR
 | [`qoder/index.js`](extensions/qoder/index.js) 与辅助模块 | 用户接入后同步到 `<agent-dir>/extensions/pi-studio-qoder/`，同一配置下的命令行和 Web 都可加载 `qoder-acp` Provider。`cli.mjs` 负责 CLI 查找与登录，`settings.mjs` 读取统一 ACP 权限配置（`<agent-dir>/pi-studio/acp-permissions.json`，兼容旧版 `qoder-settings.json`），`acp.mjs` 负责协议、模型（含按模型元数据识别思考能力并将 Pi 思考强度映射至 ACP `thought_level` 配置项）与权限选项，`web-tools.mjs` 和 `filtered-web-mcp.mjs` 负责受限的网页工具转接。 |
 | [`image-generation.js`](extensions/image-generation.js) | 正常 Web 会话显式载入，注册 `generate_image`、`/generate-image` 及内部取消命令 `/cancel-image`，回传进度与结果。打开生图设置时，临时 Pi 运行同一脚本的模型目录探测模式。 |
 | [`codex-image.mjs`](extensions/codex-image.mjs) 与 [`image-mcp.mjs`](extensions/image-mcp.mjs) | 生图扩展的两个辅助模块。前者对接本机 Codex App Server，后者为支持 HTTP MCP 的 Qoder ACP 会话提供受限的本机生图入口。 |
-| [`pi-web-access` 和 Playwright MCP](extensions/qoder/web-tools.mjs) | 用户启用网页工具后安装和配置。由 Pi 原生 MCP 接入，同一 Pi 配置下的 CLI 可使用，Qoder 通过独立的 ACP 转接使用同一套受管工具。 |
+| [`pi-web-access` 和 Playwright MCP](extensions/qoder/web-tools.mjs) | 浏览器连接随初装启用；公开网页搜索按需安装。由 Pi 原生 MCP 接入，同一 Pi 配置下的 CLI 可使用，Qoder 通过独立的 ACP 转接使用同一套受管工具。 |
 
 ### Antigravity ACP
 
@@ -148,12 +148,17 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 
 对话每轮在项目目录启动 Qoder ACP 会话，转交本轮请求及最多约 64,000 字符的近期用户与助手文字。图片附件取决于 ACP 握手声明。Qoder 运行自己的 Agent 和工具循环，Pi Studio 把流式文字、思考和工具审批接回界面。所有内置及后续新增的 ACP Agent 共用「配置中心 → 包与扩展 → 第三方 Agent → 通用 ACP 工具权限策略」（`PUT /api/agents/acp-permissions`，持久化于 `<agent-dir>/pi-studio/acp-permissions.json`）：支持全局默认与按 Provider 独立覆写 4 档策略（`ask` / `auto_edit` / `auto` / `allow_all`），Qoder 与 Antigravity 同步原生权限模式，任意其他 ACP Agent 亦可经 [`SessionRuntime`](src/server/session-runtime.ts) 宿主级通用权限弹窗识别实现自动放行与弹窗内「本会话自动同意 / 始终自动放行」快捷授权（且不误触登录/模型选择、`ask_question` 或 Pi 原生高危守卫；`PI_STUDIO_FORCE_READ_ONLY=1` 时始终强制拦截）。模型列表与选型由 Qoder 返回，历史在 Pi 延续。若要查看 Qoder 在工作区完成的写入，可用「工作台 → 变更」。 [通用 ACP 权限](extensions/acp-permissions.mjs) · [Qoder Provider](extensions/qoder/index.js) · [ACP 客户端](extensions/qoder/acp.mjs)
 
-### 网页工具与浏览器模式
+<a id="网页工具与浏览器模式"></a>
 
-- **安装与共享**。启用前检查 Node.js `22.19+` 和 Pi 原生 MCP。首次启用安装 `pi-web-access@0.48.0` 与 `@playwright/mcp@0.0.86` 至 `<agent-dir>/pi-studio/web-tools/`。通过临时 Pi 配置验证工具后，更新共享的 `<agent-dir>/mcp.json` 中 `pi-studio-web` 和 `pi-studio-browser` 两项。只管理匹配的受管条目，遇到同名自定义配置会提示冲突。停用时禁用这两项，已下载组件可以再次使用。仍在工作的 Web 会话在空闲后刷新。 [安装和配置](src/pi/web-tools.ts) · [Pi MCP](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/mcp.md)
-- **公开搜索与正文抓取**。为 Agent 提供 `web_search` 和 `fetch_content`。搜索优先走 Exa，在指定失败情况下回退到 DuckDuckGo，抓取走 HTTP。默认把用途限定在检索，关闭浏览器 Cookie 读取等额外能力。 [受管搜索配置](src/pi/web-tools.ts) · [MCP 工具配置](extensions/qoder/web-tools.mjs)
-- **现有 Chrome 与隔离 Chromium**。新启用默认选择现有 Google Chrome，安装 Playwright 官方扩展后授权指定标签页，可沿用这些已授权标签页的登录状态。选择独立 Chromium 时另行下载浏览器，按隔离、无头模式启动。公开导航、页面快照、点击、填写、键盘、标签页和截图等通过受管工具集提供。 [MCP 工具配置](extensions/qoder/web-tools.mjs) · [Playwright 浏览器扩展](https://playwright.dev/mcp/configuration/browser-extension#connect-via-browser-extension)
-- **Qoder MCP 转接**。Qoder 开启新的 ACP 会话时，读取 Pi 配置中的两项受管网页工具。转接器只转发配置定义的工具与请求，受管条目停用后续会话就不再使用它。 [受管工具转接](extensions/qoder/web-tools.mjs) · [MCP 过滤器](extensions/qoder/filtered-web-mcp.mjs)
+### 浏览器与 Computer Use
+
+| 能力 | 默认、所有者和依赖 | 执行和数据 |
+| --- | --- | --- |
+| 已登录浏览器 | 首装默认启用。受管 Playwright MCP 0.0.86 和 SDK 随 npm 安装；`piw setup` 与本地服务初始化 `<agent-dir>/mcp.json` 的 `pi-studio-browser`。 | 当前配置的 Pi CLI、Web 和兼容 ACP 使用受限的 stdio 工具。在用户选择的 Chrome 或 Edge 资料内通过官方扩展授权标签。受管入口仅启动扩展模式，保留其他自定义 MCP 与已有停用选择；旧受管隔离配置迁移为连接现有 Chrome。 |
+| 桌面控制 | 首装默认启用。各平台 npm optionalDependencies 提供 Cua Driver 0.65.0，由 `<agent-dir>/pi-studio/computer-use.json` 记录开关。 | 交互 Pi RPC 通过 `computer-use.mjs` 按需启动驱动。macOS 由签名的 CuaDriver.app 持有系统权限，Windows 使用交互用户桌面，Linux 依赖显示服务。确认窗口后允许键鼠操作，整屏截图单独确认。工具返回的图片可能进入模型及原生会话历史。Qoder 声明支持 HTTP MCP 时可通过仅本机可达、带临时凭据的会话桥调用相同策略。定时任务和独立子进程不加载桌面扩展。 |
+| 公开网页搜索与正文抓取 | 独立按需安装 `pi-web-access@0.48.0`，要求 Node.js 22.19+。 | 「MCP 服务」启停 `pi-studio-web`。使用公开检索配置，保留当前浏览器和桌面选择。 |
+
+开关位于「设置 → 工作台 → 浏览器与 Computer Use」。关闭后更新 Pi 配置，空闲会话刷新，忙碌会话结束后重新加载。受管代理在执行前再次检查启用状态。系统权限由系统设置管理。
 
 ### 图片生成
 

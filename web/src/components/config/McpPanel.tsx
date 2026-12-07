@@ -34,6 +34,7 @@ import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefre
 const MCP_WATCH_RESOURCES = ["mcp"] as const;
 
 interface McpPanelProps {
+  onOpenControls: () => void;
   active?: boolean;
   configRevision?: number;
   lastConfigResource?: string;
@@ -47,6 +48,7 @@ interface McpPanelProps {
 }
 
 export function McpPanel({
+  onOpenControls,
   active = true,
   configRevision = 0,
   lastConfigResource,
@@ -64,7 +66,7 @@ export function McpPanel({
   const [testingName, setTestingName] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, McpServerTestResult>>({});
   const [importOpen, setImportOpen] = useState(false);
-  const [showWebTools, setShowWebTools] = useState(false);
+
   const [showLog, setShowLog] = useState(false);
   const [mcpLogText, setMcpLogText] = useState("");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -977,20 +979,9 @@ export function McpPanel({
         )}
       </ConfigBlock>
 
-      <ConfigBlock
-        title={uiText("网页搜索与浏览器 MCP 预设")}
-        description={uiText("Pi Studio 一键部署的 Web Fetch / Search 与无头浏览器 MCP 开关。")}
-        actions={
-          <button type="button" class="btn-secondary" onClick={() => setShowWebTools((v) => !v)}>
-            {showWebTools ? uiText("收起网页工具预设") : uiText("展开网页工具预设")}
-          </button>
-        }
-      >
-        {showWebTools ? (
-          <WebToolsSettings />
-        ) : (
-          <div class="wb-empty-note">{uiText("需要快速开启内置联网搜索、网页抓取或浏览器控制时，点击右上角展开配置。")}</div>
-        )}
+      <ConfigBlock title={uiText("公开网页搜索与抓取")}
+        actions={<button type="button" class="btn-secondary" onClick={onOpenControls}>{uiText("浏览器与 Computer Use")}</button>}>
+        <WebToolsSettings />
       </ConfigBlock>
 
       <McpImportModal

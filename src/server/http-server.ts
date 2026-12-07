@@ -28,6 +28,8 @@ import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
 import { normalizeAcpPermissionMode, normalizeAcpProviderId } from "../../extensions/acp-permissions.mjs";
 import { normalizeQoderPermissionMode } from "../../extensions/qoder/settings.mjs";
+import { desktopDriver } from "../../extensions/desktop-runtime.mjs";
+import { computerControlsStatus, prepareBrowser, prepareDesktop, probeBrowserConnection, probeDesktopPermissions } from "../pi/computer-controls.js";
 import { WebToolsManager } from "../pi/web-tools.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
@@ -1043,6 +1045,65 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/computer-controls/browser-test" && method === "POST") {
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      try {
+        const dir = resolveAgentDir(this.options.runtimes.options.agentDirOverride);
+        const connection = await probeBrowserConnection(dir, AbortSignal.any([controller.signal, AbortSignal.timeout(80000)]));
+        if (!res.destroyed) sendJson(res, 200, { connection });
+      } catch {
+        if (!res.destroyed) sendJson(res, 409, { error: "未能连接。请确认所选浏览器已安装官方扩展，并在扩展中授权标签页。" });
+      }
+      return;
+    }
+    if (path === "/api/computer-controls/reveal-driver" && method === "POST" && process.platform === "darwin") {
+      await revealInFileManager(resolve(desktopDriver().binary, "../../.."));
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (path === "/api/computer-controls/permissions" && method === "POST") {
+      const status = computerControlsStatus(this.options.runtimes.options.agentDirOverride);
+      if (!status.desktopEnabled || !status.driverInstalled) {
+        sendJson(res, 409, { error: "请先启用桌面控制并安装平台驱动。" });
+        return;
+      }
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      try {
+        const permission = await probeDesktopPermissions(AbortSignal.any([controller.signal, AbortSignal.timeout(24000)]));
+        if (!res.destroyed) sendJson(res, 200, { permission });
+      } catch {
+        if (!res.destroyed) sendJson(res, 503, { error: "无法连接桌面驱动。请检查图形会话与系统权限。" });
+      }
+      return;
+    }
+
+    if (path === "/api/computer-controls" && (method === "GET" || method === "PUT")) {
+      const dir = resolveAgentDir(this.options.runtimes.options.agentDirOverride);
+      if (method === "PUT") {
+        const { capability, enabled, channel } = await readJsonBody(req);
+        if ((capability !== "browser" && capability !== "desktop") || typeof enabled !== "boolean" ||
+            (channel !== undefined && (capability !== "browser" || (channel !== "chrome" && channel !== "msedge")))) {
+          sendJson(res, 400, { error: "Invalid computer control preference" });
+          return;
+        }
+        try {
+          if (capability === "browser") {
+            this.configWatcher.markInternalWrite("mcp");
+            prepareBrowser(dir, enabled, channel);
+          }
+          else prepareDesktop(dir, enabled);
+        } catch {
+          sendJson(res, 409, { error: "无法保存。请检查当前 Pi 配置的冲突或写入权限。" });
+          return;
+        }
+        await this.options.runtimes.refreshAfterAuthOrModelsChange();
+      }
+      sendJson(res, 200, computerControlsStatus(dir));
+      return;
+    }
+
     if (path === "/api/web-tools" && method === "GET") {
       sendJson(res, 200, this.webTools.status());
       return;
@@ -1085,12 +1146,12 @@ export class PiWebHttpServer {
     }
 
     if (method === "POST" && (path === "/api/web-tools/enable" || path === "/api/web-tools/disable")) {
-      const { browserMode } = await readJsonBody(req);
-      if (browserMode !== undefined && browserMode !== "chrome" && browserMode !== "isolated") {
+      const { browserMode, searchOnly } = await readJsonBody(req);
+      if (browserMode !== undefined && browserMode !== "chrome") {
         sendJson(res, 400, { error: "无效的浏览器模式。" });
         return;
       }
-      if (!this.webTools.start(path.endsWith("/enable"), browserMode)) {
+      if (!this.webTools.start(path.endsWith("/enable"), browserMode, searchOnly === true)) {
         sendJson(res, 409, { error: "网页工具正在更新，请稍后重试。" });
       } else {
         sendJson(res, 202, this.webTools.status());

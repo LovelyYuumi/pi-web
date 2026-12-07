@@ -1,6 +1,7 @@
 import type { ConfigScope } from "@shared/types";
 
 export type ConfigPanelId =
+  | "computer-use"
   | "appearance"
   | "service"
   | "images"
@@ -31,7 +32,9 @@ export type LegacySettingsTab =
 export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
   switch (tab) {
     case "web-tools":
-      return "mcp";
+      return "computer-use";
+    case "computer-use":
+      return tab;
     case "appearance":
     case "models":
     case "images":
@@ -81,6 +84,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     subtitle: "语言、配色主题、明暗模式与阅读字体",
     keywords: "appearance theme palette font language 主题 字体 语言 外观",
     scopeMode: "browser"
+  },
+  {
+    id: "computer-use",
+    group: "studio",
+    label: "浏览器与 Computer Use",
+    subtitle: "管理当前 Pi 配置的浏览器连接和桌面操作权限",
+    keywords: "浏览器 网页工具 桌面控制 电脑操控 键盘 鼠标 屏幕 登录态 browser computer use chrome playwright desktop keyboard mouse",
+    scopeMode: "pi-global"
   },
   {
     id: "service",

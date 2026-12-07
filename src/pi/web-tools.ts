@@ -1,9 +1,11 @@
+import { prepareBrowser } from "./computer-controls.js";
+import { withFileLock } from "./settings-lock.js";
 import { lookup } from "node:dns/promises";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  BROWSER_LAUNCHER, BROWSER_VERSION, configuredWebTool, managedWebTools, SEARCH_ENTRY, WEB_VERSION, webToolsBundle
+  configuredWebTool, managedWebTools, SEARCH_ENTRY, WEB_VERSION, webToolsBundle
 } from "../../extensions/qoder/web-tools.mjs";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type { WebBrowserMode, WebToolsError, WebToolsStatus } from "../shared/types.js";
@@ -65,7 +67,7 @@ export class WebToolsManager {
   }
 
   private isInstalled(): boolean {
-    return [SEARCH_ENTRY, BROWSER_LAUNCHER, "search/web-search.json"].every((path) => existsSync(join(this.bundle, path)));
+    return [SEARCH_ENTRY, "search/web-search.json"].every((path) => existsSync(join(this.bundle, path)));
   }
 
   private readConfig() {
@@ -99,22 +101,21 @@ export class WebToolsManager {
         .filter((state) => state?.enabled);
       const updateAvailable = enabled.length === 2 && (enabled.some((state) => state?.legacy) || this.options.qoderNeedsUpdate?.());
       const error = this.error ?? (this.options.offline ? "offline" : supportsNode() ? undefined : "node_unsupported");
-      return { installed, enabledCount: enabled.length, browserMode, updateAvailable: updateAvailable || undefined, pending: this.pending, error, deferredSessions: this.deferredSessions };
+      return { installed, searchEnabled: configuredWebTool(this.agentDir, "pi-studio-web", entries["pi-studio-web"])?.enabled ?? false, enabledCount: enabled.length, browserMode, updateAvailable: updateAvailable || undefined, pending: this.pending, error, deferredSessions: this.deferredSessions };
     } catch {
       return { installed, enabledCount: 0, pending: this.pending, error: "config_conflict" };
     }
   }
 
-  start(enabled: boolean, requestedMode?: WebBrowserMode): boolean {
-    if (this.active) return false;
+  start(enabled: boolean, requestedMode?: WebBrowserMode, searchOnly = false): boolean {
+    if (this.active || requestedMode === "isolated") return false;
     const controller = new AbortController();
     this.active = controller;
-    const mode = requestedMode ?? this.status().browserMode ?? "chrome";
-    const needsDownload = !this.isInstalled() || (mode === "isolated" && !existsSync(join(this.bundle, "browsers")));
+    const needsDownload = !this.isInstalled();
     this.pending = enabled ? (needsDownload ? "installing" : "checking") : "disabling";
     this.error = undefined;
     this.deferredSessions = undefined;
-    void this.configure(enabled, mode, controller.signal).catch((error: unknown) => {
+    void this.configure(enabled, searchOnly, controller.signal).catch((error: unknown) => {
       if (!controller.signal.aborted) this.error = error instanceof WebToolsFailure ? error.code : "save_failed";
     }).finally(() => {
       this.active = undefined;
@@ -136,7 +137,7 @@ export class WebToolsManager {
       const env = await resolveProxyEnvForChild("https://registry.npmjs.org/");
       const npm = npmCommand([
         "install", "--prefix", staging, "--registry=https://registry.npmjs.org", "--ignore-scripts",
-        "--no-audit", "--no-fund", "--save-exact", `pi-web-access@${WEB_VERSION}`, `@playwright/mcp@${BROWSER_VERSION}`
+        "--no-audit", "--no-fund", "--save-exact", `pi-web-access@${WEB_VERSION}`
       ]);
       const packagesInstalled = await runSetupProcess(npm.file, npm.args, staging, deadline, { env });
       if (!packagesInstalled || !existsSync(join(staging, SEARCH_ENTRY))) throw new Error();
@@ -153,41 +154,12 @@ export class WebToolsManager {
         githubClone: { enabled: false },
         ...(fakeIpDns ? { ssrf: { allowRanges: ["198.18.0.0/15"] } } : {})
       }, null, 2) + "\n");
-      // Keep the managed server on stdio and prevent inherited settings from attaching another browser.
-      writeAtomicSecure(join(staging, BROWSER_LAUNCHER), [
-        'for (const name of Object.keys(process.env)) {',
-        '  if (name.startsWith("PLAYWRIGHT_MCP_")) delete process.env[name];',
-        '}',
-        'require("./node_modules/@playwright/mcp/cli.js");',
-        ''
-      ].join("\n"));
       signal.throwIfAborted();
       try {
         renameSync(staging, this.bundle);
       } catch (error) {
         if (!this.isInstalled()) throw error;
       }
-    } catch {
-      throw new WebToolsFailure("install_failed");
-    } finally {
-      rmSync(staging, { recursive: true, force: true });
-    }
-  }
-
-  private async installChromium(signal: AbortSignal): Promise<void> {
-    const target = join(this.bundle, "browsers");
-    if (existsSync(target)) return;
-    const staging = mkdtempSync(join(this.bundle, ".chromium-"));
-    try {
-      const env = await resolveProxyEnvForChild("https://cdn.playwright.dev/");
-      const installed = await runSetupProcess(process.execPath, [
-        join(this.bundle, "node_modules", "playwright", "cli.js"), "install", "chromium", "--no-shell", "--no-progress"
-      ], this.bundle, AbortSignal.any([signal, AbortSignal.timeout(300_000)]), {
-        env: { ...env, PLAYWRIGHT_BROWSERS_PATH: staging, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "" }
-      });
-      if (!installed) throw new Error();
-      signal.throwIfAborted();
-      if (!existsSync(target)) renameSync(staging, target);
     } catch {
       throw new WebToolsFailure("install_failed");
     } finally {
@@ -216,9 +188,10 @@ export class WebToolsManager {
     }
   }
 
-  private async configure(enabled: boolean, mode: WebBrowserMode, signal: AbortSignal): Promise<void> {
+  private async configure(enabled: boolean, searchOnly: boolean, signal: AbortSignal): Promise<void> {
     this.readConfig();
-    const definitions = managedWebTools(this.agentDir, mode);
+    const definitions = managedWebTools(this.agentDir, "chrome");
+    delete definitions["pi-studio-browser"];
     if (enabled) {
       if (this.options.offline) throw new WebToolsFailure("offline");
       if (!supportsNode()) throw new WebToolsFailure("node_unsupported");
@@ -227,7 +200,6 @@ export class WebToolsManager {
         // Check MCP support in an empty profile before downloading anything.
         if (!(await this.listServers(probe, signal))) throw new WebToolsFailure("pi_unsupported");
         if (!this.isInstalled()) await this.install(signal);
-        if (mode === "isolated") await this.installChromium(signal);
         this.pending = "checking";
         const file = join(probe, "mcp.json");
         writeAtomicSecure(file, JSON.stringify({ mcpServers: definitions }));
@@ -245,16 +217,16 @@ export class WebToolsManager {
 
     signal.throwIfAborted();
     // Re-read immediately before the atomic write to preserve entries added during setup.
-    const { path, document, entries } = this.readConfig();
+    if (!searchOnly) prepareBrowser(this.agentDir, enabled);
     if (enabled) this.options.prepareQoder?.();
-    let changed = false;
-    for (const [name, definition] of Object.entries(definitions)) {
+    withFileLock(this.readConfig().path, () => {
+      const { path, document, entries } = this.readConfig();
+      const name = "pi-studio-web";
       const current = configuredWebTool(this.agentDir, name, entries[name]);
-      if (current ? current.enabled === enabled && (!enabled || (!current.legacy && (name !== "pi-studio-browser" || current.mode === mode))) : !enabled) continue;
-      entries[name] = { ...(enabled ? definition : current?.definition), enabled };
-      changed = true;
-    }
-    if (changed) writeAtomicSecure(path, JSON.stringify({ ...document, mcpServers: entries }, null, 2) + "\n");
+      if (current ? current.enabled === enabled && !current.legacy : !enabled) return;
+      entries[name] = { ...definitions[name], enabled };
+      writeAtomicSecure(path, JSON.stringify({ ...document, mcpServers: entries }, null, 2) + "\n");
+    });
     this.deferredSessions = (await this.options.refreshRuntimes()).deferred;
   }
 }

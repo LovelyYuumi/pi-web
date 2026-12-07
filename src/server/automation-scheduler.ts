@@ -689,6 +689,7 @@ export class AutomationScheduler {
 
     const extraEnv: Record<string, string> = {
       PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
+      PI_STUDIO_DISABLE_COMPUTER_CONTROL: "1",
       PI_STUDIO_MAX_SUBAGENTS: String(def.maxSubagents)
     };
     const extraArgs = ["--no-session", "--extension", permissionGuardExtension];

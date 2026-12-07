@@ -477,3 +477,36 @@
     padding: var(--space-3) var(--space-4) var(--space-12);
   }
 }
+
+/* The workspace is itself the query container. Its own grid must respond
+   to the viewport; descendants can continue using config-ws queries. */
+@media (max-width: 960px) {
+  .config-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .cfg-nav-rail { border-inline-end: 0; border-block-end: 1px solid var(--line); }
+}
+@media (max-width: 600px) {
+  .cfg-nav-top { height: auto; min-height: 44px; padding: .4rem .75rem; }
+  .cfg-category-chooser { white-space: nowrap; max-width: 75%; }
+  .cfg-header-inner { gap: .7rem; }
+}
+
+.computer-controls { max-width: 58rem; }
+.computer-control { padding-block: 1.5rem; border-bottom: 1px solid var(--line); }
+.computer-control-head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: .8rem; }
+.computer-control-head > svg { margin-top: .2rem; color: var(--accent); }
+.computer-control h2 { font-size: 1.05rem; margin: 0 0 .35rem; }
+.computer-control p, .computer-control-detail { font-size: .875rem; line-height: 1.6; margin: 0; }
+.computer-control-detail { margin: .85rem 0 0 2.1rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
+.computer-control-detail a { color: var(--accent); }
+.computer-switch { display: inline-flex; gap: .55rem; align-items: center; font-size: .8rem; min-height: 2rem; cursor: pointer; }
+.computer-switch input { appearance: none; margin: 0; box-sizing: border-box; width: 2.3rem; height: 1.3rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--text-muted); cursor: pointer; position: relative; }
+.computer-switch input::before { content: ""; position: absolute; width: .85rem; height: .85rem; top: 50%; left: .16rem; transform: translateY(-50%); border-radius: 50%; background: var(--text-muted); }
+.computer-switch input:checked { background: var(--accent); border-color: var(--accent); }
+.computer-switch input:checked::before { left: auto; right: .16rem; background: var(--canvas); }
+.computer-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 550px) { .computer-switch span { display: none; } .computer-control-detail { margin-inline-start: 0; } }
+@media (forced-colors: active) { .computer-switch input { appearance: auto; } .computer-switch input::before { content: none; } }
+
+.computer-permission-check { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+
+.computer-browser-choice { display: flex; align-items: center; gap: .75rem; margin-bottom: .55rem; }

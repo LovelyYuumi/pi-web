@@ -25,7 +25,7 @@ const VALID_WORKBENCH_TABS = new Set<WorkbenchRouteTab>(["overview", "files", "c
 const SETTINGS_PANEL_ALIASES: Record<string, ConfigPanelId> = {
   "custom-endpoints": "custom",
   "third-party-agents": "packages",
-  "web-tools": "mcp",
+  "web-tools": "computer-use",
   keybindings: "tui",
   themes: "tui"
 };

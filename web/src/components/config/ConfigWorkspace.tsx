@@ -10,6 +10,7 @@ import { AgentsPanel } from "./AgentsPanel";
 import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
+import { ComputerControlsPanel } from "./ComputerControlsPanel";
 import { McpPanel } from "./McpPanel";
 import { CustomEndpointsPanel, ModelsPanel, ProvidersPanel } from "./ModelAuthPanels";
 import { PackagesPanel } from "./PackagesPanel";
@@ -390,6 +391,8 @@ export function ConfigWorkspace({
                 ) : null}
               </div>
 
+              {activePanel === "computer-use" && <ComputerControlsPanel />}
+
               <div hidden={activePanel !== "mcp"}>
                 {(activePanel === "mcp" || visitedPanels.has("mcp")) ? (
                   <McpPanel
@@ -401,6 +404,7 @@ export function ConfigWorkspace({
                     editorMode={editorMode}
                     onNotify={onNotify}
                     onTrustRequired={handleTrustRequired}
+                    onOpenControls={() => onSelectPanel("computer-use")}
                     onServersLoaded={setMcpCount}
                   />
                 ) : null}

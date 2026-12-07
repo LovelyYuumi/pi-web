@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, lstatSync, statSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ConfigScope, RegisteredProject } from "../shared/types.js";
@@ -116,6 +116,7 @@ export class ConfigWatcher {
   private readonly debounceTimers = new Map<string, NodeJS.Timeout>();
   private readonly suppressedUntil = new Map<string, number>();
   private closed = false;
+  private globalMcpSignature?: string;
   private readonly agentDir: string;
   private projects: ReadonlyArray<RegisteredProject> = [];
   private readonly onChange: (event: ConfigWatchEvent) => void;
@@ -128,10 +129,18 @@ export class ConfigWatcher {
     onChange: (event: ConfigWatchEvent) => void;
   }) {
     this.agentDir = resolve(options.agentDir);
+    this.globalMcpSignature = this.mcpSignature();
     this.projects = options.projects ?? [];
     this.debounceMs = options.debounceMs ?? 250;
     this.onChange = options.onChange;
     this.syncWatches();
+  }
+
+  private mcpSignature() {
+    try {
+      const stat = statSync(join(this.agentDir, "mcp.json"), { bigint: true });
+      return `${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    } catch { return undefined; }
   }
 
   syncProjects(projects: ReadonlyArray<RegisteredProject>): void {
@@ -213,6 +222,12 @@ export class ConfigWatcher {
         if (!resource) return;
         if (spec.configRoot === "project" && resource !== "context") return;
         if (spec.configRoot === "compat" && resource !== "skills" && resource !== "agents") return;
+        if (spec.scope === "global" && resource === "mcp") {
+          // macOS may deliver the initial setup write after the watcher subscribes.
+          const signature = this.mcpSignature();
+          if (signature === this.globalMcpSignature) return;
+          this.globalMcpSignature = signature;
+        }
         this.scheduleEmit(spec.scope, resource);
       };
       if (process.platform === "win32" && spec.scope === "project") {

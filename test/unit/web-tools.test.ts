@@ -43,6 +43,9 @@ function seedBundle() {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, "");
   }
+  const browser = managedWebTools(profile)["pi-studio-browser"].args[0];
+  mkdirSync(dirname(browser), { recursive: true });
+  writeFileSync(browser, "");
   mkdirSync(join(bundle, "browsers"));
 }
 
@@ -105,7 +108,7 @@ it.skipIf(!compatible)("applies the ACP update to existing managed web tools wit
 it.skipIf(!compatible)("switches the managed browser to a consent-based Chrome connection without a Chromium download", async () => {
   seedBundle();
   rmSync(join(webToolsBundle(profile), "browsers"), { recursive: true, force: true });
-  writeFileSync(config, JSON.stringify({ mcpServers: managedWebTools(profile) }));
+  writeFileSync(config, JSON.stringify({ mcpServers: managedWebTools(profile, "isolated") }));
   const manager = makeManager();
   expect(manager.status().browserMode).toBe("isolated");
   expect(manager.start(true, "chrome")).toBe(true);
@@ -128,7 +131,7 @@ it("passes only enabled Pi Studio servers to Qoder, ignoring custom and conflict
   } }));
   expect(qoderWebMcpServers(profile)).toEqual([{
     name: "pi-studio-browser", command: process.execPath,
-    args: [expect.stringMatching(/filtered-web-mcp\.mjs$/), profile, "pi-studio-browser"], env: []
+    args: servers["pi-studio-browser"].args, env: []
   }]);
 
   writeFileSync(config, JSON.stringify({ mcpServers: {

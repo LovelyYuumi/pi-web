@@ -253,7 +253,11 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "包、MCP 一键导入、Skill 与模板",
-            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 与「通用 ACP 工具权限策略」（统一覆盖 Google Antigravity、Qoder 及后续扩展的所有 ACP Agent，支持全局默认与按 Agent 独立覆写 4 档权限，且权限确认横幅自带「本会话自动同意 / 始终自动放行」快捷按钮）并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
+            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 与「通用 ACP 工具权限策略」（统一覆盖 Google Antigravity、Qoder 及后续扩展的所有 ACP Agent，支持全局默认与按 Agent 独立覆写 4 档权限，且权限确认横幅自带「本会话自动同意 / 始终自动放行」快捷按钮）并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或单独开启公开网页搜索与抓取；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
+          },
+          {
+            title: "浏览器与 Computer Use",
+            text: "在设置的工作台分组分别开关浏览器和桌面控制。浏览器沿用你在 Chrome 或 Edge 授权的标签页登录态。桌面首次操作会请求权限并确认目标窗口；截图可能发送给当前模型并写入会话。"
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
@@ -482,6 +486,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             title: "Standalone Settings Routes & Live Config Hot-Refresh",
             text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt. Core settings keep separate form and JSON drafts for each scope. On a narrow screen, use the category chooser to search settings."
+          },
+          {
+            title: "Browser & Computer Use",
+            text: "In Settings under Workspace, switch browser and desktop control independently. Choose a tab in your signed-in Chrome or Edge profile. Desktop control requests permission for the target window; screenshots may reach the model and session history."
           },
           {
             title: "Check service status & piw doctor diagnostics",

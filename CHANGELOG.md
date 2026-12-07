@@ -9,6 +9,7 @@
 - 修复 OpenAI Codex、Claude 和 Radius 在本机登录时误走手动输码流程的问题。设置页和首次连接模型入口会打开浏览器完成授权。
 - 修正 Provider 认证页可用的登录方式。OpenAI Codex 使用账号登录，Google Vertex AI 和 Hugging Face 使用各自的密钥或平台凭据。Kimi Coding、xAI 和 Meta 显示 Pi 支持的账号登录。
 - GitHub Copilot 等需要设备代码的登录会显示授权链接和可复制的代码，输入框只在 Pi 需要用户填写信息时出现。
+- 模型目录的供应商列表限制展开高度，长列表可在组内滚动查看。
 
 ## [0.15.1] - 2026-12-07
 

@@ -119,7 +119,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "model-list",
             "title": "选择模型与思考强度",
-            "text": "在输入框底部切换当前会话的模型和思考强度。打开「设置 → 模型目录」可更改默认模型、管理常用清单。找不到已接入的模型时，先检查常用筛选，再刷新模型目录。"
+            "text": "在输入框底部切换当前会话的模型和思考强度。在「设置 → 模型目录」可更改默认模型、管理常用清单。展开供应商后可在长列表内滚动，也可以直接搜索模型。找不到已接入的模型时，先检查常用筛选，再刷新模型目录。"
           },
           {
             "id": "endpoints",
@@ -360,7 +360,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "model-list",
             "title": "Choose a model and thinking level",
-            "text": "Use the model picker under the composer for the current chat. In Settings → Model catalog, set defaults and manage favorites. If a connected model is missing, check the favorites filter and refresh the catalog."
+            "text": "Use the model picker under the composer for the current chat. In Settings → Model catalog, set defaults and manage favorites. Expand a provider to scroll within a long list, or search for a model directly. If a connected model is missing, check the favorites filter and refresh the catalog."
           },
           {
             "id": "endpoints",

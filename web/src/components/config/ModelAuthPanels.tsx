@@ -544,12 +544,19 @@ export function ModelsPanel({
                         });
                       }}
                     >
-                      <span class="settings-model-group-name">{prov}</span>
+                      <span id={`${groupId}-name`} class="settings-model-group-name">{prov}</span>
                       <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
                       {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
                     </button>
                   </h3>
-                  <div id={groupId} class="settings-model-grid" hidden={!expanded}>
+                  <div
+                    id={groupId}
+                    class="settings-model-grid"
+                    role="group"
+                    aria-labelledby={`${groupId}-name`}
+                    tabIndex={expanded ? 0 : undefined}
+                    hidden={!expanded}
+                  >
                     {expanded &&
                       items.map((m) => {
                         const checked = scopedKeySet.has(modelKey(m).toLowerCase());

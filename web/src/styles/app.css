@@ -6312,10 +6312,18 @@ dialog.settings-modal[open] {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  max-block-size: min(25rem, 48dvh);
+  overflow-y: auto;
 }
 
 .settings-model-grid[hidden] {
   display: none;
+}
+
+.settings-model-grid:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 9px;
 }
 
 .settings-model-group-title {
@@ -6363,6 +6371,7 @@ dialog.settings-modal[open] {
 
 .settings-model-row {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

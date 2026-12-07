@@ -11,7 +11,7 @@ import {
 import { uiText } from "../../lib/i18n";
 import { TerminalIcon, CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UndoIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigEmptyState, ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigEmptyState, ConfigGroup, PageSaveActions, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -212,7 +212,7 @@ export function TuiAdvancedPanel({
       setSettingsData(res);
       syncTuiFromSettings(res);
       if (res.trustRequired) onTrustRequired?.();
-      onNotify(uiText("已保存 Shell 与 TUI 高级参数"), "info");
+      onNotify(uiText("已保存 Shell 与 TUI 高级参数"), "saved");
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
     } finally {
@@ -241,7 +241,7 @@ export function TuiAdvancedPanel({
       const res = await saveKeybindingsApi({ bindings: out });
       setKbData(res);
       syncKbFromPayload(res);
-      onNotify(uiText("已通过 Schema 校验并保存 keybindings.json"), "info");
+      onNotify(uiText("已通过 Schema 校验并保存 keybindings.json"), "saved");
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存快捷键失败"));
     } finally {
@@ -452,7 +452,7 @@ export function TuiAdvancedPanel({
               />
             </ConfigGroup>
 
-            <DirtySaveBar
+            <PageSaveActions active={active}
               dirtyCount={tuiDirtyCount}
               scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
               saving={saving}
@@ -553,7 +553,7 @@ export function TuiAdvancedPanel({
                 })}
               </div>
             )}
-            <DirtySaveBar
+            <PageSaveActions active={active}
               dirtyCount={kbDirtyCount}
               scopeText="keybindings.json"
               saving={saving}

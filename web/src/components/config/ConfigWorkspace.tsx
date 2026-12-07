@@ -7,6 +7,7 @@ import { fetchMcpServers, fetchProjectTrustAudit } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { ImageGenerationSettings } from "../ImageGenerationSettings";
 import { AgentsPanel } from "./AgentsPanel";
+import { CheckIcon } from "../Icons";
 import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
@@ -15,6 +16,7 @@ import { McpPanel } from "./McpPanel";
 import { CustomEndpointsPanel, ModelsPanel, ProvidersPanel } from "./ModelAuthPanels";
 import { PackagesPanel } from "./PackagesPanel";
 import { PromptsPanel } from "./PromptsPanel";
+import { PageSaveTarget } from "./SettingControls";
 import { ScopeBar } from "./ScopeBar";
 import { SkillsPanel } from "./SkillsPanel";
 import { AppearancePanel, ServicePanel } from "./StudioPanels";
@@ -24,6 +26,7 @@ import {
   CONFIG_PANELS,
   type ActiveProjectSummary,
   type ConfigPanelId,
+  type NoticeLevel,
   type NotifyFn
 } from "./types";
 
@@ -54,7 +57,7 @@ interface ConfigWorkspaceProps {
   availableModels?: SafeModelInfo[];
   configRevision?: number;
   lastConfigResource?: string;
-  onNotify: NotifyFn;
+  onNotify: (message: string, level?: NoticeLevel) => void;
 }
 
 const PANELS_WITH_JSON_MODE = new Set<ConfigPanelId>(["core", "mcp", "custom", "tui"]);
@@ -151,6 +154,19 @@ export function ConfigWorkspace({
   }, [open, onClose]);
 
   const activeProjectId = activeProject?.projectId ?? null;
+  const [receipt, setReceipt] = useState<{ panel: ConfigPanelId; message: string } | null>(null);
+  const notifyInSettings = useCallback<NotifyFn>((message, type) => {
+    if (type === "saved") setReceipt({ panel: activePanel, message });
+    else onNotify(message, type);
+  }, [activePanel, onNotify]);
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = window.setTimeout(() => setReceipt(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+  useEffect(() => { setReceipt(null); }, [activePanel, scope, editorMode, controlledTuiTab, open]);
+  const clearReceipt = () => setReceipt(null);
+  const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
@@ -233,11 +249,20 @@ export function ConfigWorkspace({
         mcpCount={mcpCount}
       />
 
-      <div class="cfg-main-col" data-layout={WIDE_PANELS.has(activePanel) ? "wide" : "standard"}>
+      <div class="cfg-main-col" onInput={clearReceipt} onClick={clearReceipt}
+        data-layout={WIDE_PANELS.has(activePanel) ? "wide" : "standard"}>
         <header class="cfg-header">
           <div class="cfg-header-inner">
             <div class="cfg-header-title-wrap">
-              <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
+              <div class="cfg-page-title-row">
+                <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
+                <span class="cfg-save-receipt" role="status">
+                  {receipt?.panel === activePanel && <>
+                    <CheckIcon size={13} />
+                    <span title={receipt.message}>{receipt.message}</span>
+                  </>}
+                </span>
+              </div>
               <p class="cfg-header-sub">{uiText(panelMeta.subtitle)}</p>
             </div>
 
@@ -251,12 +276,13 @@ export function ConfigWorkspace({
               editorMode={supportsJsonToggle ? editorMode : undefined}
               onChangeEditorMode={supportsJsonToggle ? setEditorMode : undefined}
             />
+            <div ref={setSaveTarget} class="cfg-page-save-slot" />
           </div>
         </header>
 
         <div class="cfg-scroll-body" ref={scrollBodyRef}>
           {visitedPanels.has(activePanel) || open ? (
-            <>
+            <PageSaveTarget.Provider value={saveTarget}>
               <div hidden={activePanel !== "appearance"}>
                 {(activePanel === "appearance" || visitedPanels.has("appearance")) ? (
                   <AppearancePanel
@@ -299,7 +325,7 @@ export function ConfigWorkspace({
                     configRevision={configRevision}
                     lastConfigResource={lastConfigResource}
                     onConfigSynced={onConfigSynced}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onOpenProviders={() => onSelectPanel("providers")}
                   />
                 ) : null}
@@ -314,7 +340,7 @@ export function ConfigWorkspace({
                     quotas={quotas}
                     onRefreshQuotas={onRefreshQuotas}
                     onConfigSynced={onConfigSynced}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                   />
                 ) : null}
               </div>
@@ -328,7 +354,7 @@ export function ConfigWorkspace({
                     editorMode={editorMode}
                     onRefreshQuotas={onRefreshQuotas}
                     onConfigSynced={onConfigSynced}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                   />
                 ) : null}
               </div>
@@ -342,7 +368,7 @@ export function ConfigWorkspace({
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                     onConfigChanged={() => onConfigSynced()}
                   />
@@ -356,7 +382,7 @@ export function ConfigWorkspace({
                     configRevision={configRevision}
                     lastConfigResource={lastConfigResource}
                     project={activeProject}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustUpdated={handleTrustRequired}
                   />
                 ) : null}
@@ -369,7 +395,7 @@ export function ConfigWorkspace({
                     configRevision={configRevision}
                     lastConfigResource={lastConfigResource}
                     project={activeProject}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                   />
                 ) : null}
@@ -383,7 +409,7 @@ export function ConfigWorkspace({
                     lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                     onOpenModels={() => onSelectPanel("models")}
                     onConfigSynced={() => onConfigSynced()}
@@ -402,7 +428,7 @@ export function ConfigWorkspace({
                     scope={effectiveScope}
                     project={activeProject}
                     editorMode={editorMode}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                     onOpenControls={() => onSelectPanel("computer-use")}
                     onServersLoaded={setMcpCount}
@@ -419,7 +445,7 @@ export function ConfigWorkspace({
                     scope={effectiveScope}
                     project={activeProject}
                     availableModels={availableModels}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                   />
                 ) : null}
               </div>
@@ -432,7 +458,7 @@ export function ConfigWorkspace({
                     lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                   />
                 ) : null}
@@ -446,7 +472,7 @@ export function ConfigWorkspace({
                     lastConfigResource={lastConfigResource}
                     scope={effectiveScope}
                     project={activeProject}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                   />
                 ) : null}
@@ -463,12 +489,12 @@ export function ConfigWorkspace({
                     editorMode={editorMode}
                     subTab={controlledTuiTab}
                     onSubTabChange={onTuiTabChange}
-                    onNotify={onNotify}
+                    onNotify={notifyInSettings}
                     onTrustRequired={handleTrustRequired}
                   />
                 ) : null}
               </div>
-            </>
+            </PageSaveTarget.Provider>
           ) : null}
         </div>
       </div>

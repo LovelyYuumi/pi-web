@@ -1,7 +1,8 @@
-import type { ComponentChildren, ComponentType } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { createContext, type ComponentChildren, type ComponentType } from "preact";
+import { createPortal } from "preact/compat";
+import { useContext, useEffect, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, UndoIcon } from "../Icons";
+import { CheckIcon } from "../Icons";
 import { PathText } from "../ui";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -155,9 +156,10 @@ export function TriStateControl({
   );
 }
 
-interface DirtySaveBarProps {
+interface SaveActionsProps {
   dirtyCount: number;
   showWhenClean?: boolean;
+  showStatus?: boolean;
   scopeText: string;
   saving: boolean;
   saveLabel: string;
@@ -165,64 +167,68 @@ interface DirtySaveBarProps {
   onSave: () => void;
 }
 
-export function DirtySaveBar({
+interface SaveButtonProps {
+  label: string;
+  saving: boolean;
+  onSave: () => void;
+  shortcutEnabled?: boolean;
+}
+
+export function SaveButton({ label, saving, onSave, shortcutEnabled = true }: SaveButtonProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!shortcutEnabled) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) ||
+          event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      if (!button.current || button.current.closest("[hidden]") || document.querySelector("dialog[open]:not(.askq-dock)")) return;
+      event.preventDefault();
+      if (!saving && !event.repeat) onSave();
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [onSave, saving, shortcutEnabled]);
+
+  return <button ref={button} type="button" class="btn-primary btn-sm cfg-save-submit" onClick={onSave} disabled={saving}
+    aria-keyshortcuts={shortcutEnabled ? (IS_MAC ? "Meta+S" : "Control+S") : undefined}
+    title={shortcutEnabled ? `${label} (${IS_MAC ? "⌘S" : "Ctrl+S"})` : undefined}>
+    <CheckIcon size={14} /><span>{saving ? uiText("保存中…") : label}</span>
+  </button>;
+}
+
+export function SaveActions({
   dirtyCount,
   showWhenClean = false,
+  showStatus = true,
   scopeText,
   saving,
   saveLabel,
   onReset,
   onSave
-}: DirtySaveBarProps) {
-  const barRef = useRef<HTMLDivElement>(null);
+}: SaveActionsProps) {
   const dirty = dirtyCount > 0;
-  const visible = dirty || showWhenClean;
-
-  useEffect(() => {
-    if (!visible) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
-        const el = barRef.current;
-        if (!el || el.closest("[hidden]") || document.querySelector("dialog[open]:not(.askq-dock)")) return;
-        e.preventDefault();
-        if (!saving) onSave();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [visible, saving, onSave]);
-
-  if (!visible) return null;
+  if (!dirty && !showWhenClean) return null;
 
   return (
-    <div ref={barRef} class="cfg-dirty-bar" role="region" aria-live="polite"
-      aria-label={dirty ? uiText("未保存的更改") : saveLabel}>
-      <div class="cfg-dirty-info">
-        {dirty ? <>
-          <span class="cfg-dirty-dot" aria-hidden="true" />
-          <span class="cfg-dirty-text">
-            {uiText("已修改 {0} 项配置", dirtyCount)}
-            <span class="cfg-dirty-scope"> · {scopeText}</span>
-          </span>
-        </> : <span class="cfg-dirty-scope">{uiText("将保存到 {0}", scopeText)}</span>}
-      </div>
-      <div class="cfg-row-actions">
-        {dirty && (
-          <button type="button" class="btn-secondary" disabled={saving} onClick={onReset}>
-            <UndoIcon size={13} />
-            <span>{uiText("放弃更改")}</span>
-          </button>
-        )}
-        <button type="button" class="btn-primary" aria-keyshortcuts={IS_MAC ? "Meta+S" : "Control+S"}
-          disabled={saving} onClick={onSave}>
-          <CheckIcon size={13} />
-          <span>{saving ? uiText("保存中…") : saveLabel}</span>
-          <kbd class="cfg-kbd-hint" aria-hidden="true">{IS_MAC ? "⌘S" : "Ctrl+S"}</kbd>
-        </button>
-      </div>
+    <div class="cfg-save-actions" role="group" aria-label={uiText("将保存到 {0}", scopeText)}>
+      {dirty && showStatus && <span class="cfg-save-status" role="status">
+        <span class="ui-dot ui-dot-wait" aria-hidden="true" />
+        {dirtyCount === 1 ? uiText("未保存") : uiText("{0} 项未保存", dirtyCount)}
+      </span>}
+      {dirty && <button type="button" class="btn-ghost-sm" disabled={saving}
+        onClick={onReset}>{uiText("放弃更改")}</button>}
+      <SaveButton label={saveLabel} saving={saving} onSave={onSave} />
     </div>
   );
+}
+
+export const PageSaveTarget = createContext<HTMLDivElement | null>(null);
+
+export function PageSaveActions({ active, ...props }: SaveActionsProps & { active: boolean }) {
+  const target = useContext(PageSaveTarget);
+  if (!active) return null;
+  const actions = <SaveActions {...props} />;
+  return target ? createPortal(actions, target) : actions;
 }
 
 interface PathCopyChipProps {

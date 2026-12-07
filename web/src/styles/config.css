@@ -1105,12 +1105,6 @@
   gap: 10px;
 }
 
-.cfg-detail-foot {
-  padding: 10px 18px;
-  border-block-start: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-rail) 65%, var(--bg-surface));
-  flex-shrink: 0;
-}
 
 /* Copyable Path Chip */
 .cfg-path-bar {
@@ -1555,24 +1549,6 @@
   word-break: break-word;
 }
 
-/* Docked Sticky Save Footer — rests at bottom on short pages, sticks cleanly on long pages */
-.cfg-sticky-bar {
-  position: sticky;
-  bottom: 0;
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 12px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
-  backdrop-filter: blur(10px);
-  box-shadow: var(--shadow-composer);
-  z-index: 4;
-}
-
 /* Native <dialog> Modal (McpImportModal etc.) */
 dialog.cfg-import-dialog {
   max-width: min(840px, 94vw);
@@ -1998,66 +1974,6 @@ dialog.cfg-import-dialog::backdrop {
   box-shadow: var(--shadow-sm);
 }
 
-.cfg-dirty-bar {
-  position: sticky;
-  bottom: 0;
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 11px 16px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-color));
-  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-  backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-popover);
-  z-index: 6;
-  animation: cfg-bar-rise var(--dur-short) var(--ease-out);
-}
-
-@keyframes cfg-bar-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.cfg-dirty-info {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text-ink);
-}
-
-.cfg-dirty-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.cfg-dirty-scope {
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.cfg-kbd-hint {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  margin-left: 2px;
-}
-
 /* Appearance Miniature Live Workbench Showcase */
 .cfg-showcase {
   border-radius: 14px;
@@ -2345,14 +2261,7 @@ dialog.cfg-import-dialog::backdrop {
     flex-wrap: wrap;
   }
 
-  .cfg-dirty-bar {
-    flex-wrap: wrap;
-  }
 
-  .cfg-dirty-bar .cfg-row-actions {
-    flex-shrink: 1;
-    min-inline-size: 0;
-  }
 }
 
 .cfg-symlink-target-row {
@@ -2391,9 +2300,6 @@ dialog.cfg-import-dialog::backdrop {
     transform: none;
   }
 
-  .cfg-dirty-bar {
-    animation: none;
-  }
 }
 
 @media (forced-colors: active) {
@@ -2401,8 +2307,7 @@ dialog.cfg-import-dialog::backdrop {
     background: Highlight;
     color: HighlightText;
   }
-  .cfg-status-dot,
-  .cfg-dirty-dot {
+  .cfg-status-dot {
     background: Highlight;
     box-shadow: none;
   }
@@ -2559,14 +2464,6 @@ dialog.cfg-import-dialog::backdrop {
   min-block-size: 9rem;
 }
 
-.cfg-agents .cfg-dirty-bar {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  backdrop-filter: none;
-  box-shadow: none;
-}
 
 @container cfg-main (max-width: 820px) {
   .cfg-agents .cfg-master-list { max-block-size: 12rem; }
@@ -2584,8 +2481,7 @@ dialog.cfg-import-dialog::backdrop {
   .cfg-agents .cfg-list-row-sub:not(.is-clamped) { display: none; }
 
   .cfg-agents .cfg-detail-head,
-  .cfg-agents .cfg-detail-body,
-  .cfg-agents .cfg-detail-foot { padding-inline: 12px; }
+  .cfg-agents .cfg-detail-body { padding-inline: 12px; }
 
   .cfg-agent-identity,
   .cfg-agent-defaults { grid-template-columns: minmax(0, 1fr); }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
 import type {
   CustomProviderModelInput,
@@ -49,7 +49,7 @@ import {
 import { InlineProviderQuota } from "../QuotaPopover";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigBlock, ConfigGroup, DirtySaveBar, SettingRow } from "./SettingControls";
+import { ConfigBlock, ConfigGroup, PageSaveActions, SaveButton, SettingRow } from "./SettingControls";
 import type { NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -125,9 +125,7 @@ export function ModelsPanel({
   const [collapsedFilteredGroups, setCollapsedFilteredGroups] = useState(() => new Set<string>());
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsSaving, setModelsSaving] = useState(false);
-  const [saveFeedback, setSaveFeedback] = useState("");
   const [errMsg, setErrMsg] = useState("");
-  const saveTimerRef = useRef<number | null>(null);
 
   const loadModels = useCallback(async (forceRefresh = false) => {
     setModelsLoading(true);
@@ -148,9 +146,6 @@ export function ModelsPanel({
 
   useEffect(() => {
     void loadModels();
-    return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    };
   }, [loadModels]);
 
   const availableModels = modelCfg?.availableModels ?? [];
@@ -207,10 +202,6 @@ export function ModelsPanel({
     onReload: () => loadModels(true)
   });
 
-  useEffect(() => {
-    if (isModelsDirty && saveFeedback) setSaveFeedback("");
-  }, [isModelsDirty, saveFeedback]);
-
   const resetModelsDraft = () => {
     if (!modelCfg) return;
     setDraftEnabled(modelCfg.settings.enabledModels || []);
@@ -232,7 +223,6 @@ export function ModelsPanel({
   const handleSaveModels = async () => {
     setModelsSaving(true);
     setErrMsg("");
-    setSaveFeedback("");
     try {
       const updated = await saveModelConfig({
         enabledModels: draftEnabled,
@@ -243,10 +233,7 @@ export function ModelsPanel({
       setModelCfg(updated);
       setDraftEnabled(updated.settings.enabledModels || []);
       onConfigSynced(updated);
-      setSaveFeedback(uiText("已保存并同步到 Pi settings.json"));
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => setSaveFeedback(""), 4200);
-      onNotify(uiText("已保存并同步到 Pi settings.json"), "info");
+      onNotify(uiText("已保存并同步到 Pi settings.json"), "saved");
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存模型设置失败"));
     } finally {
@@ -309,14 +296,6 @@ export function ModelsPanel({
             }
             return `${draftDefaultProvider}/${draftDefaultModel}`;
           })()}
-          badge={
-            saveFeedback ? (
-              <span class="settings-inline-saved" role="status">
-                <CheckIcon size={12} />
-                <span>{saveFeedback}</span>
-              </span>
-            ) : null
-          }
           control={
             draftDefaultProvider && draftDefaultModel ? (
               <button
@@ -620,7 +599,7 @@ export function ModelsPanel({
         )}
       </ConfigBlock>
 
-      <DirtySaveBar
+      <PageSaveActions active={active}
         dirtyCount={modelsDirtyCount}
         scopeText="settings.json"
         saving={modelsSaving}
@@ -752,7 +731,7 @@ function formatProviderReason(reason?: string): string | undefined {
         res.deferred > 0
           ? uiText("{0}（正在运行的会话将在完成后刷新模型）", serverText(res.message))
           : serverText(res.message),
-        "info"
+        "saved"
       );
       await loadProviders(true);
       onRefreshQuotas?.(true);
@@ -1287,7 +1266,7 @@ export function CustomEndpointsPanel({
       setCustomKeyInput("");
       setCustomClearKey(false);
       setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
-      onNotify(uiText("已保存自定义端点并写入 Pi models.json"), "info");
+      onNotify(uiText("已保存自定义端点并写入 Pi models.json"), "saved");
       onRefreshQuotas?.(true);
       onConfigSynced();
     } catch (err) {
@@ -1417,6 +1396,28 @@ export function CustomEndpointsPanel({
             : uiText("新增 / 更新自定义端点（models.json）")
         }
         description={uiText("配置基础 URL、兼容协议、API Key 或环境变量引用，以及该端点提供的模型清单。")}
+        actions={
+          <div class="cfg-save-actions">
+            {customEditingExisting ? (
+              <button
+                type="button"
+                class="btn-ghost-sm" disabled={customSaving}
+                onClick={() => {
+                  setCustomEditingExisting(null);
+                  setCustomId("");
+                  setCustomName("");
+                  setCustomBaseUrl("");
+                  setCustomKeyInput("");
+                  setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
+                }}
+              >
+                {uiText("取消编辑")}
+              </button>
+            ) : null}
+            <SaveButton label={uiText("保存端点配置")} saving={customSaving} shortcutEnabled={isCustomDirty}
+              onSave={() => void handleSaveCustomProvider()} />
+          </div>
+        }
         bare
       >
         <div class="cfg-inset-list">
@@ -1561,34 +1562,6 @@ export function CustomEndpointsPanel({
               </div>
             }
           />
-        </div>
-
-        <div class="cfg-service-actions">
-          {customEditingExisting ? (
-            <button
-              type="button"
-              class="btn-secondary"
-              onClick={() => {
-                setCustomEditingExisting(null);
-                setCustomId("");
-                setCustomName("");
-                setCustomBaseUrl("");
-                setCustomKeyInput("");
-                setCustomModels([{ id: "", name: "", reasoning: false, input: ["text"] }]);
-              }}
-            >
-              {uiText("取消编辑")}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            class="btn-primary"
-            disabled={customSaving}
-            onClick={() => void handleSaveCustomProvider()}
-          >
-            <CheckIcon size={13} />
-            <span>{customSaving ? uiText("保存中…") : uiText("保存端点配置")}</span>
-          </button>
         </div>
       </ConfigGroup>
     </div>

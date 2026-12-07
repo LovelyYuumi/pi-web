@@ -21,13 +21,13 @@ import {
   upsertMcpServerApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { SearchIcon, SlidersIcon, BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreHorizontalIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { SearchIcon, SlidersIcon, BoltIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreHorizontalIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
 import { Select } from "../Select";
 import { useMenuNavigation } from "../ui";
 import { WebToolsSettings } from "../WebToolsSettings";
 import { McpImportModal } from "./McpImportModal";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigBlock, ConfigEmptyState, ConfigGroup, SettingRow, ToggleSwitch, TriStateControl } from "./SettingControls";
+import { ConfigBlock, ConfigEmptyState, ConfigGroup, SaveButton, SettingRow, ToggleSwitch, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -271,7 +271,7 @@ export function McpPanel({
         onTrustRequired?.();
         onNotify(uiText("已保存项目 MCP 服务（需在「项目信任」中批准后加载）"), "warning");
       } else {
-        onNotify(uiText("已保存 MCP 服务 {0}", srvName.trim()), "info");
+        onNotify(uiText("已保存 MCP 服务 {0}", srvName.trim()), "saved");
       }
       onConfigChanged?.();
     } catch (err) {
@@ -552,17 +552,19 @@ export function McpPanel({
                   ? uiText("编辑 MCP 服务 · {0} ({1})", editingOriginal.name, editingOriginal.scope)
                   : uiText("新增 MCP 服务 ({0})", scope === "project" ? uiText("项目") : uiText("全局"))}
               </h3>
-              <button
-                type="button"
-                class="btn-ghost-sm"
-                aria-label={uiText("关闭表单")}
-                onClick={() => {
-                  setFormOpen(false);
-                  resetForm();
-                }}
-              >
-                <CloseIcon size={14} />
-              </button>
+              <div class="cfg-save-actions">
+                <button
+                  type="button"
+                  class="btn-ghost-sm" disabled={saving}
+                  onClick={() => {
+                    setFormOpen(false);
+                    resetForm();
+                  }}
+                >
+                  {uiText("取消")}
+                </button>
+                <SaveButton label={uiText("保存服务配置")} saving={saving} onSave={() => void handleSaveForm()} />
+              </div>
             </div>
 
             <div class="cfg-editor-fields">
@@ -762,23 +764,6 @@ export function McpPanel({
                   />
                 }
               />
-            </div>
-
-            <div class="cfg-service-actions">
-              <button
-                type="button"
-                class="btn-secondary"
-                onClick={() => {
-                  setFormOpen(false);
-                  resetForm();
-                }}
-              >
-                {uiText("取消")}
-              </button>
-              <button type="button" class="btn-primary" disabled={saving} onClick={() => void handleSaveForm()}>
-                <CheckIcon size={13} />
-                <span>{saving ? uiText("保存中…") : uiText("保存服务配置")}</span>
-              </button>
             </div>
           </div>
         ) : null}

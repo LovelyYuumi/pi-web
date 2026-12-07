@@ -207,7 +207,8 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
   }
 ];
 
-export type NotifyFn = (message: string, notifyType?: "info" | "warning" | "error") => void;
+export type NoticeLevel = "info" | "warning" | "error";
+export type NotifyFn = (message: string, kind?: NoticeLevel | "saved") => void;
 
 export interface ActiveProjectSummary {
   projectId: string;

@@ -5684,19 +5684,6 @@ dialog.modal-dialog::backdrop {
   flex: 1;
 }
 
-.settings-inline-saved {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--focus-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .toast-stack {
   position: fixed;
   inset: auto;

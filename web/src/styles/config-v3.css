@@ -156,6 +156,61 @@
   margin: 0 auto;
 }
 
+/* Draft actions belong to the page heading or the file being edited. */
+.cfg-page-save-slot:empty { display: none; }
+.cfg-save-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.cfg-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.cfg-save-actions button { white-space: normal; }
+.cfg-save-submit { min-block-size: 32px; }
+.cfg-page-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.cfg-save-receipt {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+.cfg-save-receipt svg { flex: none; }
+.cfg-save-receipt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfg-page-save-slot { align-self: flex-start; }
+.cfg-page-save-slot:not(:empty) {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: var(--space-3);
+}
+.cfg-editor-head { flex-wrap: wrap; }
+.cfg-editor-head .cfg-editor-head-main { flex: 1 1 12rem; }
+.cfg-editor-head .ui-seg { flex-shrink: 0; }
+@container cfg-main (max-width: 820px) {
+  .cfg-header-inner { flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+  .cfg-page-save-slot:not(:empty) {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+}
+@container cfg-main (max-width: 480px) {
+  .cfg-header-title-wrap { flex-basis: auto; }
+  .cfg-scope-slot:has(> .cfg-scope-pill:only-child) { width: auto; }
+  .cfg-page-save-slot { flex-basis: 100%; }
+  .cfg-save-actions { gap: var(--space-1-5); }
+}
 /* ScopeBar & mode toggles -> v3 Segmented */
 .cfg-scope-seg,
 .cfg-mode-toggle,
@@ -257,7 +312,7 @@
 .cfg-section-body > .web-tools-settings { border: 0; padding: 0; background: transparent; }
 .cfg-split-pane,
 .cfg-chain-split { border-color: var(--line); border-radius: var(--radius-md); box-shadow: none; background: var(--canvas); }
-.cfg-master-pane, .cfg-master-head, .cfg-detail-foot { background: var(--rail); }
+.cfg-master-pane, .cfg-master-head { background: var(--rail); }
 .cfg-detail-head, .cfg-detail-body { background: var(--canvas); }
 .cfg-detail-title-row > svg, .cfg-editor-title-row > svg { flex: none; color: var(--accent); }
 .cfg-empty-stage {
@@ -504,20 +559,6 @@
   background: var(--rail);
   font-size: var(--text-2xs);
   color: var(--ink-3);
-}
-
-.cfg-editor-saved-icon {
-  color: var(--success);
-}
-
-.cfg-editor-foot-grow {
-  flex: 1;
-}
-
-.cfg-editor-shortcut {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 /* MCP server rows -> crisp 2-column non-wrapping layout (docs/design/03-pages.md §6.3) */

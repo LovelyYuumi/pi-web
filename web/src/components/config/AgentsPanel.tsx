@@ -10,7 +10,7 @@ import { deleteAgentRoleApi, fetchAgentsOverview, upsertAgentRoleApi } from "../
 import { uiText } from "../../lib/i18n";
 import { PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UsersIcon, WarningIcon } from "../Icons";
 import { Select } from "../Select";
-import { ConfigEmptyState, DirtySaveBar, PathCopyChip } from "./SettingControls";
+import { ConfigEmptyState, SaveActions, PathCopyChip } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -254,7 +254,7 @@ export function AgentsPanel({
       if (saved) selectRole(saved);
       onNotify(
         uiText("已保存 Agent 角色「{0}」（重连 {1} 个空闲会话）", name.trim().toLowerCase(), res.reloaded ?? 0),
-        "info"
+        "saved"
       );
       onConfigChanged?.();
     } catch (err) {
@@ -452,6 +452,18 @@ export function AgentsPanel({
                     </button>
                   </div>
                 ) : null}
+                <SaveActions
+                  dirtyCount={isDirty ? 1 : 0}
+                  showWhenClean={selectedRole?.isBuiltin}
+                  scopeText={sourceLabel(!creatingNew && selectedRole?.editable ? selectedRole.source : effectiveScope)}
+                  saving={saving}
+                  saveLabel={selectedRole?.isBuiltin ? uiText("生成覆写并保存") : uiText("保存角色")}
+                  onReset={() => {
+                    if (selectedRole) selectRole(selectedRole);
+                    else startNew();
+                  }}
+                  onSave={() => void handleSave()}
+                />
               </div>
 
               <div class="cfg-detail-body">
@@ -547,23 +559,6 @@ export function AgentsPanel({
                   />
                 </label>
               </div>
-
-              {(isDirty || selectedRole?.isBuiltin) ? (
-                <div class="cfg-detail-foot">
-                  <DirtySaveBar
-                    dirtyCount={isDirty ? 1 : 0}
-                    showWhenClean={selectedRole?.isBuiltin}
-                    scopeText={sourceLabel(!creatingNew && selectedRole?.editable ? selectedRole.source : effectiveScope)}
-                    saving={saving}
-                    saveLabel={selectedRole?.isBuiltin ? uiText("生成覆写并保存") : uiText("保存角色")}
-                    onReset={() => {
-                      if (selectedRole) selectRole(selectedRole);
-                      else startNew();
-                    }}
-                    onSave={() => void handleSave()}
-                  />
-                </div>
-              ) : null}
             </>
           )}
         </div>

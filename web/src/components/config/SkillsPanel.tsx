@@ -4,7 +4,7 @@ import { deleteSkillApi, fetchSkillsOverview, upsertSkillApi } from "../../lib/c
 import { uiText } from "../../lib/i18n";
 import { SafeMarkdown } from "../../lib/markdown";
 import { CloseIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, WandIcon, WarningIcon } from "../Icons";
-import { ConfigEmptyState, DirtySaveBar, PathCopyChip, ToggleSwitch } from "./SettingControls";
+import { ConfigEmptyState, SaveActions, PathCopyChip, ToggleSwitch } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -241,7 +241,7 @@ export function SkillsPanel({
         onTrustRequired?.();
         onNotify(uiText("项目 Skill 已保存（需在「项目信任」中批准后加载）"), "warning");
       } else {
-        onNotify(uiText("已保存 Skill {0}", name.trim()), "info");
+        onNotify(uiText("已保存 Skill {0}", name.trim()), "saved");
       }
       onConfigChanged?.();
     } catch (err) {
@@ -495,6 +495,21 @@ export function SkillsPanel({
                     </button>
                   ) : null}
                 </div>
+                <SaveActions
+                  dirtyCount={dirtyCount}
+                  scopeText={creatingNew ? (scope === "project" ? ".pi/skills" : "~/.pi/agent/skills") : current?.dirName || "SKILL.md"}
+                  saving={saving}
+                  saveLabel={uiText("保存 SKILL.md")}
+                  onReset={() => {
+                    if (creatingNew) {
+                      setCreatingNew(false);
+                      if (data?.skills.length) selectEntry(data.skills[0]!);
+                    } else if (current) {
+                      selectEntry(current);
+                    }
+                  }}
+                  onSave={() => void handleSave()}
+                />
               </div>
 
               <div class="cfg-detail-body">
@@ -648,25 +663,6 @@ export function SkillsPanel({
                 )}
               </div>
 
-              {dirtyCount > 0 ? (
-                <div class="cfg-detail-foot">
-                  <DirtySaveBar
-                    dirtyCount={dirtyCount}
-                    scopeText={creatingNew ? (scope === "project" ? ".pi/skills" : "~/.pi/agent/skills") : current?.dirName || "SKILL.md"}
-                    saving={saving}
-                    saveLabel={uiText("保存 SKILL.md")}
-                    onReset={() => {
-                      if (creatingNew) {
-                        setCreatingNew(false);
-                        if (data?.skills.length) selectEntry(data.skills[0]!);
-                      } else if (current) {
-                        selectEntry(current);
-                      }
-                    }}
-                    onSave={() => void handleSave()}
-                  />
-                </div>
-              ) : null}
             </div>
           </div>
         </>

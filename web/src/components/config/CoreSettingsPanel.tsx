@@ -5,7 +5,7 @@ import { uiText } from "../../lib/i18n";
 import { ArchiveIcon, CodeIcon, CompressIcon, GlobeIcon, RefreshIcon, UndoIcon } from "../Icons";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigGroup, DirtySaveBar, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigGroup, PageSaveActions, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -339,7 +339,7 @@ function CoreSettingsForm({
         onTrustRequired?.();
         onNotify(uiText("项目 settings.json 已写入，需在「项目信任」中批准后才会生效"), "warning");
       } else {
-        onNotify(uiText("核心参数已保存并同步到 Pi"), "info");
+        onNotify(uiText("核心参数已保存并同步到 Pi"), "saved");
       }
       onConfigChanged?.();
     } catch (err) {
@@ -765,7 +765,7 @@ function CoreSettingsForm({
         ) : null}
       </ConfigGroup>
 
-      <DirtySaveBar
+      <PageSaveActions active={active}
         dirtyCount={dirtyCount}
         scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
         saving={saving || loading}

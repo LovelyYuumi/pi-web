@@ -1546,7 +1546,7 @@ export const english: Readonly<Record<string, string>> = {
 
   // Editorial Config Workspace & Controls
   "未保存的更改": "Unsaved changes",
-  "已修改 {0} 项配置": "{0} unsaved changes",
+  "{0} 项未保存": "{0} unsaved changes",
   "放弃更改": "Discard",
   "帮我检查 config.css 的响应式对齐": "Check responsive alignment in config.css",
   "语言与区域": "Language & region",

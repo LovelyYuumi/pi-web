@@ -6,7 +6,7 @@ import { fetchRawConfig, saveRawConfig } from "../../lib/config-api";
 import { ApiError } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { RefreshIcon, ShieldIcon, WarningIcon } from "../Icons";
-import { DirtySaveBar } from "./SettingControls";
+import { PageSaveActions } from "./SettingControls";
 import type { NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -119,7 +119,7 @@ export function SchemaJsonEditor({
           res.trustRequired
             ? uiText("已保存项目配置（需在「项目信任」中批准后才会加载）")
             : uiText("已通过 Schema 校验并写入 {0}", res.path),
-          res.trustRequired ? "warning" : "info"
+          res.trustRequired ? "warning" : "saved"
         );
         onSaved?.();
       }
@@ -135,8 +135,9 @@ export function SchemaJsonEditor({
   const formatJson = () => {
     try {
       const parsed = JSON.parse(text);
-      setText(`${JSON.stringify(parsed, null, 2)}\n`);
-      setDirty(true);
+      const formatted = `${JSON.stringify(parsed, null, 2)}\n`;
+      setText(formatted);
+      setDirty(formatted !== payload?.rawText);
       setErrorMsg("");
     } catch (err) {
       setErrorMsg(uiText("无法格式化：JSON 语法有误 ({0})", err instanceof Error ? err.message : String(err)));
@@ -240,16 +241,17 @@ export function SchemaJsonEditor({
       <textarea
         class="cfg-code-editor"
         spellcheck={false}
+        readOnly={saving || loading || !payload}
         value={text}
         aria-label={uiText("配置文件 JSON 源码编辑器")}
         aria-invalid={errors.length > 0 ? "true" : "false"}
         onInput={(e) => {
           setText(e.currentTarget.value);
-          setDirty(true);
+          setDirty(e.currentTarget.value !== payload?.rawText);
         }}
       />
 
-      <DirtySaveBar
+      <PageSaveActions active={active}
         dirtyCount={dirty ? 1 : 0}
         scopeText={payload?.path || `${file}.json`}
         saving={saving || loading}

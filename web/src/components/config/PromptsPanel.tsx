@@ -4,7 +4,7 @@ import type { ConfigScope, PromptTemplateEntry, PromptsOverviewPayload } from "@
 import { deletePromptApi, fetchPromptsOverview, upsertPromptApi } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { CloseIcon, PlusIcon, RefreshIcon, SearchIcon, SlashIcon, TrashIcon } from "../Icons";
-import { ConfigEmptyState, DirtySaveBar, PathCopyChip } from "./SettingControls";
+import { ConfigEmptyState, SaveActions, PathCopyChip } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -248,7 +248,7 @@ export function PromptsPanel({
         onTrustRequired?.();
         onNotify(uiText("项目模板已保存（需在「项目信任」中批准后加载）"), "warning");
       } else {
-        onNotify(uiText("已保存提示词模板 /{0}", norm.replace(/\.md$/, "")), "info");
+        onNotify(uiText("已保存提示词模板 /{0}", norm.replace(/\.md$/, "")), "saved");
       }
       onConfigChanged?.();
     } catch (err) {
@@ -455,6 +455,21 @@ export function PromptsPanel({
                     </button>
                   </div>
                 ) : null}
+                <SaveActions
+                  dirtyCount={dirtyCount}
+                  scopeText={creatingNew ? (scope === "project" ? ".pi/prompts" : "~/.pi/agent/prompts") : current?.fileName || "prompts/*.md"}
+                  saving={saving}
+                  saveLabel={uiText("保存模板")}
+                  onReset={() => {
+                    if (creatingNew) {
+                      setCreatingNew(false);
+                      if (data?.prompts.length) selectPrompt(data.prompts[0]!);
+                    } else if (current) {
+                      selectPrompt(current);
+                    }
+                  }}
+                  onSave={() => void handleSave()}
+                />
               </div>
 
               <div class="cfg-detail-body">
@@ -560,25 +575,6 @@ export function PromptsPanel({
                 )}
               </div>
 
-              {dirtyCount > 0 ? (
-                <div class="cfg-detail-foot">
-                  <DirtySaveBar
-                    dirtyCount={dirtyCount}
-                    scopeText={creatingNew ? (scope === "project" ? ".pi/prompts" : "~/.pi/agent/prompts") : current?.fileName || "prompts/*.md"}
-                    saving={saving}
-                    saveLabel={uiText("保存模板")}
-                    onReset={() => {
-                      if (creatingNew) {
-                        setCreatingNew(false);
-                        if (data?.prompts.length) selectPrompt(data.prompts[0]!);
-                      } else if (current) {
-                        selectPrompt(current);
-                      }
-                    }}
-                    onSave={() => void handleSave()}
-                  />
-                </div>
-              ) : null}
             </div>
           </div>
         </>

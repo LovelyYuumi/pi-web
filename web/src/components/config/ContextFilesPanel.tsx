@@ -194,6 +194,7 @@ export function ContextFilesPanel({
 
           {opened ? (
             <MarkdownResourceEditor
+              key={opened.entry.id}
               embedded
               title={opened.entry.name}
               filePath={opened.entry.path}
@@ -216,7 +217,7 @@ export function ContextFilesPanel({
                   setOpened(res);
                   await loadList();
                   if (opened.entry.trustGated) onTrustRequired?.();
-                  onNotify(uiText("已保存 {0}", opened.entry.name), "info");
+                  onNotify(uiText("已保存 {0}", opened.entry.name), "saved");
                 } catch (err) {
                   setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
                   throw err;

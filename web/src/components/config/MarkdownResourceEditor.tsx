@@ -1,11 +1,8 @@
-import { useEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useState } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
 import { SafeMarkdown } from "../../lib/markdown";
-import { CheckIcon } from "../Icons";
 import { PathText } from "../ui";
-import { DirtySaveBar } from "./SettingControls";
-
-const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+import { SaveActions } from "./SettingControls";
 
 interface MarkdownResourceEditorProps {
   title: string;
@@ -39,26 +36,17 @@ export function MarkdownResourceEditor({
   placeholder
 }: MarkdownResourceEditorProps) {
   const [content, setContent] = useState(initialContent);
-  const [dirty, setDirty] = useState(false);
-  const [viewMode, setViewMode] = useState<"edit" | "preview">("edit");
+  const dirty = content !== initialContent;
+  const [viewMode, setViewMode] = useState<"edit" | "preview">(readOnly ? "preview" : "edit");
 
-  useEffect(() => {
-    setContent(initialContent);
-    setDirty(false);
-    onDirtyChange?.(false);
-    setViewMode(readOnly ? "preview" : "edit");
-  }, [initialContent, filePath, readOnly, onDirtyChange]);
+  useLayoutEffect(() => { setContent(initialContent); }, [initialContent]);
+  useLayoutEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   const triggerSave = () => {
     if (!onSave || readOnly || !dirty || saving) return;
-    void Promise.resolve(onSave(content))
-      .then(() => {
-        setDirty(false);
-        onDirtyChange?.(false);
-      })
-      .catch(() => {
-        // Parent surfaces the error banner; keep `dirty = true` so the user can retry.
-      });
+    void Promise.resolve(onSave(content)).catch(() => {
+      // The owner reports the error. Keep the draft until the saved file is returned.
+    });
   };
 
   const lineCount = content ? content.split(/\r?\n/).length : 0;
@@ -77,7 +65,7 @@ export function MarkdownResourceEditor({
     <div
       class={embedded ? "cfg-editor-pane" : "cfg-editor-card"}
       onKeyDown={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        if (!e.isComposing && !e.altKey && !e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();
           e.stopPropagation();
           triggerSave();
@@ -88,7 +76,7 @@ export function MarkdownResourceEditor({
         <div class="cfg-editor-head-main">
           <div class="cfg-editor-title-row">
             <h3 class="cfg-editor-title">{title}</h3>
-            <span class="ui-status">
+            <span class="ui-status" role="status">
               <span class={`ui-dot ${statusDot}`} aria-hidden="true" />
               <span>{statusLabel}</span>
             </span>
@@ -123,6 +111,10 @@ export function MarkdownResourceEditor({
             {uiText("预览")}
           </button>
         </div>
+        {!readOnly && onSave && <SaveActions dirtyCount={dirty ? 1 : 0} showStatus={false}
+          scopeText={title} saving={saving} saveLabel={uiText("保存文件")} onSave={triggerSave}
+          onReset={() => setContent(initialContent)}
+        />}
       </div>
 
       <div class="cfg-editor-body">
@@ -137,48 +129,17 @@ export function MarkdownResourceEditor({
         ) : (
           <textarea
             class="cfg-code-editor cfg-editor-textarea"
-            readOnly={readOnly}
+            readOnly={readOnly || saving}
             value={content}
             placeholder={placeholder}
-            onInput={(e) => {
-              setContent(e.currentTarget.value);
-              setDirty(true);
-              onDirtyChange?.(true);
-            }}
+            onInput={e => setContent(e.currentTarget.value)}
           />
         )}
       </div>
 
-      {!readOnly && onSave && dirty ? (
-        <div class="cfg-detail-foot">
-          <DirtySaveBar
-            dirtyCount={1}
-            scopeText={title}
-            saving={saving}
-            saveLabel={uiText("保存文件")}
-            onReset={() => {
-              setContent(initialContent);
-              setDirty(false);
-              onDirtyChange?.(false);
-            }}
-            onSave={triggerSave}
-          />
-        </div>
-      ) : (
-        <div class="cfg-editor-foot">
-          <span class="ui-status">
-            <CheckIcon size={12} class="cfg-editor-saved-icon" />
-            <span>{dirty ? uiText("有未保存修改") : uiText("已保存")}</span>
-          </span>
-          <span class="num">{uiText("Markdown · {0} 行", lineCount)}</span>
-          <span class="cfg-editor-foot-grow" />
-          {!readOnly && onSave ? (
-            <span class="cfg-editor-shortcut">
-              <kbd class="ui-kbd">{IS_MAC ? "⌘S" : "Ctrl+S"}</kbd> {uiText("保存")}
-            </span>
-          ) : null}
-        </div>
-      )}
+      <div class="cfg-editor-foot">
+        <span class="num">{uiText("Markdown · {0} 行", lineCount)}</span>
+      </div>
     </div>
   );
 }

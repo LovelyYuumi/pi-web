@@ -261,7 +261,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
-            text: "可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新。核心参数表单和 JSON 草稿按项目与作用域保留。窄屏可从顶部分类按钮搜索并切换设置。"
+            text: "整页配置改动可在页头保存，编辑文件时可在文件标题旁保存或放弃。macOS 按 ⌘S、Windows 或 Linux 按 Ctrl+S 可保存当前草稿。可以通过 /settings/models、/settings/agents 等独立地址直接打开设置，支持浏览器前进和后退。修改磁盘上的模型、MCP、Agent 角色或嵌套 Skill 后，设置列表会自动同步，空闲会话会重新加载。正在编辑的设置会提示有更新。核心参数表单和 JSON 草稿按项目与作用域保留。窄屏可从顶部分类按钮搜索并切换设置。"
           },
           {
             title: "检查服务状态与 piw doctor 环境诊断",
@@ -485,7 +485,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Standalone Settings Routes & Live Config Hot-Refresh",
-            text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt. Core settings keep separate form and JSON drafts for each scope. On a narrow screen, use the category chooser to search settings."
+            text: "Open settings directly at addresses such as /settings/models or /settings/agents and use your browser’s Back and Forward buttons. Save page-wide changes in the page header. File editors show Save and Discard next to the file title. Use ⌘S on macOS or Ctrl+S on Windows and Linux to save the active draft. Settings lists update after on-disk edits to models, MCP, agent roles, or nested Skills, and idle sessions reload their configuration. Panels with unsaved drafts keep your edits and show a reload prompt. Core settings keep separate form and JSON drafts for each scope. On a narrow screen, use the category chooser to search settings."
           },
           {
             title: "Browser & Computer Use",

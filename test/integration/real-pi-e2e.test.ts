@@ -179,10 +179,13 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   const imagePrompt = "帮我生成一张红色风筝的图片";
   expect((await chat.sendPrompt({ message: imagePrompt })).disposition).toBe("started");
   await vi.waitFor(() => {
-    expect(chat.getSnapshot().pendingDialogs[0]?.title).toBe("Qoder · Tool permission");
+    expect(chat.getSnapshot().pendingDialogs[0]).toMatchObject({
+      title: "Qoder · Tool permission",
+      acpPermission: { provider: "qoder-acp" }
+    });
   });
   const { id } = chat.getSnapshot().pendingDialogs[0]!;
-  chat.respondExtensionDialog(id, { confirmed: true });
+  chat.respondExtensionDialog(id, { confirmed: true, acpRemember: "always" });
   await vi.waitFor(() => {
     const turns = chat.getSnapshot().turns;
     expect(turns).toHaveLength(1);
@@ -190,6 +193,21 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     expect(turns[0]?.status).toBe("completed");
     expect(turns[0]?.generatedImages).toHaveLength(1);
   }, { timeout: 8_000 });
+  // Verify the saved universal ACP permission mode skips future permission dialogs automatically.
+  expect((await chat.sendPrompt({ message: "Second turn without popup" })).disposition).toBe("started");
+  await vi.waitFor(() => {
+    const turns = chat.getSnapshot().turns;
+    expect(turns).toHaveLength(2);
+    expect(turns[1]?.status).toBe("completed");
+    expect(turns[1]?.assistantText).toContain("Qoder (test-selected, bypass): Second turn without popup");
+  }, { timeout: 8_000 });
+  expect(chat.getSnapshot().pendingDialogs).toEqual([]);
+  const updatedAgents = await (await fetch(`${server.url}/api/agents`, { headers })).json() as {
+    agents: Array<{ id: string; permissionMode?: string; effectiveAcpPermissionMode?: string }>;
+    acpPermissions: { defaultMode: string; providers: Record<string, string> };
+  };
+  expect(updatedAgents.agents.find((a) => a.id === "qoder")?.permissionMode).toBe("bypass_permissions");
+  expect(updatedAgents.acpPermissions.providers["qoder-acp"]).toBe("allow_all");
   expect(mockSessions().at(-1)).toEqual([{ name: "pi_studio_images", type: "http" }]);
   const artifact = chat.getSnapshot().turns[0]!.generatedImages![0]!;
   expect(fs.readFileSync(path.join(tmp, artifact), "base64")).toBe(FIXTURE_PNG);
@@ -559,4 +577,22 @@ it("applies standard approvals and keeps third-party Antigravity IDs out of brow
   await expect(chat.setModel("antigravity-acp", "gemini-fixture")).resolves.toMatchObject({ id: "gemini-fixture" });
   await expect(chat.sendPrompt({ message: "/gemini-acp permissions yolo" })).rejects.toThrow("普通审批模式");
   expect(chat.getSnapshot().turns).toHaveLength(0);
+
+  // Verify universal ACP permissions synchronize to Antigravity policy on next session/start
+  const { handoffCode } = server.auth.mintHandoff(projectId);
+  const ex = await fetch(`${server.url}/api/auth/exchange`, {
+    method: "POST",
+    headers: { Origin: server.url, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: handoffCode })
+  });
+  const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrfToken } = await ex.json() as { csrfToken: string };
+  const putRes = await fetch(`${server.url}/api/agents/acp-permissions`, {
+    method: "PUT",
+    headers: { Cookie: cookie, Origin: server.url, "x-pi-web-csrf": csrfToken, "Content-Type": "application/json" },
+    body: JSON.stringify({ defaultMode: "allow_all" })
+  });
+  expect(putRes.status).toBe(200);
+  await server.runtimes.createDraftSession(projectId);
+  expect(fs.readFileSync(modeFile, "utf8")).toBe("yolo");
 }, 20_000);

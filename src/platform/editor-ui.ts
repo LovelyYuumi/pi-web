@@ -16,12 +16,6 @@ interface EditorDescriptor {
  */
 const EDITOR_ALLOWLIST: readonly EditorDescriptor[] = [
   {
-    id: "antigravity",
-    label: "Antigravity",
-    bins: ["agy"],
-    darwinApps: ["/Applications/Antigravity.app/Contents/Resources/app/bin/agy"]
-  },
-  {
     id: "cursor",
     label: "Cursor",
     bins: ["cursor"],
@@ -41,6 +35,14 @@ const EDITOR_ALLOWLIST: readonly EditorDescriptor[] = [
     label: "Zed",
     bins: ["zed"],
     darwinApps: ["/Applications/Zed.app/Contents/MacOS/cli"]
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    // Do not probe bare `agy` on PATH (which may be the non-GUI Antigravity agent CLI);
+    // only detect the explicit IDE app launcher when present.
+    bins: [],
+    darwinApps: ["/Applications/Antigravity.app/Contents/Resources/app/bin/agy"]
   }
 ];
 

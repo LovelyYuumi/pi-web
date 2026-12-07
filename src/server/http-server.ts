@@ -26,6 +26,8 @@ import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from
 import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
+import { normalizeAcpPermissionMode, normalizeAcpProviderId } from "../../extensions/acp-permissions.mjs";
+import { normalizeQoderPermissionMode } from "../../extensions/qoder/settings.mjs";
 import { WebToolsManager } from "../pi/web-tools.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
@@ -953,7 +955,71 @@ export class PiWebHttpServer {
     }
 
     if (path === "/api/agents" && method === "GET") {
-      sendJson(res, 200, { agents: this.agents.list() });
+      sendJson(res, 200, {
+        agents: this.agents.list(),
+        acpPermissions: this.agents.getAcpPermissions()
+      });
+      return;
+    }
+
+    if (path === "/api/agents/acp-permissions" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const hasDefault = body.defaultMode !== undefined;
+      const hasProvider = body.providerId !== undefined;
+      if (!hasDefault && !hasProvider) {
+        sendJson(res, 400, { error: "请提供要更新的 ACP 权限配置。" });
+        return;
+      }
+      const update: { defaultMode?: ReturnType<typeof normalizeAcpPermissionMode>; providerId?: string; mode?: ReturnType<typeof normalizeAcpPermissionMode> | "inherit" | null } = {};
+      if (hasDefault) {
+        const parsedDefault = normalizeAcpPermissionMode(body.defaultMode);
+        if (!parsedDefault) {
+          sendJson(res, 400, { error: "无效的 ACP 权限模式。" });
+          return;
+        }
+        update.defaultMode = parsedDefault;
+      }
+      if (hasProvider) {
+        const providerId = normalizeAcpProviderId(body.providerId);
+        if (!providerId) {
+          sendJson(res, 400, { error: "无效的 ACP Provider 标识。" });
+          return;
+        }
+        update.providerId = providerId;
+        if (body.mode === null || body.mode === "inherit") {
+          update.mode = "inherit";
+        } else {
+          const parsedMode = normalizeAcpPermissionMode(body.mode);
+          if (!parsedMode) {
+            sendJson(res, 400, { error: "无效的 ACP 权限模式。" });
+            return;
+          }
+          update.mode = parsedMode;
+        }
+      }
+      try {
+        sendJson(res, 200, this.agents.updateAcpPermissions(update));
+      } catch (error) {
+        sendJson(res, 500, { error: error instanceof Error ? error.message : "保存 ACP 权限设置失败。" });
+      }
+      return;
+    }
+
+    if (path === "/api/agents/qoder/settings" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const permissionMode = normalizeQoderPermissionMode(body.permissionMode);
+      if (!permissionMode) {
+        sendJson(res, 400, { error: "无效的 Qoder 权限模式。" });
+        return;
+      }
+      try {
+        sendJson(res, 200, {
+          agents: this.agents.setQoderPermissionMode(permissionMode),
+          acpPermissions: this.agents.getAcpPermissions()
+        });
+      } catch (error) {
+        sendJson(res, 500, { error: error instanceof Error ? error.message : "保存 Qoder 权限设置失败。" });
+      }
       return;
     }
 
@@ -2265,13 +2331,17 @@ export class PiWebHttpServer {
       if (action === "extension-ui" && method === "POST") {
         const body = await readJsonBody(req);
         const dialogId = typeof body.dialogId === "string" ? body.dialogId : "";
+        const acpRemember =
+          body.acpRemember === "session" || body.acpRemember === "always" ? body.acpRemember : undefined;
         let payload: ExtensionDialogResponsePayload;
         if (body.cancelled) {
           payload = { cancelled: true };
         } else if (typeof body.confirmed === "boolean") {
-          payload = { confirmed: body.confirmed };
+          payload = acpRemember ? { confirmed: body.confirmed, acpRemember } : { confirmed: body.confirmed };
         } else if (typeof body.value === "string") {
-          payload = { value: body.value };
+          payload = acpRemember ? { value: body.value, acpRemember } : { value: body.value };
+        } else if (acpRemember) {
+          payload = { acpRemember };
         } else {
           sendJson(res, 400, { error: "无效的交互响应载荷" });
           return;

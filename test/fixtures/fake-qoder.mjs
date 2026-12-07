@@ -62,6 +62,10 @@ if (process.argv[2] === "--sdk") {
   writeFileSync(marker, "signed-in");
   process.exit(0);
 } else {
+  const args = process.argv.slice(2);
+  const modeIndex = args.indexOf("--permission-mode");
+  const permissionMode = modeIndex >= 0 ? args[modeIndex + 1] : "default";
+  appendFileSync(`${marker}.modes`, `${permissionMode}\n`);
   const sessionId = "qoder-fixture-session";
   const option = {
     id: "model",
@@ -119,6 +123,20 @@ if (process.argv[2] === "--sdk") {
     } else if (method === "session/prompt") {
       const prompt = params.prompt.at(-1).text;
       pending = { id, prompt, wantsImage: prompt === "帮我生成一张红色风筝的图片" };
+      if (permissionMode === "bypass_permissions") {
+        if (pending.wantsImage) {
+          try {
+            await callImageTool();
+          } catch {
+            send({ id: pending.id, error: { code: -32603, message: "Test image bridge failed" } });
+            return;
+          }
+        }
+        chunk("agent_thought_chunk", "Fixture thinking");
+        chunk("agent_message_chunk", `Qoder (${option.currentValue}, bypass): ${pending.prompt}`);
+        answer(pending.id, { stopReason: "end_turn" });
+        return;
+      }
       send({
         id: "permission",
         method: "session/request_permission",
@@ -133,7 +151,7 @@ if (process.argv[2] === "--sdk") {
         },
       });
     } else if (id === "permission" && pending) {
-      if (pending.wantsImage && result.outcome.optionId === "yes") {
+      if (pending.wantsImage && (result.outcome.optionId === "yes" || result.outcome.optionId === "always")) {
         try {
           await callImageTool();
         } catch {

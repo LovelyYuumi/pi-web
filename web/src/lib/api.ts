@@ -1,5 +1,8 @@
 import { uiText, serverText } from "./i18n";
 import type {
+  AcpPermissionMode,
+  AcpPermissionOverride,
+  AcpPermissionsSettings,
   AgentSetupAction,
   AutomationDefinition,
   AutomationMisfirePolicy,
@@ -37,6 +40,7 @@ import type {
   ProviderLoginFlowState,
   ProviderQuotasPayload,
   ProviderStatusInfo,
+  QoderPermissionMode,
   RegisteredProject,
   SafeCustomProviderConfig,
   SessionSnapshot,
@@ -1007,7 +1011,9 @@ export function updateModelContextWindow(params: {
   });
 }
 
-export function fetchThirdPartyAgents(signal?: AbortSignal): Promise<{ agents: ThirdPartyAgentStatus[] }> {
+export function fetchThirdPartyAgents(
+  signal?: AbortSignal
+): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
   return apiFetch("/api/agents", { signal });
 }
 
@@ -1015,8 +1021,30 @@ export function updateThirdPartyAgent(
   agent: ThirdPartyAgentId,
   action: AgentSetupAction | "cancel",
   signal?: AbortSignal
-): Promise<{ agents: ThirdPartyAgentStatus[] }> {
+): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
   return apiFetch(`/api/agents/${agent}/${action}`, { method: "POST", signal });
+}
+
+export function updateAcpPermissions(
+  update: { defaultMode?: AcpPermissionMode; providerId?: string; mode?: AcpPermissionOverride | null },
+  signal?: AbortSignal
+): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions: AcpPermissionsSettings }> {
+  return apiFetch("/api/agents/acp-permissions", {
+    method: "PUT",
+    body: JSON.stringify(update),
+    signal
+  });
+}
+
+export function updateQoderPermissionMode(
+  permissionMode: QoderPermissionMode,
+  signal?: AbortSignal
+): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
+  return apiFetch("/api/agents/qoder/settings", {
+    method: "PUT",
+    body: JSON.stringify({ permissionMode }),
+    signal
+  });
 }
 
 export function fetchWebTools(signal?: AbortSignal): Promise<WebToolsStatus> {

@@ -2,6 +2,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { permissionChoice, QoderAcp, QoderAuthRequired, qoderModels, selectQoderModel } from "./acp.mjs";
 import { findQoder, launchQoderLogin, QODER_MARKER, QODER_PROVIDER } from "./cli.mjs";
+import { readQoderPermissionMode } from "./settings.mjs";
 import { qoderWebMcpServers } from "./web-tools.mjs";
 
 const API = "qoder-acp";
@@ -109,10 +110,19 @@ function runCompletion(model, context, options, extensionContext, events) {
     stream.push({ type: `${type}_delta`, contentIndex: output.content.length - 1, delta: delta.text, partial: output });
   };
 
+  const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
+  const agentDir = getAgentDir();
+  const configuredMode = forcedReadOnly ? "default" : readQoderPermissionMode(agentDir);
+
   const askPermission = async (event) => {
     if (signal.aborted || !sessionId || event?.sessionId !== sessionId) return undefined;
-    const { title, allow, deny } = permissionChoice(event);
-    if (!allow || !extensionContext?.hasUI) return deny;
+    const { title, allow, allowAlways, deny } = permissionChoice(event);
+    if (!allow) return deny;
+    if (forcedReadOnly) return deny;
+    if (configuredMode === "bypass_permissions") {
+      return allowAlways ?? allow;
+    }
+    if (!extensionContext?.hasUI) return deny;
     const confirmed = await extensionContext.ui.confirm("Qoder · Tool permission", title, { signal, timeout: 60_000 });
     return confirmed && !signal.aborted ? allow : deny;
   };
@@ -120,7 +130,11 @@ function runCompletion(model, context, options, extensionContext, events) {
   void (async () => {
     try {
       const cwd = extensionContext?.cwd ?? process.cwd();
-      client = new QoderAcp(availableCommand(), cwd, { onUpdate: update, onPermission: askPermission });
+      client = new QoderAcp(availableCommand(), cwd, {
+        onUpdate: update,
+        onPermission: askPermission,
+        permissionMode: configuredMode,
+      });
       const { session, images } = await client.openSession(cwd, signal, async (capabilities) => {
         const servers = qoderWebMcpServers(getAgentDir());
         if (extensionContext && capabilities?.mcpCapabilities?.http) {
@@ -164,6 +178,7 @@ export default function qoderExtension(pi) {
   let extensionContext;
   let models = [];
   pi.on("session_start", (_event, ctx) => { extensionContext = ctx; });
+  pi.on("session_switch", (_event, ctx) => { extensionContext = ctx; });
   pi.on("session_shutdown", () => { extensionContext = undefined; });
   pi.registerProvider({
     id: QODER_PROVIDER,

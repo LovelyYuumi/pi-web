@@ -4,6 +4,17 @@
 
 ## 未发布
 
+## [0.13.1] - 2026-12-07
+
+### 新增
+
+- **通用 ACP 工具权限策略与弹窗快捷授权（兼容 Qoder、Antigravity 及未来所有 ACP Agent）**：新增统一策略存储 [`acp-permissions.mjs`](extensions/acp-permissions.mjs)（持久化至 `<agent-dir>/pi-studio/acp-permissions.json`）与 `PUT /api/agents/acp-permissions` 接口，在「配置中心 → 包与扩展 → 第三方 Agent」提供全局默认 + 按 Provider 覆写 4 档策略（`每次确认` / `自动放行文件编辑` / `智能自动放行` / `全部自动放行（免弹窗）`）；Qoder 与 Antigravity 自动同步原生权限模式，[`SessionRuntime`](src/server/session-runtime.ts) 宿主级通用权限弹窗分类器兼容任意未来新增 `*-acp` Agent 实现免弹窗自动放行，并在确认横幅上自动附加「本会话自动同意」与「始终自动放行」快捷按钮（严格排除登录/模型选择、`ask_question`、Pi 原生高危守卫及 `PI_STUDIO_FORCE_READ_ONLY=1` 只读环境）。
+- **侧栏项目折叠态持久化与项目/会话丝滑拖拽排序**：新增 [`sidebar-preferences.ts`](web/src/lib/sidebar-preferences.ts) 与 [`use-smooth-reorder.ts`](web/src/lib/use-smooth-reorder.ts)，将项目展开/折叠状态（`pi-web-sidebar-expanded:v1`）与手动排序后的项目及会话顺序（`pi-web-sidebar-project-order:v1` / `pi-web-sidebar-session-order:v1`）同步持久化到浏览器 `localStorage` 并跨标签页同步；支持指针平滑直拖/握把拖拽、实时插槽指示线、容器边缘自动滚动、210ms FLIP 释放补间、Esc 平滑取消及完整键盘抓取排序。
+
+### 改进与修复
+
+- **工作台文件预览与 Diff 顶栏替换为系统文件管理器定位**：将文件预览（含 HTML 文件）与 Diff 顶栏的「在外部编辑器中打开」按钮替换为按系统显示的「在访达中打开 / 在资源管理器中显示 / 在文件管理器中打开」，修复本机 `PATH` 存在非 GUI 的 `agy` Agent CLI 时误显「在 Antigravity 中打开」且点击无响应的问题（[`WorkbenchPane.tsx`](web/src/components/WorkbenchPane.tsx)、[`editor-ui.ts`](src/platform/editor-ui.ts)）。
+
 ## [0.13.0] - 2026-12-07
 
 ### 新增

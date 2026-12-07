@@ -1,10 +1,24 @@
 import { uiText, currentLanguage, type Language } from "../lib/i18n";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch, SessionUiStateSnapshot } from "@shared/types";
 import type { WorktreeListItem } from "../lib/api";
 import { sessionUiStateId } from "@shared/types";
 import { useSessionSearch } from "../lib/use-session-search";
 import { formatShortcutHint } from "../lib/shortcuts";
+import {
+  applySavedOrder,
+  readProjectOrder,
+  readSessionOrderByProject,
+  readSidebarExpanded,
+  reorderIds,
+  SIDEBAR_EXPANDED_KEY,
+  SIDEBAR_PROJECT_ORDER_KEY,
+  SIDEBAR_SESSION_ORDER_KEY,
+  writeProjectOrder,
+  writeSessionOrderByProject,
+  writeSidebarExpanded
+} from "../lib/sidebar-preferences";
+import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   ArchiveIcon,
@@ -15,6 +29,7 @@ import {
   CloseIcon,
   FolderPlusIcon,
   GitBranchIcon,
+  GripVerticalIcon,
   KeyboardIcon,
   PinIcon,
   PlusIcon,
@@ -117,7 +132,9 @@ export function Sidebar({
   onToggleSidebar,
   onCloseMobileSidebar
 }: SidebarProps) {
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readSidebarExpanded());
+  const [projectOrder, setProjectOrder] = useState<string[]>(() => readProjectOrder());
+  const [sessionOrderByProject, setSessionOrderByProject] = useState<Record<string, string[]>>(() => readSessionOrderByProject());
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<SidebarFilter>("all");
   const [limits, setLimits] = useState<Record<string, number>>({});
@@ -140,10 +157,26 @@ export function Sidebar({
     }
   }, [focusSearchSeq]);
 
-  // Ensure current active project is expanded automatically when switched
+  // Keep cross-tab sidebar collapse state and manual order synchronized.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SIDEBAR_EXPANDED_KEY) setExpanded(readSidebarExpanded());
+      else if (event.key === SIDEBAR_PROJECT_ORDER_KEY) setProjectOrder(readProjectOrder());
+      else if (event.key === SIDEBAR_SESSION_ORDER_KEY) setSessionOrderByProject(readSessionOrderByProject());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  // Auto-expand the active project ONLY if the user has never explicitly toggled it.
   useEffect(() => {
     if (!currentProjectId) return;
-    setExpanded((prev) => (prev[currentProjectId] === false ? prev : { ...prev, [currentProjectId]: true }));
+    setExpanded((prev) => {
+      if (prev[currentProjectId] !== undefined) return prev;
+      const next = { ...prev, [currentProjectId]: true };
+      writeSidebarExpanded(next);
+      return next;
+    });
   }, [currentProjectId]);
 
   const trimmedQuery = query.trim().toLowerCase();
@@ -194,22 +227,33 @@ export function Sidebar({
     return { activeCount, unreadCount, pinnedCount };
   }, [projects, sessionsByProject, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus, pinnedSet, sessionUiState]);
 
-  const filteredTree = useMemo(() => {
-    return projects
-      .map((project) => {
-        const rawList = sessionsByProject[project.projectId] || [];
-        const sortPinnedFirst = (items: HistoricalSessionMeta[]) => {
-          if (pinnedSet.size === 0) return items;
-          const pinnedRows: HistoricalSessionMeta[] = [];
-          const regularRows: HistoricalSessionMeta[] = [];
-          for (const s of items) {
-            const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
-            if (uiId && pinnedSet.has(uiId)) pinnedRows.push(s);
-            else regularRows.push(s);
-          }
-          return pinnedRows.length > 0 ? [...pinnedRows, ...regularRows] : items;
-        };
+  const orderedProjects = useMemo(
+    () => applySavedOrder(projects, (p) => p.projectId, projectOrder, "end"),
+    [projects, projectOrder]
+  );
 
+  const orderedSessionsByProject = useMemo(() => {
+    const out: Record<string, { pinned: HistoricalSessionMeta[]; regular: HistoricalSessionMeta[]; all: HistoricalSessionMeta[] }> = {};
+    for (const project of orderedProjects) {
+      const rawList = sessionsByProject[project.projectId] || [];
+      const saved = sessionOrderByProject[project.projectId];
+      const pinnedRaw: HistoricalSessionMeta[] = [];
+      const regularRaw: HistoricalSessionMeta[] = [];
+      for (const s of rawList) {
+        const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+        if (uiId && pinnedSet.has(uiId)) pinnedRaw.push(s);
+        else regularRaw.push(s);
+      }
+      const pinned = applySavedOrder(pinnedRaw, (s) => s.filePath, saved, "start");
+      const regular = applySavedOrder(regularRaw, (s) => s.filePath, saved, "start");
+      out[project.projectId] = { pinned, regular, all: [...pinned, ...regular] };
+    }
+    return out;
+  }, [orderedProjects, sessionsByProject, sessionOrderByProject, pinnedSet]);
+
+  const filteredTree = useMemo(() => {
+    return orderedProjects
+      .map((project) => {
         const matchesStatusFilter = (s: HistoricalSessionMeta) => {
           if (statusFilter === "all") return true;
           const isCurrent = project.projectId === currentProjectId && (activeSessionFile
@@ -221,7 +265,7 @@ export function Sidebar({
           return isUnreadSession(project.projectId, s, isCurrent);
         };
 
-        const ordered = sortPinnedFirst(rawList).filter(matchesStatusFilter);
+        const ordered = (orderedSessionsByProject[project.projectId]?.all ?? []).filter(matchesStatusFilter);
         if (!trimmedQuery) {
           if (statusFilter !== "all" && ordered.length === 0) return null;
           return { project, sessions: ordered };
@@ -242,7 +286,76 @@ export function Sidebar({
         };
       })
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
-  }, [projects, sessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
+  }, [orderedProjects, orderedSessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
+
+  const canReorder = statusFilter === "all" && !trimmedQuery;
+
+  const getCurrentReorderIds = useCallback((meta: ReorderMeta): string[] => {
+    if (meta.kind === "project") {
+      return orderedProjects.map((p) => p.projectId);
+    }
+    if (!meta.projectId) return [];
+    const groups = orderedSessionsByProject[meta.projectId];
+    if (!groups) return [];
+    const list = meta.group === "pinned" ? groups.pinned : groups.regular;
+    return list.map((s) => s.filePath);
+  }, [orderedProjects, orderedSessionsByProject]);
+
+  const commitReorder = useCallback((meta: ReorderMeta, fromIndex: number, toIndex: number): string[] | undefined => {
+    if (meta.kind === "project") {
+      const current = orderedProjects.map((p) => p.projectId);
+      const next = reorderIds(current, fromIndex, toIndex);
+      setProjectOrder(next);
+      writeProjectOrder(next);
+      return next;
+    }
+    if (!meta.projectId) return undefined;
+    const groups = orderedSessionsByProject[meta.projectId];
+    if (!groups) return undefined;
+    const targetList = meta.group === "pinned" ? groups.pinned : groups.regular;
+    const targetIds = targetList.map((s) => s.filePath);
+    const reorderedGroup = reorderIds(targetIds, fromIndex, toIndex);
+    const combined = meta.group === "pinned"
+      ? [...reorderedGroup, ...groups.regular.map((s) => s.filePath)]
+      : [...groups.pinned.map((s) => s.filePath), ...reorderedGroup];
+    setSessionOrderByProject((prev) => {
+      const next = { ...prev, [meta.projectId!]: combined };
+      writeSessionOrderByProject(next);
+      return next;
+    });
+    return reorderedGroup;
+  }, [orderedProjects, orderedSessionsByProject]);
+
+  const restoreReorder = useCallback((meta: ReorderMeta, originalGroupOrder: string[]) => {
+    if (meta.kind === "project") {
+      setProjectOrder(originalGroupOrder);
+      writeProjectOrder(originalGroupOrder);
+      return;
+    }
+    if (!meta.projectId) return;
+    const groups = orderedSessionsByProject[meta.projectId];
+    if (!groups) return;
+    const combined = meta.group === "pinned"
+      ? [...originalGroupOrder, ...groups.regular.map((s) => s.filePath)]
+      : [...groups.pinned.map((s) => s.filePath), ...originalGroupOrder];
+    setSessionOrderByProject((prev) => {
+      const next = { ...prev, [meta.projectId!]: combined };
+      writeSessionOrderByProject(next);
+      return next;
+    });
+  }, [orderedSessionsByProject]);
+
+  const reorder = useSmoothReorder({
+    enabled: canReorder,
+    scrollRef: treeScroll,
+    onCommitOrder: commitReorder,
+    onRestoreOrder: restoreReorder,
+    getCurrentOrder: getCurrentReorderIds,
+    formatMovedAnnouncement: (label, pos, total) => uiText("已将「{0}」移动到第 {1} 位（共 {2} 项）", label, pos, total),
+    formatGrabbedAnnouncement: (label, pos, total) => uiText("已抓取「{0}」，当前第 {1}/{2} 位；使用上下方向键调整顺序，空格放下，Esc 取消", label, pos, total),
+    formatDroppedAnnouncement: (label, pos, total) => uiText("已放置「{0}」在第 {1} 位（共 {2} 项）", label, pos, total),
+    formatCancelledAnnouncement: (label) => uiText("已取消「{0}」的排序调整", label)
+  });
 
   useEffect(() => {
     if (!treeScroll.current || typeof IntersectionObserver === "undefined") return;
@@ -261,7 +374,9 @@ export function Sidebar({
   const toggleProjectExpand = (projectId: string) => {
     setExpanded((prev) => {
       const currentlyOpen = prev[projectId] ?? projectId === currentProjectId;
-      return { ...prev, [projectId]: !currentlyOpen };
+      const next = { ...prev, [projectId]: !currentlyOpen };
+      writeSidebarExpanded(next);
+      return next;
     });
   };
 
@@ -418,7 +533,19 @@ export function Sidebar({
         </div>
       </div>
 
-      <div class="project-tree-scroll" ref={treeScroll}>
+      <div
+        class="project-tree-scroll"
+        ref={treeScroll}
+        onFocusIn={(event) => {
+          const target = event.target instanceof Element ? event.target : null;
+          if (!target || !target.matches(":focus-visible")) return;
+          const item = target.closest<HTMLElement>("[data-reorder-item]");
+          if (item && item.getAnimations().length === 0) {
+            item.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
+        }}
+      >
+        <p class="sr-only" role="status" aria-live="polite">{reorder.announcement}</p>
         {trimmedQuery && <div class="tree-search-status" role="status">{!bodyResults ? uiText("正在搜索正文…") :
           bodyResults.failed ? uiText("部分会话正文暂不可用") : bodyResults.truncated ? uiText("匹配较多，请细化关键词") : uiText("已搜索会话正文")}</div>}
         {filteredTree.length === 0 ? (
@@ -437,10 +564,35 @@ export function Sidebar({
               sessions.some((s) =>
                 activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey
               );
+            const projectMeta: ReorderMeta = { kind: "project", key: project.projectId, label: project.name };
+            const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
+            const projectCanDrag = canReorder && orderedProjects.length > 1;
 
             return (
-              <div key={project.projectId} class="tree-project-group">
-                <div class={`tree-project-row ${isActiveProject ? "is-current" : ""} ${isActiveProject && !hasActiveHistoryChild ? "is-draft-active" : ""}`}>
+              <div
+                key={project.projectId}
+                class={`tree-project-group${projectGrabbed ? " is-kb-grabbed" : ""}`}
+                data-reorder-item={project.projectId}
+                data-reorder-kind="project"
+              >
+                <div
+                  class={`tree-project-row ${isActiveProject ? "is-current" : ""} ${isActiveProject && !hasActiveHistoryChild ? "is-draft-active" : ""}${projectCanDrag ? " is-reorderable" : ""}`}
+                  onPointerDown={projectCanDrag ? (e) => reorder.startPointerDrag(e, projectMeta) : undefined}
+                >
+                  {projectCanDrag ? (
+                    <button
+                      type="button"
+                      class="tree-drag-handle"
+                      data-drag-handle="project"
+                      aria-label={uiText("拖动调整项目「{0}」顺序", project.name)}
+                      aria-pressed={projectGrabbed}
+                      data-tooltip={uiText("拖动排序（空格抓取，方向键移动）")}
+                      onKeyDown={(e) => reorder.handleKeyDown(e, projectMeta)}
+                      onBlur={() => reorder.handleBlur(projectMeta)}
+                    >
+                      <GripVerticalIcon size={11} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     class="tree-chevron-btn"
@@ -456,6 +608,7 @@ export function Sidebar({
                     class="tree-project-main"
                     aria-current={isActiveProject ? "true" : undefined}
                     onClick={() => {
+                      if (reorder.shouldSuppressClick()) return;
                       if (!isOpen) toggleProjectExpand(project.projectId);
                       onSelectProject(project.projectId);
                     }}
@@ -566,13 +719,52 @@ export function Sidebar({
                               : uiText("未读 · 后台已完成");
 
                         const hits = matchesFor(project.projectId, s);
+                        const sessionGroup: "pinned" | "regular" = isPinned ? "pinned" : "regular";
+                        const groupCount = sessionGroup === "pinned"
+                          ? (orderedSessionsByProject[project.projectId]?.pinned.length ?? 0)
+                          : (orderedSessionsByProject[project.projectId]?.regular.length ?? 0);
+                        const sessionCanDrag = canReorder && groupCount > 1;
+                        const sessionMeta: ReorderMeta = {
+                          kind: "session",
+                          key: s.filePath,
+                          label: title,
+                          projectId: project.projectId,
+                          group: sessionGroup
+                        };
+                        const sessionGrabbed = reorder.isKeyboardGrabbed("session", s.filePath, project.projectId);
                         return (
-                          <div key={s.filePath}>
-                          <div class={isCurrentSession ? "tree-session-row is-current" : "tree-session-row"} key={s.filePath}>
+                          <div
+                            key={s.filePath}
+                            class={`tree-session-entry${sessionGrabbed ? " is-kb-grabbed" : ""}`}
+                            data-reorder-item={s.filePath}
+                            data-reorder-kind="session"
+                            data-reorder-group={sessionGroup}
+                          >
+                          <div
+                            class={`${isCurrentSession ? "tree-session-row is-current" : "tree-session-row"}${sessionCanDrag ? " is-reorderable" : ""}`}
+                            onPointerDown={sessionCanDrag ? (e) => reorder.startPointerDrag(e, sessionMeta) : undefined}
+                          >
+                            {sessionCanDrag ? (
+                              <button
+                                type="button"
+                                class="tree-drag-handle tree-drag-handle-session"
+                                data-drag-handle="session"
+                                aria-label={uiText("拖动调整会话「{0}」顺序", title)}
+                                aria-pressed={sessionGrabbed}
+                                data-tooltip={uiText("拖动排序（空格抓取，方向键移动）")}
+                                onKeyDown={(e) => reorder.handleKeyDown(e, sessionMeta)}
+                                onBlur={() => reorder.handleBlur(sessionMeta)}
+                              >
+                                <GripVerticalIcon size={10} />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               class="tree-session-item"
-                              onClick={() => onResumeSession(project.projectId, s, hits?.[0])}
+                              onClick={() => {
+                                if (reorder.shouldSuppressClick()) return;
+                                onResumeSession(project.projectId, s, hits?.[0]);
+                              }}
                               aria-current={isCurrentSession ? "page" : undefined}
                               data-tooltip={`${title}\n${statusLabel}${hasUnread ? `\n${unreadTooltip}` : ""}`}
                             >

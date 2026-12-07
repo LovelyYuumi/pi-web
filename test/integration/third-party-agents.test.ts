@@ -76,3 +76,73 @@ it("refuses a setup that would install components or sign in from offline mode",
     });
   });
 });
+
+it("reads and updates universal ACP permission policy and per-provider overrides with CSRF enforcement", async () => {
+  const { server, cookie, list } = await serverFor(false);
+  const initialAgents = await list();
+  expect(initialAgents.find((a) => a.id === "qoder")?.permissionMode).toBe("default");
+  expect(initialAgents.find((a) => a.id === "antigravity")?.effectiveAcpPermissionMode).toBe("ask");
+
+  const missingCsrf = await fetch(`${server.url}/api/agents/acp-permissions`, {
+    method: "PUT",
+    headers: { Origin: server.url, Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ defaultMode: "allow_all" })
+  });
+  expect(missingCsrf.status).toBe(403);
+
+  const { handoffCode } = server.auth.mintHandoff(server.runtimes.getProjects()[0]!.projectId);
+  const exchange = await fetch(`${server.url}/api/auth/exchange`, {
+    method: "POST",
+    headers: { Origin: server.url, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: handoffCode })
+  });
+  const authedCookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrfToken } = await exchange.json() as { csrfToken: string };
+  const authHeaders = {
+    Cookie: authedCookie,
+    Origin: server.url,
+    "x-pi-web-csrf": csrfToken,
+    "Content-Type": "application/json"
+  };
+
+  const badMode = await fetch(`${server.url}/api/agents/acp-permissions`, {
+    method: "PUT",
+    headers: authHeaders,
+    body: JSON.stringify({ defaultMode: "dont_ask" })
+  });
+  expect(badMode.status).toBe(400);
+
+  // Set universal default -> cascades to both Qoder and Antigravity
+  const universalOk = await fetch(`${server.url}/api/agents/acp-permissions`, {
+    method: "PUT",
+    headers: authHeaders,
+    body: JSON.stringify({ defaultMode: "allow_all" })
+  });
+  expect(universalOk.status).toBe(200);
+  const universalBody = await universalOk.json() as {
+    agents: ThirdPartyAgentStatus[];
+    acpPermissions: { defaultMode: string; providers: Record<string, string> };
+  };
+  expect(universalBody.acpPermissions.defaultMode).toBe("allow_all");
+  expect(universalBody.agents.find((a) => a.id === "qoder")?.permissionMode).toBe("bypass_permissions");
+  expect(universalBody.agents.find((a) => a.id === "antigravity")?.effectiveAcpPermissionMode).toBe("allow_all");
+
+  // Override an arbitrary future ACP agent & reset back to inherit
+  const futureOk = await fetch(`${server.url}/api/agents/acp-permissions`, {
+    method: "PUT",
+    headers: authHeaders,
+    body: JSON.stringify({ providerId: "claude-acp", mode: "auto_edit" })
+  });
+  expect(futureOk.status).toBe(200);
+  const futureBody = await futureOk.json() as { acpPermissions: { providers: Record<string, string> } };
+  expect(futureBody.acpPermissions.providers["claude-acp"]).toBe("auto_edit");
+
+  // Legacy Qoder settings endpoint remains compatible
+  const legacyOk = await fetch(`${server.url}/api/agents/qoder/settings`, {
+    method: "PUT",
+    headers: authHeaders,
+    body: JSON.stringify({ permissionMode: "accept_edits" })
+  });
+  expect(legacyOk.status).toBe(200);
+  expect((await list()).find((a) => a.id === "qoder")?.permissionMode).toBe("accept_edits");
+});

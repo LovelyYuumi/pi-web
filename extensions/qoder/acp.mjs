@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { DEFAULT_QODER_PERMISSION_MODE, normalizeQoderPermissionMode } from "./settings.mjs";
 
 const MAX_FRAME = 8 * 1024 * 1024;
 const SETUP_TIMEOUT = 15_000;
@@ -18,10 +19,11 @@ export class QoderAcp {
   #onUpdate;
   #onPermission;
 
-  constructor(command, cwd, { onUpdate, onPermission } = {}) {
+  constructor(command, cwd, { onUpdate, onPermission, permissionMode } = {}) {
     this.#onUpdate = onUpdate;
     this.#onPermission = onPermission;
-    this.#child = spawn(command.file, [...command.args, "--acp", "--permission-mode", "default"], {
+    const resolvedMode = normalizeQoderPermissionMode(permissionMode) ?? DEFAULT_QODER_PERMISSION_MODE;
+    this.#child = spawn(command.file, [...command.args, "--acp", "--permission-mode", resolvedMode], {
       cwd,
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
@@ -189,5 +191,7 @@ export function permissionChoice(params) {
   const title = typeof params?.toolCall?.title === "string"
     ? params.toolCall.title.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 320)
     : "Tool request";
-  return { title, allow: optionId("allow_once"), deny: optionId("reject_once") };
+  const allowOnce = optionId("allow_once");
+  const allowAlways = optionId("allow_always");
+  return { title, allow: allowOnce ?? allowAlways, allowAlways, deny: optionId("reject_once") };
 }

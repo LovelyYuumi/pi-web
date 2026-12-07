@@ -415,6 +415,19 @@ export function PinIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
+export function GripVerticalIcon({ size = 12, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <circle cx="5.75" cy="3.75" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="10.25" cy="3.75" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="5.75" cy="8" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="10.25" cy="8" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="5.75" cy="12.25" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="10.25" cy="12.25" r="0.95" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 export function UnpinIcon({ size = 13, class: cls }: IconProps) {
   return (
     <svg aria-hidden="true" {...svgBase(size, cls)}>

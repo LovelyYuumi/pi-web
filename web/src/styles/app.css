@@ -6166,6 +6166,63 @@ dialog.settings-modal[open] {
   overflow-wrap: anywhere;
 }
 
+.agent-setup-setting {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, var(--border-color));
+  background: color-mix(in oklab, var(--bg-surface) 72%, transparent);
+}
+
+.agent-setup-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-setup-setting-label {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-ink);
+}
+
+.agent-setup-setting-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.agent-setup-setting-control .studio-select {
+  min-width: 190px;
+}
+
+.agent-setup-saved {
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+
+.agent-setup-setting-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.agent-setup-provider-tag {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--text-ink);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-rail);
+  border: 1px solid var(--border-subtle, var(--border-color));
+}
+
 .enabled-order-list {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Pi Studio — Local-first AI coding agent web workbench for Pi CLI with multi-folder workspace, AST Markdown, live provider quotas, and a dockable PTY terminal",
   "keywords": [
     "pi",
@@ -31,6 +31,7 @@
   "files": [
     "dist",
     "schemas/pi-1.8.0/*.schema.json",
+    "extensions/acp-permissions.mjs",
     "extensions/agent-setup.js",
     "extensions/antigravity-policy.mjs",
     "extensions/ask-question.mjs",

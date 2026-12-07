@@ -2,13 +2,24 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
+import {
+  normalizeAcpPermissionMode,
+  readAcpPermissions,
+  resolveAcpPermissionMode,
+  toQoderCliMode,
+  writeAcpPermissions
+} from "../../extensions/acp-permissions.mjs";
 import { checkQoderAccess, QoderAuthRequired } from "../../extensions/qoder/acp.mjs";
 import { findQoder, QODER_PACKAGE, QODER_PROVIDER, qoderInstallDir, qoderScript } from "../../extensions/qoder/cli.mjs";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type {
+  AcpPermissionMode,
+  AcpPermissionOverride,
+  AcpPermissionsSettings,
   AgentSetupAction,
   AgentSetupError,
   AgentSetupState,
+  QoderPermissionMode,
   ThirdPartyAgentId,
   ThirdPartyAgentStatus
 } from "../shared/types.js";
@@ -21,9 +32,9 @@ const PROVIDERS = {
 } as const;
 const ANTIGRAVITY_PACKAGE = "pi-antigravity-acp-provider";
 const ANTIGRAVITY_SOURCE = `npm:${ANTIGRAVITY_PACKAGE}@0.1.23`;
-const QODER_CORE_FILES = ["cli.mjs", "acp.mjs", "index.js"] as const;
+const QODER_CORE_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", "index.js"] as const;
 const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs"] as const;
-const QODER_FILES = ["cli.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
+const QODER_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
 const AGENTS = ["antigravity", "qoder"] as const;
 
 function qoderExtensionSource(file: typeof QODER_FILES[number]): string {
@@ -137,15 +148,45 @@ export class ThirdPartyAgentManager {
     }
   }
 
+  getAcpPermissions(): AcpPermissionsSettings {
+    return readAcpPermissions(this.agentDir);
+  }
+
+  updateAcpPermissions(update: {
+    defaultMode?: AcpPermissionMode;
+    providerId?: string;
+    mode?: AcpPermissionOverride | null;
+  }): { agents: ThirdPartyAgentStatus[]; acpPermissions: AcpPermissionsSettings } {
+    const acpPermissions = writeAcpPermissions(this.agentDir, update);
+    this.updateInstalledQoder();
+    return { agents: this.list(), acpPermissions };
+  }
+
+  setQoderPermissionMode(mode: QoderPermissionMode): ThirdPartyAgentStatus[] {
+    const canonical = normalizeAcpPermissionMode(mode);
+    if (!canonical) throw new Error("无效的 Qoder 权限模式。");
+    writeAcpPermissions(this.agentDir, { providerId: QODER_PROVIDER, mode: canonical });
+    this.updateInstalledQoder();
+    return this.list();
+  }
+
   list(): ThirdPartyAgentStatus[] {
+    const acp = readAcpPermissions(this.agentDir);
     return AGENTS.map((id) => {
+      const providerId = PROVIDERS[id];
       const state = this.setup.get(id);
       const extensionInstalled = this.hasExtension(id);
       const cliInstalled = id === "qoder" ? Boolean(findQoder(this.agentDir)) : undefined;
+      const override: AcpPermissionOverride = acp.providers[providerId] ?? "inherit";
+      const effective = resolveAcpPermissionMode(this.agentDir, providerId);
       return {
         id,
+        providerId,
         extensionInstalled,
         cliInstalled,
+        permissionMode: id === "qoder" ? toQoderCliMode(effective) : undefined,
+        acpPermissionMode: override,
+        effectiveAcpPermissionMode: effective,
         setup: state && { ...state },
         models: extensionInstalled && cliInstalled !== false ? this.models.get(id) ?? [] : []
       };

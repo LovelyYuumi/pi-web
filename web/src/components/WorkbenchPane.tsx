@@ -45,7 +45,6 @@ import {
   fetchSessionFileDiff,
   fetchSubagentDetail,
   fetchTurnFileDiff,
-  openFileInExternalEditor,
   pollExternalFile,
   pollProjectFile,
   revealProjectEntry,
@@ -56,7 +55,7 @@ import {
   unstageProjectGitFiles,
   unstageProjectGitHunk
 } from "../lib/api";
-import { readPreferredEditorId, useAvailableEditors, writePreferredEditorId } from "../lib/platform";
+import { revealMenuLabel, useFileManagerKind } from "../lib/platform";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
@@ -630,36 +629,8 @@ export function WorkbenchPane({
   const [subagentDetails, setSubagentDetails] = useState<Record<string, SubagentRunDetail>>({});
   const [diffPreviews, setDiffPreviews] = useState<Record<string, GitFileDiffResponse>>({});
   const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
-  const availableEditors = useAvailableEditors();
-  const [preferredEditorId, setPreferredEditorId] = useState(readPreferredEditorId);
-  const activeEditor = useMemo(() => {
-    if (!availableEditors.length) return undefined;
-    return availableEditors.find((e) => e.id === preferredEditorId) ?? availableEditors[0];
-  }, [availableEditors, preferredEditorId]);
-  const openTargetInEditor = useCallback(
-    async (target: FileTabTarget, line?: number) => {
-      if (!activeEditor) return;
-      try {
-        await openFileInExternalEditor({
-          editorId: activeEditor.id,
-          ...(target.kind === "project"
-            ? { projectId: target.projectId, folderId: target.folderId, relPath: target.relPath }
-            : { absPath: target.absPath }),
-          ...(line ? { line } : {})
-        });
-      } catch (err) {
-        onError(err instanceof Error ? err.message : uiText("无法在外部编辑器中打开此文件。"));
-      }
-    },
-    [activeEditor, onError]
-  );
-  const cyclePreferredEditor = useCallback(() => {
-    if (availableEditors.length <= 1) return;
-    const idx = availableEditors.findIndex((e) => e.id === activeEditor?.id);
-    const next = availableEditors[(idx + 1) % availableEditors.length]!;
-    writePreferredEditorId(next.id);
-    setPreferredEditorId(next.id);
-  }, [availableEditors, activeEditor]);
+  const fileManager = useFileManagerKind();
+  const revealLabel = revealMenuLabel(fileManager);
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
   const [tabExternalBlocked, setTabExternalBlocked] = useState<Record<string, boolean>>({});
@@ -2928,28 +2899,15 @@ export function WorkbenchPane({
                     <CopyIcon size={12} /> {copiedId === activeTab.id ? uiText("已复制") : uiText(absoluteImagePath ? "复制完整路径" : "复制")}
                   </button>
                 ) : null}
-                {activeEditor && activeFile && activeFile.kind !== "binary" && activeFile.kind !== "image" && !activeFile.readOnlyReason ? (
-                  <span class="wb-editor-btn-group">
-                    <button
-                      type="button"
-                      class="btn-ghost-sm"
-                      onClick={() => void openTargetInEditor(activeFileTarget, activeTab.line)}
-                      data-tooltip={uiText("在 {0} 中打开", activeEditor.label)}
-                    >
-                      <ExternalLinkIcon size={12} /> {uiText("在 {0} 中打开", activeEditor.label)}
-                    </button>
-                    {availableEditors.length > 1 ? (
-                      <button
-                        type="button"
-                        class="btn-ghost btn-icon-xs wb-editor-switch"
-                        onClick={cyclePreferredEditor}
-                        aria-label={uiText("切换外部编辑器")}
-                        data-tooltip={uiText("切换外部编辑器")}
-                      >
-                        <ChevronDownIcon size={11} />
-                      </button>
-                    ) : null}
-                  </span>
+                {activeFileTarget.kind === "project" && project ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => void reveal(activeFileTarget.folderId, activeFileTarget.relPath)}
+                    data-tooltip={revealLabel}
+                  >
+                    <FolderIcon size={12} /> {revealLabel}
+                  </button>
                 ) : null}
               </div>
             </div>
@@ -3105,19 +3063,14 @@ export function WorkbenchPane({
                     onClick={() => void openFileTab(activeTab.folderId!, activeTab.relPath!)}
                   >{uiText("打开源文件")}</button>
                 ) : null}
-                {activeEditor && project && activeTab.folderId && activeTab.relPath ? (
+                {project && activeTab.folderId && activeTab.relPath ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
-                    onClick={() =>
-                      void openTargetInEditor(
-                        { kind: "project", projectId: project.projectId, folderId: activeTab.folderId!, relPath: activeTab.relPath! },
-                        activeTab.line
-                      )
-                    }
-                    data-tooltip={uiText("在 {0} 中打开", activeEditor.label)}
+                    onClick={() => void reveal(activeTab.folderId!, activeTab.relPath!)}
+                    data-tooltip={revealLabel}
                   >
-                    <ExternalLinkIcon size={12} /> {uiText("在 {0} 中打开", activeEditor.label)}
+                    <FolderIcon size={12} /> {revealLabel}
                   </button>
                 ) : null}
                 {activeTab.folderId && activeTab.relPath ? (

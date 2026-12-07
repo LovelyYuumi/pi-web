@@ -140,8 +140,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
-            title: "置顶会话、未读状态点与快速筛选",
-            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；右键或点击会话「···」即可置顶/取消置顶重要对话。后台会话完成、等待确认或出错时会显示语义未读提示点，打开或切回该会话自动清除未读且支持多标签页同步。"
+            title: "置顶会话、未读状态点、折叠记忆与拖拽排序",
+            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；右键或点击会话「···」即可置顶/取消置顶重要对话。后台会话完成、等待确认或出错时会显示语义未读提示点，打开或切回该会话自动清除未读且支持多标签页同步。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
           },
           {
             title: "输入框 ↑/↓ 方向键翻阅历史输入",
@@ -212,7 +212,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "分层 Git Diff、双栏语法高亮对比、批注与外部编辑器打开",
-            text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅；在 Git 工作区模式中会清晰拆分为「已暂存更改 / 未暂存更改」与三层 Diff（已暂存 / 未暂存 / 新增文件），支持切换或新建本地分支、单文件/全部暂存、取消暂存、带磁盘防碰撞检查与二次弹窗确认的放弃更改，以及核对 `HEAD + 暂存区` 指纹的显式 Commit 提交弹窗。Diff 查看器支持单栏与双栏 Split 对比、语法高亮、行内变更强调、未变更上下文折叠以及一键「AI 审查」或快速在本地已安装的 VS Code / Cursor / Zed / Antigravity 中打开原文件（自动拦截符号链接与凭据文件）。纯 Shell Git 变更及未授权项目外文件会清晰提示安全边界与「管理项目目录」入口。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
+            text: "仅当某轮回答实际创建、编辑（含 ~/.npmrc 等项目外文件的 write / edit）或通过 Git Shell 修改了工作区文件时，回答底部才会显示默认折叠的单行「文件变更」条（汇总文件名或改动文件数与净增删 +N -M）。展开后可按文件类型图标与路径目录浏览，点击任意文件或「审查」可在右侧工作台「变更」页签进入本轮/本会话连续 Diff 审阅；在 Git 工作区模式中会清晰拆分为「已暂存更改 / 未暂存更改」与三层 Diff（已暂存 / 未暂存 / 新增文件），支持切换或新建本地分支、单文件/全部暂存、取消暂存、带磁盘防碰撞检查与二次弹窗确认的放弃更改，以及核对 `HEAD + 暂存区` 指纹的显式 Commit 提交弹窗。Diff 查看器支持单栏与双栏 Split 对比、语法高亮、行内变更强调、未变更上下文折叠，以及一键「AI 审查」或在系统文件管理器（macOS「在访达中打开」/ Windows「在资源管理器中显示」）中定位原文件。纯 Shell Git 变更及未授权项目外文件会清晰提示安全边界与「管理项目目录」入口。当工作台关闭且已有对话轮次时，宽屏右上角还会显示可一键隐藏的悬浮「概览」卡片，实时汇总本会话累计增删行数并直达审查、文件与终端。"
           },
           {
             title: "文件树隐藏文件显示与右键操作：打开、编辑、复制路径与添加到聊天",
@@ -253,7 +253,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "包、MCP 一键导入、Skill 与模板",
-            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
+            text: "在「包与扩展」安装/更新 Pi 包、开关 builtin:*、配置第三方 Agent 与「通用 ACP 工具权限策略」（统一覆盖 Google Antigravity、Qoder 及后续扩展的所有 ACP Agent，支持全局默认与按 Agent 独立覆写 4 档权限，且权限确认横幅自带「本会话自动同意 / 始终自动放行」快捷按钮）并搜索 npm 社区；在「MCP 服务」管理全局/项目 mcp.json、从其他 AI 工具一键迁移（默认停用并支持单服测试连接）或开启网页工具预设；在双栏「Skill 技能」与「提示词模板」中搜索筛选、预览 Markdown、直接选用内置骨架/模板并实时调试斜杠参数展开，也可配置 CLI 快捷键与自定义 themes/*.json 主题。"
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
@@ -368,8 +368,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
-            title: "Pin conversations, unread dots & quick filters",
-            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar, and pin important chats from the row menu. Background completions, confirmation prompts, and errors show semantic unread indicators that clear when opened and stay synced across tabs."
+            title: "Pin conversations, unread dots, saved collapse state & smooth drag reordering",
+            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar, and pin important chats from the row menu. Background completions, confirmation prompts, and errors show semantic unread indicators that clear when opened and stay synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
           },
           {
             title: "Composer Up/Down prompt history navigation",
@@ -436,7 +436,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Layered Git Diff, Split syntax view, comments & external IDE open",
-            text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Click Review to inspect turn or session diffs in Workbench → Changes, or switch to Git working-tree mode for Staged / Unstaged grouping, branch switching & creation, per-file or batch Stage / Unstage / confirmed Discard (with mtime/size guard), and an explicit Commit modal bound to the staging fingerprint, plus Unified or Split comparison, syntax highlighting, intraline emphasis, context folding, layer-bound review comments, one-click AI Review (/review), and quick Open in VS Code / Cursor / Zed / Antigravity (symlinks and credential files are always blocked). When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
+            text: "When a turn creates, edits (including out-of-project write/edit files such as ~/.npmrc), or (in Git repos) mutates files via shell, a compact collapsed bar summarizes the changed files and net +N -M counts. Click Review to inspect turn or session diffs in Workbench → Changes, or switch to Git working-tree mode for Staged / Unstaged grouping, branch switching & creation, per-file or batch Stage / Unstage / confirmed Discard (with mtime/size guard), and an explicit Commit modal bound to the staging fingerprint, plus Unified or Split comparison, syntax highlighting, intraline emphasis, context folding, layer-bound review comments, one-click AI Review (/review), and quick Reveal in Finder / File Explorer from the preview and Diff header. When Workbench is closed on wide screens, a hideable top-right floating Overview card tracks cumulative session line totals and links straight to Review, Files, and Terminal."
           },
           {
             title: "File tree hidden files & context menu: Reveal, Edit, Copy Path & Add to Chat",
@@ -477,7 +477,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Packages, MCP Import, Skills, Prompts & TUI",
-            text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents, and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and use the dual-pane Skills & Prompt Templates workbenches (with search, Markdown reader mode, starter templates, variable chips, and live argument preview) alongside Keybindings and Themes."
+            text: "Install or update Pi packages, toggle builtin:* capabilities, configure third-party agents and the Universal ACP Tool Permission Policy (one global default + per-provider overrides covering Google Antigravity, Qoder, and any future ACP agents, plus universal Allow-session / Always-allow buttons on ACP permission banners), and search npm in Packages & Add-ons. Manage global/project mcp.json, import from 6 external AI clients (disabled by default until probed), or enable Web Tools in MCP Servers, and use the dual-pane Skills & Prompt Templates workbenches (with search, Markdown reader mode, starter templates, variable chips, and live argument preview) alongside Keybindings and Themes."
           },
           {
             title: "Standalone Settings Routes & Live Config Hot-Refresh",

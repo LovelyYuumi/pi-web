@@ -61,6 +61,15 @@ export interface SafeModelInfo {
 }
 
 export type ThirdPartyAgentId = "antigravity" | "qoder";
+export type AcpPermissionMode = "ask" | "auto_edit" | "auto" | "allow_all";
+export type AcpPermissionOverride = AcpPermissionMode | "inherit";
+export type QoderPermissionMode = "default" | "accept_edits" | "auto" | "bypass_permissions";
+
+export interface AcpPermissionsSettings {
+  defaultMode: AcpPermissionMode;
+  providers: Record<string, AcpPermissionMode>;
+}
+
 export type AgentSetupAction = "connect" | "check";
 export type AgentSetupError = "install_required" | "install_failed" | "sign_in_required" | "sign_in_failed" | "check_failed" | "no_models" | "offline";
 
@@ -72,8 +81,12 @@ export interface AgentSetupState {
 
 export interface ThirdPartyAgentStatus {
   id: ThirdPartyAgentId;
+  providerId?: string;
   extensionInstalled: boolean;
   cliInstalled?: boolean;
+  permissionMode?: QoderPermissionMode;
+  acpPermissionMode?: AcpPermissionOverride;
+  effectiveAcpPermissionMode?: AcpPermissionMode;
   models: Array<Pick<SafeModelInfo, "id" | "name">>;
   setup?: AgentSetupState;
 }
@@ -458,6 +471,7 @@ export type ExtensionDialogRequest =
       options: string[];
       timeout?: number;
       createdAt: number;
+      acpPermission?: { provider: string };
     }
   | {
       id: string;
@@ -466,6 +480,7 @@ export type ExtensionDialogRequest =
       message: string;
       timeout?: number;
       createdAt: number;
+      acpPermission?: { provider: string };
     }
   | {
       id: string;
@@ -492,8 +507,9 @@ export type ExtensionDialogRequest =
     };
 
 export type ExtensionDialogResponsePayload =
-  | { value: string }
-  | { confirmed: boolean }
+  | { value: string; acpRemember?: "session" | "always" }
+  | { confirmed: boolean; acpRemember?: "session" | "always" }
+  | { acpRemember: "session" | "always" }
   | { cancelled: true };
 
 export interface ExtensionWidget {

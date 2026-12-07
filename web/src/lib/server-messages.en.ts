@@ -209,5 +209,14 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "本地 HEAD 提交自上次刷新后已变化，请刷新确认后再推送。": "Local HEAD changed since last refresh; refresh and confirm before pushing.",
   "联合回退计划自预览后已发生变化，请重新预览后再确认回退。": "Checkpoint revert plan changed since preview; refresh preflight before confirming.",
   "缺少预览叶节点指纹（expectedLeafId），请先预览后再确认原子回退。": "Missing preview leaf fingerprint (expectedLeafId); run preflight before confirming revert.",
-  "部分待回退轮次包含写文件或 Shell 工具调用，但其内存快照已因服务重启失效；为保证真原子回退禁止静默跳过磁盘恢复。": "One or more turns contain write or shell tool calls whose in-memory snapshots expired after restart; refusing to skip disk restore."
+  "部分待回退轮次包含写文件或 Shell 工具调用，但其内存快照已因服务重启失效；为保证真原子回退禁止静默跳过磁盘恢复。": "One or more turns contain write or shell tool calls whose in-memory snapshots expired after restart; refusing to skip disk restore.",
+  "允许本次": "Allow once",
+  "本会话自动同意": "Allow all in this session",
+  "始终自动放行（保存设置）": "Always allow (save setting)",
+  "无效的 Qoder 权限模式。": "Invalid Qoder permission mode.",
+  "保存 Qoder 权限设置失败。": "Failed to save Qoder permission mode.",
+  "请提供要更新的 ACP 权限配置。": "Provide ACP permission settings to update.",
+  "无效的 ACP 权限模式。": "Invalid ACP permission mode.",
+  "无效的 ACP Provider 标识。": "Invalid ACP provider identifier.",
+  "保存 ACP 权限设置失败。": "Failed to save ACP permission settings."
 };

@@ -81,3 +81,193 @@
   font-size: 11px;
   border-radius: 5px;
 }
+
+/* ---------- Silky Drag-and-Drop Reordering (Projects & Sessions) ---------- */
+.project-tree-scroll,
+.tree-sessions-list {
+  position: relative;
+}
+
+.project-tree-scroll {
+  /* Keep smooth scroll off during pointer auto-scroll and give room for left drag gutter / lifted shadow / focus ring */
+  scroll-behavior: auto;
+  padding-inline: 14px 10px;
+}
+
+.project-tree-scroll > .tree-project-group:last-child {
+  margin-bottom: 12px;
+}
+
+.tree-project-group,
+.tree-session-entry {
+  position: relative;
+  border-radius: var(--radius-sm, 7px);
+  scroll-margin: 14px;
+}
+
+.tree-project-row {
+  position: relative;
+}
+
+/* Global grabbing cursor while a pointer drag is active */
+html.is-sidebar-dragging,
+html.is-sidebar-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+/* Dedicated drag handle: sits in the left gutter on hover-capable devices so zero title width is lost */
+.tree-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-3, var(--text-muted));
+  cursor: grab;
+  flex-shrink: 0;
+  opacity: 0;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+@media (hover: hover) {
+  .tree-drag-handle {
+    position: absolute;
+    inset-inline-start: -12px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .tree-drag-handle-session {
+    width: 10px;
+    height: 18px;
+    inset-inline-start: -10px;
+  }
+}
+
+@media (hover: none) {
+  .tree-drag-handle {
+    position: static;
+    opacity: 0.52;
+    margin-inline-start: 2px;
+  }
+
+  .tree-drag-handle-session {
+    width: 14px;
+    height: 20px;
+    margin-inline-end: -2px;
+  }
+}
+
+.tree-project-row:hover .tree-drag-handle,
+.tree-project-row:focus-within .tree-drag-handle,
+.tree-session-row:hover .tree-drag-handle,
+.tree-session-row:focus-within .tree-drag-handle,
+.tree-drag-handle[aria-pressed="true"] {
+  opacity: 0.65;
+}
+
+.tree-drag-handle:is(:hover, :focus-visible) {
+  opacity: 1;
+  color: var(--ink, var(--text-ink));
+  background: var(--hover-tint, var(--surface-hover));
+  outline: none;
+}
+
+.tree-drag-handle[aria-pressed="true"] {
+  opacity: 1;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Focus ring on whole reorderable row when keyboard-focusing the drag handle */
+.tree-project-group:has(> .tree-project-row > .tree-drag-handle:focus-visible) > .tree-project-row,
+.tree-session-entry:has(> .tree-session-row > .tree-drag-handle:focus-visible) > .tree-session-row {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* Lifted real DOM element during active pointer drag or settling FLIP animation */
+[data-reorder-item][data-dragging="true"] {
+  position: relative;
+  z-index: 25;
+  pointer-events: none;
+  scale: 1.015;
+  opacity: 0.96;
+  background: var(--elevated, var(--bg-surface));
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14), 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--line, var(--border-color)));
+  transition: scale 0.14s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.14s ease, opacity 0.14s ease;
+}
+
+[data-reorder-item][data-dropping="true"] {
+  position: relative;
+  z-index: 20;
+  background: var(--elevated, var(--bg-surface));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.09), 0 0 0 1px color-mix(in srgb, var(--accent) 22%, var(--line, var(--border-color)));
+}
+
+/* Keyboard grabbed elevation */
+[data-reorder-item].is-kb-grabbed {
+  position: relative;
+  z-index: 15;
+  scale: 1.01;
+  background: var(--elevated, var(--bg-surface));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12), 0 0 0 1.5px var(--accent);
+}
+
+/* Fixed viewport drop marker (ring + line) centered cleanly in gap between items */
+.project-tree-scroll[data-drop="active"]::before,
+.tree-sessions-list[data-drop="active"]::before,
+.project-tree-scroll[data-drop="active"]::after,
+.tree-sessions-list[data-drop="active"]::after {
+  content: "";
+  position: fixed;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.project-tree-scroll[data-drop="active"]::before,
+.tree-sessions-list[data-drop="active"]::before {
+  left: calc(var(--drop-x, 0px) - 3px);
+  top: calc(var(--drop-y, 0px) - 3.5px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--elevated, var(--bg-surface));
+  border: 2px solid var(--drop-marker-color, var(--accent));
+  box-sizing: border-box;
+}
+
+.project-tree-scroll[data-drop="active"]::after,
+.tree-sessions-list[data-drop="active"]::after {
+  left: calc(var(--drop-x, 0px) + 4px);
+  top: calc(var(--drop-y, 0px) - 1px);
+  width: max(0px, calc(var(--drop-w, 0px) - 6px));
+  height: 2px;
+  border-radius: 999px;
+  background: var(--drop-marker-color, var(--accent));
+}
+
+@media (forced-colors: active) {
+  .project-tree-scroll[data-drop="active"]::before,
+  .tree-sessions-list[data-drop="active"]::before {
+    border-color: Highlight;
+  }
+  .project-tree-scroll[data-drop="active"]::after,
+  .tree-sessions-list[data-drop="active"]::after {
+    background: Highlight;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reorder-item][data-dragging="true"] {
+    transition: none;
+  }
+}

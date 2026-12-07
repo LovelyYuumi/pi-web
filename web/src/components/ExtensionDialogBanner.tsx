@@ -74,6 +74,16 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
           {active.message ? <div class="ext-dialog-body">{active.message}</div> : null}
           <div class="ext-dialog-actions">
             <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>{uiText("确认同意")}</button>
+            {active.acpPermission ? (
+              <>
+                <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: true, acpRemember: "session" })}>
+                  {uiText("本会话自动同意")}
+                </button>
+                <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: true, acpRemember: "always" })}>
+                  {uiText("始终自动放行")}
+                </button>
+              </>
+            ) : null}
             <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: false })}>{uiText("拒绝")}</button>
             <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
           </div>
@@ -82,11 +92,27 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
 
       {active.method === "select" ? (
         <div class="ext-dialog-actions">
-          {active.options.map((opt) => (
-            <button key={opt} type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ value: opt })}>
+          {active.options.map((opt, idx) => (
+            <button
+              key={opt}
+              type="button"
+              class={idx === 0 ? "btn-primary" : "btn-secondary"}
+              disabled={busy}
+              onClick={() => void submit({ value: opt })}
+            >
               {serverText(opt)}
             </button>
           ))}
+          {active.acpPermission ? (
+            <>
+              <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ acpRemember: "session" })}>
+                {uiText("本会话自动同意")}
+              </button>
+              <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ acpRemember: "always" })}>
+                {uiText("始终自动放行")}
+              </button>
+            </>
+          ) : null}
           <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
         </div>
       ) : null}

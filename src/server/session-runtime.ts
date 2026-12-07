@@ -98,6 +98,12 @@ import {
 import { FileConflictError, ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
 import { ANTIGRAVITY_POLICY_STATUS, ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
+import {
+  classifyAcpPermissionDialog,
+  isAcpProviderId,
+  resolveAcpPermissionMode,
+  writeAcpPermissions
+} from "../../extensions/acp-permissions.mjs";
 
 export interface SessionRuntimeOptions {
   sessionKey: string;
@@ -200,6 +206,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private pendingDialogs = new Map<string, ExtensionDialogRequest>();
   private activeSubagentReqIds = new Set<string>();
   private dialogTimers = new Map<string, NodeJS.Timeout>();
+  private readonly acpSessionAutoApprove = new Set<string>();
   private extensionStatuses: Record<string, string> = {};
   private extensionWidgets = new Map<string, ExtensionWidget>();
   private notifications: ExtensionNotification[] = [];
@@ -454,6 +461,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_SUBAGENT: "1",
         PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
         PI_STUDIO_PROJECT_ID: this.projectId,
+        PI_STUDIO_AGENT_DIR: resolveAgentDir(this.options.agentDir),
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch)
@@ -1527,6 +1535,28 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         };
       }
 
+      if (dialog.method === "confirm" || dialog.method === "select") {
+        const activeProvider = this.model?.provider?.trim().toLowerCase();
+        if (activeProvider && isAcpProviderId(activeProvider)) {
+          const classified = classifyAcpPermissionDialog(dialog);
+          if (classified) {
+            const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
+            const resolvedMode = forcedReadOnly
+              ? "ask"
+              : resolveAcpPermissionMode(resolveAgentDir(this.options.agentDir), activeProvider);
+            if (!forcedReadOnly && (this.acpSessionAutoApprove.has(activeProvider) || resolvedMode === "allow_all")) {
+              this.rpc?.sendExtensionUIResponse({
+                type: "extension_ui_response",
+                id: dialog.id,
+                ...classified.approveAlwaysResponse
+              });
+              return;
+            }
+            dialog.acpPermission = { provider: activeProvider };
+          }
+        }
+      }
+
       this.pendingDialogs.set(dialog.id, dialog);
       const timeoutMs = "timeout" in dialog ? dialog.timeout : undefined;
       if (timeoutMs && timeoutMs > 0) {
@@ -2276,9 +2306,39 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!dialog || !this.rpc?.isAlive) return false;
 
     let normalizedResponse: ExtensionDialogResponsePayload = response;
-    if (dialog.method === "ask_question" && !("cancelled" in response && response.cancelled)) {
-      if (!("value" in response) || typeof response.value !== "string") return false;
-      const parsed = parseAskQuestionResponseValue(dialog.questions, response.value);
+    if ("acpRemember" in response && (response.acpRemember === "session" || response.acpRemember === "always")) {
+      const remember = response.acpRemember;
+      const acpProvider =
+        (dialog.method === "confirm" || dialog.method === "select") ? dialog.acpPermission?.provider : undefined;
+      const classified =
+        (dialog.method === "confirm" || dialog.method === "select") ? classifyAcpPermissionDialog(dialog) : null;
+      if (acpProvider && classified && process.env.PI_STUDIO_FORCE_READ_ONLY !== "1") {
+        if (remember === "session") {
+          this.acpSessionAutoApprove.add(acpProvider);
+        } else {
+          try {
+            writeAcpPermissions(resolveAgentDir(this.options.agentDir), {
+              providerId: acpProvider,
+              mode: "allow_all"
+            });
+          } catch {
+            this.acpSessionAutoApprove.add(acpProvider);
+          }
+        }
+      }
+      if ("confirmed" in response && typeof response.confirmed === "boolean") {
+        normalizedResponse = { confirmed: response.confirmed };
+      } else if ("value" in response && typeof response.value === "string") {
+        normalizedResponse = { value: response.value };
+      } else if (classified) {
+        normalizedResponse = classified.approveAlwaysResponse;
+      } else {
+        return false;
+      }
+    }
+    if (dialog.method === "ask_question" && !("cancelled" in normalizedResponse && normalizedResponse.cancelled)) {
+      if (!("value" in normalizedResponse) || typeof normalizedResponse.value !== "string") return false;
+      const parsed = parseAskQuestionResponseValue(dialog.questions, normalizedResponse.value);
       if (!parsed) return false;
       normalizedResponse = { value: JSON.stringify(parsed) };
     }

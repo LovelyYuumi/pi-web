@@ -24,9 +24,21 @@
   justify-content: flex-end;
 }
 
+.main-pane.is-empty-hero::after {
+  content: "";
+  flex: 1.25 1 auto;
+  min-height: clamp(2.5rem, 10vh, 6rem);
+  pointer-events: none;
+}
+
+.main-pane.is-empty-hero .feed-scroll.is-empty .feed-column {
+  margin-block: 0;
+  margin-inline: auto;
+}
+
 .main-pane.is-empty-hero .feed-column {
   padding-top: var(--space-4);
-  padding-bottom: var(--space-4);
+  padding-bottom: var(--space-6);
 }
 
 .main-pane.is-empty-hero .composer-dock {
@@ -45,10 +57,11 @@
 .empty-hero {
   width: 100%;
   max-width: var(--prose-max);
-  margin: 0;
+  margin: 0 auto;
   padding: 0;
-  text-align: left;
-  align-items: flex-start;
+  text-align: center;
+  justify-items: center;
+  align-items: center;
   display: grid;
   gap: var(--space-2);
 }
@@ -60,99 +73,6 @@
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
   color: var(--ink);
-}
-
-.empty-hero-sub {
-  margin: 0;
-  font-size: var(--text-md);
-  line-height: var(--leading-prose);
-  color: var(--ink-2);
-}
-
-.empty-hero-below {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  padding: var(--space-3) var(--space-6) clamp(2rem, 10vh, 5.5rem);
-  min-height: 0;
-}
-
-.empty-hero-below-inner {
-  width: min(var(--prose-max), 100%);
-}
-
-.hero-starters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-
-.hero-starter {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--canvas);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--dur-micro) var(--ease-standard),
-    background-color var(--dur-micro) var(--ease-standard);
-}
-
-.hero-starter:hover {
-  border-color: var(--line-strong);
-  background: var(--rail);
-}
-
-.hero-starter:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-.hero-starter-k {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
-
-.hero-starter-v {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hero-hints {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--space-5);
-  margin-top: var(--space-6);
-  font-size: var(--text-xs);
-  color: var(--ink-3);
-}
-
-.hero-hints > span {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-}
-
-@media (max-width: 680px) {
-  .hero-starters {
-    grid-template-columns: 1fr;
-  }
-  .hero-hints {
-    gap: var(--space-3);
-  }
 }
 
 /* ---------- Active Conversation Stream ---------- */
@@ -508,22 +428,65 @@
 }
 
 .composer-box {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-lg);
+  border: 1px solid color-mix(in oklab, var(--ink) 11%, transparent);
+  border-radius: 18px;
   background: var(--elevated);
-  box-shadow: var(--elev-1);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--ink) 4%, transparent),
+    0 6px 20px -6px color-mix(in oklab, var(--ink) 7%, transparent),
+    inset 0 1px 0 color-mix(in oklab, #ffffff 72%, transparent);
   transition:
-    border-color var(--dur-micro) var(--ease-standard),
-    box-shadow var(--dur-micro) var(--ease-standard);
+    border-color var(--dur-short) var(--ease-standard),
+    box-shadow var(--dur-short) var(--ease-standard),
+    background-color var(--dur-short) var(--ease-standard);
 }
 
-.composer-box:focus-within {
-  border-color: var(--accent-line);
-  box-shadow: var(--elev-1), 0 0 0 3px var(--accent-soft);
+.composer-dock.is-centered .composer-box {
+  border-radius: 22px;
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--ink) 4%, transparent),
+    0 10px 28px -8px color-mix(in oklab, var(--ink) 8%, transparent),
+    0 24px 48px -20px color-mix(in oklab, var(--ink) 7%, transparent),
+    inset 0 1px 0 color-mix(in oklab, #ffffff 82%, transparent);
+}
+
+:root[data-theme="dark"] .composer-box {
+  border-color: color-mix(in oklab, #ffffff 11%, transparent);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    0 10px 28px -8px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.composer-box:hover {
+  border-color: color-mix(in oklab, var(--ink) 19%, transparent);
+}
+
+:root[data-theme="dark"] .composer-box:hover {
+  border-color: color-mix(in oklab, #ffffff 18%, transparent);
+}
+
+.composer-box:focus-within,
+.composer-box:has(.composer-editor:focus-within) {
+  border-color: color-mix(in oklab, var(--accent) 52%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in oklab, var(--accent) 11%, transparent),
+    0 12px 32px -10px color-mix(in oklab, var(--accent) 16%, transparent),
+    0 2px 6px color-mix(in oklab, var(--ink) 5%, transparent);
+}
+
+:root[data-theme="dark"] .composer-box:focus-within,
+:root[data-theme="dark"] .composer-box:has(.composer-editor:focus-within) {
+  border-color: color-mix(in oklab, var(--accent) 62%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in oklab, var(--accent) 16%, transparent),
+    0 14px 36px -10px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 /* Downward popover placement when composer is vertically centered in empty hero */
-.composer-dock.is-centered .perm-popover {
+.composer-dock.is-centered .perm-popover,
+.composer-dock.is-centered .composer-add-menu {
   top: calc(100% + 8px);
   bottom: auto;
 }
@@ -534,20 +497,25 @@
 }
 
 .composer-circle-btn.is-send {
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--accent);
   color: var(--accent-ink);
+  box-shadow: 0 2px 8px -2px color-mix(in oklab, var(--accent) 52%, transparent);
+  transition: transform var(--dur-micro) var(--ease-standard), background-color var(--dur-micro) var(--ease-standard), box-shadow var(--dur-micro) var(--ease-standard);
 }
 .composer-circle-btn.is-send:hover:not(:disabled) {
   background: var(--accent-hover);
+  transform: translateY(-0.5px);
+  box-shadow: 0 4px 12px -2px color-mix(in oklab, var(--accent) 58%, transparent);
 }
 .composer-circle-btn.is-idle {
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 5%, transparent);
   color: var(--ink-3);
+  border-color: transparent;
 }
 .composer-circle-btn.is-stop {
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
 }
 
 /* ---------- Refined TurnFiles Card ---------- */

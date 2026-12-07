@@ -154,35 +154,95 @@ function modelConfig(session) {
   return session.configOptions?.find((option) => option.type === "select" && option.category === "model");
 }
 
+function thoughtConfig(configOptions) {
+  if (!Array.isArray(configOptions)) return undefined;
+  return configOptions.find((option) => option.type === "select" && option.category === "thought_level");
+}
+
+function flattenSelectOptions(options) {
+  return (options ?? []).flatMap((option) => (Array.isArray(option?.options) ? option.options : [option]));
+}
+
 export function qoderModels(session) {
   const config = modelConfig(session);
   const reported = config
-    ? (config.options ?? []).flatMap((option) => Array.isArray(option.options) ? option.options : [option])
-        .map((option) => ({ id: option.value, name: option.name }))
-    : (session.models?.availableModels ?? []).map((option) => ({ id: option.modelId, name: option.name }));
+    ? flattenSelectOptions(config.options).map((option) => ({
+        id: option.value,
+        name: option.name,
+        description: option.description,
+      }))
+    : (session.models?.availableModels ?? []).map((option) => ({
+        id: option.modelId,
+        name: option.name,
+        description: option.description,
+      }));
   // Some ACP servers leave selection entirely to the CLI's configured default.
-  if (reported.length === 0) return [{ id: DEFAULT_MODEL, name: "Qoder default model" }];
+  if (reported.length === 0) return [{ id: DEFAULT_MODEL, name: "Qoder default model", reasoning: Boolean(thoughtConfig(session.configOptions)) }];
   const usable = reported.filter(({ id }) => typeof id === "string" && id.length > 0 && id.length <= 200 && !/[\s\x00-\x1f\x7f]/.test(id));
   if (usable.length === 0) throw new Error("Qoder returned no usable model IDs.");
-  return [...new Map(usable.map(({ id, name }) => [id, {
+  const hasExplicitReasoningMeta = usable.some(({ description }) => typeof description === "string" && /\breasoning\b/i.test(description));
+  const hasThoughtOption = Boolean(thoughtConfig(session.configOptions));
+  return [...new Map(usable.map(({ id, name, description }) => [id, {
     id,
     name: typeof name === "string" && name.trim() ? name.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160) : id,
+    reasoning: hasExplicitReasoningMeta
+      ? typeof description === "string" && /\breasoning\b/i.test(description)
+      : hasThoughtOption,
   }])).values()];
 }
 
 export async function selectQoderModel(client, session, id, signal) {
-  if (id === DEFAULT_MODEL) return;
+  if (id === DEFAULT_MODEL) return session.configOptions;
   if (!qoderModels(session).some((model) => model.id === id)) {
     throw new Error("This Qoder model is unavailable. Refresh model access in Settings.");
   }
   const config = modelConfig(session);
   if (config) {
     if (config.currentValue !== id) {
-      await client.request("session/set_config_option", { sessionId: session.sessionId, configId: config.id, value: id }, signal);
+      const updated = await client.request("session/set_config_option", { sessionId: session.sessionId, configId: config.id, value: id }, signal);
+      if (Array.isArray(updated?.configOptions)) return updated.configOptions;
     }
-  } else if (session.models?.currentModelId !== id) {
+    return session.configOptions;
+  }
+  if (session.models?.currentModelId !== id) {
     await client.request("session/set_model", { sessionId: session.sessionId, modelId: id }, signal);
   }
+  return session.configOptions;
+}
+
+const THOUGHT_LEVEL_PREFERENCES = {
+  off: ["none", "off"],
+  minimal: ["minimal", "low", "none", "medium", "high"],
+  low: ["low", "minimal", "medium", "high"],
+  medium: ["medium", "low", "high", "xhigh", "max"],
+  high: ["high", "xhigh", "max", "medium", "low"],
+  xhigh: ["xhigh", "max", "high", "medium"],
+};
+
+export function resolveQoderThoughtLevel(options, reasoning) {
+  const values = flattenSelectOptions(options)
+    .map((option) => (typeof option === "string" ? option : option?.value))
+    .filter((value) => typeof value === "string" && value.trim().length > 0);
+  if (values.length === 0) return undefined;
+  const byLower = new Map(values.map((value) => [value.toLowerCase(), value]));
+  const key = typeof reasoning === "string" && reasoning in THOUGHT_LEVEL_PREFERENCES ? reasoning : "off";
+  for (const candidate of THOUGHT_LEVEL_PREFERENCES[key]) {
+    const matched = byLower.get(candidate);
+    if (matched) return matched;
+  }
+  return undefined;
+}
+
+export async function selectQoderThinking(client, session, configOptions, reasoning, signal) {
+  const thought = thoughtConfig(configOptions ?? session.configOptions);
+  if (!thought) return;
+  const target = resolveQoderThoughtLevel(thought.options, reasoning);
+  if (!target || target === thought.currentValue) return;
+  await client.request("session/set_config_option", {
+    sessionId: session.sessionId,
+    configId: thought.id,
+    value: target,
+  }, signal);
 }
 
 export function permissionChoice(params) {

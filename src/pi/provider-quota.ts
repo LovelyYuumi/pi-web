@@ -993,7 +993,7 @@ export class ProviderQuotaManager {
     } else {
       token = await this.providerAuth.resolveProviderBearerToken(provider.id);
       if (!token) {
-        if (provider.id === "openai-codex" || provider.id === "openai") {
+        if (provider.id === "openai-codex" || (provider.id === "openai" && provider.authType === "oauth")) {
           const localFallback = this.tryLocalCodexFallback();
           if (localFallback) {
             return provider.id === "openai" ? { ...localFallback, label: "OpenAI (Codex)" } : localFallback;
@@ -1385,11 +1385,12 @@ export class ProviderQuotaManager {
           supportsOAuth: true
         });
       }
+      const hasCodexInReady = readyProviders.some((q) => q.id === "openai-codex");
       const entries = await Promise.all(
         readyProviders.map((p) => {
           const baseUsage = usageMap.get(p.id);
           const mergedUsage =
-            p.id === "openai" && p.authType === "oauth"
+            p.id === "openai" && p.authType === "oauth" && !hasCodexInReady
               ? mergeLocalUsage(baseUsage, usageMap.get("openai-codex"))
               : baseUsage;
           return this.resolveProviderQuota(p, mergedUsage, forceRefresh);
@@ -1408,7 +1409,9 @@ export class ProviderQuotaManager {
           liveCodex.localUsage = mergeLocalUsage(liveCodex.localUsage, extraOpenAiLive.localUsage);
           live = live.filter((e) => e.providerId !== "openai");
         }
-        const redundantOpenAiLocal = localOnly.find((e) => e.providerId === "openai");
+        const redundantOpenAiLocal = localOnly.find(
+          (e) => e.providerId === "openai" && e.authType === "oauth"
+        );
         if (redundantOpenAiLocal) {
           liveCodex.localUsage = mergeLocalUsage(liveCodex.localUsage, redundantOpenAiLocal.localUsage);
           localOnly = localOnly.filter((e) => e.providerId !== "openai");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
+import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
 import type {
   CustomProviderModelInput,
   ModelConfigPayload,
@@ -85,6 +85,8 @@ function authMethodBadge(p: ProviderStatusInfo): string {
       return uiText("环境变量");
     case "models_json":
       return "models.json";
+    case "extension":
+      return uiText("扩展接入");
     default:
       return uiText("已就绪");
   }
@@ -288,11 +290,20 @@ export function ModelsPanel({
         <SettingRow
           label={uiText("新会话默认模型")}
           keyName="defaultModel"
-          description={
-            draftDefaultProvider && draftDefaultModel
-              ? `${draftDefaultProvider}/${draftDefaultModel}`
-              : uiText("未固定默认模型（由 Pi 自动选择）")
-          }
+          description={(() => {
+            if (!draftDefaultProvider || !draftDefaultModel) {
+              return uiText("未固定默认模型（由 Pi 自动选择）");
+            }
+            const matchedDefault = availableModels.find(
+              (m) =>
+                m.provider.toLowerCase() === draftDefaultProvider.toLowerCase() &&
+                m.id.toLowerCase() === draftDefaultModel.toLowerCase()
+            );
+            if (matchedDefault && matchedDefault.name.trim()) {
+              return `${matchedDefault.name} · ${matchedDefault.provider}`;
+            }
+            return `${draftDefaultProvider}/${draftDefaultModel}`;
+          })()}
           badge={
             saveFeedback ? (
               <span class="settings-inline-saved" role="status">
@@ -339,17 +350,62 @@ export function ModelsPanel({
             draftEnabled.length > 0 ? (
               <div class="enabled-order-list" style={{ width: "100%" }}>
                 {draftEnabled.map((pattern, idx) => {
-                  const isPatternDefault =
+                  const normalizedPattern = stripThinkingSuffix(pattern);
+                  const thinkingSuffix = pattern.slice(normalizedPattern.length);
+                  const matchedModel = availableModels.find(
+                    (m) => modelKey(m).toLowerCase() === normalizedPattern.toLowerCase()
+                  );
+                  const displayName = matchedModel?.name?.trim() || pattern;
+                  const slashIdx = !/[*?]/.test(normalizedPattern) ? normalizedPattern.indexOf("/") : -1;
+                  const targetProvider = matchedModel?.provider ?? (slashIdx > 0 ? normalizedPattern.slice(0, slashIdx) : "");
+                  const targetModelId = matchedModel?.id ?? (slashIdx > 0 ? normalizedPattern.slice(slashIdx + 1) : "");
+                  const canSetDefault = Boolean(targetProvider && targetModelId);
+                  const isPatternDefault = Boolean(
+                    canSetDefault &&
                     draftDefaultProvider &&
                     draftDefaultModel &&
-                    pattern.toLowerCase() === `${draftDefaultProvider}/${draftDefaultModel}`.toLowerCase();
+                    draftDefaultProvider.toLowerCase() === targetProvider.toLowerCase() &&
+                    draftDefaultModel.toLowerCase() === targetModelId.toLowerCase()
+                  );
                   return (
                     <div key={`${pattern}-${idx}`} class="enabled-order-chip">
                       <span class="enabled-order-idx">{idx + 1}</span>
-                      <span class="enabled-order-label" data-tooltip={pattern}>
-                        {pattern}
+                      <span
+                        class={`enabled-order-label${matchedModel ? " is-resolved" : ""}`}
+                        data-tooltip={matchedModel ? `${displayName} (${pattern})` : pattern}
+                      >
+                        {matchedModel ? (
+                          <>
+                            <span class="enabled-order-name">{displayName}</span>
+                            <span class="enabled-order-meta">
+                              {matchedModel.provider}
+                              {thinkingSuffix ? thinkingSuffix : ""}
+                            </span>
+                          </>
+                        ) : (
+                          pattern
+                        )}
                       </span>
-                      {isPatternDefault ? <span class="primary-badge">{uiText("默认")}</span> : null}
+                      {canSetDefault ? (
+                        <button
+                          type="button"
+                          class={`btn-ghost-sm${isPatternDefault ? " is-default-star" : ""}`}
+                          onClick={() => {
+                            if (isPatternDefault) {
+                              setDraftDefaultProvider("");
+                              setDraftDefaultModel("");
+                            } else {
+                              setDraftDefaultProvider(targetProvider);
+                              setDraftDefaultModel(targetModelId);
+                            }
+                          }}
+                          data-tooltip={isPatternDefault ? uiText("取消启动默认模型") : uiText("设为新建会话默认模型")}
+                          aria-pressed={isPatternDefault}
+                        >
+                          <StarIcon size={12} filled={isPatternDefault} />
+                          <span>{isPatternDefault ? uiText("默认") : uiText("设为默认")}</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         class="tree-action-btn"
@@ -363,7 +419,7 @@ export function ModelsPanel({
                           })
                         }
                         data-tooltip={uiText("置顶到第一位")}
-                        aria-label={uiText("将 {0} 置顶到第一位", pattern)}
+                        aria-label={uiText("将 {0} 置顶到第一位", displayName)}
                       >
                         <ArrowUpToLineIcon size={12} />
                       </button>
@@ -396,6 +452,7 @@ export function ModelsPanel({
                             return copy;
                           })
                         }
+                        data-tooltip={uiText("下移")}
                         aria-label={uiText("下移")}
                       >
                         <ArrowDownIcon size={12} />
@@ -404,7 +461,8 @@ export function ModelsPanel({
                         type="button"
                         class="tree-action-btn"
                         onClick={() => setDraftEnabled((prev) => prev.filter((_, i) => i !== idx))}
-                        aria-label={uiText("移除 {0}", pattern)}
+                        data-tooltip={uiText("移除 {0}", displayName)}
+                        aria-label={uiText("移除 {0}", displayName)}
                       >
                         <CloseIcon size={11} />
                       </button>
@@ -509,7 +567,10 @@ export function ModelsPanel({
                     {expanded &&
                       items.map((m) => {
                         const checked = scopedKeySet.has(modelKey(m).toLowerCase());
-                        const isDefault = draftDefaultProvider === m.provider && draftDefaultModel === m.id;
+                        const isDefault =
+                          Boolean(draftDefaultProvider && draftDefaultModel) &&
+                          draftDefaultProvider.toLowerCase() === m.provider.toLowerCase() &&
+                          draftDefaultModel.toLowerCase() === m.id.toLowerCase();
                         return (
                           <div key={modelKey(m)} class={`settings-model-row ${checked ? "is-checked" : ""}`}>
                             <label class="settings-model-checklabel">
@@ -698,6 +759,17 @@ function formatProviderReason(reason?: string): string | undefined {
     }
   };
 
+  const handleStartAccountLogin = async (providerId: string) => {
+    setErrMsg("");
+    setFlowInput("");
+    try {
+      const res = await startProviderLoginFlow(providerId);
+      setLoginFlow(res.flow);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
+    }
+  };
+
   return (
     <div class="cfg-panel-inner">
       {errMsg ? (
@@ -878,21 +950,44 @@ function formatProviderReason(reason?: string): string | undefined {
                       {p.baseUrl ? ` · ${p.baseUrl}` : ""}
                     </div>
                     <InlineProviderQuota
-                      entry={quotaByProvider.get(p.id) ?? (p.id === "openai" ? quotaByProvider.get("openai-codex") : undefined)}
+                      entry={
+                        quotaByProvider.get(p.id) ??
+                        (p.id === "openai" && p.authType === "oauth" ? quotaByProvider.get("openai-codex") : undefined)
+                      }
                     />
                   </div>
                   <div class="cfg-row-actions">
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      onClick={() => {
-                        setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
-                        setApiKeyValue("");
-                      }}
-                    >
-                      {uiText("更新 Key")}
-                    </button>
-                    {p.authType !== "models_json" && p.authType !== "environment" ? (
+                    {p.authType === "oauth" && p.supportsOAuth ? (
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onClick={() => void handleStartAccountLogin(p.id)}
+                      >
+                        {uiText("重新登录")}
+                      </button>
+                    ) : null}
+                    {p.authType !== "oauth" && p.authType !== "extension" && p.supportsOAuth ? (
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onClick={() => void handleStartAccountLogin(p.id)}
+                      >
+                        {uiText("账号登录")}
+                      </button>
+                    ) : null}
+                    {p.authType !== "extension" && p.authType !== "oauth" ? (
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onClick={() => {
+                          setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
+                          setApiKeyValue("");
+                        }}
+                      >
+                        {uiText("更新 Key")}
+                      </button>
+                    ) : null}
+                    {p.authType !== "models_json" && p.authType !== "environment" && p.authType !== "extension" ? (
                       <button
                         type="button"
                         class="btn-ghost-sm danger"
@@ -989,16 +1084,7 @@ function formatProviderReason(reason?: string): string | undefined {
                       <button
                         type="button"
                         class="btn-secondary"
-                        onClick={async () => {
-                          setErrMsg("");
-                          setFlowInput("");
-                          try {
-                            const res = await startProviderLoginFlow(p.id);
-                            setLoginFlow(res.flow);
-                          } catch (err) {
-                            setErrMsg(err instanceof Error ? err.message : uiText("启动登录流程失败"));
-                          }
-                        }}
+                        onClick={() => void handleStartAccountLogin(p.id)}
                       >
                         {uiText("账号登录")}
                       </button>

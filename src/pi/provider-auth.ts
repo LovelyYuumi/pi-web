@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import { openBrowserUrl } from "../platform/open-url.js";
 import { resolvePiInvocation } from "../platform/pi-spawn.js";
@@ -133,6 +134,58 @@ const POPULAR_PRIORITY = new Map(
   ].map((id, idx) => [id, idx])
 );
 
+const PROVIDER_ENV_VARS: Record<string, readonly string[]> = {
+  openai: ["OPENAI_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY"],
+  google: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  deepseek: ["DEEPSEEK_API_KEY"],
+  openrouter: ["OPENROUTER_API_KEY"],
+  groq: ["GROQ_API_KEY"],
+  xai: ["XAI_API_KEY"],
+  mistral: ["MISTRAL_API_KEY"],
+  "kimi-coding": ["KIMI_API_KEY", "MOONSHOT_API_KEY"],
+  moonshotai: ["MOONSHOT_API_KEY"],
+  "moonshotai-cn": ["MOONSHOT_API_KEY"],
+  minimax: ["MINIMAX_API_KEY"],
+  "minimax-cn": ["MINIMAX_API_KEY"],
+  zai: ["ZAI_API_KEY"],
+  "zai-coding-cn": ["ZAI_API_KEY"],
+  together: ["TOGETHER_API_KEY"],
+  fireworks: ["FIREWORKS_API_KEY"],
+  cerebras: ["CEREBRAS_API_KEY"],
+  huggingface: ["HF_TOKEN", "HUGGINGFACE_HUB_TOKEN"],
+  nvidia: ["NVIDIA_API_KEY"],
+  azure: ["AZURE_OPENAI_API_KEY"],
+  "github-copilot": ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
+  "qwen-token-plan": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-cn": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-individual": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-individual-cn": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"]
+};
+
+function readStoredAuthProviderIds(agentDir: string): Set<string> {
+  const out = new Set<string>();
+  const authPath = path.join(agentDir, "auth.json");
+  if (!existsSync(authPath)) return out;
+  try {
+    const parsed = JSON.parse(readFileSync(authPath, "utf8")) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const key of Object.keys(parsed as Record<string, unknown>)) {
+        out.add(key);
+      }
+    }
+  } catch {
+    // ignore malformed auth.json
+  }
+  return out;
+}
+
+function hasEnvCredentialForProvider(providerId: string): boolean {
+  const vars = PROVIDER_ENV_VARS[providerId];
+  if (!vars) return false;
+  return vars.some((name) => Boolean(process.env[name]?.trim()));
+}
+
 const VALID_PROVIDER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const ANSI_ESCAPE_RE = /(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-Z\\-_])/g;
 
@@ -179,13 +232,14 @@ interface ActiveFlowInternal {
   openedAuthUrl?: boolean;
   openingAuthUrl?: boolean;
   closed?: boolean;
+  exited?: boolean;
   urlOpenTimer?: NodeJS.Timeout;
   cleanupTimer?: NodeJS.Timeout;
 }
 
 /**
  * Wraps Pi CLI's official `pi auth` and `pi update --models` commands.
- * - Never reads `~/.pi/agent/auth.json` directly or returns credentials to browser.
+ * - Reads only top-level provider IDs from `~/.pi/agent/auth.json` (never inspects or returns credential values to browser).
  * - Caches `pi auth check` results briefly with immediate invalidation on changes.
  */
 export class ProviderAuthManager {
@@ -371,6 +425,7 @@ export class ProviderAuthManager {
       };
     }
 
+    const storedAuthIds = readStoredAuthProviderIds(this.getAgentDir());
     const results: ProviderStatusInfo[] = allIds.map((id) => {
       const check = statusMap!.get(id) ?? { status: "unknown" as const };
       const custom = customMap.get(id);
@@ -389,18 +444,26 @@ export class ProviderAuthManager {
             ? "ready"
             : check.status;
 
+      const resolvedAuthType =
+        check.authType === "api_key" && !storedAuthIds.has(id)
+          ? custom?.hasApiKey
+            ? "models_json"
+            : hasEnvCredentialForProvider(id) || isBuiltin
+              ? "environment"
+              : "api_key"
+          : check.authType ||
+            (custom?.hasApiKey
+              ? "models_json"
+              : isRuntimeAvailable && check.status !== "ready"
+                ? "extension"
+                : undefined);
+
       return {
         id,
         label: custom?.name || PROVIDER_LABELS[id] || id,
         source: isBuiltin && custom ? "both" : custom ? "custom" : "builtin",
         status: effectiveStatus,
-        authType:
-          check.authType ||
-          (custom?.hasApiKey
-            ? "models_json"
-            : isRuntimeAvailable && check.status !== "ready"
-              ? "extension"
-              : undefined),
+        authType: resolvedAuthType,
         reason: check.reason,
         modelCount,
         supportsOAuth: OAUTH_CAPABLE_PROVIDERS.has(id),
@@ -647,7 +710,8 @@ export class ProviderAuthManager {
     pty.onData((chunk) => processChunk(chunk.toString("utf8")));
 
     pty.onError((err) => {
-      if (flow.closed) return;
+      if (flow.closed || flow.exited) return;
+      flow.exited = true;
       clearTimeout(timer);
       if (flow.urlOpenTimer) {
         clearTimeout(flow.urlOpenTimer);
@@ -659,23 +723,32 @@ export class ProviderAuthManager {
     });
 
     pty.onExit((code) => {
-      if (flow.closed) return;
+      if (flow.closed || flow.exited) return;
+      flow.exited = true;
       clearTimeout(timer);
       if (flow.urlOpenTimer) {
         clearTimeout(flow.urlOpenTimer);
         flow.urlOpenTimer = undefined;
       }
-      if (state.status === "cancelled") {
+      if (state.status === "cancelled" || state.status === "failed") {
         scheduleCleanup();
         return;
       }
       if (code === 0) {
-        state.status = "completed";
         state.promptMessage = undefined;
         this.invalidateCache();
         if (onCompleted) {
-          void Promise.resolve(onCompleted()).catch(() => {});
+          void Promise.resolve(onCompleted())
+            .catch(() => {})
+            .finally(() => {
+              if (!flow.closed && state.status !== "cancelled" && state.status !== "failed") {
+                state.status = "completed";
+              }
+              if (!flow.closed) scheduleCleanup();
+            });
+          return;
         }
+        state.status = "completed";
       } else {
         state.status = "failed";
         if (!state.error) {
@@ -699,7 +772,7 @@ export class ProviderAuthManager {
     if (!flow) {
       throw new Error("找不到进行中的登录流程");
     }
-    if (flow.state.status !== "running" && flow.state.status !== "waiting_input") {
+    if (flow.exited || (flow.state.status !== "running" && flow.state.status !== "waiting_input")) {
       throw new Error("该登录流程已结束");
     }
     const clean = value.replace(/[\r\n]/g, "");

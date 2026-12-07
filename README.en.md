@@ -169,7 +169,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.10.0** adds conversation text search that jumps to matching turns, file line references, and line comments on diffs. Reloading the current tab restores unsent text. Settings share a consistent layout and dropdown component. Long conversations and source files render around the reading position, and thinking summaries stream as deltas. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
+**v0.14.0** introduces a non-intrusive First-Run Zero-Model Onboarding stage (in-place sign-in for OpenAI Codex, Google Antigravity, Qoder, Claude / GitHub Copilot, plus collapsible API key & custom OpenAI-compatible setup with cross-platform CLI and local subscription detection), refines the minimalist empty chat hero and borderless duotone folder sidebar with right-placed hover-intent tooltips, and fixes OAuth completion races, env-key classification, quick default-model toggling in `enabledModels`, and the `⌘K` tab bar layout. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

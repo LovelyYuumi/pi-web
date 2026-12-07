@@ -17,6 +17,7 @@ interface TurnListProps {
   cwd: string;
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   sessionView: SessionViewStore;
+  emptySlot?: ComponentChildren;
   overviewSlot?: ComponentChildren;
   hasExpandedOverview?: boolean;
   cancellingSubagentId?: string | null;
@@ -78,6 +79,7 @@ export function TurnList({
   cwd,
   projectFolders,
   sessionView,
+  emptySlot,
   overviewSlot,
   hasExpandedOverview = false,
   cancellingSubagentId,
@@ -432,16 +434,15 @@ export function TurnList({
       >
         <div class="feed-column">
           {turns.length === 0 ? (
-            <section class="empty-hero" aria-labelledby="workspace-title">
-              <h1 id="workspace-title" class="empty-hero-title">
-                {emptyPromptBefore}
-                <span data-tooltip={cwd}>{projectName}</span>
-                {emptyPromptAfter}
-              </h1>
-              <p class="empty-hero-sub">
-                {uiText("描述任务，Pi 会读代码、改文件、跑命令。所有改动都可以在工作台里核对和撤销。")}
-              </p>
-            </section>
+            emptySlot ?? (
+              <section class="empty-hero" aria-labelledby="workspace-title">
+                <h1 id="workspace-title" class="empty-hero-title">
+                  {emptyPromptBefore}
+                  <span class="empty-hero-project" data-tooltip={cwd}>{projectName}</span>
+                  {emptyPromptAfter}
+                </h1>
+              </section>
+            )
           ) : (
             turns.map((turn, idx) => deferHistory && idx < deferCutoff && !hydrated.has(turn.id) ? (
               <article key={sessionKey + ":" + turn.id} tabIndex={-1} class="turn-card turn-deferred turn-summary"

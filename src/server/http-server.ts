@@ -237,7 +237,10 @@ export class PiWebHttpServer {
     });
     if (!options.runtimes.options.offline) {
       try {
-        if (this.agents.needsQoderExtensionUpdate()) this.agents.updateInstalledQoder();
+        if (this.agents.needsQoderExtensionUpdate()) {
+          this.agents.updateInstalledQoder();
+          this.agents.refreshQoderModelsSilently();
+        }
       } catch {
         console.warn("无法更新 Pi Studio 管理的 Qoder 扩展，可在第三方 Agent 设置中重试。");
       }

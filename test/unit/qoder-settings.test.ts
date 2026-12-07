@@ -19,7 +19,7 @@ import {
   readQoderPermissionMode,
   writeQoderPermissionMode
 } from "../../extensions/qoder/settings.mjs";
-import { permissionChoice } from "../../extensions/qoder/acp.mjs";
+import { permissionChoice, qoderModels, resolveQoderThoughtLevel } from "../../extensions/qoder/acp.mjs";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -161,5 +161,58 @@ describe("universal ACP & Qoder permission settings", () => {
       allowAlways: "always",
       deny: "reject"
     });
+  });
+
+  it("detects per-model Qoder reasoning support and maps Pi thinking levels to advertised thought_level options", () => {
+    const models = qoderModels({
+      configOptions: [
+        {
+          type: "select",
+          id: "model",
+          category: "model",
+          options: [
+            { value: "auto", name: "Auto (default)", description: "Vision · 0.30x Credit" },
+            { value: "smodel", name: "Sonus", description: "Reasoning · Vision · New · 8.00x Credit" },
+            { value: "fast", name: "Fast", description: "Vision · 0.60x Credit" },
+            { value: "dmodel", name: "DeepSeek-V4-Pro", description: "Reasoning · Vision" }
+          ]
+        },
+        {
+          type: "select",
+          id: "reasoning_effort",
+          category: "thought_level",
+          currentValue: "high",
+          options: [{ value: "high", name: "High" }, { value: "max", name: "Max" }, { value: "none", name: "None" }]
+        }
+      ]
+    });
+    expect(models).toEqual([
+      { id: "auto", name: "Auto (default)", reasoning: false },
+      { id: "smodel", name: "Sonus", reasoning: true },
+      { id: "fast", name: "Fast", reasoning: false },
+      { id: "dmodel", name: "DeepSeek-V4-Pro", reasoning: true }
+    ]);
+
+    const sixLevels = [
+      { value: "xhigh" }, { value: "high" }, { value: "low" }, { value: "max" }, { value: "medium" }, { value: "none" }
+    ];
+    expect(resolveQoderThoughtLevel(sixLevels, undefined)).toBe("none");
+    expect(resolveQoderThoughtLevel(sixLevels, "off")).toBe("none");
+    expect(resolveQoderThoughtLevel(sixLevels, "minimal")).toBe("low");
+    expect(resolveQoderThoughtLevel(sixLevels, "low")).toBe("low");
+    expect(resolveQoderThoughtLevel(sixLevels, "medium")).toBe("medium");
+    expect(resolveQoderThoughtLevel(sixLevels, "high")).toBe("high");
+    expect(resolveQoderThoughtLevel(sixLevels, "xhigh")).toBe("xhigh");
+
+    const threeLevels = [{ value: "high" }, { value: "max" }, { value: "none" }];
+    expect(resolveQoderThoughtLevel(threeLevels, undefined)).toBe("none");
+    expect(resolveQoderThoughtLevel(threeLevels, "low")).toBe("high");
+    expect(resolveQoderThoughtLevel(threeLevels, "high")).toBe("high");
+    expect(resolveQoderThoughtLevel(threeLevels, "xhigh")).toBe("max");
+
+    const qwenLevels = [{ value: "xhigh" }, { value: "high" }, { value: "low" }, { value: "none" }];
+    expect(resolveQoderThoughtLevel(qwenLevels, "medium")).toBe("low");
+    expect(resolveQoderThoughtLevel(qwenLevels, "high")).toBe("high");
+    expect(resolveQoderThoughtLevel(qwenLevels, "xhigh")).toBe("xhigh");
   });
 });

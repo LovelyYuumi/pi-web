@@ -6,7 +6,7 @@ export function modelKey(model: Pick<SafeModelInfo, "provider" | "id">): string 
   return `${model.provider}/${model.id}`;
 }
 
-function stripThinkingSuffix(rawPattern: string): string {
+export function stripThinkingSuffix(rawPattern: string): string {
   return rawPattern.trim().replace(THINKING_SUFFIX_RE, "").trim();
 }
 

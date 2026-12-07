@@ -1,27 +1,7 @@
 /**
- * Visual helpers for the sidebar project & session hierarchy:
- * - Deterministic architectural mineral tone (0..5) + crisp 1-char monogram for projects
+ * Visual helpers for the sidebar session hierarchy:
  * - Leading slash-command / skill prefix extraction for clean session titles
  */
-
-const TONE_COUNT = 6;
-
-export function projectAccentTone(projectId: string, name: string): number {
-  const seed = name.trim().toLowerCase() || projectId;
-  let hash = 5381;
-  for (let i = 0; i < seed.length; i++) {
-    hash = ((hash << 5) + hash + seed.charCodeAt(i)) | 0;
-  }
-  return Math.abs(hash) % TONE_COUNT;
-}
-
-export function projectMonogram(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "P";
-  const match = trimmed.match(/[\p{L}\p{N}]/u);
-  const ch = match ? match[0] : Array.from(trimmed)[0] ?? "P";
-  return ch.toLocaleUpperCase();
-}
 
 export interface ParsedSessionTitle {
   badges: string[];

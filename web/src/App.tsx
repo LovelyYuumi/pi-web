@@ -28,10 +28,11 @@ import type {
 import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
+import { ModelOnboardingStage } from "./components/ModelOnboardingStage";
 import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
-import { AlertIcon, ArchiveIcon, CheckIcon, ClockIcon, CloseIcon, FileCodeIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
+import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
@@ -366,6 +367,27 @@ export function App() {
   const [configRevision, setConfigRevision] = useState(0);
   const [lastConfigResource, setLastConfigResource] = useState<string | undefined>();
   const [globalAvailableModels, setGlobalAvailableModels] = useState<SafeModelInfo[]>([]);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem("pi-studio:onboarding-dismissed:v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const dismissOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+    try {
+      sessionStorage.setItem("pi-studio:onboarding-dismissed:v1", "1");
+    } catch { /* optional */ }
+  }, []);
+  const reopenOnboarding = useCallback(() => {
+    setOnboardingDismissed(false);
+    try {
+      sessionStorage.removeItem("pi-studio:onboarding-dismissed:v1");
+    } catch { /* optional */ }
+  }, []);
+  const wasShowingOnboardingRef = useRef(false);
+  const activeSessionKeyForOnboardingRef = useRef("");
   const [subagentUpdateSeq, setSubagentUpdateSeq] = useState(0);
   const [cancellingSubagentId, setCancellingSubagentId] = useState<string | null>(null);
   const openConfigPanel = useCallback((panel: ConfigPanelId, trigger?: HTMLElement) => {
@@ -1172,6 +1194,60 @@ export function App() {
     if (payload) apply(payload);
     else void fetchModelConfig().then(apply).catch(() => {});
   }, [setSnapshot]);
+
+  const handleOnboardingModelsReady = useCallback(async (): Promise<boolean> => {
+    let foundModels = false;
+    try {
+      const cfg = await fetchModelConfig(true);
+      syncModelConfig(cfg);
+      if (cfg.availableModels.length > 0) foundModels = true;
+    } catch { /* ignore */ }
+    const sk = activeSessionKeyForOnboardingRef.current;
+    if (sk) {
+      try {
+        const nextSnap = await fetchSessionSnapshot(sk);
+        acceptSessionSnapshot(nextSnap.snapshot);
+        if (nextSnap.snapshot.availableModels.length > 0) foundModels = true;
+      } catch { /* ignore */ }
+    }
+    if (foundModels) {
+      void refreshQuotas(true);
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(".composer-editor[contenteditable='true']")?.focus();
+      });
+    }
+    return foundModels;
+  }, [syncModelConfig, acceptSessionSnapshot, refreshQuotas]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const hasRealModel = Boolean(
+      snapshot.model &&
+      snapshot.model.id &&
+      snapshot.model.id !== "unknown" &&
+      snapshot.model.provider &&
+      snapshot.model.provider !== "unknown"
+    );
+    const hasZero =
+      snapshot.processState === "ready" &&
+      snapshot.availableModels.length === 0 &&
+      !hasRealModel &&
+      globalAvailableModels.length === 0;
+    const showing =
+      hasZero &&
+      !onboardingDismissed &&
+      snapshot.turns.length === 0 &&
+      !snapshot.tuiTerminalId;
+    if (showing) {
+      wasShowingOnboardingRef.current = true;
+    } else if (wasShowingOnboardingRef.current && !hasZero && snapshot.processState === "ready") {
+      wasShowingOnboardingRef.current = false;
+      void refreshQuotas(true);
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(".composer-editor[contenteditable='true']")?.focus();
+      });
+    }
+  }, [snapshot, globalAvailableModels, onboardingDismissed, refreshQuotas]);
 
   useEffect(() => {
     if (authState !== "authenticated" || serviceStopped) return;
@@ -2589,7 +2665,27 @@ export function App() {
         />
       ) : null}
 
-      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId ? " is-empty-hero" : ""}`}>
+      {(() => {
+        activeSessionKeyForOnboardingRef.current = snapshot.sessionKey;
+        const hasRealSnapshotModel = Boolean(
+          snapshot.model &&
+          snapshot.model.id &&
+          snapshot.model.id !== "unknown" &&
+          snapshot.model.provider &&
+          snapshot.model.provider !== "unknown"
+        );
+        const hasZeroModels =
+          snapshot.processState === "ready" &&
+          snapshot.availableModels.length === 0 &&
+          !hasRealSnapshotModel &&
+          globalAvailableModels.length === 0;
+        const showModelOnboarding =
+          hasZeroModels &&
+          !onboardingDismissed &&
+          snapshot.turns.length === 0 &&
+          !snapshot.tuiTerminalId;
+        return (
+      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding ? " is-empty-hero" : ""}`}>
         <HeaderBar
           key={snapshot.sessionKey}
           project={currentProject}
@@ -2785,6 +2881,16 @@ export function App() {
           cwd={snapshot.cwd}
           projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
+          emptySlot={showModelOnboarding ? (
+            <ModelOnboardingStage
+              projectName={currentProject?.name || snapshot.projectName}
+              quotas={quotas}
+              onModelsReady={handleOnboardingModelsReady}
+              onDismiss={dismissOnboarding}
+              onOpenFullProviders={() => openConfigPanel("providers")}
+              onNotify={pushToast}
+            />
+          ) : undefined}
           hasExpandedOverview={showFloatingOverview && !overviewHidden}
           overviewSlot={showFloatingOverview ? (
             <SessionOverviewCard
@@ -3018,73 +3124,21 @@ export function App() {
             }
           }}
           onOpenModelSettings={() => openConfigPanel("models")}
+          onOpenOnboarding={hasZeroModels ? () => {
+            if (showModelOnboarding) {
+              document.querySelector<HTMLElement>(".onboard-stage")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            } else if (snapshot.turns.length === 0 && !snapshot.tuiTerminalId) {
+              reopenOnboarding();
+            } else {
+              openConfigPanel("providers");
+            }
+          } : undefined}
           onPreviewImages={openImageLightbox}
-          emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId}
+          emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding}
         />
-
-        {snapshot.turns.length === 0 && !snapshot.tuiTerminalId ? (() => {
-          const projectSessions = sessionsByProject[currentProjectId] || [];
-          const recentOther = projectSessions.find((s) =>
-            snapshot.sessionFile ? s.filePath !== snapshot.sessionFile : s.activeSessionKey !== snapshot.sessionKey
-          );
-          const injectStarter = (text: string) => {
-            setExternalDraft({
-              sessionKey: snapshot.sessionKey,
-              text,
-              seq: ++draftSeqRef.current
-            });
-          };
-          return (
-            <div class="empty-hero-below">
-              <div class="empty-hero-below-inner">
-                <div class="hero-starters">
-                  <button
-                    type="button"
-                    class="hero-starter"
-                    onClick={() => injectStarter(uiText("请查看当前仓库的 Git 状态与改动，帮我审查代码质量与潜在风险。"))}
-                  >
-                    <span class="hero-starter-k"><GitBranchIcon size={13} />{uiText("审查改动")}</span>
-                    <span class="hero-starter-v">{uiText("检查当前分支的未提交变更")}</span>
-                  </button>
-                  {recentOther ? (
-                    <button
-                      type="button"
-                      class="hero-starter"
-                      onClick={() => void handleResumeSession(currentProjectId, recentOther)}
-                    >
-                      <span class="hero-starter-k"><ClockIcon size={13} />{uiText("继续上次")}</span>
-                      <span class="hero-starter-v">{recentOther.name || recentOther.firstMessage || uiText("未命名会话")}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      class="hero-starter"
-                      onClick={() => injectStarter(uiText("请快速浏览当前项目结构，总结核心模块、入口文件与构建命令。"))}
-                    >
-                      <span class="hero-starter-k"><FileCodeIcon size={13} />{uiText("了解项目")}</span>
-                      <span class="hero-starter-v">{uiText("梳理模块架构与关键入口")}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    class="hero-starter"
-                    onClick={() => injectStarter(uiText("请运行当前项目的类型检查与测试，如有失败请帮我定位原因。"))}
-                  >
-                    <span class="hero-starter-k"><FileCodeIcon size={13} />{uiText("检查构建")}</span>
-                    <span class="hero-starter-v">{uiText("运行类型检查与测试套件")}</span>
-                  </button>
-                </div>
-                <div class="hero-hints" aria-hidden="true">
-                  <span><kbd class="ui-kbd">{formatShortcutHint("command_palette")}</kbd>{uiText("命令面板")}</span>
-                  <span><kbd class="ui-kbd">@</kbd>{uiText("引用文件")}</span>
-                  <span><kbd class="ui-kbd">/</kbd>{uiText("斜杠命令")}</span>
-                  <span><kbd class="ui-kbd">↑</kbd>{uiText("上一条输入")}</span>
-                </div>
-              </div>
-            </div>
-          );
-        })() : null}
       </main>
+        );
+      })()}
 
       {workbenchOpen ? (
         <>

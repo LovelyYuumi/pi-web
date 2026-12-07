@@ -85,6 +85,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "piw --no-open"
           },
           {
+            title: "首次连接你的 AI 模型",
+            text: "如果本机尚未配置任何模型，空白对话首屏会自动呈现「连接你的第一个 AI 模型」引导页：你可以直接用已有的 OpenAI (ChatGPT 订阅)、Google Antigravity、Qoder、Claude 或 GitHub Copilot 账号一键原地登录，也可以展开下方表单粘贴常用 API Key 或自定义 OpenAI 兼容地址。任一方式接通后会自动切回对话，随时点「稍后配置」也能通过输入框的「连接模型」胶囊再次打开。"
+          },
+          {
             title: "写下一个具体任务",
             text: "点击侧栏的「新建会话」，在输入框说明目标。可以先试试「读一下 README，告诉我怎么启动这个项目、怎么运行测试。」"
           },
@@ -136,8 +140,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
-            title: "置顶会话、未读状态点、项目微标卡与拖拽排序",
-            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；展开的项目以微浮雕分组卡与 6 色矿物字母微标区分，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
+            title: "置顶会话、未读状态点、文件夹目录树与拖拽排序",
+            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；项目目录采用清爽无外框层级，以定制双色开合文件夹图标直观区分折叠/展开与当前工作区，子会话沿文件夹引导线清晰缩进对齐，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀；长标题悬停提示会柔和延迟并浮于侧栏外侧，避免遮挡下方条目。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
           },
           {
             title: "输入框 ↑/↓ 方向键翻阅历史输入",
@@ -309,6 +313,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "piw --no-open"
           },
           {
+            title: "Connect your first AI model",
+            text: "If no models are configured yet, the empty chat stage shows a quiet setup view right in place: sign in directly with an existing OpenAI (ChatGPT), Google Antigravity, Qoder, Claude, or GitHub Copilot account, or expand the inline bar to paste an API key or custom OpenAI-compatible Base URL. Once connected, Pi Studio switches back to chat automatically; choose Set up later anytime and reopen via the Connect model pill in the composer."
+          },
+          {
             title: "Give Pi a specific task",
             text: "Choose New chat in the sidebar and describe what you want to do. Try “Read the README and tell me how to start this project and run its tests.”"
           },
@@ -360,8 +368,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
-            title: "Pin conversations, unread dots, project workspace cards & smooth drag reordering",
-            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar. Expanded projects render as micro-elevated workspace cards with deterministic mineral monogram badges, hover-overlay quick actions that never truncate project names, and clean command micro-pills for leading `/goal` or `/skill:` titles. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
+            title: "Pin conversations, unread dots, folder tree & smooth drag reordering",
+            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar. Projects render as a clean borderless folder tree with custom duotone open/closed folder icons, deeper child session indentation aligned along a subtle guide hairline, hover-overlay quick actions that never truncate project names, clean command micro-pills for leading `/goal` or `/skill:` titles, and right-placed hover-intent tooltips that appear outside the sidebar without covering items below. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
           },
           {
             title: "Composer Up/Down prompt history navigation",

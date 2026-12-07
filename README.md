@@ -157,7 +157,7 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 ## 开发、测试与发布
 
-**v0.10.0** 新增正文搜索并跳转到命中轮次、文件行号引用和差异逐行批注。刷新可恢复当前标签页的文字草稿。统一了设置页排版与下拉菜单，长会话和大源码按阅读区域渲染，思考摘要按增量传输。内置 Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
+**v0.14.0** 新增新用户零模型首屏直连引导（支持 OpenAI Codex、Google Antigravity、Qoder、Claude / Copilot 原地登录与常用 API Key / 自定义兼容接口，并自动探测本机订阅与跨平台 CLI），提纯极简空对话首屏与无外框双色文件夹侧栏目录树，外置右侧防误触悬浮提示，并修复 OAuth 完成竞态、环境变量认证区分、`enabledModels` 一键设默认与 `⌘K` 分类栏布局。内置 Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
 
 ```sh
 npm ci

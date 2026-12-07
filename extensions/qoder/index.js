@@ -1,6 +1,6 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { permissionChoice, QoderAcp, QoderAuthRequired, qoderModels, selectQoderModel } from "./acp.mjs";
+import { permissionChoice, QoderAcp, QoderAuthRequired, qoderModels, selectQoderModel, selectQoderThinking } from "./acp.mjs";
 import { findQoder, launchQoderLogin, QODER_MARKER, QODER_PROVIDER } from "./cli.mjs";
 import { readQoderPermissionMode } from "./settings.mjs";
 import { qoderWebMcpServers } from "./web-tools.mjs";
@@ -16,14 +16,14 @@ function availableCommand() {
 }
 
 function modelCatalog(session, images) {
-  return qoderModels(session).map(({ id, name }) => ({
+  return qoderModels(session).map(({ id, name, reasoning }) => ({
     id,
     name,
     provider: QODER_PROVIDER,
     api: API,
     baseUrl: "http://127.0.0.1",
     input: images ? ["text", "image"] : ["text"],
-    reasoning: false,
+    reasoning: Boolean(reasoning),
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     // ACP does not provide context limits or prices in its model list.
     contextWindow: 128_000,
@@ -148,7 +148,10 @@ function runCompletion(model, context, options, extensionContext, events) {
         return servers;
       });
       sessionId = session.sessionId;
-      await selectQoderModel(client, session, model.id, signal);
+      const configOptions = await selectQoderModel(client, session, model.id, signal);
+      if (model.reasoning) {
+        await selectQoderThinking(client, session, configOptions, options?.reasoning, signal);
+      }
       const initial = { sessionId, prompt: promptFor(context.messages, images) };
       const payload = (await options?.onPayload?.(initial, model)) ?? initial;
       await options?.onResponse?.({ status: 200, headers: {} }, model);
@@ -219,7 +222,7 @@ export default function qoderExtension(pi) {
       if (context.credential?.type !== "oauth" || context.credential.access !== QODER_MARKER) return;
       const discovered = await discoverModels(availableCommand(), getAgentDir(), context.signal);
       await context.publish({
-        persist: { models: discovered, checkedAt: Date.now() },
+        persist: { catalogVersion: 2, models: discovered, checkedAt: Date.now() },
         update: () => { models = discovered; },
       });
     },

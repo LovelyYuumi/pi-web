@@ -4,6 +4,26 @@
 
 ## 未发布
 
+## [0.14.0] - 2026-12-07
+
+### 新增
+
+- **新用户首次零模型首屏直连引导（[`ModelOnboardingStage`](web/src/components/ModelOnboardingStage.tsx)）**：当检测到本机尚无可用模型（同时过滤 Pi 1.8.0 空目录时的 `unknown` 占位模型）时，空白对话首屏自动呈现清爽非侵入式接入舞台，聚合 OpenAI (Codex)、Google Antigravity、Qoder 与 Claude / GitHub Copilot 一键原地登录（自动探测本机 Codex 订阅、Antigravity 扩展与 Qoder CLI 安装态，并在缺少 PTY 后端时自动切至自定义接口），以及可折叠的常用供应商 API Key 与自定义 OpenAI 兼容接口配置；任一渠道接通后自动刷新模型并切回对话聚焦输入框，点击「稍后配置」后仍可通过输入框的「连接模型」胶囊随时唤回。
+
+### 改进
+
+- **空对话首屏极简提纯、输入框精简重塑与项目名视觉强调**：移除空对话首屏多余的副标题、3 张模板起步卡与底部快捷键提示行（[`TurnList.tsx`](web/src/components/TurnList.tsx)、[`App.tsx`](web/src/App.tsx)），修复标题与输入框间距过大的问题使其紧凑居中（[`conversation.css`](web/src/styles/conversation.css)）；项目名采用主题强调色等宽胶囊（`.empty-hero-project`）与周围文字自然区隔；将输入框底部「图片 / 文本文件 / 斜杠命令 / 生成图片」4 个散落入口收拢为单个圆形 `+` 弹出菜单（[`Composer.tsx`](web/src/components/Composer.tsx)），ACP 模型下隐藏不可交互的灰态 `标准（ACP）` 按钮、空会话 `0%` 时自动隐藏上下文圆环，并升级输入框圆角比例、多层立体阴影、主题色聚焦光晕与圆形发送按钮质感（[`composer.css`](web/src/styles/composer.css)）。
+- **侧栏无外框文件夹目录树、缩进层级与隐藏冗余拖动图标**：移除项目外层卡片边框、字母微标及桌面悬停占位的 6 点拖动握把图标（保留桌面整行指针丝滑直拖、触屏紧凑握把与键盘 `:focus-visible` 抓取排序无障碍支持）；新增定制双色开合文件夹图标（[`ProjectFolderIcon`](web/src/components/Icons.tsx)）替代展开/折叠箭头；重建项目与子会话的水平缩进层级（引导细线对齐文件夹图标中轴，子会话标题相对项目名加深 20px 缩进且选中/未选中零横向跳动），当前会话改为清爽浮雕白底胶囊。
+- **侧栏悬浮提示（Tooltip）右侧外置与防误触延迟**：[`TooltipLayer`](web/src/components/TooltipLayer.tsx) 新增右侧定位模式（`data-tooltip-placement="right"`）、420ms 悬停意图延迟（连续浏览热切换 80ms、未弹出时不吞噬 `Escape`）以及拖拽期间自动静音；侧栏项目与会话悬浮提示统一浮于侧栏右缘外侧、绝不遮挡下方会话列表，未截断的普通空闲会话不再弹出冗余重复提示。
+- **Qoder ACP 模型支持思考强度选择与更准确的复用登录状态提示**：[`extensions/qoder/acp.mjs`](extensions/qoder/acp.mjs) 与 [`extensions/qoder/index.js`](extensions/qoder/index.js) 按 Qoder ACP 模型元数据自动识别支持推理的模型（设置 `reasoning: true`），并在每轮请求前按当前模型实际声明的 `thought_level`（`reasoning_effort`）档位将 Pi 思考强度（`关 / 极低 / 低 / 中 / 高 / 极高`）精准下发至 Qoder；同时改进 [`agent-setup.js`](extensions/agent-setup.js) 与 [`third-party-agents.ts`](src/pi/third-party-agents.ts)，当 Qoder 直接复用本机已有官方 CLI 登录态时不再提前误显「请在弹出的浏览器窗口中完成登录…」，仅在真正唤起浏览器登录时才切换至该提示。
+- **常用模型筛选清单支持可读模型名显示与一键「设为默认」**：在「配置中心 → 模型目录 → 常用模型筛选（`enabledModels`）」与「新会话默认模型（`defaultModel`）」中优先展示人类可读的模型名称与供应商标识（悬停提示保留完整配置模式/原始 UUID 代号，避免 Qoder 等 UUID/代号模型难以辨认），并在常用清单每条具体模型行直接提供 `☆ 设为默认 / ★ 默认` 切换按钮（[`ModelAuthPanels.tsx`](web/src/components/config/ModelAuthPanels.tsx)，兼容去除 `:thinking` 后缀），无需再去下方完整目录翻找设置默认模型。
+
+### 修复
+
+- **修复 `⌘K` 命令面板分类栏高度被列表挤压变形的问题**：为 [`command-palette.css`](web/src/styles/command-palette.css) 的搜索栏（`.cmdp-search-row`）、分类栏（`.cmdp-tabs`）与底栏（`.cmdp-foot`）补齐 `flex-shrink: 0`，固定标签胶囊高度与居中对齐并隐藏横向滚动条，避免结果列表较长时把「全部 / 会话 / 项目 / 文件 / 命令 / 操作」压缩贴边。
+- **修复 Provider 认证、额度归属与 OAuth 完成竞态问题**：修复 [`ModelAuthPanels.tsx`](web/src/components/config/ModelAuthPanels.tsx) 与 [`provider-quota.ts`](src/pi/provider-quota.ts) 将 Codex 订阅周额度错误挂载/合并到 `openai` API Key 或环境变量卡片上、以及双账号并存时重复累加 Codex 本地用量的问题；[`provider-auth.ts`](src/pi/provider-auth.ts) 准确区分 `auth.json`、`models.json` 与环境变量凭据（显示「环境变量」徽标并隐藏无效「登出」），OAuth 登录完成前先等待空闲 Pi 运行时重载就绪，彻底消除登录后首屏仍读到旧空模型目录的竞态；已就绪 OAuth 卡片改为「重新登录」，扩展接入卡片显示「扩展接入」徽标且不再误显「更新 Key」。
+- **跨平台 Provider 检测与安装健壮性修复（macOS / Windows / Linux）**：扩展 [`cli.mjs`](extensions/qoder/cli.mjs) 探测路径，覆盖 Windows 全局 `%APPDATA%\npm`、pnpm、Volta、Scoop、Bun 及 macOS `/opt/homebrew/bin`、`dirname(process.execPath)`（nvm/fnm）并排除 Windows Qoder 桌面 IDE 可执行路径；修复 [`setup-process.ts`](src/pi/setup-process.ts) 在 Windows Volta/Scoop/fnm 环境下硬编码 `npm-cli.js` 导致自动安装失败的问题，规范化 Windows `Path`/`PATH` 大小写合并，并为安装子进程补充精简 `PATH` 兜底；修复托管独立版 Pi 1.8.0（Bun 可执行文件）加载 [`web-tools.mjs`](extensions/qoder/web-tools.mjs) 时因 `process.execPath` 差异无法向 Qoder 转发内置 Web/Browser MCP 工具的问题。
+
 ## [0.13.2] - 2026-12-07
 
 ### 改进

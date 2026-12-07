@@ -1,7 +1,14 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, isAbsolute, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+
+function isNodeExecutable(command) {
+  if (typeof command !== "string" || !command.trim()) return false;
+  if (isAbsolute(command)) return /^node(?:js)?(?:\.exe)?$/i.test(basename(command));
+  if (win32.isAbsolute(command)) return /^node(?:js)?(?:\.exe)?$/i.test(win32.basename(command));
+  return false;
+}
 
 export const WEB_VERSION = "0.48.0";
 export const BROWSER_VERSION = "0.0.86";
@@ -60,8 +67,16 @@ export function managedWebToolState(name, entry, expected) {
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
   const { enabled, ...definition } = entry;
   if (enabled !== undefined && typeof enabled !== "boolean") return;
-  if (isDeepStrictEqual(definition, expected)) return { enabled: enabled !== false, legacy: false };
-  if (name === "pi-studio-browser" && isDeepStrictEqual(definition, { ...expected, toolExposure: browserTools })) {
+  if (typeof definition.command !== "string" || !definition.command.trim()) return;
+  // Pi Studio writes Node's execPath into mcp.json; inside a standalone Bun-compiled `pi` binary,
+  // `expected.command` points to `pi` itself, so accept an absolute Node binary path while still
+  // rejecting arbitrary or user-customized commands.
+  const sameCommand = definition.command === expected.command;
+  const allowedStandaloneNode = !isNodeExecutable(expected.command) && isNodeExecutable(definition.command);
+  if (!sameCommand && !allowedStandaloneNode) return;
+  const normalized = sameCommand ? definition : { ...definition, command: expected.command };
+  if (isDeepStrictEqual(normalized, expected)) return { enabled: enabled !== false, legacy: false };
+  if (name === "pi-studio-browser" && isDeepStrictEqual(normalized, { ...expected, toolExposure: browserTools })) {
     return { enabled: enabled !== false, legacy: true };
   }
 }
@@ -70,7 +85,7 @@ export function configuredWebTool(agentDir, name, entry) {
   for (const mode of name === "pi-studio-browser" ? ["isolated", "chrome"] : ["isolated"]) {
     const definition = managedWebTools(agentDir, mode)[name];
     const state = definition && managedWebToolState(name, entry, definition);
-    if (state) return { ...state, mode, definition };
+    if (state) return { ...state, mode, definition: { ...definition, command: entry.command } };
   }
 }
 
@@ -94,9 +109,9 @@ export function enabledWebTools(agentDir) {
 
 export function qoderWebMcpServers(agentDir) {
   const launcher = fileURLToPath(new URL("./filtered-web-mcp.mjs", import.meta.url));
-  return enabledWebTools(agentDir).map(([name]) => ({
+  return enabledWebTools(agentDir).map(([name, definition]) => ({
     name,
-    command: process.execPath,
+    command: definition.command || process.execPath,
     args: [launcher, agentDir, name],
     env: []
   }));

@@ -50,7 +50,7 @@ import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
 import { TextAttachmentModal } from "./TextAttachmentModal";
-import { ArrowDownIcon, BoltIcon, CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, SendIcon, ShieldIcon, SlashIcon, StopIcon, WandIcon } from "./Icons";
+import { ArrowDownIcon, BoltIcon, CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, PlusIcon, SendIcon, ShieldIcon, SlashIcon, SparklesIcon, StopIcon, WandIcon } from "./Icons";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
@@ -96,6 +96,7 @@ interface ComposerProps {
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
+  onOpenOnboarding?: () => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
   planBanner?: ComponentChildren;
   goalBanner?: ComponentChildren;
@@ -231,6 +232,7 @@ function SessionComposer({
   onChangeContextWindow,
   onCompact,
   onOpenModelSettings,
+  onOpenOnboarding,
   onPreviewImages,
   planBanner,
   goalBanner,
@@ -358,6 +360,8 @@ function SessionComposer({
   }, [triggerKey]);
 
   const toolGuardSupported = supportsPiToolGuard(model?.provider);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuWrapRef = useRef<HTMLDivElement>(null);
   const [permMenuOpen, setPermMenuOpen] = useState(false);
   const permWrapRef = useRef<HTMLDivElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
@@ -411,7 +415,26 @@ function SessionComposer({
 
   useEffect(() => {
     setPermMenuOpen(false);
+    setAddMenuOpen(false);
   }, [sessionKey, disabled, toolGuardSupported]);
+
+  useEffect(() => {
+    if (!addMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (addMenuWrapRef.current && !addMenuWrapRef.current.contains(e.target as Node)) {
+        setAddMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAddMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, [addMenuOpen]);
 
   useEffect(() => {
     if (!permMenuOpen) return;
@@ -1240,8 +1263,8 @@ function SessionComposer({
 
           <div class="composer-toolbar">
             <div class="composer-left-tools">
-              {supportsImages ? (
-                <>
+              <div class="composer-add-wrap" ref={addMenuWrapRef}>
+                {supportsImages ? (
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -1254,111 +1277,157 @@ function SessionComposer({
                       (e.target as HTMLInputElement).value = "";
                     }}
                   />
-                  <button
-                    type="button"
-                    class="composer-pill composer-pill-icon"
-                    disabled={disabled || reading}
-                    onClick={() => fileInputRef.current?.click()}
-                    data-tooltip={uiText("添加图片，每张最多 5 MiB")}
-                    aria-label={uiText("添加图片")}
-                  >
-                    <ImageIcon />
-                  </button>
-                </>
-              ) : null}
+                ) : null}
 
-              <input
-                ref={textFileInputRef}
-                type="file"
-                accept=".txt,.md,.json,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.yaml,.yml,.toml,.css,.html,.xml,.csv,.log,.sql,.sh"
-                hidden
-                onChange={(e) => {
-                  const files = (e.target as HTMLInputElement).files;
-                  if (files?.[0]) void openTextFileForPreview(files[0]);
-                  (e.target as HTMLInputElement).value = "";
-                }}
-              />
-              <button
-                type="button"
-                class="composer-pill composer-pill-icon"
-                disabled={disabled || textAttachmentBusy}
-                onClick={() => textFileInputRef.current?.click()}
-                data-tooltip={uiText("附加外部文本文件（自动拦截密钥文件并先脱敏预览）")}
-                aria-label={uiText("附加外部文本文件")}
-              >
-                <FileCodeIcon size={14} />
-              </button>
+                <input
+                  ref={textFileInputRef}
+                  type="file"
+                  accept=".txt,.md,.json,.ts,.tsx,.js,.jsx,.mjs,.cjs,.py,.go,.rs,.yaml,.yml,.toml,.css,.html,.xml,.csv,.log,.sql,.sh"
+                  hidden
+                  onChange={(e) => {
+                    const files = (e.target as HTMLInputElement).files;
+                    if (files?.[0]) void openTextFileForPreview(files[0]);
+                    (e.target as HTMLInputElement).value = "";
+                  }}
+                />
 
-              {commands.length > 0 ? (
                 <button
                   type="button"
-                  class="composer-pill composer-command-trigger"
+                  class={`composer-add-btn${addMenuOpen ? " is-open" : ""}${draft.image ? " is-has-active" : ""}`}
                   disabled={disabled}
-                  aria-label={uiText("插入斜杠命令")}
-                  onClick={insertSlashAtCursor}
-                  data-tooltip={uiText("在光标处插入 / 查看扩展命令与技能")}
+                  aria-expanded={addMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label={uiText("添加附件或工具")}
+                  data-tooltip={uiText("添加图片、文件或命令")}
+                  onClick={() => setAddMenuOpen((open) => !open)}
                 >
-                  <SlashIcon />
-                  <span>{uiText("命令")}</span>
+                  <PlusIcon size={15} />
                 </button>
-              ) : null}
 
-              {commands.some((command) => command.name === "generate-image") ? (
-                <button type="button" class="composer-pill composer-pill-icon" disabled={disabled || isStreaming || isGeneratingImage}
-                  aria-label={uiText("生成图片")} data-tooltip={uiText("生成图片")}
-                  aria-pressed={draft.image}
-                  onClick={() => {
-                    if (draft.image) removeTag.current?.("image");
-                    else {
-                      const { start } = currentSelection();
-                      const next = insertPromptTag(prompt, { start, end: start }, { kind: "image" });
-                      replaceDraftAndFocus(next.prompt, next.caret);
-                    }
-                  }}>
-                  <WandIcon />
+                {addMenuOpen ? (
+                  <div class="composer-add-menu" role="menu" aria-label={uiText("添加附件或工具")}>
+                    {supportsImages ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="composer-add-item"
+                        disabled={disabled || reading}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                      >
+                        <span class="composer-add-item-icon"><ImageIcon /></span>
+                        <span class="composer-add-item-label">{uiText("添加图片")}</span>
+                        <span class="composer-add-item-hint">≤ 5 MiB</span>
+                      </button>
+                    ) : null}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="composer-add-item"
+                      disabled={disabled || textAttachmentBusy}
+                      onClick={() => {
+                        setAddMenuOpen(false);
+                        textFileInputRef.current?.click();
+                      }}
+                    >
+                      <span class="composer-add-item-icon"><FileCodeIcon size={14} /></span>
+                      <span class="composer-add-item-label">{uiText("附加文本文件")}</span>
+                      <span class="composer-add-item-hint">{uiText("安全预览")}</span>
+                    </button>
+
+                    {commands.length > 0 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="composer-add-item"
+                        disabled={disabled}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          insertSlashAtCursor();
+                        }}
+                      >
+                        <span class="composer-add-item-icon"><SlashIcon /></span>
+                        <span class="composer-add-item-label">{uiText("插入斜杠命令")}</span>
+                        <kbd class="composer-add-item-kbd">/</kbd>
+                      </button>
+                    ) : null}
+
+                    {commands.some((command) => command.name === "generate-image") ? (
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={draft.image}
+                        class={`composer-add-item${draft.image ? " is-active" : ""}`}
+                        disabled={disabled || isStreaming || isGeneratingImage}
+                        onClick={() => {
+                          setAddMenuOpen(false);
+                          if (draft.image) removeTag.current?.("image");
+                          else {
+                            const { start } = currentSelection();
+                            const next = insertPromptTag(prompt, { start, end: start }, { kind: "image" });
+                            replaceDraftAndFocus(next.prompt, next.caret);
+                          }
+                        }}
+                      >
+                        <span class="composer-add-item-icon"><WandIcon /></span>
+                        <span class="composer-add-item-label">{uiText("生成图片")}</span>
+                        {draft.image ? <CheckIcon size={13} /> : null}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              {availableModels.length === 0 &&
+              (!model || !model.id || model.id === "unknown" || !model.provider || model.provider === "unknown") &&
+              onOpenOnboarding ? (
+                <button
+                  type="button"
+                  class="composer-connect-model-pill"
+                  onClick={onOpenOnboarding}
+                >
+                  <SparklesIcon size={12} />
+                  <span>{uiText("连接模型")}</span>
                 </button>
-              ) : null}
+              ) : (
+                <ModelControlPicker
+                  model={model}
+                  availableModels={availableModels}
+                  enabledModels={enabledModels}
+                  thinkingLevel={thinkingLevel}
+                  availableThinkingLevels={availableThinkingLevels}
+                  isStreaming={isStreaming}
+                  disabled={disabled}
+                  updatingContextWindow={updatingContextWindow}
+                  direction={emptyCentered ? "down" : "up"}
+                  onSelectModel={onChangeModel}
+                  onSelectThinking={onChangeThinking}
+                  onChangeContextWindow={onChangeContextWindow}
+                  onOpenModelSettings={onOpenModelSettings}
+                />
+              )}
 
-              <div class="composer-divider" aria-hidden="true" />
-
-              <ModelControlPicker
-                model={model}
-                availableModels={availableModels}
-                enabledModels={enabledModels}
-                thinkingLevel={thinkingLevel}
-                availableThinkingLevels={availableThinkingLevels}
-                isStreaming={isStreaming}
-                disabled={disabled}
-                updatingContextWindow={updatingContextWindow}
-                direction={emptyCentered ? "down" : "up"}
-                onSelectModel={onChangeModel}
-                onSelectThinking={onChangeThinking}
-                onChangeContextWindow={onChangeContextWindow}
-                onOpenModelSettings={onOpenModelSettings}
-              />
-
-              {(() => {
+              {toolGuardSupported ? (() => {
                 const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
                 const permLocks = permissionState?.locks ?? [];
                 const permForced = Boolean(permissionState?.forced);
                 const effectiveRo = Boolean(permissionState?.effectiveReadOnly);
-                const permLabel = !toolGuardSupported
-                  ? uiText("标准（ACP）")
-                  : effectiveRo && permBase !== "read-only"
-                    ? uiText("只读锁")
-                    : permBase === "read-only"
-                      ? uiText("只读")
-                      : permBase === "ask-risky"
-                        ? uiText("高危确认")
-                        : uiText("标准");
-                const capsuleClass = !toolGuardSupported
-                  ? "composer-pill perm-capsule-btn"
-                  : effectiveRo || permBase === "read-only"
-                    ? "composer-pill perm-capsule-btn is-read-only"
+                const permLabel = effectiveRo && permBase !== "read-only"
+                  ? uiText("只读锁")
+                  : permBase === "read-only"
+                    ? uiText("只读")
                     : permBase === "ask-risky"
-                      ? "composer-pill perm-capsule-btn is-ask-risky"
-                      : "composer-pill perm-capsule-btn";
-                const permDisabled = disabled || isStreaming || permissionUpdating || !toolGuardSupported || !onChangePermissionMode;
+                      ? uiText("高危确认")
+                      : uiText("标准");
+                const capsuleClass = effectiveRo || permBase === "read-only"
+                  ? "composer-pill perm-capsule-btn is-read-only"
+                  : permBase === "ask-risky"
+                    ? "composer-pill perm-capsule-btn is-ask-risky"
+                    : "composer-pill perm-capsule-btn";
+                const permDisabled = disabled || isStreaming || permissionUpdating || !onChangePermissionMode;
                 const modeOptions: Array<{ mode: SessionPermissionMode; title: string; desc: string }> = [
                   {
                     mode: "read-only",
@@ -1386,11 +1455,7 @@ function SessionComposer({
                       aria-expanded={permMenuOpen}
                       aria-haspopup="dialog"
                       onClick={() => setPermMenuOpen((open) => !open)}
-                      data-tooltip={
-                        !toolGuardSupported
-                          ? uiText("当前模型供应商不支持 Pi 工具拦截守卫，请切回原生 Pi 模型后切换权限模式")
-                          : uiText("会话权限模式（点击切换：只读 / 高危确认 / 标准）")
-                      }
+                      data-tooltip={uiText("会话权限模式（点击切换：只读 / 高危确认 / 标准）")}
                     >
                       <ShieldIcon size={13} />
                       <span>{permLabel}</span>
@@ -1466,7 +1531,7 @@ function SessionComposer({
                     ) : null}
                   </div>
                 );
-              })()}
+              })() : null}
             </div>
 
             <div class="composer-actions">
@@ -1487,14 +1552,16 @@ function SessionComposer({
                 </button>
               ) : null}
 
-              <ContextMeter
-                stats={stats}
-                latestTurnMetrics={latestTurnMetrics}
-                contextWindowFallback={model?.contextWindow}
-                isStreaming={isStreaming}
-                isCompacting={isCompacting}
-                onCompact={onCompact}
-              />
+              {(!emptyCentered || (stats?.contextUsage?.percent ?? 0) > 0 || (stats?.contextUsage?.tokens ?? 0) > 0) ? (
+                <ContextMeter
+                  stats={stats}
+                  latestTurnMetrics={latestTurnMetrics}
+                  contextWindowFallback={model?.contextWindow}
+                  isStreaming={isStreaming}
+                  isCompacting={isCompacting}
+                  onCompact={onCompact}
+                />
+              ) : null}
 
               {(isStreaming || isGeneratingImage || hasQueuedMessages) ? (
                 <button

@@ -19,20 +19,20 @@ import {
   writeSidebarExpanded
 } from "../lib/sidebar-preferences";
 import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
-import { parseSessionDisplayTitle, projectAccentTone, projectMonogram } from "../lib/sidebar-visuals";
+import { parseSessionDisplayTitle } from "../lib/sidebar-visuals";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   ArchiveIcon,
   BookOpenIcon,
   ClockIcon,
   CloseIcon,
-  DisclosureTriangleIcon,
   FolderPlusIcon,
   GitBranchIcon,
   GripVerticalIcon,
   KeyboardIcon,
   PinIcon,
   PlusIcon,
+  ProjectFolderIcon,
   RefreshIcon,
   SearchIcon,
   FolderTreeIcon,
@@ -561,8 +561,6 @@ export function Sidebar({
             const projectMeta: ReorderMeta = { kind: "project", key: project.projectId, label: project.name };
             const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
             const projectCanDrag = canReorder && orderedProjects.length > 1;
-            const projectTone = projectAccentTone(project.projectId, project.name);
-            const monogram = projectMonogram(project.name);
             const visibleSessionCount = sessions.length;
 
             return (
@@ -584,6 +582,7 @@ export function Sidebar({
                       aria-label={uiText("拖动调整项目「{0}」顺序", project.name)}
                       aria-pressed={projectGrabbed}
                       data-tooltip={uiText("拖动排序（空格抓取，方向键移动）")}
+                      data-tooltip-placement="right"
                       onKeyDown={(e) => reorder.handleKeyDown(e, projectMeta)}
                       onBlur={() => reorder.handleBlur(projectMeta)}
                     >
@@ -592,13 +591,15 @@ export function Sidebar({
                   ) : null}
                   <button
                     type="button"
-                    class={`tree-chevron-btn${isOpen ? " is-open" : ""}`}
+                    class={`tree-chevron-btn tree-folder-toggle${isOpen ? " is-open" : ""}`}
                     aria-label={uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), project.name)}
                     aria-expanded={isOpen}
+                    data-tooltip={isOpen ? uiText("收起 {0}", project.name) : uiText("展开 {0}", project.name)}
+                    data-tooltip-placement="right"
                     disabled={Boolean(trimmedQuery)}
                     onClick={() => toggleProjectExpand(project.projectId)}
                   >
-                    <DisclosureTriangleIcon size={9} />
+                    <ProjectFolderIcon open={isOpen} size={16} />
                   </button>
                   <button
                     type="button"
@@ -610,10 +611,8 @@ export function Sidebar({
                       onSelectProject(project.projectId);
                     }}
                     data-tooltip={uiText("{0}\n主目录：{1}{2}", project.name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
+                    data-tooltip-placement="right"
                   >
-                    <span class="tree-project-avatar" data-tone={projectTone} aria-hidden="true">
-                      {monogram}
-                    </span>
                     <span class="tree-project-name">{project.name}</span>
                   </button>
 
@@ -758,6 +757,7 @@ export function Sidebar({
                                 aria-label={uiText("拖动调整会话「{0}」顺序", title)}
                                 aria-pressed={sessionGrabbed}
                                 data-tooltip={uiText("拖动排序（空格抓取，方向键移动）")}
+                                data-tooltip-placement="right"
                                 onKeyDown={(e) => reorder.handleKeyDown(e, sessionMeta)}
                                 onBlur={() => reorder.handleBlur(sessionMeta)}
                               >
@@ -773,6 +773,8 @@ export function Sidebar({
                               }}
                               aria-current={isCurrentSession ? "page" : undefined}
                               data-tooltip={`${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}`}
+                              data-tooltip-placement="right"
+                              data-tooltip-if-truncated={!statusLabel && !hasUnread && parsedTitle.badges.length === 0 ? "true" : undefined}
                             >
                               <span class="tree-session-left">
                                 <span
@@ -790,7 +792,7 @@ export function Sidebar({
                                     ))}
                                   </span>
                                 ) : null}
-                                <span class="tree-session-title">{parsedTitle.text}</span>
+                                <span class="tree-session-title" data-tooltip-truncate-target="">{parsedTitle.text}</span>
                                 {statusLabel ? <span class="sr-only">{statusLabel}</span> : null}
                                 {s.worktreeBranch ? (
                                   <span

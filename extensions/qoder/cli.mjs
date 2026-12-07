@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve, win32 as win32Path } from "node:path";
+import { dirname, join, posix as posixPath, resolve, win32 as win32Path } from "node:path";
 
 export const QODER_PROVIDER = "qoder-acp";
 export const QODER_PACKAGE = "@qoder-ai/qodercli@1.1.102";
@@ -49,30 +49,113 @@ function runnable(path) {
   }
 }
 
+export function isQoderIdePath(rawPath, directory = "") {
+  const normalized = `${rawPath}`.replaceAll("\\", "/");
+  const normalizedDir = `${directory}`.replaceAll("\\", "/");
+  // The desktop IDE installs a similarly named launcher that cannot run the CLI's ACP mode.
+  return (
+    /\.app\//i.test(normalized) ||
+    /\/\.qoder\/entry(\/|$)/i.test(normalized) ||
+    /\/\.qoder\/entry(\/|$)/i.test(normalizedDir) ||
+    /\/programs\/qoder(\/|$)/i.test(normalized) ||
+    /\/program files(?: \(x86\))?\/qoder(\/|$)/i.test(normalized)
+  );
+}
+
 function isIdeLauncher(candidatePath, directory) {
   try {
-    const real = realpathSync(candidatePath).replaceAll("\\", "/");
-    // The IDE can install an identically named launcher. It cannot run the CLI's ACP mode.
-    return /\.app\/|\/\.qoder\/entry\//i.test(real) || /\/\.qoder\/entry[\\/]/i.test(directory);
+    const real = realpathSync(candidatePath);
+    return isQoderIdePath(real, directory);
   } catch {
     return true;
   }
 }
 
-export function findQoder(agentDir) {
-  const pathEntries = (process.env.PATH ?? "")
-    .split(delimiter)
+function readEnvCaseInsensitive(env, key) {
+  if (!env) return "";
+  if (typeof env[key] === "string") return env[key];
+  const lower = key.toLowerCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toLowerCase() === lower && typeof v === "string") return v;
+  }
+  return "";
+}
+
+/**
+ * Returns deduplicated absolute directories to probe for `qoder` / `qodercli`
+ * across macOS, Windows, and Linux — including non-login daemon / stripped-PATH setups.
+ */
+export function candidateQoderDirs({
+  platform = process.platform,
+  env = process.env,
+  homeDir = homedir(),
+  execPath = process.execPath
+} = {}) {
+  const isWin = platform === "win32";
+  const pathMod = isWin ? win32Path : posixPath;
+  const pathSep = isWin ? ";" : ":";
+  const rawPath = readEnvCaseInsensitive(env, "PATH");
+  const pathEntries = rawPath
+    .split(pathSep)
     .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
-    .filter(isAbsolute);
-  const directories = [
-    ...pathEntries,
-    join(homedir(), ".local", "bin"),
-    join(homedir(), ".qoder", "bin"),
-  ];
+    .filter((entry) => Boolean(entry) && pathMod.isAbsolute(entry));
+
+  const execDir = execPath ? pathMod.dirname(execPath) : "";
+  const extra = [];
+  if (execDir && pathMod.isAbsolute(execDir)) extra.push(execDir);
+
+  if (isWin) {
+    const appData = readEnvCaseInsensitive(env, "APPDATA");
+    const localAppData = readEnvCaseInsensitive(env, "LOCALAPPDATA");
+    if (appData) extra.push(win32Path.join(appData, "npm"));
+    if (localAppData) {
+      extra.push(win32Path.join(localAppData, "pnpm"));
+      extra.push(win32Path.join(localAppData, "Volta", "bin"));
+    }
+    if (homeDir) {
+      extra.push(
+        win32Path.join(homeDir, "scoop", "shims"),
+        win32Path.join(homeDir, ".bun", "bin"),
+        win32Path.join(homeDir, ".local", "bin"),
+        win32Path.join(homeDir, ".qoder", "bin")
+      );
+    }
+  } else {
+    if (homeDir) {
+      extra.push(
+        posixPath.join(homeDir, ".local", "bin"),
+        posixPath.join(homeDir, ".qoder", "bin"),
+        posixPath.join(homeDir, ".npm-global", "bin"),
+        posixPath.join(homeDir, ".volta", "bin"),
+        posixPath.join(homeDir, ".bun", "bin"),
+        posixPath.join(homeDir, ".pnpm-global", "bin")
+      );
+    }
+    if (platform === "darwin") {
+      extra.push("/opt/homebrew/bin", "/usr/local/bin");
+    } else {
+      extra.push("/usr/local/bin");
+    }
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const dir of [...pathEntries, ...extra]) {
+    if (!dir) continue;
+    const key = isWin ? dir.toLowerCase() : dir;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(dir);
+  }
+  return out;
+}
+
+export function findQoder(agentDir) {
+  const directories = candidateQoderDirs();
   const names = process.platform === "win32"
     ? ["qoder.exe", "qodercli.exe", "qoder.cmd", "qodercli.cmd"]
     : ["qoder", "qodercli"];
-  for (const directory of new Set(directories)) {
+  for (const directory of directories) {
     for (const name of names) {
       const path = join(directory, name);
       if (!runnable(path)) continue;

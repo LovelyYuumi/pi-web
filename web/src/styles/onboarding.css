@@ -1,0 +1,533 @@
+/* ---------- First-Run Zero-Model Onboarding Stage ---------- */
+.onboard-stage {
+  width: min(100%, 636px);
+  margin: 0 auto;
+  padding: clamp(14px, 3vh, 28px) 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  text-align: left;
+  opacity: 1;
+  translate: none;
+  transition: opacity 0.2s cubic-bezier(0.2, 0, 0, 1), translate 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@starting-style {
+  .onboard-stage {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.onboard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboard-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.onboard-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  background: color-mix(in oklab, var(--accent) 12%, var(--elevated));
+  color: var(--accent);
+  border: 1px solid color-mix(in oklab, var(--accent) 26%, var(--line));
+}
+
+.onboard-title {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  color: var(--ink);
+}
+
+.onboard-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.onboard-skip-btn {
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.onboard-skip-btn:hover {
+  color: var(--ink);
+}
+
+.onboard-alert {
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--danger) 32%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.onboard-notice {
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--warn) 32%, var(--line));
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.onboard-section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  margin-bottom: -4px;
+}
+
+.onboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.onboard-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--elevated);
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    box-shadow 0.16s ease;
+}
+
+.onboard-card:hover {
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
+}
+
+.onboard-card.is-active {
+  border-color: color-mix(in oklab, var(--accent) 52%, var(--line));
+  background: color-mix(in oklab, var(--accent) 3%, var(--elevated));
+}
+
+.onboard-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.onboard-card-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--ink-2);
+  border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
+}
+
+.onboard-card:hover .onboard-card-icon,
+.onboard-card.is-active .onboard-card-icon {
+  background: color-mix(in oklab, var(--accent) 11%, var(--surface));
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 24%, transparent);
+}
+
+.onboard-card-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.onboard-card-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.onboard-card-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.onboard-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.onboard-badge.is-detected {
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+}
+
+.onboard-badge.is-ready {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.onboard-card-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.onboard-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.onboard-card-foot-dual {
+  justify-content: flex-end;
+}
+
+.onboard-connect-btn {
+  min-width: 78px;
+}
+
+.onboard-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.onboard-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-hover, var(--hover-tint));
+  border-color: color-mix(in oklab, var(--accent) 40%, var(--line-strong));
+}
+
+.onboard-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Inline active login / setup flow drawer */
+.onboard-flow-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--line));
+  background: color-mix(in oklab, var(--accent) 4%, var(--elevated));
+}
+
+.onboard-flow-panel.is-error {
+  border-color: color-mix(in oklab, var(--danger) 36%, var(--line));
+  background: var(--danger-soft);
+}
+
+.onboard-flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.onboard-flow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboard-auth-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+}
+
+.onboard-flow-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.onboard-flow-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.onboard-flow-prompt {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.onboard-flow-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboard-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-family: var(--font-sans);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.onboard-input.is-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.onboard-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+
+.onboard-flow-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+/* Collapsible API Key / Custom Base URL bar */
+.onboard-apikey-box {
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--rail);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.onboard-apikey-box.is-open {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+}
+
+.onboard-apikey-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.onboard-apikey-toggle:hover {
+  color: var(--ink);
+  background: var(--surface-hover, var(--hover-tint));
+}
+
+.onboard-apikey-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+.onboard-apikey-toggle-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.onboard-apikey-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 13px 13px;
+}
+
+.onboard-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.onboard-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.onboard-chip:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.onboard-chip.is-selected {
+  background: color-mix(in oklab, var(--accent) 12%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 44%, var(--line));
+  color: var(--accent);
+  font-weight: 560;
+}
+
+.onboard-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.onboard-custom-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboard-custom-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.onboard-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.onboard-more-link {
+  border: 0;
+  padding: 2px 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.onboard-more-link:hover {
+  text-decoration: underline;
+}
+
+/* Composer subtle connect-model CTA pill when zero models are configured */
+.composer-connect-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--line));
+  background: color-mix(in oklab, var(--accent) 10%, var(--elevated));
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.composer-connect-model-pill:hover {
+  background: color-mix(in oklab, var(--accent) 16%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+}
+
+/* Dark mode polish */
+:root[data-theme="dark"] .onboard-card:hover {
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.24);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .onboard-card:hover {
+    box-shadow: 0 3px 14px rgba(0, 0, 0, 0.24);
+  }
+}
+
+@media (max-width: 640px) {
+  .onboard-stage {
+    padding-inline: 12px;
+  }
+
+  .onboard-grid,
+  .onboard-custom-row {
+    grid-template-columns: 1fr;
+  }
+
+  .onboard-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .onboard-skip-btn {
+    align-self: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboard-stage {
+    transition: none;
+    translate: none;
+  }
+}

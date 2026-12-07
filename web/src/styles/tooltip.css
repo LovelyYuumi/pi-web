@@ -7,14 +7,36 @@
   max-height: min(14rem, calc(100dvh - 16px));
   overflow: auto;
   margin: 0;
-  padding: 6px 10px;
+  padding: 7px 11px;
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg-elevated);
   color: var(--text-ink);
   box-shadow: var(--shadow-popover);
-  font: 500 0.78rem/1.55 var(--font-sans);
+  font: 450 0.78rem/1.55 var(--font-sans);
   text-align: start;
   white-space: pre-line;
   overflow-wrap: anywhere;
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity 0.14s cubic-bezier(0.2, 0, 0, 1), translate 0.14s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@starting-style {
+  .workspace-tooltip {
+    opacity: 0;
+    translate: 0 3px;
+  }
+
+  .workspace-tooltip[data-placement="right"] {
+    opacity: 0;
+    translate: -5px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-tooltip {
+    transition: none;
+    translate: none;
+  }
 }

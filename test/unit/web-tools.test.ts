@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { managedWebTools, qoderWebMcpServers, webToolsBundle } from "../../extensions/qoder/web-tools.mjs";
+import { managedWebToolState, managedWebTools, qoderWebMcpServers, webToolsBundle } from "../../extensions/qoder/web-tools.mjs";
 import { runSetupProcess } from "../../src/pi/setup-process.js";
 import { WebToolsManager } from "../../src/pi/web-tools.js";
 
@@ -137,6 +137,19 @@ it("passes only enabled Pi Studio servers to Qoder, ignoring custom and conflict
     "pi_studio_browser": { command: "/custom-tool" }
   } }));
   expect(qoderWebMcpServers(profile)).toEqual([]);
+});
+
+it("accepts Node execPath entries when evaluated inside a standalone Bun pi binary, while rejecting forged commands", () => {
+  const expected = {
+    ...managedWebTools(profile)["pi-studio-web"],
+    command: "/Users/example/.pi-web/tools/pi/1.8.0-darwin-arm64/pi"
+  };
+  expect(managedWebToolState("pi-studio-web", { ...expected, command: "/usr/local/bin/node" }, expected))
+    .toEqual({ enabled: true, legacy: false });
+  expect(managedWebToolState("pi-studio-web", { ...expected, command: "C:\\Program Files\\nodejs\\node.exe" }, expected))
+    .toEqual({ enabled: true, legacy: false });
+  expect(managedWebToolState("pi-studio-web", { ...expected, command: "/custom-tool" }, expected)).toBeUndefined();
+  expect(managedWebToolState("pi-studio-web", { ...expected, command: "node" }, expected)).toBeUndefined();
 });
 
 it.each([

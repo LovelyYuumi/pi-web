@@ -89,12 +89,45 @@ export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
   );
 }
 
-export function DisclosureTriangleIcon({ size = 10, class: cls }: IconProps) {
+export function ProjectFolderIcon({ open = false, size = 16, class: cls }: IconProps & { open?: boolean }) {
+  if (open) {
+    return (
+      <svg aria-hidden="true" width={size} height={size} viewBox="0 0 18 18" fill="none" class={cls}>
+        <path
+          d="M2.3 12.9V5.25A1.75 1.75 0 0 1 4.05 3.5h2.6c.46 0 .9.2 1.2.55l.82.95h4.58a1.5 1.5 0 0 1 1.5 1.5v1"
+          fill="currentColor"
+          fill-opacity="0.06"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M2.3 13.15 3.42 8.55A1.35 1.35 0 0 1 4.73 7.5h10.32a1.15 1.15 0 0 1 1.12 1.43l-1.1 4.45a1.5 1.5 0 0 1-1.45 1.12H3.6a1.3 1.3 0 0 1-1.3-1.35Z"
+          fill="currentColor"
+          fill-opacity="0.18"
+          stroke="currentColor"
+          stroke-width="1.35"
+          stroke-linejoin="round"
+        />
+      </svg>
+    );
+  }
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12" fill="none" class={cls}>
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 18 18" fill="none" class={cls}>
       <path
-        d="M4.2 2.95c0-.66.74-1.04 1.27-.66l4.02 2.9a.82.82 0 0 1 0 1.32l-4.02 2.9c-.53.38-1.27 0-1.27-.66V2.95Z"
+        d="M2.25 5.25A1.75 1.75 0 0 1 4 3.5h2.75c.46 0 .9.2 1.2.55l.85.95H14a1.75 1.75 0 0 1 1.75 1.75v6A1.75 1.75 0 0 1 14 14.5H4a1.75 1.75 0 0 1-1.75-1.75v-7.5Z"
         fill="currentColor"
+        fill-opacity="0.11"
+        stroke="currentColor"
+        stroke-width="1.35"
+        stroke-linejoin="round"
+      />
+      <path
+        d="M2.4 7.1h13.2"
+        stroke="currentColor"
+        stroke-width="1.15"
+        stroke-opacity="0.28"
       />
     </svg>
   );

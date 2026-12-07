@@ -88,10 +88,13 @@ async function installQoderCli(agentDir: string, signal: AbortSignal): Promise<v
 type CheckResult = { status: "ready"; models: ThirdPartyAgentStatus["models"] }
   | { status: "sign_in_required" | "failed" | "provider_missing" };
 
-function parseCheck(line: string): CheckResult | undefined {
+type SetupPipeMessage = CheckResult | { phase: "signing_in" };
+
+function parseCheck(line: string): SetupPipeMessage | undefined {
   try {
     const data = JSON.parse(line);
     if (data?.type !== "pi_studio_agent_setup") return undefined;
+    if (data.phase === "signing_in") return { phase: "signing_in" };
     if (data.status === "ready" && Array.isArray(data.models)) {
       const models: ThirdPartyAgentStatus["models"] = [];
       for (const model of data.models) {
@@ -114,6 +117,7 @@ export class ThirdPartyAgentManager {
   private readonly setup = new Map<ThirdPartyAgentId, AgentSetupState>();
   private readonly models = new Map<ThirdPartyAgentId, ThirdPartyAgentStatus["models"]>();
   private active?: { id: ThirdPartyAgentId; controller: AbortController };
+  private silentRefresh?: AbortController;
 
   constructor(private readonly options: AgentSetupOptions) {
     this.agentDir = resolveAgentDir(options.agentDirOverride);
@@ -136,6 +140,30 @@ export class ThirdPartyAgentManager {
 
   updateInstalledQoder(): void {
     if (this.hasExtension("qoder")) this.syncQoderExtension();
+  }
+
+  refreshQoderModelsSilently(): void {
+    if (this.options.offline || !this.hasExtension("qoder") || !findQoder(this.agentDir)) return;
+    this.silentRefresh?.abort();
+    const controller = new AbortController();
+    this.silentRefresh = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(35_000)]);
+    void this.runPiSetup("qoder", "check", signal)
+      .then(async (outcome) => {
+        if (controller.signal.aborted || outcome.status !== "ready") return;
+        const models = outcome.models.filter(({ id: modelId }) =>
+          allowsStudioModel({ provider: QODER_PROVIDER, id: modelId })
+        );
+        if (models.length === 0) return;
+        this.models.set("qoder", models);
+        await this.options.onReady();
+      })
+      .catch(() => {
+        // Best-effort catalog migration after syncing an updated Qoder extension.
+      })
+      .finally(() => {
+        if (this.silentRefresh === controller) this.silentRefresh = undefined;
+      });
   }
 
   private syncQoderExtension(): void {
@@ -215,6 +243,7 @@ export class ThirdPartyAgentManager {
 
   cancel(id?: ThirdPartyAgentId): void {
     if (this.active && (!id || id === this.active.id)) this.active.controller.abort();
+    if (!id || id === "qoder") this.silentRefresh?.abort();
   }
 
   private async install(id: ThirdPartyAgentId, signal: AbortSignal): Promise<void> {
@@ -233,7 +262,12 @@ export class ThirdPartyAgentManager {
     this.syncQoderExtension();
   }
 
-  private async runPiSetup(id: ThirdPartyAgentId, action: "check" | "login", signal: AbortSignal): Promise<CheckResult> {
+  private async runPiSetup(
+    id: ThirdPartyAgentId,
+    action: "check" | "login",
+    signal: AbortSignal,
+    onPhase?: (phase: "signing_in") => void
+  ): Promise<CheckResult> {
     signal.throwIfAborted();
     const worker = fileURLToPath(new URL("../../extensions/agent-setup.js", import.meta.url));
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(action === "login" ? 5 * 60_000 : 35_000)]);
@@ -242,7 +276,12 @@ export class ThirdPartyAgentManager {
       "--agent-dir", this.agentDir, "--mode", "rpc", "--no-session", "--extension", worker
     ], this.agentDir, deadline, {
       env: { PI_STUDIO_SETUP_PROVIDER: PROVIDERS[id], PI_STUDIO_SETUP_ACTION: action },
-      onResultLine: (line) => { result = parseCheck(line) ?? result; }
+      onResultLine: (line) => {
+        const parsed = parseCheck(line);
+        if (!parsed) return;
+        if ("phase" in parsed) onPhase?.(parsed.phase);
+        else result = parsed;
+      }
     });
     signal.throwIfAborted();
     return exited ? result : { status: "failed" };
@@ -278,9 +317,15 @@ export class ThirdPartyAgentManager {
     if (outcome.status === "sign_in_required") {
       if (state.action === "check") throw new SetupFailure("sign_in_required");
       signal.throwIfAborted();
-      state.phase = "signing_in";
-      outcome = await this.runPiSetup(id, "login", signal);
-      if (outcome.status !== "ready") throw new SetupFailure("sign_in_failed");
+      // Qoder can reuse an already signed-in local CLI session without opening a browser;
+      // keep phase at "checking" until the worker explicitly signals browser sign-in has started.
+      if (id !== "qoder") state.phase = "signing_in";
+      outcome = await this.runPiSetup(id, "login", signal, (phase) => {
+        state.phase = phase;
+      });
+      if (outcome.status !== "ready") {
+        throw new SetupFailure(state.phase === "signing_in" ? "sign_in_failed" : "check_failed");
+      }
     }
     state.phase = "checking";
     signal.throwIfAborted();

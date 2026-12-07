@@ -26,6 +26,16 @@ export default function agentSetup(pi) {
       runtime.registerNativeProvider(provider);
       const { signal } = controller;
       if (action === "login") {
+        let announcedSignIn = false;
+        const announceSignIn = () => {
+          if (announcedSignIn) return;
+          announcedSignIn = true;
+          try {
+            writeSync(3, JSON.stringify({ type: "pi_studio_agent_setup", phase: "signing_in" }) + "\n");
+          } catch {
+            // Parent pipe may already be closed on cancellation.
+          }
+        };
         await runtime.login(providerId, "oauth", {
           signal,
           async prompt(prompt) {
@@ -33,8 +43,11 @@ export default function agentSetup(pi) {
             throw new Error("Use the interactive Pi /login command for this sign-in method.");
           },
           // Both providers open the official desktop browser themselves. Never relay
-          // authorization links, callback values, account data, or tool output via RPC.
-          notify() {},
+          // authorization links, callback values, account data, or tool output via RPC —
+          // only emit a constant phase signal once interactive browser sign-in actually begins.
+          notify() {
+            announceSignIn();
+          },
         });
       }
       const auth = await runtime.checkAuth(providerId, { signal, allowRefresh: false });

@@ -33,7 +33,7 @@ const PROVIDERS = {
 const ANTIGRAVITY_PACKAGE = "pi-antigravity-acp-provider";
 const ANTIGRAVITY_SOURCE = `npm:${ANTIGRAVITY_PACKAGE}@0.1.23`;
 const QODER_CORE_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", "index.js"] as const;
-const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs"] as const;
+const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs", "session-env.mjs"] as const;
 const QODER_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
 const AGENTS = ["antigravity", "qoder"] as const;
 

@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { displaySessionEnv } from "./qoder/session-env.mjs";
 import { browserTools, enabledWebTools } from "./qoder/web-tools.mjs";
 
 const require = createRequire(import.meta.url);
@@ -67,9 +68,9 @@ export async function serveBrowser(profile, channel = "chrome") {
   const client = new Client({ name: "pi-studio-chrome", version: "1" });
   const server = new Server({ name: "pi-studio-browser", version: "1" }, { capabilities: { tools: {} } });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !key.startsWith("PLAYWRIGHT_") && /^(HOME|USER|PATH|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|SYSTEMROOT|USERPROFILE|PROGRAMFILES.*|DISPLAY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_.*|LANG|LC_.*)$/i.test(key)));
+    /^(HOME|USER|PATH|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|SYSTEMROOT|USERPROFILE|PROGRAMFILES|LANG|LC_.*)$/i.test(key)));
   const cli = join(dirname(require.resolve("@playwright/mcp/package.json")), "cli.js");
-  const upstream = new StdioClientTransport({ command: process.execPath, env,
+  const upstream = new StdioClientTransport({ command: process.execPath, env: { ...env, ...displaySessionEnv() },
     args: [cli, "--browser", channel, "--extension", "--session-name", "Pi Studio", "--no-webmcp", ...(origins.size ? ["--blocked-origins", [...origins].join(";")] : [])], stderr: "ignore" });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: enabled() ? (await client.listTools()).tools.filter(tool => allowed.has(tool.name)).map(publicTool) : []

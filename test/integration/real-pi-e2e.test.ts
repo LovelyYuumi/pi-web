@@ -1,3 +1,4 @@
+import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -156,7 +157,8 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(JSON.stringify(answer.mock.calls[0])).toContain("Qoder (test-selected, yes): Verify the ACP path");
   expect(mockSessions().at(-1)).toEqual(Object.keys(mcpServers).map((name) => ({
     name, command: process.execPath,
-    args: name === "pi-studio-browser" ? mcpServers[name].args : [expect.stringMatching(/pi-studio-qoder[/\\]filtered-web-mcp\.mjs$/), agentDir, name], env: []
+    args: name === "pi-studio-browser" ? mcpServers[name].args : [expect.stringMatching(/pi-studio-qoder[/\\]filtered-web-mcp\.mjs$/), agentDir, name],
+    env: name === "pi-studio-browser" ? Object.entries(displaySessionEnv()).map(([name, value]) => ({ name, value })) : []
   })));
 
   fs.writeFileSync(mcpFile, JSON.stringify({ mcpServers: Object.fromEntries(Object.entries(mcpServers).map(

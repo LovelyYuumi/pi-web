@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { ComputerControlsStatus } from "@shared/types";
+import type { ComputerControlsStatus, DriverRevealResult } from "@shared/types";
 import { apiFetch } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
-import { ConfigBlock, ToggleSwitch } from "./SettingControls";
+import { ConfigBlock, PathCopyChip, ToggleSwitch } from "./SettingControls";
 import { Select } from "../Select";
 import { GlobeIcon, MonitorIcon } from "../Icons";
 
 type Capability = "browser" | "desktop";
+
+const revealMessages: Record<DriverRevealResult["outcome"], string> = {
+  "selection-requested": "已请求文件管理器选中驱动。",
+  "folder-opened": "已打开驱动所在文件夹。",
+  "headless": "当前没有图形桌面，可复制驱动路径。",
+  "manager-unavailable": "无法打开文件管理器，可复制驱动路径。"
+};
 
 export function ComputerControlsPanel() {
   const [status, setStatus] = useState<ComputerControlsStatus>();
@@ -37,9 +44,19 @@ export function ComputerControlsPanel() {
     } catch (e) { if (!probe.signal.aborted) setBrowserResult(e instanceof Error ? e.message : String(e)); }
     finally { if (!probe.signal.aborted) { browserProbe.current = undefined; setTesting(false); } }
   }
+  const [revealing, setRevealing] = useState(false);
+  const [location, setLocation] = useState<DriverRevealResult>();
+  const [revealError, setRevealError] = useState("");
   async function revealDriver() {
-    try { await apiFetch("/api/computer-controls/reveal-driver", { method: "POST", body: "{}" }); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    if (revealing) return;
+    setRevealing(true);
+    setLocation(undefined);
+    setRevealError("");
+    try {
+      setLocation(await apiFetch<DriverRevealResult>("/api/computer-controls/reveal-driver", { method: "POST", body: "{}" }));
+    } catch (e) {
+      setRevealError(e instanceof Error ? e.message : String(e));
+    } finally { setRevealing(false); }
   }
   async function checkPermissions() {
     setChecking(true);
@@ -65,8 +82,11 @@ export function ComputerControlsPanel() {
     if (saving) return;
     const version = ++sequence.current;
     setSaving(capability);
-    if (capability === "desktop") setPermission("");
-    else cancelBrowserTest();
+    if (capability === "desktop") {
+      setPermission("");
+      setLocation(undefined);
+      setRevealError("");
+    } else cancelBrowserTest();
     setError("");
     try {
       const next = await apiFetch<ComputerControlsStatus>("/api/computer-controls", {
@@ -83,6 +103,9 @@ export function ComputerControlsPanel() {
     : status.display === "none" ? "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。"
     : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
     : "使用当前 X11 桌面。首次控制窗口时，Pi Studio 会向你确认。";
+  const revealLabel = status?.platform === "darwin" ? "在 Finder 显示 CuaDriver.app"
+    : status?.platform === "win32" ? "在资源管理器中显示驱动"
+    : status?.display === "none" ? "查看驱动路径" : "在文件管理器中显示驱动";
   return <div class="cfg-panel-inner">
     {(["browser", "desktop"] as const).map(key => {
       const browser = key === "browser";
@@ -111,12 +134,23 @@ export function ComputerControlsPanel() {
                   <span role="status">{uiText(testing ? "等待在浏览器中选择标签页…" : browserResult)}</span>
                 </div></>
               : <>{uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
-                {enabled && status.driverInstalled && <div class="computer-permission-check"><button type="button" class="btn-secondary" disabled={checking} onClick={() => void checkPermissions()}>{uiText(checking ? "正在检查…" : "检查系统权限")}</button><span role="status">{uiText(permission)}</span>
+                {enabled && status.driverInstalled && <div class="computer-permission-check">
+                  <button type="button" class="btn-secondary" disabled={checking} onClick={() => void checkPermissions()}>
+                    {uiText(checking ? "正在检查…" : "检查系统权限")}
+                  </button>
+                  <span role="status">{uiText(permission)}</span>
                   {permission === "系统权限待授权" && status.platform === "darwin" && <>
                     <a href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">{uiText("辅助功能")}</a>
                     <a href="x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture">{uiText("屏幕录制")}</a>
-                    <button type="button" class="btn-secondary" onClick={() => void revealDriver()}>{uiText("在 Finder 显示 CuaDriver.app")}</button></>}
-                </div>}</>}
+                  </>}
+                  <button type="button" class="btn-secondary" disabled={revealing} onClick={() => void revealDriver()}>
+                    {uiText(revealLabel)}
+                  </button>
+                </div>}
+                <div class={revealing || revealError || location ? "computer-permission-check" : undefined}>
+                  <span role="status">{uiText(revealing ? "正在定位驱动…" : revealError || (location ? revealMessages[location.outcome] : ""))}</span>
+                  {location && <PathCopyChip path={location.path} />}
+                </div></>}
           </div>}
       </ConfigBlock>;
     })}

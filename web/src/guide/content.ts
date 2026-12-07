@@ -257,7 +257,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "浏览器与 Computer Use",
-            text: "在设置的工作台分组分别开关浏览器和桌面控制。浏览器沿用你在 Chrome 或 Edge 授权的标签页登录态。桌面首次操作会请求权限并确认目标窗口；截图可能发送给当前模型并写入会话。"
+            text: "在设置的工作台分组分别开关浏览器和桌面控制。浏览器沿用你在 Chrome 或 Edge 授权的标签页登录态。桌面首次操作会请求权限并确认目标窗口；截图可能发送给当前模型并写入会话。点击显示驱动，可在 macOS 的 Finder 中选中 CuaDriver.app，在 Windows 的资源管理器或 Linux 的文件管理器中定位驱动。也可以从这里复制完整路径。"
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
@@ -489,7 +489,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Browser & Computer Use",
-            text: "In Settings under Workspace, switch browser and desktop control independently. Choose a tab in your signed-in Chrome or Edge profile. Desktop control requests permission for the target window; screenshots may reach the model and session history."
+            text: "In Settings under Workspace, switch browser and desktop control independently. Choose a tab in your signed-in Chrome or Edge profile. Desktop control requests permission for the target window; screenshots may reach the model and session history. Use Show driver to locate CuaDriver.app in Finder or the executable in File Explorer or your Linux file manager. You can also copy its full path."
           },
           {
             title: "Check service status & piw doctor diagnostics",

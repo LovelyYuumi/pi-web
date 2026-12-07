@@ -38,3 +38,18 @@ jobs:
 
       - name: Run unit & integration tests (excluding local Pi binary E2E)
         run: npx vitest run --exclude test/integration/real-pi-e2e.test.ts
+
+      - name: Check native driver and both browser adapters on macOS
+        if: runner.os == 'macOS' && matrix.node-version == 22
+        run: node test/native/computer-controls.mjs
+
+      - name: Verify screenshot, click and text input in a Windows Forms window
+        if: runner.os == 'Windows' && matrix.node-version == 22
+        run: node test/native/computer-controls.mjs --reveal --window-input
+
+      - name: Verify screenshot, click and text input in a Linux X11 window
+        if: runner.os == 'Linux' && matrix.node-version == 22
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth dbus-x11 openbox thunar xdg-utils at-spi2-core python3-gi gir1.2-gtk-3.0
+          xvfb-run -a dbus-run-session -- sh -ec 'openbox >/dev/null 2>&1 & exec node test/native/computer-controls.mjs --reveal --window-input'

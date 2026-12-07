@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
+import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { configuredWebTool, managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { connectDesktopDriver, desktopDriver, desktopEnabled, desktopPreferencesPath } from "../../extensions/desktop-runtime.mjs";
 import { writeAtomicSecure } from "../server/state-files.js";
@@ -51,6 +52,11 @@ export function prepareDesktop(dir: string, requested?: boolean): void {
     writeAtomicSecure(path, JSON.stringify({ ...prefs, enabled, revision: randomUUID() }) + "\n");
   });
 }
+export function desktopDisplay(): ComputerControlsStatus["display"] {
+  if (process.platform !== "linux") return "native";
+  return process.env.WAYLAND_DISPLAY ? "wayland" : process.env.DISPLAY ? "x11" : "none";
+}
+
 export function computerControlsStatus(override?: string): ComputerControlsStatus {
   const dir = resolveAgentDir(override);
   let browserChannel: "chrome" | "msedge" = "chrome";
@@ -69,13 +75,22 @@ export function computerControlsStatus(override?: string): ComputerControlsStatu
   let driverInstalled = false;
   try { desktopDriver(); driverInstalled = true; } catch { /* Optional native package may be omitted. */ }
   return { browserEnabled, browserChannel, browserConflict, desktopConflict, desktopEnabled: desktopEnabled(dir), driverInstalled,
-    platform: process.platform, display: process.platform === "linux" ? (process.env.WAYLAND_DISPLAY ? "wayland" : process.env.DISPLAY ? "x11" : "none") : "native" };
+    platform: process.platform, display: desktopDisplay() };
 }
 export function setupComputerControls(override?: string): ComputerControlsStatus {
   const dir = resolveAgentDir(override);
   try { prepareBrowser(dir); } catch { /* A user-owned entry stays intact and is reported by status. */ }
   try { prepareDesktop(dir); } catch { /* Invalid profiles remain available for manual repair. */ }
   return computerControlsStatus(dir);
+}
+
+/** CuaDriver versions return either JSON fields or one status line per macOS permission. */
+export function macPermissionStatus(text: string): "granted" | "required" | "connected" {
+  if (/"(?:accessibility|screen_recording)"\s*:\s*false/i.test(text) ||
+      /(?:accessibility|screen recording):\s*(?:not granted|denied|missing|required)/i.test(text)) return "required";
+  const accessibility = /"accessibility"\s*:\s*true|\baccessibility:\s*granted\b/i.test(text);
+  const screen = /"screen_recording"\s*:\s*true|\bscreen recording:\s*granted\b/i.test(text);
+  return accessibility && screen ? "granted" : "connected";
 }
 
 export async function probeDesktopPermissions(signal: AbortSignal): Promise<"granted" | "required" | "connected"> {
@@ -88,11 +103,7 @@ export async function probeDesktopPermissions(signal: AbortSignal): Promise<"gra
       if (/permissions_pending|permission.denied|not.granted/i.test(text)) return "required";
       throw new Error("Desktop permission check failed.");
     }
-    if (process.platform === "darwin") {
-      if (/"(?:accessibility|screen_recording)"\s*:\s*false/.test(text)) return "required";
-      if (/"accessibility"\s*:\s*true/.test(text) && /"screen_recording"\s*:\s*true/.test(text)) return "granted";
-    }
-    return "connected";
+    return process.platform === "darwin" ? macPermissionStatus(text) : "connected";
   } finally { await client.close(); }
 }
 
@@ -104,7 +115,9 @@ export async function probeBrowserConnection(dir: string, signal: AbortSignal): 
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   const client = new Client({ name: "Pi Studio connection check", version: "1" });
   try {
-    const transport = new StdioClientTransport({ command: process.execPath, args: current.definition.args, stderr: "ignore" });
+    const transport = new StdioClientTransport({ command: process.execPath, args: current.definition.args,
+      env: { ...displaySessionEnv(), ...(process.env.PI_WEB_STATE_DIR ? { PI_WEB_STATE_DIR: process.env.PI_WEB_STATE_DIR } : {}) },
+      stderr: "ignore" });
     await client.connect(transport, { signal, timeout: 12000 });
     const result = await client.callTool({ name: "browser_tabs", arguments: { action: "list" } }, undefined, { signal, timeout: 75000 });
     if (result.isError) throw new Error("Browser connection unavailable.");

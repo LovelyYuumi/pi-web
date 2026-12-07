@@ -9,6 +9,7 @@ import type {
   ConfigScope,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
+  DriverRevealResult,
   ExtensionDialogResponsePayload,
   HistoricalSessionMeta,
   ImageContent,
@@ -29,7 +30,7 @@ import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-a
 import { normalizeAcpPermissionMode, normalizeAcpProviderId } from "../../extensions/acp-permissions.mjs";
 import { normalizeQoderPermissionMode } from "../../extensions/qoder/settings.mjs";
 import { desktopDriver } from "../../extensions/desktop-runtime.mjs";
-import { computerControlsStatus, prepareBrowser, prepareDesktop, probeBrowserConnection, probeDesktopPermissions } from "../pi/computer-controls.js";
+import { computerControlsStatus, desktopDisplay, prepareBrowser, prepareDesktop, probeBrowserConnection, probeDesktopPermissions } from "../pi/computer-controls.js";
 import { WebToolsManager } from "../pi/web-tools.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
@@ -1045,6 +1046,12 @@ export class PiWebHttpServer {
       return;
     }
 
+    if ((path === "/api/computer-controls/browser-test" || path === "/api/computer-controls/permissions") &&
+        method === "POST" && desktopDisplay() === "none") {
+      sendJson(res, 409, { error: "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。" });
+      return;
+    }
+
     if (path === "/api/computer-controls/browser-test" && method === "POST") {
       const controller = new AbortController();
       res.once("close", () => controller.abort());
@@ -1057,9 +1064,19 @@ export class PiWebHttpServer {
       }
       return;
     }
-    if (path === "/api/computer-controls/reveal-driver" && method === "POST" && process.platform === "darwin") {
-      await revealInFileManager(resolve(desktopDriver().binary, "../../.."));
-      sendJson(res, 200, { ok: true });
+    if (path === "/api/computer-controls/reveal-driver" && method === "POST") {
+      let target: string;
+      try { target = desktopDriver().revealTarget; }
+      catch {
+        sendJson(res, 409, { error: "找不到当前平台的桌面驱动。请重新安装 Pi Studio 并包含可选依赖。" });
+        return;
+      }
+      let outcome: DriverRevealResult["outcome"] = "headless";
+      if (desktopDisplay() !== "none") {
+        try { outcome = await revealInFileManager(target, process.platform, "select"); }
+        catch { outcome = "manager-unavailable"; }
+      }
+      sendJson(res, 200, { ok: outcome === "selection-requested" || outcome === "folder-opened", outcome, path: target });
       return;
     }
     if (path === "/api/computer-controls/permissions" && method === "POST") {

@@ -1,3 +1,4 @@
+import { displaySessionEnv } from "./session-env.mjs";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,6 +115,8 @@ export function qoderWebMcpServers(agentDir) {
     command: definition.command || process.execPath,
     args: name === "pi-studio-browser" && definition.args[0] === managedWebTools(agentDir, "chrome")[name].args[0]
       ? definition.args : [launcher, agentDir, name],
-    env: []
+    env: name === "pi-studio-browser"
+      ? Object.entries(displaySessionEnv()).map(([name, value]) => ({ name, value }))
+      : []
   }));
 }

@@ -96,6 +96,11 @@ export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | 
 
 export type WebBrowserMode = "chrome" | "msedge" | "isolated";
 
+export interface DriverRevealResult {
+  outcome: "selection-requested" | "folder-opened" | "headless" | "manager-unavailable";
+  path: string;
+}
+
 export interface ComputerControlsStatus {
   browserEnabled: boolean;
   browserChannel: "chrome" | "msedge";

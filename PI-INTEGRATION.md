@@ -158,7 +158,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 | 桌面控制 | 首装默认启用。各平台 npm optionalDependencies 提供 Cua Driver 0.65.0，由 `<agent-dir>/pi-studio/computer-use.json` 记录开关。 | 交互 Pi RPC 通过 `computer-use.mjs` 按需启动驱动。macOS 由签名的 CuaDriver.app 持有系统权限，Windows 使用交互用户桌面，Linux 依赖显示服务。确认窗口后允许键鼠操作，整屏截图单独确认。工具返回的图片可能进入模型及原生会话历史。Qoder 声明支持 HTTP MCP 时可通过仅本机可达、带临时凭据的会话桥调用相同策略。定时任务和独立子进程不加载桌面扩展。 |
 | 公开网页搜索与正文抓取 | 独立按需安装 `pi-web-access@0.48.0`，要求 Node.js 22.19+。 | 「MCP 服务」启停 `pi-studio-web`。使用公开检索配置，保留当前浏览器和桌面选择。 |
 
-开关位于「设置 → 工作台 → 浏览器与 Computer Use」。关闭后更新 Pi 配置，空闲会话刷新，忙碌会话结束后重新加载。受管代理在执行前再次检查启用状态。系统权限由系统设置管理。
+开关位于「设置 → 工作台 → 浏览器与 Computer Use」。关闭后更新 Pi 配置，空闲会话刷新，忙碌会话结束后重新加载。受管代理在执行前再次检查启用状态。系统权限由系统设置管理。定位驱动时，macOS 在 Finder 中选中签名的 CuaDriver.app，Windows 在资源管理器中选中可执行文件，Linux 先请求 FileManager1 选中，再回退到打开所在目录。无图形桌面或无法启动文件管理器时可复制驱动路径。浏览器连接测试及 Qoder 浏览器适配器向子进程传递图形会话和浏览器安装位置所需的环境变量。
 
 ### 图片生成
 

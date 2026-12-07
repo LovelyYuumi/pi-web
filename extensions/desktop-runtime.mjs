@@ -22,7 +22,8 @@ export function desktopDriver() {
   const binary = join(root, "bin", process.platform === "darwin" ? "CuaDriver.app/Contents/MacOS/cua-driver"
     : process.platform === "win32" ? "cua-driver.exe" : "cua-driver");
   accessSync(binary, process.platform === "win32" ? constants.F_OK : constants.X_OK);
-  return { binary, manifest: join(root, "bin", "tools.json") };
+  const revealTarget = process.platform === "darwin" ? join(root, "bin", "CuaDriver.app") : binary;
+  return { binary, revealTarget, manifest: join(root, "bin", "tools.json") };
 }
 
 export async function connectDesktopDriver(nodeBin, signal) {

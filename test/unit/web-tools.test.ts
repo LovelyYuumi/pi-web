@@ -1,3 +1,4 @@
+import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -131,7 +132,7 @@ it("passes only enabled Pi Studio servers to Qoder, ignoring custom and conflict
   } }));
   expect(qoderWebMcpServers(profile)).toEqual([{
     name: "pi-studio-browser", command: process.execPath,
-    args: servers["pi-studio-browser"].args, env: []
+    args: servers["pi-studio-browser"].args, env: Object.entries(displaySessionEnv()).map(([name, value]) => ({ name, value }))
   }]);
 
   writeFileSync(config, JSON.stringify({ mcpServers: {

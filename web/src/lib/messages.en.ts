@@ -1,5 +1,15 @@
 // English messages for app-authored copy. Braced indices are interpolation slots.
 export const english: Readonly<Record<string, string>> = {
+  "找不到当前平台的桌面驱动。请重新安装 Pi Studio 并包含可选依赖。": "Desktop driver not found. Reinstall Pi Studio with optional dependencies.",
+  "在资源管理器中显示驱动": "Show driver in File Explorer",
+  "查看驱动路径": "Show driver path",
+  "在文件管理器中显示驱动": "Show driver in file manager",
+  "正在定位驱动…": "Locating driver\u2026",
+  "已请求文件管理器选中驱动。": "Asked the file manager to select the driver.",
+  "已打开驱动所在文件夹。": "Opened the folder containing the driver.",
+  "当前没有图形桌面，可复制驱动路径。": "No graphical desktop is available. You can copy the driver path.",
+  "无法打开文件管理器，可复制驱动路径。": "Could not open a file manager. You can copy the driver path.",
+
   "服务运行状态": "Service status",
   "取消连接测试": "Cancel connection test",
   "测试标签页连接": "Test tab connection",

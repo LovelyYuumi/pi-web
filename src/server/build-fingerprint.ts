@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const SERVER_FILES = [
   "daemon",
+  "platform/fs-ui",
   "server/http-server",
   "server/runtime-manager",
   "server/session-runtime",
@@ -77,7 +78,7 @@ export function computeServerBuildId(): string {
     "extensions/browser-mcp.mjs", "extensions/desktop-runtime.mjs", "extensions/computer-use.mjs",
     "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs",
     "extensions/qoder/index.js", "extensions/qoder/cli.mjs", "extensions/qoder/settings.mjs",
-    "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs"
+    "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs", "extensions/qoder/session-env.mjs"
   ]) {
     const target = join(pkgRoot, relative);
     if (!existsSync(target)) continue;

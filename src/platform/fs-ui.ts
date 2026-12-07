@@ -29,9 +29,9 @@ function isDirectory(target: string): boolean {
   }
 }
 
-function runDetached(file: string, args: string[]): Promise<void> {
+function runDetached(file: string, args: string[], windowsVerbatimArguments = false): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: "ignore", detached: true, windowsHide: false, shell: false });
+    const child = spawn(file, args, { stdio: "ignore", detached: true, windowsHide: false, windowsVerbatimArguments, shell: false });
     child.once("error", reject);
     child.once("spawn", () => {
       child.unref();
@@ -40,18 +40,25 @@ function runDetached(file: string, args: string[]): Promise<void> {
   });
 }
 
-/** Reveal a file (selected) or open a directory in the host's file manager. */
-export async function revealInFileManager(target: string, platform: NodeJS.Platform = process.platform): Promise<void> {
-  const dir = isDirectory(target);
+/** Select an item, or open a normal directory for callers browsing a project. */
+export async function revealInFileManager(
+  target: string,
+  platform: NodeJS.Platform = process.platform,
+  intent: "browse" | "select" = "browse"
+): Promise<"selection-requested" | "folder-opened"> {
+  const openDirectory = intent === "browse" && isDirectory(target);
   if (platform === "darwin") {
-    const args = dir ? ["-b", "com.apple.finder", target] : ["-R", target];
+    const args = openDirectory ? ["-b", "com.apple.finder", target] : ["-R", target];
     await execFileAsync("/usr/bin/open", args, { timeout: 5000 });
-    return;
+    return openDirectory ? "folder-opened" : "selection-requested";
   }
   if (platform === "win32") {
-    // Explorer exits with 1 even on success, so only a failure to spawn counts as an error.
-    await runDetached("explorer.exe", dir ? [target] : ["/select,", target]);
-    return;
+    // Explorer expects /select,"path with spaces" as one command-line expression.
+    // Node would otherwise quote the entire switch. A valid Windows path cannot contain a quote.
+    if (target.includes('"')) throw new Error("Invalid Windows path");
+    if (openDirectory) await runDetached("explorer.exe", [target]);
+    else await runDetached("explorer.exe", [`/select,"${target}"`], true);
+    return openDirectory ? "folder-opened" : "selection-requested";
   }
   if (resolveCommandOnPath("gdbus", platform)) {
     try {
@@ -66,12 +73,13 @@ export async function revealInFileManager(target: string, platform: NodeJS.Platf
         ],
         { timeout: 5000 }
       );
-      return;
+      return "selection-requested";
     } catch {
-      // Fall back to xdg-open below.
+      // Some desktops only implement opening the containing folder.
     }
   }
-  await execFileAsync("xdg-open", [dir ? target : dirname(target)], { timeout: 5000 });
+  await execFileAsync("xdg-open", [openDirectory ? target : dirname(target)], { timeout: 5000 });
+  return "folder-opened";
 }
 
 export function canUseNativeDirectoryPicker(

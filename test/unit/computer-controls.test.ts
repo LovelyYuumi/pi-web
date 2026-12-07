@@ -1,9 +1,10 @@
+import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { managedWebTools } from "../../extensions/qoder/web-tools.mjs";
-import { computerControlsStatus, prepareBrowser, prepareDesktop, setupComputerControls } from "../../src/pi/computer-controls.js";
+import { computerControlsStatus, macPermissionStatus, prepareBrowser, prepareDesktop, setupComputerControls } from "../../src/pi/computer-controls.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "piw-computer-")); });
@@ -76,4 +77,20 @@ it("checks the live tab group before forwarding page contents", async () => {
   expect(() => check("- 0: (current) [Work](http://127.0.0.1:4721/settings)")).toThrow();
   expect(() => check("- 1: [Extensions](chrome://extensions/)")).toThrow();
   expect(() => check("Unexpected response")).toThrow();
+});
+
+it("forwards graphical session and profile discovery variables without forwarding unrelated secrets", () => {
+  const session = { DISPLAY: ":42", WAYLAND_DISPLAY: "wayland-1", XAUTHORITY: "/tmp/X authority",
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/tmp/session", XDG_CONFIG_HOME: "/home/test/config",
+    CHROME_CONFIG_HOME: "/home/test/browser", "ProgramFiles(x86)": "C:\\Program Files (x86)", ProgramW6432: "C:\\Program Files" };
+  expect(displaySessionEnv({ ...session, API_TOKEN: "test-value", PLAYWRIGHT_MCP_EXTENSION_TOKEN: "test-value",
+    XDG_UNRELATED_SECRET: "test-value", XDG_CURRENT_DESKTOP: "" })).toEqual(session);
+});
+
+it("requires explicit positive results for both macOS permissions in native text and JSON output", () => {
+  expect(macPermissionStatus("✅ Accessibility: granted.\n✅ Screen Recording: granted.")).toBe("granted");
+  expect(macPermissionStatus("✅ Accessibility: granted.\nScreen Recording: not granted.")).toBe("required");
+  expect(macPermissionStatus('{"accessibility":true,"screen_recording":false}')).toBe("required");
+  expect(macPermissionStatus('{"accessibility":true,"screen_recording":true}')).toBe("granted");
+  expect(macPermissionStatus("Accessibility: granted.")).toBe("connected");
 });

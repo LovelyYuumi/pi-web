@@ -19,14 +19,14 @@ import {
   writeSidebarExpanded
 } from "../lib/sidebar-preferences";
 import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
+import { parseSessionDisplayTitle, projectAccentTone, projectMonogram } from "../lib/sidebar-visuals";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   ArchiveIcon,
   BookOpenIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
   ClockIcon,
   CloseIcon,
+  DisclosureTriangleIcon,
   FolderPlusIcon,
   GitBranchIcon,
   GripVerticalIcon,
@@ -52,8 +52,6 @@ interface SidebarProps {
   activeSessionKey: string;
   activeSessionFile?: string;
   activeSessionStatus?: "running" | "waiting_input";
-  activeSessionLoaded: boolean;
-  activeSessionCanUnload?: boolean;
   sessionUiState?: SessionUiStateSnapshot | null;
   loadingSessions: boolean;
   focusSearchSeq?: number;
@@ -95,9 +93,7 @@ function formatCompactTime(iso: string): string {
 
 const sessionStatusLabels = {
   running: "运行中",
-  waiting_input: "等待输入",
-  loaded: "已加载",
-  unloaded: "未加载"
+  waiting_input: "等待输入"
 } as const;
 
 export function Sidebar({
@@ -109,8 +105,6 @@ export function Sidebar({
   activeSessionKey,
   activeSessionFile,
   activeSessionStatus,
-  activeSessionLoaded,
-  activeSessionCanUnload,
   sessionUiState,
   loadingSessions,
   focusSearchSeq,
@@ -509,7 +503,7 @@ export function Sidebar({
 
       <div class="sidebar-section-head">
         <span class="sidebar-project-count" aria-live="polite">
-          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span>{filteredTree.length}</span>
+          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sidebar-project-count-pill">{filteredTree.length}</span>
         </span>
         <div class="sidebar-head-actions">
           <button
@@ -567,11 +561,14 @@ export function Sidebar({
             const projectMeta: ReorderMeta = { kind: "project", key: project.projectId, label: project.name };
             const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
             const projectCanDrag = canReorder && orderedProjects.length > 1;
+            const projectTone = projectAccentTone(project.projectId, project.name);
+            const monogram = projectMonogram(project.name);
+            const visibleSessionCount = sessions.length;
 
             return (
               <div
                 key={project.projectId}
-                class={`tree-project-group${projectGrabbed ? " is-kb-grabbed" : ""}`}
+                class={`tree-project-group${isOpen ? " is-open" : ""}${isActiveProject ? " is-active-group" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
                 data-reorder-item={project.projectId}
                 data-reorder-kind="project"
               >
@@ -595,13 +592,13 @@ export function Sidebar({
                   ) : null}
                   <button
                     type="button"
-                    class="tree-chevron-btn"
+                    class={`tree-chevron-btn${isOpen ? " is-open" : ""}`}
                     aria-label={uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), project.name)}
                     aria-expanded={isOpen}
                     disabled={Boolean(trimmedQuery)}
                     onClick={() => toggleProjectExpand(project.projectId)}
                   >
-                    {isOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
+                    <DisclosureTriangleIcon size={9} />
                   </button>
                   <button
                     type="button"
@@ -614,13 +611,23 @@ export function Sidebar({
                     }}
                     data-tooltip={uiText("{0}\n主目录：{1}{2}", project.name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
                   >
+                    <span class="tree-project-avatar" data-tone={projectTone} aria-hidden="true">
+                      {monogram}
+                    </span>
                     <span class="tree-project-name">{project.name}</span>
+                  </button>
+
+                  <span class="tree-project-meta" aria-hidden="true">
                     {isMultiFolder ? (
-                      <span class="tree-folder-badge" data-tooltip={uiText("包含 {0} 个目录", project.folders.length)}>
+                      <span class="tree-folder-badge">
+                        <FolderTreeIcon size={10} />
                         {project.folders.length}
                       </span>
                     ) : null}
-                  </button>
+                    {visibleSessionCount > 0 ? (
+                      <span class="tree-project-session-count">{visibleSessionCount}</span>
+                    ) : null}
+                  </span>
 
                   <div class="tree-project-actions">
                     <button
@@ -696,11 +703,10 @@ export function Sidebar({
                         const isCurrentSession = project.projectId === currentProjectId && (activeSessionFile
                           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
                         const title = s.name || s.firstMessage || uiText("未命名会话");
+                        const parsedTitle = parseSessionDisplayTitle(title);
                         const status = isCurrentSession ? activeSessionStatus : s.activeStatus;
-                        const loaded = isCurrentSession ? activeSessionLoaded : s.isLoaded ?? s.isActiveInWeb;
-                        const rowStatus = status === "running" || status === "waiting_input" ? status : loaded ? "loaded" : "unloaded";
-                        const statusLabel = uiText(sessionStatusLabels[rowStatus]);
-                        const canUnload = isCurrentSession ? activeSessionCanUnload : s.canUnload ?? (loaded && status === "idle");
+                        const rowStatus = status === "running" || status === "waiting_input" ? status : "idle";
+                        const statusLabel = rowStatus === "idle" ? "" : uiText(sessionStatusLabels[rowStatus]);
                         const showFolderTag =
                           isMultiFolder && s.folderName && s.folderId !== project.defaultFolderId;
                         const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
@@ -766,15 +772,26 @@ export function Sidebar({
                                 onResumeSession(project.projectId, s, hits?.[0]);
                               }}
                               aria-current={isCurrentSession ? "page" : undefined}
-                              data-tooltip={`${title}\n${statusLabel}${hasUnread ? `\n${unreadTooltip}` : ""}`}
+                              data-tooltip={`${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}`}
                             >
                               <span class="tree-session-left">
-                                <span class="tree-session-dot" data-status={rowStatus} aria-hidden="true" />
+                                <span
+                                  class={`tree-session-dot${isCurrentSession ? " is-active-dot" : ""}`}
+                                  data-status={rowStatus}
+                                  aria-hidden="true"
+                                />
                                 {isPinned ? (
                                   <span class="tree-session-pin-badge" aria-label={uiText("已置顶")}><PinIcon size={11} /></span>
                                 ) : null}
-                                <span class="tree-session-title">{title}</span>
-                                <span class="sr-only">{statusLabel}</span>
+                                {parsedTitle.badges.length > 0 ? (
+                                  <span class="tree-session-cmd-badges" aria-hidden="true">
+                                    {parsedTitle.badges.map((badge, bi) => (
+                                      <span class="tree-session-cmd-badge" key={`${badge}-${bi}`}>{badge}</span>
+                                    ))}
+                                  </span>
+                                ) : null}
+                                <span class="tree-session-title">{parsedTitle.text}</span>
+                                {statusLabel ? <span class="sr-only">{statusLabel}</span> : null}
                                 {s.worktreeBranch ? (
                                   <span
                                     class="tree-session-wt-tag"
@@ -802,7 +819,6 @@ export function Sidebar({
                             </button>
                             <SessionActionMenu title={title}
                               pinned={isPinned}
-                              loadAction={loaded ? (canUnload ? "unload" : undefined) : "load"}
                               onAction={(action) => onSessionAction(project, s, action)} />
                           </div>
                           {hits?.map((hit, index) => <button type="button" class="tree-text-match" key={index}

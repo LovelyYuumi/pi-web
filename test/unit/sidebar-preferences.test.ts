@@ -12,6 +12,7 @@ import {
   writeSessionOrderByProject,
   writeSidebarExpanded
 } from "../../web/src/lib/sidebar-preferences";
+import { parseSessionDisplayTitle, projectAccentTone, projectMonogram } from "../../web/src/lib/sidebar-visuals";
 
 function createMemoryStorage() {
   const data = new Map<string, string>();
@@ -68,5 +69,29 @@ describe("sidebar preferences", () => {
     expect(reorderIds(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
     expect(reorderIds(["a", "b", "c"], 1, 1)).toEqual(["a", "b", "c"]);
     expect(reorderIds(["a", "b", "c"], -1, 2)).toEqual(["a", "b", "c"]);
+  });
+
+  it("derives crisp project monograms, bounded mineral tones, and clean session command badges", () => {
+    expect(projectMonogram("pi-web")).toBe("P");
+    expect(projectMonogram(".dotfiles")).toBe("D");
+    expect(projectMonogram("中文项目")).toBe("中");
+    const tone = projectAccentTone("p1", "pi-web");
+    expect(tone).toBeGreaterThanOrEqual(0);
+    expect(tone).toBeLessThan(6);
+    expect(projectAccentTone("p1", "pi-web")).toBe(tone);
+
+    expect(parseSessionDisplayTitle("普通会话标题")).toEqual({ badges: [], text: "普通会话标题" });
+    expect(parseSessionDisplayTitle("/goal /skill:chinese-novelist 续写第三章")).toEqual({
+      badges: ["goal"],
+      text: "续写第三章"
+    });
+    expect(parseSessionDisplayTitle("/skill:code-review 检查安全边界")).toEqual({
+      badges: ["code-review"],
+      text: "检查安全边界"
+    });
+    expect(parseSessionDisplayTitle("/goal")).toEqual({
+      badges: [],
+      text: "/goal"
+    });
   });
 });

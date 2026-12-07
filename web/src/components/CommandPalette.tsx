@@ -227,7 +227,13 @@ export function CommandPalette({
             domain: "sessions",
             title,
             subtitle: sess.worktreeBranch ? `${proj.name} · ${sess.worktreeBranch}` : proj.name,
-            badge: isPinned ? uiText("已置顶") : sess.isActiveInWeb ? uiText("已加载") : undefined,
+            badge: isPinned
+              ? uiText("已置顶")
+              : sess.activeStatus === "running"
+                ? uiText("运行中")
+                : sess.activeStatus === "waiting_input"
+                  ? uiText("等待输入")
+                  : undefined,
             keywords: searchStr,
             score: baseScore + (isCurrentProj ? 30 : 0) + (isPinned ? 25 : 0),
             run: () => {

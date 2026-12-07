@@ -2,7 +2,7 @@ import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { isSessionLoaded, sessionUiStateId } from "@shared/types";
+import { sessionUiStateId } from "@shared/types";
 import type {
   ConfigScope,
   ExtensionDialogResponsePayload,
@@ -128,8 +128,7 @@ import {
   startTuiTakeover,
   stopSessionGoal,
   updateModelContextWindow,
-  updateProject,
-  unloadSession
+  updateProject
 } from "./lib/api";
 import { workspaceFile } from "@shared/workspace-path";
 import { formatShortcutHint, matchAppShortcut } from "./lib/shortcuts";
@@ -1445,22 +1444,11 @@ export function App() {
       setDeleteDialog({ project, session, from: "active" });
       return;
     }
-    if (action === "load") return handleResumeSession(project.projectId, session);
     try {
       if (action === "export") {
         const res = await exportHistoricalSessionRaw(project.projectId, session);
         downloadMarkdownFile(res.filename, res.markdown);
         pushToast(uiText("已导出原始对话记录：{0}", res.filename), "info");
-        return;
-      }
-      if (action === "unload") {
-        const sessionKey = snapshot?.projectId === project.projectId && snapshot.sessionFile === session.filePath
-          ? snapshot.sessionKey : session.activeSessionKey;
-        if (!sessionKey) return;
-        const { snapshot: next } = await unloadSession(sessionKey);
-        acceptSessionSnapshot(next);
-        await refreshSessionsList(project.projectId);
-        pushToast(uiText("已卸载会话，再次打开或发送消息即可恢复。"), "info");
         return;
       }
       if (action === "archive") {
@@ -2544,9 +2532,6 @@ export function App() {
         activeSessionKey={snapshot.sessionKey}
         activeSessionFile={snapshot.sessionFile}
         activeSessionStatus={activeSessionStatus}
-        activeSessionLoaded={isSessionLoaded(snapshot.processState, snapshot.tuiTerminalId)}
-        activeSessionCanUnload={!activeSessionStatus && !snapshot.tuiTerminalId && !snapshot.queue.followUp.length
-          && snapshot.processState === "ready"}
         sessionUiState={sessionUiState}
         loadingSessions={loadingSessions}
         focusSearchSeq={focusSearchSeq}

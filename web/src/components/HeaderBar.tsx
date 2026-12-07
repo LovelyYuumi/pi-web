@@ -117,7 +117,6 @@ export function HeaderBar({
   const isEmptySession = snapshot.turns.length === 0;
   const showStatusIndicator =
     connectionState !== "connected" ||
-    snapshot.processState === "reclaimed" ||
     snapshot.statusLabel === "运行中" ||
     snapshot.statusLabel === "等待输入" ||
     snapshot.statusLabel === "出错" ||
@@ -137,7 +136,7 @@ export function HeaderBar({
       ? uiText("重连中")
       : connectionState === "connecting"
         ? uiText("连接中")
-        : uiText(snapshot.processState === "reclaimed" ? "已卸载" : snapshot.statusLabel);
+        : uiText(snapshot.statusLabel);
 
   return (
     <header class={`header-bar ${isEmptySession ? "is-empty" : ""}`}>
@@ -205,11 +204,7 @@ export function HeaderBar({
         {showStatusIndicator ? (
           <span
             class="ui-status header-live-status"
-            data-tooltip={
-              snapshot.processState === "reclaimed"
-                ? uiText("已卸载会话，再次打开或发送消息即可恢复。")
-                : uiText("连接状态：{0}", connectionState)
-            }
+            data-tooltip={uiText("连接状态：{0}", connectionState)}
           >
             <span class={`ui-dot ${dotState}`} aria-hidden="true" />
             <span>{statusText}</span>

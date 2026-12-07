@@ -99,11 +99,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "继续之前的会话",
-            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。Pi CLI 写入新消息或重命名后，侧栏会自动更新。归档、恢复或在本地删除会话文件时，侧栏和归档视图也会同步。底色表示当前查看的会话，标题前的圆点区分已加载（实心）与未加载（空心），运行中或等待输入时右侧会显示状态标签。"
-          },
-          {
-            title: "加载或卸载会话",
-            text: "打开会话或在「···」里点「加载会话」，即可启动它的 Pi 进程。空闲时点「卸载会话」可释放进程并保留记录。运行中、等待确认或由 Pi TUI 接管的会话需先空闲。"
+            text: "侧栏可搜索项目和会话，包括 Pi CLI 历史。Pi CLI 写入新消息或重命名后，侧栏会自动更新。归档、恢复或在本地删除会话文件时，侧栏和归档视图也会同步。高亮胶囊表示当前查看的会话，仅在运行中、等待输入或存在未读更新时显示对应状态点与标签；空闲会话的后台 Pi 进程会按需自动拉起并在闲置 15 分钟后自动回收，无需手动管理。"
           },
           {
             title: "归档、永久删除与项目会话隔离",
@@ -140,8 +136,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team 分别从前后端与测试角度检查当前改动"
           },
           {
-            title: "置顶会话、未读状态点、折叠记忆与拖拽排序",
-            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；右键或点击会话「···」即可置顶/取消置顶重要对话。后台会话完成、等待确认或出错时会显示语义未读提示点，打开或切回该会话自动清除未读且支持多标签页同步。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
+            title: "置顶会话、未读状态点、项目微标卡与拖拽排序",
+            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；展开的项目以微浮雕分组卡与 6 色矿物字母微标区分，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
           },
           {
             title: "输入框 ↑/↓ 方向键翻阅历史输入",
@@ -327,11 +323,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Continue an earlier chat",
-            text: "Search projects and chats in the sidebar, including your Pi CLI history. The sidebar updates when Pi CLI saves new messages or renames a chat. Archiving, restoring, or deleting a local session file also updates the sidebar and Archived chats view. The highlight marks the current chat. A solid dot marks a loaded chat, and a badge appears while it runs or awaits input."
-          },
-          {
-            title: "Load or unload a chat",
-            text: "Open a chat or choose Load chat from its row menu to start its Pi process. Unload chat closes an idle process and keeps its history. Wait for running work, pending interactions, and Pi TUI takeovers to finish first."
+            text: "Search projects and chats in the sidebar, including your Pi CLI history. The sidebar updates when Pi CLI saves new messages or renames a chat. Archiving, restoring, or deleting a local session file also updates the sidebar and Archived chats view. The elevated pill highlights the current chat, and status dots or badges appear only while a chat is running, waiting for input, or unread; idle Pi processes start automatically on demand and are reclaimed in the background after 15 minutes."
           },
           {
             title: "Archive, permanently delete, and project isolation",
@@ -368,8 +360,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             example: "/team Review frontend, backend, and test edge cases in parallel"
           },
           {
-            title: "Pin conversations, unread dots, saved collapse state & smooth drag reordering",
-            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar, and pin important chats from the row menu. Background completions, confirmation prompts, and errors show semantic unread indicators that clear when opened and stay synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
+            title: "Pin conversations, unread dots, project workspace cards & smooth drag reordering",
+            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar. Expanded projects render as micro-elevated workspace cards with deterministic mineral monogram badges, hover-overlay quick actions that never truncate project names, and clean command micro-pills for leading `/goal` or `/skill:` titles. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
           },
           {
             title: "Composer Up/Down prompt history navigation",

@@ -89,6 +89,17 @@ export function ChevronRightIcon({ size = 14, class: cls }: IconProps) {
   );
 }
 
+export function DisclosureTriangleIcon({ size = 10, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 12 12" fill="none" class={cls}>
+      <path
+        d="M4.2 2.95c0-.66.74-1.04 1.27-.66l4.02 2.9a.82.82 0 0 1 0 1.32l-4.02 2.9c-.53.38-1.27 0-1.27-.66V2.95Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 export function CheckIcon({ size = 14, class: cls }: IconProps) {
   return (
     <svg aria-hidden="true" {...svgBase(size, cls)}>

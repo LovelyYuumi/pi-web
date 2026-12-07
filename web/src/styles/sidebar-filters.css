@@ -43,6 +43,445 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Refined Section Header ("项目 5") ---------- */
+.sidebar-section-head {
+  padding: 6px 12px 4px;
+}
+
+.sidebar-project-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-3);
+}
+
+.sidebar-project-count > .sidebar-project-count-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Micro-Elevated Project Workspace Cards ---------- */
+.project-tree-scroll,
+.tree-sessions-list {
+  position: relative;
+}
+
+.project-tree-scroll {
+  scroll-behavior: auto;
+  padding: 4px 10px 14px 12px;
+  gap: 5px;
+}
+
+.project-tree-scroll > .tree-project-group:last-child {
+  margin-bottom: 12px;
+}
+
+.tree-project-group {
+  --proj-row-bg: var(--rail);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  scroll-margin: 14px;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    box-shadow 0.18s ease;
+}
+
+.tree-project-group.is-open {
+  --proj-row-bg: color-mix(in oklab, var(--elevated) 78%, var(--rail));
+  padding: 4px 4px 5px;
+  border-radius: 12px;
+  background: var(--proj-row-bg);
+  border-color: color-mix(in oklab, var(--line) 88%, transparent);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+}
+
+.tree-project-group.is-open.is-active-group {
+  --proj-row-bg: var(--elevated);
+  background: var(--proj-row-bg);
+  border-color: color-mix(in oklab, var(--accent) 26%, var(--line));
+  box-shadow:
+    0 2px 8px color-mix(in oklab, var(--accent) 8%, rgba(15, 23, 42, 0.045)),
+    0 1px 2px rgba(15, 23, 42, 0.035);
+}
+
+/* Project Header Row (inherits --proj-row-bg from parent group, overridden cleanly on hover/draft) */
+.tree-project-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 30px;
+  padding: 2px 6px 2px 3px;
+  border-radius: 8px;
+  transition: background-color 0.12s ease;
+}
+
+.tree-project-row.is-draft-active {
+  --proj-row-bg: color-mix(in oklab, var(--accent) 9%, var(--elevated));
+  background: var(--proj-row-bg);
+}
+
+.tree-project-row:hover,
+.tree-project-row.is-current:hover,
+.tree-project-row.is-draft-active:hover {
+  --proj-row-bg: var(--surface-hover, var(--hover-tint));
+  background: var(--proj-row-bg);
+}
+
+/* Smooth rotating soft rounded disclosure triangle (Linear / macOS style; rotate SVG only, not button box) */
+.sidebar .tree-chevron-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--ink-3);
+  opacity: 0.52;
+  flex-shrink: 0;
+  transition:
+    color 0.12s ease,
+    opacity 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.sidebar .tree-chevron-btn > svg {
+  transition: transform 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.sidebar .tree-chevron-btn.is-open {
+  opacity: 0.72;
+}
+
+.sidebar .tree-chevron-btn.is-open > svg {
+  transform: rotate(90deg);
+}
+
+.sidebar .tree-project-row:hover .tree-chevron-btn {
+  opacity: 0.9;
+  color: var(--ink-2);
+}
+
+.sidebar .tree-chevron-btn:not(:disabled):hover {
+  opacity: 1;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+.sidebar .tree-project-row.is-current .tree-chevron-btn {
+  color: var(--accent);
+  opacity: 0.92;
+}
+
+/* Main clickable project identity (gets FULL width at rest!) */
+.tree-project-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-2);
+  transition: color 0.12s ease;
+}
+
+.tree-project-group.is-open > .tree-project-row .tree-project-main,
+.tree-project-row:hover .tree-project-main,
+.tree-project-row.is-current .tree-project-main {
+  color: var(--ink);
+}
+
+.tree-project-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Architectural mineral monogram avatar (6 deterministic hues) */
+.tree-project-avatar {
+  --proj-hue: #0d9488;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
+  background: color-mix(in oklab, var(--proj-hue) 13%, var(--elevated));
+  color: color-mix(in oklab, var(--proj-hue) 86%, var(--ink));
+  border: 1px solid color-mix(in oklab, var(--proj-hue) 22%, transparent);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.tree-project-avatar[data-tone="0"] { --proj-hue: #0d9488; } /* Mineral Jade */
+.tree-project-avatar[data-tone="1"] { --proj-hue: #2563eb; } /* Architectural Cobalt */
+.tree-project-avatar[data-tone="2"] { --proj-hue: #d97706; } /* Warm Ochre */
+.tree-project-avatar[data-tone="3"] { --proj-hue: #7c3aed; } /* Dusk Iris */
+.tree-project-avatar[data-tone="4"] { --proj-hue: #e11d48; } /* Terracotta Rose */
+.tree-project-avatar[data-tone="5"] { --proj-hue: #0284c7; } /* Glacier Sky */
+
+.tree-project-row.is-current .tree-project-avatar {
+  background: color-mix(in oklab, var(--proj-hue) 19%, var(--elevated));
+  border-color: color-mix(in oklab, var(--proj-hue) 38%, transparent);
+  box-shadow: 0 1px 3px color-mix(in oklab, var(--proj-hue) 20%, transparent);
+}
+
+/* Right-side quiet metadata at rest (session count + subtle multi-folder chip) */
+.tree-project-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding-inline-end: 2px;
+  transition: opacity 0.12s ease;
+}
+
+.tree-folder-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+.tree-project-session-count {
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  min-width: 14px;
+  text-align: right;
+  opacity: 0.8;
+}
+
+/* Zero-truncation hover overlay for project action icons */
+@media (hover: hover) {
+  .tree-project-actions {
+    position: absolute;
+    inset-inline-end: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding-inline-start: 18px;
+    border-radius: 0 7px 7px 0;
+    background: linear-gradient(90deg, transparent 0%, var(--proj-row-bg) 18px, var(--proj-row-bg) 100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+  }
+
+  .tree-project-row:hover .tree-project-actions,
+  .tree-project-row:focus-within .tree-project-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .tree-project-row:hover .tree-project-meta,
+  .tree-project-row:focus-within .tree-project-meta {
+    opacity: 0;
+  }
+}
+
+/* On touch devices where actions stay visible in flow, hide redundant right meta so project name stays legible */
+@media (hover: none) {
+  .tree-project-meta {
+    display: none;
+  }
+}
+
+.tree-action-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ink-3);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.tree-action-btn:hover {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+/* ---------- Session List Inside Project Card (No Clashing Tree Line!) ---------- */
+.tree-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-inline-start: 0;
+  padding: 3px 2px 1px;
+  border-inline-start: none;
+  opacity: 1;
+  /* IMPORTANT: must be `none` at rest so `position: fixed` drag drop markers stay viewport-anchored */
+  translate: none;
+  transition:
+    opacity 0.18s cubic-bezier(0.2, 0, 0, 1),
+    translate 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@starting-style {
+  .tree-sessions-list {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+
+.tree-session-entry {
+  position: relative;
+  border-radius: 8px;
+  scroll-margin: 14px;
+}
+
+.tree-session-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    box-shadow 0.14s ease;
+}
+
+.tree-session-row:hover {
+  background: var(--surface-hover, var(--hover-tint));
+}
+
+/* Kill legacy double-vertical-bar clash; replace with refined tactile pill */
+.tree-session-row.is-current::before {
+  display: none;
+}
+
+.tree-session-row.is-current {
+  background: color-mix(in oklab, var(--accent) 10%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 26%, transparent);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--accent) 10%, rgba(15, 23, 42, 0.04));
+}
+
+.tree-session-row.is-current:hover {
+  background: color-mix(in oklab, var(--accent) 13%, var(--elevated));
+}
+
+.tree-session-item {
+  min-block-size: 30px;
+  padding: 4px 8px;
+  gap: 6px;
+  border-radius: 7px;
+}
+
+.tree-session-left {
+  gap: 6px;
+}
+
+.tree-session-dot[data-status="idle"] {
+  display: none;
+}
+
+.tree-session-dot.is-active-dot[data-status="idle"] {
+  display: block;
+  background: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--accent) 20%, transparent);
+}
+
+.tree-session-title {
+  font-size: 12.5px;
+  font-weight: 450;
+  color: color-mix(in oklab, var(--ink) 80%, var(--rail));
+}
+
+.tree-session-row:hover .tree-session-title {
+  color: var(--ink);
+}
+
+.tree-session-row.is-current .tree-session-title {
+  color: var(--ink);
+  font-weight: 560;
+}
+
+/* Clean primary micro-pill for leading /goal /skill:xxx command tokens */
+.tree-session-cmd-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.tree-session-cmd-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  color: color-mix(in oklab, var(--accent) 84%, var(--ink));
+  font-size: 10px;
+  font-weight: 560;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 84px;
+}
+
+.tree-session-row.is-current .tree-session-cmd-badge {
+  background: color-mix(in oklab, var(--accent) 16%, var(--elevated));
+}
+
+.tree-session-time {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  opacity: 0.78;
+}
+
 .tree-session-pin-badge {
   display: inline-flex;
   align-items: center;
@@ -70,6 +509,88 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn, #9a4e04) 20%, transparent);
 }
 
+.tree-session-empty {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  padding: 5px 10px;
+  opacity: 0.85;
+}
+
+/* Dark mode surface calibration for tactile depth (preserving active & hover states) */
+:root[data-theme="dark"] .tree-project-group.is-open {
+  --proj-row-bg: color-mix(in oklab, var(--elevated) 55%, var(--rail));
+  background: var(--proj-row-bg);
+  border-color: color-mix(in oklab, var(--line) 85%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .tree-project-group.is-open.is-active-group {
+  --proj-row-bg: color-mix(in oklab, var(--elevated) 82%, var(--rail));
+  background: var(--proj-row-bg);
+  border-color: color-mix(in oklab, var(--accent) 32%, var(--line));
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="dark"] .tree-project-avatar {
+  background: color-mix(in oklab, var(--proj-hue) 22%, var(--surface));
+  color: color-mix(in oklab, var(--proj-hue) 52%, #ffffff);
+  border-color: color-mix(in oklab, var(--proj-hue) 34%, transparent);
+}
+
+:root[data-theme="dark"] .tree-project-row.is-current .tree-project-avatar {
+  background: color-mix(in oklab, var(--proj-hue) 30%, var(--surface));
+  border-color: color-mix(in oklab, var(--proj-hue) 48%, transparent);
+  box-shadow: 0 1px 4px color-mix(in oklab, var(--proj-hue) 24%, rgba(0, 0, 0, 0.28));
+}
+
+:root[data-theme="dark"] .tree-session-row.is-current {
+  background: color-mix(in oklab, var(--accent) 16%, var(--elevated));
+  border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="dark"] .tree-session-row.is-current:hover {
+  background: color-mix(in oklab, var(--accent) 21%, var(--elevated));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .tree-project-group.is-open {
+    --proj-row-bg: color-mix(in oklab, var(--elevated) 55%, var(--rail));
+    background: var(--proj-row-bg);
+    border-color: color-mix(in oklab, var(--line) 85%, transparent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  }
+
+  :root:not([data-theme="light"]) .tree-project-group.is-open.is-active-group {
+    --proj-row-bg: color-mix(in oklab, var(--elevated) 82%, var(--rail));
+    background: var(--proj-row-bg);
+    border-color: color-mix(in oklab, var(--accent) 32%, var(--line));
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  }
+
+  :root:not([data-theme="light"]) .tree-project-avatar {
+    background: color-mix(in oklab, var(--proj-hue) 22%, var(--surface));
+    color: color-mix(in oklab, var(--proj-hue) 52%, #ffffff);
+    border-color: color-mix(in oklab, var(--proj-hue) 34%, transparent);
+  }
+
+  :root:not([data-theme="light"]) .tree-project-row.is-current .tree-project-avatar {
+    background: color-mix(in oklab, var(--proj-hue) 30%, var(--surface));
+    border-color: color-mix(in oklab, var(--proj-hue) 48%, transparent);
+    box-shadow: 0 1px 4px color-mix(in oklab, var(--proj-hue) 24%, rgba(0, 0, 0, 0.28));
+  }
+
+  :root:not([data-theme="light"]) .tree-session-row.is-current {
+    background: color-mix(in oklab, var(--accent) 16%, var(--elevated));
+    border-color: color-mix(in oklab, var(--accent) 34%, transparent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  }
+
+  :root:not([data-theme="light"]) .tree-session-row.is-current:hover {
+    background: color-mix(in oklab, var(--accent) 21%, var(--elevated));
+  }
+}
+
 .wb-editor-btn-group {
   display: inline-flex;
   align-items: center;
@@ -83,33 +604,6 @@
 }
 
 /* ---------- Silky Drag-and-Drop Reordering (Projects & Sessions) ---------- */
-.project-tree-scroll,
-.tree-sessions-list {
-  position: relative;
-}
-
-.project-tree-scroll {
-  /* Keep smooth scroll off during pointer auto-scroll and give room for left drag gutter / lifted shadow / focus ring */
-  scroll-behavior: auto;
-  padding-inline: 14px 10px;
-}
-
-.project-tree-scroll > .tree-project-group:last-child {
-  margin-bottom: 12px;
-}
-
-.tree-project-group,
-.tree-session-entry {
-  position: relative;
-  border-radius: var(--radius-sm, 7px);
-  scroll-margin: 14px;
-}
-
-.tree-project-row {
-  position: relative;
-}
-
-/* Global grabbing cursor while a pointer drag is active */
 html.is-sidebar-dragging,
 html.is-sidebar-dragging * {
   cursor: grabbing !important;
@@ -141,7 +635,7 @@ html.is-sidebar-dragging * {
 @media (hover: hover) {
   .tree-drag-handle {
     position: absolute;
-    inset-inline-start: -12px;
+    inset-inline-start: -11px;
     top: 50%;
     transform: translateY(-50%);
   }
@@ -149,7 +643,7 @@ html.is-sidebar-dragging * {
   .tree-drag-handle-session {
     width: 10px;
     height: 18px;
-    inset-inline-start: -10px;
+    inset-inline-start: -5px;
   }
 }
 
@@ -267,7 +761,11 @@ html.is-sidebar-dragging * {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .tree-project-group,
+  .sidebar .tree-chevron-btn,
+  .sidebar .tree-chevron-btn > svg,
+  .tree-sessions-list,
   [data-reorder-item][data-dragging="true"] {
-    transition: none;
+    transition: none !important;
   }
 }

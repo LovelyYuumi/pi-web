@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { flushSync } from "preact/compat";
 import { uiText } from "../lib/i18n";
 
-export type SessionRowAction = "pin" | "unpin" | "load" | "unload" | "export" | "clone" | "archive" | "delete";
+export type SessionRowAction = "pin" | "unpin" | "export" | "clone" | "archive" | "delete";
 
 const actions = [
   ["export", "导出原始记录 (.md)"],
@@ -14,10 +14,9 @@ const actions = [
 const hasAnchorPositioning = typeof CSS !== "undefined" && CSS.supports("position-area", "block-end span-inline-start");
 const hasCommandInvoker = typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
 
-export function SessionActionMenu({ title, pinned = false, loadAction, onAction }: {
+export function SessionActionMenu({ title, pinned = false, onAction }: {
   title: string;
   pinned?: boolean;
-  loadAction?: "load" | "unload";
   onAction: (action: SessionRowAction) => Promise<void>;
 }) {
   const id = useId();
@@ -40,7 +39,6 @@ export function SessionActionMenu({ title, pinned = false, loadAction, onAction 
   const pinEntry: readonly [SessionRowAction, string] = pinned ? ["unpin", "取消置顶"] : ["pin", "置顶会话"];
   const entries = [
     pinEntry,
-    ...(loadAction ? ([[loadAction, loadAction === "load" ? "加载会话" : "卸载会话"]] as const) : []),
     ...actions
   ];
 

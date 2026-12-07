@@ -175,6 +175,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 **v0.15.0** adds OpenCLI, an illustrated task guide, one-click connection links, and verifiable release provenance. Run `piw help <command>` for command-specific options or `piw status --json` for scripts.
 
+**v0.15.2** fixes local browser sign-in for OpenAI Codex, Claude, and Radius and corrects the available sign-in and API key actions in Provider settings.
+
 **v0.14.1** brings Google Antigravity and Qoder International account setup to **Provider sign-in → ACP accounts**. The Google Gemini row accepts a Gemini API key.
 
 **v0.14.0** adds Browser & Computer Use settings. Connect an authorized tab in an existing Chrome or Edge profile, or use desktop controls to capture a window, click and type. New users can connect a model from the welcome screen. Save settings in the page or editor header. Each project row has a + button for a new chat and a ⋯ menu for project actions. This release also updates Qoder thinking levels, model selection and refresh after OAuth sign-in. The reference Pi version is `1.8.0`. [Full changelog](CHANGELOG.md)

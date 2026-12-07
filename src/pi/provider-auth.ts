@@ -112,9 +112,14 @@ const OAUTH_CAPABLE_PROVIDERS = new Set([
   "github-copilot",
   "radius",
   "openrouter",
-  "google-vertex",
-  "huggingface"
+  "kimi-coding",
+  "xai",
+  "meta"
 ]);
+
+// Pi selects a different login method for these providers with --no-browser.
+const BROWSER_FIRST_PROVIDERS = new Set(["openai-codex", "anthropic", "radius"]);
+const ACCOUNT_ONLY_PROVIDERS = new Set(["openai-codex"]);
 
 const POPULAR_PRIORITY = new Map(
   [
@@ -467,6 +472,7 @@ export class ProviderAuthManager {
         reason: check.reason,
         modelCount,
         supportsOAuth: OAUTH_CAPABLE_PROVIDERS.has(id),
+        supportsApiKey: !ACCOUNT_ONLY_PROVIDERS.has(id),
         baseUrl: custom?.baseUrl,
         api: custom?.api
       };
@@ -493,6 +499,7 @@ export class ProviderAuthManager {
    */
   async saveProviderApiKey(providerId: string, apiKey: string): Promise<{ ok: true; message: string }> {
     const cleanId = assertProviderId(providerId);
+    if (ACCOUNT_ONLY_PROVIDERS.has(cleanId)) throw new Error("此 Provider 请使用账号登录。");
     const trimmedKey = apiKey.replace(/[\r\n]/g, "").trim();
     if (!trimmedKey) {
       throw new Error("API Key 不能为空");
@@ -566,7 +573,7 @@ export class ProviderAuthManager {
   }
 
   /**
-   * Launch an interactive `pi auth login <provider> --no-browser` PTY flow
+   * Launch an interactive `pi auth login <provider>` PTY flow
    * so OAuth URLs, device codes, or callback prompts can be completed from Web UI.
    */
   startAccountLoginFlow(
@@ -577,11 +584,17 @@ export class ProviderAuthManager {
     const cleanId = assertProviderId(providerId);
     if (cleanId === "google") throw new Error("Google Gemini 使用 API Key。请在 Provider 认证页连接 Google Antigravity (ACP) 账号。");
     if (managedAcpProviderIds.has(cleanId)) throw new Error("请在 Provider 认证页通过 ACP 连接账号。");
+    if (!OAUTH_CAPABLE_PROVIDERS.has(cleanId)) throw new Error("此 Provider 不支持账号登录。");
     this.cancelAll();
 
     const agentDir = this.getAgentDir();
     const flowId = crypto.randomUUID();
-    const invocation = resolvePiInvocation(this.piBin, ["--agent-dir", agentDir, "auth", "login", cleanId, "--no-browser"]);
+    // Let Pi open its own callback-based sign-in on the local desktop and
+    // keep its authorization URL available in the UI as a fallback.
+    const piOpensBrowser = opts.autoOpenBrowser === true && BROWSER_FIRST_PROVIDERS.has(cleanId);
+    const args = ["--agent-dir", agentDir, "auth", "login", cleanId];
+    if (!piOpensBrowser) args.push("--no-browser");
+    const invocation = resolvePiInvocation(this.piBin, args);
     const pty = spawnPtyProcess({
       file: invocation.file,
       args: invocation.args,
@@ -671,7 +684,7 @@ export class ProviderAuthManager {
         state.authUrl = preferredUrl;
       }
 
-      if (autoUrl && opts.autoOpenBrowser && !flow.openedAuthUrl && !flow.openingAuthUrl) {
+      if (autoUrl && opts.autoOpenBrowser && !piOpensBrowser && !flow.openedAuthUrl && !flow.openingAuthUrl) {
         const idx = flow.rawText.lastIndexOf(autoUrl);
         const nextChar = idx >= 0 ? flow.rawText[idx + autoUrl.length] : undefined;
         const isTerminated = nextChar !== undefined && /[\s"'<>)\]]/.test(nextChar);
@@ -692,20 +705,16 @@ export class ProviderAuthManager {
         }
       }
 
-      const codeMatch = /(?:code|验证码)[^\n]{0,30}\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/i.exec(flow.rawText) ||
-        /\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/.exec(flow.rawText);
-      if (codeMatch && codeMatch[1]) {
-        state.deviceCode = codeMatch[1];
-      }
-
-      const lastLine = lines[lines.length - 1] || "";
-      const expectsInput =
-        /:\s*$/.test(lastLine) ||
-        /paste|enter|redirect|code|domain|api key/i.test(lastLine);
-      if (expectsInput && (state.status === "running" || state.status === "waiting_input")) {
-        state.status = "waiting_input";
-        state.promptMessage = lastLine;
-        state.maskInput = /api key|token|password/i.test(lastLine) && !/redirect|url|code/i.test(lastLine);
+      // Pi prints device-code instructions as a complete line and then polls.
+      // Its interactive prompts end in a colon without a trailing newline.
+      const deviceCode = /^Open https:\/\/\S+ and enter code: ([A-Za-z0-9-]+)\s*$/im.exec(flow.rawText)?.[1];
+      if (deviceCode) state.deviceCode = deviceCode;
+      if (state.status === "running" || state.status === "waiting_input") {
+        const prompt = flow.rawText.slice(flow.rawText.lastIndexOf("\n") + 1).trim();
+        const expectsInput = prompt.endsWith(":") && !prompt.startsWith("Open ");
+        state.status = expectsInput ? "waiting_input" : "running";
+        state.promptMessage = expectsInput ? prompt : undefined;
+        state.maskInput = expectsInput && /api key|token|password/i.test(prompt) && !/redirect|url|code/i.test(prompt);
       }
     };
 
@@ -779,9 +788,7 @@ export class ProviderAuthManager {
     }
     const clean = value.replace(/[\r\n]/g, "");
     flow.state.status = "running";
-    if (!flow.state.maskInput && clean) {
-      flow.state.logLines = [...flow.state.logLines.slice(-11), `> ${clean}`];
-    }
+    flow.state.promptMessage = undefined;
     flow.pty.write(`${clean}\r`);
     return { ...flow.state, logLines: [...flow.state.logLines] };
   }

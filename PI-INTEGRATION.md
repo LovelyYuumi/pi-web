@@ -102,6 +102,8 @@ flowchart LR
 - **ACP 账号登录**。「设置 → Provider 认证」枚举当前版本支持的 ACP Agent。首次打开即可选择 Google Antigravity 或 Qoder 国际版。「安装并连接」按需安装组件、检查已有账号，并在需要时发起厂商授权。检查成功后会刷新模型和额度。首次使用引导和「包与扩展」调用同一组 `/api/agents` 接口，权限策略仍由「包与扩展」管理。原生 `google` 通过 Pi 的 API Key 流程接入 Gemini。 [Agent 接入](src/pi/third-party-agents.ts) · [Provider 认证页](web/src/components/config/ModelAuthPanels.tsx)
 - **Provider 登录、自定义端点与磁盘配置实时热更新**。配置中心通过官方 `pi auth` 检测凭据、登录及退出。凭据由 Pi 保存，接口对认证状态和模型信息裁剪敏感字段。自定义端点写入原生 `models.json`（表单与 Schema 校验 JSON 双视图切换）。后端 [`ConfigWatcher`](src/server/config-watcher.ts) 跨平台监听全局 `<agent-dir>`、`~/.agents/*`、`~/.claude/agents` 及已登记项目 `.pi/`、`.agents/`、`.claude/` 中的配置资源。Skill 目录递归监听，支持 Linux 下已有嵌套定义的修改、原子保存与新建 Skill。 Windows 通过定期读取项目配置的文件元数据检测变更，避免配置监听阻碍项目目录移动。外部 AI 助手或终端修改配置文件后，服务端自动失效 Auth/Quota/生图缓存、重载空闲会话（并将忙碌会话标记待闲置重载），并通过 WebSocket `config_updated` 广播实时刷新配置中心各面板与模型列表；当用户存在未保存草稿时通过冲突横幅保护草稿不丢。 [认证桥](src/pi/provider-auth.ts) · [文件监听器](src/server/config-watcher.ts) · [自动刷新 Hook](web/src/components/config/useConfigAutoRefresh.tsx) · [配置刷新](src/server/runtime-manager.ts)
 
+在本机为 `openai-codex`、`anthropic` 或 `radius` 登录时，Pi Studio 通过 PTY 调用 `pi auth login <provider>`，由 Pi 打开浏览器并接收本机回调。工作台也显示授权链接供手动打开。其他账号登录由 Pi Studio 打开 Pi 输出的链接。GitHub Copilot 等通过设备代码完成授权，工作台显示可复制的代码。Pi 将凭据保存在当前 Pi 配置中。终端环境可用 `pi auth login <provider> --no-browser` 选择 Pi 支持的无浏览器登录方式。 [Pi 凭据命令](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/cli.md#credential-commands)
+
 ## 全量配置控制面与生态管理 (Pi `1.8.0` 基线)
 
 - **全屏配置中心与上下文作用域栏**。工作台用全屏保留状态视图 [`ConfigWorkspace`](web/src/components/config/ConfigWorkspace.tsx) 替代设置弹窗（对话草稿与滚动位置保持挂载不丢失），右侧顶栏提供固定位置的三态作用域槽（浏览器偏好 / 全局 Pi 配置 / `[全局 ~/.pi | 当前项目]` 双作用域切换）。 [配置路由](src/server/config-routes.ts) · [前端配置 API](web/src/lib/config-api.ts)

@@ -165,6 +165,8 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 **v0.15.0** 添加 OpenCLI、图文使用指南、一键连接链接与可验证的正式发行包。 [本版更新](CHANGELOG.md)
 
+**v0.15.2** 修复 OpenAI Codex、Claude 和 Radius 的本机浏览器登录，并校准 Provider 认证页的账号登录与密钥入口。
+
 **v0.14.1** 将 Google Antigravity 和 Qoder 国际版的 ACP 接入集中到「Provider 认证」，Google Gemini 行使用 API Key。
 
 **v0.14.0** 新增「浏览器与 Computer Use」设置。浏览器可沿用已授权的 Chrome 或 Edge 标签页，桌面控制可按窗口截图、点击和输入。新用户可以从首屏连接模型，设置草稿可在页头或编辑器标题栏保存。项目行「＋」新建会话，「⋯」打开项目操作。此版本还改进了 Qoder 思考强度、模型选择及 OAuth 完成后的刷新。Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)

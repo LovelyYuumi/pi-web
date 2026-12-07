@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useMemo, useState } from "preact/hooks";
 import { managedAcpProviderIds } from "@shared/acp-agents";
 import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
 import type {
@@ -644,6 +644,7 @@ export function ProvidersPanel({
   const [loginFlow, setLoginFlow] = useState<ProviderLoginFlowState | null>(null);
   const [flowInput, setFlowInput] = useState("");
   const [flowSubmitting, setFlowSubmitting] = useState(false);
+  const flowInputId = useId();
   const [copiedCode, setCopiedCode] = useState(false);
   const [errMsg, setErrMsg] = useState("");
 
@@ -908,13 +909,16 @@ function formatProviderReason(reason?: string): string | undefined {
                 }
               }}
             >
-              <div class="cfg-field-label">{loginFlow.promptMessage}</div>
+              <label class="cfg-field-label" htmlFor={flowInputId}>{loginFlow.promptMessage}</label>
               <div class="cfg-toolbar">
                 <input
+                  id={flowInputId}
                   type={loginFlow.maskInput ? "password" : "text"}
                   class="cfg-input is-mono"
                   style={{ flex: "1 1 240px" }}
-                  placeholder={uiText("粘贴回调 URL、授权码或直接按回车确认…")}
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck={false}
                   value={flowInput}
                   onInput={(e) => setFlowInput(e.currentTarget.value)}
                 />
@@ -1007,7 +1011,7 @@ function formatProviderReason(reason?: string): string | undefined {
                         {uiText("账号登录")}
                       </button>
                     ) : null}
-                    {p.authType !== "extension" && p.authType !== "oauth" ? (
+                    {p.supportsApiKey !== false && p.authType !== "extension" && p.authType !== "oauth" ? (
                       <button
                         type="button"
                         class="btn-secondary"
@@ -1121,16 +1125,18 @@ function formatProviderReason(reason?: string): string | undefined {
                         {uiText("账号登录")}
                       </button>
                     ) : null}
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      onClick={() => {
-                        setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
-                        setApiKeyValue("");
-                      }}
-                    >
-                      API Key
-                    </button>
+                    {p.supportsApiKey !== false ? (
+                      <button
+                        type="button"
+                        class="btn-secondary"
+                        onClick={() => {
+                          setApiKeyTarget(apiKeyTarget === p.id ? null : p.id);
+                          setApiKeyValue("");
+                        }}
+                      >
+                        API Key
+                      </button>
+                    ) : null}
                   </div>
                 </div>
                 {apiKeyTarget === p.id ? (

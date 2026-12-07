@@ -97,6 +97,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         "intro": "连接已有账号、填写密钥，或设置会话默认使用的模型。",
         "entries": [
           {
+            "id": "chatgpt",
+            "title": "用 ChatGPT 账号登录",
+            "text": "打开「设置 → Provider 认证」，在 OpenAI 行点「账号登录」。使用 OpenAI Codex 模型时，在 OpenAI Codex 行登录。本机登录会打开浏览器授权页，完成后回到工作台。"
+          },
+          {
+            "id": "provider-sign-in",
+            "title": "用 Claude、Radius 或 Copilot 账号登录",
+            "text": "在 Provider 认证页选择对应账号。Claude 和 Radius 在浏览器完成授权。GitHub Copilot 需要设备代码，按工作台提示复制代码并在 GitHub 的授权页输入。"
+          },
+          {
             "id": "acp",
             "title": "用 Antigravity 或 Qoder 账号登录",
             "text": "打开「设置 → Provider 认证 → ACP 账号登录」。首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。"
@@ -327,6 +337,16 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         "title": "Models & accounts",
         "intro": "Connect an account, add a key, or choose the default model for new chats.",
         "entries": [
+          {
+            "id": "chatgpt",
+            "title": "Sign in with ChatGPT",
+            "text": "In Settings → Provider sign-in, choose Sign in on the OpenAI row. For OpenAI Codex models, use the OpenAI Codex row. Complete authorization in your browser and return to the workbench."
+          },
+          {
+            "id": "provider-sign-in",
+            "title": "Sign in with Claude, Radius, or Copilot",
+            "text": "Choose the provider on the Provider sign-in page. Finish Claude or Radius sign-in in your browser. For GitHub Copilot, copy the device code shown in the workbench and enter it on GitHub’s authorization page."
+          },
           {
             "id": "acp",
             "title": "Sign in with Antigravity or Qoder",

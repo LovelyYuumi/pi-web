@@ -152,18 +152,31 @@ describe("Models config sync, Provider auth CLI bridge & Custom endpoints hot-re
     const provListRes = await fetch(`${server.url}/api/providers`, { headers });
     expect(provListRes.status).toBe(200);
     const provList = (await provListRes.json()) as {
-      providers: Array<{ id: string; status: string; supportsOAuth: boolean }>;
+      providers: Array<{ id: string; status: string; supportsOAuth: boolean; supportsApiKey: boolean }>;
     };
     expect(provList.providers.some((p) => p.id === "fake-anthropic" && p.status === "ready")).toBe(true);
     expect(provList.providers.some((p) => p.id === "deepseek" && p.status === "not_ready")).toBe(true);
 
-    expect(provList.providers.find(p => p.id === "google")?.supportsOAuth).toBe(false);
-    expect(provList.providers.find(p => p.id === "openai-codex")?.supportsOAuth).toBe(true);
+    for (const id of ["google", "google-vertex", "huggingface"]) {
+      expect(provList.providers.find(p => p.id === id)?.supportsOAuth).toBe(false);
+    }
+    for (const id of ["kimi-coding", "xai", "meta"]) {
+      expect(provList.providers.find(p => p.id === id)?.supportsOAuth).toBe(true);
+    }
+    expect(provList.providers.find(p => p.id === "openai-codex")).toMatchObject({ supportsOAuth: true, supportsApiKey: false });
     for (const id of ["google", "antigravity-acp", "qoder-acp"]) {
       const response = await fetch(`${server.url}/api/providers/${id}/login`, { method: "POST", headers, body: "{}" });
       expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({ error: expect.stringContaining("ACP") });
     }
+    for (const id of ["google-vertex", "huggingface"]) {
+      const response = await fetch(`${server.url}/api/providers/${id}/login`, { method: "POST", headers, body: "{}" });
+      expect(response.status).toBe(400);
+    }
+    const codexKey = await fetch(`${server.url}/api/providers/openai-codex/api-key`, {
+      method: "POST", headers, body: JSON.stringify({ apiKey: "fixture-key" })
+    });
+    expect(codexKey.status).toBe(400);
 
     const secretKey = "sk-deepseek-super-secret-xyz";
     const keyLoginRes = await fetch(`${server.url}/api/providers/deepseek/api-key`, {

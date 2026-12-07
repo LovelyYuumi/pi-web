@@ -571,9 +571,9 @@ export function ModelOnboardingStage({
                 </button>
               ) : null}
             </div>
-          ) : (
+          ) : !loginFlow.promptMessage ? (
             <p class="onboard-flow-hint">{uiText("正在准备授权链接，请稍候…")}</p>
-          )}
+          ) : null}
 
           {loginFlow.promptMessage && (loginFlow.status === "running" || loginFlow.status === "waiting_input") ? (
             <form
@@ -602,8 +602,9 @@ export function ModelOnboardingStage({
                   id={flowInputId}
                   type={loginFlow.maskInput ? "password" : "text"}
                   class="onboard-input is-mono"
-                  autocomplete="off"
-                  placeholder={uiText("粘贴回调链接或授权码后回车…")}
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck={false}
                   value={flowInput}
                   onInput={(e) => setFlowInput(e.currentTarget.value)}
                 />

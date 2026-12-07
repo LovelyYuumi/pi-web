@@ -25,6 +25,7 @@ const SERVER_FILES = [
   "server/session-ui-state",
   "server/workspace-file-index",
   "server/workspace-inspector",
+  "pi/provider-auth",
   "pi/provider-quota",
   "pi/qoder-quota",
   "pi/third-party-agents",

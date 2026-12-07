@@ -1128,6 +1128,7 @@ export interface ProviderStatusInfo {
   reason?: string;
   modelCount: number;
   supportsOAuth: boolean;
+  supportsApiKey?: boolean;
   baseUrl?: string;
   api?: string;
 }

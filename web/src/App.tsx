@@ -2618,10 +2618,14 @@ export function App() {
         onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
         onOpenCreateProject={() => setProjectModal({ open: true, mode: "create" })}
-        onOpenManageProject={(proj) =>
-          setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
-        }
-        onOpenCreateWorktree={(proj) => setWorktreeCreateProject(proj)}
+        onOpenManageProject={(project) => {
+          closeDrawer();
+          setProjectModal({ open: true, mode: "manage", projectId: project.projectId });
+        }}
+        onOpenCreateWorktree={(project) => {
+          closeDrawer();
+          setWorktreeCreateProject(project);
+        }}
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}

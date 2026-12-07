@@ -1844,6 +1844,7 @@ export const english: Readonly<Record<string, string>> = {
   "该文件位于当前项目授权目录之外": "This file is outside the authorized project folders",
   "出于安全边界保护，工作台仅允许预览当前项目已授权目录内的文件内容与 Diff，不直接读取项目外路径（如 ~/.agents、~/.npmrc 或指向项目外的符号链接）。": "For security isolation, Workbench only previews files and diffs inside this project’s authorized folders and never directly reads out-of-project paths (such as ~/.agents, ~/.npmrc, or external symlinks).",
   "如需在工作台中查看此文件的 Diff 或源码，请点击下方按钮将其所在目录添加到当前项目授权目录中。": "To inspect this file’s diff or source in Workbench, add its directory to the project’s authorized folders below.",
+  "{0} 的项目操作": "Project actions for {0}",
   "管理项目目录": "Manage folders",
   "复制提问内容": "Copy message",
   "已复制提问": "Copied message",

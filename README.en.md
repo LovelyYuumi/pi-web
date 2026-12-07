@@ -169,7 +169,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 ## Versioning & Releases
 
-**v0.14.0** introduces a non-intrusive First-Run Zero-Model Onboarding stage (in-place sign-in for OpenAI Codex, Google Antigravity, Qoder, Claude / GitHub Copilot, plus collapsible API key & custom OpenAI-compatible setup with cross-platform CLI and local subscription detection), refines the minimalist empty chat hero and borderless duotone folder sidebar with right-placed hover-intent tooltips, and fixes OAuth completion races, env-key classification, quick default-model toggling in `enabledModels`, and the `⌘K` tab bar layout. The Pi reference version is `1.8.0`. [Full changelog](CHANGELOG.md)
+**v0.14.0** adds Browser & Computer Use settings. Connect an authorized tab in an existing Chrome or Edge profile, or use desktop controls to capture a window, click and type. New users can connect a model from the welcome screen. Save settings in the page or editor header. Each project row has a + button for a new chat and a ⋯ menu for project actions. This release also updates Qoder thinking levels, model selection and refresh after OAuth sign-in. The reference Pi version is `1.8.0`. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
 - **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):

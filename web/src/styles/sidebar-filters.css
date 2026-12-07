@@ -265,13 +265,15 @@
   }
 
   .tree-project-row:hover .tree-project-actions,
-  .tree-project-row:focus-within .tree-project-actions {
+  .tree-project-row:focus-within .tree-project-actions,
+  .tree-project-row:has([aria-haspopup="menu"][aria-expanded="true"]) .tree-project-actions {
     opacity: 1;
     pointer-events: auto;
   }
 
   .tree-project-row:hover .tree-project-meta,
-  .tree-project-row:focus-within .tree-project-meta {
+  .tree-project-row:focus-within .tree-project-meta,
+  .tree-project-row:has([aria-haspopup="menu"][aria-expanded="true"]) .tree-project-meta {
     opacity: 0;
   }
 }
@@ -291,7 +293,8 @@
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.tree-action-btn:hover {
+.tree-action-btn:hover,
+.tree-action-btn[aria-expanded="true"] {
   background: color-mix(in oklab, var(--ink) 8%, transparent);
   color: var(--ink);
 }

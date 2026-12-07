@@ -4,22 +4,18 @@
 
 ## 未发布
 
-- 侧栏搜索与状态筛选收进「新建会话」一行。可用快捷键展开搜索，从筛选菜单查看各状态的会话数。
-
-- 设置页将保存与放弃操作收进页头或当前文件的编辑器标题栏。滚动长表单时仍可保存，编辑正文和模型清单时底部内容完整可见。
-
-- 设置中心统一分组标题、操作按钮、开关和列表编辑器的样式，改善窄屏下长路径与操作按钮的换行。
-
-- 设置新增「浏览器与 Computer Use」。首装提供两个独立开关，浏览器沿用已授权 Chrome 或 Edge 标签的登录态，桌面可按窗口截图与操作。公开网页搜索独立管理。
-- 修复 Finder 未选中 CuaDriver.app、macOS 授权状态识别不完整的问题。Windows 通过系统 Shell 定位驱动，Linux 可从设置定位驱动；三个平台均可复制驱动路径，浏览器连接测试和 Qoder 可识别当前图形会话。
-
 ## [0.14.0] - 2026-12-07
 
 ### 新增
 
+- 新增「浏览器与 Computer Use」设置页。首次安装默认开启两个独立开关。浏览器可使用 Chrome 或 Edge 中经官方扩展授权的标签页及原有登录态，桌面控制使用随平台安装的 Cua Driver。首次使用时按提示授权。
+
 - **新用户首次零模型首屏直连引导（[`ModelOnboardingStage`](web/src/components/ModelOnboardingStage.tsx)）**：当检测到本机尚无可用模型（同时过滤 Pi 1.8.0 空目录时的 `unknown` 占位模型）时，空白对话首屏自动呈现清爽非侵入式接入舞台，聚合 OpenAI (Codex)、Google Antigravity、Qoder 与 Claude / GitHub Copilot 一键原地登录（自动探测本机 Codex 订阅、Antigravity 扩展与 Qoder CLI 安装态，并在缺少 PTY 后端时自动切至自定义接口），以及可折叠的常用供应商 API Key 与自定义 OpenAI 兼容接口配置；任一渠道接通后自动刷新模型并切回对话聚焦输入框，点击「稍后配置」后仍可通过输入框的「连接模型」胶囊随时唤回。
 
 ### 改进
+
+- 项目行保留「＋」新建会话。「⋯」菜单提供新建隔离 Worktree 会话、管理项目目录和查看已归档会话。侧栏顶部的放大镜与漏斗可展开搜索或按会话状态筛选。
+- 设置页统一标题、列表、开关和窄屏布局。整页配置从页头保存，文件从编辑器标题栏保存，成功后就地反馈。
 
 - **空对话首屏极简提纯、输入框精简重塑与项目名视觉强调**：移除空对话首屏多余的副标题、3 张模板起步卡与底部快捷键提示行（[`TurnList.tsx`](web/src/components/TurnList.tsx)、[`App.tsx`](web/src/App.tsx)），修复标题与输入框间距过大的问题使其紧凑居中（[`conversation.css`](web/src/styles/conversation.css)）；项目名采用主题强调色等宽胶囊（`.empty-hero-project`）与周围文字自然区隔；将输入框底部「图片 / 文本文件 / 斜杠命令 / 生成图片」4 个散落入口收拢为单个圆形 `+` 弹出菜单（[`Composer.tsx`](web/src/components/Composer.tsx)），ACP 模型下隐藏不可交互的灰态 `标准（ACP）` 按钮、空会话 `0%` 时自动隐藏上下文圆环，并升级输入框圆角比例、多层立体阴影、主题色聚焦光晕与圆形发送按钮质感（[`composer.css`](web/src/styles/composer.css)）。
 - **侧栏无外框文件夹目录树、缩进层级与隐藏冗余拖动图标**：移除项目外层卡片边框、字母微标及桌面悬停占位的 6 点拖动握把图标（保留桌面整行指针丝滑直拖、触屏紧凑握把与键盘 `:focus-visible` 抓取排序无障碍支持）；新增定制双色开合文件夹图标（[`ProjectFolderIcon`](web/src/components/Icons.tsx)）替代展开/折叠箭头；重建项目与子会话的水平缩进层级（引导细线对齐文件夹图标中轴，子会话标题相对项目名加深 20px 缩进且选中/未选中零横向跳动），当前会话改为清爽浮雕白底胶囊。
@@ -28,6 +24,8 @@
 - **常用模型筛选清单支持可读模型名显示与一键「设为默认」**：在「配置中心 → 模型目录 → 常用模型筛选（`enabledModels`）」与「新会话默认模型（`defaultModel`）」中优先展示人类可读的模型名称与供应商标识（悬停提示保留完整配置模式/原始 UUID 代号，避免 Qoder 等 UUID/代号模型难以辨认），并在常用清单每条具体模型行直接提供 `☆ 设为默认 / ★ 默认` 切换按钮（[`ModelAuthPanels.tsx`](web/src/components/config/ModelAuthPanels.tsx)，兼容去除 `:thinking` 后缀），无需再去下方完整目录翻找设置默认模型。
 
 ### 修复
+
+- 修复 Finder 未选中 CuaDriver.app 及 macOS 权限状态识别不完整的问题。Windows 会等待资源管理器目录就绪后选中驱动，Linux 支持定位驱动，三个平台均可复制驱动路径。浏览器连接检查和 Qoder 可识别当前图形会话。
 
 - **修复 `⌘K` 命令面板分类栏高度被列表挤压变形的问题**：为 [`command-palette.css`](web/src/styles/command-palette.css) 的搜索栏（`.cmdp-search-row`）、分类栏（`.cmdp-tabs`）与底栏（`.cmdp-foot`）补齐 `flex-shrink: 0`，固定标签胶囊高度与居中对齐并隐藏横向滚动条，避免结果列表较长时把「全部 / 会话 / 项目 / 文件 / 命令 / 操作」压缩贴边。
 - **修复 Provider 认证、额度归属与 OAuth 完成竞态问题**：修复 [`ModelAuthPanels.tsx`](web/src/components/config/ModelAuthPanels.tsx) 与 [`provider-quota.ts`](src/pi/provider-quota.ts) 将 Codex 订阅周额度错误挂载/合并到 `openai` API Key 或环境变量卡片上、以及双账号并存时重复累加 Codex 本地用量的问题；[`provider-auth.ts`](src/pi/provider-auth.ts) 准确区分 `auth.json`、`models.json` 与环境变量凭据（显示「环境变量」徽标并隐藏无效「登出」），OAuth 登录完成前先等待空闲 Pi 运行时重载就绪，彻底消除登录后首屏仍读到旧空模型目录的竞态；已就绪 OAuth 卡片改为「重新登录」，扩展接入卡片显示「扩展接入」徽标且不再误显「更新 Key」。

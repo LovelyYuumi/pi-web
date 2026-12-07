@@ -107,7 +107,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "归档、永久删除与项目会话隔离",
-            text: "不同项目即便关联了同一个默认主目录或附加目录，会话列表、归档与恢复/删除操作也会按所属项目严格隔离；新建项目或添加已有项目的重叠目录时不会自动带走原有会话。想暂时收起会话可点「归档会话」，再从侧栏项目右侧归档图标打开「已归档的会话」视图按关键词或目录筛选并一键恢复；确认永久删除则会移除本地会话记录。管理项目目录时支持访达多选添加，默认主目录自动置顶。"
+            text: "不同项目即便关联了同一个默认主目录或附加目录，会话列表、归档与恢复/删除操作也会按所属项目严格隔离；新建项目或添加已有项目的重叠目录时不会自动带走原有会话。想暂时收起会话可点「归档会话」，再从项目行「⋯」菜单打开「已归档的会话」按关键词或目录筛选并一键恢复；确认永久删除则会移除本地会话记录。管理项目目录时支持访达多选添加，默认主目录自动置顶。"
           },
           {
             title: "运行中「排队追问 / 立即发送」、行内队列管理与安全外部文本附件",
@@ -141,7 +141,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "置顶会话、未读状态点、文件夹目录树与拖拽排序",
-            text: "点击侧栏「新建会话」右侧的放大镜展开搜索，点击漏斗按全部、进行中、未读或已置顶筛选。选定的筛选条件显示在漏斗旁。项目目录采用清爽无外框层级，以定制双色开合文件夹图标直观区分折叠/展开与当前工作区，子会话沿文件夹引导线清晰缩进对齐，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀；长标题悬停提示会柔和延迟并浮于侧栏外侧，避免遮挡下方条目。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
+            text: "项目行的「＋」在该项目新建会话，「⋯」菜单中可管理项目目录。点击侧栏「新建会话」右侧的放大镜展开搜索，点击漏斗按全部、进行中、未读或已置顶筛选。选定的筛选条件显示在漏斗旁。项目目录采用清爽无外框层级，以定制双色开合文件夹图标直观区分折叠/展开与当前工作区，子会话沿文件夹引导线清晰缩进对齐，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀；长标题悬停提示会柔和延迟并浮于侧栏外侧，避免遮挡下方条目。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
           },
           {
             title: "输入框 ↑/↓ 方向键翻阅历史输入",
@@ -171,7 +171,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Git Worktree 隔离并行会话、单次脚本授权与保守回流",
-            text: "在侧栏点击项目右侧的分支图标即可创建隔离 Worktree 会话：服务端在 `<state-dir>/worktrees/` 下新建独立分支与副本，将 Pi 的工作目录、唯一授权根、工作台文件树、Git 面板、终端与子 Agent 严格隔离在副本内（重启服务后依然自动恢复归属）。若仓库存在 `.pi/worktree-setup.sh`，系统绝不自动执行，而是展示全文与 SHA-256 哈希供你仅对当前 Worktree 单次授权运行。完成后可通过顶部控制条「对比与回流」核对母工作区干净并保守合入（冲突自动中止保持母工作区干净），或通过「清理 Worktree」核对未提交/忽略文件与未合入提交后安全移除。"
+            text: "在项目行的「⋯」菜单中选择「新建隔离 Worktree 会话」。服务端在 `<state-dir>/worktrees/` 下新建独立分支与副本，将 Pi 的工作目录、唯一授权根、工作台文件树、Git 面板、终端与子 Agent 严格隔离在副本内（重启服务后依然自动恢复归属）。若仓库存在 `.pi/worktree-setup.sh`，系统绝不自动执行，而是展示全文与 SHA-256 哈希供你仅对当前 Worktree 单次授权运行。完成后可通过顶部控制条「对比与回流」核对母工作区干净并保守合入（冲突自动中止保持母工作区干净），或通过「清理 Worktree」核对未提交/忽略文件与未合入提交后安全移除。"
           },
           {
             title: "全局五域 ⌘K 命令面板、Hunk 暂存/Push/PR、原子 Checkpoint 与定时巡检",
@@ -339,7 +339,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Archive, permanently delete, and project isolation",
-            text: "Each project’s chats, archives, and restore/delete actions remain strictly isolated even when two projects share the same primary or secondary folder—creating a new project or adding an overlapping directory never inherits existing chats. Choose Archive chat to tuck a conversation away, open the dedicated Archived chats view beside any project to search or filter by folder and restore with one click, or confirm Delete chat to remove its local record. Multi-select folder pickers and pinned primary folders keep directories organized."
+            text: "Each project’s chats, archives, and restore/delete actions remain strictly isolated even when two projects share the same primary or secondary folder—creating a new project or adding an overlapping directory never inherits existing chats. Choose Archive chat to tuck a conversation away, choose Archived chats from the project’s ⋯ menu to search or filter by folder and restore with one click, or confirm Delete chat to remove its local record. Multi-select folder pickers and pinned primary folders keep directories organized."
           },
           {
             title: "Queue follow-ups, inline queue editing, Send now & safe external text attachments",
@@ -373,7 +373,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Pin conversations, unread dots, folder tree & smooth drag reordering",
-            text: "Open search with the magnifier beside New chat. Use the funnel to choose All, In progress, Unread or Pinned. The active filter appears beside the funnel. Projects render as a clean borderless folder tree with custom duotone open/closed folder icons, deeper child session indentation aligned along a subtle guide hairline, hover-overlay quick actions that never truncate project names, clean command micro-pills for leading `/goal` or `/skill:` titles, and right-placed hover-intent tooltips that appear outside the sidebar without covering items below. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
+            text: "Use + on a project row to start a chat in that project, or open ⋯ to manage its folders. Open search with the magnifier beside New chat. Use the funnel to choose All, In progress, Unread or Pinned. The active filter appears beside the funnel. Projects render as a clean borderless folder tree with custom duotone open/closed folder icons, deeper child session indentation aligned along a subtle guide hairline, hover-overlay quick actions that never truncate project names, clean command micro-pills for leading `/goal` or `/skill:` titles, and right-placed hover-intent tooltips that appear outside the sidebar without covering items below. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
           },
           {
             title: "Composer Up/Down prompt history navigation",
@@ -403,7 +403,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Git Worktree isolated parallel sessions, hash-gated setup & conservative bring-back",
-            text: "Click the branch icon beside any full Git repository project in the sidebar to spin up an isolated Git Worktree session persisted in `<state-dir>/worktrees.json`. Authorized roots, file tree, Git panel, terminal, and subagents are strictly confined to the worktree copy and survive daemon restarts. Any `.pi/worktree-setup.sh` script is never auto-executed; inspect its contents and SHA-256 digest for single-use authorization on that worktree only. Use Diff & Bring back to merge conservatively once both workspaces are clean (aborting automatically on conflict), and Clean up Worktree after reviewing active sessions, uncommitted/ignored files, and unmerged commits."
+            text: "In the sidebar, open the project’s ⋯ menu and choose New Isolated Worktree Session to start an isolated Git Worktree session persisted in `<state-dir>/worktrees.json`. Authorized roots, file tree, Git panel, terminal, and subagents are strictly confined to the worktree copy and survive daemon restarts. Any `.pi/worktree-setup.sh` script is never auto-executed; inspect its contents and SHA-256 digest for single-use authorization on that worktree only. Use Diff & Bring back to merge conservatively once both workspaces are clean (aborting automatically on conflict), and Clean up Worktree after reviewing active sessions, uncommitted/ignored files, and unmerged commits."
           },
           {
             title: "Global 5-domain ⌘K palette, Hunk/AI Commit/PR delivery, Atomic Checkpoint & Automations",

@@ -159,7 +159,7 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 ## 开发、测试与发布
 
-**v0.14.0** 新增新用户零模型首屏直连引导（支持 OpenAI Codex、Google Antigravity、Qoder、Claude / Copilot 原地登录与常用 API Key / 自定义兼容接口，并自动探测本机订阅与跨平台 CLI），提纯极简空对话首屏与无外框双色文件夹侧栏目录树，外置右侧防误触悬浮提示，并修复 OAuth 完成竞态、环境变量认证区分、`enabledModels` 一键设默认与 `⌘K` 分类栏布局。内置 Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
+**v0.14.0** 新增「浏览器与 Computer Use」设置。浏览器可沿用已授权的 Chrome 或 Edge 标签页，桌面控制可按窗口截图、点击和输入。新用户可以从首屏连接模型，设置草稿可在页头或编辑器标题栏保存。项目行「＋」新建会话，「⋯」打开项目操作。此版本还改进了 Qoder 思考强度、模型选择及 OAuth 完成后的刷新。Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
 
 ```sh
 npm ci

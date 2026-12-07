@@ -21,9 +21,9 @@ import {
 import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
 import { parseSessionDisplayTitle } from "../lib/sidebar-visuals";
 import { Select } from "./Select";
+import { SidebarActionMenu } from "./SidebarActionMenu";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
-  ArchiveIcon,
   BookOpenIcon,
   ClockIcon,
   CloseIcon,
@@ -620,44 +620,12 @@ export function Sidebar({
                     >
                       <PlusIcon size={14} />
                     </button>
-                    {onOpenCreateWorktree ? (
-                      <button
-                        type="button"
-                        class="tree-action-btn"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenCreateWorktree(project);
-                        }}
-                        data-tooltip={uiText("在 {0} 中新建隔离 Worktree 会话", project.name)}
-                        aria-label={uiText("在 {0} 中新建隔离 Worktree 会话", project.name)}
-                      >
-                        <GitBranchIcon size={13} />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      class="tree-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenManageProject(project);
-                      }}
-                      data-tooltip={uiText("管理 {0} 的目录与默认主目录", project.name)}
-                      aria-label={uiText("管理 {0}", project.name)}
-                    >
-                      <FolderTreeIcon size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      class="tree-action-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenSessionLibrary(project);
-                      }}
-                      data-tooltip={uiText("已归档的会话")}
-                      aria-label={uiText("{0} 的归档会话", project.name)}
-                    >
-                      <ArchiveIcon size={14} />
-                    </button>
+                    <SidebarActionMenu label={uiText("{0} 的项目操作", project.name)} triggerClass="tree-action-btn"
+                      entries={() => [
+                        ...(onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
+                        { label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) },
+                        { label: uiText("已归档的会话"), onSelect: () => onOpenSessionLibrary(project) }
+                      ]} />
                   </div>
                 </div>
 

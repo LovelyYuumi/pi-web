@@ -7,7 +7,7 @@ import {
   setProjectTrustDecision
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, RefreshIcon, ShieldIcon, TrashIcon, UndoIcon, WarningIcon } from "../Icons";
+import { BookOpenIcon, LockIcon, CheckIcon, RefreshIcon, ShieldIcon, TrashIcon, UndoIcon, WarningIcon } from "../Icons";
 import { ConfigBlock, ConfigGroup, SettingRow } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
@@ -135,7 +135,7 @@ export function TrustPanel({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={ShieldIcon}
         title={uiText("全局默认信任策略")}
         description={uiText("Pi 1.8.0 默认对未记录项目的 .pi/settings.json、.pi/mcp.json、extensions、skills 与 SYSTEM.md 实施安全门禁。")}
       >
@@ -191,7 +191,7 @@ export function TrustPanel({
       </ConfigGroup>
 
       {project && audit ? (
-        <ConfigBlock
+        <ConfigBlock icon={LockIcon}
           title={`${uiText("当前项目安全审计 · ")}${project.name}`}
           description={audit.projectPath}
           badge={
@@ -327,7 +327,7 @@ export function TrustPanel({
         </div>
       )}
 
-      <ConfigBlock
+      <ConfigBlock icon={BookOpenIcon}
         title={uiText("全局信任台账 (trust.json)")}
         description={uiText("{0} 条目录记录", store?.entries.length ?? 0)}
       >

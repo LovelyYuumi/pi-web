@@ -1,5 +1,6 @@
 // English messages for app-authored copy. Braced indices are interpolation slots.
 export const english: Readonly<Record<string, string>> = {
+  "服务运行状态": "Service status",
   "取消连接测试": "Cancel connection test",
   "测试标签页连接": "Test tab connection",
   "等待在浏览器中选择标签页…": "Waiting for you to select a browser tab\u2026",

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { ConfigOrigin, ConfigScope, DualScopeSettingsPayload } from "@shared/types";
 import { fetchDualScopeSettings, saveDualScopeSettings } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { RefreshIcon, UndoIcon } from "../Icons";
+import { ArchiveIcon, CodeIcon, CompressIcon, GlobeIcon, RefreshIcon, UndoIcon } from "../Icons";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigGroup, DirtySaveBar, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
@@ -384,7 +384,7 @@ function CoreSettingsForm({
         onDismiss={dismissExternalUpdate}
       />
 
-      <ConfigGroup
+      <ConfigGroup icon={CodeIcon}
         title={uiText("内置工具集与 Codemode")}
         description={uiText("控制默认向 Agent 暴露的内置工具与脚本编排沙箱。")}
         badge={renderOriginBadge("defaultTools")}
@@ -456,7 +456,7 @@ function CoreSettingsForm({
         ) : null}
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={CompressIcon}
         title={uiText("上下文压缩与呈现")}
         description={uiText("自动压缩长对话、分支摘要保留 Token 与图像/思考块显示。")}
         badge={renderOriginBadge("compaction")}
@@ -543,7 +543,7 @@ function CoreSettingsForm({
         />
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={GlobeIcon}
         title={uiText("网络、代理与重试")}
         description={uiText("传输协议、代理地址、命令与请求超时及失败退避策略。")}
         badge={renderOriginBadge("retry")}
@@ -672,7 +672,7 @@ function CoreSettingsForm({
         />
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={ArchiveIcon}
         title={uiText("会话队列与存储")}
         description={uiText("控制运行中发送消息的默认队列行为与全局会话目录。")}
       >

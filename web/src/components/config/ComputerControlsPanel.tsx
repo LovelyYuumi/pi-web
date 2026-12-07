@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ComputerControlsStatus } from "@shared/types";
 import { apiFetch } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
+import { ConfigBlock, ToggleSwitch } from "./SettingControls";
 import { Select } from "../Select";
 import { GlobeIcon, MonitorIcon } from "../Icons";
 
@@ -82,24 +83,19 @@ export function ComputerControlsPanel() {
     : status.display === "none" ? "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。"
     : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
     : "使用当前 X11 桌面。首次控制窗口时，Pi Studio 会向你确认。";
-  return <div class="cfg-panel-inner computer-controls">
+  return <div class="cfg-panel-inner">
     {(["browser", "desktop"] as const).map(key => {
       const browser = key === "browser";
       const label = uiText(browser ? "浏览器操控" : "Computer Use");
       const enabled = browser ? status?.browserEnabled : status?.desktopEnabled;
       const Icon = browser ? GlobeIcon : MonitorIcon;
-      return <section class="computer-control" key={key} aria-labelledby={`control-${key}-label`}>
-        <div class="computer-control-head">
-          <Icon size={21} />
-          <div><h2 id={`control-${key}-label`}>{label}</h2>
-          <p>{uiText(browser ? "在已登录的浏览器标签页中浏览、点击和填写表单。" : "查看应用窗口和屏幕，使用键盘与鼠标操作桌面应用。")}</p></div>
-          <label class="computer-switch">
-            <span aria-live="polite">{uiText(saving === key ? "正在保存…" : !status ? "正在读取…" : (browser ? status.browserConflict : status.desktopConflict) ? "配置冲突" : !browser && !status.driverInstalled ? "缺少驱动" : enabled ? "已启用" : "已停用")}</span>
-            <input type="checkbox" role="switch" aria-labelledby={`control-${key}-label`} checked={!!enabled}
-              disabled={!status || !!saving || (browser ? status.browserConflict : status.desktopConflict)}
-              onChange={event => void change(key, event.currentTarget.checked)} />
-          </label>
-        </div>
+      const conflict = browser ? status?.browserConflict : status?.desktopConflict;
+      const feedback = saving === key ? "正在保存…" : !status ? "正在读取…" : conflict ? "配置冲突"
+        : !browser && !status.driverInstalled ? "缺少驱动" : enabled ? "已启用" : "已停用";
+      return <ConfigBlock key={key} icon={Icon} title={label}
+        description={uiText(browser ? "在已登录的浏览器标签页中浏览、点击和填写表单。" : "查看应用窗口和屏幕，使用键盘与鼠标操作桌面应用。")}
+        actions={<ToggleSwitch checked={!!enabled} ariaLabel={label} status={uiText(feedback)}
+          disabled={!status || !!saving || conflict} onChange={value => void change(key, value)} />}>
         {status && (enabled || (browser && status.browserConflict) || (!browser && !status.driverInstalled)) &&
           <div class="computer-control-detail">
             {browser ? status.browserConflict ? uiText("同名 MCP 配置已被自定义。请在 MCP 服务中检查冲突。")
@@ -122,7 +118,7 @@ export function ComputerControlsPanel() {
                     <button type="button" class="btn-secondary" onClick={() => void revealDriver()}>{uiText("在 Finder 显示 CuaDriver.app")}</button></>}
                 </div>}</>}
           </div>}
-      </section>;
+      </ConfigBlock>;
     })}
     {error && <div class="cfg-banner is-danger" role="alert"><span>{uiText(error)}</span>
       <button type="button" class="btn-secondary" onClick={() => void load()}>{uiText("重新读取")}</button></div>}

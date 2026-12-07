@@ -405,13 +405,13 @@ export function PromptsPanel({
               <div class="cfg-detail-head">
                 <div class="cfg-detail-head-main">
                   <div class="cfg-detail-title-row">
-                    <h4 class="cfg-detail-title">
+                    <SlashIcon size={18} /><h2 class="cfg-detail-title">
                       {creatingNew
                         ? uiText("新建模板 ({0})", scope === "project" ? uiText("项目 .pi/prompts") : uiText("全局 ~/.pi/agent/prompts"))
                         : current
                           ? `/${current.commandName}`
                           : uiText("请选择或新建模板")}
-                    </h4>
+                    </h2>
                     {!creatingNew && current ? (
                       <span class={`cfg-origin-pill ${current.source === "project" ? "is-project" : ""}`}>
                         {current.source === "project" ? uiText("项目") : current.source === "package" ? uiText("扩展包") : uiText("全局")}

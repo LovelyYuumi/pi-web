@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, ComponentType } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
 import { CheckIcon, UndoIcon } from "../Icons";
@@ -6,55 +6,51 @@ import { PathText } from "../ui";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
-interface ConfigGroupProps {
+interface ConfigBlockProps {
   title: string;
+  icon: ComponentType<{ size?: number }>;
   description?: string;
   badge?: ComponentChildren;
   actions?: ComponentChildren;
-  children: ComponentChildren;
-  /** When true, renders children directly on the canvas without an inset-list wrapper (for swatch/font grids). */
-  bare?: boolean;
+  children?: ComponentChildren;
 }
 
-export function ConfigGroup({ title, description, badge, actions, children, bare = false }: ConfigGroupProps) {
+interface SectionHeadingProps extends Omit<ConfigBlockProps, "icon" | "children"> {
+  icon: ComponentChildren;
+  level?: "h2" | "h3";
+}
+
+function SectionHeading({ title, icon, description, badge, actions, level: Heading = "h2" }: SectionHeadingProps) {
   return (
-    <section class="cfg-group">
-      <div class="cfg-group-aside">
-        <div class="cfg-group-title-row">
-          <h3 class="cfg-group-title">{title}</h3>
-          {badge}
-        </div>
-        {description ? <p class="cfg-group-desc">{description}</p> : null}
-        {actions ? <div class="cfg-group-actions">{actions}</div> : null}
+    <header class="cfg-section-header">
+      <span class="cfg-section-icon" aria-hidden="true">{icon}</span>
+      <div class="cfg-section-heading">
+        <div class="cfg-section-title-row"><Heading>{title}</Heading>{badge}</div>
+        {description && <p>{description}</p>}
       </div>
-      <div class={bare ? "cfg-group-body is-bare" : "cfg-group-body cfg-inset-list"}>{children}</div>
+      {actions && <div class="cfg-section-actions">{actions}</div>}
+    </header>
+  );
+}
+
+export function ConfigBlock({ icon: Icon, children, ...heading }: ConfigBlockProps) {
+  return (
+    <section class="cfg-section">
+      <SectionHeading {...heading} icon={<Icon size={21} />} />
+      {children && <div class="cfg-section-body">{children}</div>}
     </section>
   );
 }
 
-interface ConfigBlockProps {
-  title: string;
-  description?: string;
-  badge?: ComponentChildren;
-  actions?: ComponentChildren;
-  children: ComponentChildren;
+interface ConfigGroupProps extends ConfigBlockProps {
+  bare?: boolean;
 }
 
-export function ConfigBlock({ title, description, badge, actions, children }: ConfigBlockProps) {
+export function ConfigGroup({ bare = false, children, ...heading }: ConfigGroupProps) {
   return (
-    <section class="cfg-block">
-      <div class="cfg-block-head">
-        <div class="cfg-block-heading">
-          <div class="cfg-group-title-row">
-            <h3 class="cfg-block-title">{title}</h3>
-            {badge}
-          </div>
-          {description ? <p class="cfg-block-desc">{description}</p> : null}
-        </div>
-        {actions ? <div class="cfg-block-actions">{actions}</div> : null}
-      </div>
-      {children}
-    </section>
+    <ConfigBlock {...heading}>
+      <div class={bare ? "cfg-group-body is-bare" : "cfg-inset-list"}>{children}</div>
+    </ConfigBlock>
   );
 }
 
@@ -87,22 +83,32 @@ interface ToggleSwitchProps {
   checked: boolean;
   disabled?: boolean;
   ariaLabel: string;
+  status?: string;
   onChange: (checked: boolean) => void;
 }
 
-export function ToggleSwitch({ checked, disabled = false, ariaLabel, onChange }: ToggleSwitchProps) {
+export function ToggleSwitch({ checked, disabled = false, ariaLabel, status, onChange }: ToggleSwitchProps) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      class={`cfg-switch ${checked ? "is-on" : ""}`}
-      onClick={() => onChange(!checked)}
-    >
-      <span class="cfg-switch-thumb" aria-hidden="true" />
-    </button>
+    <label class="cfg-switch-control">
+      {status && <span class="cfg-switch-status" role="status">{status}</span>}
+      <input
+        type="checkbox" role="switch" class="cfg-switch-input" aria-label={ariaLabel}
+        checked={checked}
+        disabled={disabled}
+        onChange={event => {
+          const next = event.currentTarget.checked;
+          // The owner may decline a confirmation or wait for a write to finish.
+          event.currentTarget.checked = checked;
+          onChange(next);
+        }}
+        onKeyDown={event => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.click();
+          }
+        }}
+      />
+    </label>
   );
 }
 
@@ -236,6 +242,7 @@ export function PathCopyChip({ path }: PathCopyChipProps) {
 }
 
 interface ConfigEmptyStateProps {
+  level?: "h2" | "h3";
   icon: ComponentChildren;
   title: string;
   description: string;
@@ -243,17 +250,10 @@ interface ConfigEmptyStateProps {
   children?: ComponentChildren;
 }
 
-export function ConfigEmptyState({ icon, title, description, actions, children }: ConfigEmptyStateProps) {
+export function ConfigEmptyState({ icon, title, description, actions, children, level }: ConfigEmptyStateProps) {
   return (
     <section class="cfg-empty-stage">
-      <div class="cfg-empty-emblem" aria-hidden="true">
-        {icon}
-      </div>
-      <div class="cfg-empty-copy">
-        <h3 class="cfg-empty-title">{title}</h3>
-        <p class="cfg-empty-desc">{description}</p>
-      </div>
-      {actions ? <div class="cfg-empty-actions">{actions}</div> : null}
+      <SectionHeading icon={icon} title={title} description={description} actions={actions} level={level} />
       {children}
     </section>
   );

@@ -241,7 +241,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "全屏配置中心、URL 路由状态保留与作用域切换",
-            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。窄屏可用顶部分类按钮搜索并切换设置。返回对话时，键盘焦点会回到原入口或项目导航按钮。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
+            text: "点击侧栏底部「设置」（或按 ⌘,）可进入全屏配置中心，保留对话输入草稿与滚动位置。窄屏可用顶部分类按钮搜索并切换设置。各分类的开关可用 Tab 聚焦后按空格切换；带保存栏的表单会提示待保存的改动。返回对话时，键盘焦点会回到原入口或项目导航按钮。右上角作用域栏随当前面板自动显示「当前浏览器」、「当前 Pi 配置」或「全局 ~/.pi / 当前项目」双层切换。活动项目、会话、配置子页、作用域、归档视图与右侧工作台页签都会同步至浏览器 URL，刷新页面后原样恢复，并支持浏览器前进 / 后退导航。"
           },
           {
             title: "外观、模型、认证与核心参数",
@@ -469,7 +469,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         entries: [
           {
             title: "Full-width Configuration Center, URL Hash Routing & Scope",
-            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center while keeping your draft and scroll position. On narrow screens, use the category button at the top to search for and switch panels. Back to chat returns keyboard focus to the original control or the project navigation button. The scope control adapts to the active panel. The URL tracks the active project, chat, settings panel, scope, archive view, and Workbench tab so you can reload or use browser Back and Forward."
+            text: "Open Settings (or press ⌘,) to enter the full-width Configuration Center while keeping your draft and scroll position. Focus a switch with Tab and press Space to toggle it. Forms with a save bar show pending changes. On narrow screens, use the category button at the top to search for and switch panels. Back to chat returns keyboard focus to the original control or the project navigation button. The scope control adapts to the active panel. The URL tracks the active project, chat, settings panel, scope, archive view, and Workbench tab so you can reload or use browser Back and Forward."
           },
           {
             title: "Appearance, Models, Auth & Core Settings",

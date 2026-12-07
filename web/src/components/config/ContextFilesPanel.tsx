@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import type { ContextFileContent, ContextFileEntry } from "@shared/types";
 import { fetchContextFileContent, fetchContextFiles, saveContextFileContent } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { LockIcon, RefreshIcon } from "../Icons";
+import { FolderTreeIcon, LockIcon, RefreshIcon } from "../Icons";
 import { MarkdownResourceEditor } from "./MarkdownResourceEditor";
+import { ConfigBlock } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
@@ -98,20 +99,11 @@ export function ContextFilesPanel({
 
   return (
     <div class="cfg-panel-inner">
-      <div class="ui-section">
-        <div class="ui-section-head">
-          <div>
-            <h2 class="ui-section-title">{uiText("加载顺序")}</h2>
-            <p class="ui-section-desc">
-              {uiText("同一目录下优先级：AGENTS.override.md › AGENTS.md › CLAUDE.md。项目级的 .pi/ 文件需要先在「项目信任」中授权。")}
-            </p>
-          </div>
-          <button type="button" class="ui-btn ui-btn-ghost ui-btn-sm" disabled={loading} onClick={() => void loadList()}>
-            <RefreshIcon size={14} />
-            <span>{uiText("重新扫描")}</span>
-          </button>
-        </div>
-
+      <ConfigBlock icon={FolderTreeIcon} title={uiText("加载顺序")}
+        description={uiText("同一目录下优先级：AGENTS.override.md › AGENTS.md › CLAUDE.md。项目级的 .pi/ 文件需要先在「项目信任」中授权。")}
+        actions={<button type="button" class="btn-secondary" disabled={loading} onClick={() => void loadList()}>
+          <RefreshIcon size={14} />{uiText("重新扫描")}
+        </button>}>
         {errMsg ? (
           <div class="cfg-banner is-danger" role="alert">
             <span>{errMsg}</span>
@@ -241,7 +233,7 @@ export function ContextFilesPanel({
             </div>
           )}
         </div>
-      </div>
+      </ConfigBlock>
     </div>
   );
 }

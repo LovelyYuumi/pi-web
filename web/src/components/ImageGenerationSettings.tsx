@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ImageGenerationSettings as Settings } from "@shared/types";
 import { fetchImageSettings, setImageModel } from "../lib/api";
 import { uiText } from "../lib/i18n";
-import { RefreshIcon } from "./Icons";
+import { ImageIcon, RefreshIcon } from "./Icons";
 import { Select } from "./Select";
 import { ConfigGroup, SettingRow } from "./config/SettingControls";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./config/useConfigAutoRefresh";
@@ -114,7 +114,7 @@ export function ImageGenerationSettings({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={ImageIcon}
         title={uiText("生图模型与接入状态")}
         description={uiText("选择画图工具使用的默认模型，或在「Provider 认证」中补充可用凭据。")}
         actions={

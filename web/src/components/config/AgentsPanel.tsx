@@ -424,9 +424,9 @@ export function AgentsPanel({
               <div class="cfg-detail-head">
                 <div class="cfg-detail-head-main">
                   <div class="cfg-detail-title-row">
-                    <h3 class="cfg-detail-title">
+                    <UsersIcon size={18} /><h2 class="cfg-detail-title">
                       {creatingNew ? uiText("新建 Agent 角色") : selectedRole!.name}
-                    </h3>
+                    </h2>
                   </div>
                   <p class="cfg-field-hint">
                     {creatingNew

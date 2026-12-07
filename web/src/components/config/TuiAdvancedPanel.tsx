@@ -9,7 +9,7 @@ import {
   saveKeybindingsApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UndoIcon } from "../Icons";
+import { TerminalIcon, CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UndoIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
 import { ConfigEmptyState, ConfigGroup, DirtySaveBar, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
@@ -338,7 +338,7 @@ export function TuiAdvancedPanel({
           />
         ) : (
           <div class="cfg-panel-stack">
-            <ConfigGroup
+            <ConfigGroup icon={TerminalIcon}
               title={uiText("Shell 运行环境")}
               description={uiText("指定 Pi 执行 bash 工具时使用的 Shell 路径与初始化前缀命令。")}
             >
@@ -372,7 +372,7 @@ export function TuiAdvancedPanel({
               />
             </ConfigGroup>
 
-            <ConfigGroup
+            <ConfigGroup icon={PaletteIcon}
               title={uiText("终端渲染与外观")}
               description={uiText("控制 Pi CLI 交互终端的渲染模式、主题与 Markdown 缩进。")}
             >

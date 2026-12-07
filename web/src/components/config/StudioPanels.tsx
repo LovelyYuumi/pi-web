@@ -11,9 +11,9 @@ import {
 } from "../../lib/appearance";
 import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
-import { CheckIcon, RefreshIcon } from "../Icons";
+import { BookOpenIcon, CheckIcon, CodeIcon, GlobeIcon, InfoIcon, MonitorIcon, PaletteIcon, RefreshIcon, ServerIcon, SlidersIcon } from "../Icons";
 import { LanguageSelect } from "../LanguageSelect";
-import { ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
+import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 
 interface AppearancePanelProps {
   appearance: AppearancePrefs;
@@ -33,55 +33,55 @@ export function AppearancePanel({
 
   return (
     <div class="cfg-panel-inner">
-      {/* Signature Showpiece: Miniature Live Workbench Showcase */}
-      <div class="cfg-showcase" aria-label={uiText("实时排版与配色预览")}>
-        <div class="cfg-showcase-chrome">
-          <span class="cfg-showcase-dots" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </span>
-          <span class="cfg-showcase-title">Pi Studio · {resolvedScheme === "dark" ? uiText("深色") : uiText("浅色")}</span>
-          <button type="button" class="btn-ghost-sm" onClick={onResetAppearance}>
-            {uiText("恢复默认外观")}
-          </button>
-        </div>
-        <div class="cfg-showcase-stage">
-          <div class="cfg-showcase-rail" aria-hidden="true">
-            <div class="cfg-showcase-rail-item is-active">
-              <span class="cfg-showcase-dot-active" />
-              <span>pi-web</span>
+      <ConfigBlock icon={MonitorIcon} title={uiText("实时排版与配色预览")}
+        actions={<button type="button" class="btn-secondary" onClick={onResetAppearance}>{uiText("恢复默认外观")}</button>}>
+        <div class="cfg-showcase">
+          <div class="cfg-showcase-chrome">
+            <span class="cfg-showcase-dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span class="cfg-showcase-title">Pi Studio · {resolvedScheme === "dark" ? uiText("深色") : uiText("浅色")}</span>
+          </div>
+          <div class="cfg-showcase-stage">
+            <div class="cfg-showcase-rail" aria-hidden="true">
+              <div class="cfg-showcase-rail-item is-active">
+                <span class="cfg-showcase-dot-active" />
+                <span>pi-web</span>
+              </div>
+              <div class="cfg-showcase-rail-item">
+                <span>src/server</span>
+              </div>
+              <div class="cfg-showcase-rail-item">
+                <span>web/styles</span>
+              </div>
             </div>
-            <div class="cfg-showcase-rail-item">
-              <span>src/server</span>
-            </div>
-            <div class="cfg-showcase-rail-item">
-              <span>web/styles</span>
+            <div class="cfg-showcase-main">
+              <div class="cfg-showcase-bubble">{uiText("帮我检查 config.css 的响应式对齐")}</div>
+              <p class="cfg-showcase-prose">
+                {uiText("Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。")}
+              </p>
+              <pre class="cfg-showcase-code">
+                <span>
+                  <span class="tok-keyword">const</span> mode:{" "}
+                  <span class="tok-type">UiPreset</span> ={" "}
+                  <span class="tok-string">"{appearance.uiFont}"</span>;{" "}
+                  <span class="tok-comment">// port 4721</span>{" "}
+                  <span class="tok-number">200</span>
+                </span>
+                <span class="cfg-showcase-diff" aria-hidden="true">
+                  <span class="is-add">+12</span>
+                  <span class="is-del">-3</span>
+                </span>
+              </pre>
             </div>
           </div>
-          <div class="cfg-showcase-main">
-            <div class="cfg-showcase-bubble">{uiText("帮我检查 config.css 的响应式对齐")}</div>
-            <p class="cfg-showcase-prose">
-              {uiText("Pi 会在安静的工作台中为你完成代码修改与验证；需要回顾详情时再展开每轮过程面板。")}
-            </p>
-            <pre class="cfg-showcase-code">
-              <span>
-                <span class="tok-keyword">const</span> mode:{" "}
-                <span class="tok-type">UiPreset</span> ={" "}
-                <span class="tok-string">"{appearance.uiFont}"</span>;{" "}
-                <span class="tok-comment">// port 4721</span>{" "}
-                <span class="tok-number">200</span>
-              </span>
-              <span class="cfg-showcase-diff" aria-hidden="true">
-                <span class="is-add">+12</span>
-                <span class="is-del">-3</span>
-              </span>
-            </pre>
-          </div>
         </div>
-      </div>
 
-      <ConfigGroup
+      </ConfigBlock>
+
+      <ConfigGroup icon={GlobeIcon}
         title={uiText("语言与区域")}
         description={uiText("切换界面与使用指南语言，保留当前草稿与对话原文。")}
       >
@@ -92,7 +92,7 @@ export function AppearancePanel({
         </div>
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={PaletteIcon}
         title={uiText("色彩与明暗")}
         description={uiText("四套低饱和建筑感配色，自动适配浅色、深色与系统外观。")}
         bare
@@ -160,7 +160,7 @@ export function AppearancePanel({
         </div>
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={BookOpenIcon}
         title={uiText("界面与正文字体")}
         description={uiText("应用于导航栏、对话正文与表单标签。")}
         bare
@@ -192,7 +192,7 @@ export function AppearancePanel({
         </div>
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={CodeIcon}
         title={uiText("代码与终端等宽字体")}
         description={uiText("应用于代码块、Diff 审阅、JSON 编辑器与交互终端。")}
         bare
@@ -223,7 +223,7 @@ export function AppearancePanel({
         </div>
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={SlidersIcon}
         title={uiText("阅读字号与排版密度")}
         description={uiText("基于 rem 缩放，完整尊重浏览器原生缩放比例。")}
         bare
@@ -377,74 +377,76 @@ export function ServicePanel({
       {serviceLoading ? (
         <div class="wb-empty-note">{uiText("正在读取本地服务状态…")}</div>
       ) : serviceStatus ? (
-        <div class="cfg-kpi-grid">
-          <div class={`cfg-kpi-tile ${wideCount >= 1 ? "is-wide" : ""}`}>
-            <span class="cfg-kpi-label">
-              <span class="cfg-status-dot" aria-hidden="true" />
-              <span>{uiText("本地守护进程")}</span>
-            </span>
-            <span class="cfg-kpi-value" title={serviceStatus.url || ""}>
-              {(serviceStatus.url || "").replace(/^https?:\/\//, "") || "127.0.0.1"}
-            </span>
-            <span class="cfg-kpi-sub">PID {serviceStatus.pid}</span>
-          </div>
-
-          <div class={`cfg-kpi-tile ${wideCount >= 2 ? "is-wide" : ""}`}>
-            <span class="cfg-kpi-label">
-              <span>{uiText("Pi CLI 内核")}</span>
-              {serviceStatus.piUsingManaged ? (
-                <span class="cfg-kpi-pill">{uiText("托管")}</span>
-              ) : serviceStatus.piWarning ? (
-                <span class="cfg-kpi-pill is-warn">{uiText("建议升级")}</span>
-              ) : null}
-            </span>
-            <span class="cfg-kpi-value">v{serviceStatus.piVersion}</span>
-            <span class="cfg-kpi-sub" title={serviceStatus.piBin}>
-              {serviceStatus.piBin}
-            </span>
-          </div>
-
-          <div class={`cfg-kpi-tile ${wideCount >= 3 ? "is-wide" : ""}`}>
-            <span class="cfg-kpi-label">{uiText("项目与活跃会话")}</span>
-            <span class="cfg-kpi-value">
-              {serviceStatus.projects.length} / {serviceStatus.activeSessions.length}
-            </span>
-            <span class="cfg-kpi-sub">
-              {uiText("已打开项目：")}
-              {serviceStatus.projects.length}
-              {uiText(" 个 · 活跃 Pi 会话：")}
-              {serviceStatus.activeSessions.length}
-              {uiText(" 个")}
-            </span>
-          </div>
-
-          {serviceStatus.platform ? (
-            <div class={`cfg-kpi-tile ${wideCount >= 4 ? "is-wide" : ""}`}>
-              <span class="cfg-kpi-label">{uiText("运行环境")}</span>
-              <span class="cfg-kpi-value">
-                {serviceStatus.platform.os} / {serviceStatus.platform.arch}
-              </span>
-              <span class="cfg-kpi-sub">
-                {uiText("交互终端：")}
-                {serviceStatus.platform.pty.backend === "node-pty"
-                  ? "node-pty"
-                  : serviceStatus.platform.pty.backend === "python3"
-                    ? uiText("python3（回退）")
-                    : uiText("不可用")}
-              </span>
+        <ConfigBlock icon={ServerIcon} title={uiText("服务运行状态")}>
+          <dl class="cfg-kpi-grid">
+            <div class={`cfg-kpi-tile ${wideCount >= 1 ? "is-wide" : ""}`}>
+              <dt class="cfg-kpi-label">
+                <span class="cfg-status-dot" aria-hidden="true" />
+                <span>{uiText("本地守护进程")}</span>
+              </dt>
+              <dd class="cfg-kpi-value" title={serviceStatus.url || ""}>
+                {(serviceStatus.url || "").replace(/^https?:\/\//, "") || "127.0.0.1"}
+              </dd>
+              <dd class="cfg-kpi-sub">PID {serviceStatus.pid}</dd>
             </div>
-          ) : null}
 
-          {serviceStatus.buildId ? (
-            <div class="cfg-kpi-tile">
-              <span class="cfg-kpi-label">{uiText("运行构建指纹")}</span>
-              <span class="cfg-kpi-value">{serviceStatus.buildId}</span>
-              <span class="cfg-kpi-sub">
-                {serviceStatus.staleBuild ? uiText("检测到新构建待重启") : uiText("与磁盘构建一致")}
-              </span>
+            <div class={`cfg-kpi-tile ${wideCount >= 2 ? "is-wide" : ""}`}>
+              <dt class="cfg-kpi-label">
+                <span>{uiText("Pi CLI 内核")}</span>
+                {serviceStatus.piUsingManaged ? (
+                  <span class="cfg-kpi-pill">{uiText("托管")}</span>
+                ) : serviceStatus.piWarning ? (
+                  <span class="cfg-kpi-pill is-warn">{uiText("建议升级")}</span>
+                ) : null}
+              </dt>
+              <dd class="cfg-kpi-value">v{serviceStatus.piVersion}</dd>
+              <dd class="cfg-kpi-sub" title={serviceStatus.piBin}>
+                {serviceStatus.piBin}
+              </dd>
             </div>
-          ) : null}
-        </div>
+
+            <div class={`cfg-kpi-tile ${wideCount >= 3 ? "is-wide" : ""}`}>
+              <dt class="cfg-kpi-label">{uiText("项目与活跃会话")}</dt>
+              <dd class="cfg-kpi-value">
+                {serviceStatus.projects.length} / {serviceStatus.activeSessions.length}
+              </dd>
+              <dd class="cfg-kpi-sub">
+                {uiText("已打开项目：")}
+                {serviceStatus.projects.length}
+                {uiText(" 个 · 活跃 Pi 会话：")}
+                {serviceStatus.activeSessions.length}
+                {uiText(" 个")}
+              </dd>
+            </div>
+
+            {serviceStatus.platform ? (
+              <div class={`cfg-kpi-tile ${wideCount >= 4 ? "is-wide" : ""}`}>
+                <dt class="cfg-kpi-label">{uiText("运行环境")}</dt>
+                <dd class="cfg-kpi-value">
+                  {serviceStatus.platform.os} / {serviceStatus.platform.arch}
+                </dd>
+                <dd class="cfg-kpi-sub">
+                  {uiText("交互终端：")}
+                  {serviceStatus.platform.pty.backend === "node-pty"
+                    ? "node-pty"
+                    : serviceStatus.platform.pty.backend === "python3"
+                      ? uiText("python3（回退）")
+                      : uiText("不可用")}
+                </dd>
+              </div>
+            ) : null}
+
+            {serviceStatus.buildId ? (
+              <div class="cfg-kpi-tile">
+                <dt class="cfg-kpi-label">{uiText("运行构建指纹")}</dt>
+                <dd class="cfg-kpi-value">{serviceStatus.buildId}</dd>
+                <dd class="cfg-kpi-sub">
+                  {serviceStatus.staleBuild ? uiText("检测到新构建待重启") : uiText("与磁盘构建一致")}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
+        </ConfigBlock>
       ) : null}
 
       {serviceStatus?.platform?.pty.reason ? (
@@ -454,7 +456,7 @@ export function ServicePanel({
       ) : null}
 
       {canShowTaskNotifications() ? (
-        <ConfigGroup
+        <ConfigGroup icon={MonitorIcon}
           title={uiText("桌面通知")}
           description={uiText("浏览器标签页在后台保持连接时，接收任务完成提醒。")}
         >
@@ -487,7 +489,7 @@ export function ServicePanel({
         </ConfigGroup>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={InfoIcon}
         title={uiText("生命周期说明")}
         description={uiText("了解关闭页面、停止生成与停止后台服务的区别。")}
       >

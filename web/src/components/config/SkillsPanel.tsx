@@ -422,13 +422,13 @@ export function SkillsPanel({
               <div class="cfg-detail-head">
                 <div class="cfg-detail-head-main">
                   <div class="cfg-detail-title-row">
-                    <h4 class="cfg-detail-title">
+                    <WandIcon size={18} /><h2 class="cfg-detail-title">
                       {creatingNew
                         ? uiText("新建 Skill ({0})", scope === "project" ? uiText("项目 .pi/skills") : uiText("全局 ~/.pi/agent/skills"))
                         : current
                           ? current.name
                           : uiText("请选择或新建 Skill")}
-                    </h4>
+                    </h2>
                     {!creatingNew && current ? (
                       <>
                         <span class={`cfg-origin-pill ${current.source.startsWith("project") ? "is-project" : ""}`}>

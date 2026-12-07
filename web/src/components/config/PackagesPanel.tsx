@@ -15,7 +15,7 @@ import {
   updatePiPackagesApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { DownloadIcon, PackageIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "../Icons";
+import { SlidersIcon, UsersIcon, DownloadIcon, PackageIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon } from "../Icons";
 import { ThirdPartyAgents } from "../ThirdPartyAgents";
 import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
@@ -178,7 +178,7 @@ export function PackagesPanel({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={DownloadIcon}
         title={uiText("安装 Pi 包")}
         description={
           scope === "project"
@@ -246,7 +246,7 @@ export function PackagesPanel({
         </div>
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={SlidersIcon}
         title={uiText("内置能力包开关")}
         description={uiText("对应 Pi 1.8.0 extensions 数组中的 -builtin:* / +builtin:* 禁用与恢复规则。")}
         badge={<code class="cfg-key-chip">builtin:*</code>}
@@ -285,7 +285,7 @@ export function PackagesPanel({
         ))}
       </ConfigGroup>
 
-      <ConfigBlock
+      <ConfigBlock icon={PackageIcon}
         title={uiText("已配置的包与资源筛选")}
         description={uiText("按扩展、技能、模板和主题粒度勾选允许加载的资源（等同于 pi config）。")}
         badge={<span class="cfg-nav-badge">{data?.packages.length ?? 0}</span>}
@@ -393,7 +393,7 @@ export function PackagesPanel({
         )}
       </ConfigBlock>
 
-      <ConfigBlock
+      <ConfigBlock icon={UsersIcon}
         title={uiText("第三方 Agent 登录与扩展预设")}
         description={uiText("内置管理 Antigravity 与 Qoder CLI 扩展，快速接通 Gemini / Claude / GPT / Qwen 账号。")}
         actions={
@@ -409,7 +409,7 @@ export function PackagesPanel({
         )}
       </ConfigBlock>
 
-      <ConfigBlock
+      <ConfigBlock icon={SearchIcon}
         title={uiText("社区包市场（npm keywords:pi-package）")}
         description={uiText("在线检索 npm 上的 Pi 官方与社区扩展包，一键安装到全局或当前项目。")}
       >

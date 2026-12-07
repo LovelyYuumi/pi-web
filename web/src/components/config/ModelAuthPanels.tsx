@@ -27,6 +27,11 @@ import {
 } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import {
+  KeyIcon,
+  PencilIcon,
+  PlugIcon,
+  SlidersIcon,
+  SparklesIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   ArrowUpToLineIcon,
@@ -263,7 +268,7 @@ export function ModelsPanel({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={SlidersIcon}
         title={uiText("默认配置与常用清单")}
         description={uiText("设置新会话默认模型、思考强度与 Bottom Bar 展示的 enabledModels 范围。")}
         actions={
@@ -477,7 +482,7 @@ export function ModelsPanel({
         />
       </ConfigGroup>
 
-      <ConfigBlock
+      <ConfigBlock icon={SparklesIcon}
         title={uiText("可用模型目录")}
         description={uiText("按供应商分组浏览全部可用模型；可勾选加入常用清单或星标设为启动默认。")}
         badge={<span class="cfg-nav-badge">{availableModels.length}</span>}
@@ -929,7 +934,7 @@ function formatProviderReason(reason?: string): string | undefined {
       ) : null}
 
       {filteredProviders.ready.length > 0 ? (
-        <ConfigBlock
+        <ConfigBlock icon={CheckIcon}
           title={uiText("已就绪")}
           badge={<span class="cfg-nav-badge">{filteredProviders.ready.length}</span>}
         >
@@ -1061,7 +1066,7 @@ function formatProviderReason(reason?: string): string | undefined {
           ) : null}
         </div>
       ) : filteredProviders.unconfigured.length > 0 ? (
-        <ConfigBlock
+        <ConfigBlock icon={KeyIcon}
           title={uiText("未配置 / 待认证")}
           badge={<span class="cfg-nav-badge">{filteredProviders.unconfigured.length}</span>}
         >
@@ -1306,7 +1311,7 @@ export function CustomEndpointsPanel({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={PlugIcon}
         title={uiText("已配置自定义端点")}
         description={uiText("支持快速套用 Ollama 或兼容代理模板，或在下方编辑任意自定义端点。")}
         badge={<span class="cfg-nav-badge">{customProviders.length}</span>}
@@ -1405,7 +1410,7 @@ export function CustomEndpointsPanel({
         )}
       </ConfigGroup>
 
-      <ConfigGroup
+      <ConfigGroup icon={PencilIcon}
         title={
           customEditingExisting
             ? uiText("编辑端点 · {0}", customEditingExisting.providerId)

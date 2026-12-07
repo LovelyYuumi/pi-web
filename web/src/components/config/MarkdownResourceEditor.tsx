@@ -87,7 +87,7 @@ export function MarkdownResourceEditor({
       <div class="cfg-editor-head">
         <div class="cfg-editor-head-main">
           <div class="cfg-editor-title-row">
-            <h4 class="cfg-editor-title">{title}</h4>
+            <h3 class="cfg-editor-title">{title}</h3>
             <span class="ui-status">
               <span class={`ui-dot ${statusDot}`} aria-hidden="true" />
               <span>{statusLabel}</span>

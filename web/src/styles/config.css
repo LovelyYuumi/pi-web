@@ -615,17 +615,6 @@
 }
 
 /* Structured Sections */
-.cfg-section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px 20px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
-}
-
 .cfg-section-head {
   display: flex;
   align-items: center;
@@ -1184,48 +1173,6 @@
   box-shadow: var(--shadow-sm);
 }
 
-.cfg-empty-emblem {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cfg-empty-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-inline-size: 540px;
-}
-
-.cfg-empty-title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text-ink);
-}
-
-.cfg-empty-desc {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--text-muted);
-}
-
-.cfg-empty-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 .cfg-starter-section {
   width: 100%;
   max-inline-size: 840px;
@@ -1760,58 +1707,7 @@ dialog.cfg-import-dialog::backdrop {
   }
 }
 
-/* === Editorial 2-Column Groups, Full-Width Blocks, Inset Lists, Switches, Tri-State, Dirty Bar, Showcase & KPI === */
-
-.cfg-group {
-  display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
-  gap: 18px 28px;
-  align-items: start;
-  padding-top: 22px;
-  border-top: 1px solid var(--border-color);
-}
-
-.cfg-group:first-child {
-  padding-top: 0;
-  border-top: none;
-}
-
-.cfg-group-aside {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-top: 2px;
-}
-
-.cfg-group-title-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.cfg-group-title {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--text-ink);
-  letter-spacing: -0.01em;
-}
-
-.cfg-group-desc {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.cfg-group-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-}
+/* Settings groups, fields, and controls */
 
 .cfg-group-body.is-bare {
   display: flex;
@@ -1820,60 +1716,6 @@ dialog.cfg-import-dialog::backdrop {
   min-width: 0;
 }
 
-/* Editorial Full-Width Block (for wide lists, catalogs, master-detail views) */
-.cfg-block {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 22px;
-  border-top: 1px solid var(--border-color);
-}
-
-.cfg-block:first-child {
-  padding-top: 0;
-  border-top: none;
-}
-
-.cfg-block-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
-}
-
-.cfg-block-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  flex: 1 1 260px;
-}
-
-.cfg-block-title {
-  margin: 0;
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--text-ink);
-  letter-spacing: -0.01em;
-}
-
-.cfg-block-desc {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.cfg-block-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-/* Unified Config Toolbar & Search Bar */
 .cfg-toolbar {
   display: flex;
   align-items: center;
@@ -2113,49 +1955,6 @@ dialog.cfg-import-dialog::backdrop {
   border-color: color-mix(in srgb, var(--accent) 36%, transparent);
   background: var(--accent-soft);
   color: var(--accent);
-}
-
-.cfg-switch {
-  position: relative;
-  width: 40px;
-  height: 22px;
-  padding: 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-subtle);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--dur-short) var(--ease-out), border-color var(--dur-short), opacity var(--dur-micro);
-}
-
-.cfg-switch.is-on {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-.cfg-switch:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-
-.cfg-switch-thumb {
-  display: block;
-  width: 16px;
-  height: 16px;
-  border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-  transform: translateX(0);
-  transition: transform var(--dur-short) var(--ease-out);
-}
-
-.cfg-switch.is-on .cfg-switch-thumb {
-  transform: translateX(18px);
-}
-
-.cfg-switch:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--focus-halo);
 }
 
 .cfg-tristate {
@@ -2490,10 +2289,6 @@ dialog.cfg-import-dialog::backdrop {
 }
 
 @container cfg-main (max-width: 780px) {
-  .cfg-group {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
 
   .cfg-split {
     grid-template-columns: 1fr;
@@ -2545,10 +2340,6 @@ dialog.cfg-import-dialog::backdrop {
     grid-template-columns: 1fr;
   }
 
-  .cfg-block-actions {
-    flex-basis: 100%;
-    min-inline-size: 0;
-  }
 
   .cfg-subtabs {
     flex-wrap: wrap;
@@ -2591,8 +2382,6 @@ dialog.cfg-import-dialog::backdrop {
   .cfg-input,
   .cfg-textarea,
   .cfg-list-row,
-  .cfg-switch,
-  .cfg-switch-thumb,
   .cfg-tristate-btn,
   .cfg-tool-pill {
     transition: none;
@@ -2608,21 +2397,6 @@ dialog.cfg-import-dialog::backdrop {
 }
 
 @media (forced-colors: active) {
-  .cfg-switch {
-    border-color: ButtonBorder;
-    background: Canvas;
-  }
-  .cfg-switch.is-on {
-    background: Highlight;
-    border-color: Highlight;
-  }
-  .cfg-switch-thumb {
-    background: ButtonText;
-    forced-color-adjust: none;
-  }
-  .cfg-switch.is-on .cfg-switch-thumb {
-    background: HighlightText;
-  }
   .cfg-tristate-btn.is-active {
     background: Highlight;
     color: HighlightText;

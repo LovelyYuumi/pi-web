@@ -7,6 +7,9 @@
   background: var(--canvas);
   color: var(--ink);
   grid-template-columns: var(--config-nav-w) minmax(0, 1fr);
+  --cfg-section-title-size: 1.05rem;
+  --cfg-section-icon-width: 1.3125rem;
+  --cfg-section-indent: calc(var(--cfg-section-icon-width) + .8rem);
 }
 
 /* ---------- Left Config Nav ---------- */
@@ -125,7 +128,7 @@
 }
 
 .cfg-header-inner {
-  max-width: var(--config-content-max);
+  max-width: var(--cfg-content-max);
   margin: 0 auto;
   align-items: flex-start;
   gap: var(--space-6);
@@ -149,7 +152,7 @@
 }
 
 .cfg-panel-inner {
-  max-width: var(--config-content-max);
+  max-width: var(--cfg-content-max);
   margin: 0 auto;
 }
 
@@ -185,31 +188,132 @@
   box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-/* Remove nested bordered boxes on groups; use flat clean sections */
-.cfg-group {
-  border: 0;
-  background: transparent;
-  padding: 0;
-  box-shadow: none;
+/* Settings sections share the same reading edge, heading and action column. */
+.cfg-section {
+  min-inline-size: 0;
+  padding-block: var(--space-5);
+  border-block-end: 1px solid var(--line);
 }
-.cfg-group + .cfg-group {
-  margin-top: var(--section-gap);
+.cfg-section + .cfg-section { padding-block-start: 0; }
+.cfg-section-header {
+  display: grid;
+  grid-template-columns: var(--cfg-section-icon-width) minmax(0, 1fr) auto;
+  gap: .45rem .8rem;
+  align-items: start;
 }
-.cfg-group-title {
-  font-size: var(--text-lg);
+.cfg-section-icon { display: flex; color: var(--accent); padding-block-start: .15rem; }
+.cfg-section-icon svg { inline-size: var(--cfg-section-icon-width); }
+.cfg-section-heading { min-inline-size: 0; overflow-wrap: anywhere; }
+.cfg-section-title-row,
+.cfg-section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.cfg-section-title-row :is(h2, h3),
+.cfg-detail-title,
+.cfg-agents .cfg-detail-title {
+  margin: 0;
+  font-size: var(--cfg-section-title-size);
   font-weight: var(--weight-semibold);
   color: var(--ink);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
-.cfg-group-desc {
-  font-size: var(--text-sm);
+.cfg-section-heading p {
+  margin: .3rem 0 0;
   color: var(--ink-2);
+  font-size: .875rem;
+  line-height: 1.6;
 }
-
-.cfg-inset-list {
-  border: 1px solid var(--line);
+.cfg-section-body {
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+  margin-inline-start: var(--cfg-section-indent);
+}
+.cfg-section-body .cfg-inset-list {
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.cfg-section-body .cfg-setting-row { padding: .7rem 0 .7rem .8rem; }
+.cfg-section-body .cfg-setting-row:first-child { padding-block-start: .2rem; }
+.cfg-section-body .cfg-setting-row:last-child { padding-block-end: .2rem; }
+.cfg-section-body .cfg-setting-desc { color: var(--ink-2); line-height: 1.6; }
+.cfg-section-body .cfg-setting-control { max-inline-size: 100%; }
+.cfg-kpi-grid .cfg-kpi-tile {
+  margin: 0;
+  padding: .25rem .8rem;
+  border: 0;
+  border-inline-start: 2px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.cfg-kpi-grid dd { margin: 0; }
+.cfg-showcase { box-shadow: none; border-radius: var(--radius-md); }
+.cfg-section-body .settings-card { padding: var(--space-3); border-radius: var(--radius-md); box-shadow: none; }
+.cfg-section-body > .web-tools-settings { border: 0; padding: 0; background: transparent; }
+.cfg-split-pane,
+.cfg-chain-split { border-color: var(--line); border-radius: var(--radius-md); box-shadow: none; background: var(--canvas); }
+.cfg-master-pane, .cfg-master-head, .cfg-detail-foot { background: var(--rail); }
+.cfg-detail-head, .cfg-detail-body { background: var(--canvas); }
+.cfg-detail-title-row > svg, .cfg-editor-title-row > svg { flex: none; color: var(--accent); }
+.cfg-empty-stage {
+  align-items: start;
+  text-align: start;
+  padding: var(--space-4);
+  gap: var(--space-3);
   border-radius: var(--radius-md);
+  border-color: var(--line);
   background: var(--canvas);
   box-shadow: none;
+}
+.cfg-empty-stage > .cfg-section-header { width: 100%; }
+.cfg-banner { min-width: 0; border-radius: var(--radius-md); box-shadow: none; flex-wrap: wrap; }
+.cfg-banner-content { flex: 1 1 16rem; overflow-wrap: anywhere; }
+.cfg-banner-actions { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+
+.cfg-switch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  min-block-size: 2rem;
+  font-size: .8rem;
+  cursor: pointer;
+}
+.cfg-switch-input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 2.3rem;
+  block-size: 1.3rem;
+  margin: 0;
+  border: 1px solid var(--ink-2);
+  border-radius: 1rem;
+  background: var(--surface);
+  cursor: pointer;
+}
+.cfg-switch-input::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: .16rem;
+  inline-size: .85rem;
+  block-size: .85rem;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: var(--ink-2);
+}
+.cfg-switch-input:checked { background: var(--accent); border-color: var(--accent); }
+.cfg-switch-input:checked::before { inset-inline-start: auto; inset-inline-end: .16rem; background: var(--canvas); }
+.cfg-switch-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.cfg-switch-input:disabled { opacity: .55; cursor: default; }
+@media (forced-colors: active) {
+  .cfg-switch-input { appearance: auto; }
+  .cfg-switch-input::before { content: none; }
 }
 
 /* ---------- Context Files Split & Loading Order Spine ---------- */
@@ -490,22 +594,21 @@
   .cfg-header-inner { gap: .7rem; }
 }
 
-.computer-controls { max-width: 58rem; }
-.computer-control { padding-block: 1.5rem; border-bottom: 1px solid var(--line); }
-.computer-control-head { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: start; gap: .8rem; }
-.computer-control-head > svg { margin-top: .2rem; color: var(--accent); }
-.computer-control h2 { font-size: 1.05rem; margin: 0 0 .35rem; }
-.computer-control p, .computer-control-detail { font-size: .875rem; line-height: 1.6; margin: 0; }
-.computer-control-detail { margin: .85rem 0 0 2.1rem; padding-inline-start: .8rem; border-inline-start: 2px solid var(--line); }
+.computer-control-detail {
+  padding-inline-start: .8rem;
+  border-inline-start: 2px solid var(--line);
+  font-size: .875rem;
+  line-height: 1.6;
+}
 .computer-control-detail a { color: var(--accent); }
-.computer-switch { display: inline-flex; gap: .55rem; align-items: center; font-size: .8rem; min-height: 2rem; cursor: pointer; }
-.computer-switch input { appearance: none; margin: 0; box-sizing: border-box; width: 2.3rem; height: 1.3rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--text-muted); cursor: pointer; position: relative; }
-.computer-switch input::before { content: ""; position: absolute; width: .85rem; height: .85rem; top: 50%; left: .16rem; transform: translateY(-50%); border-radius: 50%; background: var(--text-muted); }
-.computer-switch input:checked { background: var(--accent); border-color: var(--accent); }
-.computer-switch input:checked::before { left: auto; right: .16rem; background: var(--canvas); }
-.computer-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-@media (max-width: 550px) { .computer-switch span { display: none; } .computer-control-detail { margin-inline-start: 0; } }
-@media (forced-colors: active) { .computer-switch input { appearance: auto; } .computer-switch input::before { content: none; } }
+@container cfg-main (max-width: 620px) {
+  .cfg-section-body { margin-inline-start: 0; }
+  .cfg-section-header { grid-template-columns: var(--cfg-section-icon-width) minmax(0, 1fr); }
+  .cfg-section-actions { grid-column: 2; }
+  .cfg-section-header:has(.cfg-switch-control) { grid-template-columns: var(--cfg-section-icon-width) minmax(0, 1fr) auto; }
+  .cfg-section-header:has(.cfg-switch-control) .cfg-section-actions { grid-column: 3; }
+  .cfg-section-actions .cfg-switch-control:has(input:enabled) .cfg-switch-status { display: none; }
+}
 
 .computer-permission-check { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
 

@@ -21,7 +21,7 @@ import {
   upsertMcpServerApi
 } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
-import { BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreHorizontalIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
+import { SearchIcon, SlidersIcon, BoltIcon, CheckIcon, CloseIcon, CopyIcon, DownloadIcon, FileTextIcon, MoreHorizontalIcon, PlugIcon, PlusIcon, RefreshIcon, TrashIcon } from "../Icons";
 import { Select } from "../Select";
 import { useMenuNavigation } from "../ui";
 import { WebToolsSettings } from "../WebToolsSettings";
@@ -316,7 +316,7 @@ export function McpPanel({
         </div>
       ) : null}
 
-      <ConfigGroup
+      <ConfigGroup icon={SlidersIcon}
         title={uiText("Codemode 与连接策略")}
         description={
           scope === "project"
@@ -382,7 +382,7 @@ export function McpPanel({
         />
       </ConfigGroup>
 
-      <ConfigBlock
+      <ConfigBlock icon={PlugIcon}
         title={uiText("MCP 服务列表 (mcp.json)")}
         description={uiText("兼容 Pi 1.8.0 stdio（command 与 args 分离）与 Streamable HTTP；支持单服务隔离测试连接。")}
         badge={<span class="cfg-nav-badge">{data?.servers.length ?? 0}</span>}
@@ -547,11 +547,11 @@ export function McpPanel({
         {formOpen ? (
           <div class="cfg-editor-card">
             <div class="cfg-section-head">
-              <h4 class="cfg-section-title">
+              <h3 class="cfg-section-title">
                 {editingOriginal
                   ? uiText("编辑 MCP 服务 · {0} ({1})", editingOriginal.name, editingOriginal.scope)
                   : uiText("新增 MCP 服务 ({0})", scope === "project" ? uiText("项目") : uiText("全局"))}
-              </h4>
+              </h3>
               <button
                 type="button"
                 class="btn-ghost-sm"
@@ -789,7 +789,7 @@ export function McpPanel({
           </div>
         ) : !data || data.servers.length === 0 ? (
           !formOpen ? (
-            <ConfigEmptyState
+            <ConfigEmptyState level="h3"
               icon={<PlugIcon size={20} />}
               title={uiText("连接外部工具与数据源 (mcp.json)")}
               description={uiText("支持 stdio 与 Streamable HTTP 服务；也可一键从 Claude、Cursor、VS Code 或 Codex 迁移现有配置。")}
@@ -979,7 +979,7 @@ export function McpPanel({
         )}
       </ConfigBlock>
 
-      <ConfigBlock title={uiText("公开网页搜索与抓取")}
+      <ConfigBlock icon={SearchIcon} title={uiText("公开网页搜索与抓取")}
         actions={<button type="button" class="btn-secondary" onClick={onOpenControls}>{uiText("浏览器与 Computer Use")}</button>}>
         <WebToolsSettings />
       </ConfigBlock>

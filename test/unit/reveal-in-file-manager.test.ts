@@ -32,7 +32,7 @@ it("passes the exact Unicode path to Windows Shell selection without inserting i
   const [file, args, options] = commands.execFile.mock.calls[0]!;
   expect(file).toBe("powershell.exe");
   expect(args).toContain("-STA");
-  expect(args.at(-1)).toContain("SHOpenFolderAndSelectItems");
+  expect(args.at(-1)).toContain("$view.SelectItem(");
   expect(args.join(" ")).not.toContain(driver);
   expect(options.env.PIW_REVEAL_ITEM).toBe(driver);
   expect(options.windowsHide).toBe(true);

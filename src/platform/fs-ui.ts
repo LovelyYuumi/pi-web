@@ -40,29 +40,35 @@ function runDetached(file: string, args: string[]): Promise<void> {
   });
 }
 
-// Pass paths as data. With zero child items the Shell opens the parent of the
-// absolute PIDL and selects the item, including names with spaces or commas.
+// Explorer can finish opening the folder after the initial selection request.
+// Wait for the live folder view, then select and focus the exact item in it.
 const WINDOWS_SELECT_ITEM = `
 $ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class PiFileSelection {
-  [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-  public static extern int SHParseDisplayName(string name, IntPtr binding, out IntPtr item, uint attributes, IntPtr result);
-  [DllImport("shell32.dll", ExactSpelling = true)]
-  public static extern int SHOpenFolderAndSelectItems(IntPtr item, uint count, IntPtr children, uint flags);
-}
-'@
-$item = [IntPtr]::Zero
-try {
-  $hr = [PiFileSelection]::SHParseDisplayName($env:PIW_REVEAL_ITEM, [IntPtr]::Zero, [ref]$item, 0, [IntPtr]::Zero)
-  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
-  $hr = [PiFileSelection]::SHOpenFolderAndSelectItems($item, 0, [IntPtr]::Zero, 0)
-  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
-} finally {
-  if ($item -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::FreeCoTaskMem($item) }
-}
+$target = $env:PIW_REVEAL_ITEM
+$parent = [IO.Path]::GetDirectoryName($target)
+$name = [IO.Path]::GetFileName($target)
+$shell = New-Object -ComObject Shell.Application
+$shell.Open($parent)
+$deadline = [DateTime]::UtcNow.AddSeconds(8)
+do {
+  foreach ($window in $shell.Windows()) {
+    try {
+      $view = $window.Document
+      if ($view.Folder.Self.Path -ne $parent) { continue }
+      $item = $view.Folder.ParseName($name)
+      if ($null -eq $item) { continue }
+      # SVSI_SELECT | DESELECTOTHERS | ENSUREVISIBLE | FOCUSED
+      $view.SelectItem($item, 29)
+      foreach ($selected in $view.SelectedItems()) {
+        if ($selected.Path -eq $target) { exit 0 }
+      }
+    } catch [Runtime.InteropServices.COMException] {
+      # The shell window can appear before it finishes navigating.
+    }
+  }
+  Start-Sleep -Milliseconds 150
+} while ([DateTime]::UtcNow -lt $deadline)
+throw 'Explorer did not confirm the requested selection.'
 `;
 
 /** Select an item, or open a normal directory for callers browsing a project. */

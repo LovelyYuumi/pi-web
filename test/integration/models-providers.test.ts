@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer, type StartedServer } from "../../src/daemon.js";
 
@@ -229,8 +229,9 @@ describe("Models config sync, Provider auth CLI bridge & Custom endpoints hot-re
 
     const dialogId = rt.getSnapshot().pendingDialogs[0]!.id;
     rt.respondExtensionDialog(dialogId, { confirmed: true });
-    await new Promise((r) => setTimeout(r, 250));
-    expect(rt.getSnapshot().availableModels.some((m) => m.id === "qwen2.5-coder:7b")).toBe(false);
+    await vi.waitFor(() => {
+      expect(rt.getSnapshot().availableModels.some((m) => m.id === "qwen2.5-coder:7b")).toBe(false);
+    }, { timeout: 5_000 });
 
     // 6. Model context window override (models.json modelOverrides) + clear + validation/CSRF
     const noCsrfCw = await fetch(`${server.url}/api/models/context-window`, {

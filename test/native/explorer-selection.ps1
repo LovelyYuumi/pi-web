@@ -13,4 +13,7 @@ for ($attempt = 0; $attempt -lt 40; $attempt++) {
   }
   Start-Sleep -Milliseconds 250
 }
-throw 'Explorer did not select the installed driver.'
+$session = (Get-Process -Id $PID).SessionId
+$explorers = @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session)
+$windows = @($shell.Windows())
+throw "Explorer did not select the installed driver. Session $session, interactive=$([Environment]::UserInteractive), explorer processes=$($explorers.Count), shell windows=$($windows.Count)."

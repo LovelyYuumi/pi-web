@@ -72,6 +72,7 @@ async function checkWindow(client) {
     }
     const state = await call("get_window_state", { include_screenshot: true });
     assert(state.content.some(block => block.type === "image" && block.data.length > 100), "Missing window screenshot");
+    console.log("Verified window screenshot");
     await call("click", { x: 100, y: 85 });
     await call("type_text", { text: "piw-native-check" });
     await waitForFile(join(profile, "text"), child, s => s === "piw-native-check");
@@ -86,27 +87,38 @@ try {
   assert.equal(basename(revealTarget), process.platform === "darwin" ? "CuaDriver.app"
     : process.platform === "win32" ? "cua-driver.exe" : "cua-driver");
   assert.equal(statSync(revealTarget).isDirectory(), process.platform === "darwin");
-  if (process.argv.includes("--reveal")) {
+  const failures = [];
+  async function verify(label, check) {
+    try {
+      await check();
+      console.log("Passed:", label);
+    } catch (error) {
+      failures.push(error);
+      console.error("Failed:", label, error.message);
+    }
+  }
+  await verify("Chrome extension-mode MCP handshake and tools", () => checkBrowser("chrome"));
+  await verify("Edge extension-mode MCP handshake and tools", () => checkBrowser("msedge"));
+  await verify("native desktop driver", async () => {
+    const packaged = JSON.parse(readFileSync(manifest, "utf8")).tools;
+    const client = await connectDesktopDriver(process.execPath, signal);
+    try {
+      const { tools } = await client.listTools({}, { signal });
+      for (const name of ["get_window_state", "click", "type_text", "check_permissions"]) {
+        assert(packaged.some(tool => tool.name === name) && tools.some(tool => tool.name === name), name);
+      }
+      if (process.argv.includes("--window-input")) {
+        await checkWindow(client);
+        console.log("Verified native window screenshot, click and text input");
+      }
+    } finally { await client.close(); }
+  });
+  if (process.argv.includes("--reveal")) await verify("native file manager selection", async () => {
     assert.equal(await revealInFileManager(revealTarget, process.platform, "select"), "selection-requested");
     if (process.platform === "win32") {
       const script = fileURLToPath(new URL("./explorer-selection.ps1", import.meta.url));
       execFileSync("powershell.exe", ["-NoProfile", "-STA", "-File", script, revealTarget], { stdio: "inherit" });
     }
-    console.log("Verified native file manager reveal");
-  }
-  const packaged = JSON.parse(readFileSync(manifest, "utf8")).tools;
-  await checkBrowser("chrome");
-  await checkBrowser("msedge");
-  const client = await connectDesktopDriver(process.execPath, signal);
-  try {
-    const { tools } = await client.listTools({}, { signal });
-    for (const name of ["get_window_state", "click", "type_text", "check_permissions"]) {
-      assert(packaged.some(tool => tool.name === name) && tools.some(tool => tool.name === name), name);
-    }
-    if (process.argv.includes("--window-input")) {
-      await checkWindow(client);
-      console.log("Verified native window screenshot, click and text input");
-    }
-  } finally { await client.close(); }
-  console.log("Native desktop driver and both extension-mode browser adapters verified on", process.platform, process.arch);
+  });
+  if (failures.length) throw new AggregateError(failures, "Native compatibility checks failed");
 } finally { rmSync(profile, { recursive: true, force: true }); }

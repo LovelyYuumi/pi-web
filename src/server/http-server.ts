@@ -1060,7 +1060,7 @@ export class PiWebHttpServer {
         const connection = await probeBrowserConnection(dir, AbortSignal.any([controller.signal, AbortSignal.timeout(80000)]));
         if (!res.destroyed) sendJson(res, 200, { connection });
       } catch {
-        if (!res.destroyed) sendJson(res, 409, { error: "未能连接。请确认所选浏览器已安装官方扩展，并在扩展中授权标签页。" });
+        if (!res.destroyed) sendJson(res, 409, { error: "未能连接。请确认所选浏览器已安装扩展，并在连接提示中点「允许」。" });
       }
       return;
     }

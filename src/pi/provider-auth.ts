@@ -11,6 +11,7 @@ import type {
   ProviderStatusInfo,
   SafeModelInfo
 } from "../shared/types.js";
+import { managedAcpProviderIds } from "../shared/acp-agents.js";
 import { resolveAgentDir } from "./discovery.js";
 import { readCustomProvidersSafe } from "./settings-store.js";
 
@@ -108,7 +109,6 @@ const OAUTH_CAPABLE_PROVIDERS = new Set([
   "openai",
   "openai-codex",
   "anthropic",
-  "google",
   "github-copilot",
   "radius",
   "openrouter",
@@ -575,6 +575,8 @@ export class ProviderAuthManager {
     opts: { autoOpenBrowser?: boolean } = {}
   ): ProviderLoginFlowState {
     const cleanId = assertProviderId(providerId);
+    if (cleanId === "google") throw new Error("Google Gemini 使用 API Key。请在 Provider 认证页连接 Google Antigravity (ACP) 账号。");
+    if (managedAcpProviderIds.has(cleanId)) throw new Error("请在 Provider 认证页通过 ACP 连接账号。");
     this.cancelAll();
 
     const agentDir = this.getAgentDir();

@@ -34,7 +34,7 @@ flowchart LR
 | 交互 Shell 和 Pi TUI | 打开交互 Shell 或请求 TUI 接管时 | 统一 PTY 层 `src/platform/pty.ts`：优先使用可选依赖 `@lydell/node-pty`（Windows ConPTY、macOS、Linux 均有预编译包，无需 Python），macOS 和 Linux 上缺失时回退到 `python3` PTY 桥；两者都不可用时终端入口显示原因，不影响对话和工作台。可用 `PI_WEB_PTY_BACKEND=node-pty\|python3\|none` 强制指定。项目 Shell 或 Pi TUI 子进程按需启动，前端终端模块按需加载。 |
 | 网页阅读器 | 在工作台打开公开网页链接时 | 后端抓取正文并解析，使用随包分发的 `@mozilla/readability` 和 `linkedom`。 |
 | 浏览器和桌面操作 | 首次安装默认启用，可在「浏览器与 Computer Use」独立关闭 | 随包安装浏览器连接服务与平台 Cua Driver，首次使用由用户授权。公开网页搜索独立按需启用。 |
-| Qoder 和 Antigravity | 在「设置 → 第三方 Agent」接入，或使用同一 Pi 配置中已有的接入 | Pi 配置目录里的扩展、相应的 CLI 和账号。已由 Pi Studio 管理的 Qoder 扩展会随新版守护进程同步。 |
+| Qoder 和 Antigravity | 在「设置 → Provider 认证 → ACP 账号登录」接入，或使用同一 Pi 配置中已有的接入 | Pi 配置目录里的扩展、相应的 CLI 和账号。已由 Pi Studio 管理的 Qoder 扩展会随新版守护进程同步。 |
 | 生图和图片下载 | Agent 调用生图工具，或用户使用生图按钮、`/generate-image` 时 | 调用配置好的生图 Provider。选中 Codex 或 Qoder 时临时启动对应的本机 CLI。每次成功生成会在项目内保存图片。 |
 | 后台完成通知 | 在「设置 → 本地服务」开启并授予浏览器通知权限后 | 复用已连接页面的 WebSocket 和浏览器通知。 |
 
@@ -99,6 +99,7 @@ flowchart LR
 ## 模型、Provider 认证与额度
 
 - **模型管理和会话选择**。在「配置中心 → 模型目录」按 Provider 浏览、搜索和筛选，管理常用模型及默认 Provider、默认模型和默认思考强度。常用列表与 Pi `settings.json` 的 `enabledModels` 同步。会话底部选择器显示模型、思考档位和上下文窗口，可以切换当前会话模型与思考档位。自定义上下文大小以模型覆写写入 `models.json`，可恢复默认值；`getAvailableModelsSnapshot()` 会比对 `models.json`/`auth.json`/`settings.json` 的磁盘指纹，确保外部改完配置后无需重启即可拿到最新模型目录。 [模型范围](src/shared/model-scope.ts) · [设置写入](src/pi/settings-store.ts) · [模型界面](web/src/components/config/ModelAuthPanels.tsx)
+- **ACP 账号登录**。「设置 → Provider 认证」枚举当前版本支持的 ACP Agent。首次打开即可选择 Google Antigravity 或 Qoder 国际版。「安装并连接」按需安装组件、检查已有账号，并在需要时发起厂商授权。检查成功后会刷新模型和额度。首次使用引导和「包与扩展」调用同一组 `/api/agents` 接口，权限策略仍由「包与扩展」管理。原生 `google` 通过 Pi 的 API Key 流程接入 Gemini。 [Agent 接入](src/pi/third-party-agents.ts) · [Provider 认证页](web/src/components/config/ModelAuthPanels.tsx)
 - **Provider 登录、自定义端点与磁盘配置实时热更新**。配置中心通过官方 `pi auth` 检测凭据、登录及退出。凭据由 Pi 保存，接口对认证状态和模型信息裁剪敏感字段。自定义端点写入原生 `models.json`（表单与 Schema 校验 JSON 双视图切换）。后端 [`ConfigWatcher`](src/server/config-watcher.ts) 跨平台监听全局 `<agent-dir>`、`~/.agents/*`、`~/.claude/agents` 及已登记项目 `.pi/`、`.agents/`、`.claude/` 中的配置资源。Skill 目录递归监听，支持 Linux 下已有嵌套定义的修改、原子保存与新建 Skill。 Windows 通过定期读取项目配置的文件元数据检测变更，避免配置监听阻碍项目目录移动。外部 AI 助手或终端修改配置文件后，服务端自动失效 Auth/Quota/生图缓存、重载空闲会话（并将忙碌会话标记待闲置重载），并通过 WebSocket `config_updated` 广播实时刷新配置中心各面板与模型列表；当用户存在未保存草稿时通过冲突横幅保护草稿不丢。 [认证桥](src/pi/provider-auth.ts) · [文件监听器](src/server/config-watcher.ts) · [自动刷新 Hook](web/src/components/config/useConfigAutoRefresh.tsx) · [配置刷新](src/server/runtime-manager.ts)
 
 ## 全量配置控制面与生态管理 (Pi `1.8.0` 基线)
@@ -140,7 +141,7 @@ flowchart LR
 
 ### Antigravity ACP
 
-「设置 → 第三方 Agent」可复用已检测到的 `pi-antigravity-acp-provider`，缺失时由 Pi 安装固定的 npm 版本 `0.1.23`。授权使用扩展的登录流程，选型以返回的可用模型为准。Pi Studio 的 Web 模型列表和发送前校验仅接受 Gemini 及其 Gemini 思考变体。扩展按统一 ACP 工具权限策略（`PUT /api/agents/acp-permissions`，默认 `ask` → `default`，可切换 `auto_edit` 或 `allow_all` → `yolo`）同步当前 Pi 进程的审批模式（不修改用户 CLI 配置），策略未就绪时会拒绝发送该 Provider 的聊天请求。Web 拦截直接执行 ACP 安装、资格设置和权限升级相关子命令。网页 MCP 工具通过该 Provider 对 Pi 原生 MCP 的支持接入。 [接入流程](src/pi/third-party-agents.ts) · [通用 ACP 权限](extensions/acp-permissions.mjs) · [模型与审批策略](extensions/antigravity-policy.mjs) · [会话检查](src/server/session-runtime.ts) · [上游 Pi 扩展](https://github.com/zacbemis/pi-antigravity-acp-provider)
+「设置 → Provider 认证 → ACP 账号登录」可复用已检测到的 `pi-antigravity-acp-provider`，缺失时由 Pi 安装固定的 npm 版本 `0.1.23`。授权使用扩展的登录流程，选型以返回的可用模型为准。Pi Studio 的 Web 模型列表和发送前校验仅接受 Gemini 及其 Gemini 思考变体。扩展按统一 ACP 工具权限策略（`PUT /api/agents/acp-permissions`，默认 `ask` → `default`，可切换 `auto_edit` 或 `allow_all` → `yolo`）同步当前 Pi 进程的审批模式（不修改用户 CLI 配置），策略未就绪时会拒绝发送该 Provider 的聊天请求。Web 拦截直接执行 ACP 安装、资格设置和权限升级相关子命令。网页 MCP 工具通过该 Provider 对 Pi 原生 MCP 的支持接入。 [接入流程](src/pi/third-party-agents.ts) · [通用 ACP 权限](extensions/acp-permissions.mjs) · [模型与审批策略](extensions/antigravity-policy.mjs) · [会话检查](src/server/session-runtime.ts) · [上游 Pi 扩展](https://github.com/zacbemis/pi-antigravity-acp-provider)
 
 ### Qoder 国际版与通用 ACP 权限
 

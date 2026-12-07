@@ -334,6 +334,7 @@ export function ConfigWorkspace({
               <div hidden={activePanel !== "providers"}>
                 {(activePanel === "providers" || visitedPanels.has("providers")) ? (
                   <ProvidersPanel
+                    onOpenModels={() => onSelectPanel("models")}
                     active={open && activePanel === "providers"}
                     configRevision={configRevision}
                     lastConfigResource={lastConfigResource}

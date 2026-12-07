@@ -54,7 +54,10 @@ it("installs the known Antigravity package and publishes only the safe model pro
   });
   expect(rejected.status).toBe(403);
   expect((await request("/external/connect", "POST")).status).toBe(404);
-  expect((await list())[0]?.extensionInstalled).toBe(false);
+  expect(await list()).toEqual([
+    expect.objectContaining({ id: "antigravity", providerId: "antigravity-acp", extensionInstalled: false, models: [] }),
+    expect.objectContaining({ id: "qoder", providerId: "qoder-acp", extensionInstalled: false, models: [] })
+  ]);
   expect((await request("/antigravity/connect", "POST")).status).toBe(202);
   expect((await request("/qoder/check", "POST")).status).toBe(409);
   await vi.waitFor(async () => {

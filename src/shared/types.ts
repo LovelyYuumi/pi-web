@@ -1,3 +1,4 @@
+import type { ThirdPartyAgentId } from "./acp-agents.js";
 import { supportsPiToolGuard } from "./provider-capabilities.js";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -60,7 +61,7 @@ export interface SafeModelInfo {
   };
 }
 
-export type ThirdPartyAgentId = "antigravity" | "qoder";
+export type { ThirdPartyAgentId } from "./acp-agents.js";
 export type AcpPermissionMode = "ask" | "auto_edit" | "auto" | "allow_all";
 export type AcpPermissionOverride = AcpPermissionMode | "inherit";
 export type QoderPermissionMode = "default" | "accept_edits" | "auto" | "bypass_permissions";

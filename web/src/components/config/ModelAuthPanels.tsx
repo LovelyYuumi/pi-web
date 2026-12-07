@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { managedAcpProviderIds } from "@shared/acp-agents";
 import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
 import type {
   CustomProviderModelInput,
@@ -46,6 +47,7 @@ import {
   StarIcon,
   TrashIcon
 } from "../Icons";
+import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, useAgentConnections } from "../AgentConnections";
 import { InlineProviderQuota } from "../QuotaPopover";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
@@ -613,6 +615,7 @@ export function ModelsPanel({
 
 interface ProvidersPanelProps {
   active?: boolean;
+  onOpenModels: () => void;
   configRevision?: number;
   lastConfigResource?: string;
   quotas?: ProviderQuotasPayload | null;
@@ -623,6 +626,7 @@ interface ProvidersPanelProps {
 
 export function ProvidersPanel({
   active = true,
+  onOpenModels,
   configRevision = 0,
   lastConfigResource,
   quotas,
@@ -659,6 +663,18 @@ export function ProvidersPanel({
   useEffect(() => {
     void loadProviders(false);
   }, [loadProviders]);
+
+  const onAgentReady = useCallback(() => {
+    void loadProviders(true);
+    onConfigSynced();
+    onRefreshQuotas?.(true);
+  }, [loadProviders, onConfigSynced, onRefreshQuotas]);
+  const connection = useAgentConnections(onAgentReady, active);
+  const search = providerSearch.trim().toLowerCase();
+  const matchingAgents = connection.agents.filter(agent =>
+    [agentProviderId(agent), uiText(agentNames[agent.id]), agent.id === "antigravity" ? "Google Gemini" : ""]
+      .some(name => name.toLowerCase().includes(search))
+  );
 
   useConfigAutoRefresh({
     active,
@@ -712,7 +728,7 @@ function formatProviderReason(reason?: string): string | undefined {
 
   const filteredProviders = useMemo(() => {
     const q = providerSearch.trim().toLowerCase();
-    const list = providers.filter((p) => !q || p.id.toLowerCase().includes(q) || p.label.toLowerCase().includes(q));
+    const list = providers.filter(p => !managedAcpProviderIds.has(p.id) && (!q || p.id.toLowerCase().includes(q) || p.label.toLowerCase().includes(q)));
     return {
       ready: list.filter((p) => p.status === "ready"),
       unconfigured: list.filter((p) => p.status !== "ready")
@@ -778,6 +794,7 @@ function formatProviderReason(reason?: string): string | undefined {
           disabled={providersLoading}
           onClick={() => {
             void loadProviders(true);
+            if (!connection.running && !connection.requesting) void connection.load();
             onRefreshQuotas?.(true);
           }}
         >
@@ -912,6 +929,37 @@ function formatProviderReason(reason?: string): string | undefined {
         </div>
       ) : null}
 
+      {connection.error && <div class="cfg-banner is-danger" role="alert">
+        <span>{serverText(connection.error)}</span>
+        <button type="button" class="btn-secondary" onClick={() => void connection.load()}>{uiText("重新读取")}</button>
+      </div>}
+      {matchingAgents.length > 0 && <ConfigBlock icon={PlugIcon} title={uiText("ACP 账号登录")}>
+        <div class="cfg-inset-list">
+          {matchingAgents.map(agent => {
+            const id = agentProviderId(agent);
+            const provider = providers.find(p => p.id === id);
+            const installed = agent.extensionInstalled && agent.cliInstalled !== false;
+            const ready = installed && (agent.setup ? agent.setup.phase === "ready" && agent.models.length > 0
+              : provider?.status === "ready" && provider.modelCount > 0);
+            const modelCount = agent.models.length || provider?.modelCount || 0;
+            return <div class="cfg-setting-row is-vertical" role="group" aria-labelledby={`provider-acp-${agent.id}`} key={agent.id}>
+              <div class="cfg-row-header">
+                <div class="cfg-list-row-main">
+                  <div class="cfg-list-row-title">
+                    <span id={`provider-acp-${agent.id}`}>{uiText(agentNames[agent.id])}</span><code class="cfg-key-chip">{id}</code>
+                  </div>
+                  <div class="cfg-list-row-sub">{uiText(agent.id === "antigravity"
+                    ? "使用 Google Antigravity 账号授权 Gemini 模型。" : "使用官方 Qoder CLI 和国际版账号 Credits。")}</div>
+                  <span class="cfg-field-hint" role="status">{ready ? uiText("已连接 · {0} 个可用模型", modelCount) : uiText(agentStatusText(agent))}</span>
+                  <InlineProviderQuota entry={quotaByProvider.get(id)} />
+                </div>
+                <AgentConnectionActions agent={agent} connection={connection} ready={ready} onOpenModels={onOpenModels} className="cfg-row-actions" />
+              </div>
+            </div>;
+          })}
+        </div>
+      </ConfigBlock>}
+
       {filteredProviders.ready.length > 0 ? (
         <ConfigBlock icon={CheckIcon}
           title={uiText("已就绪")}
@@ -1035,7 +1083,7 @@ function formatProviderReason(reason?: string): string | undefined {
         <div class="cfg-empty-inline" role="status">
           <span class="cfg-empty-inline-main">{uiText("正在检测 Provider 认证状态…")}</span>
         </div>
-      ) : filteredProviders.ready.length === 0 && filteredProviders.unconfigured.length === 0 ? (
+      ) : matchingAgents.length === 0 && filteredProviders.ready.length === 0 && filteredProviders.unconfigured.length === 0 ? (
         <div class="cfg-empty-inline">
           <span class="cfg-empty-inline-main">{uiText("未找到匹配的 Provider。")}</span>
           {providerSearch ? (
@@ -1051,7 +1099,7 @@ function formatProviderReason(reason?: string): string | undefined {
         >
           <div class="cfg-inset-list">
             {filteredProviders.unconfigured.map((p) => {
-              const reasonText = formatProviderReason(p.reason);
+              const reasonText = p.id === "google" && p.status !== "invalid" ? uiText("使用 Gemini API Key 接入。Google 账号授权请使用上方的 Antigravity。") : formatProviderReason(p.reason);
               return (
               <div key={p.id} class="cfg-setting-row is-vertical">
                 <div class="cfg-row-header" style={{ alignItems: "flex-start" }}>

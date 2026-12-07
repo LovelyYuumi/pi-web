@@ -107,14 +107,14 @@ macOS 上用 `⌘K` 搜索项目与会话，`⌥⌘B` 打开工作台，`⌥⌘M
 
 打开「设置 → 工作台 → 浏览器与 Computer Use」或直接进入 `/settings/computer-use`。首装默认开启两项能力，每个开关独立保存在当前 Pi 配置中。
 
-- **浏览器操控**使用所选 Google Chrome 或 Microsoft Edge 资料的登录态。在该资料安装 [Playwright 官方扩展](https://playwright.dev/mcp/configuration/browser-extension)，首次连接时在 Chrome 选择标签页。Pi Studio 不下载独立 Chromium。
+- **浏览器操控**使用所选 Google Chrome 或 Microsoft Edge 资料的登录态。在该资料安装 [Playwright 官方扩展](https://playwright.dev/mcp/configuration/browser-extension)，连接时直接点「允许」可从新标签页开始，操作已打开的页面时再勾选相应标签页。Pi Studio 不下载独立 Chromium。
 - **Computer Use**在交互会话里查看窗口、截图、点击、拖动和输入。系统权限和目标窗口由用户授权；macOS 需要辅助功能及屏幕录制。Windows 需要登录并解锁桌面；Linux 需要图形会话，Wayland 的能力随桌面环境而异。截图可能交给模型并进入 Pi 会话历史。
 - 公开搜索和正文抓取位于「MCP 服务 → 公开网页搜索与抓取」，独立按需安装，要求 Node.js 22.19+。
 
 
 ### 第三方 Agent
 
-打开「设置 → 第三方 Agent」选择「连接账号」或「安装并连接」。按各自的登录流程完成授权后，从对话模型菜单选择对应 Provider。已登录的 Qoder CLI 可以复用。若模型没有出现在常用列表，选择「显示全部」或到「模型管理」加入。
+打开「设置 → Provider 认证 → ACP 账号登录」选择「连接账号」或「安装并连接」。按各自的登录流程完成授权后，从对话模型菜单选择对应 Provider。已登录的 Qoder CLI 可以复用。若模型没有出现在常用列表，选择「显示全部」或到「模型管理」加入。
 
 - **Qoder 国际版**通过官方 CLI 的 ACP 模式运行并使用 Qoder Credits，对话和工具权限提示接回 Pi Studio。 [Qoder 接入明细](PI-INTEGRATION.md#qoder-国际版-acp)
 - **Antigravity ACP**由 Pi 扩展提供。Pi Studio Web 端提供 Gemini 模型，使用普通审批模式。 [Antigravity 接入明细](PI-INTEGRATION.md#antigravity-acp)
@@ -158,6 +158,8 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 服务仅监听 `127.0.0.1`，校验请求来源。网页用一次性配对码建立本机会话，浏览器拿到已裁剪的模型和认证状态。Pi 继续管理项目资源的信任和原生会话。工作台按已注册的目录提供文件和 Git 差异读取，交互 Shell 和 Agent 工具按实际运行权限执行。联网的模型、授权、额度和网页功能会连接各自的服务。 [本机数据和权限明细](PI-INTEGRATION.md#本机数据权限与网络边界)
 
 ## 开发、测试与发布
+
+**v0.14.1** 将 Google Antigravity 和 Qoder 国际版的 ACP 接入集中到「Provider 认证」，Google Gemini 行使用 API Key。
 
 **v0.14.0** 新增「浏览器与 Computer Use」设置。浏览器可沿用已授权的 Chrome 或 Edge 标签页，桌面控制可按窗口截图、点击和输入。新用户可以从首屏连接模型，设置草稿可在页头或编辑器标题栏保存。项目行「＋」新建会话，「⋯」打开项目操作。此版本还改进了 Qoder 思考强度、模型选择及 OAuth 完成后的刷新。Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
 

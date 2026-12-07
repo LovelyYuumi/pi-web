@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
+import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import {
   normalizeAcpPermissionMode,
   readAcpPermissions,
@@ -11,6 +11,7 @@ import {
 } from "../../extensions/acp-permissions.mjs";
 import { checkQoderAccess, QoderAuthRequired } from "../../extensions/qoder/acp.mjs";
 import { findQoder, QODER_PACKAGE, QODER_PROVIDER, qoderInstallDir, qoderScript } from "../../extensions/qoder/cli.mjs";
+import { managedAcpProviders } from "../shared/acp-agents.js";
 import { writeAtomicSecure } from "../server/state-files.js";
 import type {
   AcpPermissionMode,
@@ -26,16 +27,12 @@ import type {
 import { resolveAgentDir } from "./discovery.js";
 import { npmCommand, runSetupProcess } from "./setup-process.js";
 
-const PROVIDERS = {
-  antigravity: ANTIGRAVITY_PROVIDER,
-  qoder: QODER_PROVIDER
-} as const;
 const ANTIGRAVITY_PACKAGE = "pi-antigravity-acp-provider";
 const ANTIGRAVITY_SOURCE = `npm:${ANTIGRAVITY_PACKAGE}@0.1.23`;
 const QODER_CORE_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", "index.js"] as const;
 const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs", "session-env.mjs"] as const;
 const QODER_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
-const AGENTS = ["antigravity", "qoder"] as const;
+const AGENTS = Object.keys(managedAcpProviders) as ThirdPartyAgentId[];
 
 function qoderExtensionSource(file: typeof QODER_FILES[number]): string {
   return readFileSync(new URL(`../../extensions/qoder/${file}`, import.meta.url), "utf8");
@@ -201,7 +198,7 @@ export class ThirdPartyAgentManager {
   list(): ThirdPartyAgentStatus[] {
     const acp = readAcpPermissions(this.agentDir);
     return AGENTS.map((id) => {
-      const providerId = PROVIDERS[id];
+      const providerId = managedAcpProviders[id];
       const state = this.setup.get(id);
       const extensionInstalled = this.hasExtension(id);
       const cliInstalled = id === "qoder" ? Boolean(findQoder(this.agentDir)) : undefined;
@@ -275,7 +272,7 @@ export class ThirdPartyAgentManager {
     const exited = await runSetupProcess(this.options.piBin, [
       "--agent-dir", this.agentDir, "--mode", "rpc", "--no-session", "--extension", worker
     ], this.agentDir, deadline, {
-      env: { PI_STUDIO_SETUP_PROVIDER: PROVIDERS[id], PI_STUDIO_SETUP_ACTION: action },
+      env: { PI_STUDIO_SETUP_PROVIDER: managedAcpProviders[id], PI_STUDIO_SETUP_ACTION: action },
       onResultLine: (line) => {
         const parsed = parseCheck(line);
         if (!parsed) return;
@@ -330,7 +327,7 @@ export class ThirdPartyAgentManager {
     state.phase = "checking";
     signal.throwIfAborted();
     if (outcome.status !== "ready") throw new SetupFailure("check_failed");
-    const models = outcome.models.filter(({ id: modelId }) => allowsStudioModel({ provider: PROVIDERS[id], id: modelId }));
+    const models = outcome.models.filter(({ id: modelId }) => allowsStudioModel({ provider: managedAcpProviders[id], id: modelId }));
     if (models.length === 0) throw new SetupFailure("no_models");
     await this.options.onReady();
     signal.throwIfAborted();

@@ -120,7 +120,7 @@ if (authIdx !== -1) {
   if (sub === "login") {
     const prov = args[authIdx + 2] || "";
     if (prov === "__probe_providers__") {
-      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, openai-codex, antigravity-acp, anthropic, deepseek, openrouter, radius\n`);
+      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, openai-codex, antigravity-acp, anthropic, google, deepseek, openrouter, radius\n`);
       process.exit(1);
     }
     if (args.includes("--api-key")) {

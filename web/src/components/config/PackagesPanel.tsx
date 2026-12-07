@@ -403,7 +403,7 @@ export function PackagesPanel({
         }
       >
         {showThirdParty ? (
-          <ThirdPartyAgents onOpenModels={onOpenModels} onModelsReady={onConfigSynced} />
+          <ThirdPartyAgents active={active} onOpenModels={onOpenModels} onModelsReady={onConfigSynced} />
         ) : (
           <div class="wb-empty-note">{uiText("需要接入 Google Antigravity 或 Qoder CLI 时，点击右上角展开配置向导。")}</div>
         )}

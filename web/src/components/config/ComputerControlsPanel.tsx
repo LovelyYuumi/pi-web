@@ -40,7 +40,7 @@ export function ComputerControlsPanel() {
       const { connection } = await apiFetch<{ connection: "tab" | "blank" }>("/api/computer-controls/browser-test", {
         method: "POST", body: "{}", signal: probe.signal
       });
-      if (!probe.signal.aborted) setBrowserResult(connection === "tab" ? "已验证可访问授权网页。会话使用时由扩展确认目标。" : "浏览器已连接，测试连接中没有已打开的网页。");
+      if (!probe.signal.aborted) setBrowserResult(connection === "tab" ? "已验证可访问授权网页。会话使用时由扩展确认目标。" : "连接成功，可从新标签页浏览网站。");
     } catch (e) { if (!probe.signal.aborted) setBrowserResult(e instanceof Error ? e.message : String(e)); }
     finally { if (!probe.signal.aborted) { browserProbe.current = undefined; setTesting(false); } }
   }
@@ -126,12 +126,12 @@ export function ComputerControlsPanel() {
                 <Select id="control-browser-channel" label={uiText("使用已有浏览器")} value={status.browserChannel} disabled={!!saving}
                   options={[{ value: "chrome", label: "Google Chrome" }, { value: "msedge", label: "Microsoft Edge" }]}
                   onChange={channel => void change("browser", true, channel)} /></div>
-                {uiText("在你常用的浏览器资料中安装扩展，首次连接时选择要授权的标签页。")}{" "}
+                {uiText("在常用浏览器中安装扩展。连接时直接点「允许」即可打开新标签页，沿用网站登录态。要操作已打开的页面，先勾选该标签页。")}{" "}
                 <a href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">{uiText("安装 Playwright 官方扩展")}</a>
                 <div class="computer-permission-check">
                   <button type="button" class="btn-secondary" onClick={() => testing ? cancelBrowserTest() : void testBrowser()}>
-                    {uiText(testing ? "取消连接测试" : "测试标签页连接")}</button>
-                  <span role="status">{uiText(testing ? "等待在浏览器中选择标签页…" : browserResult)}</span>
+                    {uiText(testing ? "取消连接测试" : "测试浏览器连接")}</button>
+                  <span role="status">{uiText(testing ? "等待你在浏览器中允许连接…" : browserResult)}</span>
                 </div></>
               : <>{uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
                 {enabled && status.driverInstalled && <div class="computer-permission-check">

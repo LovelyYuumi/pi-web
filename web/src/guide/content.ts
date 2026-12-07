@@ -248,6 +248,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "在「工作台 → 外观与排版」切换语言与配色；在「模型与认证」管理常用模型、Provider 登录与 models.json 自定义端点；在「Pi 核心与安全 → 核心参数」调整内置工具、Codemode、上下文压缩、重试与代理，并支持切换到 Schema 校验 JSON 源码视图。"
           },
           {
+            title: "连接 Antigravity 或 Qoder 账号",
+            text: "打开「设置 → Provider 认证 → ACP 账号登录」，选择 Google Antigravity 或 Qoder 国际版。首次使用点「安装并连接」，已有组件时点「连接账号」。Pi Studio 会先检查本机账号，需要授权时再打开登录流程。连接后可查看可用模型。持有 Gemini API Key 的用户可在同一页的 Google Gemini 行填写密钥。"
+          },
+          {
             title: "项目信任审计与上下文链路（含全局安全软链）",
             text: "在「项目信任」可视化查看 .pi/* 资源与风险标签，执行信任、拒绝信任或「恢复继承」（预览上级继承与 defaultProjectTrust 结果）。在「上下文与提示词」查看并编辑 AGENTS.md 祖先链、SYSTEM.md 与 APPEND_SYSTEM.md；全局 ~/.pi/agent/* 若通过符号链接指向主目录内非敏感 .md 文件（如 dotfiles），界面会标识「软链 → 真实路径」并允许安全读写真实目标且保留软链本身。"
           },
@@ -257,7 +261,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "浏览器与 Computer Use",
-            text: "在设置的工作台分组分别开关浏览器和桌面控制。浏览器沿用你在 Chrome 或 Edge 授权的标签页登录态。桌面首次操作会请求权限并确认目标窗口；截图可能发送给当前模型并写入会话。点击显示驱动，可在 macOS 的 Finder 中选中 CuaDriver.app，在 Windows 的资源管理器或 Linux 的文件管理器中定位驱动。也可以从这里复制完整路径。"
+            text: "在设置的工作台分组分别开关浏览器和桌面控制。在 Chrome 或 Edge 的扩展连接页直接点「允许」，即可在新标签页沿用网站登录态。需要操作已打开的页面时，先勾选该标签页。桌面首次操作会请求权限并确认目标窗口；截图可能发送给当前模型并写入会话。点击显示驱动，可在 macOS 的 Finder 中选中 CuaDriver.app，在 Windows 的资源管理器或 Linux 的文件管理器中定位驱动。也可以从这里复制完整路径。"
           },
           {
             title: "独立设置路由、磁盘配置热刷新与草稿保护",
@@ -476,6 +480,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             text: "Customize theme, 4 architectural palettes (Jade / Blueprint / Amber / Iris × Light & Dark), typography, and 3 UI density tiers under Appearance; manage default models, OAuth/API keys, and models.json custom endpoints under Models & Auth; and tune built-in tools, Codemode, compaction, retries, and proxy under Core Settings (with a Schema-validated JSON toggle). New empty chats open with a centered hero composer (smart downward model picker) that docks smoothly on first send, while each turn renders a color-coded Work Trace sparkline and timeline spine."
           },
           {
+            title: "Connect an Antigravity or Qoder account",
+            text: "Open Settings → Provider sign-in → ACP accounts and choose Google Antigravity or Qoder (International). Select Install and connect for first-time setup, or Connect account if the components are installed. Pi Studio checks the local account and starts sign-in when needed. Once connected, open the model catalog to see available models. If you have a Gemini API key, enter it in the Google Gemini row on the same page."
+          },
+          {
             title: "Project Trust Audit & Context Chain (Safe Global Symlinks)",
             text: "Inspect protected .pi/* and .agents/skills files in Project Trust before choosing Trust Project, Deny Trust, or Restore Inheritance (previewing ancestor or defaultProjectTrust fallback). View and edit the AGENTS.md chain plus SYSTEM.md files in Context & Prompts—global ~/.pi/agent/* symlinks pointing to non-sensitive .md files inside your home directory are displayed with their target path and safely edited without breaking the symlink."
           },
@@ -489,7 +497,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Browser & Computer Use",
-            text: "In Settings under Workspace, switch browser and desktop control independently. Choose a tab in your signed-in Chrome or Edge profile. Desktop control requests permission for the target window; screenshots may reach the model and session history. Use Show driver to locate CuaDriver.app in Finder or the executable in File Explorer or your Linux file manager. You can also copy its full path."
+            text: "In Settings under Workspace, switch browser and desktop control independently. In your usual Chrome or Edge profile, click Allow to start in a new tab with your site sign-ins. To work on an open page, select its tab before clicking Allow. Desktop control requests permission for the target window; screenshots may reach the model and session history. Use Show driver to locate CuaDriver.app in Finder or the executable in File Explorer or your Linux file manager. You can also copy its full path."
           },
           {
             title: "Check service status & piw doctor diagnostics",

@@ -121,8 +121,8 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     id: "providers",
     group: "models",
     label: "Provider 认证",
-    subtitle: "管理 OAuth 账号登录、API Key 与实时额度",
-    keywords: "auth oauth api key login logout quota 认证 登录 额度",
+    subtitle: "管理 ACP 与 OAuth 账号、API Key 和实时额度",
+    keywords: "auth oauth acp antigravity qoder google gemini api key login logout quota 认证 登录 额度",
     scopeMode: "pi-global"
   },
   {

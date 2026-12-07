@@ -99,44 +99,49 @@ export function renderBanner(version: string): string {
   return `${c.brand(c.bold("π Pi Studio"))} ${c.dim(`v${version}`)} ${c.muted("· Pi CLI 的本地浏览器工作台")}`;
 }
 
-export function renderHelp(version: string): string {
-  const cmdRows: Array<[string, string]> = [
-    ["piw [目录]", "打开指定项目目录（缺省为当前目录），复用或自动更新后台服务"],
-    ["piw setup [--managed]", "检测 Pi CLI，缺失时（或传 --managed 时）安装官方发布包"],
-    ["piw status", "查看本地服务状态、已打开项目与活跃会话"],
-    ["piw doctor [--json]", "诊断 Node、Pi CLI、PTY、服务指纹、配置与工具链环境"],
-    ["piw restart [--force]", "重启本地后台服务以应用最新版本或配置"],
-    ["piw stop [--force]", "停止本地后台服务（若有运行中任务会提示确认）"],
-    ["piw update [--check]", "检查或安装 Pi Studio 的最新 GitHub Release"]
-  ];
+export const cliUsage = {
+  open: ["piw [目录]", "打开本机工作台并自动连接，默认使用当前目录"],
+  setup: ["piw setup [--managed]", "检查或安装 Pi 和浏览器、桌面运行组件"],
+  status: ["piw status [--json]", "查看服务版本、项目与运行中的会话"],
+  doctor: ["piw doctor [--json] [--network]", "诊断本机环境，可选网络检查"],
+  restart: ["piw restart [--force]", "重启服务，默认保护运行中的任务"],
+  stop: ["piw stop [--force]", "停止本机服务，默认保护运行中的任务"],
+  update: ["piw update [--check] [--yes]", "检查或安装官方 GitHub Release"]
+} as const;
+export type CliCommand = keyof typeof cliUsage;
 
-  const optRows: Array<[string, string]> = [
-    ["--no-open", "仅打印访问地址与 60s 一次性配对码，不自动打开浏览器"],
-    ["--port <端口号>", "指定首选端口（默认 4721；显式指定时不做端口回退）"],
-    ["--pi-bin <路径>", "显式指定 Pi 可执行文件路径（默认查找 PATH 和已托管的 Pi）"],
-    ["--managed", "优先安装并切换到 Pi Studio 托管的官方 Pi CLI 发布包"],
-    ["--idle-timeout <分钟>", "空闲 Pi 子进程回收时间，0 表示禁用（默认 15 分钟）"],
-    ["--foreground", "在前台运行服务（便于调试，按 Ctrl+C 停止）"],
-    ["--approve / --no-approve", "显式向 Pi 传递项目信任覆盖参数"],
-    ["-y, --yes", "与 update 搭配使用，跳过更新确认"],
-    ["--json / --network", "与 doctor 搭配使用，输出 JSON 报告或执行网络代理探测"],
-    ["-h, --help", "显示此帮助信息"],
-    ["-v, --version", "显示版本号"]
-  ];
+const options: ReadonlyArray<{ flag: string; usage: string; hint: string; commands: readonly CliCommand[] }> = [
+  { flag: "--no-open", usage: "--no-open", hint: "在终端显示 60 秒内可点击的一次性连接链接", commands: ["open"] },
+  { flag: "--port", usage: "--port <端口>", hint: "指定监听端口，0 表示由系统分配", commands: ["open", "restart"] },
+  { flag: "--pi-bin", usage: "--pi-bin <路径>", hint: "指定 Pi 可执行文件", commands: ["open", "setup", "restart", "doctor"] },
+  { flag: "--managed", usage: "--managed", hint: "优先使用托管的官方 Pi CLI", commands: ["open", "setup", "restart"] },
+  { flag: "--agent-dir", usage: "--agent-dir <目录>", hint: "使用指定的 Pi 配置目录", commands: ["open", "setup", "restart", "doctor"] },
+  { flag: "--session-dir", usage: "--session-dir <目录>", hint: "使用指定的 Pi 会话目录", commands: ["open", "restart"] },
+  { flag: "--offline", usage: "--offline", hint: "以离线模式使用已安装的 Pi", commands: ["open", "restart", "setup"] },
+  { flag: "--idle-timeout", usage: "--idle-timeout <分钟>", hint: "空闲进程回收时间，0 表示禁用", commands: ["open", "restart"] },
+  { flag: "--foreground", usage: "--foreground", hint: "在前台运行服务，按 Ctrl+C 停止", commands: ["open"] },
+  { flag: "--approve", usage: "--approve / --no-approve", hint: "覆盖 Pi 的项目信任选择", commands: ["open", "restart"] },
+  { flag: "--force", usage: "--force", hint: "确认中断运行中的任务", commands: ["restart", "stop"] },
+  { flag: "--check", usage: "--check", hint: "仅检查是否有更新", commands: ["update"] },
+  { flag: "--yes", usage: "-y, --yes", hint: "跳过更新确认", commands: ["update"] },
+  { flag: "--json", usage: "--json", hint: "输出可供脚本读取的 JSON", commands: ["status", "doctor"] },
+  { flag: "--network", usage: "--network", hint: "在诊断中加入网络探测", commands: ["doctor"] }
+];
 
-  const formatRows = (rows: Array<[string, string]>) =>
-    rows
-      .map(([left, right]) => `  ${c.brand(padVisualEnd(left, 26))} ${right}`)
-      .join("\n");
+export function validateCommandFlag(command: CliCommand, argument: string): void {
+  const flag = argument === "-y" ? "--yes" : argument === "--no-approve" ? "--approve" : argument;
+  const opt = options.find(item => item.flag === flag);
+  if (opt && !opt.commands.includes(command)) throw new Error(`${argument} 适用于：${opt.commands.map(cmd => cliUsage[cmd][0]).join("、")}`);
+}
 
+export function renderHelp(version: string, topic?: CliCommand): string {
+  const rows = (items: ReadonlyArray<readonly [string, string]>) =>
+    items.map(([left, right]) => `  ${c.brand(padVisualEnd(left, 32))} ${right}`).join("\n");
+  const visible = options.filter(option => !topic || option.commands.includes(topic));
   return [
-    renderBanner(version),
-    "",
-    c.bold("用法"),
-    formatRows(cmdRows),
-    "",
-    c.bold("选项"),
-    formatRows(optRows),
-    ""
+    renderBanner(version), "", c.bold("用法"),
+    rows(topic ? [cliUsage[topic]] : Object.values(cliUsage)),
+    "", c.bold("选项"), rows(visible.map(option => [option.usage, option.hint] as const)),
+    "", "  piw help <命令> · piw --help · piw --version", ""
   ].join("\n");
 }

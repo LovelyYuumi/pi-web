@@ -187,14 +187,31 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
       fs.rmSync(tmp, { recursive: true, force: true });
     });
 
+    expect(JSON.parse((await cli(["status", "--json"])).stdout)).toMatchObject({ running: false });
+    const help = (await cli(["help", "doctor"])).stdout;
+    expect(help).toContain("--network");
+    expect(help).not.toContain("--foreground");
+    await expect(cli(["status", "--network"])).rejects.toThrow();
+    await expect(cli(["--session-dir"])).rejects.toThrow();
     const opened = await cli(["--no-open", "--port", "0"]);
     const origin = `http://127.0.0.1:${readDaemonInfo(stateDir)!.port}`;
+    const connection = new URL(opened.stdout.match(/http:\/\/[^\s]+#code=[^\s]+/)![0]);
+    expect(connection.origin).toBe(origin);
+    expect(connection.search).toBe("");
+    const handoff = new URLSearchParams(connection.hash.slice(1)).get("code");
+    expect(handoff).toBeTruthy();
+    expect(JSON.parse((await cli(["status", "--json"])).stdout)).toMatchObject({ running: true, busySessions: 0 });
     const first = await fetch(`${origin}/api/auth/exchange`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: origin },
-      body: JSON.stringify({ code: opened.stdout.match(/60 秒内有效）：(\S+)/)?.[1] })
+      body: JSON.stringify({ code: handoff })
     });
     expect(first.status).toBe(200);
+    const replay = await fetch(`${origin}/api/auth/exchange`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ code: handoff })
+    });
+    expect(replay.status).toBe(401);
     const { projectId, csrfToken } = await first.json() as { projectId: string; csrfToken: string };
     const headers = {
       "Content-Type": "application/json", Origin: origin,

@@ -76,7 +76,7 @@ cd /path/to/your-project
 piw
 ```
 
-`piw` 会启动或复用本地服务，默认优先使用 `http://127.0.0.1:4721`，然后用系统浏览器打开工作台。也可以传入指定目录。只想获取访问地址与一次性配对码时，使用 `--no-open`。
+`piw` 会启动或复用本地服务，默认优先使用 `http://127.0.0.1:4721`，然后用系统浏览器打开工作台。也可以传入指定目录。正常启动会自动连接。若要换个浏览器打开，运行 `piw --no-open`，在 60 秒内打开终端中的一次性链接。
 
 ```sh
 piw /path/to/another-project
@@ -133,11 +133,13 @@ macOS 上用 `⌘K` 搜索项目与会话，`⌥⌘B` 打开工作台，`⌥⌘M
 | --- | --- |
 | `piw [目录]` | 打开指定目录，省略目录时使用当前目录。曾移除的目录需显式添加。 |
 | `piw setup` | 检测 Pi，缺失时安装并校验官方发布包。 |
-| `piw status` | 查看运行中的后台服务、项目和活跃会话。 |
+| `piw status [--json]` | 查看服务与活跃会话，脚本可读取 JSON 摘要。 |
+| `piw help <命令>` | 查看该命令的用法和可用选项。 |
+| `piw doctor [--json] [--network]` | 检查本机环境；按需输出 JSON 或检查网络。 |
 | `piw restart [--force]` | 重启本地服务，默认保护运行中或等待确认的任务。 |
 | `piw stop [--force]` | 停止本地服务，默认保护运行中或等待确认的任务。 |
 | `piw update [--check] [--yes]` | 查询或安装 GitHub Release。`--check` 仅检查，`--yes` 跳过更新确认。 |
-| `--no-open` | 仅打印访问地址和 60 秒一次性配对码。 |
+| `--no-open` | 输出一次性连接链接与备用码，60 秒有效。 |
 | `--port <端口>` | 显式指定端口，`0` 让系统分配。未指定时优先 `4721`，占用时尝试其他端口。 |
 | `--pi-bin <路径>` | 显式指定 Pi。也可设置 `PI_WEB_PI_BIN`。 |
 | `--agent-dir <目录>` / `--session-dir <目录>` | 指定 Pi 配置目录或会话存储目录。 |
@@ -159,6 +161,8 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 ## 开发、测试与发布
 
+**v0.15.0** 添加 OpenCLI、图文使用指南、一键连接链接与可验证的正式发行包。 [本版更新](CHANGELOG.md)
+
 **v0.14.1** 将 Google Antigravity 和 Qoder 国际版的 ACP 接入集中到「Provider 认证」，Google Gemini 行使用 API Key。
 
 **v0.14.0** 新增「浏览器与 Computer Use」设置。浏览器可沿用已授权的 Chrome 或 Edge 标签页，桌面控制可按窗口截图、点击和输入。新用户可以从首屏连接模型，设置草稿可在页头或编辑器标题栏保存。项目行「＋」新建会话，「⋯」打开项目操作。此版本还改进了 Qoder 思考强度、模型选择及 OAuth 完成后的刷新。Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
@@ -179,4 +183,4 @@ npm pack --dry-run
 
 GitHub Release 使用 `vX.Y.Z` 标签和 `package.json` 的版本。本机迭代用 `buildId` 检测过期服务。新增或修改 Pi 扩展与工作台改造时，同步更新扩展与改造清单。 [扩展与改造清单](PI-INTEGRATION.md) · [架构说明](ARCHITECTURE.md) · [维护和发布规则](AGENTS.md) · [更新日志](CHANGELOG.md)
 
-本项目采用 [MIT 许可证](LICENSE)。
+Pi Studio 由 **Yuumi（LovelyYuumi）** 发起，采用 [MIT 许可证](LICENSE)。官方渠道、品牌使用说明及发行包验证方式见[项目来源说明](docs/PROJECT-ORIGIN.md)。

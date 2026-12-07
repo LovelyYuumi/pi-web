@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
 
 jobs:
   release:
@@ -39,9 +42,19 @@ jobs:
       - name: Pack npm tarball
         run: npm pack
 
+      - name: Record the release digest
+        run: sha256sum pi-web-*.tgz > SHA256SUMS
+
+      - name: Attest release provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: pi-web-*.tgz
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          files: pi-web-*.tgz
+          files: |
+            pi-web-*.tgz
+            SHA256SUMS
           fail_on_unmatched_files: true
           body_path: ${{ runner.temp }}/release-notes.md

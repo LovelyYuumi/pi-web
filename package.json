@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "Pi Studio — Local-first AI coding agent web workbench for Pi CLI with multi-folder workspace, AST Markdown, live provider quotas, and a dockable PTY terminal",
   "keywords": [
     "pi",
@@ -62,6 +62,9 @@
     "PI-INTEGRATION.md",
     "docs/images/pi-studio-workbench.jpg",
     "docs/images/pi-studio-integration.jpg",
+    "docs/PROJECT-ORIGIN.md",
+    "docs/COPYRIGHT-REGISTRATION.zh-CN.md",
+    "NOTICE",
     "LICENSE"
   ],
   "scripts": {

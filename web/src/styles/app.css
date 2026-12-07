@@ -5654,6 +5654,11 @@ dialog.modal-dialog::backdrop {
   padding: 2px 5px;
 }
 
+.auth-launch { display: flex; align-items: center; justify-content: space-between; padding: .6rem .8rem; gap: 1rem; border: 1px solid var(--border-color); border-radius: .5rem; background: var(--bg-rail); }
+.auth-launch code { background: transparent; }
+.auth-manual { border-block-start: 1px solid var(--border-color); padding-top: .8rem; }
+.auth-manual summary { color: var(--accent); font-weight: 500; cursor: pointer; }
+.auth-manual[open] > p { margin-block: .65rem; }
 .pair-form {
   display: grid;
   gap: 8px;

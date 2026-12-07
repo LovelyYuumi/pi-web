@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import readline from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { formatDoctorReport, runDoctorChecks } from "./cli/doctor.js";
-import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
+import { c, cliUsage, renderBanner, renderCard, renderHelp, validateCommandFlag, type CliCommand } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
@@ -36,7 +36,8 @@ function readPackageVersion(): string {
 }
 
 interface ParsedCli {
-  command: "open" | "setup" | "status" | "restart" | "stop" | "update" | "doctor" | "help" | "version";
+  command: CliCommand | "help" | "version";
+  helpTopic?: CliCommand;
   targetDir: string;
   implicitTargetDir: boolean;
   noOpen: boolean;
@@ -79,28 +80,34 @@ function parseCliArgs(argv: string[]): ParsedCli {
   let preferManaged = false;
 
   const args = [...argv];
-  if (args[0] === "status") {
-    command = "status";
+  let helpTopic: CliCommand | undefined;
+  const first = args[0];
+  if (first === "help") {
     args.shift();
-  } else if (args[0] === "restart") {
-    command = "restart";
-    args.shift();
-  } else if (args[0] === "stop") {
-    command = "stop";
-    args.shift();
-  } else if (args[0] === "update") {
-    command = "update";
-    args.shift();
-  } else if (args[0] === "setup") {
-    command = "setup";
-    args.shift();
-  } else if (args[0] === "doctor") {
-    command = "doctor";
-    args.shift();
+    command = "help";
+    const topic = args.shift();
+    if (topic && !Object.hasOwn(cliUsage, topic)) throw new Error(`未知帮助主题：${topic}`);
+    helpTopic = topic as CliCommand | undefined;
+    if (args.length) throw new Error("用法：piw help [命令]");
+  } else if (first && first !== "open" && Object.hasOwn(cliUsage, first)) {
+    command = args.shift() as CliCommand;
+    helpTopic = command;
   }
-
+  let pathsOnly = false;
+  const readValue = (index: number) => {
+    const value = args[index + 1];
+    if (!value || value.startsWith("-")) throw new Error(`${args[index]} 缺少参数值。`);
+    return value;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
+    if (pathsOnly) {
+      if (positionalDir) throw new Error("piw 一次只接受一个项目目录。");
+      positionalDir = a;
+      continue;
+    }
+    if (a === "--") { pathsOnly = true; continue; }
+    if (command !== "help" && command !== "version" && a.startsWith("-")) validateCommandFlag(command, a);
     if (a === "-h" || a === "--help") {
       command = "help";
     } else if (a === "-v" || a === "--version") {
@@ -128,25 +135,24 @@ function parseCliArgs(argv: string[]): ParsedCli {
     } else if (a === "--no-approve") {
       approveMode = "no-approve";
     } else if (a === "--port") {
-      const val = Number(args[++i]);
+      const val = Number(readValue(i++));
       if (!Number.isInteger(val) || val < 0 || val > 65535) {
         throw new Error("无效的 --port 端口号（需为 0~65535 的整数）。");
       }
       port = val;
     } else if (a === "--pi-bin") {
-      piBin = args[++i];
-      if (!piBin) throw new Error("--pi-bin 需要提供一个路径参数。");
+      piBin = readValue(i++);
     } else if (a === "--idle-timeout") {
-      const val = Number(args[++i]);
+      const val = Number(readValue(i++));
       if (!Number.isFinite(val) || val < 0) {
         throw new Error("--idle-timeout 需为大于等于 0 的分钟数。");
       }
       idleTimeoutMinutes = val;
       idleTimeoutSpecified = true;
     } else if (a === "--session-dir") {
-      sessionDirOverride = args[++i];
+      sessionDirOverride = readValue(i++);
     } else if (a === "--agent-dir") {
-      agentDirOverride = args[++i];
+      agentDirOverride = readValue(i++);
     } else if (a.startsWith("-")) {
       throw new Error(`未知参数：${a}（运行 \`piw --help\` 查看支持的选项）`);
     } else if (!positionalDir) {
@@ -156,8 +162,12 @@ function parseCliArgs(argv: string[]): ParsedCli {
     }
   }
 
+  if (positionalDir && command !== "open" && command !== "help" && command !== "version") {
+    throw new Error(`piw ${command} 不接受项目目录参数。`);
+  }
   return {
     command,
+    helpTopic,
     targetDir: resolve(positionalDir || process.cwd()),
     implicitTargetDir: !positionalDir,
     noOpen,
@@ -400,10 +410,14 @@ async function promptConfirm(question: string): Promise<boolean> {
   }
 }
 
-async function handleStatus(stateDir: string): Promise<number> {
+async function handleStatus(stateDir: string, json: boolean): Promise<number> {
   const version = readPackageVersion();
   const live = await probeLiveDaemon(stateDir);
   if (!live) {
+    if (json) {
+      process.stdout.write(JSON.stringify({ running: false, cliVersion: version }) + "\n");
+      return 0;
+    }
     process.stdout.write(`${renderBanner(version)}\n`);
     process.stdout.write(
       renderCard("服务状态", [
@@ -430,6 +444,14 @@ async function handleStatus(stateDir: string): Promise<number> {
     s.staleBuild ||
       (runningBuildId && currentBuildId !== "unknown" && runningBuildId !== currentBuildId)
   );
+  if (json) {
+    process.stdout.write(JSON.stringify({
+      running: true, cliVersion: version, pid: s.pid, port: s.port, url: s.url, piVersion: s.piVersion,
+      buildId: runningBuildId, staleBuild: isStale, projectCount: s.projects.length,
+      activeSessions: s.activeSessions.length, busySessions: s.busySessions.length
+    }) + "\n");
+    return 0;
+  }
   process.stdout.write(`${renderBanner(version)}\n`);
   const rows = [
     { label: "状态", value: isStale ? c.warn("● 运行中（本地代码已更新，建议重启）") : c.ok("● 运行中") },
@@ -603,6 +625,7 @@ function printOpenReady(
   version: string,
   project: RegisteredProject | null,
   cleanUrl: string,
+  openUrl: string,
   pairingCode: string,
   opts: { openedBrowser: boolean; noOpen: boolean; foreground: boolean }
 ): void {
@@ -611,13 +634,13 @@ function printOpenReady(
     if (opts.noOpen) {
       const detail = project ? `（项目：${project.name} -> ${project.cwd}）` : "";
       process.stdout.write(`Pi Studio 已就绪${detail}\n`);
-      process.stdout.write(`访问地址：${cleanUrl}\n`);
+      process.stdout.write(`一次性连接链接（60 秒内打开）：${openUrl}\n`);
       process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
     } else if (opts.openedBrowser) {
       const detail = project ? `（项目：${project.name}）` : "";
       process.stdout.write(`已在浏览器打开 Pi Studio：${cleanUrl}${detail}\n`);
     } else {
-      process.stdout.write(`未能自动打开浏览器，请手动访问：${cleanUrl}\n`);
+      process.stdout.write(`未能自动打开浏览器，请在 60 秒内打开：${openUrl}\n`);
       process.stdout.write(`一次性配对码（60 秒内有效）：${pairingCode}\n`);
     }
     return;
@@ -637,8 +660,8 @@ function printOpenReady(
     process.stdout.write(
       renderCard(opts.noOpen ? "服务已就绪（手动访问）" : "未能自动打开浏览器", [
         ...projectRows,
-        { label: "访问地址", value: c.brand(cleanUrl) },
-        { label: "一次性配对码", value: `${c.ok(c.bold(pairingCode))} ${c.dim("（60 秒内有效）")}` }
+        { label: "一次性连接链接", value: c.brand(openUrl) },
+        { label: "备用配对码", value: `${c.ok(c.bold(pairingCode))} ${c.dim("（60 秒内有效）")}` }
       ])
     );
   }
@@ -685,7 +708,7 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
     const { cleanUrl, openUrl } = workspaceUrls(started.url, handoff.handoffCode, project?.projectId);
 
     const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
-    printOpenReady(version, project, cleanUrl, handoff.pairingCode, {
+    printOpenReady(version, project, cleanUrl, openUrl, handoff.pairingCode, {
       openedBrowser: opened,
       noOpen: parsed.noOpen,
       foreground: true
@@ -767,7 +790,7 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
   }
 
   const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
-  printOpenReady(version, project, cleanUrl, pairingCode, {
+  printOpenReady(version, project, cleanUrl, openUrl, pairingCode, {
     openedBrowser: opened,
     noOpen: parsed.noOpen,
     foreground: false
@@ -786,7 +809,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   const version = readPackageVersion();
   const parsed = parseCliArgs(argv);
   if (parsed.command === "help") {
-    process.stdout.write(renderHelp(version));
+    process.stdout.write(renderHelp(version, parsed.helpTopic));
     return 0;
   }
   if (parsed.command === "version") {
@@ -842,7 +865,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (parsed.command === "setup") {
     const pi = await preparePi(stateDir, parsed);
     const controls = await setupLocalComputerControls(parsed.agentDirOverride);
-    process.stdout.write(`浏览器操控：${controls.browserConflict ? "存在配置冲突" : controls.browserEnabled ? "已启用，首次连接需在所选浏览器中授权" : "已停用"}。Computer Use：${!controls.driverInstalled ? "缺少可选平台驱动，请用 npm install --include=optional 重新安装发行包" : controls.desktopEnabled ? "已启用，首次使用需授权" : "已停用"}。\n`);
+    process.stdout.write(`浏览器操控：${controls.browserConflict ? "存在配置冲突" : controls.browserEnabled ? controls.browserChannel === "opencli" ? "OpenCLI 已启用，在常用浏览器中启用 Browser Bridge 即可连接" : "Playwright 已启用，连接时在所选浏览器中允许" : "已停用"}。Computer Use：${!controls.driverInstalled ? "缺少可选平台驱动，请用 npm install --include=optional 重新安装发行包" : controls.desktopEnabled ? "已启用，首次使用需授权" : "已停用"}。\n`);
     process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);
     if (pi.warning) {
       process.stdout.write(
@@ -854,7 +877,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   if (parsed.command === "status") {
-    return handleStatus(stateDir);
+    return handleStatus(stateDir, parsed.json);
   }
   if (parsed.command === "restart") {
     return handleRestart(parsed, stateDir);

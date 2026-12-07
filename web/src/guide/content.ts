@@ -71,7 +71,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "open",
             "title": "在项目目录启动",
-            "text": "在终端进入要工作的目录，运行下面的命令。Pi Studio 会在默认浏览器中打开这个项目。",
+            "text": "在终端进入项目目录后运行 piw，默认浏览器会自动连接。使用其他浏览器时，运行 piw --no-open，直接打开终端里有效期为 60 秒的连接链接。",
             "example": "piw"
           },
           {
@@ -259,7 +259,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "service",
             "title": "检查本地服务或重新配对",
-            "text": "用 piw status 查看运行版本与活跃会话。piw doctor 可检查环境与配置。浏览器提示重新配对时，在项目目录运行 piw --no-open，使用新的 60 秒一次性配对码。",
+            "text": "用 piw status 查看服务状态，piw status --json 可供脚本读取。piw doctor 可检查环境与配置，piw help doctor 可查看诊断选项。",
             "example": "piw doctor"
           }
         ]
@@ -302,7 +302,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "open",
             "title": "Launch in your project",
-            "text": "In a terminal, change to your project directory and run this command. Pi Studio opens the project in your default browser.",
+            "text": "Run piw in the project directory to connect in your default browser. To use another browser, run piw --no-open and open the one-time link within 60 seconds.",
             "example": "piw"
           },
           {
@@ -490,7 +490,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "service",
             "title": "Diagnose the service or pair again",
-            "text": "Use piw status to see the running version and active chats. Run piw doctor to check the environment and configuration. To pair again, run piw --no-open in the project directory for a new code valid for 60 seconds.",
+            "text": "Use piw status to inspect the service, or piw status --json in scripts. Run piw doctor to check your environment and configuration. See piw help doctor for diagnostic options.",
             "example": "piw doctor"
           }
         ]

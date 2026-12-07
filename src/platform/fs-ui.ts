@@ -29,9 +29,9 @@ function isDirectory(target: string): boolean {
   }
 }
 
-function runDetached(file: string, args: string[], windowsVerbatimArguments = false): Promise<void> {
+function runDetached(file: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: "ignore", detached: true, windowsHide: false, windowsVerbatimArguments, shell: false });
+    const child = spawn(file, args, { stdio: "ignore", detached: true, windowsHide: false, shell: false });
     child.once("error", reject);
     child.once("spawn", () => {
       child.unref();
@@ -39,6 +39,31 @@ function runDetached(file: string, args: string[], windowsVerbatimArguments = fa
     });
   });
 }
+
+// Pass paths as data. With zero child items the Shell opens the parent of the
+// absolute PIDL and selects the item, including names with spaces or commas.
+const WINDOWS_SELECT_ITEM = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class PiFileSelection {
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+  public static extern int SHParseDisplayName(string name, IntPtr binding, out IntPtr item, uint attributes, IntPtr result);
+  [DllImport("shell32.dll", ExactSpelling = true)]
+  public static extern int SHOpenFolderAndSelectItems(IntPtr item, uint count, IntPtr children, uint flags);
+}
+'@
+$item = [IntPtr]::Zero
+try {
+  $hr = [PiFileSelection]::SHParseDisplayName($env:PIW_REVEAL_ITEM, [IntPtr]::Zero, [ref]$item, 0, [IntPtr]::Zero)
+  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
+  $hr = [PiFileSelection]::SHOpenFolderAndSelectItems($item, 0, [IntPtr]::Zero, 0)
+  [Runtime.InteropServices.Marshal]::ThrowExceptionForHR($hr)
+} finally {
+  if ($item -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::FreeCoTaskMem($item) }
+}
+`;
 
 /** Select an item, or open a normal directory for callers browsing a project. */
 export async function revealInFileManager(
@@ -53,11 +78,13 @@ export async function revealInFileManager(
     return openDirectory ? "folder-opened" : "selection-requested";
   }
   if (platform === "win32") {
-    // Explorer expects /select,"path with spaces" as one command-line expression.
-    // Node would otherwise quote the entire switch. A valid Windows path cannot contain a quote.
-    if (target.includes('"')) throw new Error("Invalid Windows path");
-    if (openDirectory) await runDetached("explorer.exe", [target]);
-    else await runDetached("explorer.exe", [`/select,"${target}"`], true);
+    if (openDirectory) {
+      await runDetached("explorer.exe", [target]);
+    } else {
+      await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", WINDOWS_SELECT_ITEM], {
+        env: { ...process.env, PIW_REVEAL_ITEM: target }, timeout: 15_000, windowsHide: true
+      });
+    }
     return openDirectory ? "folder-opened" : "selection-requested";
   }
   if (resolveCommandOnPath("gdbus", platform)) {

@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,17 +26,16 @@ it("selects a macOS bundle directory while preserving regular directory browsing
   expect(commands.execFile).toHaveBeenCalledWith("/usr/bin/open", ["-b", "com.apple.finder", dir], expect.anything(), expect.any(Function));
 });
 
-it("preserves spaces and Unicode in the native Explorer selection argument", async () => {
-  const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-  commands.spawn.mockImplementation(() => {
-    queueMicrotask(() => child.emit("spawn"));
-    return child;
-  });
-  const driver = String.raw`C:\Program Files\用户目录\cua-driver.exe`;
+it("passes the exact Unicode path to Windows Shell selection without inserting it into a command", async () => {
+  const driver = String.raw`C:\Program Files\用户目录, test's $folder\cua-driver.exe`;
   expect(await revealInFileManager(driver, "win32", "select")).toBe("selection-requested");
-  expect(commands.spawn).toHaveBeenCalledWith("explorer.exe", [`/select,"${driver}"`],
-    expect.objectContaining({ windowsVerbatimArguments: true, shell: false }));
-  expect(child.unref).toHaveBeenCalled();
+  const [file, args, options] = commands.execFile.mock.calls[0]!;
+  expect(file).toBe("powershell.exe");
+  expect(args).toContain("-STA");
+  expect(args.at(-1)).toContain("SHOpenFolderAndSelectItems");
+  expect(args.join(" ")).not.toContain(driver);
+  expect(options.env.PIW_REVEAL_ITEM).toBe(driver);
+  expect(options.windowsHide).toBe(true);
 });
 
 it("uses a file URI over D-Bus and opens the parent if ShowItems is unsupported", async () => {

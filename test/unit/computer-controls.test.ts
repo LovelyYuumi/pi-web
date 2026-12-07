@@ -2,9 +2,9 @@ import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { managedWebTools } from "../../extensions/qoder/web-tools.mjs";
-import { computerControlsStatus, macPermissionStatus, prepareBrowser, prepareDesktop, setupComputerControls } from "../../src/pi/computer-controls.js";
+import { computerControlsStatus, macPermissionStatus, prepareBrowser, prepareDesktop, setupComputerControls, setupLocalComputerControls } from "../../src/pi/computer-controls.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "piw-computer-")); });
@@ -14,13 +14,30 @@ it("enables both capabilities on first run without installing search or an isola
   expect(setupComputerControls(dir)).toMatchObject({ browserEnabled: true, desktopEnabled: true });
   const entries = JSON.parse(readFileSync(join(dir, "mcp.json"), "utf8")).mcpServers;
   expect(Object.keys(entries)).toEqual(["pi-studio-browser"]);
-  expect(entries["pi-studio-browser"].args).toContain("--extension");
+  expect(entries["pi-studio-browser"].args).toContain("opencli");
   expect(existsSync(join(dir, "pi-studio", "web-tools"))).toBe(false);
   prepareBrowser(dir, false);
   expect(setupComputerControls(dir)).toMatchObject({ browserEnabled: false, desktopEnabled: true });
   prepareDesktop(dir, false);
   prepareBrowser(dir, true);
   expect(setupComputerControls(dir)).toMatchObject({ browserEnabled: true, desktopEnabled: false });
+});
+
+it("prefers an already connected bridge on upgrade while preserving explicit Playwright and disabled choices", async () => {
+  const path = join(dir, "mcp.json");
+  const legacy = managedWebTools(dir, "chrome")["pi-studio-browser"];
+  writeFileSync(path, JSON.stringify({ mcpServers: { "pi-studio-browser": legacy } }));
+  const status = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ extensionConnected: true }));
+  try {
+    expect((await setupLocalComputerControls(dir)).browserChannel).toBe("opencli");
+    expect(status).toHaveBeenCalledTimes(1);
+    prepareBrowser(dir, true, "chrome");
+    expect((await setupLocalComputerControls(dir)).browserChannel).toBe("chrome");
+    expect(status).toHaveBeenCalledTimes(1);
+    writeFileSync(path, JSON.stringify({ mcpServers: { "pi-studio-browser": { ...legacy, enabled: false } } }));
+    expect(await setupLocalComputerControls(dir)).toMatchObject({ browserChannel: "chrome", browserEnabled: false });
+    expect(status).toHaveBeenCalledTimes(1);
+  } finally { status.mockRestore(); }
 });
 
 it("keeps the selected existing Edge profile channel across setup and desktop changes", () => {

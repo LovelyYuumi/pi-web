@@ -1,4 +1,4 @@
-import { setupComputerControls } from "./pi/computer-controls.js";
+import { setupLocalComputerControls } from "./pi/computer-controls.js";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { openSync, realpathSync } from "node:fs";
@@ -70,7 +70,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const resolvedStateDir =
     options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
 
-  if (options.writeStateFiles !== false || options.agentDirOverride) setupComputerControls(options.agentDirOverride);
+  if (options.writeStateFiles !== false || options.agentDirOverride) await setupLocalComputerControls(options.agentDirOverride);
 
   const auth = new AuthManager();
   const providerAuth = new ProviderAuthManager({

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -5,11 +6,17 @@ import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { configuredWebTool, managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { connectDesktopDriver, desktopDriver, desktopEnabled, desktopPreferencesPath } from "../../extensions/desktop-runtime.mjs";
 import { writeAtomicSecure } from "../server/state-files.js";
-import type { ComputerControlsStatus } from "../shared/types.js";
+import type { BrowserConnection, ComputerControlsStatus } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
 import { readJsonObjectForWrite } from "./settings-store.js";
 import { withFileLock } from "./settings-lock.js";
 
+const require = createRequire(import.meta.url);
+export function hasOpenCli(): boolean {
+  const [major, minor, patch] = process.versions.node.split(".").map(Number);
+  if (major === 20 && (minor! < 18 || (minor === 18 && patch! < 1))) return false;
+  try { require.resolve("@jackwener/opencli"); return true; } catch { return false; }
+}
 const browserName = "pi-studio-browser";
 
 function browserConfig(dir: string) {
@@ -24,20 +31,27 @@ function browserConfig(dir: string) {
     key !== browserName && key.replaceAll("-", "_") === "pi_studio_browser")) throw new Error("Browser MCP configuration conflict");
   return { path, document, servers, current };
 }
-export function prepareBrowser(dir: string, requested?: boolean, channel?: "chrome" | "msedge"): void {
+export function prepareBrowser(dir: string, requested?: boolean, channel?: BrowserConnection, migrateImplicitChrome = false): void {
   const { path } = browserConfig(dir);
   withFileLock(path, () => {
     const { document, servers, current } = browserConfig(dir);
-    const selected = channel ?? (current?.mode === "msedge" ? "msedge" : "chrome");
+    const recorded = servers[browserName] as { args?: string[] } | undefined;
+    if (migrateImplicitChrome && (!current?.enabled || current.mode !== "chrome" || recorded?.args?.includes("--playwright"))) return;
+    const previous = current?.mode;
+    const selected = channel ?? (previous && previous !== "isolated" ? previous : hasOpenCli() ? "opencli" : "chrome");
+    if (selected === "opencli" && channel && !hasOpenCli()) throw new Error("OpenCLI is unavailable.");
+
     const definition = managedWebTools(dir, selected)[browserName];
     const launcher = definition.args[0];
-    const moduleUrl = new URL("../../extensions/browser-mcp.mjs", import.meta.url).href;
+    const moduleUrl = new URL(selected === "opencli" ? "../../extensions/opencli-browser.mjs" : "../../extensions/browser-mcp.mjs", import.meta.url).href;
     const body = `import(${JSON.stringify(moduleUrl)}).then(m => m.serveBrowser(${JSON.stringify(dir)}, process.argv[3])).catch(() => { process.exitCode = 1; });\n`;
     withFileLock(launcher, () => {
       if (!existsSync(launcher) || readFileSync(launcher, "utf8") !== body) writeAtomicSecure(launcher, body);
     });
     const enabled = requested ?? current?.enabled ?? true;
-    if (current?.enabled === enabled && !current.legacy && current.mode === selected) return;
+    if (current?.enabled === enabled && !current.legacy && current.mode === selected &&
+        (!channel || selected === "opencli" || recorded?.args?.at(-1) === "--playwright")) return;
+    if (selected !== "opencli" && (channel || recorded?.args?.at(-1) === "--playwright")) definition.args.push("--playwright");
     servers[browserName] = { ...definition, enabled };
     writeAtomicSecure(path, JSON.stringify({ ...document, mcpServers: servers }, null, 2) + "\n");
   });
@@ -59,13 +73,14 @@ export function desktopDisplay(): ComputerControlsStatus["display"] {
 
 export function computerControlsStatus(override?: string): ComputerControlsStatus {
   const dir = resolveAgentDir(override);
-  let browserChannel: "chrome" | "msedge" = "chrome";
+  const opencliAvailable = hasOpenCli();
+  let browserChannel: BrowserConnection = opencliAvailable ? "opencli" : "chrome";
   let browserEnabled = false;
   let browserConflict = false;
   try {
     const { current } = browserConfig(dir);
     browserEnabled = current?.enabled === true;
-    if (current?.mode === "msedge") browserChannel = "msedge";
+    if (current && current.mode !== "isolated") browserChannel = current.mode;
   } catch { browserConflict = true; }
   let desktopConflict = false;
   try {
@@ -74,7 +89,7 @@ export function computerControlsStatus(override?: string): ComputerControlsStatu
   } catch { desktopConflict = true; }
   let driverInstalled = false;
   try { desktopDriver(); driverInstalled = true; } catch { /* Optional native package may be omitted. */ }
-  return { browserEnabled, browserChannel, browserConflict, desktopConflict, desktopEnabled: desktopEnabled(dir), driverInstalled,
+  return { browserEnabled, browserChannel, opencliAvailable, browserConflict, desktopConflict, desktopEnabled: desktopEnabled(dir), driverInstalled,
     platform: process.platform, display: desktopDisplay() };
 }
 export function setupComputerControls(override?: string): ComputerControlsStatus {
@@ -82,6 +97,23 @@ export function setupComputerControls(override?: string): ComputerControlsStatus
   try { prepareBrowser(dir); } catch { /* A user-owned entry stays intact and is reported by status. */ }
   try { prepareDesktop(dir); } catch { /* Invalid profiles remain available for manual repair. */ }
   return computerControlsStatus(dir);
+}
+
+/** Only migrate the old implicit Chrome choice when the user already has a connected OpenCLI bridge. */
+export async function setupLocalComputerControls(override?: string): Promise<ComputerControlsStatus> {
+  const dir = resolveAgentDir(override);
+  try {
+    const { current, servers } = browserConfig(dir);
+    const entry = servers[browserName] as { args?: string[] } | undefined;
+    if (hasOpenCli() && current?.enabled && current.mode === "chrome" && !entry?.args?.includes("--playwright")) {
+      const result = await fetch("http://127.0.0.1:19825/status", { signal: AbortSignal.timeout(350), redirect: "error" });
+      const status = result.ok && await result.json();
+      if (status?.extensionConnected === true && !status.profileRequired && !status.profileDisconnected) {
+        prepareBrowser(dir, undefined, "opencli", true);
+      }
+    }
+  } catch { /* Offline or unconfigured bridges keep the existing choice. */ }
+  return setupComputerControls(override);
 }
 
 /** CuaDriver versions return either JSON fields or one status line per macOS permission. */

@@ -95,7 +95,8 @@ export interface ThirdPartyAgentStatus {
 export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | "config_conflict"
   | "install_failed" | "check_failed" | "save_failed";
 
-export type WebBrowserMode = "chrome" | "msedge" | "isolated";
+export type BrowserConnection = "opencli" | "chrome" | "msedge";
+export type WebBrowserMode = BrowserConnection | "isolated";
 
 export interface DriverRevealResult {
   outcome: "selection-requested" | "folder-opened" | "headless" | "manager-unavailable";
@@ -104,7 +105,8 @@ export interface DriverRevealResult {
 
 export interface ComputerControlsStatus {
   browserEnabled: boolean;
-  browserChannel: "chrome" | "msedge";
+  browserChannel: BrowserConnection;
+  opencliAvailable: boolean;
   browserConflict: boolean;
   desktopEnabled: boolean;
   desktopConflict: boolean;

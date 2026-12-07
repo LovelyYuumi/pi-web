@@ -47,6 +47,7 @@
     "extensions/turn-file-tracker.mjs",
     "extensions/mac-desktop-proxy.mjs",
     "extensions/browser-mcp.mjs",
+    "extensions/opencli-browser.mjs",
     "extensions/desktop-runtime.mjs",
     "extensions/computer-use.mjs",
     "extensions/image-generation.js",
@@ -100,6 +101,7 @@
     "@amaster.ai/pi-computer-use-cua-driver-linux-x64": "0.1.5",
     "@amaster.ai/pi-computer-use-cua-driver-win32-arm64": "0.1.5",
     "@amaster.ai/pi-computer-use-cua-driver-win32-x64": "0.1.5",
+    "@jackwener/opencli": "2.0.3",
     "@lydell/node-pty": "1.2.0-beta.18"
   }
 }

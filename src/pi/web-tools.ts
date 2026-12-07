@@ -115,7 +115,7 @@ export class WebToolsManager {
     this.pending = enabled ? (needsDownload ? "installing" : "checking") : "disabling";
     this.error = undefined;
     this.deferredSessions = undefined;
-    void this.configure(enabled, searchOnly, controller.signal).catch((error: unknown) => {
+    void this.configure(enabled, searchOnly, controller.signal, requestedMode).catch((error: unknown) => {
       if (!controller.signal.aborted) this.error = error instanceof WebToolsFailure ? error.code : "save_failed";
     }).finally(() => {
       this.active = undefined;
@@ -188,7 +188,7 @@ export class WebToolsManager {
     }
   }
 
-  private async configure(enabled: boolean, searchOnly: boolean, signal: AbortSignal): Promise<void> {
+  private async configure(enabled: boolean, searchOnly: boolean, signal: AbortSignal, requestedMode?: WebBrowserMode): Promise<void> {
     this.readConfig();
     const definitions = managedWebTools(this.agentDir, "chrome");
     delete definitions["pi-studio-browser"];
@@ -217,7 +217,7 @@ export class WebToolsManager {
 
     signal.throwIfAborted();
     // Re-read immediately before the atomic write to preserve entries added during setup.
-    if (!searchOnly) prepareBrowser(this.agentDir, enabled);
+    if (!searchOnly && requestedMode !== "isolated") prepareBrowser(this.agentDir, enabled, requestedMode);
     if (enabled) this.options.prepareQoder?.();
     withFileLock(this.readConfig().path, () => {
       const { path, document, entries } = this.readConfig();

@@ -107,7 +107,7 @@ macOS 上用 `⌘K` 搜索项目与会话，`⌥⌘B` 打开工作台，`⌥⌘M
 
 打开「设置 → 工作台 → 浏览器与 Computer Use」或直接进入 `/settings/computer-use`。首装默认开启两项能力，每个开关独立保存在当前 Pi 配置中。
 
-- **浏览器操控**使用所选 Google Chrome 或 Microsoft Edge 资料的登录态。在该资料安装 [Playwright 官方扩展](https://playwright.dev/mcp/configuration/browser-extension)，连接时直接点「允许」可从新标签页开始，操作已打开的页面时再勾选相应标签页。Pi Studio 不下载独立 Chromium。
+- **浏览器操控**在标准安装中随附 OpenCLI 2.0.3（Node.js 20.18.1+）。在常用 Chrome 资料中启用 [Browser Bridge](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)，任务便可在新标签页复用网站登录态。也可在设置里选择 Playwright · Chrome 或 Edge，使用 [Playwright 官方扩展](https://playwright.dev/mcp/configuration/browser-extension) 授权已有标签页。
 - **Computer Use**在交互会话里查看窗口、截图、点击、拖动和输入。系统权限和目标窗口由用户授权；macOS 需要辅助功能及屏幕录制。Windows 需要登录并解锁桌面；Linux 需要图形会话，Wayland 的能力随桌面环境而异。截图可能交给模型并进入 Pi 会话历史。
 - 公开搜索和正文抓取位于「MCP 服务 → 公开网页搜索与抓取」，独立按需安装，要求 Node.js 22.19+。
 

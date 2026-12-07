@@ -155,7 +155,7 @@ Pi Studio 查找并复用本机官方 Qoder CLI。缺失时安装 `@qoder-ai/qod
 
 | 能力 | 默认、所有者和依赖 | 执行和数据 |
 | --- | --- | --- |
-| 已登录浏览器 | 首装默认启用。受管 Playwright MCP 0.0.86 和 SDK 随 npm 安装；`piw setup` 与本地服务初始化 `<agent-dir>/mcp.json` 的 `pi-studio-browser`。 | 当前配置的 Pi CLI、Web 和兼容 ACP 使用受限的 stdio 工具。在用户选择的 Chrome 或 Edge 资料内通过官方扩展授权标签。受管入口仅启动扩展模式，保留其他自定义 MCP 与已有停用选择；旧受管隔离配置迁移为连接现有 Chrome。 |
+| 已登录浏览器 | 新装默认启用。标准安装随附 OpenCLI 2.0.3（Node.js 20.18.1+）及 Playwright MCP 0.0.86。缺少 OpenCLI 运行条件时默认用 Playwright。两者使用当前 Pi 配置的同一受管 MCP 入口。 | OpenCLI 通过官方 Browser Bridge 和本机 daemon 连接常用浏览器，每个 MCP 客户端有独立会话和任务标签页。启用开关、只读与子 Agent 限制在执行前检查。退出时释放任务标签，保留用户浏览器与共享 daemon。旧版默认 Chrome 连接在检测到已有 OpenCLI 桥时迁移，显式选择的 Playwright、Edge、已关闭和自定义配置保留。Playwright 可授权已有标签页。 [OpenCLI 适配](extensions/opencli-browser.mjs) · [Playwright 适配](extensions/browser-mcp.mjs) |
 | 桌面控制 | 首装默认启用。各平台 npm optionalDependencies 提供 Cua Driver 0.65.0，由 `<agent-dir>/pi-studio/computer-use.json` 记录开关。 | 交互 Pi RPC 通过 `computer-use.mjs` 按需启动驱动。macOS 由签名的 CuaDriver.app 持有系统权限，Windows 使用交互用户桌面，Linux 依赖显示服务。确认窗口后允许键鼠操作，整屏截图单独确认。工具返回的图片可能进入模型及原生会话历史。Qoder 声明支持 HTTP MCP 时可通过仅本机可达、带临时凭据的会话桥调用相同策略。定时任务和独立子进程不加载桌面扩展。 |
 | 公开网页搜索与正文抓取 | 独立按需安装 `pi-web-access@0.48.0`，要求 Node.js 22.19+。 | 「MCP 服务」启停 `pi-studio-web`。使用公开检索配置，保留当前浏览器和桌面选择。 |
 

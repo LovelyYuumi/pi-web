@@ -38,8 +38,7 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
             alt={alt}
             width={width}
             height={height}
-            loading={isOverview ? undefined : "lazy"}
-            fetchpriority={isOverview ? "high" : undefined}
+            loading="lazy"
           />
         </span>
         <span class="guide-figure-bar" aria-hidden="true">

@@ -39,6 +39,7 @@ export function webToolsBundle(agentDir) {
 export function managedWebTools(agentDir, mode = "chrome", legacyLauncher = false) {
   const bundle = webToolsBundle(agentDir);
   const shared = mode !== "isolated";
+  const opencli = mode === "opencli";
   return {
     "pi-studio-web": {
       command: process.execPath,
@@ -50,14 +51,16 @@ export function managedWebTools(agentDir, mode = "chrome", legacyLauncher = fals
     },
     "pi-studio-browser": {
       command: process.execPath,
-      args: [shared && !legacyLauncher ? join(agentDir, "pi-studio", "browser", BROWSER_LAUNCHER) : join(bundle, BROWSER_LAUNCHER), ...(shared
-        ? ["--browser", mode, "--extension", "--session-name", "Pi Studio"]
-        : ["--browser", "chromium", "--headless", "--isolated", "--sandbox"]), "--no-webmcp"],
-      env: { PLAYWRIGHT_BROWSERS_PATH: join(bundle, "browsers") },
+      args: opencli
+        ? [join(agentDir, "pi-studio", "browser", "opencli-mcp.cjs"), "--browser", "opencli"]
+        : [shared && !legacyLauncher ? join(agentDir, "pi-studio", "browser", BROWSER_LAUNCHER) : join(bundle, BROWSER_LAUNCHER),
+          ...(shared ? ["--browser", mode, "--extension", "--session-name", "Pi Studio"]
+            : ["--browser", "chromium", "--headless", "--isolated", "--sandbox"]), "--no-webmcp"],
+      env: opencli ? {} : { PLAYWRIGHT_BROWSERS_PATH: join(bundle, "browsers") },
       exposure: "hidden",
       // ACP bridges project the tool list at the start of the turn.
-      toolExposure: Object.fromEntries(Object.keys(browserTools).map((name) => [name, "direct"])),
-      description: shared
+      toolExposure: Object.fromEntries(Object.keys(browserTools).filter(name => !opencli || (name !== "browser_fill_form" && name !== "browser_wait_for")).map(name => [name, "direct"])),
+      description: opencli ? "Browse with OpenCLI in a signed-in browser profile using a dedicated task tab." : shared
         ? `Navigate and interact with ${mode === "msedge" ? "Edge" : "Chrome"} tabs explicitly connected through Playwright Extension.`
         : "Navigate, inspect and interact with pages in an isolated Chromium browser."
     }
@@ -76,6 +79,9 @@ export function managedWebToolState(name, entry, expected) {
   const allowedStandaloneNode = !isNodeExecutable(expected.command) && isNodeExecutable(definition.command);
   if (!sameCommand && !allowedStandaloneNode) return;
   const normalized = sameCommand ? definition : { ...definition, command: expected.command };
+  if (name === "pi-studio-browser" && Array.isArray(normalized.args) && normalized.args.at(-1) === "--playwright") {
+    if (expected.args.includes("--extension") && isDeepStrictEqual({ ...normalized, args: normalized.args.slice(0, -1) }, expected)) return { enabled: enabled !== false, legacy: false };
+  }
   if (isDeepStrictEqual(normalized, expected)) return { enabled: enabled !== false, legacy: false };
   if (name === "pi-studio-browser" && isDeepStrictEqual(normalized, { ...expected, toolExposure: browserTools })) {
     return { enabled: enabled !== false, legacy: true };
@@ -83,7 +89,7 @@ export function managedWebToolState(name, entry, expected) {
 }
 
 export function configuredWebTool(agentDir, name, entry) {
-  for (const [mode, legacyLauncher] of [["chrome", false], ["msedge", false], ["chrome", true], ["isolated", true]]) {
+  for (const [mode, legacyLauncher] of [["chrome", false], ["opencli", false], ["msedge", false], ["chrome", true], ["isolated", true]]) {
     const definition = managedWebTools(agentDir, mode, legacyLauncher)[name];
     const state = definition && managedWebToolState(name, entry, definition);
     if (state) return { ...state, mode, legacy: state.legacy || (name === "pi-studio-browser" && legacyLauncher), definition: { ...definition, command: entry.command } };
@@ -113,7 +119,7 @@ export function qoderWebMcpServers(agentDir) {
   return enabledWebTools(agentDir).map(([name, definition]) => ({
     name,
     command: definition.command || process.execPath,
-    args: name === "pi-studio-browser" && definition.args[0] === managedWebTools(agentDir, "chrome")[name].args[0]
+    args: name === "pi-studio-browser" && ["opencli", "chrome"].some(mode => definition.args[0] === managedWebTools(agentDir, mode)[name].args[0])
       ? definition.args : [launcher, agentDir, name],
     env: name === "pi-studio-browser"
       ? Object.entries(displaySessionEnv()).map(([name, value]) => ({ name, value }))

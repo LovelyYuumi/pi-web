@@ -78,7 +78,7 @@ export function ComputerControlsPanel() {
     void load();
     return () => { sequence.current++; browserProbe.current?.abort(); };
   }, [load]);
-  async function change(capability: Capability, enabled: boolean, channel?: "chrome" | "msedge") {
+  async function change(capability: Capability, enabled: boolean, channel?: ComputerControlsStatus["browserChannel"]) {
     if (saving) return;
     const version = ++sequence.current;
     setSaving(capability);
@@ -103,6 +103,7 @@ export function ComputerControlsPanel() {
     : status.display === "none" ? "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。"
     : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
     : "使用当前 X11 桌面。首次控制窗口时，Pi Studio 会向你确认。";
+  const opencli = status?.browserChannel === "opencli";
   const revealLabel = status?.platform === "darwin" ? "在 Finder 显示 CuaDriver.app"
     : status?.platform === "win32" ? "在资源管理器中显示驱动"
     : status?.display === "none" ? "查看驱动路径" : "在文件管理器中显示驱动";
@@ -122,16 +123,19 @@ export function ComputerControlsPanel() {
         {status && (enabled || (browser && status.browserConflict) || (!browser && !status.driverInstalled)) &&
           <div class="computer-control-detail">
             {browser ? status.browserConflict ? uiText("同名 MCP 配置已被自定义。请在 MCP 服务中检查冲突。")
-               : <><div class="computer-browser-choice"><label for="control-browser-channel">{uiText("使用已有浏览器")}</label>
-                <Select id="control-browser-channel" label={uiText("使用已有浏览器")} value={status.browserChannel} disabled={!!saving}
-                  options={[{ value: "chrome", label: "Google Chrome" }, { value: "msedge", label: "Microsoft Edge" }]}
+               : <><div class="computer-browser-choice"><label for="control-browser-channel">{uiText("浏览器连接方式")}</label>
+                <Select id="control-browser-channel" label={uiText("浏览器连接方式")} value={status.browserChannel} disabled={!!saving}
+                  options={[
+                    ...(status.opencliAvailable || opencli ? [{ value: "opencli" as const, label: "OpenCLI · Browser Bridge" }] : []),
+                    { value: "chrome", label: "Playwright · Chrome" }, { value: "msedge", label: "Playwright · Edge" }
+                  ]}
                   onChange={channel => void change("browser", true, channel)} /></div>
-                {uiText("在常用浏览器中安装扩展。连接时直接点「允许」即可打开新标签页，沿用网站登录态。要操作已打开的页面，先勾选该标签页。")}{" "}
-                <a href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">{uiText("安装 Playwright 官方扩展")}</a>
+                {uiText(opencli ? "在常用浏览器资料中启用 Browser Bridge。每个任务自动打开标签页，沿用该资料的网站登录态。" : "在常用浏览器中安装扩展。连接时直接点「允许」即可打开新标签页，沿用网站登录态。要操作已打开的页面，先勾选该标签页。")}{" "}
+                <a href={opencli ? "https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk" : "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm"} target="_blank" rel="noopener noreferrer">{uiText(opencli ? "安装 OpenCLI 官方扩展" : "安装 Playwright 官方扩展")}</a>
                 <div class="computer-permission-check">
                   <button type="button" class="btn-secondary" onClick={() => testing ? cancelBrowserTest() : void testBrowser()}>
                     {uiText(testing ? "取消连接测试" : "测试浏览器连接")}</button>
-                  <span role="status">{uiText(testing ? "等待你在浏览器中允许连接…" : browserResult)}</span>
+                  <span role="status">{uiText(testing ? (opencli ? "正在检查 Browser Bridge…" : "等待你在浏览器中允许连接…") : browserResult)}</span>
                 </div></>
               : <>{uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
                 {enabled && status.driverInstalled && <div class="computer-permission-check">

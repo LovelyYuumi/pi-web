@@ -85,7 +85,7 @@ afterEach(async () => {
 
 it("connects Qoder through real Pi, forwards web tools, and preserves an image requested in ordinary chat", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-qoder-"));
-  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  cleanups.push(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
   const accountFile = configureFixtureQoder(tmp);
   vi.stubEnv("PI_SKIP_VERSION_CHECK", "1");
   vi.stubEnv("PI_STUDIO_CODEX_BIN", path.join(tmp, "unused-codex"));

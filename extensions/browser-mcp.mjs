@@ -11,7 +11,7 @@ import { displaySessionEnv } from "./qoder/session-env.mjs";
 import { browserTools, enabledWebTools } from "./qoder/web-tools.mjs";
 
 const require = createRequire(import.meta.url);
-function protectedOrigins() {
+export function protectedOrigins() {
   const ports = new Set();
   try {
     const state = process.env.PI_WEB_STATE_DIR || join(homedir(), ".pi-web");

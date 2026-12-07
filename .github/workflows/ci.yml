@@ -53,3 +53,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y xvfb xauth dbus-x11 openbox thunar xdg-utils at-spi2-core python3-gi gir1.2-gtk-3.0
           xvfb-run -a dbus-run-session -- sh -ec 'openbox >/dev/null 2>&1 & exec node test/native/computer-controls.mjs --reveal --window-input'
+
+      - name: Verify OpenCLI with the official extension in a disposable Chrome profile
+        if: matrix.node-version == 22
+        shell: bash
+        run: |
+          npx playwright install --no-shell chromium
+          python - <<'PYTHON'
+          import hashlib, io, os, pathlib, urllib.request, zipfile
+          url = "https://github.com/jackwener/OpenCLI/releases/download/v2.0.3/opencli-extension-v1.0.27.zip"
+          with urllib.request.urlopen(url, timeout=40) as response:
+              archive = response.read()
+          assert hashlib.sha256(archive).hexdigest() == "8636d42a0fe44d7ba3b0603dbcd9581e8269ccbca950136d0dfc0ffc39a8a213"
+          with zipfile.ZipFile(io.BytesIO(archive)) as extension:
+              extension.extractall(pathlib.Path(os.environ["RUNNER_TEMP"]) / "opencli-extension")
+          PYTHON
+          node test/native/opencli-browser.mjs "$RUNNER_TEMP/opencli-extension"

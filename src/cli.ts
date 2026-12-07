@@ -10,7 +10,7 @@ import { c, renderBanner, renderCard, renderHelp } from "./cli/format.js";
 import { runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
-import { setupComputerControls } from "./pi/computer-controls.js";
+import { setupLocalComputerControls } from "./pi/computer-controls.js";
 import { ensurePiBinary, getManagedPiBinaryPath, MANAGED_PI_VERSION } from "./pi/install.js";
 import { openBrowserUrl } from "./platform/open-url.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
@@ -841,7 +841,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   if (parsed.command === "setup") {
     const pi = await preparePi(stateDir, parsed);
-    const controls = setupComputerControls(parsed.agentDirOverride);
+    const controls = await setupLocalComputerControls(parsed.agentDirOverride);
     process.stdout.write(`浏览器操控：${controls.browserConflict ? "存在配置冲突" : controls.browserEnabled ? "已启用，首次连接需在所选浏览器中授权" : "已停用"}。Computer Use：${!controls.driverInstalled ? "缺少可选平台驱动，请用 npm install --include=optional 重新安装发行包" : controls.desktopEnabled ? "已启用，首次使用需授权" : "已停用"}。\n`);
     process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);
     if (pi.warning) {

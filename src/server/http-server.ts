@@ -1060,7 +1060,9 @@ export class PiWebHttpServer {
         const connection = await probeBrowserConnection(dir, AbortSignal.any([controller.signal, AbortSignal.timeout(80000)]));
         if (!res.destroyed) sendJson(res, 200, { connection });
       } catch {
-        if (!res.destroyed) sendJson(res, 409, { error: "未能连接。请确认所选浏览器已安装扩展，并在连接提示中点「允许」。" });
+        if (!res.destroyed) sendJson(res, 409, { error: computerControlsStatus(this.options.runtimes.options.agentDirOverride).browserChannel === "opencli"
+          ? "未能连接 OpenCLI。请在常用浏览器启用 Browser Bridge。多个资料在线时，请先用 opencli profile use 选择资料。"
+          : "未能连接。请确认所选浏览器已安装扩展，并在连接提示中点「允许」。" });
       }
       return;
     }
@@ -1101,7 +1103,7 @@ export class PiWebHttpServer {
       if (method === "PUT") {
         const { capability, enabled, channel } = await readJsonBody(req);
         if ((capability !== "browser" && capability !== "desktop") || typeof enabled !== "boolean" ||
-            (channel !== undefined && (capability !== "browser" || (channel !== "chrome" && channel !== "msedge")))) {
+            (channel !== undefined && (capability !== "browser" || (channel !== "opencli" && channel !== "chrome" && channel !== "msedge")))) {
           sendJson(res, 400, { error: "Invalid computer control preference" });
           return;
         }

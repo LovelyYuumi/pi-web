@@ -19,7 +19,8 @@ const signal = AbortSignal.timeout(90_000);
 async function checkBrowser(channel) {
   prepareBrowser(profile, true, channel);
   const config = JSON.parse(readFileSync(join(profile, "mcp.json"), "utf8")).mcpServers["pi-studio-browser"];
-  assert(config.args.includes("--extension") && config.args.includes(channel));
+  assert(config.args.includes(channel));
+  if (channel !== "opencli") assert(config.args.includes("--extension"));
   const transport = new StdioClientTransport({ command: config.command, args: config.args, env: displaySessionEnv() });
   const client = new Client({ name: "piw-native-test", version: "1" });
   try {
@@ -97,6 +98,7 @@ try {
       console.error("Failed:", label, error.message);
     }
   }
+  await verify("OpenCLI MCP handshake and tools", () => checkBrowser("opencli"));
   await verify("Chrome extension-mode MCP handshake and tools", () => checkBrowser("chrome"));
   await verify("Edge extension-mode MCP handshake and tools", () => checkBrowser("msedge"));
   await verify("native desktop driver", async () => {

@@ -20,6 +20,7 @@ import {
 } from "../lib/sidebar-preferences";
 import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
 import { parseSessionDisplayTitle } from "../lib/sidebar-visuals";
+import { Select } from "./Select";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   ArchiveIcon,
@@ -27,6 +28,7 @@ import {
   ClockIcon,
   CloseIcon,
   FolderPlusIcon,
+  FilterIcon,
   GitBranchIcon,
   GripVerticalIcon,
   KeyboardIcon,
@@ -41,7 +43,8 @@ import {
 } from "./Icons";
 import "../styles/sidebar-filters.css";
 
-type SidebarFilter = "all" | "active" | "unread" | "pinned";
+const filterLabels = { all: "全部", active: "进行中", unread: "未读", pinned: "已置顶" } as const;
+type SidebarFilter = keyof typeof filterLabels;
 
 interface SidebarProps {
   drawer: boolean;
@@ -129,10 +132,13 @@ export function Sidebar({
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readSidebarExpanded());
   const [projectOrder, setProjectOrder] = useState<string[]>(() => readProjectOrder());
   const [sessionOrderByProject, setSessionOrderByProject] = useState<Record<string, string[]>>(() => readSessionOrderByProject());
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<SidebarFilter>("all");
   const [limits, setLimits] = useState<Record<string, number>>({});
   const treeScroll = useRef<HTMLDivElement>(null);
+  const lastSearchRequest = useRef(focusSearchSeq);
+  const searchToggle = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const drawerRef = useRef<HTMLDialogElement>(null);
   const pressedOutside = useRef(false);
@@ -144,12 +150,25 @@ export function Sidebar({
     if (!open && dialog.open) dialog.close();
   }, [drawer, open]);
 
-  useEffect(() => {
-    if (focusSearchSeq && focusSearchSeq > 0) {
+  useLayoutEffect(() => {
+    if (focusSearchSeq !== lastSearchRequest.current) {
+      lastSearchRequest.current = focusSearchSeq;
+      setSearchOpen(true);
+    }
+  }, [focusSearchSeq]);
+
+  useLayoutEffect(() => {
+    if (searchOpen) {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     }
-  }, [focusSearchSeq]);
+  }, [searchOpen, focusSearchSeq]);
+
+  function closeSearch() {
+    setQuery("");
+    setSearchOpen(false);
+    searchToggle.current?.focus({ preventScroll: true });
+  }
 
   // Keep cross-tab sidebar collapse state and manual order synchronized.
   useEffect(() => {
@@ -202,23 +221,22 @@ export function Sidebar({
   };
 
   const filterCounts = useMemo(() => {
-    let activeCount = 0;
-    let unreadCount = 0;
-    let pinnedCount = 0;
+    const counts = { all: 0, active: 0, unread: 0, pinned: 0 };
     for (const project of projects) {
       for (const s of sessionsByProject[project.projectId] || []) {
         const isCurrent = project.projectId === currentProjectId && (activeSessionFile
           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
         const st = isCurrent ? activeSessionStatus : s.activeStatus;
-        if (st === "running" || st === "waiting_input") activeCount++;
+        counts.all++;
+        if (st === "running" || st === "waiting_input") counts.active++;
         const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
-        if (uiId && pinnedSet.has(uiId)) pinnedCount++;
+        if (uiId && pinnedSet.has(uiId)) counts.pinned++;
         if (isUnreadSession(project.projectId, s, isCurrent)) {
-          unreadCount++;
+          counts.unread++;
         }
       }
     }
-    return { activeCount, unreadCount, pinnedCount };
+    return counts;
   }, [projects, sessionsByProject, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus, pinnedSet, sessionUiState]);
 
   const orderedProjects = useMemo(
@@ -379,6 +397,10 @@ export function Sidebar({
   const settingsHint = formatShortcutHint("open_settings");
   const shortcutsHint = formatShortcutHint("show_shortcuts");
 
+  const filterOptions = (Object.keys(filterLabels) as SidebarFilter[]).map(value => ({
+    value, label: `${uiText(filterLabels[value])} (${filterCounts[value]})`
+  }));
+
   const navigation = (
     <nav id={drawer ? undefined : "workspace-navigation"} class="sidebar" aria-label={uiText("项目与会话")}>
       <div class="sidebar-top">
@@ -413,92 +435,46 @@ export function Sidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          class="sidebar-new-btn"
-          onClick={() => onNewSession(currentProjectId)}
-          data-tooltip={uiText("新建会话 ({0})", newSessionHint)}
-        >
-          <PlusIcon size={15} />
-          <span>{uiText("新建会话")}</span>
-          <kbd class="sidebar-key-hint sidebar-new-hint" aria-hidden="true">{newSessionHint}</kbd>
-        </button>
-
-        <div class="sidebar-search-box">
-          <SearchIcon class="sidebar-search-icon" />
-          <input
-            ref={searchInputRef}
-            type="text"
-            class="sidebar-search-input clean-input"
-            placeholder={uiText("搜索项目或会话")}
-            data-tooltip={uiText("搜索项目或会话 ({0})", searchHint)}
-            aria-label={uiText("过滤项目或会话")}
-            value={query}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && query && !e.isComposing && e.keyCode !== 229) {
-                e.preventDefault();
-                e.stopPropagation();
-                setQuery("");
-              }
-            }}
-            onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-          />
-          {query ? (
-            <button
-              type="button"
-              class="sidebar-search-clear"
-              onClick={() => {
-                setQuery("");
-                searchInputRef.current?.focus();
-              }}
-              aria-label={uiText("清空过滤词")}
-            >
-              <CloseIcon size={12} />
+        <div class="sidebar-command-row">
+          <button type="button" class="sidebar-new-btn" onClick={() => onNewSession(currentProjectId)}
+            data-tooltip={uiText("新建会话 ({0})", newSessionHint)}>
+            <PlusIcon size={15} /><span>{uiText("新建会话")}</span>
+          </button>
+          <div class="sidebar-find-tools">
+            <button ref={searchToggle} type="button" class="sidebar-find-button" aria-expanded={searchOpen}
+              aria-controls={searchOpen ? "sidebar-search-field" : undefined}
+              aria-label={uiText(searchOpen ? "结束搜索" : "搜索项目或会话")}
+              data-tooltip={searchOpen ? uiText("结束搜索") : uiText("搜索项目或会话 ({0})", searchHint)}
+              onClick={() => searchOpen ? closeSearch() : setSearchOpen(true)}>
+              <SearchIcon size={15} />
             </button>
-          ) : <kbd class="sidebar-key-hint" aria-hidden="true">{searchHint}</kbd>}
+            <Select<SidebarFilter> id="sidebar-session-filter" align="end"
+              className={`sidebar-find-button${statusFilter !== "all" ? " is-filtered" : ""}`}
+              label={uiText("会话状态筛选 · {0}", uiText(filterLabels[statusFilter]))} tooltip={uiText("会话状态筛选")}
+              value={statusFilter} onChange={setStatusFilter}
+              options={filterOptions}
+              triggerContent={<><FilterIcon size={15} />{statusFilter !== "all" && <span>{uiText(filterLabels[statusFilter])}</span>}</>}
+            />
+          </div>
         </div>
 
-        <div class="sidebar-filter-bar" role="tablist" aria-label={uiText("会话状态筛选")}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === "all"}
-            class={`sidebar-filter-pill${statusFilter === "all" ? " is-active" : ""}`}
-            onClick={() => setStatusFilter("all")}
-          >
-            <span>{uiText("全部")}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === "active"}
-            class={`sidebar-filter-pill${statusFilter === "active" ? " is-active" : ""}`}
-            onClick={() => setStatusFilter("active")}
-          >
-            <span>{uiText("进行中")}</span>
-            {filterCounts.activeCount > 0 ? <span class="sidebar-filter-count">{filterCounts.activeCount}</span> : null}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === "unread"}
-            class={`sidebar-filter-pill${statusFilter === "unread" ? " is-active" : ""}`}
-            onClick={() => setStatusFilter("unread")}
-          >
-            <span>{uiText("未读")}</span>
-            {filterCounts.unreadCount > 0 ? <span class="sidebar-filter-count">{filterCounts.unreadCount}</span> : null}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={statusFilter === "pinned"}
-            class={`sidebar-filter-pill${statusFilter === "pinned" ? " is-active" : ""}`}
-            onClick={() => setStatusFilter("pinned")}
-          >
-            <span>{uiText("已置顶")}</span>
-            {filterCounts.pinnedCount > 0 ? <span class="sidebar-filter-count">{filterCounts.pinnedCount}</span> : null}
-          </button>
-        </div>
+        {searchOpen && <div class="sidebar-search-box" id="sidebar-search-field">
+          <SearchIcon class="sidebar-search-icon" />
+          <input ref={searchInputRef} type="text" class="sidebar-search-input clean-input"
+            placeholder={uiText("搜索项目或会话")} aria-label={uiText("过滤项目或会话")} value={query}
+            onInput={e => setQuery(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (query) setQuery("");
+              else closeSearch();
+            }} />
+          {query && <button type="button" class="sidebar-search-clear" aria-label={uiText("清空过滤词")}
+            onClick={() => { setQuery(""); searchInputRef.current?.focus(); }}>
+            <CloseIcon size={12} />
+          </button>}
+        </div>}
       </div>
 
       <div class="sidebar-section-head">
@@ -544,7 +520,10 @@ export function Sidebar({
           bodyResults.failed ? uiText("部分会话正文暂不可用") : bodyResults.truncated ? uiText("匹配较多，请细化关键词") : uiText("已搜索会话正文")}</div>}
         {filteredTree.length === 0 ? (
           <div class="session-empty-hint">
-            {trimmedQuery ? uiText("没有匹配的项目或会话。") : uiText("暂无项目，点击右上角文件夹图标添加本地项目。")}
+            {trimmedQuery ? uiText("没有匹配的项目或会话。") : statusFilter !== "all" ? uiText("没有符合筛选条件的会话。") : uiText("暂无项目，点击右上角文件夹图标添加本地项目。")}
+            {statusFilter !== "all" && <button type="button" class="btn-ghost-sm" onClick={() => setStatusFilter("all")}>
+              {uiText("清除状态筛选")}
+            </button>}
           </div>
         ) : (
           filteredTree.map(({ project, sessions }) => {

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CheckIcon, ChevronDownIcon } from "./Icons";
@@ -17,11 +18,14 @@ interface SelectProps<Value extends string> {
   onChange: (value: Value) => void;
   className?: string;
   disabled?: boolean;
+  triggerContent?: ComponentChildren;
+  tooltip?: string;
+  align?: "start" | "end";
 }
 
 const supportsPopover = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 
-export function Select<Value extends string>({ id, label, value, options, onChange, className, disabled }: SelectProps<Value>) {
+export function Select<Value extends string>({ id, label, value, options, onChange, className, disabled, triggerContent, tooltip, align = "start" }: SelectProps<Value>) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const search = useRef({ prefix: "", time: 0 });
@@ -65,7 +69,8 @@ export function Select<Value extends string>({ id, label, value, options, onChan
       const upward = below < Math.min(list.scrollHeight + 2, 288) && above > below;
       list.style.maxHeight = Math.min(288, upward ? above : below) + "px";
       const rect = list.getBoundingClientRect();
-      list.style.left = Math.max(edge, Math.min(box.left, width - rect.width - edge)) + "px";
+      const left = align === "end" ? box.right - rect.width : box.left;
+      list.style.left = Math.max(edge, Math.min(left, width - rect.width - edge)) + "px";
       list.style.top = (upward ? box.top - gap - rect.height : box.bottom + gap) + "px";
     };
     place();
@@ -103,7 +108,7 @@ export function Select<Value extends string>({ id, label, value, options, onChan
       observer?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [open]);
+  }, [open, align]);
 
   useLayoutEffect(() => {
     if (!open || !menu.current) return;
@@ -178,7 +183,7 @@ export function Select<Value extends string>({ id, label, value, options, onChan
     <>
       <button id={id} ref={trigger} type="button" role="combobox"
         class={className ? `studio-select ${className}` : "studio-select"}
-        aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
+        data-tooltip={open ? undefined : tooltip} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? listId + "-" + active : undefined}
         disabled={disabled || !options.length} onKeyDown={handleKey}
         onClick={() => {
@@ -186,8 +191,10 @@ export function Select<Value extends string>({ id, label, value, options, onChan
           if (open) close();
           else highlightOption(Math.max(0, selected));
         }}>
-        <span lang={options[selected]?.lang} title={options[selected]?.label}>{options[selected]?.label ?? value}</span>
-        <ChevronDownIcon size={14} />
+        {triggerContent ?? <>
+          <span lang={options[selected]?.lang} title={options[selected]?.label}>{options[selected]?.label ?? value}</span>
+          <ChevronDownIcon size={14} />
+        </>}
       </button>
       {listbox && (supportsPopover ? listbox : createPortal(listbox, trigger.current?.closest("dialog") ?? document.body))}
     </>

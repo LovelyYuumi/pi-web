@@ -9923,7 +9923,7 @@ dialog.askq-dock[open] {
   width: 100%; resize: vertical; padding: 7px; border-radius: 6px; border: 1px solid var(--border-strong);
   background: var(--bg-elevated); color: var(--text-ink); font: inherit;
 }
-.diff-hunk > .wb-line-no, .sidebar-new-hint { color: var(--text-ink); opacity: 1; }
+.diff-hunk > .wb-line-no { color: var(--text-ink); opacity: 1; }
 
 .turn-review-link { font: inherit; text-align: start; color: inherit; background: transparent; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .wb-diff-line.is-reference-line { outline: 2px solid var(--accent); outline-offset: -2px; }

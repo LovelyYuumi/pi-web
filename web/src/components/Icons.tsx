@@ -395,6 +395,12 @@ export function ArrowDownIcon({ size = 13, class: cls }: IconProps) {
   );
 }
 
+export function FilterIcon({ size = 14, class: cls }: IconProps) {
+  return <svg aria-hidden="true" {...svgBase(size, cls)}>
+    <path d="M2 3h12L9.2 8.5v3.8l-2.4 1V8.5L2 3Z" />
+  </svg>;
+}
+
 export function SlidersIcon({ size = 14, class: cls }: IconProps) {
   return (
     <svg aria-hidden="true" {...svgBase(size, cls)}>

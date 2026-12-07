@@ -1,49 +1,37 @@
-.sidebar-filter-bar {
+/* Keep navigation actions on one line. Only an active filter needs a label. */
+.sidebar-command-row,
+.sidebar-find-tools {
   display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: var(--surface);
+  align-items: center;
 }
-
-.sidebar-filter-pill {
-  flex: 1;
+.sidebar-command-row { justify-content: space-between; gap: 4px; }
+.sidebar-command-row .sidebar-new-btn { min-inline-size: 0; white-space: nowrap; }
+.sidebar-find-tools { gap: 2px; }
+.sidebar .sidebar-find-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: calc(var(--control-sm) - 4px);
+  flex: none;
+  gap: 4px;
+  min-inline-size: 30px;
+  min-block-size: 30px;
+  padding: 0 6px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  padding: 0 var(--space-1-5);
-  border-radius: calc(var(--radius-sm) - 2px);
+  font: 500 var(--text-xs)/1.2 var(--font-sans);
   cursor: pointer;
-  white-space: nowrap;
-  min-width: 0;
 }
-
-.sidebar-filter-pill:hover {
-  color: var(--ink);
+.sidebar .sidebar-find-button > svg { color: inherit; transform: none; }
+.sidebar .sidebar-find-button:hover { background: var(--hover-tint); color: var(--ink); }
+.sidebar .sidebar-find-button[aria-expanded="true"],
+.sidebar .sidebar-find-button.is-filtered { background: var(--accent-soft); color: var(--accent); }
+.sidebar .sidebar-find-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#sidebar-session-filter-options { width: 9.5rem; }
+@media (pointer: coarse) {
+  .sidebar .sidebar-find-button { min-inline-size: 44px; min-block-size: 44px; }
 }
-
-.sidebar-filter-pill.is-active {
-  background: var(--elevated);
-  color: var(--ink);
-  font-weight: var(--weight-medium);
-  box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0, 0, 0, 0.06);
-}
-
-.sidebar-filter-count {
-  font-size: var(--text-2xs);
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------- Refined Section Header ("项目 5") ---------- */
 .sidebar-section-head {
   padding: 6px 12px 4px;
 }

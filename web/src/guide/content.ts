@@ -141,7 +141,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "置顶会话、未读状态点、文件夹目录树与拖拽排序",
-            text: "侧栏顶部提供「全部 / 进行中 / 未读 / 已置顶」快捷筛选胶囊；项目目录采用清爽无外框层级，以定制双色开合文件夹图标直观区分折叠/展开与当前工作区，子会话沿文件夹引导线清晰缩进对齐，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀；长标题悬停提示会柔和延迟并浮于侧栏外侧，避免遮挡下方条目。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
+            text: "点击侧栏「新建会话」右侧的放大镜展开搜索，点击漏斗按全部、进行中、未读或已置顶筛选。选定的筛选条件显示在漏斗旁。项目目录采用清爽无外框层级，以定制双色开合文件夹图标直观区分折叠/展开与当前工作区，子会话沿文件夹引导线清晰缩进对齐，悬停浮层操作不挤占项目名空间，并以微标签净化 `/goal`、`/skill:` 等会话前缀；长标题悬停提示会柔和延迟并浮于侧栏外侧，避免遮挡下方条目。右键或点击会话「···」即可置顶/取消置顶重要对话，后台完成、等待确认或出错会显示语义未读提示点。项目的展开/折叠状态以及手动拖拽调整后的项目和会话顺序都会自动记住，刷新页面后原样保持，并支持键盘抓取排序。"
           },
           {
             title: "输入框 ↑/↓ 方向键翻阅历史输入",
@@ -373,7 +373,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             title: "Pin conversations, unread dots, folder tree & smooth drag reordering",
-            text: "Use the All / In progress / Unread / Pinned filter pills at the top of the sidebar. Projects render as a clean borderless folder tree with custom duotone open/closed folder icons, deeper child session indentation aligned along a subtle guide hairline, hover-overlay quick actions that never truncate project names, clean command micro-pills for leading `/goal` or `/skill:` titles, and right-placed hover-intent tooltips that appear outside the sidebar without covering items below. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
+            text: "Open search with the magnifier beside New chat. Use the funnel to choose All, In progress, Unread or Pinned. The active filter appears beside the funnel. Projects render as a clean borderless folder tree with custom duotone open/closed folder icons, deeper child session indentation aligned along a subtle guide hairline, hover-overlay quick actions that never truncate project names, clean command micro-pills for leading `/goal` or `/skill:` titles, and right-placed hover-intent tooltips that appear outside the sidebar without covering items below. Background completions, confirmation prompts, and errors show semantic unread indicators synced across tabs. Project expand/collapse state and your custom drag-and-drop order for both projects and sessions persist across page reloads and tabs, with keyboard grab-and-move support."
           },
           {
             title: "Composer Up/Down prompt history navigation",

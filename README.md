@@ -117,7 +117,9 @@ macOS 上用 `⌘K` 搜索项目与会话，`⌥⌘B` 打开工作台，`⌥⌘M
 打开「设置 → Provider 认证 → ACP 账号登录」选择「连接账号」或「安装并连接」。按各自的登录流程完成授权后，从对话模型菜单选择对应 Provider。已登录的 Qoder CLI 可以复用。若模型没有出现在常用列表，选择「显示全部」或到「模型管理」加入。
 
 - **Qoder 国际版**通过官方 CLI 的 ACP 模式运行并使用 Qoder Credits，对话和工具权限提示接回 Pi Studio。 [Qoder 接入明细](PI-INTEGRATION.md#qoder-国际版-acp)
-- **Antigravity ACP**由 Pi 扩展提供。Pi Studio Web 端提供 Gemini 模型，使用普通审批模式。 [Antigravity 接入明细](PI-INTEGRATION.md#antigravity-acp)
+- **Antigravity ACP** 使用社区维护的 Pi 扩展。Pi Studio 新装时指定 `pi-antigravity-acp-provider@0.1.23`，也会复用已有扩展。Pi Studio 的模型目录仅展示该提供方的 Gemini 选项。该版本的默认路径通过 Google 发布的 ACP 运行时登录、发送提示并处理工具调用。额度面板通过扩展在独立 ACP 会话中运行 `/usage`。Google 凭据由运行时按 Pi 配置保存，扩展会读取本地凭据文件检查登录状态，Pi 认证库保存登录标记。 [Pi Studio 接入明细](PI-INTEGRATION.md#antigravity-acp) · [扩展 0.1.23 源码](https://github.com/zacbemis/pi-antigravity-acp-provider/tree/v0.1.23)
+
+**个人账号使用范围（2026-12-07 核对）。** Google 允许第三方界面通过受支持的 ACP 接口调用未修改的 Antigravity 运行时。第 6 条禁止在官方运行时外直接使用个人订阅凭据或权益、把运行时当作外部 Agent 的原始模型代理，以及多人共享、汇集或转售个人额度。就核对的默认路径而言，模型与工具调用仍由 Antigravity 的 ACP 会话驱动；这项判断取决于所用扩展和运行时版本。违规可能暂停 Antigravity 访问，可申诉；Google 表明该项处罚不影响更广泛的 Google 账号。希望直接调用 Gemini API 时，可在「Provider 认证 → Google Gemini」配置自己的 Gemini API Key。经组织管理的服务适用管理员接受的条款。 [Google 附加条款 §6](https://antigravity.google/terms/) · [Google 官方 FAQ](https://antigravity.google/docs/faq/) · [官方 ACP 文档](https://antigravity.google/docs/cli/acp/)
 
 ### 图片生成
 

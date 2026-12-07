@@ -19,12 +19,10 @@ Pi Studio 按 [MIT 许可证](../LICENSE) 发布。欢迎修改、分叉和再�
 从 v0.15.0 开始，GitHub Release 提供发行包、SHA256SUMS 和由发布工作流生成的构建来源证明。下载后可用 GitHub CLI 核对其来源。把文件名换成所下载的版本。
 
 ```sh
-gh attestation verify pi-web-0.15.0.tgz --repo LovelyYuumi/pi-web --signer-workflow LovelyYuumi/pi-web/.github/workflows/release.yml
+gh attestation verify pi-web-0.15.1.tgz --repo LovelyYuumi/pi-web --signer-workflow LovelyYuumi/pi-web/.github/workflows/release.yml
 ```
 
 证明会将文件摘要关联到仓库、构建工作流和提交。保留发布说明、源代码和原始设计记录，可进一步追溯开发过程。
-
-权利人自行办理中国软件著作权登记时，可使用[登记准备清单](COPYRIGHT-REGISTRATION.zh-CN.md)。
 
 ## Project identity and verification
 

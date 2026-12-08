@@ -5,8 +5,11 @@ import { fetchStudioUpdate, installStudioUpdate, restartService } from "../lib/a
 import { uiText } from "../lib/i18n";
 import { ArrowUpIcon, CloseIcon, DownloadIcon, RefreshIcon } from "./Icons";
 
-export function StudioVersion({ projectId, onReconnect }: {
+const UPDATE_POLL_INTERVAL = 60_000;
+
+export function StudioVersion({ projectId, onUpdateAvailable, onReconnect }: {
   projectId: string;
+  onUpdateAvailable: (version: string) => void;
   onReconnect: (handoffCode: string) => Promise<void>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -16,30 +19,37 @@ export function StudioVersion({ projectId, onReconnect }: {
   const [applying, setApplying] = useState(false);
   const [checkFailed, setCheckFailed] = useState(false);
   const [actionError, setActionError] = useState("");
-  const check = useCallback(async (manual = false) => {
+  const check = useCallback(async (refresh = false) => {
     if (checkingRef.current) return;
     checkingRef.current = true;
     setChecking(true);
     try {
-      setStatus(await fetchStudioUpdate(manual));
+      const update = await fetchStudioUpdate(refresh);
+      setStatus(update);
       setCheckFailed(false);
+      if (update.state === "available" && update.latestVersion && !update.installedVersion) {
+        onUpdateAvailable(update.latestVersion);
+      }
     } catch {
       setCheckFailed(true);
     } finally {
       checkingRef.current = false;
       setChecking(false);
     }
-  }, []);
+  }, [onUpdateAvailable]);
 
   useEffect(() => {
     const checkVisible = () => { if (!document.hidden) void check(); };
+    const recheckVisible = () => { if (!document.hidden) void check(true); };
     checkVisible();
-    window.addEventListener("focus", checkVisible);
-    document.addEventListener("visibilitychange", checkVisible);
-    const timer = window.setInterval(checkVisible, 30 * 60_000);
+    window.addEventListener("focus", recheckVisible);
+    window.addEventListener("online", recheckVisible);
+    document.addEventListener("visibilitychange", recheckVisible);
+    const timer = window.setInterval(checkVisible, UPDATE_POLL_INTERVAL);
     return () => {
-      window.removeEventListener("focus", checkVisible);
-      document.removeEventListener("visibilitychange", checkVisible);
+      window.removeEventListener("focus", recheckVisible);
+      window.removeEventListener("online", recheckVisible);
+      document.removeEventListener("visibilitychange", recheckVisible);
       window.clearInterval(timer);
     };
   }, [check]);
@@ -77,7 +87,7 @@ export function StudioVersion({ projectId, onReconnect }: {
   return <>
     <button type="button" class={`sidebar-version num${targetVersion ? " has-update" : ""}`}
       aria-label={label} aria-haspopup="dialog" data-tooltip={label}
-      onClick={() => { setActionError(""); dialogRef.current?.showModal(); void check(); }}>
+      onClick={() => { setActionError(""); dialogRef.current?.showModal(); void check(true); }}>
       <span>{currentVersion}</span>{targetVersion ? <ArrowUpIcon size={11} /> : null}
     </button>
     <dialog ref={dialogRef} class="modal-dialog studio-update" aria-labelledby="studio-update-title">

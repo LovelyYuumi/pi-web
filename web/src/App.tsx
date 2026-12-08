@@ -604,6 +604,20 @@ export function App() {
     [scheduleToastDismiss]
   );
 
+  const notifiedStudioVersion = useRef<string>();
+  const notifyStudioUpdate = useCallback((version: string) => {
+    if (document.hidden || document.querySelector("dialog[open]") || notifiedStudioVersion.current === version) return;
+    notifiedStudioVersion.current = version;
+    try {
+      const key = "pi-web-notified-studio-version";
+      if (sessionStorage.getItem(key) === version) return;
+      sessionStorage.setItem(key, version);
+    } catch {
+      // In restricted browser contexts, deduplicate for the lifetime of the workspace.
+    }
+    pushToast(uiText("Pi Studio v{0} 已发布，可从侧栏版本号查看更新。", version));
+  }, [pushToast]);
+
   useEffect(() => {
     if (workspaceView !== "config" || configModule) return;
     let active = true;
@@ -2658,7 +2672,7 @@ export function App() {
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
-        versionControl={<StudioVersion projectId={currentProjectId} onReconnect={async (handoffCode) => {
+        versionControl={<StudioVersion projectId={currentProjectId} onUpdateAvailable={notifyStudioUpdate} onReconnect={async (handoffCode) => {
           restartingRef.current = true;
           try {
             await reconnectAfterRestart(handoffCode, uiText("正在重启本地后台服务，请稍候…"));

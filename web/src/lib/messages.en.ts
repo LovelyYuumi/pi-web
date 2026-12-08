@@ -76,6 +76,7 @@ export const english: Readonly<Record<string, string>> = {
   "已删除任务：{0}": "Task deleted: {0}",
   "无法在文件管理器中打开此文件。": "Couldn’t show this file in the file manager.",
   "Pi Studio 更新": "Pi Studio updates",
+  "Pi Studio v{0} 已发布，可从侧栏版本号查看更新。": "Pi Studio v{0} is available. Select the version in the sidebar to view the update.",
   "当前版本 {0}，可更新到 v{1}": "You have {0}. Update to v{1} is available",
   "当前版本 {0}，打开版本更新": "You have {0}. Open updates",
   "当前版本": "Current version",

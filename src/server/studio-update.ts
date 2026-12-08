@@ -5,7 +5,7 @@ import { npmCommand, runSetupProcess } from "../pi/setup-process.js";
 import { pathsEqual } from "../platform/paths.js";
 import type { StudioUpdateStatus } from "../shared/types.js";
 
-const CHECK_INTERVAL = 30 * 60_000;
+const CHECK_INTERVAL = 5 * 60_000;
 const RETRY_INTERVAL = 60_000;
 
 async function installGlobalRelease(url: string): Promise<boolean> {

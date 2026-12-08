@@ -181,6 +181,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 **v0.16.0** adds a dedicated scheduled tasks page and sidebar updates, restores turn navigation, improves Qoder file review, and refreshes the bilingual guide. [Release notes](CHANGELOG.md#0160---2026-12-08)
 
+**v0.16.2** checks for updates more often and checks again when you return to the page or reconnect. A new release triggers a one-time notification and marks the version in the sidebar. To upgrade from an earlier version, select the sidebar version and choose **Check for updates**, or run `piw update`. [Release notes](CHANGELOG.md#0162---2026-12-08)
+
 **v0.14.1** brings Google Antigravity and Qoder International account setup to **Provider sign-in → ACP accounts**. The Google Gemini row accepts a Gemini API key.
 
 **v0.14.0** adds Browser & Computer Use settings. Connect an authorized tab in an existing Chrome or Edge profile, or use desktop controls to capture a window, click and type. New users can connect a model from the welcome screen. Save settings in the page or editor header. Each project row has a + button for a new chat and a ⋯ menu for project actions. This release also updates Qoder thinking levels, model selection and refresh after OAuth sign-in. The reference Pi version is `1.8.0`. [Full changelog](CHANGELOG.md)

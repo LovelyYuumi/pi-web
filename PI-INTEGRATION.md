@@ -49,7 +49,7 @@ flowchart LR
 
 - **跨平台能力与进程清理**。`GET /api/platform/capabilities`（需配对登录）和服务状态里的 `platform` 字段返回服务端系统、架构、PTY 后端及不可用原因、文件管理器类型、原生目录选择框是否可用，以及按连接的 Pi 版本推导的功能开关（`>= 1.8.0` 时开启 MCP 无状态协议、`mcp.json` Schema、`powershell` 工具、OpenRouter 图片 API 拆分和 `appendUsage`），不含密钥和用户路径。关闭或取消 Pi、安装器和登录子进程时，Windows 用 `taskkill /T /F` 清理整棵进程树，避免 stdio MCP 子进程残留；macOS 和 Linux 沿用进程组信号。状态文件的原子写入遇到 Windows 杀毒或索引器短暂占用（`EPERM`、`EBUSY`）时会有限次退避重试，并跳过 Windows 上无意义的 `chmod`。 [平台抽象](src/platform/index.ts) · [进程清理](src/platform/process.ts) · [状态文件](src/server/state-files.ts)
 
-已配对的 Web 工作台启动后由本机服务查询 Pi Studio 官方 GitHub Release，并在侧栏底部显示当前版本与更新状态。检查在守护进程内合并和缓存，离线模式暂停查询。全局 npm 安装可确认安装已显示版本的官方发布包，源码等其他安装方式继续使用 `piw update`。安装期间若出现新任务，服务会保持运行，用户可在任务结束后重启应用新版。确认空闲并发出重启交接后，服务会暂停接收请求变更和启动定时任务，直到完成重启。 [版本查询与安装](src/server/studio-update.ts)
+已配对的 Web 工作台启动后由本机服务查询 Pi Studio 官方 GitHub Release。页面可见时每分钟向本机服务查询状态，切回网页、恢复联网或点开版本详情会请求重新检查。守护进程合并并发查询，并将常规检查缓存五分钟，主动刷新和失败重试至少间隔一分钟。每个浏览器标签页对同一新版提示一次，侧栏底部保留更新标记。离线模式暂停查询。全局 npm 安装可确认安装已显示版本的官方发布包，源码等其他安装方式继续使用 `piw update`。安装期间若出现新任务，服务会保持运行，用户可在任务结束后重启应用新版。确认空闲并发出重启交接后，服务会暂停接收请求变更和启动定时任务，直到完成重启。 [版本查询与安装](src/server/studio-update.ts)
 
 ## 项目与会话管理
 

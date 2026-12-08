@@ -576,7 +576,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "studio-update",
             "title": "查看版本与更新 Pi Studio",
-            "text": "工作台会自动检查官方正式版。点击侧栏左下角的版本号可查看更新状态和发布说明。",
+            "text": "工作台会在页面可见时定期检查官方正式版，切回页面或恢复联网时也会检查。发现新版后会提示一次，并在侧栏版本号上显示更新标记。点版本号可查看更新详情。",
             "steps": [
               "通过 npm 全局安装的 Pi Studio 可在任务空闲时点「安装并重启」。源码等其他安装方式按提示在终端运行 piw update。"
             ]
@@ -1103,7 +1103,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "studio-update",
             "title": "Check your version and update Pi Studio",
-            "text": "The workbench checks for official stable releases. Select the version at the bottom of the sidebar to see update status and release notes.",
+            "text": "The workbench checks for official stable releases while the page is visible, when you return to it, and after reconnecting. A new release triggers a notification and marks the version in the sidebar. Select it to view the update and release notes.",
             "steps": [
               "For a global npm installation, select Install and restart when tasks are idle. For source and other installations, run piw update in a terminal as directed."
             ]

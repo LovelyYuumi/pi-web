@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
+import { recordedEditTarget } from "../../src/server/workspace-inspector.js";
 import { startPiWebServer } from "../../src/daemon.js";
 import type { SessionSnapshot, TurnFileDiffResponse, TurnRevertResponse, WsServerMessage } from "../../src/shared/types.js";
 
@@ -482,7 +483,22 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     const histDiff = (await histDiffRes.json()) as TurnFileDiffResponse;
     expect(histDiff.isGitRepo).toBe(false);
     expect(histDiff.revertible).toBe(false);
-    expect(histDiff.diff).toContain("+# News");
+    if (!histDiff.diff.includes("+# News")) {
+      const root = fs.realpathSync(nonGitProj);
+      const sessionFile = fs.readdirSync(sessionDir).find((entry) => entry.endsWith(".jsonl"))!;
+      const transcript = fs.readFileSync(path.join(sessionDir, sessionFile), "utf8").trimEnd().split("\n")
+        .map((line) => JSON.parse(line).message)
+        .filter((msg) => msg?.role === "toolResult")
+        .map(({ toolName, timestamp }) => ({ toolName, timestamp }));
+      const stats = [nonGitProj, entries, path.join(entries, "daily.md")].map((filePath) => {
+        const { ctimeMs, mtimeMs, birthtimeMs } = fs.lstatSync(filePath);
+        return { ctimeMs, mtimeMs, birthtimeMs };
+      });
+      const verifiedTarget = recordedEditTarget(root, "entries/daily.md");
+      expect(histDiff.diff, JSON.stringify({
+        root, verifiedTarget, stats, transcript, histDiff, changes: resumed.snapshot.turns[0]?.fileChanges
+      })).toContain("+# News");
+    }
     expect(histDiff.note).toContain("历史记录");
 
     expect(resumed.snapshot.sessionFileChanges).toHaveLength(2);

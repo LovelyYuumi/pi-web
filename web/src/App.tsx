@@ -112,6 +112,7 @@ import {
   type WorktreeListItem,
   forkSession,
   installManagedPi,
+  installStudioUpdate,
   manageSession,
   openProjectDefault,
   patchSessionUiState,
@@ -120,7 +121,7 @@ import {
   removeProjectFolder,
   reorderFollowUpMessages,
   setSessionPermissionMode,
-  updateFollowUpMessage,
+  recallFollowUpMessage,
   renameSession,
   respondExtensionDialog,
   restartService,
@@ -1302,12 +1303,12 @@ export function App() {
           if (viewedArchiveProjectRef.current) setArchiveRefreshSeq((n) => n + 1);
         } else if (st === "disconnected") {
           reconnecting = true;
-          if (checkingSession || wsSessionKey === "__global__") return;
+          if (restartingRef.current || checkingSession || wsSessionKey === "__global__") return;
           checkingSession = true;
           // The socket cannot reconnect if another tab removed the viewed chat.
           const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]);
           void fetchSessionSnapshot(wsSessionKey, signal).catch((error: unknown) => {
-            if (!connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
+            if (!restartingRef.current && !connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
               disconnect();
               leaveRemovedSession(wsSessionKey, currentProjectId);
             }
@@ -1319,8 +1320,9 @@ export function App() {
       onMessage: (msg: WsServerMessage) => {
         if (msg.type === "pong") return;
         if (msg.type === "service_stopping") {
-          setServiceStopped(true);
           setConnectionState("disconnected");
+          if (restartingRef.current) return;
+          setServiceStopped(true);
           pushToast(msg.reason, "warning");
           return;
         }
@@ -1780,13 +1782,12 @@ export function App() {
     }
   };
 
-  const handleUpdateFollowUp = async (itemId: string, message: string) => {
+  const handleRecallFollowUp = async (itemId: string) => {
     if (!snapshot) return;
     try {
-      await updateFollowUpMessage(snapshot.sessionKey, itemId, message);
+      return await recallFollowUpMessage(snapshot.sessionKey, itemId);
     } catch (error) {
-      pushToast(error instanceof Error ? serverText(error.message) : uiText("更新排队消息失败。"), "error");
-      throw error;
+      pushToast(error instanceof Error ? serverText(error.message) : uiText("撤回排队消息失败。"), "error");
     }
   };
 
@@ -1832,26 +1833,43 @@ export function App() {
   };
 
   const reconnectAfterRestart = async (handoffCode: string, toastText: string) => {
-    pushToast(toastText, "info");
-    await new Promise((r) => window.setTimeout(r, 400));
+    if (!document.querySelector("dialog[open]")) pushToast(toastText, "info");
 
-    const deadline = Date.now() + 12_000;
-    let reconnected = false;
+    const deadline = Date.now() + 35_000;
     while (Date.now() < deadline) {
       try {
-        await exchangeAuthCode(handoffCode);
-        reconnected = true;
-        break;
+        const auth = await exchangeAuthCode(handoffCode, AbortSignal.timeout(2500));
+        if (auth.authenticated) {
+          // Reload the existing URL so the restarted service restores the current chat.
+          window.location.reload();
+          return;
+        }
       } catch {
-        await new Promise((r) => window.setTimeout(r, 250));
+        // The old daemon may still be shutting down or the new one may not be ready.
       }
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
     }
 
-    if (reconnected) {
-      window.location.reload();
-    } else {
-      setAuthError(uiText("后台服务已重启，请在终端运行 piw 或输入一次性配对码重新连接。"));
-      setAuthState("unauthenticated");
+    throw new Error(uiText("本地后台服务暂未重新连接，请稍候再试。"));
+  };
+
+  const handleInstallStudioUpdate = async (version: string, installed: boolean) => {
+    if (restartingRef.current) throw new Error(uiText("本地后台正在处理另一次重启，请稍候。"));
+    // Register the planned restart before sending the request, since the stop event
+    // can reach the socket before the browser has handled the install response.
+    restartingRef.current = true;
+    let reloading = false;
+    try {
+      const projectId = currentProjectId || undefined;
+      const result = installed
+        ? await restartService(false, projectId)
+        : await installStudioUpdate(version, projectId);
+      if (!result.handoffCode) return false;
+      await reconnectAfterRestart(result.handoffCode, uiText("正在重启本地后台服务，请稍候…"));
+      reloading = true;
+      return true;
+    } finally {
+      if (!reloading) restartingRef.current = false;
     }
   };
 
@@ -2672,14 +2690,7 @@ export function App() {
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
-        versionControl={<StudioVersion projectId={currentProjectId} onUpdateAvailable={notifyStudioUpdate} onReconnect={async (handoffCode) => {
-          restartingRef.current = true;
-          try {
-            await reconnectAfterRestart(handoffCode, uiText("正在重启本地后台服务，请稍候…"));
-          } finally {
-            restartingRef.current = false;
-          }
-        }} />}
+        versionControl={<StudioVersion onUpdateAvailable={notifyStudioUpdate} onInstall={handleInstallStudioUpdate} />}
         onOpenAutomations={openScheduledTasks}
         automationsOpen={automationsOpen}
         activeAutomationRuns={activeAutomationRuns}
@@ -3120,7 +3131,7 @@ export function App() {
           onSend={handleSend}
           onAbort={handleAbort}
           onPromoteFollowUp={handlePromoteFollowUp}
-          onUpdateFollowUp={handleUpdateFollowUp}
+          onRecallFollowUp={handleRecallFollowUp}
           onReorderFollowUps={handleReorderFollowUps}
           onDeleteFollowUp={handleDeleteFollowUp}
           onRespondDialog={handleRespondDialog}

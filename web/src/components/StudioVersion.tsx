@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { StudioUpdateStatus } from "@shared/types";
 import { version as bundledVersion } from "../../../package.json";
-import { fetchStudioUpdate, installStudioUpdate, restartService } from "../lib/api";
+import { ApiError, fetchStudioUpdate } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import { ArrowUpIcon, CloseIcon, DownloadIcon, RefreshIcon } from "./Icons";
 
 const UPDATE_POLL_INTERVAL = 60_000;
 
-export function StudioVersion({ projectId, onUpdateAvailable, onReconnect }: {
-  projectId: string;
+export function StudioVersion({ onUpdateAvailable, onInstall }: {
   onUpdateAvailable: (version: string) => void;
-  onReconnect: (handoffCode: string) => Promise<void>;
+  onInstall: (version: string, installed: boolean) => Promise<boolean>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const checkingRef = useRef(false);
@@ -55,20 +54,15 @@ export function StudioVersion({ projectId, onUpdateAvailable, onReconnect }: {
   }, [check]);
 
   const install = async () => {
-    if (applying || !status) return;
+    if (applying || !targetVersion) return;
     setApplying(true);
     setActionError("");
     try {
-      if (status.installedVersion) {
-        const result = await restartService(false, projectId);
-        await onReconnect(result.handoffCode);
-      } else if (status.canInstall && status.latestVersion) {
-        const result = await installStudioUpdate(status.latestVersion, projectId);
-        setStatus((current) => current && { ...current, installedVersion: result.installedVersion });
-        if (result.handoffCode) await onReconnect(result.handoffCode);
-      }
+      const reloading = await onInstall(targetVersion, Boolean(status?.installedVersion));
+      if (!reloading) await check();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : uiText("安装更新失败，请重试。"));
+      if (error instanceof ApiError && error.status === 409) await check();
     } finally {
       setApplying(false);
     }
@@ -108,7 +102,7 @@ export function StudioVersion({ projectId, onUpdateAvailable, onReconnect }: {
         <footer class="studio-update-actions">
           {targetVersion && status?.releaseUrl ? <a class="studio-release-link" href={status.releaseUrl}
             target="_blank" rel="noopener noreferrer">{uiText("查看发布说明")}</a> : null}
-          {targetVersion && (status?.canInstall || status?.installedVersion) ? <button
+          {targetVersion && (status?.canInstall || (status?.installedVersion && status?.canRestart)) ? <button
             type="button" class="ui-btn ui-btn-primary" disabled={applying || checking} onClick={() => void install()}>
             <DownloadIcon size={14} />{status.installedVersion ? uiText("重启并应用") : uiText("安装并重启")}
           </button> : <button type="button" class="ui-btn ui-btn-secondary" disabled={checking || status?.state === "offline"}

@@ -33,6 +33,7 @@ import type {
   GitRemoteDeliveryStatus,
   HistoricalSessionMeta,
   ImageContent,
+  RecalledFollowUp,
   ImageGenerationSettings,
   ModelConfigPayload,
   NativeDirectoryPickResult,
@@ -172,11 +173,12 @@ export async function checkAuthSession(): Promise<{
   return res;
 }
 
-export async function exchangeAuthCode(code: string): Promise<{ authenticated: boolean; csrfToken: string; projectId?: string }> {
+export async function exchangeAuthCode(code: string, signal?: AbortSignal): Promise<{ authenticated: boolean; csrfToken: string; projectId?: string }> {
   const res = await apiFetch<{ authenticated: boolean; csrfToken: string; projectId?: string }>(
     "/api/auth/exchange",
     {
       method: "POST",
+      signal,
       body: JSON.stringify({ code })
     }
   );
@@ -766,15 +768,26 @@ export function promoteFollowUp(sessionKey: string, id: string): Promise<{ ok: b
   });
 }
 
-export function updateFollowUpMessage(
+export async function recallFollowUpMessage(
   sessionKey: string,
-  itemId: string,
-  message: string
-): Promise<{ ok: boolean; queue: SessionSnapshot["queue"] }> {
-  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/queue/${encodeURIComponent(itemId)}`, {
-    method: "PUT",
-    body: JSON.stringify({ message })
-  });
+  itemId: string
+): Promise<RecalledFollowUp> {
+  const url = `/api/sessions/${encodeURIComponent(sessionKey)}/queue/recall`;
+  const options = {
+    method: "POST",
+    body: JSON.stringify({ id: itemId, requestId: crypto.randomUUID() })
+  };
+  const recall = async () => {
+    const result = await apiFetch<RecalledFollowUp>(url, options);
+    if (typeof result.message !== "string") throw new TypeError("Incomplete recall response");
+    return result;
+  };
+  try {
+    return await recall();
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return recall();
+  }
 }
 
 export function reorderFollowUpMessages(
@@ -917,7 +930,7 @@ export function fetchStudioUpdate(refresh = false) {
   return apiFetch<import("@shared/types").StudioUpdateStatus>(`/api/service/update${refresh ? "?refresh=1" : ""}`);
 }
 
-export function installStudioUpdate(version: string, projectId: string) {
+export function installStudioUpdate(version: string, projectId?: string) {
   return apiFetch<{ installedVersion: string; handoffCode?: string }>("/api/service/update", {
     method: "POST",
     body: JSON.stringify({ version, projectId })

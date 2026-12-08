@@ -172,6 +172,8 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 **v0.16.0** 新增独立定时任务页和侧栏版本更新入口，恢复对话刻度导航，改进 Qoder 文件变更记录，更新中英文使用指南。 [本版更新](CHANGELOG.md#0160---2026-12-08)
 
+**v0.16.3** 修复同标签页更新与回答用时恢复。排队消息可连同图片撤回编辑，Markdown 文件预览随工作台加宽。 [本版更新](CHANGELOG.md#0163---2026-12-08)
+
 **v0.16.2** 缩短网页检查新版的间隔，切回页面或恢复联网时也会查询。发现新版后，网页会提示一次，并在侧栏版本号处保留更新标记。旧版可点击版本号并选择「检查更新」，或在终端运行 `piw update` 升级。 [本版更新](CHANGELOG.md#0162---2026-12-08)
 
 **v0.14.1** 将 Google Antigravity 和 Qoder 国际版的 ACP 接入集中到「Provider 认证」，Google Gemini 行使用 API Key。

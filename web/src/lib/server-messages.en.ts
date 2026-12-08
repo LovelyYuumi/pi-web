@@ -16,6 +16,8 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "找不到已授权的项目。": "Couldn’t find an authorized project.",
   "Pi Studio 正在安装更新。": "Pi Studio is already installing an update.",
   "此版本当前无法在网页安装，请重新检查更新。": "This version can’t be installed from the browser right now. Check for updates again.",
+  "新版已安装，请在当前页面重启并应用。": "The update is installed. Restart and apply it from this page.",
+  "可用更新已变化，请核对最新版本后重试。": "The available update changed. Check the version and try again.",
   "请等运行中或等待确认的任务结束后，再安装更新。": "Wait for running tasks or pending confirmations before installing the update.",
   "安装 Pi Studio 更新失败。可在终端运行 piw update 查看详情。": "Couldn’t install the Pi Studio update. Run piw update in a terminal for details.",
   "未知的第三方 Agent": "Unknown third-party agent",

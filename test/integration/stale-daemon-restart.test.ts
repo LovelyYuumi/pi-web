@@ -80,8 +80,16 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     runtime.respondExtensionDialog(runtime.getSnapshot().pendingDialogs[0]!.id, { confirmed: true });
     await vi.waitFor(() => expect(runtime.getSnapshot().isStreaming).toBe(false));
 
+    // Confirmation can happen after the manual refresh window. GitHub can be
+    // unavailable then, even though the browser already has a valid release offer.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    cleanups.push(() => { clock.mockRestore(); });
+    check.mockRejectedValue(new Error("GitHub is temporarily unavailable"));
+    const offlineCheck = await fetch(`${endpoint}?refresh=1`, { headers });
+    expect(await offlineCheck.json()).toMatchObject({ state: "unavailable" });
     const request = apply(version);
     await vi.waitFor(() => expect(install).toHaveBeenCalledWith(asset));
+    expect(check).toHaveBeenCalledTimes(2);
     expect((await apply(version)).status).toBe(409);
     expect((await fetch(`${server.url}/api/service/restart`, {
       method: "POST", headers: { ...headers, "x-pi-web-csrf": csrfToken }, body: JSON.stringify({ confirm: true })
@@ -327,6 +335,24 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     expect(snapRes.snapshot.turns[0]!.metrics?.reasoningTokens).toBe(30);
     expect(snapRes.snapshot.turns[0]!.metrics?.decodeTps).toBeGreaterThan(10);
     expect(snapRes.snapshot.turns[0]!.metrics?.ttftMs).toBeGreaterThanOrEqual(25);
+
+    const restartResponse = await fetch(`${baseUrl}/api/service/restart`, {
+      method: "POST", headers: authHeaders, body: JSON.stringify({ confirm: true, projectId: project.projectId })
+    });
+    expect(restartResponse.status).toBe(200);
+    const { handoffCode: restartCode } = await restartResponse.json() as { handoffCode: string };
+    await vi.waitFor(async () => {
+      const restarted = readDaemonInfo(stateDir);
+      expect(restarted).not.toBeNull();
+      expect(restarted!.pid).not.toBe(secondInfo.pid);
+      expect(restarted!.port).toBe(secondInfo.port);
+      const exchange = await fetch(`${baseUrl}/api/auth/exchange`, {
+        method: "POST", headers: { "Content-Type": "application/json", Origin: baseUrl },
+        body: JSON.stringify({ code: restartCode })
+      });
+      expect(exchange.status).toBe(200);
+      expect(await exchange.json()).toMatchObject({ authenticated: true, projectId: project.projectId });
+    }, { timeout: 10_000 });
   });
 
   it("auto-restarts an idle stale daemon on `piw` startup but preserves a busy stale daemon", async () => {

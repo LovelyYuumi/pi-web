@@ -76,24 +76,6 @@
   flex-shrink: 0;
 }
 
-.queue-edit-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-
-.queue-edit-input {
-  flex: 1;
-  min-width: 0;
-  padding: 4px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--accent);
-  background: var(--bg-canvas);
-  color: var(--text-ink);
-  font-size: 12px;
-}
-
 .composer-box.is-drag-over {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);

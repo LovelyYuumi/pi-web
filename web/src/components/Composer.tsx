@@ -14,6 +14,7 @@ import type {
   ExtensionDialogResponsePayload,
   ExtensionWidget,
   ImageContent,
+  RecalledFollowUp,
   RegisteredProject,
   SafeCommandInfo,
   SafeModelInfo,
@@ -87,7 +88,7 @@ interface ComposerProps {
   }) => Promise<void>;
   onAbort: () => Promise<{ messages: string[]; images?: ImageContent[] }>;
   onPromoteFollowUp: (id: string) => Promise<void>;
-  onUpdateFollowUp?: (id: string, message: string) => Promise<void>;
+  onRecallFollowUp?: (id: string) => Promise<RecalledFollowUp | undefined>;
   onReorderFollowUps?: (orderedIds: string[]) => Promise<void>;
   onDeleteFollowUp?: (id: string) => Promise<void>;
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
@@ -213,7 +214,7 @@ function SessionComposer({
   onSend,
   onAbort,
   onPromoteFollowUp,
-  onUpdateFollowUp,
+  onRecallFollowUp,
   onReorderFollowUps,
   onDeleteFollowUp,
   onRespondDialog,
@@ -356,8 +357,6 @@ function SessionComposer({
   const [pendingTextPreview, setPendingTextPreview] = useState<TextAttachmentPreviewResponse | null>(null);
   const [textAttachmentBusy, setTextAttachmentBusy] = useState(false);
   const [dragOverBox, setDragOverBox] = useState(false);
-  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
-  const [editingQueueText, setEditingQueueText] = useState("");
   const [queueOpBusy, setQueueOpBusy] = useState(false);
 
   const usedTextChars = useMemo(
@@ -716,22 +715,41 @@ function SessionComposer({
     }, currentTextAttachments.length > 0);
   };
 
+  const restoreQueuedDraft = (text: string, images: ImageContent[] | undefined, editor: HTMLDivElement | null) => {
+    const draft = drafts.get(sessionKey);
+    if (images?.length) drafts.update(sessionKey, { images: [...draft.images, ...images] });
+    if (!text && !images?.length) return;
+
+    const returned = text ? recognizePromptTags([text], text.length, skills).prompt : [];
+    const hasConflictingTag = returned.some(part => typeof part !== "string" &&
+      draft.prompt.some(existing => typeof existing !== "string" && existing.kind === part.kind));
+    const prompt = joinDraftPrompts(draft.prompt, hasConflictingTag ? [text] : returned);
+    if (editor && editor === editorRef.current && editor.isContentEditable) {
+      replaceDraftAndFocus(prompt, editorPromptText(prompt).length);
+    } else {
+      drafts.update(sessionKey, { prompt });
+    }
+  };
+
+  const handleRecallFollowUp = async (id: string) => {
+    if (!onRecallFollowUp || queueOpBusy) return;
+    const editor = editorRef.current;
+    setQueueOpBusy(true);
+    try {
+      const recalled = await onRecallFollowUp(id);
+      if (recalled) restoreQueuedDraft(recalled.message, recalled.images, editor);
+    } finally {
+      setQueueOpBusy(false);
+    }
+  };
+
   const handleAbortClick = async () => {
     if (aborting) return;
     setAborting(true);
     const editor = editorRef.current;
     try {
       const { messages, images: restoredImages } = await onAbort();
-      if (restoredImages?.length) {
-        drafts.update(sessionKey, { images: [...drafts.get(sessionKey).images, ...restoredImages] });
-      }
-      const text = messages.filter(Boolean).join("\n");
-      if (text) {
-        const returned = recognizePromptTags([text], text.length, skills).prompt;
-        const next = joinDraftPrompts(drafts.get(sessionKey).prompt, returned);
-        if (editor === editorRef.current) replaceDraftAndFocus(next, editorPromptText(next).length);
-        else drafts.update(sessionKey, { prompt: next });
-      }
+      restoreQueuedDraft(messages.filter(Boolean).join("\n"), restoredImages, editor);
     } finally {
       setAborting(false);
     }
@@ -934,104 +952,64 @@ function SessionComposer({
                       const hostPos = id ? hostIds.indexOf(id) : -1;
                       const failed = Boolean(id && queue.failedFollowUpIds?.includes(id));
                       const text = message || uiText("[图片]");
-                      const isEditing = Boolean(id && editingQueueId === id);
                       return (
                         <li key={id ?? index}>
-                          {isEditing && id ? (
-                            <form
-                              class="queue-edit-row"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                if (!onUpdateFollowUp || queueOpBusy) return;
-                                setQueueOpBusy(true);
-                                void onUpdateFollowUp(id, editingQueueText)
-                                  .then(() => setEditingQueueId(null))
-                                  .finally(() => setQueueOpBusy(false));
-                              }}
-                            >
-                              <input
-                                type="text"
-                                class="queue-edit-input"
-                                value={editingQueueText}
-                                disabled={queueOpBusy}
-                                onInput={(e) => setEditingQueueText((e.target as HTMLInputElement).value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    setEditingQueueId(null);
+                          <QueueIcon size={14} class="queue-row-icon" />
+                          <span class="queue-item-text">
+                            <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
+                            {failed ? <span class="queue-failed">{uiText("发送失败")}</span> : null}
+                          </span>
+                          {id ? (
+                            <div class="queue-item-actions">
+                              {isStreaming || failed ? <button class="queue-promote-btn" type="button"
+                                disabled={disabled || aborting || Boolean(promotingFollowUp) || queueOpBusy}
+                                aria-label={uiText(failed ? "重试追问 {0}" : "插入排队消息 {0}", index + 1)}
+                                data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "当前工具完成后，将这条追问加入本轮")}
+                                onClick={async () => {
+                                  setPromotingFollowUp(id);
+                                  try {
+                                    await onPromoteFollowUp(id);
+                                  } finally {
+                                    setPromotingFollowUp(undefined);
                                   }
-                                }}
-                              />
-                              <button type="submit" class="queue-action-btn" disabled={queueOpBusy || !editingQueueText.trim()}>
-                                {uiText("保存")}
-                              </button>
-                              <button type="button" class="queue-action-btn" disabled={queueOpBusy} onClick={() => setEditingQueueId(null)}>
-                                {uiText("取消")}
-                              </button>
-                            </form>
+                                }}>
+                                {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "插入")}
+                              </button> : null}
+                              {onDeleteFollowUp ? (
+                                <button
+                                  type="button"
+                                  class="queue-action-btn danger"
+                                  disabled={disabled || aborting || queueOpBusy}
+                                  aria-label={uiText("移除排队消息")}
+                                  data-tooltip={uiText("移除")}
+                                  onClick={() => {
+                                    setQueueOpBusy(true);
+                                    void onDeleteFollowUp(id).finally(() => setQueueOpBusy(false));
+                                  }}
+                                >
+                                  <TrashIcon size={14} />
+                                </button>
+                              ) : null}
+                              {(onRecallFollowUp || (onReorderFollowUps && hostIds.length > 1)) && !queueOpBusy
+                                && !disabled && !aborting ? (
+                                <ActionMenu label={uiText("排队消息操作")} triggerClass="queue-action-btn" entries={() => [
+                                  ...(onRecallFollowUp ? [{
+                                    label: uiText("编辑排队消息"),
+                                    onSelect: () => handleRecallFollowUp(id)
+                                  }] : []),
+                                  ...(onReorderFollowUps && hostPos > 0 ? [{
+                                    label: uiText("上移排队消息"),
+                                    onSelect: () => moveHostItem(id, -1)
+                                  }] : []),
+                                  ...(onReorderFollowUps && hostPos < hostIds.length - 1 ? [{
+                                    label: uiText("下移排队消息"),
+                                    onSelect: () => moveHostItem(id, 1)
+                                  }] : [])
+                                ]} />
+                              ) : null}
+                            </div>
                           ) : (
-                            <>
-                              <QueueIcon size={14} class="queue-row-icon" />
-                              <span class="queue-item-text">
-                                <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
-                                {failed ? <span class="queue-failed">{uiText("发送失败")}</span> : null}
-                              </span>
-                              {id ? (
-                                <div class="queue-item-actions">
-                                  {isStreaming || failed ? <button class="queue-promote-btn" type="button"
-                                    disabled={disabled || aborting || Boolean(promotingFollowUp) || queueOpBusy}
-                                    aria-label={uiText(failed ? "重试追问 {0}" : "插入排队消息 {0}", index + 1)}
-                                    data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "当前工具完成后，将这条追问加入本轮")}
-                                    onClick={async () => {
-                                      setPromotingFollowUp(id);
-                                      try {
-                                        await onPromoteFollowUp(id);
-                                      } finally {
-                                        setPromotingFollowUp(undefined);
-                                      }
-                                    }}>
-                                    {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "插入")}
-                                  </button> : null}
-                                  {onDeleteFollowUp ? (
-                                    <button
-                                      type="button"
-                                      class="queue-action-btn danger"
-                                      disabled={disabled || aborting || queueOpBusy}
-                                      aria-label={uiText("移除排队消息")}
-                                      data-tooltip={uiText("移除")}
-                                      onClick={() => {
-                                        setQueueOpBusy(true);
-                                        void onDeleteFollowUp(id).finally(() => setQueueOpBusy(false));
-                                      }}
-                                    >
-                                      <TrashIcon size={14} />
-                                    </button>
-                                  ) : null}
-                                  {(onUpdateFollowUp || (onReorderFollowUps && hostIds.length > 1)) && !queueOpBusy
-                                    && !disabled && !aborting ? (
-                                    <ActionMenu label={uiText("排队消息操作")} triggerClass="queue-action-btn" entries={() => [
-                                      ...(onUpdateFollowUp ? [{
-                                        label: uiText("编辑排队消息"),
-                                        onSelect: () => {
-                                          setEditingQueueId(id);
-                                          setEditingQueueText(message);
-                                        }
-                                      }] : []),
-                                      ...(onReorderFollowUps && hostPos > 0 ? [{
-                                        label: uiText("上移排队消息"),
-                                        onSelect: () => moveHostItem(id, -1)
-                                      }] : []),
-                                      ...(onReorderFollowUps && hostPos < hostIds.length - 1 ? [{
-                                        label: uiText("下移排队消息"),
-                                        onSelect: () => moveHostItem(id, 1)
-                                      }] : [])
-                                    ]} />
-                                  ) : null}
-                                </div>
-                              ) : (
-                                <span class="queue-native-tag">{uiText("Pi 内部队列")}</span>
-                              )}
-                            </>
+                            <span class="queue-native-tag">{uiText("Pi 内部队列")}</span>
                           )}
                         </li>
                       );

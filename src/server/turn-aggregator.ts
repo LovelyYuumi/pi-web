@@ -576,7 +576,6 @@ export class TurnAggregator {
           current.exportMeta = { mode: "handoff" };
         }
         current.status = "completed";
-        current.completedAt = ts;
         this.turns.push(current);
         continue;
       }
@@ -742,7 +741,9 @@ export class TurnAggregator {
         } else {
           current.status = "completed";
         }
-        current.completedAt = ts;
+        if (typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) && msg.timestamp > current.startedAt) {
+          current.completedAt = msg.timestamp;
+        }
         recomputeStats(current);
         continue;
       }
@@ -1097,6 +1098,7 @@ export class TurnAggregator {
         if (canBindOptimistic) {
           this.awaitingOptimisticUserMessage = false;
           active.userMessage.timestamp = ts;
+          active.startedAt = ts;
           if (!active.userMessage.text.trim() && cleanedText) {
             active.userMessage.text = cleanedText;
           }
@@ -1561,16 +1563,47 @@ export class TurnAggregator {
     }
     branch.reverse();
 
-    const userGroups: Array<{ userEntryId: string; lastEntryId: string; fileChanges?: Map<string, TurnFileChangeSummary> }> = [];
+    type Timing = { startedAt?: number; completedAt?: number };
+    type UserGroup = Timing & {
+      userEntryId: string;
+      lastEntryId: string;
+      fileChanges?: Map<string, TurnFileChangeSummary>;
+    };
+    const userGroups: UserGroup[] = [];
+    const goalTimings: Timing[] = [];
+    let timingGroup: Timing | undefined;
     for (const entry of branch) {
       const id = typeof entry.id === "string" ? entry.id : "";
       if (!id) continue;
       const type = typeof entry.type === "string" ? entry.type : "";
       const msg = entry.message && typeof entry.message === "object" ? (entry.message as Record<string, unknown>) : null;
       if (type === "message" && msg?.role === "user") {
-        userGroups.push({ userEntryId: id, lastEntryId: id });
-      } else if (userGroups.length > 0 && type === "message") {
-        userGroups[userGroups.length - 1]!.lastEntryId = id;
+        const group: UserGroup = {
+          userEntryId: id, lastEntryId: id,
+          startedAt: typeof msg.timestamp === "number" ? msg.timestamp : undefined
+        };
+        userGroups.push(group);
+        timingGroup = group;
+      } else if (type === "message") {
+        const group = userGroups.at(-1);
+        if (group) group.lastEntryId = id;
+        // The message timestamp can be the start of generation. Pi stamps
+        // the containing entry when the finished message is written.
+        if (timingGroup && (msg?.role === "assistant" || msg?.role === "toolResult" || msg?.role === "bashExecution")
+          && typeof entry.timestamp === "string") {
+          const savedAt = Date.parse(entry.timestamp);
+          if (savedAt >= (timingGroup.completedAt ?? timingGroup.startedAt ?? Infinity)) {
+            timingGroup.completedAt = savedAt;
+          }
+        }
+      } else if (type === "custom_message" && entry.customType === GOAL_CONTINUE_CUSTOM_TYPE) {
+        timingGroup = { startedAt: typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : undefined };
+        goalTimings.push(timingGroup);
+      } else if (type === "compaction" || type === "branch_summary" || (type === "custom_message" &&
+        (entry.customType === GOAL_NOTICE_CUSTOM_TYPE ||
+          entry.customType === EXPORT_CUSTOM_TYPE || entry.customType === "pi-studio-image"))) {
+        // These entries start or end separate visible rounds.
+        timingGroup = undefined;
       } else if (restoreFileChange && type === "custom" && entry.customType === ACP_FILE_CHANGES_ENTRY && Array.isArray(entry.data)) {
         const group = userGroups.at(-1);
         if (!group) continue;
@@ -1589,6 +1622,17 @@ export class TurnAggregator {
     });
 
     let changed = false;
+    const restoreTiming = (turn: Turn, timing: Timing) => {
+      if (turn.status === "running" || turn.status === "waiting_input" ||
+        timing.startedAt !== turn.userMessage.timestamp || timing.completedAt === undefined ||
+        timing.completedAt === turn.completedAt) return;
+      turn.completedAt = timing.completedAt;
+      changed = true;
+    };
+    const goalTurns = this.turns.filter(turn => turn.userMessage.kind === "goal_continue");
+    if (goalTurns.length === goalTimings.length) {
+      goalTurns.forEach((turn, index) => restoreTiming(turn, goalTimings[index]!));
+    }
     const matchedCount = Math.min(userTurns.length, userGroups.length);
     const turnOffset = 0;
     const groupOffset = userGroups.length - matchedCount;
@@ -1600,6 +1644,7 @@ export class TurnAggregator {
         turn.assistantLeafEntryId = group.lastEntryId;
         changed = true;
       }
+      restoreTiming(turn, group);
       if (!turn.fileChanges?.length && group.fileChanges?.size) {
         turn.fileChanges = [...group.fileChanges.values()];
         changed = true;

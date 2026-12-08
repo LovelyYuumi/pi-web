@@ -1,8 +1,77 @@
 import { describe, expect, it } from "vitest";
 import { isHistoricalCtimeVerified, stripPiImageDimensionNotes, TurnAggregator } from "../../src/server/turn-aggregator.js";
 import { turnSequence } from "../../web/src/lib/turn-sequence.js";
+import { GOAL_CONTINUE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
 
 describe("TurnAggregator", () => {
+  it("restores saved completion for a goal continuation", () => {
+    const aggregator = new TurnAggregator();
+    const start = new Date(10500).toISOString();
+    const answer = { role: "assistant", content: "Done.", timestamp: 10800 };
+    aggregator.loadFromAgentMessages([{ role: "custom", customType: GOAL_CONTINUE_CUSTOM_TYPE, timestamp: 10500 }, answer]);
+    aggregator.syncBranchEntries([
+      { id: "goal", type: "custom_message", customType: GOAL_CONTINUE_CUSTOM_TYPE, timestamp: start },
+      { id: "reply", type: "message", parentId: "goal", message: answer, timestamp: new Date(22400).toISOString() }
+    ], "reply");
+    expect(aggregator.getTurns()[0]).toMatchObject({ startedAt: 10500, completedAt: 22400 });
+  });
+  it("restores answer completion from the saved messages on the active branch", () => {
+    const aggregator = new TurnAggregator();
+    const user = { role: "user", timestamp: 1000, content: "Check the project" };
+    const assistantStart = {
+      role: "assistant", timestamp: 1050,
+      content: [{ type: "toolCall", id: "look", name: "bash", arguments: { command: "pwd" } }]
+    };
+    const result = { role: "toolResult", timestamp: 9000, toolCallId: "look", toolName: "bash", content: "ok" };
+    const reply = { role: "assistant", timestamp: 9100, content: "Done." };
+    const next = { role: "user", timestamp: 30000, content: "What changed?" };
+    const entry = (id: string, parentId: string | null, timestamp: number, message: Record<string, unknown>) => ({
+      id, parentId, type: "message", timestamp: new Date(timestamp).toISOString(), message
+    });
+    const entries = [
+      entry("prompt", null, 1000, user),
+      entry("working", "prompt", 5000, assistantStart),
+      entry("tool", "working", 9000, result),
+      entry("reply", "tool", 23400, reply),
+      entry("unused-branch", "prompt", 90000, reply),
+      entry("next", "reply", 30000, next)
+    ];
+
+    aggregator.loadFromAgentMessages([user, assistantStart, result, reply, next]);
+    expect(aggregator.syncBranchEntries(entries, "next")).toBe(true);
+    expect(aggregator.getTurns().map(turn => [turn.startedAt, turn.completedAt])).toEqual([
+      [1000, 23400],
+      [30000, undefined]
+    ]);
+
+    aggregator.loadFromAgentMessages([user, assistantStart, result, reply]);
+    expect(aggregator.syncBranchEntries(entries, "reply")).toBe(true);
+    expect(aggregator.getTurns()[0]).toMatchObject({ startedAt: 1000, completedAt: 23400 });
+    expect(aggregator.syncBranchEntries(entries, "reply")).toBe(false);
+  });
+
+  it("uses the same recorded timestamps for a live round and its reloaded history", () => {
+    const user = { role: "user", timestamp: 1000, content: "Check the project" };
+    const answer = { role: "assistant", timestamp: 1200, content: "Done." };
+    const entries = [
+      { id: "prompt", type: "message", timestamp: new Date(1000).toISOString(), message: user },
+      { id: "reply", parentId: "prompt", type: "message", timestamp: new Date(24000).toISOString(), message: answer }
+    ];
+    const live = new TurnAggregator();
+    live.beginOptimisticTurn(user.content);
+    live.applyPiEvent({ type: "message_start", message: user });
+    live.applyPiEvent({ type: "message_start", message: answer });
+    live.applyPiEvent({ type: "message_end", message: answer });
+    live.applyPiEvent({ type: "agent_settled" });
+    live.syncBranchEntries(entries, "reply");
+
+    const restored = new TurnAggregator();
+    restored.loadFromAgentMessages([user, answer]);
+    restored.syncBranchEntries(entries, "reply");
+    expect(live.getTurns()[0]).toMatchObject({ startedAt: 1000, completedAt: 24000 });
+    expect(restored.getTurns()[0]).toMatchObject({ startedAt: 1000, completedAt: 24000 });
+  });
+
   it("retains a skill's name and arguments in live and restored turns", () => {
     const aggregator = new TurnAggregator();
     const expanded = '<skill name="review-changes" location="/private/skills/review-changes/SKILL.md">\n'

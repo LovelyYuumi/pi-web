@@ -333,9 +333,11 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "按 Enter 或点发送箭头，将追问插入当前任务。Pi 会在当前工具调用结束后接收。",
-              "按 ⌘+Enter（Windows/Linux 为 Ctrl+Enter）或点「排队」，等本轮结束后发送。已排队的消息可点击「插入」，也可从更多菜单编辑或重排。",
+              "按 ⌘+Enter（Windows/Linux 为 Ctrl+Enter）或点「排队」，等本轮结束后发送。点「插入」可把排队消息加入当前任务。",
+              "在排队消息的更多菜单点「编辑排队消息」，文字和图片会撤回到下方输入框，并追加到已有草稿。修改完可重新发送或排队。也可用更多菜单调整顺序。",
               "单条思考摘要点一次即可查看正文。阅读较长的工作轨迹时，向下滚动后仍可用固定在上方的「收起」关闭轨迹或当前步骤。",
               "把鼠标移到对话左侧刻度查看轮次摘要，点刻度即可跳转。窄屏可以点「对话快速导航」打开轮次列表。",
+              "点回答下方的信息图标查看发送和完成时间。刷新后用时从会话记录恢复，缺少完成时间的历史记录会省略该字段。",
               "把鼠标移到输入框旁的上下文用量环，可查看 Token 用量。点击可固定详情，在触屏上点击即可打开。",
               "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
             ]
@@ -400,7 +402,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "编辑"
             ],
             "steps": [
-              "在文件预览中切换到「编辑」。Markdown 和 HTML 可以在源码与预览之间切换。",
+              "在文件预览中切换到「编辑」。Markdown 和 HTML 可以在源码与预览之间切换。最大化工作台可拓宽 Markdown 预览。",
               "保存时若提示磁盘内容已变化，先核对差异再重试。公开网页链接也可在工作台阅读。"
             ]
           },
@@ -578,7 +580,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "title": "查看版本与更新 Pi Studio",
             "text": "工作台会在页面可见时定期检查官方正式版，切回页面或恢复联网时也会检查。发现新版后会提示一次，并在侧栏版本号上显示更新标记。点版本号可查看更新详情。",
             "steps": [
-              "通过 npm 全局安装的 Pi Studio 可在任务空闲时点「安装并重启」。源码等其他安装方式按提示在终端运行 piw update。"
+              "通过 npm 全局安装的 Pi Studio 可在任务空闲时点「安装并重启」。保持当前标签页打开，后台恢复后会自动回到原会话。安装期间如果有其他任务开始，等它们结束后可在同一页点「重启并应用」。",
+              "源码等其他安装方式按提示在终端运行 piw update。"
             ]
           }
         ]
@@ -860,9 +863,11 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "Press Enter or use the send arrow to insert a follow-up. Pi receives it after the current tools finish.",
-              "Press Command+Enter (Ctrl+Enter on Windows/Linux) or choose Queue to send after the turn. Use Insert to move a queued message into the current turn. The row menu lets you edit or reorder it.",
+              "Press Command+Enter (Ctrl+Enter on Windows/Linux) or choose Queue to send after the turn. Use Insert to move a queued message into the current turn.",
+              "Choose Edit queued message from its menu to return the text and images to the end of the current draft. You can then send it or queue it again. The same menu lets you reorder messages.",
               "Open a single thinking summary with one click. While scrolling through a long work trace, use the pinned Collapse controls to close the trace or the current step.",
               "Hover over a mark to the left of the chat for a turn summary, then click it to jump. On narrow screens, open Conversation navigation to choose a turn.",
+              "Select the info icon under an answer for its sent and finished times. The chat history restores the duration after a reload. Older entries without a known finish time omit it.",
               "Hover over the context meter by the composer to see token usage. Click to keep the details open or tap the meter on a touch screen.",
               "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
             ]
@@ -927,7 +932,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Edit"
             ],
             "steps": [
-              "Switch to Edit in the file preview. For Markdown and HTML, switch between source and preview when needed.",
+              "Switch to Edit in the file preview. For Markdown and HTML, switch between source and preview when needed. Maximize the workbench for a wider Markdown preview.",
               "If saving reports that the file changed on disk, review the difference before trying again. Public web links can also be read in the workbench."
             ]
           },
@@ -1105,7 +1110,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "title": "Check your version and update Pi Studio",
             "text": "The workbench checks for official stable releases while the page is visible, when you return to it, and after reconnecting. A new release triggers a notification and marks the version in the sidebar. Select it to view the update and release notes.",
             "steps": [
-              "For a global npm installation, select Install and restart when tasks are idle. For source and other installations, run piw update in a terminal as directed."
+              "For a global npm installation, select Install and restart when tasks are idle. Keep this tab open so Pi Studio can reconnect and return to the same chat. If another task starts during installation, wait for it to finish and select Restart and apply in the same tab.",
+              "For source and other installations, run piw update in a terminal as directed."
             ]
           }
         ]

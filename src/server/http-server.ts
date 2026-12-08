@@ -702,14 +702,21 @@ export class PiWebHttpServer {
 
     if (path === "/api/service/update" && method === "POST") {
       const body = await readJsonBody(req);
-      const update = await this.studioUpdate.status(true);
+      const { version, installedVersion } = this.studioUpdate.installationOffer();
       if (this.studioUpdate.installing) {
         sendJson(res, 409, { error: UPDATE_IN_PROGRESS });
         return;
       }
-      const restart = this.options.onRequestRestart;
-      if (!update.canInstall || this.studioUpdate.installedVersion || !restart || body.version !== update.latestVersion || !update.latestVersion) {
+      if (installedVersion) {
+        sendJson(res, 409, { error: "新版已安装，请在当前页面重启并应用。" });
+        return;
+      }
+      if (!version) {
         sendJson(res, 409, { error: "此版本当前无法在网页安装，请重新检查更新。" });
+        return;
+      }
+      if (body.version !== version) {
+        sendJson(res, 409, { error: "可用更新已变化，请核对最新版本后重试。" });
         return;
       }
       if (this.getAllBusySummaries().length) {
@@ -718,13 +725,13 @@ export class PiWebHttpServer {
       }
       this.studioUpdate.installing = true;
       try {
-        if (!await this.studioUpdate.apply(update.latestVersion)) {
+        if (!await this.studioUpdate.apply(version)) {
           sendJson(res, 502, { error: "安装 Pi Studio 更新失败。可在终端运行 piw update 查看详情。" });
           return;
         }
         const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
         const handoffCode = this.reserveRestart(res, projectId);
-        sendJson(res, 200, { installedVersion: update.latestVersion, handoffCode });
+        sendJson(res, 200, { installedVersion: version, handoffCode });
       } finally {
         this.studioUpdate.installing = false;
       }
@@ -2717,6 +2724,22 @@ export class PiWebHttpServer {
           sendJson(res, 200, { ok: true, queue });
         } catch (err) {
           sendJson(res, 409, { error: err instanceof Error ? err.message : "调整排队顺序失败。" });
+        }
+        return;
+      }
+
+      if (action === "queue" && subId === "recall" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "无效的追问。" });
+          return;
+        }
+        try {
+          const requestId = typeof body.requestId === "string" && /^[0-9a-f-]{36}$/i.test(body.requestId)
+            ? body.requestId : undefined;
+          sendJson(res, 200, runtime.recallFollowUp(body.id, requestId));
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "撤回排队消息失败。" });
         }
         return;
       }

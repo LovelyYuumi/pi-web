@@ -2364,6 +2364,7 @@ button.generated-image-path {
   color: var(--text-ink);
   overflow-wrap: anywhere;
   text-wrap: pretty;
+  text-autospace: normal;
   min-width: 0;
 }
 
@@ -2386,22 +2387,23 @@ button.generated-image-path {
 }
 
 .turn-markdown :is(h2, h3, h4, h5) {
-  margin-block: 1.2em 0.45em;
+  margin-block: var(--space-5) var(--space-2);
   font-weight: var(--weight-semibold);
-  line-height: 1.42;
+  line-height: 1.5;
   letter-spacing: normal;
 }
 
-.turn-markdown h2 { font-size: 1.1875em; }
-.turn-markdown h3 { font-size: 1.125em; }
-.turn-markdown :is(h4, h5) { font-size: 1em; }
+.turn-markdown h2 { font-size: 1.375em; line-height: 1.32; }
+.turn-markdown h3 { font-size: 1.1875em; }
+.turn-markdown h4 { font-size: 1.0625em; line-height: 1.56; }
+.turn-markdown h5 { font-size: 1em; }
 
 .turn-markdown p {
-  margin-block: 0.8em;
+  margin-block: var(--space-3);
 }
 
 .turn-markdown .md-emphasis-line {
-  margin-block: 1.15em 0.4em;
+  margin-block: var(--space-4) var(--space-2);
 }
 
 .turn-markdown > :first-child {
@@ -2414,14 +2416,16 @@ button.generated-image-path {
 
 .turn-markdown ul,
 .turn-markdown ol {
-  margin: 10px 0;
-  padding-left: 20px;
+  margin-block: var(--space-3);
+  padding-inline-start: var(--space-5);
 }
 
 .turn-markdown li {
-  margin: 6px 0;
-  padding-left: 2px;
+  margin-block: var(--space-1);
+  padding-inline-start: var(--space-0-5);
 }
+
+.turn-markdown li :is(ul, ol) { margin-block: var(--space-1); }
 
 .turn-markdown li::marker {
   color: var(--text-muted);
@@ -2454,26 +2458,27 @@ button.generated-image-path {
 .turn-markdown hr {
   border: 0;
   border-top: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
-  margin: 22px 0;
+  margin-block: var(--space-5);
 }
 
-.turn-markdown code.md-inline-code,
-.turn-markdown p > code,
-.turn-markdown li code,
-.turn-markdown td code,
-.turn-markdown th code {
+.turn-markdown .md-inline-code {
   font-family: var(--font-mono);
-  font-size: 0.85em;
+  font-size: 0.9em;
   font-weight: var(--weight-regular);
-  background: var(--surface);
-  border: none;
-  padding: 0.12em 0.28em;
-  border-radius: 5px;
-  color: color-mix(in oklab, var(--text-ink) 86%, var(--accent) 14%);
+  color: color-mix(in oklab, var(--text-ink) 75%, var(--accent) 25%);
+  padding-inline: 0.14em;
+}
+
+.turn-markdown :is(th, td) .md-inline-code {
+  font-size: max(0.9em, 0.75rem);
+}
+
+.turn-markdown :is(code, pre) {
+  text-autospace: no-autospace;
 }
 
 .md-code-block {
-  margin: 14px 0;
+  margin-block: var(--space-4);
   border-radius: 10px;
   border: 1px solid color-mix(in oklab, var(--accent) 16%, var(--border-color));
   background: var(--code-bg);
@@ -2486,7 +2491,7 @@ button.generated-image-path {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 12px;
+  padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid color-mix(in oklab, var(--accent) 14%, var(--border-color));
   background: color-mix(in oklab, var(--bg-surface) 90%, var(--accent) 10%);
 }
@@ -2533,14 +2538,14 @@ button.generated-image-path {
   padding: 12px 14px;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: var(--code-font-size);
+  font-size: calc(var(--code-font-size) + 0.0625rem);
   line-height: 1.56;
   tab-size: 2;
 }
 
 .md-code-block pre.is-wrap {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .md-code-block pre code {
@@ -2639,53 +2644,66 @@ button.generated-image-path {
 }
 
 .turn-markdown blockquote {
-  margin: 11px 0;
-  padding: 5px 14px;
-  border-left: 3px solid var(--border-strong);
-  background: color-mix(in srgb, var(--bg-subtle) 55%, transparent);
+  margin-block: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 3px solid var(--border-strong);
+  background: var(--bg-subtle);
   border-radius: 0 8px 8px 0;
-  color: var(--text-muted);
 }
 
 .md-callout {
-  margin: 12px 0;
-  padding: 9px 13px;
+  --callout-color: var(--info);
+  --callout-bg: var(--info-soft);
+  margin-block: var(--space-4);
+  padding: var(--space-2) var(--space-3);
   border-radius: 9px;
   border: 1px solid var(--border-color);
-  border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-surface));
+  border-inline-start: 3px solid var(--callout-color);
+  background: var(--callout-bg);
 }
 
-.md-callout.is-warning,
-.md-callout.is-caution {
-  border-left-color: var(--warn);
-  background: var(--warn-soft);
+.md-callout.is-tip {
+  --callout-color: var(--success);
+  --callout-bg: var(--success-soft);
+}
+
+.md-callout.is-important {
+  --callout-color: var(--accent);
+  --callout-bg: var(--accent-soft);
+}
+
+.md-callout.is-warning {
+  --callout-color: var(--warn);
+  --callout-bg: var(--warn-soft);
 }
 
 .md-callout.is-caution {
-  border-left-color: var(--danger);
-  background: var(--danger-soft);
+  --callout-color: var(--danger);
+  --callout-bg: var(--danger-soft);
 }
 
 .md-callout-title {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 4px;
-  color: var(--accent);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-size: 0.9em;
+  font-weight: var(--weight-semibold);
+  margin-block-end: var(--space-1);
+  color: var(--callout-color);
 }
 
-.md-callout.is-warning .md-callout-title {
-  color: var(--warn);
+:is(.turn-markdown blockquote, .md-callout-body) > :first-child {
+  margin-block-start: 0;
 }
 
-.md-callout.is-caution .md-callout-title {
-  color: var(--danger);
+:is(.turn-markdown blockquote, .md-callout-body) > :last-child {
+  margin-block-end: 0;
 }
 
 .md-table-wrap {
   overflow: auto;
   max-inline-size: 100%;
-  margin: 14px 0;
+  margin-block: var(--space-4);
   border-radius: 10px;
   border: 1px solid color-mix(in oklab, var(--accent) 16%, var(--border-color));
   background: var(--bg-surface);
@@ -2701,7 +2719,7 @@ button.generated-image-path {
   border-spacing: 0;
   width: 100%;
   margin: 0;
-  font-size: 13px;
+  font-size: 0.9em;
   line-height: 1.55;
 }
 
@@ -2712,27 +2730,21 @@ button.generated-image-path {
   padding: 9px 13px;
   text-align: left;
   vertical-align: top;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .turn-markdown tbody tr:last-child td {
   border-bottom: none;
 }
 
-.turn-markdown thead {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-}
-
 .turn-markdown th {
   background: color-mix(in oklab, var(--bg-surface) 90%, var(--accent) 10%);
   border-bottom: 1px solid color-mix(in oklab, var(--accent) 20%, var(--border-color));
-  font-size: 12px;
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   letter-spacing: 0.01em;
   color: color-mix(in oklab, var(--text-ink) 82%, var(--accent) 18%);
-  white-space: nowrap;
+  min-inline-size: 4em;
 }
 
 .turn-markdown tbody tr:hover td {
@@ -5100,7 +5112,12 @@ progress.ctx-progress-ring::-moz-progress-bar {
 .wb-diff-line.diff-meta { color: var(--text-muted); }
 
 .wb-md-preview {
+  min-inline-size: 0;
   padding: 14px 16px;
+}
+
+.wb-md-preview > .turn-markdown {
+  max-inline-size: none;
 }
 
 .wb-image-stage {

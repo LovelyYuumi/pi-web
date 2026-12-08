@@ -742,6 +742,11 @@ export interface ClearedSessionQueue {
   images?: ImageContent[];
 }
 
+export interface RecalledFollowUp {
+  message: string;
+  images?: ImageContent[];
+}
+
 export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
 
 export type SessionPermissionMode = "read-only" | "ask-risky" | "standard";

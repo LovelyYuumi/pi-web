@@ -5,6 +5,7 @@ import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { lexStreamingMarkdown, type MarkdownStream } from "./markdown-stream";
+import { AlertIcon, InfoIcon, PinIcon, SparklesIcon, WarningIcon } from "../components/Icons";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -31,12 +32,12 @@ const LANG_ALIASES: Record<string, string> = {
   svg: "xml"
 };
 
-const CALLOUT_LABELS: Record<string, { kind: string; title: string }> = {
-  NOTE: { kind: "note", title: "说明" },
-  TIP: { kind: "tip", title: "技巧" },
-  IMPORTANT: { kind: "important", title: "重要" },
-  WARNING: { kind: "warning", title: "注意" },
-  CAUTION: { kind: "caution", title: "警告" }
+const CALLOUT_LABELS: Record<string, { kind: string; title: string; icon: typeof InfoIcon }> = {
+  NOTE: { kind: "note", title: "说明", icon: InfoIcon },
+  TIP: { kind: "tip", title: "技巧", icon: SparklesIcon },
+  IMPORTANT: { kind: "important", title: "重要", icon: PinIcon },
+  WARNING: { kind: "warning", title: "注意", icon: WarningIcon },
+  CAUTION: { kind: "caution", title: "警告", icon: AlertIcon }
 };
 
 function codeLanguage(rawLang?: string) {
@@ -247,6 +248,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink
 function tryExtractCallout(bq: Tokens.Blockquote): {
   kind: string;
   title: string;
+  icon: typeof InfoIcon;
   restTokens: Token[];
 } | null {
   if (!bq.tokens || bq.tokens.length === 0) return null;
@@ -265,8 +267,7 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   }
   restTokens.push(...bq.tokens.slice(1));
   return {
-    kind: meta.kind,
-    title: meta.title,
+    ...meta,
     restTokens
   };
 }
@@ -298,9 +299,10 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         const bq = tok as Tokens.Blockquote;
         const callout = tryExtractCallout(bq);
         if (callout) {
+          const Icon = callout.icon;
           return (
             <aside key={key} class={`md-callout is-${callout.kind}`}>
-              <div class="md-callout-title">{uiText(callout.title)}</div>
+              <div class="md-callout-title"><Icon size={14} />{uiText(callout.title)}</div>
               <div class="md-callout-body">{renderBlocks(callout.restTokens, key, onOpenLink)}</div>
             </aside>
           );
@@ -339,6 +341,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
                     return (
                       <th
                         key={`${key}-th-${ci}`}
+                        scope="col"
                         style={align ? { textAlign: align } : undefined}
                       >
                         {renderInline(cell.tokens, `${key}-th-${ci}`, onOpenLink)}

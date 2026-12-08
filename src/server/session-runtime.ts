@@ -59,6 +59,7 @@ import {
   type ImageContent,
   type ProjectTrustNotice,
   type RawPiModel,
+  type RecalledFollowUp,
   type RegisteredProject,
   type SafeCommandInfo,
   type SafeModelInfo,
@@ -200,6 +201,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private nativeQueue: SessionQueueState = { steering: [], followUp: [] };
   // Keep unsent Web follow-ups here so an individual message can be promoted with its attachments.
   private followUps = new Map<string, PromptRequest & { failed?: boolean }>();
+  private readonly followUpRecalls = new Map<string, { id: string; result: RecalledFollowUp; expiresAt: number }>();
   private followUpDelivery: Promise<{ disposition: string }> | null = null;
   private deliveringFollowUpId: string | null = null;
   private aborting = false;
@@ -2194,15 +2196,38 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   deleteFollowUp(id: string): SessionQueueState {
+    this.removePendingFollowUp(id);
+    return this.getQueue();
+  }
+
+  recallFollowUp(id: string, requestId?: string): RecalledFollowUp {
+    const now = Date.now();
+    for (const [key, receipt] of this.followUpRecalls) {
+      if (receipt.expiresAt <= now) this.followUpRecalls.delete(key);
+    }
+    const previous = requestId ? this.followUpRecalls.get(requestId) : undefined;
+    if (previous?.id === id) return previous.result;
+    const { message, images } = this.removePendingFollowUp(id);
+    const result = { message, images };
+    if (requestId) {
+      this.followUpRecalls.set(requestId, { id, result, expiresAt: now + 60_000 });
+      if (this.followUpRecalls.size > 4) this.followUpRecalls.delete(this.followUpRecalls.keys().next().value!);
+    }
+    return result;
+  }
+
+  private removePendingFollowUp(id: string): PromptRequest {
     this.touch();
     if (this.deliveringFollowUpId === id) {
       throw new Error("该追问正在投递中，无法移除。");
     }
-    if (!this.followUps.delete(id)) {
+    const prompt = this.followUps.get(id);
+    if (!prompt) {
       throw new Error("该追问已离开队列。");
     }
+    this.followUps.delete(id);
     this.broadcastQueue();
-    return this.getQueue();
+    return prompt;
   }
 
   private dispatchNextFollowUp(): void {

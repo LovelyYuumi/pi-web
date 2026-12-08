@@ -6,6 +6,7 @@ import {
 } from "../../src/shared/secret-file-guard.js";
 import { isBlockedExternalSecretFile, isRedactedConfigFile } from "../../src/server/workspace-inspector.js";
 import { SessionRuntime } from "../../src/server/session-runtime.js";
+import type { ImageContent } from "../../src/shared/types.js";
 
 describe("M3.2 safe text attachments & secret guard", () => {
   it("blocks .env variants, auth/models/mcp configs, private keys, and credentials across shared & server guards", () => {
@@ -78,12 +79,13 @@ describe("M3.2 host pending queue management", () => {
 
     // Seed host pending followUps Map directly for deterministic unit testing
     const internal = runtime as unknown as {
-      followUps: Map<string, { message: string; failed?: boolean }>;
+      followUps: Map<string, { message: string; images?: ImageContent[]; failed?: boolean }>;
       deliveringFollowUpId: string | null;
     };
     internal.followUps.set("q1", { message: "first follow-up" });
     internal.followUps.set("q2", { message: "second follow-up", failed: true });
-    internal.followUps.set("q3", { message: "third follow-up" });
+    const image: ImageContent = { type: "image", data: "aW1hZ2U=", mimeType: "image/png" };
+    internal.followUps.set("q3", { message: "third follow-up", images: [image] });
 
     // Inline edit clears failed flag and updates text
     const afterEdit = runtime.updateFollowUp("q2", "edited second");
@@ -99,11 +101,17 @@ describe("M3.2 host pending queue management", () => {
     internal.deliveringFollowUpId = "q3";
     expect(() => runtime.updateFollowUp("q3", "nope")).toThrow(/正在投递/);
     expect(() => runtime.deleteFollowUp("q3")).toThrow(/正在投递/);
+    expect(() => runtime.recallFollowUp("q3")).toThrow(/正在投递/);
     internal.deliveringFollowUpId = null;
 
-    // Delete single item
+    // Recalling returns the original payload and cannot consume it twice.
+    const recalled = { message: "third follow-up", images: [image] };
+    expect(runtime.recallFollowUp("q3", "request-1")).toEqual(recalled);
+    expect(runtime.recallFollowUp("q3", "request-1")).toEqual(recalled);
+    expect(() => runtime.recallFollowUp("q3")).toThrow(/离开队列/);
+
     const afterDelete = runtime.deleteFollowUp("q1");
-    expect(afterDelete.followUpIds).toEqual(["q3", "q2"]);
+    expect(afterDelete.followUpIds).toEqual(["q2"]);
     expect(() => runtime.deleteFollowUp("missing")).toThrow(/离开队列/);
   });
 });

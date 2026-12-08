@@ -30,6 +30,7 @@ import {
 export interface StartServerOptions {
   preferredPort?: number;
   strictPort?: boolean;
+  restartPort?: number;
   piBin?: string;
   idleTimeoutMs?: number;
   sessionDirOverride?: string;
@@ -114,8 +115,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   };
 
   httpServer = new PiWebHttpServer({
-    preferredPort,
-    strictPort: options.strictPort,
+    preferredPort: options.restartPort ?? preferredPort,
+    strictPort: options.restartPort !== undefined || options.strictPort,
     instanceId,
     startedAt,
     buildId,
@@ -190,6 +191,8 @@ function parseDaemonArgs(argv: string[]): StartServerOptions {
       opts.strictPort = true;
     } else if (arg === "--preferred-port" && argv[i + 1]) {
       opts.preferredPort = Number(argv[++i]);
+    } else if (arg === "--restart-port" && argv[i + 1]) {
+      opts.restartPort = Number(argv[++i]);
     } else if (arg === "--pi-bin" && argv[i + 1]) {
       opts.piBin = argv[++i];
     } else if (arg === "--idle-timeout-ms" && argv[i + 1]) {
@@ -233,10 +236,13 @@ if (isMain) {
 
   opts.onRequestRestart = async ({ handoffCode, projectId, piBin: overridePiBin }) => {
     if (restarting || !startedRef) return;
+    const current = startedRef;
     restarting = true;
+    let stopping = false;
     try {
-      await startedRef.stop();
       await withStartupLock(stateDir, async () => {
+        stopping = true;
+        await current.stop();
         const daemonScript = getDaemonScriptPath();
         const logPath = getDaemonLogPath(stateDir);
         const logFd = openSync(logPath, "a", 0o600);
@@ -244,6 +250,10 @@ if (isMain) {
         const nextArgs: string[] = [];
         for (let i = 0; i < rawArgs.length; i++) {
           const arg = rawArgs[i]!;
+          if (arg === "--restart-port") {
+            i++;
+            continue;
+          }
           if (overridePiBin && arg === "--pi-bin") {
             i++;
             continue;
@@ -254,7 +264,8 @@ if (isMain) {
         if (overridePiBin) {
           nextArgs.push("--pi-bin", overridePiBin);
         }
-        const childArgs = [daemonScript, ...nextArgs];
+        // The handoff is redeemed at this exact origin, including any fallback port.
+        const childArgs = [daemonScript, ...nextArgs, "--restart-port", String(current.port)];
 
         await new Promise<void>((resolveSpawn, rejectSpawn) => {
           const child = spawn(process.execPath, childArgs, {
@@ -305,7 +316,8 @@ if (isMain) {
       const msg = err instanceof Error ? err.message : String(err);
       process.stderr.write(`[Pi Studio daemon restart] ${msg}\n`);
     } finally {
-      setTimeout(() => process.exit(0), 60).unref();
+      if (stopping) setTimeout(() => process.exit(0), 60).unref();
+      else restarting = false;
     }
   };
 

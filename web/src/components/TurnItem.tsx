@@ -379,8 +379,8 @@ export const TurnItem = memo(function TurnItem({
   const duration = processDuration(turn);
   const sentTimeText = useMemo(() => formatMessageTimestamp(turn.userMessage.timestamp), [turn.userMessage.timestamp]);
   const completedTimeText = useMemo(
-    () => (settled ? formatMessageTimestamp(turn.completedAt ?? turn.startedAt) : ""),
-    [settled, turn.completedAt, turn.startedAt]
+    () => (settled ? formatMessageTimestamp(turn.completedAt) : ""),
+    [settled, turn.completedAt]
   );
   const hasDetails = settled && Boolean(decodeTps || modelsUsed?.length || sentTimeText || completedTimeText);
   const shouldDefer = deferOffscreen && !tpsVisible;

@@ -1,17 +1,24 @@
 import { realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { checkLatestRelease, DEFAULT_RELEASE_API, detectInstallMethod, getPackageRoot, readPackageVersion, STUDIO_RELEASES_URL } from "../cli/update.js";
+import { basename, dirname, join } from "node:path";
+import { checkLatestRelease, compareSemver, DEFAULT_RELEASE_API, detectInstallMethod, getPackageRoot, readPackageVersion, STUDIO_RELEASES_URL } from "../cli/update.js";
 import { npmCommand, runSetupProcess } from "../pi/setup-process.js";
 import { pathsEqual } from "../platform/paths.js";
 import type { StudioUpdateStatus } from "../shared/types.js";
 
 const CHECK_INTERVAL = 5 * 60_000;
 const RETRY_INTERVAL = 60_000;
+const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 
 async function installGlobalRelease(url: string): Promise<boolean> {
   const rootDir = getPackageRoot();
   const cwd = dirname(rootDir);
-  const probe = npmCommand(["root", "--global"]);
+  // Use the prefix that owns this daemon even when a different npm is first on PATH.
+  const modulesParent = dirname(cwd);
+  const prefix = process.platform === "win32"
+    ? modulesParent
+    : basename(modulesParent) === "lib" ? dirname(modulesParent) : undefined;
+  const globalArgs = prefix ? ["--global", "--prefix", prefix] : ["--global"];
+  const probe = npmCommand(["root", ...globalArgs]);
   let npmRoot = "";
   const foundRoot = await runSetupProcess(probe.file, probe.args, cwd, AbortSignal.timeout(10_000), {
     onStdout: (chunk) => { npmRoot = (npmRoot + chunk).slice(0, 4096); }
@@ -22,7 +29,7 @@ async function installGlobalRelease(url: string): Promise<boolean> {
   } catch {
     return false;
   }
-  const npm = npmCommand(["install", "--global", url, "--no-audit", "--no-fund"]);
+  const npm = npmCommand(["install", ...globalArgs, url, "--no-audit", "--no-fund"]);
   return runSetupProcess(npm.file, npm.args, cwd, AbortSignal.timeout(5 * 60_000));
 }
 
@@ -39,11 +46,16 @@ export class StudioUpdate {
   private cached?: StudioUpdateStatus;
   private checkedAt = 0;
   private checking?: Promise<StudioUpdateStatus>;
-  installedVersion?: string;
+  private appliedVersion?: string;
+  private offeredVersion?: string;
   installing = false;
 
   constructor(private readonly options: StudioUpdateOptions) {
     this.install = options.install ?? installGlobalRelease;
+  }
+
+  installationOffer(): { version?: string; installedVersion?: string } {
+    return { version: this.offeredVersion, installedVersion: this.getInstalledVersion() };
   }
 
   async status(refresh = false): Promise<StudioUpdateStatus> {
@@ -56,19 +68,27 @@ export class StudioUpdate {
       canRestart
     };
     if (offline) return initial;
+    const installedVersion = this.getInstalledVersion();
+    if (installedVersion) {
+      return {
+        ...initial, state: "available", latestVersion: installedVersion, installedVersion,
+        releaseUrl: `${STUDIO_RELEASES_URL}/tag/v${installedVersion}`
+      };
+    }
     const interval = refresh || this.cached?.state === "unavailable" ? RETRY_INTERVAL : CHECK_INTERVAL;
     if (!this.checking && (!this.cached || Date.now() - this.checkedAt >= interval)) {
       this.checking = this.check(initial).finally(() => { this.checking = undefined; });
     }
     const status = this.checking ? await this.checking : this.cached ?? initial;
-    return { ...status, installedVersion: this.installedVersion };
+    return status;
   }
 
   private async check(initial: StudioUpdateStatus): Promise<StudioUpdateStatus> {
     let status = initial;
     try {
       const result = await (this.options.check ?? checkLatestRelease)(this.currentVersion, DEFAULT_RELEASE_API);
-      if (result.status !== "no_release" && /^\d+\.\d+\.\d+$/.test(result.latestVersion)) {
+      this.offeredVersion = undefined;
+      if (result.status !== "no_release" && RELEASE_VERSION.test(result.latestVersion)) {
         const releaseUrl = `${STUDIO_RELEASES_URL}/tag/v${result.latestVersion}`;
         const state = result.status === "update_available" ? "available" : "current";
         status = {
@@ -77,6 +97,7 @@ export class StudioUpdate {
             Boolean(this.options.install || detectInstallMethod() === "npm-global") &&
             result.release.tarballAssetUrl === this.assetUrl(result.latestVersion)
         };
+        this.offeredVersion = status.canInstall ? status.latestVersion : undefined;
       }
     } catch {
       // Keep provider error text and connection details off the browser response.
@@ -89,8 +110,16 @@ export class StudioUpdate {
   async apply(version: string): Promise<boolean> {
     const installed = await this.install(this.assetUrl(version)).catch(() => false);
     if (!installed || (!this.options.install && readPackageVersion() !== version)) return false;
-    this.installedVersion = version;
+    this.appliedVersion = version;
     return true;
+  }
+
+  private getInstalledVersion(): string | undefined {
+    if (this.appliedVersion) return this.appliedVersion;
+    if (detectInstallMethod() !== "npm-global") return undefined;
+    const version = readPackageVersion();
+    if (RELEASE_VERSION.test(version) && compareSemver(version, this.currentVersion) > 0) return version;
+    return undefined;
   }
 
   private assetUrl(version: string): string {

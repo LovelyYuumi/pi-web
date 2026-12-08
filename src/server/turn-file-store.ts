@@ -106,6 +106,7 @@ interface StoredTurnRecord {
 
 export interface ConfinedTarget {
   absPath: string;
+  canonicalCwd: string;
   canonicalKey: string;
   displayPath: string;
   folderId?: string;
@@ -520,6 +521,7 @@ export class TurnFileStore {
 
     return {
       absPath: canonicalTarget,
+      canonicalCwd,
       canonicalKey: workspacePathKey(canonicalTarget),
       displayPath,
       folderId: wf.folder.folderId,

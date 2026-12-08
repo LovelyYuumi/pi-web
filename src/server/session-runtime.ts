@@ -1032,7 +1032,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         if (err instanceof ForbiddenPathError) throw err;
       }
     }
-    const preview = this.aggregator.getHistoricalFilePreview(turnId, target.absPath, this.cwd, verifiedTarget);
+    const preview = this.aggregator.getHistoricalFilePreview(
+      turnId, target.absPath, this.cwd, target.canonicalCwd, verifiedTarget
+    );
     if (!preview) {
       const recorded = this.aggregator.getTurnById(turnId)?.fileChanges?.find((item) => !item.external &&
         this.turnFiles.confineAuthorizedPath(item.path)?.canonicalKey === target.canonicalKey);

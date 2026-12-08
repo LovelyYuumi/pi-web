@@ -11,7 +11,7 @@ import {
   parseExportInvocation
 } from "../shared/prompt-invocations.js";
 import { join } from "node:path";
-import { toolPath, windowsShellPath, workspacePathKey } from "../shared/workspace-path.js";
+import { toolPath, windowsShellPath, workspacePathKey, workspaceRelative } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type {
@@ -443,6 +443,7 @@ export class TurnAggregator {
     turnId: string,
     canonicalAbsPath: string,
     cwd: string,
+    canonicalCwd: string,
     verifiedTarget?: RecordedEditTarget
   ): {
     kind: "created" | "edited";
@@ -480,7 +481,11 @@ export class TurnAggregator {
     for (const call of turn.toolCalls) {
       if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
       const rawRef = call.fileChange.groupPath ?? call.filePath;
-      const lexicalKey = workspacePathKey(toolPath(cwd, rawRef));
+      const lexicalPath = toolPath(cwd, rawRef);
+      // Normalize the verified working-directory prefix, including Windows short names.
+      // Keep the remainder lexical so a symlink created later cannot remap the record.
+      const relativeToCwd = workspaceRelative(cwd, lexicalPath);
+      const lexicalKey = workspacePathKey(relativeToCwd ? toolPath(canonicalCwd, relativeToCwd) : lexicalPath);
       const resolvedRef = this.resolveEditTarget?.(rawRef);
       const resolvedKey = resolvedRef ? workspacePathKey(resolvedRef) : undefined;
       if (lexicalKey !== targetKey && resolvedKey !== targetKey) continue;

@@ -32,6 +32,14 @@ const RISKY_SELECT_SESSION = "本会话记住此类操作（精确范围）";
 const RISKY_SELECT_DENY = "拒绝执行";
 
 const fallbackBuses = new WeakMap();
+const READ_PERMISSION_MODE_EVENT = "pi-studio:read-permission-mode";
+
+export function readExtensionPermissionMode(pi) {
+  if (process.env.PI_STUDIO_FORCE_READ_ONLY === "1") return "read-only";
+  let mode;
+  getSharedExtensionBus(pi)?.emit(READ_PERMISSION_MODE_EVENT, (current) => { mode = current; });
+  return mode;
+}
 
 /**
  * Resolves the event bus shared between extensions attached to the same `pi` instance,
@@ -542,6 +550,9 @@ export default function (pi) {
   };
 
   const bus = getSharedExtensionBus(pi);
+  bus?.on?.(READ_PERMISSION_MODE_EVENT, (reply) => {
+    if (typeof reply === "function") reply(isEffectiveReadOnly() ? "read-only" : baseMode);
+  });
   bus?.on?.(PERMISSION_LOCK_EVENT, (payload) => {
     const owner = typeof payload?.owner === "string" ? payload.owner.trim() : "";
     if (!owner) return;

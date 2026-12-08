@@ -5,7 +5,7 @@ import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch, Sessio
 import type { WorktreeListItem } from "../lib/api";
 import { sessionUiStateId } from "@shared/types";
 import { useSessionSearch } from "../lib/use-session-search";
-import { formatShortcutHint } from "../lib/shortcuts";
+import { formatShortcutHint, isMacPlatform } from "../lib/shortcuts";
 import {
   applySavedOrder,
   readProjectOrder,
@@ -30,14 +30,17 @@ import {
   CloseIcon,
   FolderPlusIcon,
   FilterIcon,
+  FileTextIcon,
   GitBranchIcon,
   GripVerticalIcon,
   KeyboardIcon,
+  MaximizePaneIcon,
   PinIcon,
   PlusIcon,
   ProjectFolderIcon,
   ProjectDisclosureIcon,
   RefreshIcon,
+  RestorePaneIcon,
   SearchIcon,
   FolderTreeIcon,
   SidebarIcon,
@@ -52,6 +55,7 @@ interface SidebarProps {
   drawer: boolean;
   open: boolean;
   projects: RegisteredProject[];
+  standalone?: RegisteredProject;
   currentProjectId: string;
   sessionsByProject: Record<string, HistoricalSessionMeta[]>;
   activeSessionKey: string;
@@ -72,6 +76,8 @@ interface SidebarProps {
   orphanWorktreesByProject?: Record<string, WorktreeListItem[]>;
   onOpenOrphanWorktrees?: (project: RegisteredProject) => void;
   onOpenSettings: (trigger: HTMLButtonElement) => void;
+  pageFullscreen: boolean;
+  onToggleFullscreen: () => void;
   versionControl: ComponentChildren;
   onOpenAutomations?: () => void;
   automationsOpen?: boolean;
@@ -107,6 +113,7 @@ export function Sidebar({
   drawer,
   open,
   projects,
+  standalone,
   currentProjectId,
   sessionsByProject,
   activeSessionKey,
@@ -127,6 +134,8 @@ export function Sidebar({
   orphanWorktreesByProject,
   onOpenOrphanWorktrees,
   onOpenSettings,
+  pageFullscreen,
+  onToggleFullscreen,
   versionControl,
   onOpenAutomations,
   automationsOpen,
@@ -202,8 +211,9 @@ export function Sidebar({
   const extend = (id: string, shown: number) => setLimits(prev =>
     (prev[id] ?? 0) > shown ? prev : { ...prev, [id]: shown + 64 });
 
+  const sessionScopes = useMemo(() => standalone ? [...projects, standalone] : projects, [projects, standalone]);
   const searchRevision = useMemo(() => {
-    return projects
+    return sessionScopes
       .map((p) => {
         const list = sessionsByProject[p.projectId] || [];
         const sig = list
@@ -212,9 +222,9 @@ export function Sidebar({
         return `${p.projectId}=${sig}`;
       })
       .join(";");
-  }, [projects, sessionsByProject]);
+  }, [sessionScopes, sessionsByProject]);
 
-  const bodyResults = useSessionSearch(projects.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, searchRevision);
+  const bodyResults = useSessionSearch(sessionScopes.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, searchRevision);
   const matchesFor = (projectId: string, session: HistoricalSessionMeta) =>
     bodyResults?.byProject.get(projectId)?.filter(hit => hit.filePath === session.filePath);
 
@@ -228,7 +238,7 @@ export function Sidebar({
 
   const filterCounts = useMemo(() => {
     const counts = { all: 0, active: 0, unread: 0, pinned: 0 };
-    for (const project of projects) {
+    for (const project of sessionScopes) {
       for (const s of sessionsByProject[project.projectId] || []) {
         const isCurrent = project.projectId === currentProjectId && (activeSessionFile
           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
@@ -243,16 +253,17 @@ export function Sidebar({
       }
     }
     return counts;
-  }, [projects, sessionsByProject, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus, pinnedSet, sessionUiState]);
+  }, [sessionScopes, sessionsByProject, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus, pinnedSet, sessionUiState]);
 
   const orderedProjects = useMemo(
     () => applySavedOrder(projects, (p) => p.projectId, projectOrder, "end"),
     [projects, projectOrder]
   );
+  const orderedScopes = useMemo(() => standalone ? [...orderedProjects, standalone] : orderedProjects, [orderedProjects, standalone]);
 
   const orderedSessionsByProject = useMemo(() => {
     const out: Record<string, { pinned: HistoricalSessionMeta[]; regular: HistoricalSessionMeta[]; all: HistoricalSessionMeta[] }> = {};
-    for (const project of orderedProjects) {
+    for (const project of orderedScopes) {
       const rawList = sessionsByProject[project.projectId] || [];
       const saved = sessionOrderByProject[project.projectId];
       const pinnedRaw: HistoricalSessionMeta[] = [];
@@ -267,11 +278,12 @@ export function Sidebar({
       out[project.projectId] = { pinned, regular, all: [...pinned, ...regular] };
     }
     return out;
-  }, [orderedProjects, sessionsByProject, sessionOrderByProject, pinnedSet]);
+  }, [orderedScopes, sessionsByProject, sessionOrderByProject, pinnedSet]);
 
   const filteredTree = useMemo(() => {
-    return orderedProjects
+    return orderedScopes
       .map((project) => {
+        const isStandalone = project === standalone;
         const matchesStatusFilter = (s: HistoricalSessionMeta) => {
           if (statusFilter === "all") return true;
           const isCurrent = project.projectId === currentProjectId && (activeSessionFile
@@ -290,8 +302,8 @@ export function Sidebar({
         }
         const projectMatch =
           statusFilter === "all" &&
-          (project.name.toLowerCase().includes(trimmedQuery) ||
-            project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery)));
+          ((isStandalone ? uiText("无项目会话") : project.name).toLowerCase().includes(trimmedQuery) ||
+            (!isStandalone && project.folders.some((f) => f.path.toLowerCase().includes(trimmedQuery) || f.name.toLowerCase().includes(trimmedQuery))));
         const matchingSessions = ordered.filter((s) => {
           return Boolean(matchesFor(project.projectId, s)?.length) || [s.name, s.firstMessage, s.folderName].some((field) =>
             field?.toLowerCase().includes(trimmedQuery)
@@ -304,7 +316,7 @@ export function Sidebar({
         };
       })
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
-  }, [orderedProjects, orderedSessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
+  }, [orderedScopes, standalone, orderedSessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
 
   const canReorder = statusFilter === "all" && !trimmedQuery;
 
@@ -391,7 +403,8 @@ export function Sidebar({
 
   const toggleProjectExpand = (projectId: string) => {
     setExpanded((prev) => {
-      const currentlyOpen = prev[projectId] ?? projectId === currentProjectId;
+      const hasStandaloneHistory = projectId === standalone?.projectId && Boolean(sessionsByProject[projectId]?.length);
+      const currentlyOpen = prev[projectId] ?? (hasStandaloneHistory || projectId === currentProjectId);
       const next = { ...prev, [projectId]: !currentlyOpen };
       writeSidebarExpanded(next);
       return next;
@@ -412,6 +425,7 @@ export function Sidebar({
   const searchHint = formatShortcutHint("focus_search");
   const settingsHint = formatShortcutHint("open_settings");
   const shortcutsHint = formatShortcutHint("show_shortcuts");
+  const fullscreenLabel = uiText(pageFullscreen ? "退出全屏" : "进入全屏");
 
   const filterOptions = (Object.keys(filterLabels) as SidebarFilter[]).map(value => ({
     value, label: `${uiText(filterLabels[value])} (${filterCounts[value]})`
@@ -427,7 +441,7 @@ export function Sidebar({
                 <path d="M2.5 4.25h11M5.75 4.25v6.85c0 .9-.35 1.65-1.15 2.15M10.25 4.25v6.65c0 1.25.55 1.85 1.55 1.85.45 0 .85-.12 1.15-.32" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
             </span>
-            <span>Pi Studio</span>
+            <span class="brand-wordmark">Pi Studio</span>
           </div>
           {!drawer && onToggleSidebar ? (
             <button
@@ -507,7 +521,7 @@ export function Sidebar({
 
       <div class="sidebar-section-head">
         <span class="sidebar-project-count" aria-live="polite">
-          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sidebar-project-count-pill">{filteredTree.length}</span>
+          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sidebar-project-count-pill">{filteredTree.filter(({ project }) => project !== standalone).length}</span>
         </span>
         <div class="sidebar-head-actions">
           <button type="button" class="btn-ghost btn-icon-xs"
@@ -563,10 +577,12 @@ export function Sidebar({
           </div>
         ) : (
           filteredTree.map(({ project, sessions }) => {
+            const isStandalone = project === standalone;
+            const name = isStandalone ? uiText("无项目会话") : project.name;
             const isActiveProject = project.projectId === currentProjectId;
             const activeIndex = isActiveProject ? sessions.findIndex(s => activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey) : -1;
             const shown = sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
-            const isOpen = trimmedQuery ? true : (expanded[project.projectId] ?? isActiveProject);
+            const isOpen = trimmedQuery ? true : (expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
             const isMultiFolder = project.folders.length > 1;
             const hasActiveHistoryChild =
               isActiveProject &&
@@ -575,15 +591,15 @@ export function Sidebar({
               );
             const projectMeta: ReorderMeta = { kind: "project", key: project.projectId, label: project.name };
             const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
-            const projectCanDrag = canReorder && orderedProjects.length > 1;
+            const projectCanDrag = !isStandalone && canReorder && orderedProjects.length > 1;
             const visibleSessionCount = sessions.length;
 
             return (
               <div
                 key={project.projectId}
-                class={`tree-project-group${isOpen ? " is-open" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
-                data-reorder-item={project.projectId}
-                data-reorder-kind="project"
+                class={`tree-project-group${isStandalone ? " tree-standalone-group" : ""}${isOpen ? " is-open" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
+                data-reorder-item={isStandalone ? undefined : project.projectId}
+                data-reorder-kind={isStandalone ? undefined : "project"}
               >
                 <div
                   class={`tree-project-row ${isActiveProject ? "is-current" : ""} ${isActiveProject && !hasActiveHistoryChild ? "is-draft-active" : ""}${projectCanDrag ? " is-reorderable" : ""}`}
@@ -607,28 +623,35 @@ export function Sidebar({
                   <button
                     type="button"
                     class={`tree-chevron-btn tree-folder-toggle${isOpen ? " is-open" : ""}`}
-                    aria-label={uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), project.name)}
+                    aria-label={isStandalone ? uiText(isOpen ? "收起无项目会话" : "展开无项目会话")
+                      : uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), name)}
                     aria-expanded={isOpen}
-                    data-tooltip={isOpen ? uiText("收起 {0}", project.name) : uiText("展开 {0}", project.name)}
+                    data-tooltip={isOpen ? uiText("收起 {0}", name) : uiText("展开 {0}", name)}
                     data-tooltip-placement="right"
                     disabled={Boolean(trimmedQuery)}
                     onClick={() => toggleProjectExpand(project.projectId)}
                   >
-                    <ProjectFolderIcon open={isOpen} size={16} />
+                    {isStandalone ? <FileTextIcon size={16} /> : <ProjectFolderIcon open={isOpen} size={16} />}
                   </button>
                   <button
                     type="button"
                     class="tree-project-main"
                     aria-current={isActiveProject ? "true" : undefined}
+                    aria-expanded={isStandalone ? isOpen : undefined}
                     onClick={() => {
                       if (reorder.shouldSuppressClick()) return;
+                      if (isStandalone) {
+                        toggleProjectExpand(project.projectId);
+                        return;
+                      }
                       if (!isOpen) toggleProjectExpand(project.projectId);
                       onSelectProject(project.projectId);
                     }}
-                    data-tooltip={uiText("{0}\n主目录：{1}{2}", project.name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
+                    data-tooltip={isStandalone ? undefined
+                      : uiText("{0}\n主目录：{1}{2}", name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}
                     data-tooltip-placement="right"
                   >
-                    <span class="tree-project-name">{project.name}</span>
+                    <span class="tree-project-name">{name}</span>
                   </button>
 
                   <span class="tree-project-meta" aria-hidden="true">
@@ -651,22 +674,22 @@ export function Sidebar({
                         e.stopPropagation();
                         onNewSession(project.projectId);
                       }}
-                      data-tooltip={uiText("在 {0} 中新建会话", project.name)}
-                      aria-label={uiText("在 {0} 中新建会话", project.name)}
+                      data-tooltip={isStandalone ? uiText("新建无项目会话") : uiText("在 {0} 中新建会话", name)}
+                      aria-label={isStandalone ? uiText("新建无项目会话") : uiText("在 {0} 中新建会话", name)}
                     >
                       <PlusIcon size={14} />
                     </button>
-                    <ActionMenu label={uiText("{0} 的项目操作", project.name)} triggerClass="tree-action-btn"
+                    <ActionMenu label={isStandalone ? uiText("无项目会话操作") : uiText("{0} 的项目操作", name)} triggerClass="tree-action-btn"
                       entries={() => [
-                        ...(onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
-                        { label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) },
+                        ...(!isStandalone && onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
+                        ...(!isStandalone ? [{ label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) }] : []),
                         { label: uiText("已归档的会话"), onSelect: () => onOpenSessionLibrary(project) }
                       ]} />
                   </div>
                 </div>
 
                 {isOpen ? (
-                  <div class="tree-sessions-list" role="group" aria-label={uiText("{0} 的会话", project.name)}>
+                  <div class="tree-sessions-list" role="group" aria-label={isStandalone ? name : uiText("{0} 的会话", name)}>
                     {(orphanWorktreesByProject?.[project.projectId]?.length ?? 0) > 0 && onOpenOrphanWorktrees ? (
                       <button
                         type="button"
@@ -841,6 +864,17 @@ export function Sidebar({
         </button>
 
         {versionControl}
+
+        <button
+          type="button"
+          class={`ui-icon-btn ui-icon-btn-sm${pageFullscreen ? " is-on" : ""}`}
+          onClick={onToggleFullscreen}
+          aria-label={fullscreenLabel}
+          aria-keyshortcuts={isMacPlatform() ? "Alt+Meta+Enter" : "Alt+Control+Enter"}
+          data-tooltip={`${fullscreenLabel} (${formatShortcutHint("toggle_fullscreen")})`}
+        >
+          {pageFullscreen ? <RestorePaneIcon /> : <MaximizePaneIcon />}
+        </button>
 
         <button
           type="button"

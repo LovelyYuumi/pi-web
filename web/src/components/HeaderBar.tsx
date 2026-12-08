@@ -2,11 +2,13 @@ import type { ComponentChildren } from "preact";
 import { serverText, uiText } from "../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
+import { STANDALONE_SCOPE_ID } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
 import { formatShortcutHint } from "../lib/shortcuts";
 import { useMenuNavigation } from "./ui";
 import {
   DownloadIcon,
+  FileTextIcon,
   FolderIcon,
   GitBranchIcon,
   MoonIcon,
@@ -48,7 +50,7 @@ interface HeaderBarProps {
 }
 
 /**
- * Slim 44px 5-slot HeaderBar (docs/design/03-pages.md §1.2):
+ * Slim 44px 5-slot HeaderBar:
  *   1. Conditional sidebar toggle (visible when sidebar is collapsed or viewport <= 1100px)
  *   2. Breadcrumb: folder icon + project / session title (+ compact status dot when active/error)
  *   3. Status + Quota meter button (opens Quota & Service popover)
@@ -110,7 +112,9 @@ export function HeaderBar({
 
   const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
   const isMultiFolder = (project?.folders.length ?? 0) > 1;
-  const projectDisplayName = project?.name || snapshot.projectName;
+  const standalone = snapshot.projectId === STANDALONE_SCOPE_ID;
+  const projectDisplayName = standalone ? uiText("无项目会话") : project?.name || snapshot.projectName;
+  const ScopeIcon = standalone ? FileTextIcon : FolderIcon;
   const isEmptySession = snapshot.turns.length === 0;
   const showStatusIndicator =
     connectionState !== "connected" ||
@@ -155,7 +159,7 @@ export function HeaderBar({
 
         <div class="header-breadcrumb">
           <span class="header-project-crumb" data-tooltip={snapshot.cwd}>
-            <FolderIcon size={14} class="header-project-icon" />
+            <ScopeIcon size={14} class="header-project-icon" />
             <span>{projectDisplayName}</span>
           </span>
           {isMultiFolder && activeFolder && activeFolder.name !== projectDisplayName ? (

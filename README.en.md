@@ -33,6 +33,7 @@ Pi Studio runs the official Pi CLI in `--mode rpc` and brings its conversations,
 - **Keyboard Workflow, Global `⌘K` Palette & Cheatsheet (`⌘/`)**: `⌘K` opens the 5-domain command palette (Sessions, Projects, Files via incremental workspace index, Commands/Skills, Actions/Settings with `@`/`#`/`/`/`>`/`!` prefixes and `⇧Enter` file mention insertion), `⇧⌘F` focuses sidebar search, `⌘B` sidebar, `⌥⌘B` / `⌘\` workbench, `⌘J` / ``Ctrl+` `` terminal, `⌥⌘N` new session, `⌘,` settings, `⌥⌘T` theme, and `⌘/` native shortcuts modal (with PTY-safe Ctrl guards).
 - **Git delivery, worktrees, and atomic checkpoints**: Create isolated Git worktree chats, stage or unstage hunks, draft commit messages, push, open a pull request, and restore conversation and file checkpoints together.
 - **Scheduled tasks**. Schedule one-time or recurring briefings, reminders, and project work from the sidebar. Choose the model and thinking level per task. Run it on demand or open its run history at its own URL. Tasks run while the local service is active, even with the browser closed.
+- **Chats without a project**. Choose No project above the composer before sending the first message. These chats have their own section in the sidebar and use a Pi Studio-managed working directory for the terminal and file preview.
 - **Projects and files**. Expand or collapse all projects from the sidebar. In an external file preview, copy its full path or show the file in your system file manager. Verified Qoder file edits are included in the chat change summary.
 - **Full-Width Pi `1.8.0` Configuration Center (`⌘,`)**: Kept-alive workspace organizing 14 panels across 4 groups (*Studio*, *Models & Auth*, *Pi Core & Trust*, *Ecosystem*) with a contextual scope bar (`This browser`, `Current Pi config`, and `[Global ~/.pi | Current project]` dual-scope toggle):
   - **Appearance, Models, Auth & Custom Endpoints**: 4 Architectural Jade & companion palettes, System/Light/Dark modes, 7 interface and 6 monospace font presets, curated `enabledModels` ordering, official `pi auth` OAuth/API-key flows, and Schema-validated `models.json` endpoints.
@@ -192,7 +193,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 **v0.14.0** adds Browser & Computer Use settings. Connect an authorized tab in an existing Chrome or Edge profile, or use desktop controls to capture a window, click and type. New users can connect a model from the welcome screen. Save settings in the page or editor header. Each project row has a + button for a new chat and a ⋯ menu for project actions. This release also updates Qoder thinking levels, model selection and refresh after OAuth sign-in. The reference Pi version is `1.8.0`. [Full changelog](CHANGELOG.md)
 
 - **Baseline First Release**: **`v0.1.0`**.
-- **SemVer Progression** (enforced in [AGENTS.md](AGENTS.md)):
+- **SemVer Progression**:
   - **Patch (`0.1.x`)**: bug fixes, UI/quota refinements, docs, and test updates.
   - **Minor (`0.x.0`)**: backward-compatible features and new capabilities.
   - **Major (`x.0.0`)**: breaking CLI, HTTP/WS protocol, or state format changes.

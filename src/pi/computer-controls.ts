@@ -6,7 +6,7 @@ import { displaySessionEnv } from "../../extensions/qoder/session-env.mjs";
 import { configuredWebTool, managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { connectDesktopDriver, desktopDriver, desktopEnabled, desktopPreferencesPath } from "../../extensions/desktop-runtime.mjs";
 import { writeAtomicSecure } from "../server/state-files.js";
-import type { BrowserConnection, ComputerControlsStatus } from "../shared/types.js";
+import type { BrowserConnection, ComputerControlsStatus, DesktopApprovalMode } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
 import { readJsonObjectForWrite } from "./settings-store.js";
 import { withFileLock } from "./settings-lock.js";
@@ -56,14 +56,15 @@ export function prepareBrowser(dir: string, requested?: boolean, channel?: Brows
     writeAtomicSecure(path, JSON.stringify({ ...document, mcpServers: servers }, null, 2) + "\n");
   });
 }
-export function prepareDesktop(dir: string, requested?: boolean): void {
+export function prepareDesktop(dir: string, requested?: boolean, approval?: DesktopApprovalMode): void {
   const path = desktopPreferencesPath(dir);
   withFileLock(path, () => {
     const prefs = readJsonObjectForWrite(path, "computer-use.json");
     if (prefs.enabled !== undefined && typeof prefs.enabled !== "boolean") throw new Error("Invalid desktop preference.");
     const enabled = requested ?? prefs.enabled ?? true;
-    if (prefs.enabled === enabled && typeof prefs.revision === "string") return;
-    writeAtomicSecure(path, JSON.stringify({ ...prefs, enabled, revision: randomUUID() }) + "\n");
+    const nextApproval = approval ?? (prefs.approval === "standard" ? "standard" : "ask");
+    if (prefs.enabled === enabled && prefs.approval === nextApproval && typeof prefs.revision === "string") return;
+    writeAtomicSecure(path, JSON.stringify({ ...prefs, enabled, approval: nextApproval, revision: randomUUID() }) + "\n");
   });
 }
 export function desktopDisplay(): ComputerControlsStatus["display"] {
@@ -83,13 +84,15 @@ export function computerControlsStatus(override?: string): ComputerControlsStatu
     if (current && current.mode !== "isolated") browserChannel = current.mode;
   } catch { browserConflict = true; }
   let desktopConflict = false;
+  let desktopApproval: DesktopApprovalMode = "ask";
   try {
-    const value = readJsonObjectForWrite(desktopPreferencesPath(dir), "computer-use.json").enabled;
-    desktopConflict = value !== undefined && typeof value !== "boolean";
+    const prefs = readJsonObjectForWrite(desktopPreferencesPath(dir), "computer-use.json");
+    desktopConflict = prefs.enabled !== undefined && typeof prefs.enabled !== "boolean";
+    if (prefs.approval === "standard") desktopApproval = "standard";
   } catch { desktopConflict = true; }
   let driverInstalled = false;
   try { desktopDriver(); driverInstalled = true; } catch { /* Optional native package may be omitted. */ }
-  return { browserEnabled, browserChannel, opencliAvailable, browserConflict, desktopConflict, desktopEnabled: desktopEnabled(dir), driverInstalled,
+  return { browserEnabled, browserChannel, opencliAvailable, browserConflict, desktopConflict, desktopApproval, desktopEnabled: desktopEnabled(dir), driverInstalled,
     platform: process.platform, display: desktopDisplay() };
 }
 export function setupComputerControls(override?: string): ComputerControlsStatus {

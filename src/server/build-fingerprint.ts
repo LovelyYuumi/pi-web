@@ -7,6 +7,7 @@ const SERVER_FILES = [
   "daemon",
   "platform/fs-ui",
   "server/http-server",
+  "server/macos-appearance",
   "server/runtime-manager",
   "server/session-runtime",
   "server/turn-aggregator",

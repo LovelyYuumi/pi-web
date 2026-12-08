@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
-import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
 import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
@@ -9,6 +9,7 @@ import { readSessionFileRawMarkdown } from "../pi/session-export.js";
 import {
   sanitizeModelInfo,
   sessionUiStateId,
+  STANDALONE_SCOPE_ID,
   type ActiveSessionSummary,
   type ForkSessionRequest,
   type ForkSessionResponse,
@@ -63,6 +64,7 @@ export interface RuntimeManagerOptions {
   sessionUiStateFilePath?: string;
   worktreesFilePath?: string;
   worktreesDir?: string;
+  standaloneWorkspaceDir?: string;
 }
 
 interface InternalFolderRecord {
@@ -160,6 +162,7 @@ export class RuntimeManager {
         this.projects.set(project.projectId, { project, folderRecords });
       }
     }
+    if (options.standaloneWorkspaceDir) this.configureStandaloneWorkspace(options.standaloneWorkspaceDir);
     this.syncProjectWatches();
 
     // Startup crash recovery for any interrupted §7.2 Checkpoint journals
@@ -180,6 +183,29 @@ export class RuntimeManager {
         void this.reclaimIdleRuntimes();
       }, interval);
       this.idleTimer.unref();
+    }
+  }
+
+  private configureStandaloneWorkspace(path: string): void {
+    try {
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+      if (!lstatSync(path).isDirectory()) throw new Error("无项目会话的工作目录不可用。");
+      const record = this.buildFolderRecord(realpathSync(path), Date.now(), STANDALONE_SCOPE_ID, "无项目会话");
+      this.projects.set(STANDALONE_SCOPE_ID, {
+        project: {
+          projectId: STANDALONE_SCOPE_ID,
+          cwd: record.folder.path,
+          name: record.folder.name,
+          defaultFolderId: record.folder.folderId,
+          folders: [record.folder],
+          addedAt: record.folder.addedAt,
+          lastOpenedAt: 0,
+          trustNotice: record.folder.trustNotice
+        },
+        folderRecords: new Map([[record.folder.folderId, record]])
+      });
+    } catch (error) {
+      console.warn("[pi-web] 无法初始化无项目会话的工作目录", error);
     }
   }
 
@@ -409,12 +435,24 @@ export class RuntimeManager {
     );
   }
 
-  private validateDirectory(rawDir: string): string {
+  private standaloneScopeForDirectory(path: string): RegisteredProject | undefined {
+    const scope = this.getStandaloneScope();
+    if (!scope) return undefined;
+    const child = relative(scope.cwd, path);
+    if (child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child)) return scope;
+    return undefined;
+  }
+
+  private validateDirectory(rawDir: string, allowManagedDirectory = false): string {
     const resolved = resolve(rawDir);
     if (!existsSync(resolved) || !statSync(resolved).isDirectory()) {
       throw new Error(`项目目录不存在或不是文件夹：${resolved}`);
     }
-    return realpathSync(resolved);
+    const canonical = realpathSync(resolved);
+    if (!allowManagedDirectory && this.standaloneScopeForDirectory(canonical)) {
+      throw new Error("无项目会话的工作目录由 Pi Studio 管理，不能添加到项目。");
+    }
+    return canonical;
   }
 
   private buildFolderRecord(
@@ -478,7 +516,9 @@ export class RuntimeManager {
   registerProject(rawDir: string): RegisteredProject;
   registerProject(rawDir: string, implicit: boolean): RegisteredProject | null;
   registerProject(rawDir: string, implicit = false): RegisteredProject | null {
-    const canonical = this.validateDirectory(rawDir);
+    const canonical = this.validateDirectory(rawDir, implicit);
+    const scope = this.standaloneScopeForDirectory(canonical);
+    if (scope) return scope;
     const now = Date.now();
 
     // If any existing project already contains this folder, reuse and refresh it
@@ -584,6 +624,7 @@ export class RuntimeManager {
   }
 
   updateProject(projectId: string, patch: { name?: string; defaultFolderId?: string }): RegisteredProject {
+    this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -611,6 +652,7 @@ export class RuntimeManager {
   }
 
   addFolderToProject(projectId: string, rawDir: string, makeDefault = false): RegisteredProject {
+    this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -645,6 +687,7 @@ export class RuntimeManager {
   }
 
   removeFolderFromProject(projectId: string, folderId: string): RegisteredProject {
+    this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -674,6 +717,7 @@ export class RuntimeManager {
   }
 
   async removeProject(projectId: string): Promise<void> {
+    this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
@@ -740,7 +784,16 @@ export class RuntimeManager {
   getProjects(): RegisteredProject[] {
     return Array.from(this.projects.values())
       .map((r) => r.project)
+      .filter(project => project.projectId !== STANDALONE_SCOPE_ID)
       .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+  }
+
+  getStandaloneScope(): RegisteredProject | undefined {
+    return this.projects.get(STANDALONE_SCOPE_ID)?.project;
+  }
+
+  private requireRegisteredProject(projectId: string): void {
+    if (projectId === STANDALONE_SCOPE_ID) throw new Error("此操作需要一个已登记的项目。");
   }
 
   getProject(projectId: string): { project: RegisteredProject } | undefined {
@@ -1399,6 +1452,7 @@ export class RuntimeManager {
     setupScript: WorktreeSetupScriptInfo | null;
     snapshot: ReturnType<SessionRuntime["getSnapshot"]>;
   }> {
+    this.requireRegisteredProject(projectId);
     const folderRec = this.getProjectFolder(projectId, opts?.folderId);
     if (!folderRec) {
       throw new Error("未找到指定的项目或源目录。");

@@ -28,8 +28,8 @@ const ACP_MODE_OPTIONS: ReadonlyArray<{ value: AcpPermissionMode; label: string;
   },
   {
     value: "allow_all",
-    label: "全部自动放行（免弹窗）",
-    hint: "对所有已接通及未来扩展的 ACP Agent 自动放行工具权限，不再频繁弹窗（只读受限模式仍会被拦截）。"
+    label: "全部自动放行",
+    hint: "自动允许 ACP 工具审批。登录授权和 Agent 的普通交互仍按各自流程处理。"
   }
 ];
 
@@ -88,7 +88,7 @@ export function ThirdPartyAgents({ onModelsReady, onOpenModels, active = true }:
         <div class="agent-setup-head">
           <span class="agent-setup-icon"><ShieldIcon size={18} /></span>
           <div class="agent-setup-identity">
-            <h3 id="acp-universal-permissions">{uiText("通用 ACP 工具权限策略")}</h3>
+            <h3 id="acp-universal-permissions" tabIndex={-1}>{uiText("通用 ACP 工具权限策略")}</h3>
             <p>{uiText("统一适用于 Google Antigravity、Qoder 及后续新增的所有 ACP Agent；未单独覆写的 Agent 默认沿用此处策略。")}</p>
           </div>
         </div>

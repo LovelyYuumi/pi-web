@@ -1,4 +1,4 @@
-export type ColorSchemePref = "system" | "light" | "dark";
+export type ColorSchemePref = "system" | "macos" | "light" | "dark";
 export const PALETTES = [
   { id: "jade", label: "青瓷" },
   { id: "blueprint", label: "蓝晒" },
@@ -247,11 +247,12 @@ const MONO_FONT_SET = new Set<string>(MONO_FONT_PRESETS.map((p) => p.id));
 const FONT_SIZE_SET = new Set<string>(FONT_SIZE_PRESETS.map((p) => p.id));
 
 /**
- * Resolves the effective rendered color scheme given the user's preference and OS dark mode state.
+ * Resolves the chosen scheme, with the browser preference as the fallback for macOS.
  */
-export function resolveColorScheme(pref: ColorSchemePref, osDark: boolean): "light" | "dark" {
+export function resolveColorScheme(pref: ColorSchemePref, browserDark: boolean, macScheme?: "light" | "dark" | null): "light" | "dark" {
   if (pref === "light" || pref === "dark") return pref;
-  return osDark ? "dark" : "light";
+  if (pref === "macos" && macScheme) return macScheme;
+  return browserDark ? "dark" : "light";
 }
 
 /**
@@ -262,11 +263,13 @@ export function resolveColorScheme(pref: ColorSchemePref, osDark: boolean): "lig
  */
 export function computeQuickThemeToggle(
   currentPref: ColorSchemePref,
-  osDark: boolean
+  browserDark: boolean,
+  macScheme?: "light" | "dark" | null
 ): ColorSchemePref {
-  const rendered = resolveColorScheme(currentPref, osDark);
+  const rendered = resolveColorScheme(currentPref, browserDark, macScheme);
   const target: "light" | "dark" = rendered === "dark" ? "light" : "dark";
-  const osTheme: "light" | "dark" = osDark ? "dark" : "light";
+  if (currentPref === "macos") return target;
+  const osTheme: "light" | "dark" = browserDark ? "dark" : "light";
   return target === osTheme ? "system" : target;
 }
 
@@ -288,7 +291,7 @@ export function readStoredAppearance(
     const rawFontSize = storage.getItem(FONT_SIZE_STORAGE_KEY);
 
     return {
-      theme: rawTheme === "light" || rawTheme === "dark" ? rawTheme : "system",
+      theme: rawTheme === "light" || rawTheme === "dark" || rawTheme === "macos" ? rawTheme : "system",
       palette: palette?.id ?? DEFAULT_APPEARANCE.palette,
       uiFont: rawUiFont && UI_FONT_SET.has(rawUiFont) ? (rawUiFont as UiFontId) : "system",
       monoFont:
@@ -455,7 +458,7 @@ export function parseAppearance(raw: string): AppearancePrefs | null {
     const file = asRecord(JSON.parse(raw));
     const appearance = asRecord(file.appearance);
     const style = parseStyle(appearance);
-    const theme = member(appearance.theme, ["light", "dark", "system"]);
+    const theme = member(appearance.theme, ["light", "dark", "system", "macos"]);
     if (file.version !== 1 || !theme || !style.palette || !style.uiFont || !style.monoFont) return null;
     return {
       theme, palette: style.palette, uiFont: style.uiFont, monoFont: style.monoFont,
@@ -545,7 +548,7 @@ export function applyAppearanceToDocument(
     if (value === undefined) delete root.dataset[name];
     else root.dataset[name] = value;
   };
-  set("theme", prefs.theme === "system" ? undefined : prefs.theme);
+  set("theme", prefs.theme === "system" ? undefined : scheme);
   set("palette", style.palette === "jade" ? undefined : style.palette);
   set("uiFont", style.uiFont === "system" ? undefined : style.uiFont);
   set("monoFont", style.monoFont === "system-mono" ? undefined : style.monoFont);
@@ -561,7 +564,7 @@ export function applyAppearanceToDocument(
   set("uiWeight", details?.uiWeight);
   set("codeLigatures", details?.codeLigatures === undefined ? undefined : String(details.codeLigatures));
 
-  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", prefs.theme === "system" ? "light dark" : prefs.theme);
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", prefs.theme === "system" ? "light dark" : scheme);
 
   const css = (name: string, value?: string) => {
     if (value) root.style.setProperty(name, value);

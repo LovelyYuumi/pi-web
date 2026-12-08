@@ -7,7 +7,7 @@ import { PiRpcProcess } from "../pi/rpc-process.js";
 import { killPidTree } from "../platform/process.js";
 import { supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import { sanitizeTextAttachment } from "../shared/secret-file-guard.js";
-import { THINKING_LEVELS } from "../shared/types.js";
+import { STANDALONE_SCOPE_ID, THINKING_LEVELS } from "../shared/types.js";
 import type {
   ActiveSessionSummary,
   AutomationDefinition,
@@ -414,7 +414,7 @@ export class AutomationScheduler {
     const prompt = input.prompt.trim();
     if (!name) throw new Error("自动化任务名称不能为空。");
     if (!prompt) throw new Error("巡检提示词不能为空。");
-    if (input.projectId && !this.runtimes.getProject(input.projectId)) {
+    if (input.projectId && (input.projectId === STANDALONE_SCOPE_ID || !this.runtimes.getProject(input.projectId))) {
       throw new Error(`找不到已授权的项目：${input.projectId}`);
     }
     if (input.mode && input.mode !== "read-only" && input.mode !== "isolated-worktree") {
@@ -485,7 +485,8 @@ export class AutomationScheduler {
     if (patch.model !== undefined) next.model = automationModel(patch.model);
     if (patch.thinkingLevel !== undefined) next.thinkingLevel = automationThinkingLevel(patch.thinkingLevel);
     if (patch.projectId !== undefined) {
-      if (typeof patch.projectId !== "string" || (patch.projectId && !this.runtimes.getProject(patch.projectId))) {
+      if (typeof patch.projectId !== "string" || patch.projectId === STANDALONE_SCOPE_ID ||
+          (patch.projectId && !this.runtimes.getProject(patch.projectId))) {
         throw new Error("找不到已授权的项目。");
       }
       next.projectId = patch.projectId;

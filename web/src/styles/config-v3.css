@@ -1,6 +1,6 @@
 /*
  * Pi Studio v3 — Config Center Quiet Instrument Redesign
- * Implements docs/design/03-pages.md §6 (replaces nested bordered cards & pill overload).
+ * Replaces nested bordered cards & pill overload.
  */
 
 .config-workspace {
@@ -10,6 +10,10 @@
   --cfg-section-title-size: 1.05rem;
   --cfg-section-icon-width: 1.3125rem;
   --cfg-section-indent: calc(var(--cfg-section-icon-width) + .8rem);
+}
+
+:root .config-workspace:focus {
+  outline: none;
 }
 
 /* ---------- Left Config Nav ---------- */
@@ -38,10 +42,15 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+  transition: background-color var(--dur-micro), color var(--dur-micro);
 }
-.cfg-back-btn:hover {
-  background: var(--surface);
+.cfg-back-btn:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
   color: var(--ink);
+}
+
+:root .cfg-back-btn:focus-visible {
+  outline-offset: -2px;
 }
 
 .cfg-nav-search {
@@ -591,7 +600,7 @@ fieldset.cfg-tristate {
   color: var(--ink-3);
 }
 
-/* MCP server rows -> crisp 2-column non-wrapping layout (docs/design/03-pages.md §6.3) */
+/* MCP server rows -> crisp 2-column non-wrapping layout */
 .cfg-mcp-card,
 .cfg-server-card {
   border: 1px solid var(--line);
@@ -683,4 +692,7 @@ fieldset.cfg-tristate {
 
 .computer-permission-check { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
 
-.computer-browser-choice { display: flex; align-items: center; gap: .75rem; margin-bottom: .55rem; }
+.computer-browser-choice { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; margin-bottom: .55rem; }
+.computer-approval-setting { margin-block-end: .75rem; color: var(--text-muted); }
+.computer-approval-setting label { color: var(--ink); }
+#acp-universal-permissions { scroll-margin-block-start: 1rem; }

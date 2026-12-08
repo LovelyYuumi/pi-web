@@ -3,21 +3,42 @@ import type { ImageContent } from "../../src/shared/types.js";
 import { ComposerDrafts } from "../../web/src/lib/composer-drafts.js";
 
 const image: ImageContent = { type: "image", mimeType: "image/png", data: "AQID" };
+const textAttachment = { id: "note", fileName: "note.txt", sanitized: "example", charCount: 7, redactedCount: 0, truncated: false };
 
 describe("composer drafts", () => {
+  it("moves input and attachments to an empty scope without mixing independent drafts", () => {
+    const drafts = new ComposerDrafts(() => {});
+    drafts.bindFile("source", "project", "first.jsonl");
+    drafts.bindFile("destination", "standalone", "second.jsonl");
+    drafts.update("source", { prompt: ["from project"], images: [image], textAttachments: [textAttachment] });
+    drafts.update("destination", { prompt: ["existing draft"] });
+    expect(drafts.moveInput("source", "destination")).toBe(false);
+    expect(drafts.get("source").textAttachments).toEqual([textAttachment]);
+    expect(drafts.get("destination").prompt).toEqual(["existing draft"]);
+
+    drafts.update("destination", { prompt: [] });
+    expect(drafts.moveInput("source", "destination")).toBe(true);
+    expect(drafts.get("destination")).toMatchObject({
+      prompt: ["from project"], images: [image], textAttachments: [textAttachment]
+    });
+    expect(drafts.get("source")).toMatchObject({ prompt: [], images: [], textAttachments: [] });
+  });
+
   it("restores failed content to the originating session and keeps subsequent edits", async () => {
     const drafts = new ComposerDrafts(() => {});
     const skill = { kind: "skill", name: "review" } as const;
-    drafts.update("first", { prompt: ["第一条", skill], images: [image] });
+    drafts.update("first", { prompt: ["第一条", skill], images: [image], textAttachments: [textAttachment] });
     let rejectSend!: (reason: Error) => void;
     const pending = drafts.send("first", () => new Promise((_, reject) => { rejectSend = reject; }));
-    expect(drafts.get("first")).toMatchObject({ prompt: [], images: [], sending: true });
+    expect(drafts.get("first")).toMatchObject({ prompt: [], images: [], textAttachments: [], sending: true });
 
     drafts.update("first", { prompt: ["后续要求"] });
     drafts.update("second", { prompt: ["另一场对话"] });
     rejectSend(new Error("disconnected"));
     await expect(pending).rejects.toThrow("disconnected");
-    expect(drafts.get("first")).toMatchObject({ prompt: ["第一条", skill, "\n", "后续要求"], images: [image], sending: false });
+    expect(drafts.get("first")).toMatchObject({
+      prompt: ["第一条", skill, "\n", "后续要求"], images: [image], textAttachments: [textAttachment], sending: false
+    });
     expect(drafts.get("second").prompt).toEqual(["另一场对话"]);
   });
 
@@ -33,7 +54,7 @@ describe("composer drafts", () => {
     await drafts.send("first", deliver);
     expect(deliver).not.toHaveBeenCalled();
     await drafts.send("second", deliver);
-    expect(deliver).toHaveBeenCalledWith("", [image]);
+    expect(deliver).toHaveBeenCalledWith("", [image], []);
 
     acknowledge();
     await pending;
@@ -49,7 +70,7 @@ describe("composer drafts", () => {
     expect(deliver).not.toHaveBeenCalled();
     drafts.update("first", { images: [image], reading: false });
     await drafts.send("first", deliver);
-    expect(deliver).toHaveBeenCalledWith("inspect", [image]);
+    expect(deliver).toHaveBeenCalledWith("inspect", [image], []);
   });
 });
 

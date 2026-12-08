@@ -3,3 +3,15 @@ dist/
 *.tgz
 .DS_Store
 coverage/
+.playwright-mcp/
+
+# Maintainer and agent rules stay local; they are not part of the distribution.
+/AGENTS.md
+
+# docs/ is kept local and is not distributed. Only files external users actually
+# reach are whitelisted below; add a new one only when users genuinely need it.
+/docs/**
+!/docs/PROJECT-ORIGIN.md
+!/docs/images/
+!/docs/images/pi-studio-workbench.jpg
+!/docs/images/pi-studio-integration.jpg

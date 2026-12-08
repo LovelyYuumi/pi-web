@@ -1,6 +1,5 @@
 /*
  * Pi Studio v3 — App Shell, Slim 44px HeaderBar, Refined Sidebar & Responsive Overlay Drawer
- * Implements docs/design/03-pages.md §1 & §2.
  */
 
 /* ---------- App Shell Grid ---------- */
@@ -470,7 +469,7 @@
   background: var(--line);
 }
 
-/* ---------- Refined Sidebar (docs/design/03-pages.md §2) ---------- */
+/* ---------- Refined Sidebar ---------- */
 .sidebar {
   background: var(--rail);
   border-right: 1px solid var(--line);
@@ -492,12 +491,19 @@
   color: var(--ink);
 }
 .brand-mark-themed {
-  width: 1.375rem;
-  height: 1.375rem;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: .45rem .45rem .45rem .18rem;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 88%, var(--accent-ink)), var(--accent) 70%);
   color: var(--accent-ink);
   box-shadow: none;
+}
+.brand-wordmark {
+  font-family: "Bricolage Grotesque Variable", "Sora Variable", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  font-weight: 760;
+  letter-spacing: -.035em;
+  white-space: nowrap;
 }
 .sidebar-collapse-btn {
   margin-left: auto;

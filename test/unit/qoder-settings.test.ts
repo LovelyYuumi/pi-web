@@ -104,7 +104,6 @@ describe("universal ACP & Qoder permission settings", () => {
     ).toEqual({
       isPermission: true,
       approveResponse: { confirmed: true },
-      approveAlwaysResponse: { confirmed: true },
       denyResponse: { confirmed: false }
     });
 
@@ -118,9 +117,19 @@ describe("universal ACP & Qoder permission settings", () => {
     ).toEqual({
       isPermission: true,
       approveResponse: { value: "Allow once" },
-      approveAlwaysResponse: { value: "Allow always" },
       denyResponse: { value: "Reject" }
     });
+
+    expect(classifyAcpPermissionDialog({ method: "select", title: "读取文件",
+      options: ["1. 始终允许 [allow always]", "2. 本次允许 [allow once]", "3. 拒绝 [reject once]"]
+    }, "antigravity-acp")).toMatchObject({
+      approveResponse: { value: "2. 本次允许 [allow once]" }, denyResponse: { value: "3. 拒绝 [reject once]" }
+    });
+    expect(classifyAcpPermissionDialog({ method: "confirm", title: "Qoder · Tool permission" }, "antigravity-acp")).toBeNull();
+    expect(classifyAcpPermissionDialog({ method: "confirm", title: "Computer Use", message: "Allow desktop permission?" }, "qoder-acp")).toBeNull();
+    expect(classifyAcpPermissionDialog({ method: "select", title: "Authorize login",
+      options: ["Allow once", "Allow always", "Reject"]
+    }, "antigravity-acp")).toBeNull();
 
     // Never misclassifies model chooser, login selector, or Pi Studio's own permission-guard prompt
     expect(

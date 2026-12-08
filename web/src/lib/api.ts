@@ -188,6 +188,7 @@ export async function exchangeAuthCode(code: string, signal?: AbortSignal): Prom
 
 export function fetchProjects(options?: { includeSessions?: boolean }): Promise<{
   projects: RegisteredProject[];
+  standalone?: RegisteredProject;
   sessionsByProject?: Record<string, HistoricalSessionMeta[]>;
 }> {
   return apiFetch(options?.includeSessions === false ? "/api/projects?includeSessions=0" : "/api/projects");

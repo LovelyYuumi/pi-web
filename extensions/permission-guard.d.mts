@@ -5,6 +5,7 @@ export declare const PERMISSION_STATE_CUSTOM_TYPE = "pi-studio-permission-state"
 export declare const PERMISSION_LOCK_EVENT = "pi-studio:readonly-lock";
 export declare const PERMISSION_COMMAND = "permission";
 export declare const PERMISSION_MODES: readonly SessionPermissionMode[];
+export declare function readExtensionPermissionMode(pi: unknown): SessionPermissionMode | undefined;
 
 export declare const READ_ONLY_CORE_TOOLS: readonly ["read", "grep", "find", "ls"];
 export declare const READ_ONLY_META_TOOLS: readonly [

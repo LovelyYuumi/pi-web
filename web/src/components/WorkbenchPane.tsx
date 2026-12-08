@@ -166,7 +166,7 @@ interface WorkbenchPaneProps {
   onPinTerminal: () => void;
   onTerminalTabActiveChange: (active: boolean) => void;
   onTerminalSlotRectChange: (rect: { left: number; top: number; width: number; height: number } | null) => void;
-  onManageProject: (project: RegisteredProject) => void;
+  onManageProject?: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
   onAddToChat?: (referenceText: string) => void;
   onRunReview?: (command: string) => void;
@@ -466,7 +466,7 @@ function ExternalBoundaryNotice({
 }: {
   filePath: string;
   project?: RegisteredProject;
-  onManageProject: (project: RegisteredProject) => void;
+  onManageProject?: (project: RegisteredProject) => void;
   onOpenExternal?: () => void;
 }) {
   useLanguage();
@@ -487,7 +487,7 @@ function ExternalBoundaryNotice({
             <span>{uiText("在标签页打开 / 编辑")}</span>
           </button>
         ) : null}
-        {project ? (
+        {project && onManageProject ? (
           <button
             type="button"
             class="btn-secondary wb-external-action"
@@ -2148,13 +2148,13 @@ export function WorkbenchPane({
           <div class="wb-overview">
             <section class="wb-section">
               <div class="wb-section-head">
-                <span class="wb-section-title">{uiText("项目目录 (")}{project.folders.length})</span>
-                <button
+                <span class="wb-section-title">{onManageProject ? `${uiText("项目目录 (")}${project.folders.length})` : uiText("会话工作目录")}</span>
+                {onManageProject ? <button
                   type="button"
                   class="btn-ghost-sm"
                   onClick={() => onManageProject(project)}
                 >
-                  <FolderTreeIcon size={15} />{uiText(" 管理目录")}</button>
+                  <FolderTreeIcon size={15} />{uiText(" 管理目录")}</button> : null}
               </div>
               <div class="wb-folder-list">
                 {project.folders.map((folder) => {

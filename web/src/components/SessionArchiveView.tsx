@@ -7,6 +7,7 @@ import type {
   SessionLibraryAction,
   SessionLocation
 } from "@shared/types";
+import { STANDALONE_SCOPE_ID } from "@shared/types";
 import { fetchSessionLibrary, manageSession } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import {
@@ -164,8 +165,9 @@ export function SessionArchiveView({
     }
   };
 
+  const scopeName = project.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : project.name;
   return (
-    <section class="archive-view-pane" aria-label={uiText("{0} 的归档会话", project.name)}>
+    <section class="archive-view-pane" aria-label={uiText("{0} 的归档会话", scopeName)}>
       <header class="archive-header">
         <div class="archive-header-left">
           {sidebarCollapsed ? (
@@ -188,7 +190,7 @@ export function SessionArchiveView({
             <ArchiveIcon size={14} />
             <h1 class="archive-header-title">{uiText("已归档的会话")}</h1>
           </span>
-          <span class="archive-project-chip">{project.name}</span>
+          <span class="archive-project-chip">{scopeName}</span>
         </div>
 
         <div class="archive-header-right">

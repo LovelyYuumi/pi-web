@@ -90,7 +90,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "studio",
     label: "浏览器与 Computer Use",
     subtitle: "管理当前 Pi 配置的浏览器连接和桌面操作权限",
-    keywords: "浏览器 网页工具 桌面控制 电脑操控 键盘 鼠标 屏幕 登录态 browser computer use chrome playwright desktop keyboard mouse",
+    keywords: "浏览器 网页工具 桌面控制 电脑操控 键盘 鼠标 屏幕 登录态 桌面操作审批 ACP 工具审批 browser computer use chrome playwright desktop keyboard mouse approvals permissions",
     scopeMode: "pi-global"
   },
   {

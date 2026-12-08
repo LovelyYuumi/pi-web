@@ -17,7 +17,7 @@ import { createHttpsProxyAgent, resolveOutboundProxyUrl, resolveProxyEnvForChild
 import { runSetupProcess } from "./setup-process.js";
 
 // Official Pi GitHub Release assets (v1.8.0, SHA256SUMS). Pin the archive as well as the version.
-// When Pi ships a new stable release, follow AGENTS.md §2 and update VERSION and every digest together.
+// For each stable Pi release, update VERSION and verify every digest against the official SHA256SUMS.
 export const MANAGED_PI_VERSION = "1.8.0";
 const VERSION = MANAGED_PI_VERSION;
 export const MANAGED_PI_SHA256: Record<string, string> = {

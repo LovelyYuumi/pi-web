@@ -1,16 +1,24 @@
 import { useEffect, useState } from "preact/hooks";
-import type { ImageContent } from "@shared/types";
+import type { ImageContent, TextAttachmentPreviewResponse } from "@shared/types";
 import { promptMessage, type ComposerPrompt } from "./commands";
+
+type TextAttachment = TextAttachmentPreviewResponse & { id: string };
 
 interface Draft {
   prompt: ComposerPrompt;
   images: ImageContent[];
+  textAttachments: TextAttachment[];
   sending: boolean;
   reading: boolean;
+  readingText: boolean;
   attachmentNotice: string;
 }
 
-const EMPTY: Draft = { prompt: [], images: [], sending: false, reading: false, attachmentNotice: "" };
+const EMPTY: Draft = { prompt: [], images: [], textAttachments: [], sending: false, reading: false, readingText: false, attachmentNotice: "" };
+
+function hasAttachments(draft: Draft) {
+  return Boolean(draft.images.length || draft.textAttachments.length || draft.reading || draft.readingText);
+}
 
 export function joinDraftPrompts(first: ComposerPrompt, second: ComposerPrompt): ComposerPrompt {
   if (!first.length || !second.length) return first.length ? first : second;
@@ -66,8 +74,8 @@ export class ComposerDrafts {
     } catch { return false; }
   };
 
-  hasAttachments = () => [...this.sessions.values()].some(draft => draft.images.length || draft.reading);
-  hasPendingInput = () => [...this.sessions.values()].some(draft => draft.prompt.length || draft.images.length || draft.reading);
+  hasAttachments = () => [...this.sessions.values()].some(hasAttachments);
+  hasPendingInput = () => [...this.sessions.values()].some(draft => draft.prompt.length || hasAttachments(draft));
 
   get(key: string): Readonly<Draft> {
     return this.sessions.get(this.files.get(key) ?? key) ?? EMPTY;
@@ -76,7 +84,7 @@ export class ComposerDrafts {
   update(key: string, patch: Partial<Draft>) {
     const next = { ...this.get(key), ...patch };
     const id = this.files.get(key) ?? key;
-    if (next.prompt.length || next.images.length || next.sending || next.reading || next.attachmentNotice) {
+    if (next.prompt.length || next.sending || hasAttachments(next) || next.attachmentNotice) {
       this.sessions.set(id, next);
     } else {
       this.sessions.delete(id);
@@ -86,18 +94,34 @@ export class ComposerDrafts {
       this.saveTimer = setTimeout(this.persist, 250);
   }
 
-  async send(key: string, deliver: (text: string, images: ImageContent[]) => Promise<void>, allowEmptyText = false) {
+  moveInput(from: string, to: string) {
+    if (from === to) return true;
+    const source = this.get(from);
+    if (!source.prompt.length && !hasAttachments(source)) return true;
+    const target = this.get(to);
+    if (target.prompt.length || hasAttachments(target) || target.sending) return false;
+    this.update(to, {
+      prompt: source.prompt,
+      images: source.images,
+      textAttachments: source.textAttachments
+    });
+    this.update(from, { prompt: [], images: [], textAttachments: [], attachmentNotice: "" });
+    return true;
+  }
+
+  async send(key: string, deliver: (text: string, images: ImageContent[], textAttachments: TextAttachment[]) => Promise<void>) {
     const draft = this.get(key);
     const message = promptMessage(draft.prompt);
-    if (draft.sending || draft.reading || (!allowEmptyText && !message.trim() && !draft.images.length)) return;
-    this.update(key, { prompt: EMPTY.prompt, images: [], sending: true, attachmentNotice: "" });
+    if (draft.sending || draft.reading || draft.readingText || (!message.trim() && !hasAttachments(draft))) return;
+    this.update(key, { prompt: [], images: [], textAttachments: [], sending: true, attachmentNotice: "" });
     try {
-      await deliver(message, draft.images);
+      await deliver(message, draft.images, draft.textAttachments);
     } catch (err) {
       const current = this.get(key);
       this.update(key, {
         prompt: joinDraftPrompts(draft.prompt, current.prompt),
-        images: [...draft.images, ...current.images]
+        images: [...draft.images, ...current.images],
+        textAttachments: [...draft.textAttachments, ...current.textAttachments]
       });
       throw err;
     } finally {

@@ -417,7 +417,7 @@ export function TurnList({
     }
   }, [searchJump, sessionKey, jumpToTurn, onSearchJumpConsumed]);
 
-  // Alt+ArrowUp / Alt+ArrowDown (⌥↑ / ⌥↓) jump between conversation turns (docs/design/03-pages.md §3.3)
+  // Alt+ArrowUp / Alt+ArrowDown (⌥↑ / ⌥↓) jump between conversation turns
   useEffect(() => {
     if (turns.length < 2) return;
     const onKeyDown = (e: KeyboardEvent) => {

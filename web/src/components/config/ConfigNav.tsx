@@ -1,4 +1,3 @@
-import type { Ref } from "preact";
 import { useId, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../../lib/i18n";
 import {
@@ -29,7 +28,6 @@ interface ConfigNavProps {
   activePanel: ConfigPanelId;
   onSelectPanel: (id: ConfigPanelId) => void;
   onBackToChat: () => void;
-  backButtonRef: Ref<HTMLButtonElement>;
   projectUntrusted?: boolean;
   mcpCount?: number;
 }
@@ -75,7 +73,6 @@ export function ConfigNav({
   activePanel,
   onSelectPanel,
   onBackToChat,
-  backButtonRef,
   projectUntrusted = false,
   mcpCount = 0
 }: ConfigNavProps) {
@@ -109,7 +106,7 @@ export function ConfigNav({
         if (choosing && e.key === "Escape") { e.preventDefault(); setChoosing(false); chooser.current?.focus(); }
       }}>
       <div class="cfg-nav-top">
-        <button ref={backButtonRef} type="button" class="cfg-back-btn" onClick={onBackToChat}>
+        <button type="button" class="cfg-back-btn" onClick={onBackToChat}>
           <ChevronLeftIcon size={14} />
           <span>{uiText("返回对话")}</span>
         </button>

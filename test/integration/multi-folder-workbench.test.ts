@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startPiWebServer, type StartedServer } from "../../src/daemon.js";
+import { STANDALONE_SCOPE_ID } from "../../src/shared/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_PI = path.resolve(__dirname, "../fixtures/fake-pi.mjs");
@@ -36,6 +37,54 @@ async function authenticate(server: StartedServer, projectId: string) {
 }
 
 describe("Multi-folder projects, persistence, FS browser & read-only workbench APIs", () => {
+  it("keeps chats without a project separate and restores native history after daemon restart", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-standalone-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+    const repo = path.join(tmp, "repo");
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, "project-only.txt"), "Registered workspace file");
+    const options = {
+      stateDir: path.join(tmp, "state"), agentDirOverride: path.join(tmp, "agent"),
+      piBin: FAKE_PI, preferredPort: 0, strictPort: true, idleTimeoutMs: 0, offline: true
+    };
+    const first = await startPiWebServer(options);
+    cleanups.push(first.stop);
+    const project = first.runtimes.registerProject(repo);
+    const headers = await authenticate(first, project.projectId);
+    const projectRoute = `${first.url}/api/projects/${STANDALONE_SCOPE_ID}`;
+    const opened = await fetch(`${projectRoute}/sessions/new`, { method: "POST", headers, body: "{}" });
+    expect(opened.status).toBe(200);
+    const { snapshot } = await opened.json();
+    const cwd = fs.realpathSync(path.join(options.stateDir, "standalone-workspace"));
+    expect(snapshot).toMatchObject({ projectId: STANDALONE_SCOPE_ID, cwd });
+    const chat = first.runtimes.getRuntime(snapshot.sessionKey)!;
+    await chat.sendPrompt({ message: "A separate chat without repository context" });
+    await vi.waitFor(() => expect(chat.getSnapshot().turns[0]?.status).toBe("completed"));
+
+    const listing = await fetch(`${first.url}/api/projects`, { headers }).then(result => result.json());
+    expect(listing.projects.map((entry: { projectId: string }) => entry.projectId)).toEqual([project.projectId]);
+    expect(listing.standalone).toMatchObject({ projectId: STANDALONE_SCOPE_ID, cwd });
+    expect(listing.sessionsByProject[project.projectId]).toEqual([]);
+    const [session] = listing.sessionsByProject[STANDALONE_SCOPE_ID];
+    expect(session).toMatchObject({ cwd, firstMessage: "A separate chat without repository context" });
+    expect(first.runtimes.getProjectFolder(STANDALONE_SCOPE_ID, project.defaultFolderId)).toBeUndefined();
+    expect(() => first.runtimes.addFolderToProject(STANDALONE_SCOPE_ID, repo)).toThrow("已登记的项目");
+    expect(() => first.runtimes.registerProject(cwd)).toThrow("由 Pi Studio 管理");
+    expect(first.runtimes.registerProject(cwd, true)?.projectId).toBe(STANDALONE_SCOPE_ID);
+
+    await first.stop();
+    const second = await startPiWebServer(options);
+    cleanups.push(second.stop);
+    expect(second.runtimes.getProjects().map(entry => entry.projectId)).toEqual([project.projectId]);
+    await expect(second.runtimes.resumeSession(project.projectId, session.sessionId)).rejects.toThrow();
+    const resumed = await second.runtimes.resumeSession(STANDALONE_SCOPE_ID, session.sessionId);
+    expect(resumed.getSnapshot()).toMatchObject({ cwd, sessionId: session.sessionId, projectId: STANDALONE_SCOPE_ID });
+    await second.runtimes.manageSession(STANDALONE_SCOPE_ID, session.folderId, session.sessionId, "active", "archive", session.fileName);
+    expect(second.runtimes.getSessionLibrary(STANDALONE_SCOPE_ID).archive[0]?.sessionId).toBe(session.sessionId);
+    await second.runtimes.manageSession(STANDALONE_SCOPE_ID, session.folderId, session.sessionId, "archive", "restore", session.fileName);
+    expect(second.runtimes.listSessionsForProject(STANDALONE_SCOPE_ID)[0]?.sessionId).toBe(session.sessionId);
+  });
+
   it("reopens the tab's unused draft only within its project and working folder", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-drafts-"));
     const folders = ["web", "cli", "other", "agent"].map((name) => path.join(tmp, name));

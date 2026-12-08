@@ -35,6 +35,7 @@ export type CommandPaletteDomain = "all" | "sessions" | "projects" | "files" | "
 export interface CommandPaletteProps {
   open: boolean;
   projects: RegisteredProject[];
+  standalone?: RegisteredProject;
   currentProjectId: string;
   effectiveProject?: RegisteredProject;
   activeSessionKey?: string;
@@ -114,6 +115,7 @@ function formatFileMention(file: WorkspaceIndexedFile, effectiveProject?: Regist
 export function CommandPalette({
   open,
   projects,
+  standalone,
   currentProjectId,
   effectiveProject,
   activeSessionKey,
@@ -208,20 +210,22 @@ export function CommandPalette({
     if (!open) return [];
     const results: PaletteItem[] = [];
     const pinnedSet = new Set(sessionUiState?.pinned ?? []);
-    const projectMap = new Map(projects.map((p) => [p.projectId, p]));
+    const scopes = standalone ? [...projects, standalone] : projects;
+    const projectMap = new Map(scopes.map((p) => [p.projectId, p]));
 
     const includeDomain = (d: Exclude<CommandPaletteDomain, "all">) => activeDomain === "all" || activeDomain === d;
 
     // 1. Sessions domain
     if (includeDomain("sessions")) {
       const sessionCandidates: PaletteItem[] = [];
-      for (const proj of projects) {
+      for (const proj of scopes) {
+        const scopeName = proj === standalone ? uiText("无项目会话") : proj.name;
         const list = sessionsByProject[proj.projectId] ?? [];
         for (const sess of list) {
           const title = (sess.name || sess.firstMessage || sess.sessionId).trim();
           const uiId = sessionUiStateId(proj.projectId, sess.filePath, sess.sessionId);
           const isPinned = uiId ? pinnedSet.has(uiId) : false;
-          const searchStr = `${title} ${sess.firstMessage} ${proj.name} ${sess.worktreeBranch ?? ""} ${sess.folderName ?? ""}`;
+          const searchStr = `${title} ${sess.firstMessage} ${scopeName} ${sess.worktreeBranch ?? ""} ${sess.folderName ?? ""}`;
           const baseScore = matchScore(searchStr, queryLower);
           if (baseScore <= 0) continue;
           const isCurrentProj = proj.projectId === currentProjectId;
@@ -229,7 +233,7 @@ export function CommandPalette({
             id: `sess:${proj.projectId}:${sess.filePath}`,
             domain: "sessions",
             title,
-            subtitle: sess.worktreeBranch ? `${proj.name} · ${sess.worktreeBranch}` : proj.name,
+            subtitle: sess.worktreeBranch ? `${scopeName} · ${sess.worktreeBranch}` : scopeName,
             badge: isPinned
               ? uiText("已置顶")
               : sess.activeStatus === "running"
@@ -362,7 +366,8 @@ export function CommandPalette({
         {
           id: "act:new-session",
           title: uiText("新建会话"),
-          subtitle: projectMap.get(currentProjectId)?.name || uiText("当前项目"),
+          subtitle: currentProjectId === standalone?.projectId ? uiText("无项目会话")
+            : projectMap.get(currentProjectId)?.name || uiText("当前项目"),
           shortcut: formatShortcutHint("new_session"),
           keywords: "new chat session 新建 会话 对话",
           run: () => {
@@ -532,6 +537,7 @@ export function CommandPalette({
     activeDomain,
     queryLower,
     projects,
+    standalone,
     currentProjectId,
     effectiveProject,
     activeSessionKey,

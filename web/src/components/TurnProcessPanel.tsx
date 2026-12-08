@@ -42,7 +42,7 @@ const DEFAULT_VISIBLE_STEPS = 5;
 /**
  * Signature visual component: Work Trace (工作轨迹)
  * Replaces the flat gray "调用 N 次工具" line with a color-coded activity sparkline
- * and a left vertical timeline spine (docs/design/03-pages.md §3.4).
+ * and a left vertical timeline spine.
  */
 export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, preservePosition }: TurnProcessPanelProps) {
   const isActive = liveStatus !== undefined;

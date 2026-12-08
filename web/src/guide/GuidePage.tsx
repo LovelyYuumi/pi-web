@@ -7,6 +7,7 @@ import {
 import {
   APPEARANCE_STORAGE_KEYS, applyAppearanceToDocument, readStoredAppearance, resolveColorScheme, writeStoredAppearance
 } from "../lib/appearance";
+import { useMacAppearance } from "../lib/use-mac-appearance";
 import { uiText, useLanguage } from "../lib/i18n";
 import { isMacPlatform, SHORTCUT_ITEMS } from "../lib/shortcuts";
 import { GUIDE_COPY, GUIDE_TOPICS } from "./content";
@@ -70,8 +71,9 @@ export function GuidePage() {
   const title = uiText("使用指南");
   const [route, setRoute] = useState(readRoute);
   const [appearance, setAppearance] = useState(readStoredAppearance);
-  const [osDark, setOsDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
-  const scheme = resolveColorScheme(appearance.theme, osDark);
+  const [browserDark, setBrowserDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  const macAppearance = useMacAppearance(true, appearance.theme === "macos");
+  const scheme = resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme);
   const [macKeys, setMacKeys] = useState(isMacPlatform);
   const [shortcutQuery, setShortcutQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -161,7 +163,7 @@ export function GuidePage() {
     };
     const changed = () => { setShortcutQuery(""); setRoute(readRoute()); };
     const system = matchMedia("(prefers-color-scheme: dark)");
-    const onSchemeChange = (event: MediaQueryListEvent) => setOsDark(event.matches);
+    const onSchemeChange = (event: MediaQueryListEvent) => setBrowserDark(event.matches);
     system.addEventListener("change", onSchemeChange);
     window.addEventListener("hashchange", changed);
     window.addEventListener("storage", synchronize);
@@ -187,7 +189,7 @@ export function GuidePage() {
   return <>
     <GuideTopbar active={active ? `#${active}` : "#home"}
       chapters={[{ href: "#home", title }, ...chapters.map(id => ({ href: `#${id}`, title: chapterTitle(id) }))]}
-      appearance={appearance} scheme={scheme} search={search} onNavigate={navigate}
+      appearance={appearance} scheme={scheme} canFollowMac={macAppearance?.supported === true} search={search} onNavigate={navigate}
       onSkipToContent={() => {
         const target = guideEntryTitle(route.entry) ?? heading.current;
         target?.focus({ preventScroll: true });

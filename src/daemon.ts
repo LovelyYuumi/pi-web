@@ -2,7 +2,7 @@ import { setupLocalComputerControls } from "./pi/computer-controls.js";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { openSync, realpathSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerShutdownSignals } from "./platform/process.js";
 import { resolvePiBinary } from "./pi/discovery.js";
@@ -72,6 +72,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
 
   const resolvedStateDir =
     options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
+  const standaloneStateDir = resolvedStateDir ?? options.stateDir;
 
   if (options.writeStateFiles !== false || options.agentDirOverride) await setupLocalComputerControls(options.agentDirOverride);
 
@@ -95,7 +96,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     agentDirOverride: options.agentDirOverride,
     offline: options.offline,
     approveMode: options.approveMode,
-    projectsFilePath: resolvedStateDir ? getProjectsStorePath(resolvedStateDir) : undefined
+    projectsFilePath: resolvedStateDir ? getProjectsStorePath(resolvedStateDir) : undefined,
+    standaloneWorkspaceDir: standaloneStateDir ? join(standaloneStateDir, "standalone-workspace") : undefined
   });
 
   let stopped = false;

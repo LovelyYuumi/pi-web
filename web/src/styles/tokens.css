@@ -1,7 +1,8 @@
 /*
  * Pi Studio Design Tokens v3
  * ------------------------------------------------
- * Canonical reference: docs/design/01-foundations.md & docs/design/mockups/tokens.css
+ * Canonical source of truth for every design token; components consume these
+ * variables only and never hardcode colors, spacing or radii.
  *
  * Axes:
  *   data-theme   = "light" | "dark" (unset = follow OS prefers-color-scheme)

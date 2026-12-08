@@ -2,7 +2,7 @@ import type { RefObject } from "preact";
 import { useEffect } from "preact/hooks";
 
 /**
- * Shared accessible menu behavior (docs/design/02-components.md §16 & 04-interactions.md §2.2-2.3):
+ * Shared accessible menu behavior for every role="menu" surface:
  * - ArrowDown / ArrowUp / Home / End navigation across enabled [role="menuitem"] elements
  * - Escape closes menu, stops immediate propagation, and restores focus to triggerRef
  * - Outside pointerdown closes menu cleanly

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { ComputerControlsStatus, DriverRevealResult } from "@shared/types";
+import type { ComputerControlsStatus, DesktopApprovalMode, DriverRevealResult } from "@shared/types";
 import { apiFetch } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { ConfigBlock, PathCopyChip, ToggleSwitch } from "./SettingControls";
 import { Select } from "../Select";
-import { GlobeIcon, MonitorIcon } from "../Icons";
+import { GlobeIcon, MonitorIcon, ShieldIcon } from "../Icons";
 
 type Capability = "browser" | "desktop";
 
@@ -15,7 +15,7 @@ const revealMessages: Record<DriverRevealResult["outcome"], string> = {
   "manager-unavailable": "无法打开文件管理器，可复制驱动路径。"
 };
 
-export function ComputerControlsPanel() {
+export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermissions: () => void }) {
   const [status, setStatus] = useState<ComputerControlsStatus>();
   const [saving, setSaving] = useState<Capability>();
   const [error, setError] = useState("");
@@ -78,19 +78,19 @@ export function ComputerControlsPanel() {
     void load();
     return () => { sequence.current++; browserProbe.current?.abort(); };
   }, [load]);
-  async function change(capability: Capability, enabled: boolean, channel?: ComputerControlsStatus["browserChannel"]) {
+  async function change(capability: Capability, update: { enabled?: boolean; channel?: ComputerControlsStatus["browserChannel"]; approval?: DesktopApprovalMode }) {
     if (saving) return;
     const version = ++sequence.current;
     setSaving(capability);
-    if (capability === "desktop") {
+    if (capability === "desktop" && update.enabled !== undefined) {
       setPermission("");
       setLocation(undefined);
       setRevealError("");
-    } else cancelBrowserTest();
+    } else if (capability === "browser") cancelBrowserTest();
     setError("");
     try {
       const next = await apiFetch<ComputerControlsStatus>("/api/computer-controls", {
-        method: "PUT", body: JSON.stringify({ capability, enabled, channel })
+        method: "PUT", body: JSON.stringify({ capability, ...update })
       });
       if (sequence.current === version) setStatus(next);
     } catch (e) {
@@ -102,8 +102,9 @@ export function ComputerControlsPanel() {
     : status.platform === "win32" ? "请保持桌面已登录并解锁。管理员窗口需要你亲自操作。"
     : status.display === "none" ? "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。"
     : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
-    : "使用当前 X11 桌面。首次控制窗口时，Pi Studio 会向你确认。";
+    : "使用当前 X11 桌面。";
   const opencli = status?.browserChannel === "opencli";
+  const desktopApproval = status?.desktopApproval ?? "ask";
   const revealLabel = status?.platform === "darwin" ? "在 Finder 显示 CuaDriver.app"
     : status?.platform === "win32" ? "在资源管理器中显示驱动"
     : status?.display === "none" ? "查看驱动路径" : "在文件管理器中显示驱动";
@@ -119,7 +120,7 @@ export function ComputerControlsPanel() {
       return <ConfigBlock key={key} icon={Icon} title={label}
         description={uiText(browser ? "在已登录的浏览器标签页中浏览、点击和填写表单。" : "查看应用窗口和屏幕，使用键盘与鼠标操作桌面应用。")}
         actions={<ToggleSwitch checked={!!enabled} ariaLabel={label} status={uiText(feedback)}
-          disabled={!status || !!saving || conflict} onChange={value => void change(key, value)} />}>
+          disabled={!status || !!saving || conflict} onChange={value => void change(key, { enabled: value })} />}>
         {status && (enabled || (browser && status.browserConflict) || (!browser && !status.driverInstalled)) &&
           <div class="computer-control-detail">
             {browser ? status.browserConflict ? uiText("同名 MCP 配置已被自定义。请在 MCP 服务中检查冲突。")
@@ -129,7 +130,7 @@ export function ComputerControlsPanel() {
                     ...(status.opencliAvailable || opencli ? [{ value: "opencli" as const, label: "OpenCLI · Browser Bridge" }] : []),
                     { value: "chrome", label: "Playwright · Chrome" }, { value: "msedge", label: "Playwright · Edge" }
                   ]}
-                  onChange={channel => void change("browser", true, channel)} /></div>
+                  onChange={channel => void change("browser", { enabled: true, channel })} /></div>
                 {uiText(opencli ? "在常用浏览器资料中启用 Browser Bridge。每个任务自动打开标签页，沿用该资料的网站登录态。" : "在常用浏览器中安装扩展。连接时直接点「允许」即可打开新标签页，沿用网站登录态。要操作已打开的页面，先勾选该标签页。")}{" "}
                 <a href={opencli ? "https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk" : "https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm"} target="_blank" rel="noopener noreferrer">{uiText(opencli ? "安装 OpenCLI 官方扩展" : "安装 Playwright 官方扩展")}</a>
                 <div class="computer-permission-check">
@@ -137,7 +138,20 @@ export function ComputerControlsPanel() {
                     {uiText(testing ? "取消连接测试" : "测试浏览器连接")}</button>
                   <span role="status">{uiText(testing ? (opencli ? "正在检查 Browser Bridge…" : "等待你在浏览器中允许连接…") : browserResult)}</span>
                 </div></>
-              : <>{uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
+              : <>{enabled && <div class="computer-approval-setting">
+                  <div class="computer-browser-choice">
+                    <label for="control-desktop-approval">{uiText("桌面操作审批")}</label>
+                    <Select id="control-desktop-approval" label={uiText("桌面操作审批")} value={desktopApproval}
+                      disabled={!!saving || conflict} options={[
+                        { value: "ask", label: uiText("按范围确认") },
+                        { value: "standard", label: uiText("标准模式自动允许") }
+                      ]} onChange={approval => void change("desktop", { approval })} />
+                  </div>
+                  <div>{uiText(desktopApproval === "standard"
+                    ? "自动允许标准会话查看窗口、截图及操作键鼠。系统权限仍由你授予。"
+                    : "同一桌面连接会记住已确认的窗口、整屏截图和前台键鼠权限。")}</div>
+                </div>}
+                {uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
                 {enabled && status.driverInstalled && <div class="computer-permission-check">
                   <button type="button" class="btn-secondary" disabled={checking} onClick={() => void checkPermissions()}>
                     {uiText(checking ? "正在检查…" : "检查系统权限")}
@@ -158,6 +172,11 @@ export function ComputerControlsPanel() {
           </div>}
       </ConfigBlock>;
     })}
+    <ConfigBlock icon={ShieldIcon} title={uiText("ACP 工具审批")}
+      description={uiText("Qoder、Antigravity 的工具审批可独立设置。为已接入的 ACP 工具选择「全部自动放行」。")}
+      actions={<button type="button" class="btn-secondary" onClick={onOpenAcpPermissions}>
+        {uiText("打开 ACP 权限设置")}
+      </button>} />
     {error && <div class="cfg-banner is-danger" role="alert"><span>{uiText(error)}</span>
       <button type="button" class="btn-secondary" onClick={() => void load()}>{uiText("重新读取")}</button></div>}
   </div>;

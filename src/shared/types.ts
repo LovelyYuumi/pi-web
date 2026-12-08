@@ -98,6 +98,7 @@ export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | 
   | "install_failed" | "check_failed" | "save_failed";
 
 export type BrowserConnection = "opencli" | "chrome" | "msedge";
+export type DesktopApprovalMode = "ask" | "standard";
 export type WebBrowserMode = BrowserConnection | "isolated";
 
 export interface DriverRevealResult {
@@ -112,6 +113,7 @@ export interface ComputerControlsStatus {
   browserConflict: boolean;
   desktopEnabled: boolean;
   desktopConflict: boolean;
+  desktopApproval: DesktopApprovalMode;
   driverInstalled: boolean;
   platform: string;
   display: "x11" | "wayland" | "none" | "native";
@@ -567,6 +569,10 @@ export interface ProjectFolder {
   addedAt: number;
   trustNotice?: ProjectTrustNotice;
 }
+
+// Reserved for routing local chats through the existing native session APIs.
+// Registered project IDs are shorter hashes derived from folders.
+export const STANDALONE_SCOPE_ID = "000000000000000000000001";
 
 export interface RegisteredProject {
   projectId: string;

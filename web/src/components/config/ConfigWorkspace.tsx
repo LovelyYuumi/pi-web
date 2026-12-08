@@ -3,6 +3,7 @@ import "../../styles/config-v3.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload, SafeModelInfo } from "@shared/types";
 import type { AppearancePrefs } from "../../lib/appearance";
+import type { MacAppearance } from "../../lib/use-mac-appearance";
 import { fetchMcpServers, fetchProjectTrustAudit } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { ImageGenerationSettings } from "../ImageGenerationSettings";
@@ -42,7 +43,8 @@ interface ConfigWorkspaceProps {
   onTuiTabChange?: (tab: "tui" | "keybindings" | "themes") => void;
   onClose: () => void;
   appearance: AppearancePrefs;
-  osDark: boolean;
+  browserDark: boolean;
+  macAppearance?: MacAppearance;
   quotas?: ProviderQuotasPayload | null;
   onRefreshQuotas?: (force?: boolean) => void;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
@@ -89,7 +91,8 @@ export function ConfigWorkspace({
   onTuiTabChange,
   onClose,
   appearance,
-  osDark,
+  browserDark,
+  macAppearance,
   quotas,
   onRefreshQuotas,
   onChangeAppearance,
@@ -107,9 +110,9 @@ export function ConfigWorkspace({
   lastConfigResource,
   onNotify
 }: ConfigWorkspaceProps) {
-  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (open) backButtonRef.current?.focus({ preventScroll: true });
+    if (open) workspaceRef.current?.focus({ preventScroll: true });
   }, [open]);
 
   const [internalScope, setInternalScope] = useState<ConfigScope>("global");
@@ -170,6 +173,7 @@ export function ConfigWorkspace({
   const clearReceipt = () => setReceipt(null);
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const [openAcpPermissions, setOpenAcpPermissions] = useState(false);
   useLayoutEffect(() => {
     if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
   }, [activePanel]);
@@ -238,7 +242,7 @@ export function ConfigWorkspace({
 
   return (
     <div class="config-ws-shell config-ws-host" hidden={!open}>
-      <div class="config-workspace" role="region" aria-label={uiText("Pi Studio 配置中心")}>
+      <div ref={workspaceRef} class="config-workspace" role="region" tabIndex={-1} aria-label={uiText("Pi Studio 配置中心")}>
       <ConfigNav
         activePanel={activePanel}
         onSelectPanel={(id) => {
@@ -246,7 +250,6 @@ export function ConfigWorkspace({
           setEditorMode("form");
         }}
         onBackToChat={onClose}
-        backButtonRef={backButtonRef}
         projectUntrusted={projectUntrusted}
         mcpCount={mcpCount}
       />
@@ -289,7 +292,8 @@ export function ConfigWorkspace({
                 {(activePanel === "appearance" || visitedPanels.has("appearance")) ? (
                   <AppearancePanel
                     appearance={appearance}
-                    osDark={osDark}
+                    browserDark={browserDark}
+                    macAppearance={macAppearance}
                     onChangeAppearance={onChangeAppearance}
                     onReplaceAppearance={onReplaceAppearance}
                     onUndoAppearance={onUndoAppearance}
@@ -417,11 +421,16 @@ export function ConfigWorkspace({
                     onTrustRequired={handleTrustRequired}
                     onOpenModels={() => onSelectPanel("models")}
                     onConfigSynced={() => onConfigSynced()}
+                    openAcpPermissions={openAcpPermissions && activePanel === "packages"}
+                    onAcpPermissionsOpened={() => setOpenAcpPermissions(false)}
                   />
                 ) : null}
               </div>
 
-              {activePanel === "computer-use" && <ComputerControlsPanel />}
+              {activePanel === "computer-use" && <ComputerControlsPanel onOpenAcpPermissions={() => {
+                setOpenAcpPermissions(true);
+                onSelectPanel("packages");
+              }} />}
 
               <div hidden={activePanel !== "mcp"}>
                 {(activePanel === "mcp" || visitedPanels.has("mcp")) ? (

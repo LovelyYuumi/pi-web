@@ -18,14 +18,9 @@ const MODE_ALIASES = {
 const KNOWN_ACP_PROVIDERS = new Set(["qoder-acp", "antigravity-acp", "gemini-acp"]);
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9._-]{0,119}$/;
 
-const PERMISSION_CONFIRM_RE =
-  /\b(permission|approve|approval|allow|authorize|tool|command|execute|run|edit|write|shell|bash|mcp)\b|(权限|授权|许可|工具|执行命令|确认执行|写入|修改文件)/i;
-const SELECT_POSITIVE_RE =
-  /\b(allow|approve|proceed|accept|permit|yes|grant|confirm)\b|(允许|同意|放行|批准|确认)/i;
-const SELECT_ALWAYS_RE =
-  /\b(always|session|persist|remember|all)\b|(总是|始终|全部|本会话|永久|记住)/i;
-const SELECT_NEGATIVE_RE =
-  /\b(deny|reject|decline|cancel|no|block|refuse|abort|stop)\b|(拒绝|取消|禁止|阻止)/i;
+const QODER_PERMISSION_TITLE = "Qoder · Tool permission";
+const ACP_OPTION_KIND = /\[(allow once|allow always|reject once|reject always)\]\s*$/i;
+const LEGACY_PERMISSION_TITLE = /^Allow [a-z][\w.-]* (?:on|for) \S|^(?:Antigravity requests permission|Tool permission)\b/i;
 
 export function normalizeAcpPermissionMode(value) {
   if (typeof value !== "string") return undefined;
@@ -165,40 +160,36 @@ export function toAntigravityMode(mode) {
 }
 
 /**
- * Classifies whether a Pi `extension_ui_request` (`confirm` or `select`) is an ACP tool-permission
- * prompt, returning safe approval/denial payloads so ANY current or future ACP agent works uniformly
- * without accidentally auto-answering login pickers, model choosers, or Pi's own permission guard.
+ * Recognizes Qoder's host-owned confirmation and the ACP option kinds surfaced by Antigravity.
+ * Unstructured extension choices stay interactive.
  */
-export function classifyAcpPermissionDialog(dialog) {
+export function classifyAcpPermissionDialog(dialog, providerId) {
   if (!dialog || typeof dialog !== "object") return null;
   const title = typeof dialog.title === "string" ? dialog.title : "";
   // Never intercept Pi Studio's own permission-guard high-risk prompts.
   if (title.startsWith("高危操作确认：")) return null;
 
   if (dialog.method === "confirm") {
-    const message = typeof dialog.message === "string" ? dialog.message : "";
-    if (!PERMISSION_CONFIRM_RE.test(`${title}\n${message}`)) return null;
+    if (title !== QODER_PERMISSION_TITLE || (providerId && providerId !== "qoder-acp")) return null;
     return {
       isPermission: true,
       approveResponse: { confirmed: true },
-      approveAlwaysResponse: { confirmed: true },
       denyResponse: { confirmed: false }
     };
   }
 
   if (dialog.method === "select" && Array.isArray(dialog.options) && dialog.options.length >= 2) {
     const options = dialog.options.filter((opt) => typeof opt === "string" && opt.trim().length > 0);
-    const positives = options.filter((opt) => SELECT_POSITIVE_RE.test(opt) && !SELECT_NEGATIVE_RE.test(opt));
-    const negatives = options.filter((opt) => SELECT_NEGATIVE_RE.test(opt));
-    if (positives.length === 0 || negatives.length === 0) return null;
-
-    const onceOpt = positives.find((opt) => !SELECT_ALWAYS_RE.test(opt)) ?? positives[0];
-    const alwaysOpt = positives.find((opt) => SELECT_ALWAYS_RE.test(opt)) ?? onceOpt;
-    const denyOpt = negatives.find((opt) => /\b(deny|reject|decline|block|refuse)\b|(拒绝|禁止)/i.test(opt)) ?? negatives[0];
+    const kinds = options.map(opt => ACP_OPTION_KIND.exec(opt)?.[1]?.toLowerCase());
+    const typed = kinds.every(Boolean);
+    if (!typed && !LEGACY_PERMISSION_TITLE.test(title)) return null;
+    const onceOpt = typed ? options[kinds.indexOf("allow once")] : options.find(opt => /^allow once$/i.test(opt.trim()));
+    const denyOpt = typed ? options[kinds.indexOf("reject once")] ?? options[kinds.indexOf("reject always")]
+      : options.find(opt => /^(deny|reject|decline)( once)?$/i.test(opt.trim()));
+    if (!onceOpt || !denyOpt) return null;
     return {
       isPermission: true,
       approveResponse: { value: onceOpt },
-      approveAlwaysResponse: { value: alwaysOpt },
       denyResponse: { value: denyOpt }
     };
   }

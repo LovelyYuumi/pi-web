@@ -18,10 +18,10 @@ export function toAntigravityMode(mode: unknown): "default" | "auto_edit" | "yol
 export interface ClassifiedAcpPermissionDialog {
   isPermission: true;
   approveResponse: ExtensionDialogResponsePayload;
-  approveAlwaysResponse: ExtensionDialogResponsePayload;
   denyResponse: ExtensionDialogResponsePayload;
 }
 
 export function classifyAcpPermissionDialog(
-  dialog: Pick<ExtensionDialogRequest, "method" | "title"> & { message?: string; options?: string[] }
+  dialog: Pick<ExtensionDialogRequest, "method" | "title"> & { message?: string; options?: string[] },
+  providerId?: string
 ): ClassifiedAcpPermissionDialog | null;

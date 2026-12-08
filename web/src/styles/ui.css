@@ -2,7 +2,7 @@
  * Pi Studio UI v3 — Canonical Primitives Stylesheet
  * -------------------------------------------------
  * Consumes ONLY semantic tokens from tokens.css.
- * Implements docs/design/02-components.md + modern-web-guidance (dialog, top-layer, focus).
+ * Implements modern-web-guidance patterns (dialog, top-layer, focus).
  */
 
 /* ---------- Utilities ---------- */

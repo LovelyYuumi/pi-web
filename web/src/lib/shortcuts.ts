@@ -1,6 +1,7 @@
 export type AppShortcutAction =
   | "command_palette"
   | "toggle_sidebar"
+  | "toggle_fullscreen"
   | "toggle_workbench"
   | "maximize_workbench"
   | "toggle_terminal"
@@ -40,6 +41,13 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
     label: "显示 / 隐藏左侧边栏",
     macKeys: ["⌘", "B"],
     otherKeys: ["Ctrl", "B"]
+  },
+  {
+    action: "toggle_fullscreen",
+    group: "布局导航",
+    label: "进入 / 退出网页全屏",
+    macKeys: ["⌥", "⌘", "↵"],
+    otherKeys: ["Ctrl", "Alt", "Enter"]
   },
   {
     action: "toggle_workbench",
@@ -166,6 +174,7 @@ export function matchAppShortcut(
   }
 
   if (e.altKey && !e.shiftKey) {
+    if (e.key === "Enter" && !isTerminal) return "toggle_fullscreen";
     if (code === "KeyB" || lower === "b") return "toggle_workbench";
     if (code === "KeyM" || lower === "m") return "maximize_workbench";
     if (code === "KeyN" || lower === "n") return "new_session";

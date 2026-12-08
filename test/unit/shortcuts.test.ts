@@ -135,4 +135,15 @@ describe("Keyboard shortcut matching & terminal focus guard", () => {
       )
     ).toBe("maximize_workbench");
   });
+
+  it("toggles fullscreen with the dedicated shortcut without capturing ordinary Enter or terminal input", () => {
+    const mac = { code: "Enter", key: "Enter", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false };
+    const other = { ...mac, metaKey: false, ctrlKey: true };
+    expect(matchAppShortcut(mac, { isMac: true })).toBe("toggle_fullscreen");
+    expect(matchAppShortcut(other, { isMac: false })).toBe("toggle_fullscreen");
+    expect(matchAppShortcut({ ...mac, altKey: false }, { isMac: true })).toBeNull();
+    expect(matchAppShortcut(other, { isMac: false, isInsideTerminal: true })).toBeNull();
+    expect(formatShortcutHint("toggle_fullscreen", true)).toBe("⌥⌘↵");
+    expect(formatShortcutHint("toggle_fullscreen", false)).toBe("Ctrl+Alt+Enter");
+  });
 });

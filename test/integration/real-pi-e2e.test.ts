@@ -188,7 +188,9 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     });
   });
   const { id } = chat.getSnapshot().pendingDialogs[0]!;
-  chat.respondExtensionDialog(id, { confirmed: true, acpRemember: "always" });
+  expect(chat.respondExtensionDialog(id, { confirmed: false, acpRemember: "always" })).toBe(false);
+  expect(chat.getSnapshot().pendingDialogs[0]?.id).toBe(id);
+  expect(chat.respondExtensionDialog(id, { confirmed: true, acpRemember: "always" })).toBe(true);
   await vi.waitFor(() => {
     const turns = chat.getSnapshot().turns;
     expect(turns).toHaveLength(1);

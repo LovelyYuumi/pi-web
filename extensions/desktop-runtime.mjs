@@ -7,11 +7,18 @@ const require = createRequire(import.meta.url);
 export function desktopPreferencesPath(agentDir) {
   return join(agentDir, "pi-studio", "computer-use.json");
 }
-export function desktopRevision(agentDir) {
+export function desktopAccess(agentDir) {
   try {
     const settings = JSON.parse(readFileSync(desktopPreferencesPath(agentDir), "utf8"));
-    return settings.enabled === true ? settings.revision ?? "legacy" : undefined;
+    if (settings.enabled !== true) return undefined;
+    return {
+      revision: typeof settings.revision === "string" ? settings.revision : "legacy",
+      approval: settings.approval === "standard" ? "standard" : "ask"
+    };
   } catch { return undefined; }
+}
+export function desktopRevision(agentDir) {
+  return desktopAccess(agentDir)?.revision;
 }
 export function desktopEnabled(agentDir) {
   return Boolean(desktopRevision(agentDir));

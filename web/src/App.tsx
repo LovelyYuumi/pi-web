@@ -2,7 +2,7 @@ import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { sessionUiStateId } from "@shared/types";
+import { sessionUiStateId, STANDALONE_SCOPE_ID } from "@shared/types";
 import type {
   ConfigScope,
   ExtensionDialogResponsePayload,
@@ -83,6 +83,7 @@ import {
   writeStoredAppearance
 } from "./lib/appearance";
 import { applyAppearanceProfile, isAppearanceProfileApplied, sameAppearance } from "./lib/appearance-profiles";
+import { useMacAppearance } from "./lib/use-mac-appearance";
 import {
   ApiError,
   abortSession,
@@ -242,7 +243,7 @@ function readStoredTerminalDock(): TerminalDockMode {
   return "pinned";
 }
 
-function readOsDarkPreference(): boolean {
+function readBrowserDarkPreference(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
@@ -300,6 +301,8 @@ export function App() {
   const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
   const [authError, setAuthError] = useState<string | undefined>();
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
+  const [standalone, setStandalone] = useState<RegisteredProject>();
+  const sessionScopes = useMemo(() => standalone ? [...projects, standalone] : projects, [projects, standalone]);
   const [currentProjectId, setCurrentProjectId] = useState<string>(
     () => initialRoute.projectId ?? lastChatRouteRef.current?.projectId ?? ""
   );
@@ -423,7 +426,8 @@ export function App() {
   const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
   const [previousAppearance, setPreviousAppearance] = useState<AppearancePrefs>();
-  const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
+  const [browserDark, setBrowserDark] = useState<boolean>(() => readBrowserDarkPreference());
+  const macAppearance = useMacAppearance(authState === "authenticated", appearance.theme === "macos");
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
@@ -607,6 +611,31 @@ export function App() {
     [scheduleToastDismiss]
   );
 
+  const [pageFullscreen, setPageFullscreen] = useState(() => document.fullscreenElement === document.documentElement);
+  useEffect(() => {
+    const syncFullscreen = () => setPageFullscreen(document.fullscreenElement === document.documentElement);
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    syncFullscreen();
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    const root = document.documentElement;
+    try {
+      if (document.fullscreenElement === root) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (document.fullscreenEnabled && typeof root.requestFullscreen === "function") {
+        await root.requestFullscreen({ navigationUI: "hide" });
+        return;
+      }
+    } catch {
+      // Browser policies or window state can prevent a fullscreen transition.
+    }
+    pushToast(uiText("无法切换网页全屏，可使用浏览器菜单中的全屏功能。"), "error");
+  }, [pushToast]);
+
   const notifiedStudioVersion = useRef<string>();
   const notifyStudioUpdate = useCallback((version: string) => {
     if (document.hidden || document.querySelector("dialog[open]") || notifiedStudioVersion.current === version) return;
@@ -700,7 +729,8 @@ export function App() {
       document.title = extensionTitle;
       return;
     }
-    const projName = currentProjectForTitle?.name || snapshot?.projectName;
+    const projName = snapshot?.projectId === STANDALONE_SCOPE_ID
+      ? uiText("无项目会话") : currentProjectForTitle?.name || snapshot?.projectName;
     const sessName = snapshot?.sessionName;
     if (sessName && projName) {
       document.title = `${sessName} · ${projName} — Pi Studio`;
@@ -709,11 +739,11 @@ export function App() {
     } else {
       document.title = uiText("Pi Studio · 本地工作台");
     }
-  }, [language, automationsOpen, extensionTitle, currentProjectForTitle?.name, snapshot?.projectName, snapshot?.sessionName]);
+  }, [language, automationsOpen, extensionTitle, currentProjectForTitle?.name, snapshot?.projectId, snapshot?.projectName, snapshot?.sessionName]);
 
   useLayoutEffect(() => {
-    applyAppearanceToDocument(appearance, resolveColorScheme(appearance.theme, osDark));
-  }, [appearance, osDark]);
+    applyAppearanceToDocument(appearance, resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme));
+  }, [appearance, browserDark, macAppearance?.scheme]);
 
   useEffect(() => {
     const storageKeySet = new Set<string>(APPEARANCE_STORAGE_KEYS);
@@ -729,7 +759,7 @@ export function App() {
         ? window.matchMedia("(prefers-color-scheme: dark)")
         : null;
     const onMqChange = (e: MediaQueryListEvent) => {
-      setOsDark(e.matches);
+      setBrowserDark(e.matches);
     };
     mq?.addEventListener("change", onMqChange);
 
@@ -759,7 +789,7 @@ export function App() {
     setPreviousAppearance(undefined);
   } : undefined;
 
-  const resolvedTheme = resolveColorScheme(appearance.theme, osDark);
+  const resolvedTheme = resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme);
 
   useEffect(() => {
     if (!workbenchOpen || phoneLayout || workspaceView !== "chat") {
@@ -804,6 +834,15 @@ export function App() {
     phoneWorkbenchShown.current = shown;
   }, [phoneLayout, workbenchOpen]);
 
+  const toggleQuickTheme = useCallback(() => {
+    setAppearance((prev) => {
+      const nextTheme = computeQuickThemeToggle(prev.theme, browserDark, macAppearance?.scheme);
+      const next: AppearancePrefs = { ...prev, theme: nextTheme };
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, [browserDark, macAppearance?.scheme]);
+
   // Global keyboard shortcuts (Cmd+B sidebar, Opt+Cmd+B / Cmd+\ workbench, Cmd+J / Ctrl+` terminal, Cmd+K search, Opt+Cmd+N new, Cmd+, settings, Opt+Cmd+T theme, Cmd+/ shortcuts)
   useLayoutEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -829,6 +868,8 @@ export function App() {
         setCommandPaletteOpen((v) => !v);
       } else if (action === "toggle_sidebar") {
         toggleSidebar();
+      } else if (action === "toggle_fullscreen") {
+        if (!e.repeat) void toggleFullscreen();
       } else if (action === "toggle_workbench") {
         if (!workbenchOpen || confirmDiscardWorkbenchEdits()) setWorkbenchOpen(!workbenchOpen);
       } else if (action === "maximize_workbench") {
@@ -863,16 +904,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, toggleSidebar, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel, closeConfigPanel]);
-
-  const toggleQuickTheme = useCallback(() => {
-    setAppearance((prev) => {
-      const nextTheme = computeQuickThemeToggle(prev.theme, osDark);
-      const next: AppearancePrefs = { ...prev, theme: nextTheme };
-      writeStoredAppearance(next);
-      return next;
-    });
-  }, [osDark]);
+  }, [phoneLayout, setWorkbenchOpen, toggleSidebar, toggleFullscreen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, sessionScopes, toggleQuickTheme, workspaceView, configPanel, closeConfigPanel]);
 
   const workbenchDirtyRef = useRef(false);
   const handleWorkbenchDirtyChange = useCallback((dirty: boolean) => {
@@ -893,6 +925,7 @@ export function App() {
     try {
       const res = await fetchProjects();
       setProjects(res.projects);
+      setStandalone(res.standalone);
       if (res.sessionsByProject) {
         setSessionsByProject(res.sessionsByProject);
       }
@@ -1014,10 +1047,12 @@ export function App() {
     async (preferredProjectId?: string, preferredSession?: string) => {
       const res = await fetchProjects();
       setProjects(res.projects);
+      setStandalone(res.standalone);
       if (res.sessionsByProject) {
         setSessionsByProject(res.sessionsByProject);
       }
-      const target = res.projects.find(project => project.projectId === preferredProjectId) ?? res.projects[0];
+      const target = preferredProjectId === STANDALONE_SCOPE_ID ? res.standalone ?? res.projects[0]
+        : res.projects.find(project => project.projectId === preferredProjectId) ?? res.projects[0] ?? res.standalone;
       if (!target) {
         setCurrentProjectId("");
         setSnapshot(null);
@@ -1460,13 +1495,15 @@ export function App() {
     projectId: string,
     open: () => Promise<{ snapshot: SessionSnapshot }>,
     errorMessage: string,
-    hit?: SessionTextMatch
+    hit?: SessionTextMatch,
+    beforeShow?: (next: SessionSnapshot) => void
   ) => {
     if (projectId !== currentProjectId && !confirmDiscardWorkbenchEdits()) return;
     const seq = ++navigationSeqRef.current;
     try {
       const { snapshot: next } = await open();
       if (seq !== navigationSeqRef.current) return;
+      beforeShow?.(next);
       hashSyncModeRef.current = "push";
       showSession(next);
       if (hit) {
@@ -1492,17 +1529,18 @@ export function App() {
       returnToConversation();
       return;
     }
-    const project = projects.find(item => item.projectId === projectId);
+    const project = sessionScopes.find(item => item.projectId === projectId);
     if (project) return navigateToSession(projectId, () => openProjectForTab(project), uiText("打开项目失败"));
   };
 
-  const handleNewSession = (projectId = currentProjectId, folderId?: string) => {
-    const project = projects.find((p) => p.projectId === projectId);
+  const handleNewSession = async (projectId = currentProjectId, folderId?: string, moveInput?: (target: SessionSnapshot) => void) => {
+    const project = sessionScopes.find((p) => p.projectId === projectId);
     if (!project) return;
     setWorkbenchMaximized(false);
     const cwd = folderId ? project.folders.find((f) => f.folderId === folderId)?.path : project.cwd;
     const previous = unfinishedByFolder.current.get(JSON.stringify([projectId, cwd]));
-    return navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"));
+    await navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"),
+      undefined, moveInput);
   };
 
   const [searchJump, setSearchJump] = useState<{ sessionKey: string; turnId: string } | null>(null);
@@ -1686,7 +1724,7 @@ export function App() {
       setArchiveProjectId("");
     }
     if (currentProjectId === projectId) {
-      const nextProject = remaining[0];
+      const nextProject = remaining[0] ?? standalone;
       if (nextProject) {
         await handleSelectProject(nextProject.projectId);
       } else {
@@ -1931,7 +1969,7 @@ export function App() {
   };
 
   const effectiveWorkbenchProject: RegisteredProject | undefined = useMemo(() => {
-    const base = projects.find((p) => p.projectId === currentProjectId);
+    const base = sessionScopes.find((p) => p.projectId === currentProjectId);
     if (!base) return undefined;
     if (!snapshot?.worktree) return base;
     return {
@@ -1947,7 +1985,7 @@ export function App() {
         }
       ]
     };
-  }, [projects, currentProjectId, snapshot?.worktree]);
+  }, [sessionScopes, currentProjectId, snapshot?.worktree]);
 
   const sessionCwd = snapshot?.cwd;
   const openFileInWorkbench = useCallback(
@@ -2286,7 +2324,7 @@ export function App() {
         setWbRouteState({});
       }
 
-      const targetProj = route.projectId ? projects.find((p) => p.projectId === route.projectId) : undefined;
+      const targetProj = route.projectId ? sessionScopes.find((p) => p.projectId === route.projectId) : undefined;
       const projectChanged = Boolean(targetProj && targetProj.projectId !== currentProjectId);
       const sessionChanged = Boolean(
         route.session &&
@@ -2361,6 +2399,7 @@ export function App() {
   }, [
     authState,
     projects,
+    sessionScopes,
     sessionsByProject,
     currentProjectId,
     workbenchOpen,
@@ -2553,7 +2592,8 @@ export function App() {
             onTuiTabChange={setConfigTuiTab}
             onClose={closeConfigPanel}
             appearance={appearance}
-            osDark={osDark}
+            browserDark={browserDark}
+            macAppearance={macAppearance}
             quotas={quotas}
             onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
             onChangeAppearance={updateAppearance}
@@ -2653,7 +2693,7 @@ export function App() {
     return undefined;
   })();
   const archiveProject = archiveProjectId
-    ? projects.find((p) => p.projectId === archiveProjectId)
+    ? sessionScopes.find((p) => p.projectId === archiveProjectId)
     : undefined;
   const shellClasses = [
     "app-shell",
@@ -2673,6 +2713,7 @@ export function App() {
         drawer={sidebarIsDrawer}
         open={sidebarOpen}
         projects={projects}
+        standalone={standalone}
         currentProjectId={currentProjectId}
         sessionsByProject={sessionsByProject}
         activeSessionKey={snapshot.sessionKey}
@@ -2699,6 +2740,8 @@ export function App() {
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
+        pageFullscreen={pageFullscreen}
+        onToggleFullscreen={toggleFullscreen}
         versionControl={<StudioVersion onUpdateAvailable={notifyStudioUpdate} onInstall={handleInstallStudioUpdate} />}
         onOpenAutomations={openScheduledTasks}
         automationsOpen={automationsOpen}
@@ -2982,13 +3025,13 @@ export function App() {
           key={snapshot.sessionKey}
           sessionKey={snapshot.sessionKey}
           scrollToBottomSeq={sendScrollSeq}
-          projectName={currentProject?.name || snapshot.projectName}
+          projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
           projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
           emptySlot={showModelOnboarding ? (
             <ModelOnboardingStage
-              projectName={currentProject?.name || snapshot.projectName}
+              projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
               quotas={quotas}
               onModelsReady={handleOnboardingModelsReady}
               onDismiss={dismissOnboarding}
@@ -3022,6 +3065,11 @@ export function App() {
 
         <Composer
           project={effectiveWorkbenchProject}
+          sessionScopeId={snapshot.projectId}
+          scopeOptions={standalone && !snapshot.turns.length && !snapshot.isStreaming && !snapshot.tuiTerminalId
+            ? [...projects.map(project => ({ value: project.projectId, label: project.name })),
+               { value: standalone.projectId, label: uiText("不绑定项目") }] : undefined}
+          onChangeDraftScope={(projectId, moveInput) => handleNewSession(projectId, undefined, moveInput)}
           sessionFile={snapshot.sessionFile}
           cwd={snapshot.cwd}
           sessionKey={snapshot.sessionKey}
@@ -3269,7 +3317,7 @@ export function App() {
             onPinTerminal={openTerminalPinned}
             onTerminalTabActiveChange={setWbTerminalActive}
             onTerminalSlotRectChange={setTerminalSlotRect}
-            onManageProject={(proj) =>
+            onManageProject={snapshot.projectId === STANDALONE_SCOPE_ID ? undefined : (proj) =>
               setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
             }
             onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
@@ -3424,7 +3472,8 @@ export function App() {
         onTuiTabChange={setConfigTuiTab}
         onClose={closeConfigPanel}
         appearance={appearance}
-        osDark={osDark}
+        browserDark={browserDark}
+        macAppearance={macAppearance}
         quotas={quotas}
         onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
         onChangeAppearance={updateAppearance}
@@ -3457,6 +3506,7 @@ export function App() {
       <CommandPalette
         open={commandPaletteOpen}
         projects={projects}
+        standalone={standalone}
         currentProjectId={currentProjectId}
         effectiveProject={effectiveWorkbenchProject}
         activeSessionKey={snapshot?.sessionKey}

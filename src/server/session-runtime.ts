@@ -1588,18 +1588,21 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
       if (dialog.method === "confirm" || dialog.method === "select") {
         const activeProvider = this.model?.provider?.trim().toLowerCase();
-        if (activeProvider && isAcpProviderId(activeProvider)) {
-          const classified = classifyAcpPermissionDialog(dialog);
+        const fromAntigravityPermissionTool = dialog.method === "select" &&
+          (activeProvider === "antigravity-acp" || activeProvider === "gemini-acp") &&
+          this.aggregator.getActiveTurn()?.toolCalls.some(call =>
+            call.toolName === "antigravity_acp_permission" && call.status === "running");
+        if (activeProvider && isAcpProviderId(activeProvider) && (dialog.method === "confirm" || fromAntigravityPermissionTool)) {
+          const classified = classifyAcpPermissionDialog(dialog, activeProvider);
           if (classified) {
-            const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
-            const resolvedMode = forcedReadOnly
-              ? "ask"
-              : resolveAcpPermissionMode(resolveAgentDir(this.options.agentDir), activeProvider);
-            if (!forcedReadOnly && (this.acpSessionAutoApprove.has(activeProvider) || resolvedMode === "allow_all")) {
+            const blocked = this.isToolGuardEnforced() || process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
+            const automatic = !blocked && (this.acpSessionAutoApprove.has(activeProvider) ||
+              resolveAcpPermissionMode(resolveAgentDir(this.options.agentDir), activeProvider) === "allow_all");
+            if (blocked || automatic) {
               this.rpc?.sendExtensionUIResponse({
                 type: "extension_ui_response",
                 id: dialog.id,
-                ...classified.approveAlwaysResponse
+                ...(blocked ? classified.denyResponse : classified.approveResponse)
               });
               return;
             }
@@ -2381,34 +2384,22 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     let normalizedResponse: ExtensionDialogResponsePayload = response;
     if ("acpRemember" in response && (response.acpRemember === "session" || response.acpRemember === "always")) {
-      const remember = response.acpRemember;
-      const acpProvider =
-        (dialog.method === "confirm" || dialog.method === "select") ? dialog.acpPermission?.provider : undefined;
-      const classified =
-        (dialog.method === "confirm" || dialog.method === "select") ? classifyAcpPermissionDialog(dialog) : null;
-      if (acpProvider && classified && process.env.PI_STUDIO_FORCE_READ_ONLY !== "1") {
-        if (remember === "session") {
-          this.acpSessionAutoApprove.add(acpProvider);
-        } else {
-          try {
-            writeAcpPermissions(resolveAgentDir(this.options.agentDir), {
-              providerId: acpProvider,
-              mode: "allow_all"
-            });
-          } catch {
-            this.acpSessionAutoApprove.add(acpProvider);
-          }
+      if (dialog.method !== "confirm" && dialog.method !== "select") return false;
+      const provider = dialog.acpPermission?.provider;
+      const classified = provider && classifyAcpPermissionDialog(dialog, provider);
+      if (!provider || !classified || this.isToolGuardEnforced() || process.env.PI_STUDIO_FORCE_READ_ONLY === "1") return false;
+      if ("confirmed" in response && response.confirmed !== true) return false;
+      if ("value" in response) return false;
+      if (response.acpRemember === "session") {
+        this.acpSessionAutoApprove.add(provider);
+      } else {
+        try {
+          writeAcpPermissions(resolveAgentDir(this.options.agentDir), { providerId: provider, mode: "allow_all" });
+        } catch (error) {
+          throw new Error("保存 ACP 权限设置失败", { cause: error });
         }
       }
-      if ("confirmed" in response && typeof response.confirmed === "boolean") {
-        normalizedResponse = { confirmed: response.confirmed };
-      } else if ("value" in response && typeof response.value === "string") {
-        normalizedResponse = { value: response.value };
-      } else if (classified) {
-        normalizedResponse = classified.approveAlwaysResponse;
-      } else {
-        return false;
-      }
+      normalizedResponse = classified.approveResponse;
     }
     if (dialog.method === "ask_question" && !("cancelled" in normalizedResponse && normalizedResponse.cancelled)) {
       if (!("value" in normalizedResponse) || typeof normalizedResponse.value !== "string") return false;

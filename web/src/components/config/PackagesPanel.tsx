@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import type {
   ConfigScope,
   PackageEntryInfo,
@@ -33,6 +33,8 @@ interface PackagesPanelProps {
   onTrustRequired?: () => void;
   onOpenModels: () => void;
   onConfigSynced: () => void;
+  openAcpPermissions?: boolean;
+  onAcpPermissionsOpened?: () => void;
 }
 
 const RESOURCE_KINDS: ReadonlyArray<{ key: keyof PackageResourceFilters; label: string }> = [
@@ -51,7 +53,9 @@ export function PackagesPanel({
   onNotify,
   onTrustRequired,
   onOpenModels,
-  onConfigSynced
+  onConfigSynced,
+  openAcpPermissions,
+  onAcpPermissionsOpened
 }: PackagesPanelProps) {
   const [data, setData] = useState<PackagesOverviewPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -64,6 +68,18 @@ export function PackagesPanel({
   const [registryLoading, setRegistryLoading] = useState(false);
   const [showThirdParty, setShowThirdParty] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+
+  useLayoutEffect(() => {
+    if (!openAcpPermissions) return;
+    if (!showThirdParty) {
+      setShowThirdParty(true);
+      return;
+    }
+    const heading = document.getElementById("acp-universal-permissions");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+    onAcpPermissionsOpened?.();
+  }, [openAcpPermissions, showThirdParty, onAcpPermissionsOpened]);
 
   const load = useCallback(async () => {
     setLoading(true);

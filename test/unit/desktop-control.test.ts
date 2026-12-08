@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,13 +22,16 @@ afterEach(() => { vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true
 function fixture() {
   const tools = new Map();
   const hooks = new Map();
+  const events = new EventEmitter();
+  let mode: "standard" | "read-only" | "ask-risky" | undefined = "standard";
+  events.on("pi-studio:read-permission-mode", (reply) => reply(mode));
   computerUse({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool),
-    on: (event: string, fn: unknown) => hooks.set(event, fn), getActiveTools: () => [...tools.keys()], events: { on: vi.fn() } });
+    on: (event: string, fn: unknown) => hooks.set(event, fn), getActiveTools: () => [...tools.keys()], events });
   const confirm = vi.fn(async () => true);
   const invoke = (name: string, args: unknown) =>
     tools.get("desktop_" + name).execute("call", args, new AbortController().signal, undefined,
       { hasUI: true, ui: { confirm }, model: { input: ["text", "image"] } });
-  return { invoke, confirm, stop: () => hooks.get("session_shutdown")() };
+  return { invoke, confirm, setMode: (next: typeof mode) => { mode = next; }, stop: () => hooks.get("session_shutdown")() };
 }
 let hasDriver = false;
 try { desktopDriver(); hasDriver = true; } catch { /* --omit=optional or unsupported architecture */ }
@@ -53,5 +57,42 @@ it.skipIf(!hasDriver)("does not collect a screenshot if the user declines the de
     f.confirm.mockResolvedValue(false);
     await expect(f.invoke("get_desktop_state", {})).rejects.toThrow("declined");
     expect(callTool).not.toHaveBeenCalled();
+  } finally { await f.stop(); }
+});
+
+it.skipIf(!hasDriver)("remembers grants per window and for full-screen capture within a desktop connection", async () => {
+  const f = fixture();
+  const first = { pid: 123, window_id: 42 };
+  const second = { pid: 456, window_id: 84 };
+  try {
+    for (const window of [first, second, first]) await f.invoke("get_window_state", window);
+    await f.invoke("get_desktop_state", {});
+    await f.invoke("get_desktop_state", {});
+    expect(f.confirm).toHaveBeenCalledTimes(4);
+  } finally { await f.stop(); }
+});
+
+it.skipIf(!hasDriver)("auto-approves only Standard sessions and revokes authorization after a change", async () => {
+  prepareDesktop(dir, undefined, "standard");
+  const f = fixture();
+  const first = { pid: 123, window_id: 42 };
+  const second = { pid: 456, window_id: 84 };
+  try {
+    await f.invoke("get_window_state", first);
+    await f.invoke("get_desktop_state", {});
+    await f.invoke("check_permissions", { prompt: true });
+    await expect(f.invoke("click", { ...second, x: 5, y: 5 })).rejects.toThrow("Read the current");
+    expect(f.confirm).not.toHaveBeenCalled();
+
+    f.setMode("read-only");
+    await expect(f.invoke("get_desktop_state", {})).rejects.toThrow("disabled");
+    f.setMode(undefined);
+    await f.invoke("get_window_state", first);
+    expect(f.confirm).toHaveBeenCalledTimes(2);
+
+    f.setMode("standard");
+    prepareDesktop(dir, undefined, "ask");
+    await f.invoke("get_window_state", first);
+    expect(f.confirm).toHaveBeenCalledTimes(4);
   } finally { await f.stop(); }
 });

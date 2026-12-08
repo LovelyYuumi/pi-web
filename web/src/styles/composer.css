@@ -2,6 +2,15 @@
   container: composer / inline-size;
 }
 
+.composer-scope-picker {
+  display: flex;
+  margin-block-end: var(--space-2);
+}
+
+.composer-scope-picker .studio-select {
+  max-inline-size: 100%;
+}
+
 .composer-inner .composer-box {
   gap: 10px;
   padding: 13px 15px 10px;

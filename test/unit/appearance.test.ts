@@ -37,6 +37,20 @@ function createMemoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe("appearance helpers", () => {
+  it("keeps a macOS theme source distinct from the browser preference through storage and profiles", () => {
+    const prefs = { ...DEFAULT_APPEARANCE, theme: "macos" as const };
+    expect(resolveColorScheme("macos", false, "dark")).toBe("dark");
+    expect(resolveColorScheme("macos", true, "light")).toBe("light");
+    expect(resolveColorScheme("macos", true, null)).toBe("dark");
+    expect(resolveColorScheme("system", false, "dark")).toBe("light");
+    expect(computeQuickThemeToggle("macos", false, "light")).toBe("dark");
+    expect(computeQuickThemeToggle("macos", false, "dark")).toBe("light");
+    const storage = createMemoryStorage();
+    writeStoredAppearance(prefs, storage);
+    expect(readStoredAppearance(storage).theme).toBe("macos");
+    expect(parseAppearance(serializeAppearance(prefs))?.theme).toBe("macos");
+  });
+
   it("derives which presets still match after overlapping presets, reload, and manual edits", () => {
     const [reading, codeReview, highContrast] = BUILTIN_PROFILES;
     const matched = (prefs: typeof DEFAULT_APPEARANCE) => BUILTIN_PROFILES

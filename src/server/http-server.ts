@@ -34,6 +34,7 @@ import { computerControlsStatus, desktopDisplay, prepareBrowser, prepareDesktop,
 import { WebToolsManager } from "../pi/web-tools.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
+import { readMacAppearance } from "./macos-appearance.js";
 import {
   deleteCustomProvider,
   readCustomProvidersSafe,
@@ -743,6 +744,11 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/platform/appearance" && method === "GET") {
+      sendJson(res, 200, await readMacAppearance());
+      return;
+    }
+
     if (path === "/api/sessions/ui-state" && method === "GET") {
       sendJson(res, 200, this.options.runtimes.getSessionUiState());
       return;
@@ -1189,23 +1195,28 @@ export class PiWebHttpServer {
     if (path === "/api/computer-controls" && (method === "GET" || method === "PUT")) {
       const dir = resolveAgentDir(this.options.runtimes.options.agentDirOverride);
       if (method === "PUT") {
-        const { capability, enabled, channel } = await readJsonBody(req);
-        if ((capability !== "browser" && capability !== "desktop") || typeof enabled !== "boolean" ||
-            (channel !== undefined && (capability !== "browser" || (channel !== "opencli" && channel !== "chrome" && channel !== "msedge")))) {
+        const { capability, enabled, channel, approval } = await readJsonBody(req);
+        const browserChange = capability === "browser" && typeof enabled === "boolean" && approval === undefined &&
+          (channel === undefined || channel === "opencli" || channel === "chrome" || channel === "msedge");
+        const desktopChange = capability === "desktop" && channel === undefined &&
+          (enabled === undefined || typeof enabled === "boolean") &&
+          (approval === undefined || approval === "ask" || approval === "standard") &&
+          (enabled !== undefined || approval !== undefined);
+        if (!browserChange && !desktopChange) {
           sendJson(res, 400, { error: "Invalid computer control preference" });
           return;
         }
         try {
-          if (capability === "browser") {
+          if (browserChange) {
             this.configWatcher.markInternalWrite("mcp");
             prepareBrowser(dir, enabled, channel);
           }
-          else prepareDesktop(dir, enabled);
+          else if (desktopChange) prepareDesktop(dir, enabled, approval);
         } catch {
           sendJson(res, 409, { error: "无法保存。请检查当前 Pi 配置的冲突或写入权限。" });
           return;
         }
-        await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        if (enabled !== undefined) await this.options.runtimes.refreshAfterAuthOrModelsChange();
       }
       sendJson(res, 200, computerControlsStatus(dir));
       return;
@@ -1458,12 +1469,13 @@ export class PiWebHttpServer {
 
     if (path === "/api/projects" && method === "GET") {
       const projects = this.options.runtimes.getProjects();
+      const standalone = this.options.runtimes.getStandaloneScope();
       if (url.searchParams.get("includeSessions") === "0") {
-        sendJson(res, 200, { projects });
+        sendJson(res, 200, { projects, standalone });
         return;
       }
       const sessionsByProject: Record<string, HistoricalSessionMeta[]> = {};
-      for (const p of projects) {
+      for (const p of standalone ? [...projects, standalone] : projects) {
         try {
           sessionsByProject[p.projectId] = this.options.runtimes.listSessionsForProject(p.projectId);
         } catch {
@@ -1472,6 +1484,7 @@ export class PiWebHttpServer {
       }
       sendJson(res, 200, {
         projects,
+        standalone,
         activeSessions: this.options.runtimes.getActiveSummaries(),
         sessionsByProject
       });
@@ -2543,12 +2556,16 @@ export class PiWebHttpServer {
           sendJson(res, 400, { error: "无效的交互响应载荷" });
           return;
         }
-        const ok = runtime.respondExtensionDialog(dialogId, payload);
-        if (!ok) {
-          sendJson(res, 409, { error: "交互请求已超时或已处理" });
-          return;
+        try {
+          const ok = runtime.respondExtensionDialog(dialogId, payload);
+          if (!ok) {
+            sendJson(res, 409, { error: "交互请求已超时、已处理或权限不允许" });
+            return;
+          }
+          sendJson(res, 200, { ok: true });
+        } catch (error) {
+          sendJson(res, 409, { error: error instanceof Error ? error.message : "交互请求无法处理" });
         }
-        sendJson(res, 200, { ok: true });
         return;
       }
 

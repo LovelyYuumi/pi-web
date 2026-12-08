@@ -48,7 +48,7 @@ interface GuideCopy {
   appearance: string;
   palette: string;
   scheme: string;
-  schemes: { system: string; light: string; dark: string };
+  schemes: { system: string; macos: string; light: string; dark: string };
   copyExample: string;
   copyPrompt: string;
   index: string;
@@ -77,7 +77,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
     appearance: "外观",
     palette: "配色",
     scheme: "显示模式",
-    schemes: { system: "跟随系统", light: "浅色", dark: "深色" },
+    schemes: { system: "跟随浏览器", macos: "跟随本机 macOS", light: "浅色", dark: "深色" },
     copyExample: "复制示例命令",
     copyPrompt: "复制示例消息",
     index: "查阅目录",
@@ -268,16 +268,17 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             "id": "permissions",
-            "title": "为桌面窗口授权",
-            "text": "给 Computer Use 选定本次可操作的桌面窗口。",
+            "title": "设置桌面与 Agent 审批",
+            "text": "选择 Computer Use 如何确认桌面操作，并单独管理 ACP 工具审批。",
             "path": [
               "设置",
               "浏览器与 Computer Use",
-              "检查系统权限"
+              "桌面操作审批"
             ],
             "steps": [
               "开启 Computer Use，点「检查系统权限」。macOS 检查辅助功能和屏幕录制，Windows 保持图形桌面已解锁，Linux 使用图形会话。",
-              "发起任务后，在授权弹窗核对窗口名称并确认。"
+              "默认按范围确认，同一桌面连接会记住获准的窗口、整屏截图和前台键鼠操作。选「标准模式自动允许」可跳过 Pi Studio 的桌面确认。",
+              "使用 Qoder 或 Antigravity 时，点「打开 ACP 权限设置」。可为 ACP 工具请求选择「全部自动放行」，也可只修改一个 Provider。"
             ],
             "note": "Linux 上的 Wayland 支持随桌面环境而异。"
           },
@@ -299,7 +300,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "history",
             "title": "查找、置顶或归档会话",
-            "text": "找回已有会话，包括 Pi CLI 的历史。",
+            "text": "按项目查看缩进排列的会话，包括 Pi CLI 的历史。当前会话带有强调色标记。",
             "path": [
               "项目侧栏",
               "搜索 / 筛选"
@@ -308,6 +309,26 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "用侧栏放大镜搜索项目与会话，或用筛选菜单查看进行中、未读和置顶。",
               "用「项目」标题右侧的两个按钮展开或收起全部项目。退出搜索后会恢复之前的展开状态。",
               "从会话菜单置顶或归档。从项目行「⋯」查看并恢复归档会话。"
+            ]
+          },
+          {
+            "id": "fullscreen",
+            "title": "隐藏浏览器工具栏",
+            "text": "全屏查看 Pi Studio，可以隐藏浏览器的标签栏和地址栏。",
+            "path": ["侧栏底部", "版本号右侧的全屏按钮"],
+            "steps": [
+              "点击全屏按钮切换，也可按 macOS 的 ⌥⌘↵ 或 Windows／Linux 的 Ctrl+Alt+Enter。按 Esc 可退出全屏。",
+              "如果浏览器限制网页全屏，可使用浏览器菜单中的全屏功能。"
+            ]
+          },
+          {
+            "id": "no-project",
+            "title": "开始无项目会话",
+            "text": "提问或起草内容时可以直接对话，无需先添加项目。",
+            "path": ["新建会话", "选择项目", "不绑定项目"],
+            "steps": [
+              "点「新建会话」，在输入框上方选「不绑定项目」。发送第一条消息前可切换项目，草稿和已确认的附件会一起迁移。目标已有草稿时，请先打开目标处理。",
+              "已发送的会话可在侧栏「无项目会话」中打开、搜索、置顶或归档。终端和文件预览使用 Pi Studio 管理的会话工作目录。"
             ]
           },
           {
@@ -374,6 +395,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "example": "/export --raw",
             "steps": [
               "用 /goal 设定验收目标，或用 /grill-me 梳理未定需求。",
+              "Agent 发出多个问题时，可在输入框上方切换题目。选项较多时可滚动查看，再点「提交选择」。",
               "用 /agent 选择角色，或用 /team 分派可独立处理的任务。",
               "用 /export 汇总交接说明，或用 /export --raw 导出原始会话。"
             ]
@@ -523,7 +545,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "path": ["设置", "外观与排版"],
             "steps": [
               "在实时预览下方的「语言与区域」切换界面语言。",
-              "选择跟随系统、浅色或深色。打开分别设置后，可单独编辑两种模式的主题、颜色与字体。",
+              "「跟随浏览器」会显示浏览器当前报告的模式。Pi Studio 在 Mac 上运行时，选择「跟随本机 macOS」可直接使用这台 Mac 的系统外观。也可以固定使用浅色或深色。",
+              "打开分别设置后，可单独编辑两种模式的主题、颜色与字体。",
               "默认英文字体是本地打包的 Sora，中文使用系统字体。可在字体与排版中切换回 Inter，也可单独设置内容字体。",
               "从长文阅读、代码审查或高对比开始，展开「精调字号与行高」继续调整。页面顶部可以预览对话、文档、代码审查和终端的外观，也可模拟窄屏。",
               "带勾的方案与当前设置一致。可以连续应用多个方案，共同调整的设置以后一次应用为准。手动调整后，勾选状态会随当前设置更新。",
@@ -630,7 +653,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
     appearance: "Appearance",
     palette: "Color palette",
     scheme: "Color mode",
-    schemes: { system: "System", light: "Light", dark: "Dark" },
+    schemes: { system: "Follow browser", macos: "Follow local macOS", light: "Light", dark: "Dark" },
     copyExample: "Copy example command",
     copyPrompt: "Copy example message",
     index: "Contents",
@@ -821,16 +844,17 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             "id": "permissions",
-            "title": "Authorize a desktop window",
-            "text": "Authorize the specific desktop window Computer Use should operate.",
+            "title": "Set desktop and agent approvals",
+            "text": "Choose how Computer Use approves desktop operations and manage ACP tool approvals separately.",
             "path": [
               "Settings",
               "Browser & Computer Use",
-              "Check system permissions"
+              "Desktop approvals"
             ],
             "steps": [
               "Enable Computer Use and check system permissions. Check Accessibility and Screen Recording on macOS, keep the desktop unlocked on Windows, or use a graphical session on Linux.",
-              "When the task prompts for access, confirm the target window."
+              "Ask by scope remembers approved windows, full-screen capture, and foreground input for each desktop connection. Select Auto-approve in Standard mode to skip Pi Studio’s desktop confirmations.",
+              "For Qoder or Antigravity, select Open ACP permission settings. Choose Auto-approve all for ACP tool requests or change the policy for one provider."
             ],
             "note": "Wayland support depends on the Linux desktop environment."
           },
@@ -852,7 +876,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "history",
             "title": "Find, pin, or archive a chat",
-            "text": "Find a previous chat, including one from Pi CLI.",
+            "text": "Chats are indented under their project, including chats from Pi CLI. An accent marker indicates the current chat.",
             "path": [
               "Project sidebar",
               "Search / Filter"
@@ -861,6 +885,26 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Search projects and chats from the sidebar or filter by running, unread, or pinned.",
               "Use the two buttons next to Projects to expand or collapse every project. Leaving search restores your previous expansion state.",
               "Pin or archive from the chat menu. Use the project menu to view and restore archived chats."
+            ]
+          },
+          {
+            "id": "fullscreen",
+            "title": "Hide the browser toolbar",
+            "text": "View Pi Studio in fullscreen to hide the browser’s tab strip and address bar.",
+            "path": ["Sidebar footer", "Full screen button to the right of the version number"],
+            "steps": [
+              "Select the full screen button or press Option+Command+Enter on macOS or Ctrl+Alt+Enter on Windows and Linux. Press Esc to exit fullscreen.",
+              "If your browser blocks page fullscreen, use its own fullscreen menu option."
+            ]
+          },
+          {
+            "id": "no-project",
+            "title": "Start a chat without a project",
+            "text": "Ask a question or draft something without adding a project.",
+            "path": ["New chat", "Choose project", "No project"],
+            "steps": [
+              "Select New chat, then No project in the picker above the composer. Switching projects before the first message carries your draft and confirmed attachments. If the destination already has a draft, review it there first.",
+              "Find, search, pin, or archive these chats under Chats without a project in the sidebar. The terminal and file preview use a working directory managed by Pi Studio."
             ]
           },
           {
@@ -927,6 +971,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "example": "/export --raw",
             "steps": [
               "Use /goal to set a completion target or /grill-me to resolve open questions.",
+              "When an agent asks several questions, switch between them above the composer. Scroll through long option lists, then submit your choices.",
               "Use /agent to select a role or /team to delegate tasks that can run separately.",
               "Use /export for a handoff or /export --raw for the original conversation."
             ]
@@ -1076,7 +1121,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "path": ["Settings", "Appearance & typography"],
             "steps": [
               "Change the interface language in Language & region, just below the live preview.",
-              "Choose System, Light, or Dark. Enable separate appearance settings to edit the theme, colors, and fonts for each mode.",
+              "Follow browser shows the color mode your browser reports. When Pi Studio runs on a Mac, Follow local macOS uses that Mac’s system appearance directly. Light and Dark keep a fixed mode.",
+              "Enable separate appearance settings to edit the theme, colors, and fonts for each mode.",
               "Sora is bundled for Latin text, with system fonts for Chinese. Select Inter in Fonts & typography to switch back, or choose a separate content font.",
               "Start with Reading, Code review, or High contrast, then fine-tune type size and line height. At the top of the page, preview chat, documents, code review, or the terminal, including on a narrow screen.",
               "A check mark means your current settings match that profile. You can apply several profiles, and the latest one wins for shared settings. Check marks update when you adjust settings manually.",

@@ -5,6 +5,7 @@ import {
   changeAppearanceStyle, contrastRatio, DEFAULT_APPEARANCE, FONT_SIZE_PRESETS, MONO_FONT_PRESETS, PALETTES, parseAppearance,
   resolveAppearanceStyle, resolveColorScheme, resolveCustomColors, serializeAppearance, TERMINAL_THEMES, UI_FONT_PRESETS
 } from "../../lib/appearance";
+import type { MacAppearance } from "../../lib/use-mac-appearance";
 import {
   applyAppearanceProfile, BUILTIN_PROFILES, isAppearanceProfileApplied, PROFILE_LIMIT, PROFILES_KEY, readAppearanceProfiles,
   type AppearanceProfile, type SavedProfile
@@ -19,14 +20,15 @@ import "../../styles/appearance.css";
 
 interface AppearancePanelProps {
   appearance: AppearancePrefs;
-  osDark: boolean;
+  browserDark: boolean;
+  macAppearance?: MacAppearance;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
   onReplaceAppearance: (next: AppearancePrefs) => void;
   onUndoAppearance?: () => void;
 }
 
 type SelectOption<T extends string> = readonly [T, string];
-const SCHEMES = [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]] as const;
+const SCHEMES = [["system", "跟随浏览器"], ["light", "浅色"], ["dark", "深色"]] as const;
 const FONT_OPTIONS = UI_FONT_PRESETS.map(preset => [preset.id, preset.label] as const);
 const MONO_OPTIONS = MONO_FONT_PRESETS.map(preset => [preset.id, preset.label] as const);
 const DENSITY_OPTIONS = FONT_SIZE_PRESETS.map(preset => [preset.id, preset.label] as const);
@@ -35,7 +37,7 @@ type Surface = typeof SURFACES[number][0];
 const COLOR_FIELDS = [["accent", "强调色"], ["background", "背景"], ["foreground", "主要文字"]] as const;
 const APPEARANCE_HELP = {
   "实时排版与配色预览": "切换对话、文档、代码审查或终端样例查看设置效果。窄屏预览只缩小样例，实际行宽取决于窗口和工作台宽度。",
-  "明暗模式": "浅色和深色会更改整个应用的配色。跟随系统会在系统切换明暗时自动更新。",
+  "明暗模式": "「跟随浏览器」使用浏览器报告的颜色模式。「跟随本机 macOS」读取运行 Pi Studio 的 Mac 的系统外观。浅色和深色可以单独固定 Pi Studio 的配色。",
   "分别设置浅色和深色模式": "开启后，可分别保存两种模式的色彩主题、自定义颜色和字体。字号、行宽和输入偏好由两种模式共用。",
   "正在编辑的模式": "选择要修改哪套配色和字体。上方预览会跟随这项选择，应用本身仍按明暗模式设置显示。",
   "色彩主题": "为背景、侧栏、文字、强调色和代码高亮选一套配色。切换配色会清除当前编辑模式的自定义颜色。",
@@ -157,7 +159,7 @@ function ProfileButton({ label, applied, onClick }: { label: string; applied: bo
   </button>;
 }
 
-export function AppearancePanel({ appearance, osDark, onChangeAppearance, onReplaceAppearance, onUndoAppearance }: AppearancePanelProps) {
+export function AppearancePanel({ appearance, browserDark, macAppearance, onChangeAppearance, onReplaceAppearance, onUndoAppearance }: AppearancePanelProps) {
   const language = useLanguage();
   const [editingScheme, setEditingScheme] = useState<"light" | "dark">();
   const [surface, setSurface] = useState<Surface>("chat");
@@ -170,7 +172,15 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
   const importRef = useRef<HTMLInputElement>(null);
 
   const details = appearance.details ?? {};
-  const resolved = resolveColorScheme(appearance.theme, osDark);
+  const resolved = resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme);
+  const schemes = macAppearance?.supported || appearance.theme === "macos"
+    ? [SCHEMES[0], ["macos", "跟随本机 macOS"] as const, SCHEMES[1], SCHEMES[2]] : SCHEMES;
+  const schemeLabel = uiText(resolved === "dark" ? "深色" : "浅色");
+  const schemeDescription = appearance.theme === "system" ? uiText("浏览器当前报告为{0}。", schemeLabel)
+    : appearance.theme === "macos" ? macAppearance?.scheme
+      ? uiText("本机 macOS 当前为{0}。", schemeLabel)
+      : uiText("暂未读到本机 macOS 外观，当前跟随浏览器。")
+    : undefined;
   const scheme = details.separate ? editingScheme ?? resolved : resolved;
   const style = resolveAppearanceStyle(appearance, scheme);
   const builtinProfiles = BUILTIN_PROFILES.map(profile => ({
@@ -203,7 +213,7 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
     };
     setStock({ background: color("--canvas", DEFAULT_SWATCH.background),
       foreground: color("--ink", DEFAULT_SWATCH.foreground), accent: color("--accent", DEFAULT_SWATCH.accent) });
-  }, [scheme, style.palette, appearance, osDark]);
+  }, [scheme, style.palette, appearance, browserDark]);
 
   const selectedColors = { ...stock, ...style.colors };
   const highContrast = details.contrast === "high";
@@ -342,9 +352,11 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
     </ConfigGroup>
 
     <ConfigGroup icon={PaletteIcon} title={uiText("主题与配色")}>
-      <AppearanceRow label="明暗模式" control={<Segmented legend="明暗模式" options={SCHEMES}
+      <AppearanceRow label="明暗模式"
+        description={schemeDescription}
+        control={<Segmented legend="明暗模式" options={schemes}
         value={appearance.theme} onChange={theme => onChangeAppearance({ theme })} />} />
-      <AppearanceRow label="分别设置浅色和深色模式" description={uiText("切换系统外观时同时应用该模式保存的配色与字体。")}
+      <AppearanceRow label="分别设置浅色和深色模式" description={uiText("切换明暗模式时同时应用该模式保存的配色与字体。")}
         control={<ToggleSwitch ariaLabel={uiText("分别设置浅色和深色模式")} checked={Boolean(details.separate)} onChange={switchScheme} />} />
       {details.separate ? <AppearanceRow label="正在编辑的模式" control={
         <Segmented legend="正在编辑的模式" options={[["light", "浅色"], ["dark", "深色"]]}

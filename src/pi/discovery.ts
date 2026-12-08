@@ -19,7 +19,7 @@ export interface PiBinaryInfo {
 export class PiBinaryNotFoundError extends Error {}
 
 const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
-/** Reference Pi release Pi Studio is developed and tested against (see AGENTS.md §2). */
+/** Reference Pi release Pi Studio is developed and tested against. Keep in sync with the managed installer. */
 export const REFERENCE_PI_VERSION = "1.8.0";
 const REFERENCE_PI_MINOR = 8;
 

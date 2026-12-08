@@ -4,6 +4,17 @@
 
 ## 未发布
 
+- `docs/` 不再随仓库发布，只保留外部用户会读到的 [`PROJECT-ORIGIN.md`](docs/PROJECT-ORIGIN.md) 与 README、`PI-INTEGRATION.md` 的两张配图；设计规范、设计稿截图与内部计划留在本地，由 `.gitignore` 白名单控制放行范围。维护者与 Agent 规则文件 `AGENTS.md` 同样只在本地保留。
+- 补齐随构建分发的四款 SIL OFL 1.1 字体的许可证声明：`licenses/` 新增 Inter 与 JetBrains Mono 的许可证全文，`NOTICE` 与 `package.json` 的 `files` 同步列出。
+- 简化项目侧栏，去掉会话列表左侧的分组长线，保留会话缩进与当前会话的强调色标记。
+- 简化设置页的「返回对话」按钮，打开设置时焦点定位到设置区域。用键盘导航到按钮时才显示焦点描边。
+- 将默认的「跟随系统」改为「跟随浏览器」，显示浏览器报告的模式。Pi Studio 在 macOS 上运行时，可独立跟随本机系统外观。
+- 新建会话可在发送前选择「不绑定项目」，切换时保留文字、图片和已确认的文本附件。目标已有草稿时会提示先处理，避免混入同一条消息。独立会话显示在侧栏「无项目会话」。
+- Computer Use 在同一桌面连接中记住已确认的权限，也可选择「标准模式自动允许」。同页可直达 ACP 工具审批，Qoder 和 Antigravity 的自动放行仅作用于工具权限请求。
+- 侧栏采用本地打包的 Bricolage Grotesque 字标，π 标识随当前配色调整。
+- 侧栏底部版本号右侧新增网页全屏，可隐藏浏览器的标签栏和地址栏。可用同一按钮、全屏快捷键或 Esc 退出。
+- 修复提问面板裁切步骤按钮与选项的问题，统一题号、单选和多选的主题颜色。
+
 ## [0.17.1] - 2026-12-08
 
 - Markdown 链接默认用主题色和略粗的字重标识。鼠标悬浮或键盘聚焦时显示与文字同色的下划线。
@@ -138,7 +149,7 @@
 
 ### 新增
 
-- **「安静的仪器」前端设计系统 v3（[`docs/design/`](docs/design/README.md)）**：重构全站视觉令牌（[`tokens.css`](web/src/styles/tokens.css)）与基础原语（[`web/src/components/ui/`](web/src/components/ui/index.ts)、[`ui.css`](web/src/styles/ui.css)），保留全部 4 套低饱和建筑调色板（青瓷 Jade / 蓝晒 Blueprint / 琥珀 Amber / 鸢尾 Iris）× 浅/深双色（Amber 警告色自动偏朱红避撞、全量 WCAG AA 对比度验算），统一 7 级字阶、4px 间距网格、5 级圆角、3 档密度联动及触屏/高对比度媒体适配；新增设计系统防退化单测 [`design-system-v3.test.ts`](test/unit/design-system-v3.test.ts)。
+- **「安静的仪器」前端设计系统 v3**（本地设计规范 `docs/design/`，不随仓库分发）：重构全站视觉令牌（[`tokens.css`](web/src/styles/tokens.css)）与基础原语（[`web/src/components/ui/`](web/src/components/ui/index.ts)、[`ui.css`](web/src/styles/ui.css)），保留全部 4 套低饱和建筑调色板（青瓷 Jade / 蓝晒 Blueprint / 琥珀 Amber / 鸢尾 Iris）× 浅/深双色（Amber 警告色自动偏朱红避撞、全量 WCAG AA 对比度验算），统一 7 级字阶、4px 间距网格、5 级圆角、3 档密度联动及触屏/高对比度媒体适配；新增设计系统防退化单测 [`design-system-v3.test.ts`](test/unit/design-system-v3.test.ts)。
 - **空会话居中英雄态与平滑停靠动效**：新建空会话时输入框垂直居中，配合项目感知标题、3 张快捷起步卡与跨平台快捷键提示；居中态模型与权限选择器自动向下展开不遮挡标题，发出首条消息后通过 280ms FLIP 动效平滑停靠到底部且不丢输入焦点。
 - **视觉记忆点「工作轨迹（Work Trace）」**：重构 [`TurnProcessPanel`](web/src/components/TurnProcessPanel.tsx) 为顶部彩色行为微条形图（读/写/命令/出错色块）+ 左侧连续垂直时间线主干，流式运行中始终展示最新步骤并支持逐项展开/折叠；退役右侧常驻 9 点悬浮导航条，新增 `⌥↑ / ⌥↓` 对话轮次键盘跳转。
 

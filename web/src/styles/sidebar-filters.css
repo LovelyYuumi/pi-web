@@ -80,7 +80,7 @@
 .tree-project-group {
   --proj-row-bg: var(--rail);
   --tree-branch-inset: 15px;
-  --tree-branch-gap: 7px;
+  --tree-branch-gap: 8px;
   --tree-row-end: 8px;
   position: relative;
   display: flex;
@@ -99,6 +99,10 @@
 
 .tree-project-group.is-open:not(:first-child) {
   margin-block-start: 2px;
+}
+
+.tree-standalone-group:not(:first-child) {
+  margin-block-start: var(--space-3);
 }
 
 /* Project Header Row — seamless on the sidebar rail, zero boxed cards */
@@ -300,14 +304,13 @@
   color: var(--ink);
 }
 
-/* The branch guide runs through the folder icon and carries the current-session marker. */
 .tree-sessions-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin-inline-start: var(--tree-branch-inset);
-  padding: 2px 0 2px var(--tree-branch-gap);
-  border-inline-start: 1px solid var(--line);
+  padding-block: 2px;
+  padding-inline-start: var(--tree-branch-gap);
   opacity: 1;
   /* IMPORTANT: must be `none` at rest so `position: fixed` drag drop markers stay viewport-anchored */
   translate: none;
@@ -344,7 +347,7 @@
 }
 
 .tree-session-row.is-current::before {
-  inset-inline-start: calc(-1 * var(--tree-branch-gap) - 2px);
+  inset-inline-start: calc(-1 * var(--tree-branch-gap) - 1px);
   inset-block: 7px;
   inline-size: 3px;
 }

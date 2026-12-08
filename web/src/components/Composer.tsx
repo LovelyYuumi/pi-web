@@ -48,6 +48,7 @@ import { findProjectFiles, previewTextAttachment } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
 import { ActionMenu } from "./ActionMenu";
+import { Select } from "./Select";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
@@ -60,6 +61,11 @@ import { convertChinesePunctuation } from "../lib/smart-punctuation";
 
 interface ComposerProps {
   project?: RegisteredProject;
+  sessionScopeId?: string;
+  scopeOptions?: { value: string; label: string }[];
+  onChangeDraftScope?: (scopeId: string, moveInput: (target: {
+    sessionKey: string; projectId: string; sessionFile?: string;
+  }) => void) => Promise<void>;
   cwd?: string;
   sessionFile?: string;
   sessionKey: string;
@@ -112,11 +118,49 @@ interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const drafts = useComposerDrafts(true);
-  if (props.project) drafts.bindFile(props.sessionKey, props.project.projectId, props.sessionFile);
+  if (props.sessionScopeId) drafts.bindFile(props.sessionKey, props.sessionScopeId, props.sessionFile);
+  const [switchingScope, setSwitchingScope] = useState(false);
+  const switching = useRef(false);
+  const scopeFocusKey = useRef<string>();
   const editorRef = useRef<HTMLDivElement>(null);
+  const scopePickerId = useId();
+  const { reading, readingText, sending } = drafts.get(props.sessionKey);
+  const scopePicker = props.scopeOptions && props.sessionScopeId && props.onChangeDraftScope ? (
+    <div class="composer-scope-picker">
+      <Select id={scopePickerId} label={uiText("为新会话选择项目")} value={props.sessionScopeId}
+        options={props.scopeOptions} disabled={switchingScope || props.disabled || reading || readingText || sending}
+        onChange={async (scopeId) => {
+          if (switching.current || scopeId === props.sessionScopeId) return;
+          switching.current = true;
+          setSwitchingScope(true);
+          try {
+            await props.onChangeDraftScope?.(scopeId, target => {
+              drafts.bindFile(target.sessionKey, target.projectId, target.sessionFile);
+              if (!drafts.moveInput(props.sessionKey, target.sessionKey)) {
+                throw new Error(uiText("目标项目已有未发送的草稿。请先打开目标项目处理草稿，再切换当前会话。"));
+              }
+              scopeFocusKey.current = target.sessionKey;
+            });
+          } finally {
+            switching.current = false;
+            setSwitchingScope(false);
+          }
+        }} />
+    </div>
+  ) : null;
   const injection = props.externalDraftInjection;
   const skills = useMemo(() => new Set(props.commands.filter(command => command.source === "skill" && command.name.startsWith("skill:"))
     .map(command => command.name.slice("skill:".length))), [props.commands]);
+
+  useLayoutEffect(() => {
+    if (switchingScope || props.sessionKey !== scopeFocusKey.current) return;
+    scopeFocusKey.current = undefined;
+    const editor = editorRef.current;
+    if (editor?.isContentEditable) {
+      const end = editorPromptText(drafts.get(props.sessionKey).prompt).length;
+      selectPromptEditor(editor, { start: end, end });
+    }
+  }, [props.sessionKey, switchingScope]);
 
   useLayoutEffect(() => {
     if (!injection) return;
@@ -144,6 +188,8 @@ export function Composer(props: ComposerProps) {
       drafts={drafts}
       skills={skills}
       editorRef={editorRef}
+      disabled={props.disabled || switchingScope}
+      scopePicker={scopePicker}
     />
   );
 }
@@ -234,14 +280,16 @@ function SessionComposer({
   onPreviewImages,
   planBanner,
   goalBanner,
+  scopePicker,
   sessionUserPrompts = [],
   emptyCentered = false
 }: ComposerProps & {
   drafts: ComposerDrafts;
   skills: ReadonlySet<string>;
   editorRef: RefObject<HTMLDivElement>;
+  scopePicker?: ComponentChildren;
 }) {
-  const { prompt, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
+  const { prompt, images, textAttachments, sending, reading, readingText, attachmentNotice } = drafts.get(sessionKey);
   const draft = describePrompt(prompt);
   const editorText = editorPromptText(prompt);
   const imagePreviews = useMemo(() => images.map((img) => `data:${img.mimeType};base64,${img.data}`), [images]);
@@ -365,9 +413,7 @@ function SessionComposer({
   const [permMenuOpen, setPermMenuOpen] = useState(false);
   const permWrapRef = useRef<HTMLDivElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
-  const [textAttachments, setTextAttachments] = useState<Array<TextAttachmentPreviewResponse & { id: string }>>([]);
   const [pendingTextPreview, setPendingTextPreview] = useState<TextAttachmentPreviewResponse | null>(null);
-  const [textAttachmentBusy, setTextAttachmentBusy] = useState(false);
   const [dragOverBox, setDragOverBox] = useState(false);
   const [queueOpBusy, setQueueOpBusy] = useState(false);
 
@@ -377,7 +423,7 @@ function SessionComposer({
   );
 
   const openTextFileForPreview = async (file: File) => {
-    if (textAttachmentBusy) return;
+    if (drafts.get(sessionKey).readingText) return;
     if (isSensitiveAttachmentPath(file.name)) {
       drafts.update(sessionKey, {
         attachmentNotice: uiText("出于安全保护，拒绝附加包含凭据、私钥或环境密钥的文件：{0}", file.name)
@@ -396,7 +442,7 @@ function SessionComposer({
       });
       return;
     }
-    setTextAttachmentBusy(true);
+    drafts.update(sessionKey, { readingText: true });
     try {
       const rawText = await file.text();
       const preview = await previewTextAttachment(file.name, rawText);
@@ -407,7 +453,7 @@ function SessionComposer({
         attachmentNotice: err instanceof Error ? serverText(err.message) : uiText("读取或校验文本附件失败。")
       });
     } finally {
-      setTextAttachmentBusy(false);
+      drafts.update(sessionKey, { readingText: false });
     }
   };
 
@@ -696,25 +742,21 @@ function SessionComposer({
     setCursorPos(0);
     setDismissedTriggerKey(null);
     const trimmedMsg = promptMessage(drafts.get(sessionKey).prompt).trim();
-    const currentTextAttachments = [...textAttachments];
-    const attachmentSuffix = currentTextAttachments
-      .map((att) => {
-        const backtickRuns = att.sanitized.match(/`+/g);
-        const maxRun = backtickRuns ? Math.max(...backtickRuns.map((m) => m.length)) : 0;
-        const fence = "`".repeat(Math.max(3, maxRun + 1));
-        return `\n\n[外部文本附件: ${att.fileName}]\n${fence}text\n${att.sanitized}\n${fence}`;
-      })
-      .join("");
-    await drafts.send(sessionKey, async (message, attached) => {
+    await drafts.send(sessionKey, async (message, attached, attachedText) => {
+      const attachmentSuffix = attachedText
+        .map((att) => {
+          const backtickRuns = att.sanitized.match(/`+/g);
+          const maxRun = backtickRuns ? Math.max(...backtickRuns.map((m) => m.length)) : 0;
+          const fence = "`".repeat(Math.max(3, maxRun + 1));
+          return `\n\n[外部文本附件: ${att.fileName}]\n${fence}text\n${att.sanitized}\n${fence}`;
+        })
+        .join("");
       const finalMessage = attachmentSuffix ? `${message}${attachmentSuffix}`.trim() : message;
       await onSend({
         message: finalMessage,
         images: attached.length > 0 ? attached : undefined,
         streamingBehavior: canSendFollowUp ? streamingBehavior : undefined
       });
-      if (currentTextAttachments.length > 0) {
-        setTextAttachments([]);
-      }
       if (trimmedMsg && !INTERNAL_CONTROL_PROMPT_RE.test(trimmedMsg)) {
         try {
           if (typeof window !== "undefined") {
@@ -724,7 +766,7 @@ function SessionComposer({
           // Ignore browser storage access restrictions.
         }
       }
-    }, currentTextAttachments.length > 0);
+    });
   };
 
   const restoreQueuedDraft = (text: string, images: ImageContent[] | undefined, editor: HTMLDivElement | null) => {
@@ -863,7 +905,7 @@ function SessionComposer({
   const aboveWidgets = widgets.filter((w) => w.widgetPlacement === "aboveEditor");
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
-  const canSend = !disabled && !isGeneratingImage && !reading && !sending && !modelMismatch && canSubmitPrompt
+  const canSend = !disabled && !isGeneratingImage && !reading && !readingText && !sending && !modelMismatch && canSubmitPrompt
     && (draft.image || Boolean(draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0 || textAttachments.length > 0);
   const placeholder = draft.image
     ? uiText("描述想生成的图片…")
@@ -926,6 +968,7 @@ function SessionComposer({
       <ExtensionDialogBanner dialogs={pendingDialogs} onRespond={onRespondDialog} />
 
       <div class="composer-inner">
+        {scopePicker}
         {aboveWidgets.map((w) => (
           <div key={w.widgetKey} class="ext-widget-box">
             {w.widgetLines.join("\n")}
@@ -1111,7 +1154,7 @@ function SessionComposer({
                     type="button"
                     class="text-att-remove"
                     aria-label={uiText("移除附件 {0}", att.fileName)}
-                    onClick={() => setTextAttachments((prev) => prev.filter((item) => item.id !== att.id))}
+                    onClick={() => drafts.update(sessionKey, { textAttachments: drafts.get(sessionKey).textAttachments.filter(item => item.id !== att.id) })}
                   >
                     ×
                   </button>
@@ -1293,7 +1336,7 @@ function SessionComposer({
                       type="button"
                       role="menuitem"
                       class="composer-add-item"
-                      disabled={disabled || textAttachmentBusy}
+                      disabled={disabled || readingText}
                       onClick={() => {
                         setAddMenuOpen(false);
                         textFileInputRef.current?.click();
@@ -1575,10 +1618,10 @@ function SessionComposer({
           usedFiles={textAttachments.length}
           onClose={() => setPendingTextPreview(null)}
           onConfirm={(confirmed) => {
-            setTextAttachments((prev) => [
-              ...prev,
+            drafts.update(sessionKey, { textAttachments: [
+              ...drafts.get(sessionKey).textAttachments,
               { ...confirmed, id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` }
-            ]);
+            ] });
             setPendingTextPreview(null);
           }}
         />

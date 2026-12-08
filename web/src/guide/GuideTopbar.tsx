@@ -17,11 +17,12 @@ export interface GuideSearchResult extends GuideLink {
   text: string;
 }
 
-export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance, onNavigate, onSkipToContent, search }: {
+export function GuideTopbar({ active, chapters, appearance, scheme, canFollowMac, onAppearance, onNavigate, onSkipToContent, search }: {
   active: string;
   chapters: GuideLink[];
   appearance: AppearancePrefs;
   scheme: "light" | "dark";
+  canFollowMac: boolean;
   onAppearance: (next: AppearancePrefs) => void;
   onNavigate: (href: string) => void;
   onSkipToContent: () => void;
@@ -176,7 +177,7 @@ export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance
         {panel === "appearance" && <div class="guide-dialog-body guide-appearance-options">
           <fieldset><legend>{copy.scheme}</legend>
             <div class="guide-option-row">
-              {(["system", "light", "dark"] as const).map(theme =>
+              {(["system", "macos", "light", "dark"] as const).filter(theme => theme !== "macos" || canFollowMac || appearance.theme === "macos").map(theme =>
                 <button type="button" key={theme} aria-pressed={appearance.theme === theme}
                   onClick={() => onAppearance({ ...appearance, theme })}>{copy.schemes[theme]}</button>)}
             </div>

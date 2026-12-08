@@ -144,12 +144,12 @@ function runCompletion(model, context, options, extensionContext, events) {
 
   const askPermission = async (event) => {
     if (signal.aborted || !sessionId || event?.sessionId !== sessionId) return undefined;
-    const { title, allow, allowAlways, deny } = permissionChoice(event);
+    const { title, allow, deny } = permissionChoice(event);
     if (!allow) return deny;
     if (forcedReadOnly) return deny;
     if (configuredMode === "bypass_permissions") {
       trackFileCall(event.toolCall);
-      return allowAlways ?? allow;
+      return allow;
     }
     if (!extensionContext?.hasUI) return deny;
     const confirmed = await extensionContext.ui.confirm("Qoder · Tool permission", title, { signal, timeout: 60_000 });

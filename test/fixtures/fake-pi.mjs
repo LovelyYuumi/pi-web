@@ -556,6 +556,7 @@ async function runAgentLoop(initialUserText, images) {
           out({ type: "tool_execution_start", toolCallId, toolName, args: toolArgs });
 
           let resultText = "ok";
+          let details = {};
           let isError = false;
           if (op.kind === "write") {
             captureToolPreSnapshot({ snapDir, toolCallId, toolName: "write", rawPath: op.relPath, cwd, authorizedRoots, runEpoch });
@@ -571,6 +572,11 @@ async function runAgentLoop(initialUserText, images) {
               isError = true;
               resultText = `Text not found in ${op.relPath}`;
             } else {
+              const offset = cur.indexOf(op.find);
+              const firstLine = cur.slice(0, offset).split("\n").length;
+              const removedLines = op.find.split("\n").map((line, index) => `-${firstLine + index} ${line}`);
+              const addedLines = op.replace.split("\n").map((line, index) => `+${firstLine + index} ${line}`);
+              details = { diff: [...removedLines, ...addedLines].join("\n"), firstChangedLine: firstLine };
               fs.writeFileSync(abs, cur.replace(op.find, op.replace), "utf8");
               resultText = `Edited ${op.relPath}`;
             }
@@ -600,6 +606,7 @@ async function runAgentLoop(initialUserText, images) {
             toolName,
             content: [{ type: "text", text: resultText }],
             isError,
+            details,
             timestamp: Date.now()
           };
           messages.push(toolResultMsg);
@@ -611,7 +618,7 @@ async function runAgentLoop(initialUserText, images) {
             toolCallId,
             toolName,
             args: toolArgs,
-            result: { content: [{ type: "text", text: resultText }], details: {} },
+            result: { content: [{ type: "text", text: resultText }], details },
             isError,
             durationMs: 12
           });

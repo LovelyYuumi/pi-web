@@ -1,6 +1,6 @@
 // Existing Pi Studio wire messages with dynamic values. Raw provider output passes through.
 export const serverPatterns: Readonly<Record<string, string>> = {
-  "本轮保留了文件变更摘要。可打开源文件查看当前内容。": "The summary was saved for this turn. Open the file to see its current content.",
+  "本轮仅保存了文件变更摘要，无法展示历史差异。": "Only the file change summary was saved for this turn. The historical diff is unavailable.",
   "模型未能完成定时任务。": "The model could not complete the scheduled task.",
   "请选择有效的定时任务模型。": "Choose a valid model for the task.",
   "此模型不支持无人值守的工具权限，请选择其他模型。": "Choose a model that supports unattended tool permissions.",
@@ -109,7 +109,7 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "无法检查目标文件状态。": "Unable to inspect the target file on disk.",
   "恢复文件失败。": "Failed to restore file content.",
   "该轮为服务重启前的历史记录，未保留改前快照；以下展示 Pi 会话记录中的写入/编辑内容（不支持自动撤销）。": "This turn predates the current daemon session and has no pre-turn snapshot; showing recorded write/edit content from the Pi transcript (automatic revert unavailable).",
-  "该轮为服务重启前的历史记录，未保留改前快照；可点击右上角「打开源文件」查看当前文件内容。": "This turn predates the current daemon session and has no pre-turn snapshot; use Open Source File in the top-right to inspect the current file.",
+  "会话记录中没有可用的历史差异，仅展示变更摘要。": "No historical diff is available in the session record. Only the change summary is shown.",
   "拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异": "Access denied: credential files auth.json / mcp-auth.json cannot be diffed.",
   "folderId 与 relPath 必须同时提供": "Both folderId and relPath must be provided together.",
   "无效的文件路径参数": "Invalid file path parameter.",

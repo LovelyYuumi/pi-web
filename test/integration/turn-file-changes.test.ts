@@ -383,16 +383,21 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     expect(fs.readFileSync(path.join(dir, ".pi", "mcp.json"), "utf8")).toBe(nextMcp);
   });
 
-  it("serves recorded Turn Diff on historical JSONL turns in non-Git projects across daemon restarts", async () => {
+  it("serves recorded Turn Diff on historical JSONL after unrelated directory changes and refuses changed targets", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-tfc-hist-"));
     const nonGitProj = path.join(tmp, "notes");
     const agentDir = path.join(tmp, "agent");
     const sessionDir = path.join(tmp, "sessions");
-    fs.mkdirSync(nonGitProj, { recursive: true });
+    const entries = path.join(nonGitProj, "entries");
+    const archive = path.join(nonGitProj, "archive");
+    fs.mkdirSync(entries, { recursive: true });
+    fs.mkdirSync(archive, { recursive: true });
+    fs.writeFileSync(path.join(archive, "daily.md"), "Unrelated file\n");
+    fs.writeFileSync(path.join(nonGitProj, "index.md"), "Old index\n");
     fs.mkdirSync(agentDir, { recursive: true });
     fs.mkdirSync(sessionDir, { recursive: true });
 
-    // Server 1 writes a new markdown file in a non-Git folder and closes cleanly
+    // Record both a write and an edit in a non-Git project.
     const server1 = await startPiWebServer({
       preferredPort: 0,
       strictPort: true,
@@ -401,6 +406,10 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
       sessionDirOverride: sessionDir,
       writeStateFiles: false,
       idleTimeoutMs: 0
+    });
+    cleanups.push(async () => {
+      await server1.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
     });
     const p1 = server1.runtimes.registerProject(nonGitProj);
     const c1 = await authClient(server1.url, server1.auth.mintHandoff(p1.projectId).handoffCode);
@@ -413,16 +422,20 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     const ws1 = new WebSocket(`ws://127.0.0.1:${server1.port}/ws?sessionKey=${encodeURIComponent(snap1.sessionKey)}`, {
       headers: { Origin: server1.url, Cookie: c1.cookie }
     });
+    cleanups.push(() => ws1.close());
     ws1.on("message", (d) => msgs1.push(JSON.parse(d.toString())));
     await new Promise<void>((r) => ws1.on("open", () => r()));
 
     await fetch(`${server1.url}/api/sessions/${encodeURIComponent(snap1.sessionKey)}/prompt`, {
       method: "POST",
       headers: c1.headers,
-      body: JSON.stringify({ message: `[WRITE:relPath=daily.md:b64=${b64("# News\n- item 1\n")}]` })
+      body: JSON.stringify({
+        message: `[WRITE:relPath=entries/daily.md:b64=${b64("# News\n- item 1\n")}] ` +
+          `[EDIT:relPath=index.md:find=${b64("Old index")}:replace=${b64("Updated index")}]`
+      })
     });
     await waitFor(
-      () => msgs1.some((m) => m.type === "turn_upsert" && m.turn.status === "completed" && (m.turn.fileChanges?.length ?? 0) === 1),
+      () => msgs1.some((m) => m.type === "turn_upsert" && m.turn.status === "completed" && (m.turn.fileChanges?.length ?? 0) === 2),
       "server1 finished write turn"
     );
     ws1.close();
@@ -431,6 +444,11 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     })).json()) as { snapshot: SessionSnapshot };
     const sessionId = afterWriteSnap.snapshot.sessionId;
     await server1.stop();
+
+    // Ensure directory changes postdate the transcript even with coarse filesystem clocks.
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    fs.mkdirSync(path.join(nonGitProj, ".unrelated"));
+    fs.mkdirSync(path.join(entries, "unrelated"));
 
     // Server 2 restarts cleanly and resumes the historical JSONL session with an empty TurnFileStore
     const server2 = await startPiWebServer({
@@ -442,10 +460,7 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
       writeStateFiles: false,
       idleTimeoutMs: 0
     });
-    cleanups.push(async () => {
-      await server2.stop();
-      fs.rmSync(tmp, { recursive: true, force: true });
-    });
+    cleanups.push(() => server2.stop());
 
     const p2 = server2.runtimes.registerProject(nonGitProj);
     const c2 = await authClient(server2.url, server2.auth.mintHandoff(p2.projectId).handoffCode);
@@ -458,11 +473,11 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     const resumed = (await resumeRes.json()) as { snapshot: SessionSnapshot };
     const turnId = resumed.snapshot.turns[0]!.id;
 
-    // Fetching Turn Diff on historical non-Git session MUST succeed (200) instead of failing with Git error!
-    const histDiffRes = await fetch(
-      `${server2.url}/api/sessions/${encodeURIComponent(resumed.snapshot.sessionKey)}/turns/${encodeURIComponent(turnId)}/diff?path=daily.md`,
-      { headers: { Cookie: c2.cookie } }
-    );
+    const sessionUrl = `${server2.url}/api/sessions/${encodeURIComponent(resumed.snapshot.sessionKey)}`;
+    const turnDiffUrl = `${sessionUrl}/turns/${encodeURIComponent(turnId)}/diff`;
+    const sessionDiffUrl = `${sessionUrl}/session-diff`;
+    const request = (url: string) => fetch(url, { headers: { Cookie: c2.cookie } });
+    const histDiffRes = await request(`${turnDiffUrl}?path=entries/daily.md`);
     expect(histDiffRes.status).toBe(200);
     const histDiff = (await histDiffRes.json()) as TurnFileDiffResponse;
     expect(histDiff.isGitRepo).toBe(false);
@@ -470,35 +485,47 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
     expect(histDiff.diff).toContain("+# News");
     expect(histDiff.note).toContain("历史记录");
 
-    // Resumed non-Git historical session also exposes sessionFileChanges with counted write lines & /session-diff!
-    expect(resumed.snapshot.sessionFileChanges).toHaveLength(1);
-    expect(resumed.snapshot.sessionFileChanges![0]).toMatchObject({
-      path: "daily.md",
+    expect(resumed.snapshot.sessionFileChanges).toHaveLength(2);
+    expect(resumed.snapshot.sessionFileChanges).toContainEqual(expect.objectContaining({
+      path: "entries/daily.md",
       kind: "created",
       added: 2,
       removed: 0,
       revertible: false
-    });
+    }));
 
-    const sessDiffRes = await fetch(
-      `${server2.url}/api/sessions/${encodeURIComponent(resumed.snapshot.sessionKey)}/session-diff?path=daily.md`,
-      { headers: { Cookie: c2.cookie } }
-    );
+    const sessDiffRes = await request(`${sessionDiffUrl}?path=entries/daily.md`);
     expect(sessDiffRes.status).toBe(200);
     const sessDiff = (await sessDiffRes.json()) as TurnFileDiffResponse;
     expect(sessDiff.diff).toContain("+# News");
 
-    const forbiddenRes = await fetch(
-      `${server2.url}/api/sessions/${encodeURIComponent(resumed.snapshot.sessionKey)}/session-diff?path=../etc/passwd`,
-      { headers: { Cookie: c2.cookie } }
-    );
-    expect(forbiddenRes.status).toBe(403);
+    const editDiffUrl = `${sessionUrl}/edit-diff?turn=${encodeURIComponent(turnId)}&path=index.md`;
+    const editDiffRes = await request(editDiffUrl);
+    expect(editDiffRes.status).toBe(200);
+    expect(await editDiffRes.json()).toMatchObject({
+      edits: { diff: expect.stringContaining("Updated index"), incomplete: false }
+    });
 
-    const missingRes = await fetch(
-      `${server2.url}/api/sessions/${encodeURIComponent(resumed.snapshot.sessionKey)}/session-diff?path=missing.md`,
-      { headers: { Cookie: c2.cookie } }
-    );
-    expect(missingRes.status).toBe(404);
+    fs.writeFileSync(path.join(nonGitProj, "index.md"), "New contents\n");
+    const changedFileRes = await request(`${sessionDiffUrl}?path=index.md`);
+    expect(changedFileRes.status).toBe(200);
+    expect(await changedFileRes.json()).toMatchObject({
+      diff: "",
+      revertible: false,
+      note: expect.stringContaining("无法验证历史记录与当前路径")
+    });
+    expect(await (await request(editDiffUrl)).json()).toEqual({ edits: null });
+
+    fs.renameSync(entries, path.join(nonGitProj, "old-entries"));
+    fs.symlinkSync(archive, entries, "junction");
+    const aliasRes = await request(`${turnDiffUrl}?path=entries/daily.md`);
+    expect(aliasRes.status).toBe(200);
+    expect(await aliasRes.json()).toMatchObject({
+      diff: "",
+      note: expect.stringContaining("无法验证历史记录与当前路径")
+    });
+    expect((await request(`${sessionDiffUrl}?path=../etc/passwd`)).status).toBe(403);
+    expect((await request(`${sessionDiffUrl}?path=missing.md`)).status).toBe(404);
   });
 
   it("tracks out-of-project write changes as external summaries while keeping 403 isolation on diff and revert", async () => {

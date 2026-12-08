@@ -449,7 +449,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
               "可对差异逐行批注。在 Git 工作区核对变更后，再暂存文件或差异块并提交。"
             ],
-            "note": "Qoder 直接创建或编辑、且 Pi Studio 已核实的项目文件会出现在变更摘要中。重启后仍可查看记录和定位文件。完整差异和撤销依赖当轮快照。"
+            "note": "服务重启后，Pi Studio 会从原生会话记录恢复路径仍可核实的写入和编辑差异。路径无法核实或记录里只有摘要时，变更面板会说明原因。Qoder 已核实的文件重启后仍可查看摘要。完整差异和撤销依赖当轮快照。"
           },
           {
             "id": "terminal",
@@ -1025,7 +1025,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
               "Comment on lines in the diff. In Git workspace, inspect the changes before staging files or hunks and committing."
             ],
-            "note": "Verified project files Qoder created or edited directly appear in the change summary. After a restart, the summary and file location are still available. Full diffs and undo require the turn's snapshots."
+            "note": "After a restart, Pi Studio can recover recorded writes and edits when it can still verify the file path. Changes explains when a path cannot be verified or only a summary was saved. Summaries of verified Qoder changes are still available after a restart. Full diffs and undo require the turn's snapshots."
           },
           {
             "id": "terminal",

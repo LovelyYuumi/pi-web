@@ -2,7 +2,12 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { parseHTML } from "linkedom";
+import { h, render } from "preact";
+import { act } from "preact/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useDiffComments } from "../../web/src/components/DiffComments.js";
+import { DiffViewer } from "../../web/src/components/diff/DiffViewer.js";
 import { getFolderGitDiff } from "../../src/server/workspace-inspector.js";
 import { computeIntralineDiff } from "../../web/src/components/diff/diff-intraline.js";
 import { buildSplitRows, parseDiffLines, splitDiffPrefix } from "../../web/src/components/diff/diff-parse.js";
@@ -84,4 +89,34 @@ describe("layered git diff, split diff parser, intraline diff & syntax guard", (
     expect(res.layers![1]!.diff).toContain("line3-unstaged");
     expect(res.layers![0]!.fingerprint).not.toBe(res.layers![1]!.fingerprint);
   });
+});
+
+it("explains an unavailable historical diff without describing it as unchanged", () => {
+  const { document, window } = parseHTML("<html><body><div id='app'></div></body></html>");
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", window);
+  const root = document.getElementById("app")!;
+  const diff = { diff: "", isBinary: false };
+  const note = "Could not verify the historical file path.";
+  const emptyMessage = "The file has no text changes.";
+
+  function Preview({ note }: { note?: string }) {
+    const review = useDiffComments("session");
+    return h(DiffViewer, {
+      diff, path: "daily.md", source: "turn", review, verify: async () => new Map(), note, emptyMessage
+    });
+  }
+
+  try {
+    act(() => render(h(Preview, { note }), root));
+    expect(root.querySelector('[role="status"]')?.textContent).toBe(note);
+    expect(root.textContent).not.toContain(emptyMessage);
+
+    act(() => render(h(Preview, {}), root));
+    expect(root.textContent).not.toContain(note);
+    expect(root.textContent).toContain(emptyMessage);
+  } finally {
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
+  }
 });

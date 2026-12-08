@@ -1043,7 +1043,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         isBinary: recorded.isBinary ?? false, tooLarge: recorded.tooLarge,
         isGitRepo: await this.turnFiles.checkFolderIsGitRepo(target.folderRoot), diff: "",
         revertible: false, reverted: recorded.reverted ?? false,
-        note: "本轮保留了文件变更摘要。可打开源文件查看当前内容。"
+        note: "本轮仅保存了文件变更摘要，无法展示历史差异。"
       };
     }
 
@@ -1092,7 +1092,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       ? "无法验证历史记录与当前路径的对应关系，仅展示变更摘要。"
       : diff
         ? "该轮为服务重启前的历史记录，未保留改前快照；以下展示 Pi 会话记录中的写入/编辑内容（不支持自动撤销）。"
-        : "该轮为服务重启前的历史记录，未保留改前快照；可点击右上角「打开源文件」查看当前文件内容。";
+        : tooLarge
+          ? "文件体积或变更规模超过单文件 Diff 上限（512 KB / 10,000 行），已跳过文本预览。"
+          : "会话记录中没有可用的历史差异，仅展示变更摘要。";
 
     return {
       turnId,

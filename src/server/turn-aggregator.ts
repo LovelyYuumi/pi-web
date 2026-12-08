@@ -437,7 +437,7 @@ export class TurnAggregator {
   /**
    * Returns recorded Pi session `write` content / `edit` display diffs for historical
    * turns that lack live in-memory pre/post snapshots (e.g. after daemon restart).
-   * Enforces the same target-identity / ancestor-ctime verification as `getFileEdits`.
+   * Enforces the same recorded path verification as `getFileEdits`.
    */
   getHistoricalFilePreview(
     turnId: string,
@@ -468,12 +468,13 @@ export class TurnAggregator {
     let removed = 0;
     let truncated = false;
 
-    const isPreviewVerified = (preview?: { target?: string; recordedAt?: number }): boolean => {
-      if (!preview || !verifiedTarget) return false;
+    const isPreviewVerified = (lexicalKey: string, preview: { target?: string; recordedAt?: number }): boolean => {
+      if (!verifiedTarget) return false;
       if (preview.target) {
         return workspacePathKey(preview.target) === workspacePathKey(verifiedTarget.path);
       }
-      return isHistoricalCtimeVerified(preview.recordedAt, verifiedTarget.unchangedSince);
+      // A newly added symlink must not bind an old transcript to its current destination.
+      return lexicalKey === targetKey && isHistoricalCtimeVerified(preview.recordedAt, verifiedTarget.unchangedSince);
     };
 
     for (const call of turn.toolCalls) {
@@ -489,7 +490,7 @@ export class TurnAggregator {
         sawWrite = true;
         const wp = this.writePreviews.get(call);
         if (wp) {
-          if (isPreviewVerified(wp)) {
+          if (isPreviewVerified(lexicalKey, wp)) {
             writeContent = wp.text;
             truncated ||= wp.truncated;
           } else {
@@ -500,7 +501,7 @@ export class TurnAggregator {
         sawEdit = true;
         const ep = this.editPreviews.get(call);
         if (ep?.text) {
-          if (isPreviewVerified(ep)) {
+          if (isPreviewVerified(lexicalKey, ep)) {
             editDiffs.push(ep.text);
             truncated ||= ep.truncated;
           } else {

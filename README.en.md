@@ -182,7 +182,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 **v0.16.0** adds a dedicated scheduled tasks page and sidebar updates, restores turn navigation, improves Qoder file review, and refreshes the bilingual guide. [Release notes](CHANGELOG.md#0160---2026-12-08)
 
-**v0.17.1** fixes scrolling jumps in settings, adds inline help and active appearance-profile indicators, and moves language settings near the top. Guide navigation focuses the destination heading, and Markdown links show a matching underline on hover or keyboard focus. [Release notes](CHANGELOG.md#0171---2026-12-08)
+**v0.18.0** adds projectless chats, in-app fullscreen, and a direct macOS appearance option. A configurable Computer Use approval policy cuts repeated prompts. This release also fixes clipped controls in question panels and historical diffs disappearing after an unrelated folder was added. [Release notes](CHANGELOG.md#0180---2026-12-08)
 
 **v0.17.0** adds appearance profiles, live typography previews, separate light and dark styling, and independent type sizes. Chat Markdown has updated spacing, lists, quotes, and scrolling for wide content. [Release notes](CHANGELOG.md#0170---2026-12-08)
 

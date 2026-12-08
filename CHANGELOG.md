@@ -4,6 +4,9 @@
 
 ## 未发布
 
+## [0.18.0] - 2026-12-08
+
+- 修复新增无关目录时已有文件的历史差异被误判为不可用的问题。历史差异仍执行路径安全校验，无法验证路径或没有保存差异时会说明具体原因。
 - `docs/` 不再随仓库发布，只保留外部用户会读到的 [`PROJECT-ORIGIN.md`](docs/PROJECT-ORIGIN.md) 与 README、`PI-INTEGRATION.md` 的两张配图；设计规范、设计稿截图与内部计划留在本地，由 `.gitignore` 白名单控制放行范围。维护者与 Agent 规则文件 `AGENTS.md` 同样只在本地保留。
 - 补齐随构建分发的四款 SIL OFL 1.1 字体的许可证声明：`licenses/` 新增 Inter 与 JetBrains Mono 的许可证全文，`NOTICE` 与 `package.json` 的 `files` 同步列出。
 - 简化项目侧栏，去掉会话列表左侧的分组长线，保留会话缩进与当前会话的强调色标记。

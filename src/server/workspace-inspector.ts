@@ -140,8 +140,8 @@ export interface RecordedEditTarget {
   unchangedSince: number;
 }
 
-/** Historical session records have a path and timestamp but no inode identity. Only
- * disclose a restored preview if the directory entries still predate the record. */
+/** Historical records have no inode identity. Check the file and the identity
+ * of each directory on its path before disclosing a recorded preview. */
 export function recordedEditTarget(folder: string, relPath: string): RecordedEditTarget | undefined {
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folder, relPath);
   if (relative(folder, rootReal) !== "") throw new ForbiddenPathError("项目目录已改变");
@@ -149,16 +149,23 @@ export function recordedEditTarget(folder: string, relPath: string): RecordedEdi
   const rootNative = realpathSync.native(rootReal);
   const path = realpathSync.native(join(rootNative, normalizedRel));
   const lexicalPath = resolve(rootNative, relPath);
-  let unchangedSince = Infinity;
-  if (workspacePathKey(lexicalPath) === workspacePathKey(path)) {
-    unchangedSince = 0;
-    for (let cursor = path; ; ) {
-      unchangedSince = Math.max(unchangedSince, lstatSync(cursor).ctimeMs);
-      if (workspacePathKey(cursor) === workspacePathKey(rootNative)) break;
-      const parent = dirname(cursor);
-      if (parent === cursor) break;
-      cursor = parent;
-    }
+  if (workspacePathKey(lexicalPath) !== workspacePathKey(path)) return undefined;
+
+  const file = lstatSync(lexicalPath);
+  if (!file.isFile()) return undefined;
+  let unchangedSince = file.ctimeMs;
+  let directory = dirname(lexicalPath);
+  for (;;) {
+    const entry = lstatSync(directory);
+    if (!entry.isDirectory()) return undefined;
+    // Changes to a directory's children advance mtime and ctime together.
+    // Keep ctime for metadata-only changes, such as a rename, or if birthtime is unavailable.
+    const identityTime = entry.ctimeMs === entry.mtimeMs && entry.birthtimeMs > 0
+      ? entry.birthtimeMs
+      : entry.ctimeMs;
+    unchangedSince = Math.max(unchangedSince, identityTime);
+    if (workspacePathKey(directory) === workspacePathKey(rootNative)) break;
+    directory = dirname(directory);
   }
   return { path, unchangedSince };
 }

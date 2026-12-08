@@ -2,7 +2,7 @@ import type { DiffLayerKind, DiffLayerPayload } from "@shared/types";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { uiText, useLanguage } from "../../lib/i18n";
+import { serverText, uiText, useLanguage } from "../../lib/i18n";
 import { DiffComments, layerDisplayLabel, type DiffCommentsState, type ReviewComment } from "../DiffComments";
 import { computeIntralineDiff, type InlineDiffSegment } from "./diff-intraline";
 import { buildSplitRows, parseDiffLines, splitDiffPrefix, type ParsedDiffLine } from "./diff-parse";
@@ -54,6 +54,7 @@ interface DiffInputLike {
   fingerprint?: string;
   layers?: DiffLayerPayload[];
   isBinary: boolean;
+  tooLarge?: boolean;
   truncated?: boolean;
 }
 
@@ -193,6 +194,9 @@ export const DiffViewer = memo(function DiffViewer({
   hunkBusy?: boolean;
 }) {
   useLanguage();
+  const previewNote = note || (diff.tooLarge
+    ? serverText("文件体积或变更规模超过单文件 Diff 上限（512 KB / 10,000 行），已跳过文本预览。")
+    : undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
   const referenceRow = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useState<DiffViewMode>(readStoredDiffViewMode);
@@ -324,7 +328,7 @@ export const DiffViewer = memo(function DiffViewer({
         </div>
       ) : null}
 
-      {note ? <div class="wb-truncation-note">{note}</div> : null}
+      {previewNote ? <div class="wb-truncation-note" role="status">{previewNote}</div> : null}
       {diff.truncated ? (
         <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div>
       ) : null}
@@ -332,9 +336,11 @@ export const DiffViewer = memo(function DiffViewer({
       {diff.isBinary ? (
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制文件变更，不支持文本 Diff。")}</div>
       ) : blocks.length === 0 ? (
-        <div class="wb-empty-note" style={{ padding: "20px" }}>
-          {emptyMessage || uiText("当前文件没有未提交的文本差异。")}
-        </div>
+        previewNote ? null : (
+          <div class="wb-empty-note" style={{ padding: "20px" }}>
+            {emptyMessage || uiText("当前文件没有未提交的文本差异。")}
+          </div>
+        )
       ) : (
         blocks.map((block, blockIdx) => {
           const intraline = unifiedIntralineByBlock[blockIdx] ?? new Map();

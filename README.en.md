@@ -146,7 +146,7 @@ The official Qoder CLI handles turns via ACP using your international account Cr
 
 ### Resuming CLI Sessions & Built-in TUI Takeover
 - Select any past session in the left sidebar to resume it; Pi native JSONL remains the single source of truth.
-- Choose Simplified Chinese or English in Settings → Appearance & typography or on the pairing screen. The preference is saved in this browser. Chat content, filenames, and terminal output retain their original language.
+- Choose Simplified Chinese or English in Settings → Appearance & typography → Language & region, just below the live preview, or on the pairing screen. The preference is saved in this browser. Chat content, filenames, and terminal output retain their original language.
 - At the end of a reply, Files changed lists the files Pi successfully edited or wrote during that turn. Open a filename for a preview, expand Recorded edits for the original edit, or use Workspace diff for the current Git changes. Repeated edits share one row and their line counts are cumulative. Live edits can also combine verified path aliases. Restored history groups by the paths Pi recorded. Whole-file writes without a baseline show the filename only. Turns that ran shell commands also link to the workspace Changes tab, which includes manual edits. Restored previews are shown only when the original file identity can be verified.
 - Each session keeps its own unsent text and images when you switch conversations in the same tab. Choosing New Session again in the same project and working folder also restores its unsent first message. Text and command tags can be recovered on reload within the same tab. Image attachments stay in memory.
 - **Built-in vs. external TUI**: Inside the Workbench `Terminal` tab, click **Pi TUI Takeover** to hand the active session off to an interactive native `pi` TUI and auto-resume in the browser on exit. If the session is already open in an external standalone terminal `pi` process, exit that external TUI first to prevent concurrent writes to the same JSONL file.
@@ -180,6 +180,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 **v0.15.2** fixes local browser sign-in for OpenAI Codex, Claude, and Radius and corrects the available sign-in and API key actions in Provider settings.
 
 **v0.16.0** adds a dedicated scheduled tasks page and sidebar updates, restores turn navigation, improves Qoder file review, and refreshes the bilingual guide. [Release notes](CHANGELOG.md#0160---2026-12-08)
+
+**v0.17.1** fixes scrolling jumps in settings, adds inline help and active appearance-profile indicators, and moves language settings near the top. Guide navigation focuses the destination heading, and Markdown links show a matching underline on hover or keyboard focus. [Release notes](CHANGELOG.md#0171---2026-12-08)
 
 **v0.17.0** adds appearance profiles, live typography previews, separate light and dark styling, and independent type sizes. Chat Markdown has updated spacing, lists, quotes, and scrolling for wide content. [Release notes](CHANGELOG.md#0170---2026-12-08)
 

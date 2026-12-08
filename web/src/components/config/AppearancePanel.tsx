@@ -1,17 +1,20 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, ComponentProps } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   type AppearanceDetails, type AppearancePrefs, type AppearanceStyle, type MonoFontId, type ThemeColors, type UiFontId,
   changeAppearanceStyle, contrastRatio, DEFAULT_APPEARANCE, FONT_SIZE_PRESETS, MONO_FONT_PRESETS, PALETTES, parseAppearance,
   resolveAppearanceStyle, resolveColorScheme, resolveCustomColors, serializeAppearance, TERMINAL_THEMES, UI_FONT_PRESETS
 } from "../../lib/appearance";
-import { applyAppearanceProfile, BUILTIN_PROFILES, PROFILE_LIMIT, PROFILES_KEY, readAppearanceProfiles, type SavedProfile } from "../../lib/appearance-profiles";
+import {
+  applyAppearanceProfile, BUILTIN_PROFILES, isAppearanceProfileApplied, PROFILE_LIMIT, PROFILES_KEY, readAppearanceProfiles,
+  type AppearanceProfile, type SavedProfile
+} from "../../lib/appearance-profiles";
 import { uiText, useLanguage } from "../../lib/i18n";
 import { SafeMarkdown } from "../../lib/markdown";
 import { BookOpenIcon, CheckIcon, CodeIcon, GlobeIcon, MonitorIcon, PaletteIcon, SlidersIcon } from "../Icons";
 import { LanguageSelect } from "../LanguageSelect";
 import { Select } from "../Select";
-import { ConfigBlock, ConfigGroup, SettingOptions, SettingRow, ToggleSwitch } from "./SettingControls";
+import { ConfigBlock, ConfigGroup, SettingHelp, SettingOptions, SettingRow, ToggleSwitch } from "./SettingControls";
 import "../../styles/appearance.css";
 
 interface AppearancePanelProps {
@@ -30,7 +33,51 @@ const DENSITY_OPTIONS = FONT_SIZE_PRESETS.map(preset => [preset.id, preset.label
 const SURFACES = [["chat", "对话"], ["workbench", "文档预览"], ["code", "代码审查"], ["terminal", "终端"]] as const;
 type Surface = typeof SURFACES[number][0];
 const COLOR_FIELDS = [["accent", "强调色"], ["background", "背景"], ["foreground", "主要文字"]] as const;
+const APPEARANCE_HELP = {
+  "实时排版与配色预览": "切换对话、文档、代码审查或终端样例查看设置效果。窄屏预览只缩小样例，实际行宽取决于窗口和工作台宽度。",
+  "明暗模式": "浅色和深色会更改整个应用的配色。跟随系统会在系统切换明暗时自动更新。",
+  "分别设置浅色和深色模式": "开启后，可分别保存两种模式的色彩主题、自定义颜色和字体。字号、行宽和输入偏好由两种模式共用。",
+  "正在编辑的模式": "选择要修改哪套配色和字体。上方预览会跟随这项选择，应用本身仍按明暗模式设置显示。",
+  "色彩主题": "为背景、侧栏、文字、强调色和代码高亮选一套配色。切换配色会清除当前编辑模式的自定义颜色。",
+  "强调色": "用于选中状态、主按钮、链接和焦点等提示。应用会按背景调整颜色，以提高可读性。",
+  "背景": "更改应用主背景，并生成与它搭配的侧栏和浮层颜色。高对比度可能微调你选的颜色。",
+  "主要文字": "更改正文和主要界面文字的颜色。应用会为文字及次要信息选择与背景有足够对比度的颜色。",
+  "界面字体": "用于导航、菜单、按钮及设置。内容字体设为「与界面字体相同」时，正文也会跟随。依赖本机的字体不可用时会自动回退。",
+  "内容字体": "用于对话、消息输入区和工作台 Markdown 正文。可以给长文选衬线字体，同时保留原来的界面字体。",
+  "代码与终端等宽字体": "用于代码、文件源码、差异视图和交互 Shell。部分字体需本机已安装，否则会使用后备等宽字体。",
+  "界面密度": "调整控件高度及部分列表的间距。紧凑能在同一屏放下更多操作，舒展留出更多空间。正文大小应在内容字号里调整。",
+  "界面字号": "调整菜单、导航和控件使用的基础字号。不同级别的文字仍有字号区分。清空输入可恢复默认。",
+  "内容字号": "调整 AI 回答和工作台 Markdown 正文的字号。长文不好读时，可以单独调大。清空输入可恢复默认。",
+  "代码字号": "调整行内代码、代码块、文件源码和差异视图中的文字。交互 Shell 请用终端字号。清空输入可恢复默认。",
+  "终端字号": "调整交互 Shell 的文字大小。增大字号后，同样的窗格内会显示更少的行和列。清空输入可恢复默认。",
+  "正文行高": "调整回答与 Markdown 文档的行间距。数值越大，文字行之间越疏。清空输入可恢复默认。",
+  "界面文字粗细": "调整界面里默认字重的文字。中等比常规更醒目，标题和正文仍各用自己的字重。",
+  "代码字体连字": "控制正文代码和工作台源码、差异中的连字。支持的字体可将 =>、!== 等显示为组合字形，复制的字符保持原样。默认由字体决定。",
+  "对话阅读宽度": "标准适合读长文，宽版给表格和代码更多空间，全宽利用对话栏的可用宽度。窄窗口和分栏下，三档可能看起来相同。",
+  "工作台 Markdown 宽度": "「随工作台」让文档预览跟随窗格变宽。「舒适行宽」将正文居中并限制每行长度。只影响 Markdown 预览。",
+  "减少动态效果": "缩短界面动画和过渡，减少滚动跳转和侧栏重排的动画，并停用 Shell 光标闪烁。跟随系统使用设备的减少动态效果偏好。",
+  "高对比度": "拉开正文、次要文字、强调色和背景的明暗差距，并突出键盘焦点。应用可能微调自定义颜色以提高可读性。",
+  "半透明侧栏": "给项目与会话侧栏使用带透明度的背景，柔化它与应用底色的界线。在纯色背景上效果较轻，系统强制配色时由系统接管。",
+  "差异标记": "「颜色与符号」同时显示增删底色和 +/−。「符号」只用符号区分增删，文件内容和普通代码语法高亮仍然保留。",
+  "终端配色": "为工作台「交互 Shell」单独选择浅色或深色。跟随主题会使用应用的背景、前景和终端颜色。",
+  "手形光标": "鼠标悬停在可点击的按钮、链接或展开项时显示手形。文字输入区仍保留文本光标。",
+  "中文智能标点": "在消息输入框中直接键入中文后，半角逗号、句号等会转为中文标点。粘贴内容、Markdown 代码和带斜杠的路径会跳过转换。",
+  "消息输入框拼写检查": "控制是否让浏览器标记消息草稿里可能拼错的词。浏览器默认沿用本机设置，启用后的词典和提示由浏览器决定。",
+  "外观方案": "长文阅读调大正文并收紧行宽。代码审查缩紧界面、调大代码和终端文字。高对比增强对比度并减少动态效果。可以连续应用方案，重叠设置以后一次应用为准。打勾表示该方案的所有设置当前都符合。",
+  "界面语言": "切换 Pi Studio 菜单、设置与使用指南的显示语言。会话、文件和终端输出保留原文。",
+} as const;
+
 const DEFAULT_SWATCH = { background: "#ffffff", foreground: "#121820", accent: "#0f6e64" };
+
+type HelpTopic = keyof typeof APPEARANCE_HELP;
+
+function AppearanceHelp({ topic }: { topic: HelpTopic }) {
+  return <SettingHelp label={uiText(topic)} text={uiText(APPEARANCE_HELP[topic])} />;
+}
+
+function AppearanceRow({ label, ...props }: Omit<ComponentProps<typeof SettingRow>, "label" | "help"> & { label: HelpTopic }) {
+  return <SettingRow {...props} label={uiText(label)} help={uiText(APPEARANCE_HELP[label])} />;
+}
 
 function Segmented<T extends string>({ legend, options, value, onChange }: {
   legend: string; options: readonly SelectOption<T>[]; value: T; onChange: (next: T) => void;
@@ -48,7 +95,7 @@ function Choice<T extends string>({ label, options, value, onChange }: {
 }
 
 function NumberSetting({ label, value, fallback, min, max, step = 1, unit = "px", onChange }: {
-  label: string; value?: number; fallback: number; min: number; max: number; step?: number; unit?: string;
+  label: HelpTopic; value?: number; fallback: number; min: number; max: number; step?: number; unit?: string;
   onChange: (next: number | undefined) => void;
 }) {
   const commit = (input: HTMLInputElement) => {
@@ -59,7 +106,7 @@ function NumberSetting({ label, value, fallback, min, max, step = 1, unit = "px"
     }
     onChange(input.valueAsNumber);
   };
-  return <SettingRow label={uiText(label)} control={
+  return <AppearanceRow label={label} control={
     <div class="cfg-toolbar appearance-number">
       <input class="cfg-input" type="number" key={String(value)} aria-label={uiText(label)} defaultValue={value}
         placeholder={String(fallback)} min={min} max={max} step={step}
@@ -71,9 +118,9 @@ function NumberSetting({ label, value, fallback, min, max, step = 1, unit = "px"
 }
 
 function ColorSetting({ name, label, value, isCustom, onChange }: {
-  name: keyof ThemeColors; label: string; value: string; isCustom: boolean; onChange: (value?: string) => void;
+  name: keyof ThemeColors; label: HelpTopic; value: string; isCustom: boolean; onChange: (value?: string) => void;
 }) {
-  return <SettingRow label={uiText(label)} control={
+  return <AppearanceRow label={label} control={
     <div class="cfg-toolbar appearance-color-field">
       <input class="cfg-input" type="color" aria-label={uiText("选择{0}", uiText(label))} value={value}
         onInput={event => onChange(event.currentTarget.value)} />
@@ -100,6 +147,16 @@ function SettingsDisclosure({ label, children, inset = false }: { label: string;
   </details>;
 }
 
+function ProfileButton({ label, applied, onClick }: { label: string; applied: boolean; onClick: () => void }) {
+  const statusId = useId();
+  return <button type="button" class="btn-secondary appearance-profile-button"
+    data-applied={applied || undefined} aria-describedby={applied ? statusId : undefined} onClick={onClick}>
+    <span>{label}</span>
+    <span class="appearance-profile-check" aria-hidden="true"><CheckIcon size={15} /></span>
+    {applied && <span id={statusId} hidden>{uiText("当前设置符合此方案")}</span>}
+  </button>;
+}
+
 export function AppearancePanel({ appearance, osDark, onChangeAppearance, onReplaceAppearance, onUndoAppearance }: AppearancePanelProps) {
   const language = useLanguage();
   const [editingScheme, setEditingScheme] = useState<"light" | "dark">();
@@ -116,6 +173,16 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
   const resolved = resolveColorScheme(appearance.theme, osDark);
   const scheme = details.separate ? editingScheme ?? resolved : resolved;
   const style = resolveAppearanceStyle(appearance, scheme);
+  const builtinProfiles = BUILTIN_PROFILES.map(profile => ({
+    profile, applied: isAppearanceProfileApplied(appearance, scheme, profile)
+  }));
+  const activeProfiles = builtinProfiles.filter(({ applied }) => applied).map(({ profile }) => uiText(profile.name));
+  const profileStatus = activeProfiles.length
+    ? uiText("{0} 当前生效", new Intl.ListFormat(language).format(activeProfiles))
+    : uiText("当前设置未完全匹配任何内置方案");
+  const applyProfile = (profile: AppearanceProfile, applied: boolean) => {
+    if (!applied) onReplaceAppearance(applyAppearanceProfile(appearance, scheme, profile));
+  };
   const patchDetails = (patch: Partial<AppearanceDetails>) =>
     onChangeAppearance({ details: { ...details, ...patch } });
   const patchStyle = (patch: AppearanceStyle) => onChangeAppearance(changeAppearanceStyle(appearance, scheme, patch));
@@ -241,7 +308,8 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
   };
 
   return <div class="cfg-panel-inner appearance-settings">
-    <ConfigBlock icon={MonitorIcon} title={uiText("实时排版与配色预览")}>
+    <ConfigBlock icon={MonitorIcon} title={uiText("实时排版与配色预览")}
+      badge={<AppearanceHelp topic="实时排版与配色预览" />}>
       <div class="cfg-toolbar appearance-preview-toolbar">
         <Segmented legend="预览内容" options={SURFACES} value={surface} onChange={setSurface} />
         <span class="cfg-toolbar">{uiText("窄屏预览")}
@@ -260,23 +328,31 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
           {surface === "chat" || surface === "workbench" ? <SafeMarkdown text={prose} /> :
             surface === "code" ? <div class="appearance-preview-diff">
               <span>src/appearance.ts</span>
-              <pre><span class="is-deleted"><b>−</b> const layout = "fixed";</span>
-                <span class="is-added"><b>+</b> const layout = "fluid";</span>
-                <span>  export default layout;</span></pre>
+              <pre><span class="is-deleted"><b>−</b> const same = (value) =&gt; value == current;</span>
+                <span class="is-added"><b>+</b> const same = (value) =&gt; value === current;</span>
+                <span>  export default same;</span></pre>
             </div> :
               <pre class="appearance-preview-terminal"><span>$</span> git status --short{"\n"}<span>M</span> web/src/styles/tokens.css{"\n"}<span>$</span> piw --version</pre>}
         </div>
       </div>
     </ConfigBlock>
 
+    <ConfigGroup icon={GlobeIcon} title={uiText("语言与区域")}>
+      <AppearanceRow label="界面语言" control={<LanguageSelect showLabel={false} />} />
+    </ConfigGroup>
+
     <ConfigGroup icon={PaletteIcon} title={uiText("主题与配色")}>
-      <SettingRow label={uiText("明暗模式")} control={<Segmented legend="明暗模式" options={SCHEMES}
+      <AppearanceRow label="明暗模式" control={<Segmented legend="明暗模式" options={SCHEMES}
         value={appearance.theme} onChange={theme => onChangeAppearance({ theme })} />} />
-      <SettingRow label={uiText("分别设置浅色和深色模式")} description={uiText("切换系统外观时同时应用该模式保存的配色与字体。")}
+      <AppearanceRow label="分别设置浅色和深色模式" description={uiText("切换系统外观时同时应用该模式保存的配色与字体。")}
         control={<ToggleSwitch ariaLabel={uiText("分别设置浅色和深色模式")} checked={Boolean(details.separate)} onChange={switchScheme} />} />
-      {details.separate ? <SettingRow label={uiText("正在编辑的模式")} control={
+      {details.separate ? <AppearanceRow label="正在编辑的模式" control={
         <Segmented legend="正在编辑的模式" options={[["light", "浅色"], ["dark", "深色"]]}
           value={scheme} onChange={setEditingScheme} />} /> : null}
+      <div class="cfg-setting-label-line appearance-palette-label">
+        <span class="cfg-setting-label">{uiText("色彩主题")}</span>
+        <AppearanceHelp topic="色彩主题" />
+      </div>
       <fieldset class="palette-grid appearance-palette-group">
         <legend class="sr-only">{uiText("色彩主题")}</legend>
         {PALETTES.map(preset => <label class="palette-choice" data-swatch={preset.id} data-swatch-theme={scheme} key={preset.id}>
@@ -295,14 +371,14 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
     </ConfigGroup>
 
     <ConfigGroup icon={BookOpenIcon} title={uiText("字体与排版")}>
-      <SettingRow label={uiText("界面字体")} control={<Choice label="界面字体" value={style.uiFont} options={FONT_OPTIONS}
+      <AppearanceRow label="界面字体" control={<Choice label="界面字体" value={style.uiFont} options={FONT_OPTIONS}
         onChange={uiFont => patchStyle({ uiFont })} />} />
-      <SettingRow label={uiText("内容字体")} control={<Choice label="内容字体" value={style.bodyFont ?? "inherit"}
+      <AppearanceRow label="内容字体" control={<Choice label="内容字体" value={style.bodyFont ?? "inherit"}
         options={[["inherit", "与界面字体相同"], ...FONT_OPTIONS]}
         onChange={bodyFont => patchStyle({ bodyFont: bodyFont as UiFontId | "inherit" })} />} />
-      <SettingRow label={uiText("代码与终端等宽字体")} control={<Choice<MonoFontId>
+      <AppearanceRow label="代码与终端等宽字体" control={<Choice<MonoFontId>
         label="代码与终端等宽字体" options={MONO_OPTIONS} value={style.monoFont} onChange={monoFont => patchStyle({ monoFont })} />} />
-      <SettingRow label={uiText("界面密度")} control={<Segmented legend="界面密度" options={DENSITY_OPTIONS}
+      <AppearanceRow label="界面密度" control={<Segmented legend="界面密度" options={DENSITY_OPTIONS}
         value={details.density ?? appearance.fontSize} onChange={density => patchDetails({ density })} />} />
       <SettingsDisclosure label="精调字号与行高" inset>
         <NumberSetting label="界面字号" value={details.uiSize} fallback={13} min={12} max={24} onChange={uiSize => patchDetails({ uiSize })} />
@@ -314,54 +390,56 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
           onChange={terminalSize => patchDetails({ terminalSize })} />
         <NumberSetting label="正文行高" value={details.proseLineHeight} fallback={defaultLeading} min={1.4} max={2.2} step={0.01} unit=""
           onChange={proseLineHeight => patchDetails({ proseLineHeight })} />
-        <SettingRow label={uiText("界面文字粗细")} control={<Segmented legend="界面文字粗细"
+        <AppearanceRow label="界面文字粗细" control={<Segmented legend="界面文字粗细"
           options={[["regular", "常规"], ["medium", "中等"]]} value={details.uiWeight ?? "regular"}
           onChange={value => patchDetails({ uiWeight: value === "medium" ? "medium" : undefined })} />} />
-        <SettingRow label={uiText("代码字体连字")} control={<Segmented legend="代码字体连字"
+        <AppearanceRow label="代码字体连字" control={<Segmented legend="代码字体连字"
           options={[["default", "默认"], ["on", "启用"], ["off", "停用"]]} value={details.codeLigatures === undefined ? "default" : details.codeLigatures ? "on" : "off"}
           onChange={value => patchDetails({ codeLigatures: value === "default" ? undefined : value === "on" })} />} />
       </SettingsDisclosure>
     </ConfigGroup>
 
     <ConfigGroup icon={SlidersIcon} title={uiText("阅读与辅助功能")}>
-      <SettingRow label={uiText("对话阅读宽度")} control={<Segmented legend="对话阅读宽度"
+      <AppearanceRow label="对话阅读宽度" control={<Segmented legend="对话阅读宽度"
         options={[["standard", "标准"], ["wide", "宽版"], ["full", "全宽"]]} value={details.width ?? "standard"}
         onChange={width => patchDetails({ width })} />} />
-      <SettingRow label={uiText("工作台 Markdown 宽度")} control={<Segmented legend="工作台 Markdown 宽度"
+      <AppearanceRow label="工作台 Markdown 宽度" control={<Segmented legend="工作台 Markdown 宽度"
         options={[["fit", "随工作台"], ["reading", "舒适行宽"]]} value={details.previewWidth ?? "fit"}
         onChange={previewWidth => patchDetails({ previewWidth })} />} />
-      <SettingRow label={uiText("减少动态效果")} control={<Segmented legend="减少动态效果"
+      <AppearanceRow label="减少动态效果" control={<Segmented legend="减少动态效果"
         options={[["system", "跟随系统"], ["reduce", "减少"]]} value={details.motion ?? "system"}
         onChange={value => patchDetails({ motion: value === "reduce" ? "reduce" : undefined })} />} />
-      <SettingRow label={uiText("高对比度")} control={<ToggleSwitch ariaLabel={uiText("高对比度")} checked={highContrast}
+      <AppearanceRow label="高对比度" control={<ToggleSwitch ariaLabel={uiText("高对比度")} checked={highContrast}
         onChange={value => patchDetails({ contrast: value ? "high" : undefined })} />} />
-      <SettingRow label={uiText("半透明侧栏")} control={<ToggleSwitch ariaLabel={uiText("半透明侧栏")} checked={details.sidebar === "translucent"}
+      <AppearanceRow label="半透明侧栏" control={<ToggleSwitch ariaLabel={uiText("半透明侧栏")} checked={details.sidebar === "translucent"}
         onChange={value => patchDetails({ sidebar: value ? "translucent" : undefined })} />} />
     </ConfigGroup>
 
     <ConfigGroup icon={CodeIcon} title={uiText("代码审查与输入")}>
-      <SettingRow label={uiText("差异标记")} control={<Segmented legend="差异标记"
+      <AppearanceRow label="差异标记" control={<Segmented legend="差异标记"
         options={[["both", "颜色与符号"], ["signs", "符号"]]} value={details.diff ?? "both"}
         onChange={value => patchDetails({ diff: value === "signs" ? "signs" : undefined })} />} />
-      <SettingRow label={uiText("终端配色")} control={<Segmented legend="终端配色"
+      <AppearanceRow label="终端配色" control={<Segmented legend="终端配色"
         options={[["inherit", "跟随主题"], ["light", "浅色"], ["dark", "深色"]]} value={details.terminalTheme ?? "inherit"}
         onChange={value => patchDetails({ terminalTheme: value === "inherit" ? undefined : value })} />} />
-      <SettingRow label={uiText("手形光标")} control={<ToggleSwitch ariaLabel={uiText("手形光标")} checked={Boolean(details.pointer)}
+      <AppearanceRow label="手形光标" control={<ToggleSwitch ariaLabel={uiText("手形光标")} checked={Boolean(details.pointer)}
         onChange={pointer => patchDetails({ pointer: pointer || undefined })} />} />
-      <SettingRow label={uiText("中文智能标点")} description={uiText("仅在直接输入中文正文时转换常用标点。")}
+      <AppearanceRow label="中文智能标点" description={uiText("仅在直接输入中文正文时转换常用标点。")}
         control={<ToggleSwitch ariaLabel={uiText("中文智能标点")} checked={Boolean(details.smartPunctuation)}
           onChange={smartPunctuation => patchDetails({ smartPunctuation: smartPunctuation || undefined })} />} />
-      <SettingRow label={uiText("消息输入框拼写检查")} control={<Segmented legend="消息输入框拼写检查"
+      <AppearanceRow label="消息输入框拼写检查" control={<Segmented legend="消息输入框拼写检查"
         options={[["browser", "浏览器默认"], ["on", "启用"], ["off", "停用"]]}
         value={details.spellcheck === undefined ? "browser" : details.spellcheck ? "on" : "off"}
         onChange={value => patchDetails({ spellcheck: value === "browser" ? undefined : value === "on" })} />} />
     </ConfigGroup>
 
-    <ConfigGroup icon={MonitorIcon} title={uiText("外观方案")} bare>
+    <ConfigGroup icon={MonitorIcon} title={uiText("外观方案")} badge={<AppearanceHelp topic="外观方案" />} bare>
       <div class="cfg-toolbar">
-        {BUILTIN_PROFILES.map(preset => <button type="button" class="btn-secondary" key={preset.name}
-          onClick={() => onReplaceAppearance(applyAppearanceProfile(appearance, scheme, preset))}>{uiText(preset.name)}</button>)}
+        {builtinProfiles.map(({ profile, applied }) => <ProfileButton key={profile.name}
+          label={uiText(profile.name)} applied={applied} onClick={() => applyProfile(profile, applied)} />)}
       </div>
+      <p class="appearance-profile-status" role="status">{scheme === resolved ? profileStatus
+        : uiText("{0}（按正在编辑的{1}设置）", profileStatus, uiText(scheme === "light" ? "浅色" : "深色").toLocaleLowerCase(language))}</p>
       <SettingsDisclosure label="我的方案与导入导出">
         <form class="cfg-toolbar" onSubmit={event => {
           event.preventDefault();
@@ -377,11 +455,14 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
             profiles.some(profile => profile.name === profileName.trim())}>{uiText("保存当前方案")}</button>
         </form>
         {profiles.length > 0 ? <ul class="appearance-saved-profiles">
-          {profiles.map(profile => <li class="cfg-toolbar" key={profile.name}>
-            <button type="button" class="btn-secondary" onClick={() => onReplaceAppearance(profile.appearance)}>{profile.name}</button>
-            <button type="button" class="btn-secondary" aria-label={uiText("删除方案 {0}", profile.name)}
-              onClick={() => updateProfiles(current => current.filter(item => item.name !== profile.name))}>{uiText("删除")}</button>
-          </li>)}
+          {profiles.map(profile => {
+            const applied = isAppearanceProfileApplied(appearance, scheme, profile);
+            return <li class="cfg-toolbar" key={profile.name}>
+              <ProfileButton label={profile.name} applied={applied} onClick={() => applyProfile(profile, applied)} />
+              <button type="button" class="btn-secondary" aria-label={uiText("删除方案 {0}", profile.name)}
+                onClick={() => updateProfiles(current => current.filter(item => item.name !== profile.name))}>{uiText("删除")}</button>
+            </li>;
+          })}
         </ul> : null}
         <div class="cfg-toolbar">
           <input type="file" accept=".json,application/json" ref={importRef} hidden onChange={event => void importFile(event.currentTarget)} />
@@ -396,9 +477,6 @@ export function AppearancePanel({ appearance, osDark, onChangeAppearance, onRepl
           {uiText("撤销外观变更")}</button> : null}
       </div>
       {status ? <p role="status">{status}</p> : null}
-    </ConfigGroup>
-    <ConfigGroup icon={GlobeIcon} title={uiText("语言与区域")}>
-      <SettingRow label={uiText("界面语言")} control={<LanguageSelect showLabel={false} />} />
     </ConfigGroup>
   </div>;
 }

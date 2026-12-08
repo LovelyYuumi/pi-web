@@ -341,6 +341,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "在「设置 → 外观与排版」中可以单独调整对话行宽、内容字号和行高，也可在不改变正文大小的情况下调整侧栏和控件密度。",
               "对话正文默认使用 15px 字号和 1.8 倍行高。设置页顶部可预览段落、列表和引用随外观变化的效果。",
               "回答还在生成时，未写完的行内链接先显示为文字，完整后即可打开。",
+              "回答中的链接用主题强调色和略粗的字重标识。悬浮或键盘聚焦时显示同色下划线。",
               "表格或代码的边缘有阴影时，可以在块内横向滑动，也可聚焦后用左右方向键查看。代码块顶部可以切换自动换行。",
               "把鼠标移到输入框旁的上下文用量环，可查看 Token 用量。点击可固定详情，在触屏上点击即可打开。",
               "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
@@ -521,11 +522,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "text": "按阅读、审查代码和终端使用场景调整当前浏览器的外观。",
             "path": ["设置", "外观与排版"],
             "steps": [
+              "在实时预览下方的「语言与区域」切换界面语言。",
               "选择跟随系统、浅色或深色。打开分别设置后，可单独编辑两种模式的主题、颜色与字体。",
               "默认英文字体是本地打包的 Sora，中文使用系统字体。可在字体与排版中切换回 Inter，也可单独设置内容字体。",
               "从长文阅读、代码审查或高对比开始，展开「精调字号与行高」继续调整。页面顶部可以预览对话、文档、代码审查和终端的外观，也可模拟窄屏。",
+              "带勾的方案与当前设置一致。可以连续应用多个方案，共同调整的设置以后一次应用为准。手动调整后，勾选状态会随当前设置更新。",
+              "悬停、按 Tab 聚焦或点按设置旁的问号，可以查看用途、作用范围和生效条件。按 Esc 或点按提示外部关闭说明。",
               "修改即时生效。在「我的方案与导入导出」保存、复制或导出配置，带到另一浏览器时导入 JSON。也可在全局搜索中按名字应用方案，再回到外观页面撤销。",
-              "减少动态效果之后，处理状态和交互提示仍会显示。拼写检查和中文智能标点仅作用于消息输入框。"
+              "减少动态效果之后，处理状态和交互提示仍会显示。拼写检查和中文智能标点仅作用于消息输入框。拼写检查设为「浏览器默认」时，由浏览器决定是否检查。"
             ],
             "action": { "label": "打开外观与排版", "href": "/settings/appearance" }
           },
@@ -890,6 +894,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "In Settings → Appearance & typography, set chat width, content size, and line height independently. You can adjust sidebar and control density without resizing the answers.",
               "Chat text defaults to 15 px with 1.8 line spacing. Preview paragraphs, lists, and quotes at the top of appearance settings.",
               "While an answer is streaming, an unfinished inline link appears as text and becomes clickable once complete.",
+              "Links in answers use the theme accent color and a slightly heavier weight. Hover or use the keyboard to focus a link and show a matching underline.",
               "A shaded edge on a table or code block means there is more to the side. Scroll inside the block, or focus it and use the arrow keys. Toggle line wrapping at the top of a code block.",
               "Hover over the context meter by the composer to see token usage. Click to keep the details open or tap the meter on a touch screen.",
               "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
@@ -1070,11 +1075,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "text": "Set up this browser for reading, code review, and terminal work.",
             "path": ["Settings", "Appearance & typography"],
             "steps": [
+              "Change the interface language in Language & region, just below the live preview.",
               "Choose System, Light, or Dark. Enable separate appearance settings to edit the theme, colors, and fonts for each mode.",
               "Sora is bundled for Latin text, with system fonts for Chinese. Select Inter in Fonts & typography to switch back, or choose a separate content font.",
               "Start with Reading, Code review, or High contrast, then fine-tune type size and line height. At the top of the page, preview chat, documents, code review, or the terminal, including on a narrow screen.",
+              "A check mark means your current settings match that profile. You can apply several profiles, and the latest one wins for shared settings. Check marks update when you adjust settings manually.",
+              "Hover over, tab to, or tap a question mark to see what a setting changes and when it applies. Press Esc or tap outside to dismiss the explanation.",
               "Changes apply immediately. Save a profile, copy or export it in Saved profiles and import/export, and import the JSON in another browser. Apply profiles by name from global search and undo them in appearance settings.",
-              "Reduced motion keeps status and interaction feedback visible. Spellcheck and Chinese smart punctuation apply to the chat composer."
+              "Reduced motion keeps status and interaction feedback visible. Spellcheck and Chinese smart punctuation apply to the chat composer. Choose Browser default to let the browser decide whether to check spelling."
             ],
             "action": { "label": "Open appearance settings", "href": "/settings/appearance" }
           },

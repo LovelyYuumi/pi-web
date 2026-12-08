@@ -51,6 +51,10 @@ export function TooltipLayer() {
         if (remaining.length) anchor.setAttribute("aria-describedby", remaining.join(" "));
         else anchor.removeAttribute("aria-describedby");
       }
+      if (anchor.hasAttribute("data-tooltip-activate")) {
+        anchor.setAttribute("aria-expanded", "false");
+        anchor.removeAttribute("aria-controls");
+      }
       observer.disconnect();
       visibility.disconnect();
       if (nativePopover && hint.matches(":popover-open")) hint.hidePopover();
@@ -127,6 +131,10 @@ export function TooltipLayer() {
       hint.dataset.placement = next.dataset.tooltipPlacement === "right" ? "right" : "bottom";
       (next.closest("dialog[open]:not(.askq-dock)") || document.body).append(hint);
       if (nativePopover) hint.showPopover();
+      if (next.hasAttribute("data-tooltip-activate")) {
+        next.setAttribute("aria-expanded", "true");
+        next.setAttribute("aria-controls", hint.id);
+      }
       if ((next.getAttribute("aria-label") || next.textContent || "").trim() !== hint.textContent) {
         const ids = [next.getAttribute("aria-describedby"), hint.id].filter(Boolean);
         next.setAttribute("aria-describedby", ids.join(" "));
@@ -235,16 +243,28 @@ export function TooltipLayer() {
       }
     }, options);
     document.addEventListener("pointerdown", (event) => {
+      if (anchor?.hasAttribute("data-tooltip-activate") && trigger(event.target) === anchor) return;
       if (event.target !== hint && !(event.target instanceof Node && hint.contains(event.target))) {
         dismissedAt = { x: pointerX, y: pointerY };
         close();
       }
     }, options);
+    document.addEventListener("click", (event) => {
+      const next = trigger(event.target);
+      if (next?.hasAttribute("data-tooltip-activate")) show(next);
+    }, options);
     document.addEventListener("close", (event) => {
       if (event.target instanceof HTMLDialogElement && event.target.contains(hint)) close();
     }, options);
     document.addEventListener("scroll", (event) => {
-      if (event.target !== hint) close();
+      if (event.target === hint) return;
+      // Tabbing to a help button can scroll its settings panel into view.
+      if (anchor?.hasAttribute("data-tooltip-activate") && anchor.matches(":focus-visible")) {
+        position();
+        return;
+      }
+      if (!anchor && pendingAnchor?.hasAttribute("data-tooltip-activate") && pendingAnchor.matches(":hover")) return;
+      close();
     }, options);
     window.addEventListener("resize", close, options);
     window.addEventListener("blur", close, options);

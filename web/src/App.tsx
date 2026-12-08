@@ -82,7 +82,7 @@ import {
   resolveColorScheme,
   writeStoredAppearance
 } from "./lib/appearance";
-import { applyAppearanceProfile } from "./lib/appearance-profiles";
+import { applyAppearanceProfile, isAppearanceProfileApplied, sameAppearance } from "./lib/appearance-profiles";
 import {
   ApiError,
   abortSession,
@@ -748,6 +748,7 @@ export function App() {
   }, []);
 
   const replaceAppearance = (next: AppearancePrefs) => {
+    if (sameAppearance(appearance, next)) return;
     setPreviousAppearance(appearance);
     writeStoredAppearance(next);
     setAppearance(next);
@@ -3533,8 +3534,9 @@ export function App() {
         }}
         onToggleTheme={toggleQuickTheme}
         onApplyAppearanceProfile={(profile) => {
-          const next = applyAppearanceProfile(appearance, resolvedTheme, profile);
-          replaceAppearance(next);
+          if (!isAppearanceProfileApplied(appearance, resolvedTheme, profile)) {
+            replaceAppearance(applyAppearanceProfile(appearance, resolvedTheme, profile));
+          }
         }}
         onOpenSettingsPanel={(panel) => openConfigPanel(panel)}
         onOpenAutomations={openScheduledTasks}

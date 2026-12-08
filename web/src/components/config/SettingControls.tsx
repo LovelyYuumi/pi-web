@@ -2,7 +2,7 @@ import { createContext, type ComponentChildren, type ComponentType } from "preac
 import { createPortal } from "preact/compat";
 import { useContext, useEffect, useId, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon } from "../Icons";
+import { CheckIcon, HelpCircleIcon } from "../Icons";
 import { PathText } from "../ui";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
@@ -59,17 +59,26 @@ interface SettingRowProps {
   label: string;
   keyName?: string;
   description?: string;
+  help?: string;
   badge?: ComponentChildren;
   control: ComponentChildren;
   vertical?: boolean;
 }
 
-export function SettingRow({ label, keyName, description, badge, control, vertical = false }: SettingRowProps) {
+export function SettingHelp({ label, text }: { label: string; text: string }) {
+  return <button type="button" class="cfg-setting-help" aria-label={uiText("{0}说明", label)}
+    aria-expanded="false" data-tooltip={text} data-tooltip-activate>
+    <HelpCircleIcon size={15} />
+  </button>;
+}
+
+export function SettingRow({ label, keyName, description, help, badge, control, vertical = false }: SettingRowProps) {
   return (
     <div class={`cfg-setting-row ${vertical ? "is-vertical" : ""}`}>
       <div class="cfg-setting-info">
         <div class="cfg-setting-label-line">
           <span class="cfg-setting-label">{label}</span>
+          {help ? <SettingHelp label={label} text={help} /> : null}
           {keyName ? <code class="cfg-key-chip">{keyName}</code> : null}
           {badge}
         </div>

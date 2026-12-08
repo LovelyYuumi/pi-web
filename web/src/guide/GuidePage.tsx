@@ -24,6 +24,10 @@ function readRoute() {
   return { chapter: chapters.find(id => id === slug), entry };
 }
 
+function guideEntryTitle(entry?: string) {
+  return entry ? document.getElementById(`entry-${entry}`)?.querySelector<HTMLElement>(".guide-destination") : null;
+}
+
 const topicIcons = {
   "quick-start": TerminalIcon, accounts: KeyIcon, browser: GlobeIcon, chats: FolderIcon,
   images: ImageIcon, workbench: PanelRightIcon, settings: SlidersIcon, shortcuts: KeyboardIcon
@@ -169,7 +173,7 @@ export function GuidePage() {
   }, []);
 
   useLayoutEffect(() => {
-    const target = route.entry && document.getElementById(`entry-${route.entry}`);
+    const target = guideEntryTitle(route.entry);
     if (target) {
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "start", behavior: "instant" });
@@ -184,16 +188,21 @@ export function GuidePage() {
     <GuideTopbar active={active ? `#${active}` : "#home"}
       chapters={[{ href: "#home", title }, ...chapters.map(id => ({ href: `#${id}`, title: chapterTitle(id) }))]}
       appearance={appearance} scheme={scheme} search={search} onNavigate={navigate}
+      onSkipToContent={() => {
+        const target = guideEntryTitle(route.entry) ?? heading.current;
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "start", behavior: "instant" });
+      }}
       onAppearance={nextAppearance => {
         setAppearance(nextAppearance);
         writeStoredAppearance(nextAppearance);
       }} />
 
-    {!active ? <main id="guide-main" tabIndex={-1} class="guide-home">
+    {!active ? <main id="guide-main" class="guide-home">
       <section class="guide-poster guide-container">
         <div class="guide-poster-art" aria-hidden="true"><img src={heroArt} width="1440" height="960" alt="" fetchpriority="high" /></div>
         <div class="guide-poster-copy">
-          <h1 ref={heading} tabIndex={-1}><span>{copy.home.title[0]}</span> <span>{copy.home.title[1]}</span></h1>
+          <h1 ref={heading} class="guide-destination" tabIndex={-1}><span>{copy.home.title[0]}</span> <span>{copy.home.title[1]}</span></h1>
           <p>{copy.home.intro}</p>
           <div class="guide-poster-actions">
             <a class="guide-main-cta" href="#quick-start">{copy.home.start}<ChevronRightIcon size={18} /></a>
@@ -229,11 +238,11 @@ export function GuidePage() {
           })}
         </ul>
       </section>
-    </main> : <main id="guide-main" tabIndex={-1} class={`guide-container guide-chapter-page ${active === "accounts" || active === "shortcuts" ? "guide-special-page" : ""}`}>
+    </main> : <main id="guide-main" class={`guide-container guide-chapter-page ${active === "accounts" || active === "shortcuts" ? "guide-special-page" : ""}`}>
       <div class="guide-breadcrumb"><a href="#home">{title}</a><ChevronRightIcon size={13} /><span aria-current="page">{chapterTitle(active)}</span></div>
       <header class={`guide-lead guide-lead-${active}${illustrated ? " guide-lead-illustrated" : ""}`}>
         <div class="guide-lead-copy">
-          <h1 ref={heading} tabIndex={-1}>{chapterTitle(active)}</h1>
+          <h1 ref={heading} class="guide-destination" tabIndex={-1}>{chapterTitle(active)}</h1>
           <p>{topic?.intro ?? copy.shortcutsHint}</p>
           {active === "accounts" && <a class="guide-main-cta" href="/settings/providers">
             {uiText("前往 Provider 认证")}<ChevronRightIcon size={17} />
@@ -270,8 +279,8 @@ export function GuidePage() {
             </details>
           </nav>
           <div class={`guide-entries ${active === "quick-start" ? "guide-start-entries" : ""}`}>
-            {topic.entries.map((entry, index) => <section key={entry.id} id={`entry-${entry.id}`} tabIndex={-1}>
-              <h2>{active === "quick-start" && <span class="guide-step-number" aria-hidden="true">{index + 1}</span>}{entry.title}</h2>
+            {topic.entries.map((entry, index) => <section key={entry.id} id={`entry-${entry.id}`}>
+              <h2 class="guide-destination" tabIndex={-1}>{active === "quick-start" && <span class="guide-step-number" aria-hidden="true">{index + 1}</span>}{entry.title}</h2>
               {entry.path && <ol class="guide-ui-path" aria-label={language === "zh-CN" ? "操作路径" : "Navigation path"}>
                 {entry.path.map((part, partIndex) => <li key={part}>{partIndex > 0 && <ChevronRightIcon size={13} />}<span>{part}</span></li>)}
               </ol>}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { convertChinesePunctuation } from "../../web/src/lib/smart-punctuation.js";
+import { applyAppearanceProfile, BUILTIN_PROFILES, isAppearanceProfileApplied } from "../../web/src/lib/appearance-profiles.js";
 import {
   DEFAULT_APPEARANCE,
   FONT_SIZE_STORAGE_KEY,
@@ -36,6 +37,54 @@ function createMemoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe("appearance helpers", () => {
+  it("derives which presets still match after overlapping presets, reload, and manual edits", () => {
+    const [reading, codeReview, highContrast] = BUILTIN_PROFILES;
+    const matched = (prefs: typeof DEFAULT_APPEARANCE) => BUILTIN_PROFILES
+      .filter(profile => isAppearanceProfileApplied(prefs, "light", profile))
+      .map(profile => profile.name);
+    expect(matched(DEFAULT_APPEARANCE)).toEqual([]);
+
+    const readingAndContrast = applyAppearanceProfile(
+      applyAppearanceProfile(DEFAULT_APPEARANCE, "light", reading!), "light", highContrast!
+    );
+    expect(matched(readingAndContrast)).toEqual(["长文阅读", "高对比"]);
+    const codeAndContrast = applyAppearanceProfile(readingAndContrast, "light", codeReview!);
+    const storage = createMemoryStorage();
+    writeStoredAppearance(codeAndContrast, storage);
+    const restored = readStoredAppearance(storage);
+    expect(matched(restored)).toEqual(["代码审查", "高对比"]);
+    expect(matched({ ...restored, details: { ...restored.details, diff: undefined } })).toEqual([]);
+  });
+
+  it("matches implicit defaults and checks the body font for the scheme being edited", () => {
+    const reading = BUILTIN_PROFILES[0]!;
+    const separate = { ...DEFAULT_APPEARANCE, details: { separate: true } };
+    const dark = applyAppearanceProfile(separate, "dark", reading);
+    const implicitWidth = { ...dark, details: { ...dark.details, width: undefined } };
+    expect(isAppearanceProfileApplied(implicitWidth, "dark", reading)).toBe(true);
+    expect(isAppearanceProfileApplied(implicitWidth, "light", reading)).toBe(false);
+  });
+
+  it("matches a saved snapshot across reordering and normalized missing fields", () => {
+    const saved = { name: "Review", appearance: { ...DEFAULT_APPEARANCE, details: { codeSize: 16, width: "wide" as const } } };
+    const current = { ...DEFAULT_APPEARANCE, details: { width: "wide" as const, codeSize: 16, terminalSize: undefined } };
+    expect(isAppearanceProfileApplied(current, "light", saved)).toBe(true);
+    expect(isAppearanceProfileApplied({ ...current, details: { ...current.details, terminalSize: 15 } }, "light", saved)).toBe(false);
+  });
+
+  it("matches saved default selections while preserving separate mode preferences", () => {
+    const saved = { name: "Defaults", appearance: DEFAULT_APPEARANCE };
+    const current = { ...DEFAULT_APPEARANCE, details: {
+      width: "standard" as const, previewWidth: "fit" as const, density: "default" as const,
+      separate: false, bodyFont: "inherit" as const
+    } };
+    expect(isAppearanceProfileApplied(current, "light", saved)).toBe(true);
+    const withDarkFont = { ...current, details: {
+      ...current.details, variants: { light: {}, dark: { bodyFont: "inter" as const } }
+    } };
+    expect(isAppearanceProfileApplied(withDarkFont, "light", saved)).toBe(false);
+  });
+
   it("keeps Inter selectable for both interface and content fonts", () => {
     const storage = createMemoryStorage();
     const prefs = { ...DEFAULT_APPEARANCE, uiFont: "inter" as const, details: { bodyFont: "inter" as const } };

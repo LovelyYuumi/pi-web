@@ -17,13 +17,14 @@ export interface GuideSearchResult extends GuideLink {
   text: string;
 }
 
-export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance, onNavigate, search }: {
+export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance, onNavigate, onSkipToContent, search }: {
   active: string;
   chapters: GuideLink[];
   appearance: AppearancePrefs;
   scheme: "light" | "dark";
   onAppearance: (next: AppearancePrefs) => void;
   onNavigate: (href: string) => void;
+  onSkipToContent: () => void;
   search: (query: string) => GuideSearchResult[];
 }) {
   const language = useLanguage();
@@ -75,7 +76,7 @@ export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance
     <>
       <a class="guide-skip-link" href="#guide-main" onClick={event => {
         event.preventDefault();
-        document.getElementById("guide-main")?.focus();
+        onSkipToContent();
       }}>{language === "zh-CN" ? "跳到正文" : "Skip to content"}</a>
       <header class="guide-header">
         <div class="guide-container guide-header-row">

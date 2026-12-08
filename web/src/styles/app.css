@@ -2638,15 +2638,34 @@ button.generated-image-path {
   color: var(--danger);
 }
 
-.turn-markdown a,
-.turn-markdown .md-workbench-link {
+.turn-markdown :is(a, .md-workbench-link) {
   color: var(--accent);
-  text-decoration: underline;
+  font-weight: var(--weight-medium);
+  text-decoration-line: none;
+  text-decoration-color: currentColor;
   text-underline-offset: 2px;
+}
+
+.turn-markdown :is(a, .md-workbench-link):focus-visible {
+  text-decoration-line: underline;
+}
+
+@media (any-hover: hover) {
+  .turn-markdown :is(a, .md-workbench-link):hover {
+    text-decoration-line: underline;
+  }
+}
+
+@media (forced-colors: active) {
+  .turn-markdown :is(a, .md-workbench-link) { color: LinkText; }
 }
 
 .turn-markdown :is(a, .md-workbench-link) :is(strong, b, .md-inline-code) {
   color: inherit;
+}
+
+.turn-markdown :is(a, .md-workbench-link) .md-inline-code {
+  font-weight: inherit;
 }
 
 .md-workbench-link {

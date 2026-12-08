@@ -3,10 +3,14 @@
 }
 
 .appearance-palette-group {
-  margin: var(--space-3) 0 var(--space-3) var(--space-3);
+  margin: var(--space-1) 0 var(--space-3) var(--space-3);
   padding: 0;
   border: 0;
   min-inline-size: 0;
+}
+
+.appearance-palette-label {
+  margin: var(--space-3) 0 0 var(--space-3);
 }
 
 .appearance-color-field input.cfg-input[type="color"] {
@@ -44,6 +48,47 @@
   list-style: none;
   padding: 0;
   margin: 0;
+}
+
+.appearance-profile-button {
+  max-inline-size: 100%;
+}
+
+.appearance-profile-button > span:first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.appearance-profile-check {
+  display: inline-flex;
+  flex: none;
+  visibility: hidden;
+}
+
+.appearance-profile-button[data-applied] .appearance-profile-check {
+  visibility: visible;
+}
+
+.appearance-settings .appearance-profile-button[data-applied] {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.appearance-settings .appearance-profile-button[data-applied]:hover {
+  border-color: var(--accent);
+}
+
+.appearance-profile-button:active {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.appearance-profile-status {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .appearance-hint {
@@ -173,8 +218,8 @@
 .appearance-preview-diff .is-added { background: var(--diff-add-bg); }
 .appearance-preview-diff .is-deleted { background: var(--diff-del-bg); }
 .appearance-reading-preview[data-markers="signs"] :is(.is-added, .is-deleted) { background: transparent; }
-.appearance-reading-preview[data-ligatures="false"] pre { font-variant-ligatures: none; }
-.appearance-reading-preview[data-ligatures="true"] pre { font-variant-ligatures: contextual discretionary-ligatures; }
+.appearance-reading-preview[data-ligatures="false"] .appearance-preview-diff pre { font-variant-ligatures: none; }
+.appearance-reading-preview[data-ligatures="true"] .appearance-preview-diff pre { font-variant-ligatures: contextual discretionary-ligatures; }
 
 .appearance-preview-terminal {
   background: var(--terminal-preview-bg, var(--canvas));

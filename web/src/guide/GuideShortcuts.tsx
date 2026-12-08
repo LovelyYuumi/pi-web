@@ -66,8 +66,8 @@ export function GuideShortcuts({ isMac, onPlatform, query, onQuery, onJump }: {
         return <section key={group}>
           <h2>{uiText(group)}</h2>
           <dl>{entries.map(item =>
-            <div key={shortcutGuideId(item)} id={`entry-${shortcutGuideId(item)}`} tabIndex={-1}>
-              <dt>{uiText(item.label)}</dt><dd><Keys keys={keysFor(item)} /></dd>
+            <div key={shortcutGuideId(item)} id={`entry-${shortcutGuideId(item)}`}>
+              <dt class="guide-destination" tabIndex={-1}>{uiText(item.label)}</dt><dd><Keys keys={keysFor(item)} /></dd>
             </div>
           )}</dl>
         </section>;

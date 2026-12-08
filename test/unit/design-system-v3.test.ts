@@ -60,4 +60,9 @@ describe("Design System v3 guardrails", () => {
     expect(uiCss).toContain("transition-behavior: allow-discrete");
     expect(uiCss).toContain("@starting-style");
   });
+
+  it("keeps the hidden settings radios positioned inside their own group", () => {
+    const configCss = fs.readFileSync(path.join(STYLES_DIR, "config-v3.css"), "utf-8");
+    expect(configCss).toMatch(/fieldset\.cfg-tristate\s*\{[^}]*\bposition:\s*relative\s*;/);
+  });
 });

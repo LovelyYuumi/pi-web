@@ -285,6 +285,12 @@ function SessionComposer({
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
+    if (spellcheck === undefined) editor?.removeAttribute("spellcheck");
+    else editor?.setAttribute("spellcheck", String(spellcheck));
+  }, [spellcheck]);
+
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
     if (!editor) return;
     if (renderedPrompt.current !== prompt) {
       fillPromptEditor(editor, prompt, (tag) => {
@@ -1169,7 +1175,6 @@ function SessionComposer({
             role="textbox"
             contentEditable={disabled ? "false" : "plaintext-only"}
             aria-disabled={disabled || undefined}
-            spellcheck={spellcheck}
             aria-multiline="true"
             aria-label={uiText("消息内容")}
             aria-describedby={keyboardHintId}

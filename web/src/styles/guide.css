@@ -29,12 +29,19 @@ button, a { -webkit-tap-highlight-color: transparent; }
 svg { flex-shrink: 0; }
 h1, h2, h3, p { margin: 0; }
 
-:where(a, button, input, [tabindex]):focus-visible {
+:where(a, button, input, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
 }
 
-h1[tabindex="-1"]:focus { outline: none; }
+:root .guide-destination:focus { outline: none; }
+
+.guide-destination:focus-visible {
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: .2em;
+}
+
+.guide-poster .guide-destination:focus-visible { text-decoration-color: var(--guide-poster-accent); }
 
 .guide-container {
   inline-size: min(var(--guide-width), calc(100% - 2 * var(--guide-gutter)));
@@ -572,7 +579,6 @@ h1[tabindex="-1"]:focus { outline: none; }
 .guide-entries h2 { font-size: clamp(1.25rem, 2.2vw, 1.65rem); letter-spacing: -.023em; line-height: 1.3; }
 .guide-start-entries h2 { display: flex; align-items: center; gap: .6rem; }
 .guide-entries p { max-inline-size: 67ch; line-height: 1.72; margin-block: .62rem 1rem; overflow-wrap: anywhere; }
-.guide-entries section:focus, .guide-key-groups dl div:focus { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: var(--radius-sm); }
 .guide-ui-path { display: flex; flex-wrap: wrap; gap: .25rem; margin-block: .85rem .7rem; }
 .guide-ui-path li { display: flex; align-items: center; gap: .25rem; min-width: 0; }
 .guide-ui-path li span {
@@ -780,6 +786,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 }
 
 @media (forced-colors: active) {
+  .guide-destination:focus-visible { text-decoration-color: Highlight; }
   .guide-poster-art { display: none; }
   .guide-poster { color: CanvasText; background: Canvas; min-block-size: auto; border: 1px solid CanvasText; }
   .guide-poster .guide-poster-copy { padding: 1.25rem; }

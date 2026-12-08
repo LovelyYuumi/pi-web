@@ -145,6 +145,69 @@
   margin: 0 auto;
 }
 
+.chat-prose > .turn-answer {
+  font-size: var(--custom-prose-size, var(--chat-prose-size));
+  line-height: var(--custom-prose-leading, var(--chat-prose-leading));
+  max-inline-size: var(--answer-measure, 44rem);
+  color: var(--text-ink);
+  color: color-mix(in srgb, var(--text-ink), var(--canvas) var(--chat-prose-wash, 0%));
+}
+
+/* Soften stock light palettes while honoring custom and high-contrast colors. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme], [data-custom-colors]) .turn-assistant-wrap {
+    --chat-prose-wash: 10%;
+  }
+}
+
+:root[data-theme="light"]:not([data-custom-colors]) .turn-assistant-wrap {
+  --chat-prose-wash: 10%;
+}
+
+.chat-prose > .turn-answer strong:not(:is(h1, h2, h3, h4, h5, h6, th) *) {
+  font-weight: var(--weight-medium);
+}
+
+.chat-prose > .turn-answer > :where(p:not(.md-emphasis-line)) {
+  margin-block: 0.85em;
+}
+
+.chat-prose > .turn-answer > :where(h1, h2, h3, h4, h5, h6) + :where(p:not(.md-emphasis-line)) {
+  margin-block-start: 0.4em;
+}
+
+.chat-prose > .turn-answer > :where(p:has(+ :is(ul, ol):not(.md-task-list))) {
+  margin-block-end: 0.5em;
+}
+
+.chat-prose > .turn-answer > :where(:is(ul, ol):not(.md-task-list)) {
+  margin-block: 0.5em 1em;
+  padding-inline-start: 1.45em;
+}
+
+.chat-prose > .turn-answer > :where(:is(ul, ol):not(.md-task-list)) > li {
+  margin-block: 0.3em;
+  padding-inline-start: 0.2em;
+}
+
+.chat-prose > .turn-answer :where(blockquote) {
+  margin-block: 0.85em;
+  margin-inline: 0;
+  padding: 0.45em 0.75em;
+  border-inline-start: 2px solid var(--accent);
+  border-radius: 0;
+  background: color-mix(in srgb, var(--accent) 3%, transparent);
+}
+
+.chat-prose > .turn-answer :where(blockquote blockquote, li blockquote) {
+  margin-block: 0.55em;
+  background: transparent;
+  border-inline-start-color: var(--border-strong);
+}
+
+.chat-prose > .turn-answer > :first-child { margin-block-start: 0; }
+.chat-prose > .turn-answer > :last-child { margin-block-end: 0; }
+
 .feed-fade-band {
   position: absolute;
   left: 0;

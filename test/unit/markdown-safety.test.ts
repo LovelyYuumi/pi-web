@@ -128,6 +128,41 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain("hljs-keyword");
     expect(html).not.toContain("<script>");
   });
+
+  it("preserves the six semantic heading levels in Markdown", () => {
+    const depths = [1, 2, 3, 4, 5, 6];
+    const text = depths.map(depth => `${"#".repeat(depth)} Heading ${depth}`).join("\n\n");
+    const html = serializeVNode(SafeMarkdown({ text }));
+    for (const depth of depths) {
+      expect(html).toContain(`<h${depth}>Heading ${depth}</h${depth}>`);
+    }
+  });
+
+  it("shows an unfinished link as text only while it is streaming", () => {
+    const text = "正文 **重点** [使用指南](https://example.com/gui";
+    const pending = serializeVNode(SafeMarkdown({ text, streaming: true }));
+    expect(pending).toContain('<strong>重点</strong> <span class="md-streaming-tail">使用指南</span>');
+    expect(pending).not.toContain("https://example.com/gui");
+    const completed = serializeVNode(SafeMarkdown({ text: text + "de)", streaming: true }));
+    expect(completed).toContain('href="https://example.com/guide"');
+    expect(completed).not.toContain("md-streaming-tail");
+    expect(serializeVNode(SafeMarkdown({ text }))).toContain("[使用指南](");
+
+    for (const literal of ["`[示例](https://example.com`", "\\[转义](https://example.com", "![图](https://example.com"]) {
+      expect(serializeVNode(SafeMarkdown({ text: literal, streaming: true }))).not.toContain("md-streaming-tail");
+    }
+  });
+  it("keeps partial destinations hidden inside lists, headings and quotes", () => {
+    for (const prefix of ["- See ", "> See ", "### See ", "> [!NOTE]\n> See ", "- First\n  - See "]) {
+      const text = prefix + "[**docs**](https://example.co?";
+      const pending = serializeVNode(SafeMarkdown({ text, streaming: true }));
+      expect(pending).toContain('<span class="md-streaming-tail">docs</span>');
+      expect(pending).not.toContain('href=');
+      expect(serializeVNode(SafeMarkdown({ text: text + "x=1)", streaming: true })))
+        .toContain('href="https://example.co/?x=1"');
+    }
+  });
+
 });
 
 describe("streaming Markdown block reuse", () => {

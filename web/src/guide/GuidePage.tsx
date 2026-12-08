@@ -5,7 +5,7 @@ import {
   SlidersIcon, SparklesIcon, TerminalIcon
 } from "../components/Icons";
 import {
-  APPEARANCE_STORAGE_KEYS, applyAppearanceToDocument, readStoredAppearance, writeStoredAppearance
+  APPEARANCE_STORAGE_KEYS, applyAppearanceToDocument, readStoredAppearance, resolveColorScheme, writeStoredAppearance
 } from "../lib/appearance";
 import { uiText, useLanguage } from "../lib/i18n";
 import { isMacPlatform, SHORTCUT_ITEMS } from "../lib/shortcuts";
@@ -66,6 +66,8 @@ export function GuidePage() {
   const title = uiText("使用指南");
   const [route, setRoute] = useState(readRoute);
   const [appearance, setAppearance] = useState(readStoredAppearance);
+  const [osDark, setOsDark] = useState(() => matchMedia("(prefers-color-scheme: dark)").matches);
+  const scheme = resolveColorScheme(appearance.theme, osDark);
   const [macKeys, setMacKeys] = useState(isMacPlatform);
   const [shortcutQuery, setShortcutQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -122,45 +124,45 @@ export function GuidePage() {
     document.title = `${active ? chapterTitle(active) : title} | Pi Studio`;
   }, [active, language]);
 
+  useLayoutEffect(() => {
+    applyAppearanceToDocument(appearance, scheme);
+  }, [appearance, scheme]);
+
   useEffect(() => {
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     const canvas = document.createElement("canvas");
     const drawing = canvas.getContext("2d");
     if (!link || !drawing) return;
     canvas.width = canvas.height = 64;
-    const system = matchMedia("(prefers-color-scheme: dark)");
-    const paint = () => {
-      const colors = getComputedStyle(document.documentElement);
-      drawing.clearRect(0, 0, 64, 64);
-      drawing.fillStyle = colors.getPropertyValue("--accent").trim();
-      drawing.beginPath();
-      drawing.roundRect(0, 0, 64, 64, 13);
-      drawing.fill();
-      drawing.fillStyle = colors.getPropertyValue("--accent-ink").trim();
-      drawing.font = "600 48px system-ui";
-      drawing.textAlign = "center";
-      drawing.textBaseline = "middle";
-      drawing.fillText("π", 32, 31);
-      link.type = "image/png";
-      link.href = canvas.toDataURL("image/png");
-    };
-    paint();
-    system.addEventListener("change", paint);
-    return () => system.removeEventListener("change", paint);
-  }, [appearance.palette, appearance.theme]);
+    const colors = getComputedStyle(document.documentElement);
+    drawing.clearRect(0, 0, 64, 64);
+    drawing.fillStyle = colors.getPropertyValue("--accent").trim();
+    drawing.beginPath();
+    drawing.roundRect(0, 0, 64, 64, 13);
+    drawing.fill();
+    drawing.fillStyle = colors.getPropertyValue("--accent-ink").trim();
+    drawing.font = "600 48px system-ui";
+    drawing.textAlign = "center";
+    drawing.textBaseline = "middle";
+    drawing.fillText("π", 32, 31);
+    link.type = "image/png";
+    link.href = canvas.toDataURL("image/png");
+  }, [appearance, scheme]);
 
   useEffect(() => {
     const synchronize = (event: StorageEvent) => {
       if (event.key === null || APPEARANCE_STORAGE_KEYS.some(key => key === event.key)) {
-        const saved = readStoredAppearance();
-        setAppearance(saved);
-        applyAppearanceToDocument(saved);
+        setAppearance(readStoredAppearance());
       }
     };
     const changed = () => { setShortcutQuery(""); setRoute(readRoute()); };
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const onSchemeChange = (event: MediaQueryListEvent) => setOsDark(event.matches);
+    system.addEventListener("change", onSchemeChange);
     window.addEventListener("hashchange", changed);
     window.addEventListener("storage", synchronize);
     return () => {
+      system.removeEventListener("change", onSchemeChange);
       window.removeEventListener("hashchange", changed);
       window.removeEventListener("storage", synchronize);
     };
@@ -181,11 +183,10 @@ export function GuidePage() {
   return <>
     <GuideTopbar active={active ? `#${active}` : "#home"}
       chapters={[{ href: "#home", title }, ...chapters.map(id => ({ href: `#${id}`, title: chapterTitle(id) }))]}
-      appearance={appearance} search={search} onNavigate={navigate}
+      appearance={appearance} scheme={scheme} search={search} onNavigate={navigate}
       onAppearance={nextAppearance => {
         setAppearance(nextAppearance);
         writeStoredAppearance(nextAppearance);
-        applyAppearanceToDocument(nextAppearance);
       }} />
 
     {!active ? <main id="guide-main" tabIndex={-1} class="guide-home">

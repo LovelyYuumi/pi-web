@@ -8,6 +8,7 @@ import type {
 } from "@shared/types";
 import { sessionUiStateId } from "@shared/types";
 import { searchProjectFileIndex } from "../lib/api";
+import { BUILTIN_PROFILES, readAppearanceProfiles, type AppearanceProfile } from "../lib/appearance-profiles";
 import { uiText } from "../lib/i18n";
 import { formatShortcutHint } from "../lib/shortcuts";
 import { CONFIG_PANELS, type ConfigPanelId } from "./config/types";
@@ -56,6 +57,7 @@ export interface CommandPaletteProps {
   onMaximizeWorkbench: () => void;
   onToggleTerminal: () => void;
   onToggleTheme: () => void;
+  onApplyAppearanceProfile: (profile: AppearanceProfile) => void;
   onOpenSettingsPanel: (panel: ConfigPanelId) => void;
   onOpenAutomations?: () => void;
   onOpenShortcuts: () => void;
@@ -134,6 +136,7 @@ export function CommandPalette({
   onMaximizeWorkbench,
   onToggleTerminal,
   onToggleTheme,
+  onApplyAppearanceProfile,
   onOpenSettingsPanel,
   onOpenAutomations,
   onOpenShortcuts,
@@ -461,6 +464,16 @@ export function CommandPalette({
             onToggleTheme();
           }
         },
+        ...(open && queryLower ? [...BUILTIN_PROFILES, ...readAppearanceProfiles()].map((profile, index) => ({
+          id: `appearance-profile:${index}`,
+          title: uiText("应用外观方案 {0}", "appearance" in profile ? profile.name : uiText(profile.name)),
+          subtitle: uiText("外观与排版"),
+          keywords: "appearance profile theme reading 外观 方案 主题 排版",
+          run: () => {
+            onClose();
+            onApplyAppearanceProfile(profile);
+          }
+        })) : []),
         ...(onOpenAutomations
           ? [
               {
@@ -542,6 +555,8 @@ export function CommandPalette({
     onMaximizeWorkbench,
     onToggleTerminal,
     onToggleTheme,
+    onApplyAppearanceProfile,
+    open,
     onOpenSettingsPanel,
     onOpenAutomations,
     onOpenShortcuts,

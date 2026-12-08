@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
+import { prefersReducedMotion } from "./appearance";
 
 export interface ReorderMeta {
   kind: "project" | "session";
@@ -58,10 +59,6 @@ const DRAG_THRESHOLD_PX = 5;
 const FLIP_DURATION_MS = 210;
 const FLIP_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 const MAX_AUTOSCROLL_PX_PER_SEC = 520;
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
-}
 
 function queryReorderSiblings(listEl: HTMLElement, group?: string): HTMLElement[] {
   const all = Array.from(listEl.children).filter(

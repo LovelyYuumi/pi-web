@@ -14,8 +14,11 @@
   color-scheme: light dark;
 
   /* ---------- Typography ---------- */
-  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
+  --font-sora: "Sora Variable", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC",
+    "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-inter: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC",
     "Hiragino Sans GB", "HarmonyOS Sans SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-sans: var(--font-sora);
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono",
     "Cascadia Mono", Menlo, Consolas, monospace;
 
@@ -46,6 +49,8 @@
   --code-font-size: var(--text-xs);
   --answer-font-size: var(--text-lg);
   --answer-line-height: 1.65;
+  --chat-prose-size: 0.9375rem;
+  --chat-prose-leading: 1.8;
 
   /* ---------- Spacing (4px grid) ---------- */
   --space-0-5: 0.125rem;  /* 2  — dense control internals only */
@@ -335,7 +340,7 @@
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.26);
   }
 
-  :root:not([data-theme="light"])[data-palette="blueprint"] {
+  :root:where(:not([data-theme="light"]))[data-palette="blueprint"] {
     --canvas: #0D131F;
     --rail: #101827;
     --surface: #162033;
@@ -353,7 +358,7 @@
     --accent-line: rgba(127, 176, 255, 0.50);
   }
 
-  :root:not([data-theme="light"])[data-palette="amber"] {
+  :root:where(:not([data-theme="light"]))[data-palette="amber"] {
     --canvas: #16120E;
     --rail: #1A1511;
     --surface: #221C16;
@@ -373,7 +378,7 @@
     --warn-soft: rgba(240, 138, 93, 0.16);
   }
 
-  :root:not([data-theme="light"])[data-palette="iris"] {
+  :root:where(:not([data-theme="light"]))[data-palette="iris"] {
     --canvas: #14111B;
     --rail: #18141F;
     --surface: #1F1A28;
@@ -441,7 +446,7 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.26);
 }
 
-:root[data-theme="dark"][data-palette="blueprint"],
+:where(:root)[data-theme="dark"][data-palette="blueprint"],
 [data-swatch="blueprint"][data-swatch-theme="dark"] {
   --canvas: #0D131F;
   --rail: #101827;
@@ -460,7 +465,7 @@
   --accent-line: rgba(127, 176, 255, 0.50);
 }
 
-:root[data-theme="dark"][data-palette="amber"],
+:where(:root)[data-theme="dark"][data-palette="amber"],
 [data-swatch="amber"][data-swatch-theme="dark"] {
   --canvas: #16120E;
   --rail: #1A1511;
@@ -481,7 +486,7 @@
   --warn-soft: rgba(240, 138, 93, 0.16);
 }
 
-:root[data-theme="dark"][data-palette="iris"],
+:where(:root)[data-theme="dark"][data-palette="iris"],
 [data-swatch="iris"][data-swatch-theme="dark"] {
   --canvas: #14111B;
   --rail: #18141F;
@@ -504,25 +509,29 @@
  * Density & Font Presets
  * ===================================================================== */
 
-:root[data-density="compact"],
-:root[data-font-size="compact"] {
+:root[data-density="compact"] {
   --control-sm: 1.5rem;
   --control-md: 1.75rem;
   --control-lg: 2rem;
   --row-pad-y: var(--space-1);
   --section-gap: var(--space-6);
-  --ui-font-size: 0.875rem;
-  --ui-line-height: 1.55;
-  --code-font-size: 0.75rem;
 }
 
-:root[data-density="comfortable"],
-:root[data-font-size="comfortable"] {
+:root[data-density="comfortable"] {
   --control-sm: 2rem;
   --control-md: 2.25rem;
   --control-lg: 2.5rem;
   --row-pad-y: var(--space-2);
   --section-gap: var(--space-10);
+}
+
+:root[data-font-size="compact"] {
+  --ui-font-size: 0.875rem;
+  --ui-line-height: 1.55;
+  --code-font-size: 0.75rem;
+}
+
+:root[data-font-size="comfortable"] {
   --text-md: 0.9375rem;
   --ui-font-size: 0.9375rem;
   --ui-line-height: 1.7;
@@ -531,11 +540,14 @@
 
 :root[data-font-size="compact"] {
   --answer-font-size: 0.9375rem;
+  --chat-prose-leading: 1.65;
 }
 
 :root[data-font-size="comfortable"] {
   --answer-font-size: 1.0625rem;
   --answer-line-height: var(--leading-prose);
+  --chat-prose-size: var(--answer-font-size);
+  --chat-prose-leading: var(--leading-prose);
 }
 
 :root[data-mono-font="jetbrains"] {
@@ -554,6 +566,10 @@
   --font-mono: Monaco, "Courier New", Courier, monospace;
 }
 
+:root[data-ui-font="inter"] {
+  --font-sans: var(--font-inter);
+  --ui-font-features: "cv02", "cv03", "cv04", "cv11";
+}
 :root[data-ui-font="humanist"] {
   --font-sans: "Avenir Next", "Avenir", "Optima", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 }
@@ -649,4 +665,75 @@ input,
 textarea,
 [contenteditable="true"] {
   caret-color: var(--accent);
+}
+
+/* Explicit preferences sit above the typography presets and native light/dark palettes. */
+:root[style*="--custom-ui-size"] {
+  --text-sm: var(--custom-ui-size);
+  --text-md: calc(var(--custom-ui-size) + 0.0625rem);
+  --ui-font-size: var(--text-md);
+}
+
+:root[style*="--custom-prose-size"] { --answer-font-size: var(--custom-prose-size); }
+:root[style*="--custom-prose-leading"] { --answer-line-height: var(--custom-prose-leading); }
+:root[style*="--custom-code-size"] { --code-font-size: var(--custom-code-size); }
+:root[data-ui-weight="medium"] { --appearance-ui-weight: 500; }
+:root[data-reading-width="wide"] { --prose-max: 62rem; }
+:root[data-reading-width="full"] { --prose-max: 100%; }
+
+@media (forced-colors: none) {
+  :root[data-custom-colors] {
+    --canvas: var(--custom-canvas);
+    --rail: var(--custom-rail);
+    --surface: var(--custom-surface);
+    --surface-hover: color-mix(in srgb, var(--surface) 92%, var(--ink));
+    --elevated: var(--surface);
+    --ink: var(--custom-ink);
+    --ink-2: var(--custom-ink-2);
+    --ink-3: var(--custom-ink-2);
+    --line: var(--custom-line);
+    --line-strong: color-mix(in srgb, var(--line) 80%, var(--ink));
+    --accent: var(--custom-accent);
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+    --accent-line: var(--accent);
+    --accent-hover: color-mix(in srgb, var(--accent) 86%, var(--ink));
+    --accent-ink: var(--canvas);
+    --success: var(--custom-success);
+    --info: var(--custom-info);
+    --warn: var(--custom-warn);
+    --danger: var(--custom-danger);
+    --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
+    --info-soft: color-mix(in srgb, var(--info) 10%, transparent);
+    --warn-soft: color-mix(in srgb, var(--warn) 10%, transparent);
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, transparent);
+    --diff-add-bg: var(--success-soft);
+    --diff-del-bg: var(--danger-soft);
+    --tok-comment: var(--custom-tok-comment);
+    --tok-keyword: var(--custom-tok-keyword);
+    --tok-string: var(--custom-tok-string);
+    --tok-number: var(--custom-tok-number);
+    --tok-type: var(--custom-tok-type);
+    --tok-attr: var(--custom-tok-attr);
+  }
+
+  :root[data-contrast="high"] :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  @supports (color: contrast-color(white)) {
+    :root[data-custom-colors] {
+      --accent-ink: contrast-color(var(--accent));
+    }
+  }
+}
+
+:root[data-motion="reduce"],
+:root[data-motion="reduce"] *,
+:root[data-motion="reduce"] *::before,
+:root[data-motion="reduce"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { BookOpenIcon, ChevronRightIcon, CloseIcon, PaletteIcon, PanelRightIcon, SearchIcon } from "../components/Icons";
-import { PALETTES, type AppearancePrefs } from "../lib/appearance";
+import { changeAppearanceStyle, PALETTES, resolveAppearanceStyle, type AppearancePrefs } from "../lib/appearance";
 import { selectLanguage, uiText, useLanguage } from "../lib/i18n";
 import { isMacPlatform } from "../lib/shortcuts";
 import { GUIDE_COPY } from "./content";
@@ -17,15 +17,17 @@ export interface GuideSearchResult extends GuideLink {
   text: string;
 }
 
-export function GuideTopbar({ active, chapters, appearance, onAppearance, onNavigate, search }: {
+export function GuideTopbar({ active, chapters, appearance, scheme, onAppearance, onNavigate, search }: {
   active: string;
   chapters: GuideLink[];
   appearance: AppearancePrefs;
+  scheme: "light" | "dark";
   onAppearance: (next: AppearancePrefs) => void;
   onNavigate: (href: string) => void;
   search: (query: string) => GuideSearchResult[];
 }) {
   const language = useLanguage();
+  const palette = resolveAppearanceStyle(appearance, scheme).palette;
   const copy = GUIDE_COPY[language];
   const [panel, setPanel] = useState<Panel | null>(null);
   const [query, setQuery] = useState("");
@@ -181,8 +183,8 @@ export function GuideTopbar({ active, chapters, appearance, onAppearance, onNavi
           <fieldset><legend>{copy.palette}</legend>
             <div class="guide-option-row guide-palette-options">
               {PALETTES.map(({ id, label }) =>
-                <button type="button" key={id} aria-pressed={appearance.palette === id}
-                  onClick={() => onAppearance({ ...appearance, palette: id })}>
+                <button type="button" key={id} aria-pressed={palette === id}
+                  onClick={() => onAppearance(changeAppearanceStyle(appearance, scheme, { palette: id, colors: undefined }))}>
                   <span class="guide-swatch" data-swatch={id} aria-hidden="true" />{uiText(label)}
                 </button>)}
             </div>

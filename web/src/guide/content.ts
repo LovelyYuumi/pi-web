@@ -338,6 +338,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "单条思考摘要点一次即可查看正文。阅读较长的工作轨迹时，向下滚动后仍可用固定在上方的「收起」关闭轨迹或当前步骤。",
               "把鼠标移到对话左侧刻度查看轮次摘要，点刻度即可跳转。窄屏可以点「对话快速导航」打开轮次列表。",
               "点回答下方的信息图标查看发送和完成时间。刷新后用时从会话记录恢复，缺少完成时间的历史记录会省略该字段。",
+              "在「设置 → 外观与排版」中可以单独调整对话行宽、内容字号和行高，也可在不改变正文大小的情况下调整侧栏和控件密度。",
+              "对话正文默认使用 15px 字号和 1.8 倍行高。设置页顶部可预览段落、列表和引用随外观变化的效果。",
+              "回答还在生成时，未写完的行内链接先显示为文字，完整后即可打开。",
+              "表格或代码的边缘有阴影时，可以在块内横向滑动，也可聚焦后用左右方向键查看。代码块顶部可以切换自动换行。",
               "把鼠标移到输入框旁的上下文用量环，可查看 Token 用量。点击可固定详情，在触屏上点击即可打开。",
               "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
             ]
@@ -403,6 +407,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "在文件预览中切换到「编辑」。Markdown 和 HTML 可以在源码与预览之间切换。最大化工作台可拓宽 Markdown 预览。",
+              "在外观设置中可为 Markdown 预览选择「随工作台」或「舒适行宽」，并独立设置代码和终端字号。",
               "保存时若提示磁盘内容已变化，先核对差异再重试。公开网页链接也可在工作台阅读。"
             ]
           },
@@ -510,6 +515,20 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         "title": "设置与诊断",
         "intro": "先确认配置影响范围，再保存修改或检查本机服务。",
         "entries": [
+          {
+            "id": "appearance",
+            "title": "配置外观方案",
+            "text": "按阅读、审查代码和终端使用场景调整当前浏览器的外观。",
+            "path": ["设置", "外观与排版"],
+            "steps": [
+              "选择跟随系统、浅色或深色。打开分别设置后，可单独编辑两种模式的主题、颜色与字体。",
+              "默认英文字体是本地打包的 Sora，中文使用系统字体。可在字体与排版中切换回 Inter，也可单独设置内容字体。",
+              "从长文阅读、代码审查或高对比开始，展开「精调字号与行高」继续调整。页面顶部可以预览对话、文档、代码审查和终端的外观，也可模拟窄屏。",
+              "修改即时生效。在「我的方案与导入导出」保存、复制或导出配置，带到另一浏览器时导入 JSON。也可在全局搜索中按名字应用方案，再回到外观页面撤销。",
+              "减少动态效果之后，处理状态和交互提示仍会显示。拼写检查和中文智能标点仅作用于消息输入框。"
+            ],
+            "action": { "label": "打开外观与排版", "href": "/settings/appearance" }
+          },
           {
             "id": "scope",
             "title": "选择配置作用域并保存",
@@ -868,6 +887,10 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Open a single thinking summary with one click. While scrolling through a long work trace, use the pinned Collapse controls to close the trace or the current step.",
               "Hover over a mark to the left of the chat for a turn summary, then click it to jump. On narrow screens, open Conversation navigation to choose a turn.",
               "Select the info icon under an answer for its sent and finished times. The chat history restores the duration after a reload. Older entries without a known finish time omit it.",
+              "In Settings → Appearance & typography, set chat width, content size, and line height independently. You can adjust sidebar and control density without resizing the answers.",
+              "Chat text defaults to 15 px with 1.8 line spacing. Preview paragraphs, lists, and quotes at the top of appearance settings.",
+              "While an answer is streaming, an unfinished inline link appears as text and becomes clickable once complete.",
+              "A shaded edge on a table or code block means there is more to the side. Scroll inside the block, or focus it and use the arrow keys. Toggle line wrapping at the top of a code block.",
               "Hover over the context meter by the composer to see token usage. Click to keep the details open or tap the meter on a touch screen.",
               "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
             ]
@@ -933,6 +956,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "Switch to Edit in the file preview. For Markdown and HTML, switch between source and preview when needed. Maximize the workbench for a wider Markdown preview.",
+              "In appearance settings, choose Fit workbench or Reading width for Markdown files, and set code and terminal sizes independently.",
               "If saving reports that the file changed on disk, review the difference before trying again. Public web links can also be read in the workbench."
             ]
           },
@@ -1040,6 +1064,20 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
         "title": "Settings & diagnostics",
         "intro": "Check which scope a change applies to before saving or diagnosing the local service.",
         "entries": [
+          {
+            "id": "appearance",
+            "title": "Customize your appearance",
+            "text": "Set up this browser for reading, code review, and terminal work.",
+            "path": ["Settings", "Appearance & typography"],
+            "steps": [
+              "Choose System, Light, or Dark. Enable separate appearance settings to edit the theme, colors, and fonts for each mode.",
+              "Sora is bundled for Latin text, with system fonts for Chinese. Select Inter in Fonts & typography to switch back, or choose a separate content font.",
+              "Start with Reading, Code review, or High contrast, then fine-tune type size and line height. At the top of the page, preview chat, documents, code review, or the terminal, including on a narrow screen.",
+              "Changes apply immediately. Save a profile, copy or export it in Saved profiles and import/export, and import the JSON in another browser. Apply profiles by name from global search and undo them in appearance settings.",
+              "Reduced motion keeps status and interaction feedback visible. Spellcheck and Chinese smart punctuation apply to the chat composer."
+            ],
+            "action": { "label": "Open appearance settings", "href": "/settings/appearance" }
+          },
           {
             "id": "scope",
             "title": "Choose a scope and save changes",

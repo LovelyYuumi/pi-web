@@ -55,6 +55,8 @@ import { TextAttachmentModal } from "./TextAttachmentModal";
 import { CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, PlusIcon, QueueIcon, SendIcon, ShieldIcon, SlashIcon, SparklesIcon, StopIcon, TrashIcon, WandIcon } from "./Icons";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
+import { prefersReducedMotion } from "../lib/appearance";
+import { convertChinesePunctuation } from "../lib/smart-punctuation";
 
 interface ComposerProps {
   project?: RegisteredProject;
@@ -65,6 +67,8 @@ interface ComposerProps {
   isGeneratingImage?: boolean;
   isCompacting: boolean;
   supportsImages: boolean;
+  spellcheck?: boolean;
+  smartPunctuation?: boolean;
   model?: SafeModelInfo;
   availableModels: SafeModelInfo[];
   enabledModels?: string[];
@@ -196,6 +200,8 @@ function SessionComposer({
   isGeneratingImage = false,
   isCompacting,
   supportsImages,
+  spellcheck,
+  smartPunctuation,
   model,
   availableModels,
   enabledModels,
@@ -897,7 +903,7 @@ function SessionComposer({
       !emptyCentered &&
       prevTop !== null &&
       typeof el.animate === "function" &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      !prefersReducedMotion()
     ) {
       const dy = prevTop - rect.top;
       if (Math.abs(dy) > 4) {
@@ -1163,6 +1169,7 @@ function SessionComposer({
             role="textbox"
             contentEditable={disabled ? "false" : "plaintext-only"}
             aria-disabled={disabled || undefined}
+            spellcheck={spellcheck}
             aria-multiline="true"
             aria-label={uiText("消息内容")}
             aria-describedby={keyboardHintId}
@@ -1190,7 +1197,15 @@ function SessionComposer({
                 if (e.inputType === "insertLineBreak") insertEditorText("\n");
                 else handleEnter("steer");
               } else {
-                selection.current = currentSelection();
+                const range = currentSelection();
+                selection.current = range;
+                if (smartPunctuation && e.inputType === "insertText" && e.data && range.start === range.end && !draft.skill) {
+                  const replacement = convertChinesePunctuation(editorText, range.start, e.data);
+                  if (replacement !== e.data) {
+                    e.preventDefault();
+                    insertEditorText(replacement);
+                  }
+                }
               }
             }}
             onInput={(e) => updateEditor(e.currentTarget, e.inputType)}

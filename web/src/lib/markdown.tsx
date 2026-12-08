@@ -3,12 +3,13 @@ import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./an
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { lexStreamingMarkdown, type MarkdownStream } from "./markdown-stream";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { lexStreamingMarkdown, splitPendingMarkdownLink, type MarkdownStream } from "./markdown-stream";
 import { AlertIcon, InfoIcon, PinIcon, SparklesIcon, WarningIcon } from "../components/Icons";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const MARKDOWN_HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 // The Node renderer is synchronous once imported. Browsers enhance eligible fences on demand.
 let highlighter = import.meta.env.SSR ? await import("./markdown-highlight") : undefined;
 
@@ -47,6 +48,41 @@ function codeLanguage(rawLang?: string) {
 
 function canHighlight(code: string, language: string) {
   return Boolean(code && language && language !== "text" && language !== "plaintext" && code.length <= 16_000);
+}
+
+function MarkdownScroller({ table = false, children }: { table?: boolean; children: ComponentChildren }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [hidden, setHidden] = useState({ start: false, end: false });
+
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node) return;
+    const update = () => {
+      const offset = Math.abs(node.scrollLeft);
+      const start = offset > 1;
+      const end = node.scrollWidth - node.clientWidth - offset > 1;
+      setHidden(previous => previous.start === start && previous.end === end ? previous : { start, end });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    if (node.firstElementChild) observer.observe(node.firstElementChild);
+    node.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  const focusable = table || hidden.start || hidden.end;
+  return <div class={table ? "md-scroll-frame md-table-frame" : "md-scroll-frame"}
+    data-overflow-start={hidden.start || undefined} data-overflow-end={hidden.end || undefined}>
+    <div ref={viewport} class={table ? "md-table-wrap" : "md-code-scroll"}
+      tabIndex={focusable ? 0 : undefined} role={focusable ? "region" : undefined}
+      aria-label={focusable ? uiText(table ? "数据表格" : "代码块") : undefined}>
+      {children}
+    </div>
+  </div>;
 }
 
 function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string }) {
@@ -102,6 +138,8 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
               type="button"
               class={`md-code-btn ${softWrap ? "is-active" : ""}`}
               onClick={() => setSoftWrap((v) => !v)}
+              aria-label={uiText("自动换行")}
+              aria-pressed={softWrap}
               data-tooltip={softWrap ? uiText("切回横向滚动") : uiText("自动换行")}
             >
               {softWrap ? uiText("横向") : uiText("换行")}
@@ -123,11 +161,13 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
           <SafeMarkdown text={code} nested />
         </div>
       ) : (
-        <pre class={softWrap ? "is-wrap" : undefined}>
-          <code class={canonicalLang ? `hljs language-${canonicalLang}` : undefined}>
-            {content}
-          </code>
-        </pre>
+        <MarkdownScroller>
+          <pre class={softWrap ? "is-wrap" : undefined}>
+            <code class={canonicalLang ? `hljs language-${canonicalLang}` : undefined}>
+              {content}
+            </code>
+          </pre>
+        </MarkdownScroller>
       )}
     </div>
   );
@@ -272,24 +312,33 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   };
 }
 
-function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void, startIndex = 0): ComponentChildren[] {
+function renderBlockInline(tokens: Token[], key: string, onOpenLink: ((link: AnswerLink) => void) | undefined, streaming: boolean) {
+  const pending = streaming ? splitPendingMarkdownLink(tokens) : undefined;
+  return <>
+    {renderInline(pending?.tokens ?? tokens, key, onOpenLink)}
+    {pending ? <span class="md-streaming-tail">{pending.label}</span> : null}
+  </>;
+}
+
+function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void, startIndex = 0, streaming = false): ComponentChildren[] {
+  const lastBlockIndex = tokens.length - 1;
   return tokens.map((tok, i) => {
     const key = `${keyPrefix}-${startIndex + i}`;
+    const live = streaming && i === lastBlockIndex;
     switch (tok.type) {
       case "space":
         return null;
       case "heading": {
         const h = tok as Tokens.Heading;
-        const children = renderInline(h.tokens, key, onOpenLink);
-        if (h.depth === 1) return <h2 key={key}>{children}</h2>;
-        if (h.depth === 2) return <h3 key={key}>{children}</h3>;
-        if (h.depth === 3) return <h4 key={key}>{children}</h4>;
-        return <h5 key={key}>{children}</h5>;
+        const Heading = MARKDOWN_HEADINGS[h.depth - 1] ?? "h6";
+        return <Heading key={key}>{renderBlockInline(h.tokens, key, onOpenLink, live)}</Heading>;
       }
       case "paragraph": {
         const { tokens } = tok as Tokens.Paragraph;
         const emphasisLine = tokens.length === 1 && tokens[0]?.type === "strong";
-        return <p key={key} class={emphasisLine ? "md-emphasis-line" : undefined}>{renderInline(tokens, key, onOpenLink)}</p>;
+        return <p key={key} class={emphasisLine ? "md-emphasis-line" : undefined}>
+          {renderBlockInline(tokens, key, onOpenLink, live)}
+        </p>;
       }
       case "code": {
         const c = tok as Tokens.Code;
@@ -303,11 +352,11 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
           return (
             <aside key={key} class={`md-callout is-${callout.kind}`}>
               <div class="md-callout-title"><Icon size={14} />{uiText(callout.title)}</div>
-              <div class="md-callout-body">{renderBlocks(callout.restTokens, key, onOpenLink)}</div>
+              <div class="md-callout-body">{renderBlocks(callout.restTokens, key, onOpenLink, 0, live)}</div>
             </aside>
           );
         }
-        return <blockquote key={key}>{renderBlocks(bq.tokens, key, onOpenLink)}</blockquote>;
+        return <blockquote key={key}>{renderBlocks(bq.tokens, key, onOpenLink, 0, live)}</blockquote>;
       }
       case "list": {
         const l = tok as Tokens.List;
@@ -315,7 +364,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         const items = l.items.map((item, j) => (
           <li key={`${key}-li-${j}`} class={item.task ? "md-task-item" : undefined}>
             {item.task ? <input type="checkbox" checked={Boolean(item.checked)} disabled /> : null}
-            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`, onOpenLink)}</div>
+            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`, onOpenLink, 0, live && j === l.items.length - 1)}</div>
           </li>
         ));
         return l.ordered ? (
@@ -331,45 +380,45 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
       case "table": {
         const t = tok as Tokens.Table;
         const aligns = Array.isArray(t.align) ? t.align : [];
-        return (
-          <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label={uiText("数据表格")}>
-            <table>
-              <thead>
-                <tr>
-                  {t.header.map((cell, ci) => {
+        const table = (
+          <table>
+            <thead>
+              <tr>
+                {t.header.map((cell, ci) => {
+                  const align = aligns[ci];
+                  return (
+                    <th
+                      key={`${key}-th-${ci}`}
+                      scope="col"
+                      style={align ? { textAlign: align } : undefined}
+                    >
+                      {renderInline(cell.tokens, `${key}-th-${ci}`, onOpenLink)}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {t.rows.map((row, ri) => (
+                <tr key={`${key}-tr-${ri}`}>
+                  {row.map((cell, ci) => {
                     const align = aligns[ci];
                     return (
-                      <th
-                        key={`${key}-th-${ci}`}
-                        scope="col"
+                      <td
+                        key={`${key}-td-${ri}-${ci}`}
                         style={align ? { textAlign: align } : undefined}
                       >
-                        {renderInline(cell.tokens, `${key}-th-${ci}`, onOpenLink)}
-                      </th>
+                        {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, onOpenLink)}
+                      </td>
                     );
                   })}
                 </tr>
-              </thead>
-              <tbody>
-                {t.rows.map((row, ri) => (
-                  <tr key={`${key}-tr-${ri}`}>
-                    {row.map((cell, ci) => {
-                      const align = aligns[ci];
-                      return (
-                        <td
-                          key={`${key}-td-${ri}-${ci}`}
-                          style={align ? { textAlign: align } : undefined}
-                        >
-                          {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, onOpenLink)}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </table>
         );
+        return IS_BROWSER ? <MarkdownScroller key={key} table>{table}</MarkdownScroller>
+          : <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label={uiText("数据表格")}>{table}</div>;
       }
       case "hr":
         return <hr key={key} />;
@@ -378,7 +427,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         return <pre key={key} class="md-raw-html">{(tok as Tokens.HTML).raw}</pre>;
       case "text": {
         const tx = tok as Tokens.Text;
-        return tx.tokens ? <span key={key}>{renderInline(tx.tokens, key, onOpenLink)}</span> : <span key={key}>{tx.text}</span>;
+        return tx.tokens ? <span key={key}>{renderBlockInline(tx.tokens, key, onOpenLink, live)}</span> : <span key={key}>{tx.text}</span>;
       }
       default:
         return "raw" in tok && typeof tok.raw === "string" ? <p key={key}>{tok.raw}</p> : null;
@@ -397,10 +446,12 @@ interface MarkdownProps {
  * Render untrusted Markdown safely into Preact VDOM via `marked.lexer` + `lowlight` HAST.
  * Zero `innerHTML` / `dangerouslySetInnerHTML`. Raw HTML is rendered as literal text.
  */
-function renderMarkdown({ text, nested = false, onOpenLink }: MarkdownProps) {
+function renderMarkdown({ text, nested = false, streaming = false, onOpenLink }: MarkdownProps) {
   if (!text) return null;
   const tokens = marked.lexer(text, { gfm: true, breaks: true });
-  return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{renderBlocks(tokens, "md", onOpenLink)}</div>;
+  return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>
+    {renderBlocks(tokens, "md", onOpenLink, 0, streaming)}
+  </div>;
 }
 
 interface RenderedStream {
@@ -424,8 +475,10 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
 
   const parsed = lexStreamingMarkdown(text, previous?.parsed);
   const reusable = previous?.language === language && previous.onOpenLink === onOpenLink ? previous : undefined;
-  const reusedCount = reusable ? (reusable.parsed === parsed ? parsed.tokens.length : parsed.reusedCount) : 0;
-  const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", onOpenLink, reusedCount);
+  const reusedCount = reusable ? (reusable.parsed === parsed
+    ? (streaming ? parsed.tokens.length : parsed.stableCount)
+    : parsed.reusedCount) : 0;
+  const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", onOpenLink, reusedCount, streaming);
   const blocks = reusable ? reusable.blocks.slice(0, reusedCount).concat(tail) : tail;
   cache.current = streaming ? { parsed, blocks, language, onOpenLink } : undefined;
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{blocks}</div>;

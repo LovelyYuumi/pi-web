@@ -1,6 +1,6 @@
 import { createContext, type ComponentChildren, type ComponentType } from "preact";
 import { createPortal } from "preact/compat";
-import { useContext, useEffect, useRef } from "preact/hooks";
+import { useContext, useEffect, useId, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
 import { CheckIcon } from "../Icons";
 import { PathText } from "../ui";
@@ -113,6 +113,25 @@ export function ToggleSwitch({ checked, disabled = false, ariaLabel, status, onC
   );
 }
 
+interface SettingOptionsProps<Value extends string> {
+  value: Value;
+  options: readonly { id: Value; label: string }[];
+  ariaLabel: string;
+  onChange: (next: Value) => void;
+}
+
+export function SettingOptions<Value extends string>({ value, options, ariaLabel, onChange }: SettingOptionsProps<Value>) {
+  const name = useId();
+  return <fieldset class="cfg-tristate" role="radiogroup">
+    <legend class="sr-only">{ariaLabel}</legend>
+    {options.map(option => <label key={option.id} class={`cfg-tristate-btn cfg-tristate-option${value === option.id ? " is-active" : ""}`}>
+      <input class="sr-only" type="radio" name={name} value={option.id} checked={value === option.id}
+        onChange={() => onChange(option.id)} />
+      {option.label}
+    </label>)}
+  </fieldset>;
+}
+
 interface TriStateControlProps {
   value: string;
   defaultLabel: string;
@@ -130,30 +149,12 @@ export function TriStateControl({
   ariaLabel,
   onChange
 }: TriStateControlProps) {
-  const options: ReadonlyArray<{ id: string; label: string }> = [
+  const options = [
     { id: "", label: defaultLabel },
     { id: "true", label: trueLabel },
     { id: "false", label: falseLabel }
   ];
-  return (
-    <div class="cfg-tristate" role="radiogroup" aria-label={ariaLabel}>
-      {options.map((opt) => {
-        const active = value === opt.id;
-        return (
-          <button
-            key={opt.id || "default"}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            class={`cfg-tristate-btn ${active ? "is-active" : ""}`}
-            onClick={() => onChange(opt.id)}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
-  );
+  return <SettingOptions {...{ value, options, ariaLabel, onChange }} />;
 }
 
 interface SaveActionsProps {

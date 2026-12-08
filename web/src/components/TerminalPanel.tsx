@@ -7,7 +7,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RegisteredProject, SessionSnapshot, TerminalSessionInfo, Turn } from "@shared/types";
-import type { PaletteId } from "../lib/appearance";
+import { prefersReducedMotion, TERMINAL_THEMES, type AppearancePrefs } from "../lib/appearance";
 import { connectTerminalWs, createTerminal, deleteTerminal } from "../lib/api";
 import {
   BoltIcon,
@@ -43,7 +43,7 @@ interface TerminalPanelProps {
   minimized: boolean;
   subMode: TerminalSubMode;
   resolvedTheme: "light" | "dark";
-  palette: PaletteId;
+  appearance: AppearancePrefs;
   onChangeDockMode: (mode: TerminalDockMode) => void;
   onSetMinimized: (min: boolean) => void;
   onChangeSubMode: (mode: TerminalSubMode) => void;
@@ -210,7 +210,7 @@ function SessionTerminal({
   minimized,
   subMode,
   resolvedTheme,
-  palette,
+  appearance,
   onChangeDockMode,
   onSetMinimized,
   onChangeSubMode,
@@ -307,20 +307,34 @@ function SessionTerminal({
     const term = termRef.current;
     if (!term) return;
     const colors = getComputedStyle(document.documentElement);
-    const color = (token: string) => colors.getPropertyValue(`--${token}-${resolvedTheme}`).trim();
-    const ink = color("ink");
-    const accent = color("accent");
+    const color = (token: string) => colors.getPropertyValue(`--${token}`).trim();
+    term.options.fontFamily = color("font-mono");
+    term.options.fontSize = (appearance.details?.terminalSize ?? 13) * parseFloat(colors.fontSize) / 16;
+    const syncMotion = () => { term.options.cursorBlink = !prefersReducedMotion(); };
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    syncMotion();
+    motion.addEventListener("change", syncMotion);
+    const theme = appearance.details?.terminalTheme;
+    const override = theme ? TERMINAL_THEMES[theme] : undefined;
+    const ink = override?.foreground ?? color("ink");
+    const accent = override?.accent ?? color("accent");
+    const customAccent = document.documentElement.hasAttribute("data-custom-colors") && /^#[0-9a-f]{6}$/i.test(accent);
+    // xterm accepts translucent hex colors for selections. Its canvas parser
+    // cannot resolve a translucent CSS color-mix value.
+    const selectionBackground = override ? `${accent}44` : customAccent ? `${accent}1f` : color("accent-soft");
     term.options.theme = {
-      background: color("canvas"),
+      background: override?.background ?? color("canvas"),
       foreground: ink,
       cursor: accent,
-      selectionBackground: `${accent}44`,
-      black: resolvedTheme === "dark" ? "#1c2128" : ink,
-      white: resolvedTheme === "dark" ? ink : "#e7ecef",
-      red: color("danger"), green: color("tok-string"), yellow: color("tok-number"),
-      blue: color("tok-type"), magenta: color("tok-attr"), cyan: accent
+      selectionBackground,
+      black: (theme ?? resolvedTheme) === "dark" ? "#1c2128" : ink,
+      white: (theme ?? resolvedTheme) === "dark" ? ink : "#e7ecef",
+      red: override?.red ?? color("danger"), green: override?.green ?? color("tok-string"), yellow: override?.yellow ?? color("tok-number"),
+      blue: override?.blue ?? color("tok-type"), magenta: override?.magenta ?? color("tok-attr"), cyan: accent
     };
-  }, [resolvedTheme, palette, xtermModule]);
+    if (xtermHostRef.current && xtermHostRef.current.clientWidth >= 40) fitRef.current?.fit();
+    return () => motion.removeEventListener("change", syncMotion);
+  }, [resolvedTheme, appearance, xtermModule]);
 
   // Refit & focus xterm whenever visible in pty mode
   useEffect(() => {

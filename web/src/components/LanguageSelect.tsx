@@ -7,14 +7,16 @@ const languages = [
   { value: "en", label: "English", lang: "en" }
 ] as const;
 
-export function LanguageSelect() {
+export function LanguageSelect({ showLabel = true }: { showLabel?: boolean } = {}) {
   const id = useId();
   const language = useLanguage();
   const label = language === "en" ? "Interface language" : "界面语言";
+  const select = <Select<Language> id={id} label={label} value={language} options={languages} onChange={selectLanguage} />;
+  if (!showLabel) return select;
   return (
     <div class="language-select">
       <label for={id}>{label}</label>
-      <Select<Language> id={id} label={label} value={language} options={languages} onChange={selectLanguage} />
+      {select}
     </div>
   );
 }

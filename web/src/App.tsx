@@ -82,6 +82,7 @@ import {
   resolveColorScheme,
   writeStoredAppearance
 } from "./lib/appearance";
+import { applyAppearanceProfile } from "./lib/appearance-profiles";
 import {
   ApiError,
   abortSession,
@@ -421,6 +422,7 @@ export function App() {
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
+  const [previousAppearance, setPreviousAppearance] = useState<AppearancePrefs>();
   const [osDark, setOsDark] = useState<boolean>(() => readOsDarkPreference());
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
@@ -710,8 +712,8 @@ export function App() {
   }, [language, automationsOpen, extensionTitle, currentProjectForTitle?.name, snapshot?.projectName, snapshot?.sessionName]);
 
   useLayoutEffect(() => {
-    applyAppearanceToDocument(appearance);
-  }, [appearance]);
+    applyAppearanceToDocument(appearance, resolveColorScheme(appearance.theme, osDark));
+  }, [appearance, osDark]);
 
   useEffect(() => {
     const storageKeySet = new Set<string>(APPEARANCE_STORAGE_KEYS);
@@ -745,11 +747,16 @@ export function App() {
     });
   }, []);
 
-  const resetAppearance = useCallback(() => {
-    const next: AppearancePrefs = { ...DEFAULT_APPEARANCE };
+  const replaceAppearance = (next: AppearancePrefs) => {
+    setPreviousAppearance(appearance);
     writeStoredAppearance(next);
     setAppearance(next);
-  }, []);
+  };
+  const undoAppearance = previousAppearance ? () => {
+    writeStoredAppearance(previousAppearance);
+    setAppearance(previousAppearance);
+    setPreviousAppearance(undefined);
+  } : undefined;
 
   const resolvedTheme = resolveColorScheme(appearance.theme, osDark);
 
@@ -2549,7 +2556,8 @@ export function App() {
             quotas={quotas}
             onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
             onChangeAppearance={updateAppearance}
-            onResetAppearance={resetAppearance}
+            onReplaceAppearance={replaceAppearance}
+            onUndoAppearance={undoAppearance}
             onConfigSynced={syncModelConfig}
             onServiceStopped={() => setServiceStopped(true)}
             onRestartService={handleRestartService}
@@ -3031,6 +3039,8 @@ export function App() {
           stats={snapshot.stats}
           latestTurnMetrics={latestTurnMetrics}
           commands={snapshot.commands}
+          spellcheck={appearance.details?.spellcheck}
+          smartPunctuation={appearance.details?.smartPunctuation}
           queue={snapshot.queue}
           widgets={snapshot.extensionWidgets}
           pendingDialogs={snapshot.pendingDialogs}
@@ -3296,7 +3306,7 @@ export function App() {
 
       <TerminalPanel
         sessionView={sessionView}
-        palette={appearance.palette}
+        appearance={appearance}
         project={effectiveWorkbenchProject}
         snapshot={snapshot}
         workbenchOpen={workbenchOpen}
@@ -3417,7 +3427,8 @@ export function App() {
         quotas={quotas}
         onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
         onChangeAppearance={updateAppearance}
-        onResetAppearance={resetAppearance}
+        onReplaceAppearance={replaceAppearance}
+        onUndoAppearance={undoAppearance}
         onConfigSynced={syncModelConfig}
         onServiceStopped={() => setServiceStopped(true)}
         onRestartService={handleRestartService}
@@ -3521,6 +3532,10 @@ export function App() {
           }
         }}
         onToggleTheme={toggleQuickTheme}
+        onApplyAppearanceProfile={(profile) => {
+          const next = applyAppearanceProfile(appearance, resolvedTheme, profile);
+          replaceAppearance(next);
+        }}
         onOpenSettingsPanel={(panel) => openConfigPanel(panel)}
         onOpenAutomations={openScheduledTasks}
         onOpenShortcuts={() => setShortcutsOpen(true)}

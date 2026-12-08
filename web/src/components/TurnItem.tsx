@@ -559,7 +559,7 @@ export const TurnItem = memo(function TurnItem({
       )}
 
       {sequence.map((part) => part.kind === "text" ? (
-        <div class="turn-assistant-wrap" key={`text-${part.offset}`}>
+        <div class="turn-assistant-wrap chat-prose" key={`text-${part.offset}`}>
           <SafeMarkdown text={imageDescription !== undefined ? uiText(part.text) : part.text}
             streaming={!settled} onOpenLink={onOpenAnswerLink} />
         </div>

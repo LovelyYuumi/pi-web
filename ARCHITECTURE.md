@@ -46,5 +46,5 @@
    - 零外部 CDN、单服务静态托管，严格遵循 `script-src 'self'` CSP。
    - 富文本 Markdown 基于 `marked.lexer` + `lowlight` HAST 转为纯 Preact 虚拟 DOM（零 `innerHTML`），支持语法高亮代码块、Markdown 源码/预览切换、可滚动无障碍 GFM 表格与 GitHub Alert 提示框。
    - 内置轻量内联 SVG 图标集（`web/src/components/Icons.tsx`）、全套 `e.code` 全局快捷键与原生 `<dialog>` 速查弹窗（`web/src/lib/shortcuts.ts`, `ShortcutsModal.tsx`）、对话侧边刻度导航条（`ConversationRail.tsx`）、Provider 额度看板（`QuotaPopover.tsx`）、以及支持 **Pinned（工作台页签）↔ Unpinned（悬浮可拖拽缩放窗）** 切换且不断连的双模式终端面板（`TerminalPanel.tsx` + `@xterm/xterm`）。
-   - `web/src/lib/appearance.ts` + `web/public/theme-init.js` + `web/src/styles/tokens.css` 实现无闪烁明暗主题（`color-scheme` + `light-dark()`）及 6 类界面字体、6 类等宽代码字体与 `rem` 阅读字号密度。
+   - `web/src/lib/appearance.ts` + `web/public/theme-init.js` + `web/src/styles/tokens.css` 实现无闪烁明暗主题（`color-scheme` + `light-dark()`）及 7 种界面字体、6 种等宽代码字体、独立字号与阅读行宽。浏览器保存外观方案，浅色与深色可以分别配置。
    - WebSocket 服务端监测 `ws.bufferedAmount > 1 MB` 时自动丢弃中间增量并标记 `needsResync`，防止慢浏览器拖停 Pi 子进程。

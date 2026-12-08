@@ -46,7 +46,8 @@ interface ConfigWorkspaceProps {
   quotas?: ProviderQuotasPayload | null;
   onRefreshQuotas?: (force?: boolean) => void;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
-  onResetAppearance: () => void;
+  onReplaceAppearance: (next: AppearancePrefs) => void;
+  onUndoAppearance?: () => void;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onServiceStopped: () => void;
   onRestartService?: (force: boolean) => Promise<void>;
@@ -92,7 +93,8 @@ export function ConfigWorkspace({
   quotas,
   onRefreshQuotas,
   onChangeAppearance,
-  onResetAppearance,
+  onReplaceAppearance,
+  onUndoAppearance,
   onConfigSynced,
   onServiceStopped,
   onRestartService,
@@ -289,7 +291,8 @@ export function ConfigWorkspace({
                     appearance={appearance}
                     osDark={osDark}
                     onChangeAppearance={onChangeAppearance}
-                    onResetAppearance={onResetAppearance}
+                    onReplaceAppearance={onReplaceAppearance}
+                    onUndoAppearance={onUndoAppearance}
                   />
                 ) : null}
               </div>

@@ -17,7 +17,7 @@
 body {
   margin: 0;
   color: var(--ink);
-  background: var(--canvas);
+  background: var(--initial-canvas, var(--canvas));
   font-family: var(--font-sans);
   line-height: 1.5;
 }

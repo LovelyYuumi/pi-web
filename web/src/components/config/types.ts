@@ -82,7 +82,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "studio",
     label: "外观与排版",
     subtitle: "语言、配色主题、明暗模式与阅读字体",
-    keywords: "appearance theme palette font language 主题 字体 语言 外观",
+    keywords: "appearance theme palette font language contrast motion density profile width 主题 字体 语言 外观 对比 动效 密度 方案 宽度",
     scopeMode: "browser"
   },
   {

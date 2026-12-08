@@ -1,6 +1,7 @@
 import type { ComponentChildren, ComponentProps } from "preact";
 import { flushSync, memo, useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
+import { prefersReducedMotion } from "../lib/appearance";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, TurnFileChangeSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
@@ -44,7 +45,7 @@ const LiveTurnItem = memo(function LiveTurnItem({
 });
 
 function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (prefersReducedMotion()) {
     scroller.scrollTop = top;
     return Promise.resolve();
   }

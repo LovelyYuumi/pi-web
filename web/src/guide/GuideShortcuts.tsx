@@ -28,6 +28,9 @@ export function GuideShortcuts({ isMac, onPlatform, query, onQuery, onJump }: {
   const featuredLabel = (item: ShortcutItem) => item.action === "command_palette"
     ? (language === "zh-CN" ? "打开命令面板" : "Open command palette")
     : uiText(item.label);
+  const featuredItems = featured
+    .map(action => SHORTCUT_ITEMS.find(candidate => candidate.action === action))
+    .filter((item): item is ShortcutItem => item !== undefined);
   const visible = SHORTCUT_ITEMS.filter(item => {
     const keys = keysFor(item);
     const searchable = [uiText(item.label), uiText(item.group), item.action, keys.join("+"), keys.join(" ")].join(" ").toLowerCase();
@@ -36,10 +39,9 @@ export function GuideShortcuts({ isMac, onPlatform, query, onQuery, onJump }: {
   return <>
     <section class="guide-command-deck" aria-label={copy.shortcuts.common}>
       <div class="guide-command-art" aria-hidden="true"><KeyboardIcon size={34} /></div>
-      {featured.map(action => {
-        const item = SHORTCUT_ITEMS.find(candidate => candidate.action === action)!;
+      {featuredItems.map(item => {
         const href = `#shortcuts/${shortcutGuideId(item)}`;
-        return <a key={action} href={href} onClick={event => {
+        return <a key={item.action} href={href} onClick={event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           onJump(href);

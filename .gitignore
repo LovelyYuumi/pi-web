@@ -5,6 +5,9 @@ dist/
 coverage/
 .playwright-mcp/
 
+# Hallmark run artifacts (screenshots, before/after records)
+.hallmark/
+
 # Maintainer and agent rules stay local; they are not part of the distribution.
 /AGENTS.md
 

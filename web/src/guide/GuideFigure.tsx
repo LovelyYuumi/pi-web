@@ -14,7 +14,6 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
   const { title, alt, caption } = copy.screenshots[screenshot];
   const { width, height, sources } = GUIDE_SCREENSHOTS[screenshot];
   const src = sources[language];
-  const isOverview = screenshot === "overview";
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -24,7 +23,7 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
   }, [open]);
 
   return (
-    <figure class={isOverview ? "guide-figure guide-overview" : "guide-figure guide-detail"} data-screenshot={screenshot}>
+    <figure class="guide-figure" data-screenshot={screenshot}>
       <button
         class="guide-figure-open"
         type="button"
@@ -42,7 +41,7 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
           />
         </span>
         <span class="guide-figure-bar" aria-hidden="true">
-          <span class="guide-figure-title">{title}</span>
+          <span>{title}</span>
           <span class="guide-figure-action"><SearchIcon size={13} />{copy.enlarge}</span>
         </span>
       </button>

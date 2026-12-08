@@ -65,6 +65,39 @@ function GuideExample({ value, copyLabel, showLabel = false, prompt = false }: {
   </div>;
 }
 
+/* One MediaQueryList for the whole page: the pointer path must not allocate on
+ * every move. */
+const reduceMotionQuery = typeof window === "undefined" ? undefined : window.matchMedia("(prefers-reduced-motion: reduce)");
+const prefersReducedMotion = () => reduceMotionQuery?.matches ?? false;
+
+/* Bounds are captured on enter, never measured during the move: the card shifts
+ * under the pointer from these very variables, so re-measuring would feed back. */
+const pointerBounds = new WeakMap<EventTarget, DOMRect>();
+
+function trackPointer(event: PointerEvent, depth = 10) {
+  if (event.pointerType === "touch" || prefersReducedMotion()) return;
+  const el = event.currentTarget as HTMLElement;
+  const bounds = pointerBounds.get(el) ?? el.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  const x = (event.clientX - bounds.left) / bounds.width;
+  const y = (event.clientY - bounds.top) / bounds.height;
+  el.style.setProperty("--mx", `${(x * 100).toFixed(2)}%`);
+  el.style.setProperty("--my", `${(y * 100).toFixed(2)}%`);
+  el.style.setProperty("--px", `${((x - .5) * depth).toFixed(2)}px`);
+  el.style.setProperty("--py", `${((y - .5) * depth).toFixed(2)}px`);
+}
+
+function enterPointer(event: PointerEvent) {
+  pointerBounds.set(event.currentTarget as HTMLElement, (event.currentTarget as HTMLElement).getBoundingClientRect());
+}
+
+function resetPointer(event: PointerEvent) {
+  const el = event.currentTarget as HTMLElement;
+  pointerBounds.delete(el);
+  el.style.setProperty("--px", "0px");
+  el.style.setProperty("--py", "0px");
+}
+
 export function GuidePage() {
   const language = useLanguage();
   const copy = GUIDE_COPY[language];
@@ -201,15 +234,17 @@ export function GuidePage() {
       }} />
 
     {!active ? <main id="guide-main" class="guide-home">
-      <section class="guide-poster guide-container">
-        <div class="guide-poster-art" aria-hidden="true"><img src={heroArt} width="1440" height="960" alt="" fetchpriority="high" /></div>
-        <div class="guide-poster-copy">
+      <section class="guide-container guide-hero">
+        <div class="guide-hero-copy">
           <h1 ref={heading} class="guide-destination" tabIndex={-1}><span>{copy.home.title[0]}</span> <span>{copy.home.title[1]}</span></h1>
           <p>{copy.home.intro}</p>
           <div class="guide-poster-actions">
             <a class="guide-main-cta" href="#quick-start">{copy.home.start}<ChevronRightIcon size={18} /></a>
             <GuideExample value="piw" copyLabel={copy.copyExample} showLabel />
           </div>
+        </div>
+        <div class="guide-hero-art" aria-hidden="true" onPointerEnter={enterPointer} onPointerMove={event => trackPointer(event, 14)} onPointerLeave={resetPointer}>
+          <img src={heroArt} width="1440" height="960" alt="" fetchpriority="high" />
         </div>
       </section>
       <section class="guide-container guide-launch" aria-labelledby="guide-launch-title">
@@ -223,26 +258,30 @@ export function GuidePage() {
       </section>
       <section class="guide-container guide-home-topics" aria-labelledby="guide-browse">
         <h2 id="guide-browse">{copy.home.browse}</h2>
-        <div class="guide-home-featured">
-          <a href="#accounts" class="guide-feature guide-feature-accounts">
-            <div class="guide-feature-icon" aria-hidden="true"><KeyIcon size={31} /></div>
-            <div><h3>{chapterTitle("accounts")}</h3><p>{copy.topics.accounts.intro}</p></div><ChevronRightIcon size={20} />
-          </a>
-          <a href="#workbench/git" class="guide-feature">
-            <div class="guide-feature-icon" aria-hidden="true"><GitBranchIcon size={30} /></div>
-            <div><h3>{copy.home.review}</h3><p>{copy.topics.workbench.intro}</p></div><ChevronRightIcon size={20} />
-          </a>
-        </div>
-        <ul class="guide-topic-links">
-          {(["chats", "browser", "images", "settings", "shortcuts"] as const).map(id => {
+        <ul class="guide-topic-grid">
+          {chapters.map((id, index) => {
             const Icon = topicIcons[id];
-            return <li key={id}><a href={`#${id}`}><Icon size={19} /><span>{id === "shortcuts" ? copy.home.lookUp : chapterTitle(id)}</span><ChevronRightIcon size={15} /></a></li>;
+            const inner = <>
+              <span class="guide-topic-icon" aria-hidden="true"><Icon size={21} /></span>
+              <h3>{id === "shortcuts" ? copy.home.lookUp : chapterTitle(id)}</h3>
+              <p>{id === "shortcuts" ? copy.shortcutsHint : copy.topics[id].intro}</p>
+            </>;
+            return <li key={id} class="guide-topic-card" style={`--i:${index}`}
+              onPointerEnter={enterPointer} onPointerMove={event => trackPointer(event, 8)} onPointerLeave={resetPointer}>
+              {id === "accounts"
+                ? <a class="guide-topic-main" href="#accounts">{inner}</a>
+                : <a class="guide-topic-main" href={`#${id}`}>{inner}</a>}
+              <span class="guide-topic-foot">
+                {id === "workbench" && <a class="guide-topic-chip" href="#workbench/git"><GitBranchIcon size={14} />{copy.home.review}</a>}
+                <span class="guide-topic-go" aria-hidden="true"><ChevronRightIcon size={16} /></span>
+              </span>
+            </li>;
           })}
         </ul>
       </section>
-    </main> : <main id="guide-main" class={`guide-container guide-chapter-page ${active === "accounts" || active === "shortcuts" ? "guide-special-page" : ""}`}>
+    </main> : <main id="guide-main" class="guide-container guide-chapter-page">
       <div class="guide-breadcrumb"><a href="#home">{title}</a><ChevronRightIcon size={13} /><span aria-current="page">{chapterTitle(active)}</span></div>
-      <header class={`guide-lead guide-lead-${active}${illustrated ? " guide-lead-illustrated" : ""}`}>
+      <header class="guide-lead">
         <div class="guide-lead-copy">
           <h1 ref={heading} class="guide-destination" tabIndex={-1}>{chapterTitle(active)}</h1>
           <p>{topic?.intro ?? copy.shortcutsHint}</p>
@@ -266,6 +305,12 @@ export function GuidePage() {
           </ul>
         </div>}
         {illustrated && <GuideChapterArt chapter={illustrated} onRepeat={navigate} />}
+        {active === "shortcuts" && <div class="guide-chapter-art">
+          <div class="guide-chapter-plate" aria-hidden="true">
+            <span class="guide-plate-num">08</span>
+            <span class="guide-plate-icon"><KeyboardIcon size={28} /></span>
+          </div>
+        </div>}
       </header>
       {active === "shortcuts"
         ? <GuideShortcuts isMac={macKeys} onPlatform={setMacKeys} query={shortcutQuery} onQuery={setShortcutQuery} onJump={navigate} />
@@ -280,8 +325,9 @@ export function GuidePage() {
               <ul>{chapterEntries()}</ul>
             </details>
           </nav>
-          <div class={`guide-entries ${active === "quick-start" ? "guide-start-entries" : ""}`}>
-            {topic.entries.map((entry, index) => <section key={entry.id} id={`entry-${entry.id}`}>
+          <div class="guide-entries">
+            {topic.entries.map((entry, index) => <section key={entry.id} id={`entry-${entry.id}`} style={`--i:${index}`}
+              onPointerEnter={enterPointer} onPointerMove={event => trackPointer(event, 6)} onPointerLeave={resetPointer}>
               <h2 class="guide-destination" tabIndex={-1}>{active === "quick-start" && <span class="guide-step-number" aria-hidden="true">{index + 1}</span>}{entry.title}</h2>
               {entry.path && <ol class="guide-ui-path" aria-label={language === "zh-CN" ? "操作路径" : "Navigation path"}>
                 {entry.path.map((part, partIndex) => <li key={part}>{partIndex > 0 && <ChevronRightIcon size={13} />}<span>{part}</span></li>)}

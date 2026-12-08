@@ -80,6 +80,7 @@ export function GuideTopbar({ active, chapters, appearance, scheme, canFollowMac
         onSkipToContent();
       }}>{language === "zh-CN" ? "跳到正文" : "Skip to content"}</a>
       <header class="guide-header">
+        <div class="guide-progress" aria-hidden="true" />
         <div class="guide-container guide-header-row">
           <a class="guide-brand" href="#home" aria-current={active === "#home" ? "page" : undefined}
             onClick={event => { if (location.hash === "#home") { event.preventDefault(); onNavigate("#home"); } }}>

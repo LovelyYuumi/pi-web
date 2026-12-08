@@ -3316,6 +3316,11 @@ button.generated-image-path {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  overflow-y: auto;
+}
+
+.picker-popover > :not(.picker-list) {
+  flex-shrink: 0;
 }
 
 .picker-popover.dir-up {
@@ -3388,10 +3393,6 @@ button.generated-image-path {
   flex-shrink: 0;
 }
 
-.picker-list-unified {
-  max-height: 248px;
-}
-
 .picker-config-tray {
   border-top: 1px solid var(--border-color);
   padding: 8px 4px 4px;
@@ -3409,9 +3410,10 @@ button.generated-image-path {
 
 .picker-inline-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
   padding: 0 2px;
 }
 
@@ -3420,8 +3422,8 @@ button.generated-image-path {
 }
 
 .picker-seg-row.is-inline {
-  flex-wrap: nowrap;
   flex: 1 1 auto;
+  min-width: 0;
   justify-content: flex-end;
 }
 
@@ -3615,6 +3617,11 @@ button.generated-image-path {
   gap: 2px;
 }
 
+.picker-list-unified {
+  max-height: 248px;
+  min-height: min(3.25rem, 25dvh);
+}
+
 .picker-group {
   display: flex;
   flex-direction: column;
@@ -3624,6 +3631,7 @@ button.generated-image-path {
 
 .picker-group-label {
   padding: 4px 8px 3px;
+  overflow-wrap: anywhere;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);

@@ -26,6 +26,7 @@ import {
   readFileSnapshotSync,
   resolveCanonicalWithinRoots,
   verifyPinnedRoot,
+  type CapturedAcpFileChange,
   type CapturedFileSnapshot,
   type CapturedGitPreRecord,
   type CapturedToolPreFile
@@ -81,6 +82,7 @@ interface StoredFileEntry {
   firstCapturedAt: number;
   fallbackDiff?: string;
   fallbackDiffTruncated?: boolean;
+  reviewOnly?: boolean;
   added: number;
   removed: number;
   statsUnavailable: boolean;
@@ -673,7 +675,7 @@ export class TurnFileStore {
       entry.tooLarge = computed.tooLarge;
       // Only direct write/edit tool mutations hold confirmed single-writer pre-snapshots;
       // shell-inferred workspace diffs stay review-only unless merged into an edit/write entry.
-      entry.revertible = entry.source !== "shell" && !entry.reverted && !entry.evicted;
+      entry.revertible = entry.source !== "shell" && !entry.reviewOnly && !entry.reverted && !entry.evicted;
       this.updateEntryWeight(entry, snapshotByteWeight(entry));
       return "keep";
     }
@@ -814,19 +816,38 @@ export class TurnFileStore {
       toolCallIds: [...(params.turnMeta?.toolCallIds ?? []), params.toolCallId],
       tracked: true
     });
-    const existing = record.files.get(target.canonicalKey);
+    const before = verifiedPreRecord?.snapshot ? decodeCapturedSnapshot(verifiedPreRecord.snapshot) : null;
+    this.recordFileMutation(record, target, {
+      toolName: params.toolName,
+      before,
+      after,
+      capturedAt: verifiedPreRecord?.capturedAt ?? Date.now(),
+      fallbackDiff: params.fallbackDiff
+    });
+    return this.buildSummaries(record);
+  }
 
+  private recordFileMutation(record: StoredTurnRecord, target: ConfinedTarget, mutation: {
+    toolName: "write" | "edit";
+    before: MaterializedSnapshot | null;
+    after: MaterializedSnapshot;
+    capturedAt: number;
+    fallbackDiff?: string;
+    reviewOnly?: boolean;
+  }): void {
+    const existing = record.files.get(target.canonicalKey);
     if (existing) {
-      existing.after = after;
+      existing.after = mutation.after;
       existing.reverted = false;
       existing.evicted = false;
+      if (mutation.reviewOnly) existing.reviewOnly = true;
       if (existing.source === "shell") {
-        existing.source = params.toolName;
+        existing.source = mutation.toolName;
       }
-      if (params.fallbackDiff && !existing.before) {
+      if (mutation.fallbackDiff && !existing.before) {
         existing.fallbackDiff = existing.fallbackDiff
-          ? `${existing.fallbackDiff}\n\n${params.fallbackDiff}`
-          : params.fallbackDiff;
+          ? `${existing.fallbackDiff}\n\n${mutation.fallbackDiff}`
+          : mutation.fallbackDiff;
         if (Buffer.byteLength(existing.fallbackDiff, "utf8") > MAX_FALLBACK_DIFF_BYTES) {
           existing.fallbackDiff = Buffer.from(existing.fallbackDiff, "utf8")
             .subarray(0, MAX_FALLBACK_DIFF_BYTES)
@@ -834,28 +855,56 @@ export class TurnFileStore {
           existing.fallbackDiffTruncated = true;
         }
       }
-      if (this.recomputeEntry(existing, params.toolName) === "remove") {
+      if (this.recomputeEntry(existing, mutation.toolName) === "remove") {
         this.updateEntryWeight(existing, 0);
         record.files.delete(target.canonicalKey);
       }
     } else {
-      const before = verifiedPreRecord?.snapshot ? decodeCapturedSnapshot(verifiedPreRecord.snapshot) : null;
       const entry = this.createStoredEntry({
         target,
-        source: params.toolName,
-        before,
-        after,
-        firstCapturedAt: verifiedPreRecord?.capturedAt ?? Date.now(),
-        fallbackDiff: params.fallbackDiff,
-        toolName: params.toolName
+        source: mutation.toolName,
+        before: mutation.before,
+        after: mutation.after,
+        firstCapturedAt: mutation.capturedAt,
+        fallbackDiff: mutation.fallbackDiff,
+        toolName: mutation.toolName
       });
-      if (this.recomputeEntry(entry, params.toolName) === "keep") {
+      entry.reviewOnly = mutation.reviewOnly;
+      if (this.recomputeEntry(entry, mutation.toolName) === "keep") {
         record.files.set(target.canonicalKey, entry);
       }
     }
 
-    this.evictIfNeeded(params.turnId, target.canonicalKey);
-    return this.buildSummaries(record);
+    this.evictIfNeeded(record.turnId, target.canonicalKey);
+  }
+
+  private consumeAcpFileChanges(
+    snapDir: string | undefined,
+    startedAt: number,
+    cutoffMs = Infinity,
+    runEpoch?: number
+  ): CapturedAcpFileChange[] {
+    if (!snapDir) return [];
+    let names: string[];
+    try {
+      names = readdirSync(snapDir);
+    } catch {
+      return [];
+    }
+    const changes: CapturedAcpFileChange[] = [];
+    for (const name of names.sort()) {
+      if (!name.startsWith("acp-file-") || !name.endsWith(".json")) continue;
+      const path = join(snapDir, name);
+      try {
+        const change = JSON.parse(readFileSync(path, "utf8")) as CapturedAcpFileChange;
+        if (change.completedAt > cutoffMs) continue;
+        unlinkSync(path);
+        if (change.completedAt >= startedAt && change.runEpoch === runEpoch) changes.push(change);
+      } catch {
+        // A corrupt or unavailable transient record must not block finalization.
+      }
+    }
+    return changes;
   }
 
   private consumeGitPreRecords(
@@ -956,8 +1005,8 @@ export class TurnFileStore {
   }
 
   /**
-   * Reconciles lazy Git pre-snapshots created during `bash` / `powershell` tool calls
-   * after the agent settles. Does zero `git` work on turns without `git-pre-*.json`.
+   * Reconciles reported ACP edits and lazy Git snapshots after the agent settles.
+   * Turns without shell snapshots do no Git work.
    */
   async finalizeTurnFromSnapDir(params: {
     turnId: string;
@@ -968,7 +1017,8 @@ export class TurnFileStore {
     turnMeta?: { userText?: string; toolCallIds?: string[] };
   }): Promise<TurnFileChangeSummary[] | null> {
     const gitPres = this.consumeGitPreRecords(params.snapDir, params.cutoffMs, params.runEpoch);
-    if (gitPres.length === 0) {
+    const acpChanges = this.consumeAcpFileChanges(params.snapDir, params.startedAt, params.cutoffMs, params.runEpoch);
+    if (gitPres.length === 0 && acpChanges.length === 0) {
       return null;
     }
 
@@ -1012,6 +1062,22 @@ export class TurnFileStore {
       tracked: true
     });
     let mutated = false;
+
+    for (const change of acpChanges) {
+      const target = this.confineAuthorizedPath(change.absPath);
+      if (!target || !pathsEqual(change.absPath, target.absPath)) continue;
+      const before = decodeCapturedSnapshot(change.before);
+      const after = decodeCapturedSnapshot(change.after);
+      if (snapshotsEqual(before, after)) continue;
+      this.recordFileMutation(record, target, {
+        toolName: change.toolName,
+        before,
+        after,
+        capturedAt: change.completedAt,
+        reviewOnly: true
+      });
+      mutated = true;
+    }
 
     for (const { repoRoot, headCommit: preHeadCommit, capturedAt: gitPreCapturedAt, dirtyMap } of repoPreInfo.values()) {
       const statusRes = await execFileText(

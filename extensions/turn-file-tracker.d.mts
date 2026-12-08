@@ -24,6 +24,15 @@ export interface CapturedToolPreFile {
   snapshot: CapturedFileSnapshot;
 }
 
+export interface CapturedAcpFileChange {
+  absPath: string;
+  toolName: "write" | "edit";
+  before: CapturedFileSnapshot;
+  after: CapturedFileSnapshot;
+  completedAt: number;
+  runEpoch?: number;
+}
+
 export interface CapturedGitDirtyFile {
   status: string;
   relPath: string;

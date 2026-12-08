@@ -88,6 +88,28 @@ function runCompletion(model, context, options, extensionContext, events) {
   const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
   let sessionId;
   let client;
+  const fileCalls = new Map();
+  const cwd = extensionContext?.cwd ?? process.cwd();
+
+  const trackFileCall = (update) => {
+    if (!process.env.PI_STUDIO_TURN_SNAPSHOT_DIR || typeof update?.toolCallId !== "string") return;
+    const id = update.toolCallId;
+    if (update.status === "completed" || update.status === "failed") {
+      const call = fileCalls.get(id);
+      fileCalls.delete(id);
+      if (call) events.emit("pi-studio:acp-file-call", { ...call, status: update.status });
+      return;
+    }
+    if (fileCalls.has(id) || fileCalls.size >= 200) return;
+    const name = update._meta?.qoder?.toolName;
+    if (name !== "Write" && name !== "Edit" && name !== "MultiEdit") return;
+    const rawPath = update.rawInput?.file_path ?? update.rawInput?.path;
+    if (typeof rawPath !== "string" || !rawPath || rawPath.length > 32768) return;
+    // Identity is local to this ACP prompt, even when a later prompt reuses a tool ID.
+    const call = { key: {}, toolName: name === "Write" ? "write" : "edit", rawPath, cwd };
+    fileCalls.set(id, call);
+    events.emit("pi-studio:acp-file-call", { ...call, status: "pending" });
+  };
 
   const endBlock = () => {
     const contentIndex = output.content.length - 1;
@@ -97,8 +119,13 @@ function runCompletion(model, context, options, extensionContext, events) {
 
   const update = (event) => {
     if (signal.aborted || !sessionId || event?.sessionId !== sessionId) return;
-    const type = event.update?.sessionUpdate === "agent_message_chunk" ? "text"
-      : event.update?.sessionUpdate === "agent_thought_chunk" ? "thinking" : undefined;
+    const kind = event.update?.sessionUpdate;
+    if (kind === "tool_call" || kind === "tool_call_update") {
+      trackFileCall(event.update);
+      return;
+    }
+    const type = kind === "agent_message_chunk" ? "text"
+      : kind === "agent_thought_chunk" ? "thinking" : undefined;
     const delta = event.update?.content;
     if (!type || delta?.type !== "text" || typeof delta.text !== "string" || !delta.text) return;
     if (output.content.at(-1)?.type !== type) {
@@ -120,16 +147,19 @@ function runCompletion(model, context, options, extensionContext, events) {
     if (!allow) return deny;
     if (forcedReadOnly) return deny;
     if (configuredMode === "bypass_permissions") {
+      trackFileCall(event.toolCall);
       return allowAlways ?? allow;
     }
     if (!extensionContext?.hasUI) return deny;
     const confirmed = await extensionContext.ui.confirm("Qoder · Tool permission", title, { signal, timeout: 60_000 });
-    return confirmed && !signal.aborted ? allow : deny;
+    if (!confirmed || signal.aborted) return deny;
+    // Qoder can announce a permissioned tool through the permission request alone.
+    trackFileCall(event.toolCall);
+    return allow;
   };
 
   void (async () => {
     try {
-      const cwd = extensionContext?.cwd ?? process.cwd();
       client = new QoderAcp(availableCommand(), cwd, {
         onUpdate: update,
         onPermission: askPermission,
@@ -176,6 +206,7 @@ function runCompletion(model, context, options, extensionContext, events) {
       stream.push({ type: "error", reason: output.stopReason, error: output });
     } finally {
       controller.abort();
+      for (const call of fileCalls.values()) events.emit("pi-studio:acp-file-call", { ...call, status: "failed" });
       client?.close();
       stream.end();
     }

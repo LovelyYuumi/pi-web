@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { formatShortcutHint, matchAppShortcut } from "../../web/src/lib/shortcuts.js";
+import { formatShortcutHint, matchAppShortcut, SHORTCUT_ITEMS } from "../../web/src/lib/shortcuts.js";
 
 describe("Keyboard shortcut matching & terminal focus guard", () => {
+  it("keeps primary guide links stable and gives alternate bindings distinct anchors", () => {
+    const anchors = SHORTCUT_ITEMS.map(item => item.guideId ?? item.action);
+    expect(new Set(anchors).size).toBe(anchors.length);
+    expect(anchors).toEqual(expect.arrayContaining([
+      "toggle_workbench", "toggle_workbench_compat", "toggle_terminal", "toggle_terminal_quick"
+    ]));
+  });
+
   it("matches Cmd+B and Option+Cmd+B on macOS even when Option produces Unicode chars", () => {
     expect(
       matchAppShortcut(

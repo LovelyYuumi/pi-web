@@ -382,7 +382,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!this.snapDir || !existsSync(this.snapDir)) return;
     try {
       for (const name of readdirSync(this.snapDir)) {
-        if ((name.startsWith("call-") || name.startsWith("git-pre-")) && name.endsWith(".json")) {
+        if (/^(call-|git-pre-|acp-file-).*\.json$/.test(name)) {
           try { unlinkSync(join(this.snapDir, name)); } catch {}
         }
       }

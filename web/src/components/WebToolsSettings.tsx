@@ -107,8 +107,9 @@ export function WebToolsSettings() {
       </div>
       {error ? <p class="agent-setup-status is-error" role="alert">{error}</p> : null}
       <div class="agent-setup-actions">
-        {!enabled ? (
+        {status && !enabled ? (
           <button type="button" class="btn-primary" disabled={!canEnable || pending || requesting} onClick={() => void update(true)}>
+            {uiText(status.installed ? "启用网页工具" : "安装并启用")}
           </button>
         ) : null}
         {enabled ? (

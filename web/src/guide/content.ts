@@ -9,6 +9,11 @@ interface GuideEntry {
   text: string;
   example?: string;
   screenshot?: GuideScreenshot;
+  path?: string[];
+  steps?: string[];
+  note?: string;
+  action?: { label: string; href: string };
+  exampleKind?: "prompt";
 }
 
 interface GuideTopic {
@@ -25,9 +30,27 @@ export interface GuideGalleryCopy {
 }
 
 interface GuideCopy {
+  home: {
+    title: [string, string];
+    intro: string;
+    start: string;
+    browse: string;
+    stepsLabel: string;
+    steps: [string, string, string];
+    review: string;
+    lookUp: string;
+  };
+  shortcuts: { platform: string; filter: string; common: string; empty: string };
+  searchEmpty: string;
+  searchClear: string;
+  previous: string;
+  onThisPage: string;
+  appearance: string;
+  palette: string;
+  scheme: string;
+  schemes: { system: string; light: string; dark: string };
   copyExample: string;
-  themeToDark: string;
-  themeToLight: string;
+  copyPrompt: string;
   index: string;
   shortcutsHint: string;
   gallery: GuideGalleryCopy;
@@ -36,9 +59,27 @@ interface GuideCopy {
 
 export const GUIDE_COPY: Record<Language, GuideCopy> = {
   "zh-CN": {
+    home: {
+      title: ["从终端", "到工作台"],
+      intro: "从项目目录启动 Pi Studio。连接模型，交代第一个任务，再逐项审查改动。",
+      start: "开始上手",
+      browse: "按任务查阅",
+      stepsLabel: "第一次使用",
+      steps: ["在项目目录启动", "连接第一个模型", "发送第一个任务"],
+      review: "审查文件差异",
+      lookUp: "查看快捷键"
+    },
+    shortcuts: { platform: "键盘平台", filter: "查找命令或按键", common: "常用快捷键", empty: "没有匹配的快捷键。试试「终端」或「Ctrl」。" },
+    searchEmpty: "没有找到匹配的内容。试试「模型」「浏览器」或「快捷键」。",
+    searchClear: "清空搜索",
+    previous: "上一章",
+    onThisPage: "本章内容",
+    appearance: "外观",
+    palette: "配色",
+    scheme: "显示模式",
+    schemes: { system: "跟随系统", light: "浅色", dark: "深色" },
     copyExample: "复制示例命令",
-    themeToDark: "切换到深色阅读模式",
-    themeToLight: "切换到浅色阅读模式",
+    copyPrompt: "复制示例消息",
     index: "查阅目录",
     shortcutsHint: "侧栏底部的键盘按钮也能打开快捷键速查。",
     gallery: {
@@ -66,29 +107,56 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
     topics: {
       "quick-start": {
         "title": "快速开始",
-        "intro": "从项目目录开始，连接模型并完成第一次对话。",
+        "intro": "从现有项目目录打开工作台，跑通第一轮对话并看到结果。",
         "entries": [
           {
             "id": "open",
             "title": "在项目目录启动",
-            "text": "在终端进入项目目录后运行 piw，默认浏览器会自动连接。使用其他浏览器时，运行 piw --no-open，直接打开终端里有效期为 60 秒的连接链接。",
-            "example": "piw"
+            "text": "从项目目录打开工作台。",
+            "example": "piw",
+            "steps": [
+              "在终端进入你要操作的项目目录。",
+              "运行 piw，默认浏览器会打开工作台并自动连接。"
+            ],
+            "note": "想用另一个浏览器时，运行 piw --no-open，再打开终端中 60 秒有效的一次性连接链接。"
           },
           {
             "id": "model",
             "title": "连接第一个模型",
-            "text": "如果首屏提示连接模型，选择已有账号、API Key 或自定义端点。已有可用模型时，可以直接开始对话。"
+            "text": "连接一个可用模型后就能发送任务。",
+            "steps": [
+              "若首屏出现「连接模型」，选已有账号、API Key 或自定义端点。",
+              "完成授权或保存配置，回到输入框确认已选中模型。已有可用模型时直接继续。"
+            ],
+            "action": {
+              "label": "查看模型与账号",
+              "href": "#accounts"
+            }
           },
           {
             "id": "ask",
             "title": "发送第一个任务",
-            "text": "在输入框写下目标。例如「读一下 README，告诉我怎样启动项目、怎样运行测试。」可以继续追问，也可以从侧栏新建会话。"
+            "text": "先发一个能从现有文件得到答案的小任务。",
+            "steps": [
+              "在输入框描述要查看的文件和希望得到的结果。",
+              "发送后可以在同一会话追问，或从左侧栏新建会话。"
+            ],
+            "example": "读一下 README，告诉我怎样启动项目、怎样运行测试。",
+            "exampleKind": "prompt"
           },
           {
             "id": "inspect",
             "title": "打开回答里提到的文件",
-            "text": "点击回答中的文件名，会在右侧工作台打开预览。展开本轮工作轨迹可查看工具执行过程。",
-            "screenshot": "overview"
+            "text": "打开模型引用的文件，核对回答与项目内容。",
+            "screenshot": "overview",
+            "steps": [
+              "点击回复里的 README.md，文件会在右侧工作台打开。",
+              "展开本轮「工作轨迹」可核对执行过程。有文件改动时，点回复下方卡片里的「审查」查看差异。"
+            ],
+            "action": {
+              "label": "查看文件与变更操作",
+              "href": "#workbench/git"
+            }
           }
         ]
       },
@@ -99,187 +167,419 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "chatgpt",
             "title": "用 ChatGPT 账号登录",
-            "text": "打开「设置 → Provider 认证」，在 OpenAI 行点「账号登录」。使用 OpenAI Codex 模型时，在 OpenAI Codex 行登录。本机登录会打开浏览器授权页，完成后回到工作台。"
+            "path": [
+              "设置",
+              "Provider 认证",
+              "OpenAI Codex",
+              "账号登录"
+            ],
+            "text": "使用 ChatGPT 账号接入 Codex 时，点 OpenAI Codex 的「账号登录」。在打开的浏览器授权页完成登录，再回到工作台选择模型。"
           },
           {
             "id": "provider-sign-in",
             "title": "用 Claude、Radius 或 Copilot 账号登录",
-            "text": "在 Provider 认证页选择对应账号。Claude 和 Radius 在浏览器完成授权。GitHub Copilot 需要设备代码，按工作台提示复制代码并在 GitHub 的授权页输入。"
+            "path": [
+              "设置",
+              "Provider 认证",
+              "账号登录"
+            ],
+            "text": "Claude 和 Radius 在浏览器完成授权。GitHub Copilot 需要设备代码，按工作台提示复制代码并在 GitHub 的授权页输入。"
           },
           {
             "id": "acp",
             "title": "用 Antigravity 或 Qoder 账号登录",
-            "text": "打开「设置 → Provider 认证 → ACP 账号登录」。首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。"
+            "path": [
+              "设置",
+              "Provider 认证",
+              "ACP 账号登录"
+            ],
+            "text": "首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。"
           },
           {
             "id": "gemini",
             "title": "使用 Gemini API Key",
-            "text": "在 Provider 认证页找到 Google Gemini，点「API Key」保存密钥。使用 Google 账号授权 Gemini 模型时，选择同页的 Google Antigravity。"
+            "path": [
+              "设置",
+              "Provider 认证",
+              "Google Gemini",
+              "API Key"
+            ],
+            "text": "将 Gemini API Key 保存在 Google Gemini 行。使用 Google 账号授权 Gemini 模型时，选择同页的 Google Antigravity。"
           },
           {
             "id": "model-list",
             "title": "选择模型与思考强度",
-            "text": "在输入框底部切换当前会话的模型和思考强度。在「设置 → 模型目录」可更改默认模型、管理常用清单。展开供应商后可在长列表内滚动，也可以直接搜索模型。找不到已接入的模型时，先检查常用筛选，再刷新模型目录。"
+            "path": [
+              "设置",
+              "模型目录"
+            ],
+            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。在模型目录设置新会话默认模型和常用清单。"
           },
           {
             "id": "endpoints",
             "title": "添加自定义端点或检查额度",
-            "text": "在「自定义端点」填写服务地址、模型 ID 和相应凭据。顶栏额度入口可查看当前提供方报告的余额、重置时间或本机用量。"
+            "path": [
+              "设置",
+              "自定义端点"
+            ],
+            "text": "填写服务地址、模型 ID 和相应凭据。顶栏的额度入口可查看当前提供方报告的余额、重置时间或本机用量。"
           }
         ]
       },
       "browser": {
         "title": "浏览器与桌面",
-        "intro": "使用常用浏览器的网站登录态，或操作已授权的桌面窗口。",
+        "intro": "先选浏览器标签页或桌面窗口，再授权需要操作的目标。",
         "entries": [
           {
             "id": "opencli",
             "title": "用 OpenCLI 打开已登录的网站",
-            "text": "在「设置 → 浏览器与 Computer Use」启用浏览器操控，选择 OpenCLI。在常用 Chrome 资料中启用 Browser Bridge 扩展。Pi Studio 会在任务自己的标签页工作，复用同一资料的网站登录态。"
+            "text": "复用常用 Chrome 资料中的网站登录态。OpenCLI 随 Pi Studio 标准安装提供。",
+            "path": [
+              "设置",
+              "浏览器与 Computer Use",
+              "浏览器操控"
+            ],
+            "steps": [
+              "在设置中启用「浏览器操控」，选择「OpenCLI · Browser Bridge」。",
+              "在常用 Chrome 资料中启用 Browser Bridge 扩展，再点「测试浏览器连接」。",
+              "通过后返回会话，描述要访问的网站和任务。Pi Studio 会为任务打开独立标签页。"
+            ],
+            "action": {
+              "label": "打开浏览器设置",
+              "href": "/settings/computer-use"
+            }
           },
           {
             "id": "playwright",
             "title": "用 Playwright 操作已打开的标签页",
-            "text": "选择 Playwright · Chrome 或 Edge，在对应资料安装官方扩展。连接时勾选要操作的页面再点「允许」。直接点「允许」会打开一个新标签页。"
+            "text": "选中正在使用的标签页，或让任务打开一个新标签页。",
+            "path": [
+              "浏览器操控",
+              "Playwright · Chrome / Edge"
+            ],
+            "steps": [
+              "选择「Playwright · Chrome」或「Playwright · Edge」，在对应浏览器资料里安装官方扩展。",
+              "发起连接后，先勾选已有页面，再点「允许」。直接点「允许」会新开任务标签页。"
+            ],
+            "action": {
+              "label": "打开浏览器设置",
+              "href": "/settings/computer-use"
+            }
           },
           {
             "id": "permissions",
             "title": "为桌面窗口授权",
-            "text": "打开 Computer Use 后点「检查系统权限」。macOS 需要辅助功能和屏幕录制权限，Windows 需要已解锁的交互桌面，Linux 需要图形会话，Wayland 支持随环境变化。首次操作时确认目标窗口。"
+            "text": "给 Computer Use 选定本次可操作的桌面窗口。",
+            "path": [
+              "设置",
+              "浏览器与 Computer Use",
+              "检查系统权限"
+            ],
+            "steps": [
+              "开启 Computer Use，点「检查系统权限」。macOS 检查辅助功能和屏幕录制，Windows 保持图形桌面已解锁，Linux 使用图形会话。",
+              "发起任务后，在授权弹窗核对窗口名称并确认。"
+            ],
+            "note": "Linux 上的 Wayland 支持随桌面环境而异。"
           },
           {
             "id": "sharing",
             "title": "管理截图与开关",
-            "text": "窗口截图可能发送给当前模型并保存在会话记录中。浏览器操控和 Computer Use 可以独立关闭。"
+            "text": "在发送截图前确认内容和接收对象。",
+            "steps": [
+              "授权时核对截图范围。窗口截图可能送给当前模型并保存在会话记录中。",
+              "结束后可到设置分别关闭「浏览器操控」或 Computer Use。"
+            ]
           }
         ]
       },
       "chats": {
         "title": "项目与对话",
-        "intro": "查找历史会话、并行工作，或把常用流程交给命令和 Skill。",
+        "intro": "从项目找到会话，在同一对话追问，或把新任务放进独立工作目录。",
         "entries": [
           {
             "id": "history",
             "title": "查找、置顶或归档会话",
-            "text": "侧栏的放大镜可搜索项目和 Pi CLI 历史，筛选菜单可只看进行中、未读或已置顶会话。用会话菜单置顶或归档。项目行「⋯」中可查看并恢复归档会话。"
+            "text": "找回已有会话，包括 Pi CLI 的历史。",
+            "path": [
+              "项目侧栏",
+              "搜索 / 筛选"
+            ],
+            "steps": [
+              "用侧栏放大镜搜索项目与会话，或用筛选菜单查看进行中、未读和置顶。",
+              "从会话菜单置顶或归档。从项目行「⋯」查看并恢复归档会话。"
+            ]
           },
           {
             "id": "worktree",
             "title": "在独立工作目录开始",
-            "text": "点项目行的「＋」在该项目新建普通会话。对 Git 项目，点「⋯」可以新建隔离 Worktree 会话或管理项目目录。"
+            "text": "把 Git 任务放进隔离目录，方便并行处理。",
+            "path": [
+              "项目菜单",
+              "新建隔离 Worktree 会话"
+            ],
+            "steps": [
+              "打开 Git 项目行「⋯」，选择「新建隔离 Worktree 会话」。",
+              "在新会话确认工作目录后发送任务。普通会话可直接点项目行的「＋」。"
+            ]
           },
           {
             "id": "follow-ups",
             "title": "排队、编辑与分叉",
-            "text": "任务运行时可以排队追问、编辑队列，或选择立即发送。输入框方向键可翻阅历史输入；/fork 创建会话分支，/tree 选择历史分支。"
+            "text": "在一轮执行期间补充信息，或从较早的消息另开分支。",
+            "path": [
+              "输入框",
+              "排队追问"
+            ],
+            "steps": [
+              "保持「排队追问」会等本轮结束再发送。可在队列里编辑或重排。",
+              "需要现在改变方向时切换「立即发送」。当前生成会中止。",
+              "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
+            ]
           },
           {
             "id": "skills",
             "title": "在消息里使用 Skill",
-            "text": "在输入框输入 /skill，选择要应用的技能。选中后会出现可移除的标签。",
-            "screenshot": "skill"
+            "text": "把一个 Skill 应用到当前消息。",
+            "screenshot": "skill",
+            "steps": [
+              "在输入框输入 /skill，选择需要的 Skill。",
+              "确认输入框出现可移除的标签，再发送任务。"
+            ]
           },
           {
             "id": "review",
             "title": "规划、审查与权限",
-            "text": "/plan 先生成只读方案，批准后再执行。/review 审查代码差异。用 /permission 调整当前会话权限，核对弹窗中的操作对象后再确认。",
-            "example": "/review"
+            "text": "先核对计划，再按需要执行和审查改动。",
+            "example": "/review",
+            "steps": [
+              "用 /plan 生成只读方案，确认后再执行。",
+              "用 /review 查看代码差异。需要调整本轮权限时用 /permission 并核对授权对象。"
+            ]
           },
           {
             "id": "delegate",
             "title": "目标、访谈与多 Agent",
-            "text": "用 /goal 设定验收目标，/grill-me 梳理需求。/agent 选择角色，/team 分派并行任务。/export 生成交接说明，/export --raw 导出原始会话。",
-            "example": "/export --raw"
+            "text": "为长任务明确目标，并保留可交接的上下文。",
+            "example": "/export --raw",
+            "steps": [
+              "用 /goal 设定验收目标，或用 /grill-me 梳理未定需求。",
+              "用 /agent 选择角色，或用 /team 分派可独立处理的任务。",
+              "用 /export 汇总交接说明，或用 /export --raw 导出原始会话。"
+            ]
           }
         ]
       },
       "workbench": {
         "title": "文件、Git 与终端",
-        "intro": "从回答中的文件链接跳到工作台，查看源码、差异和终端输出。",
+        "intro": "核对源码、变更和终端输出，确认改动后再暂存或提交。",
         "entries": [
           {
             "id": "files",
             "title": "查找并预览文件",
-            "text": "从回答中的路径、@ 文件选择器或右侧文件树打开文件。用文件菜单复制路径、添加到对话或在系统文件管理器中显示。"
+            "text": "从回答或文件树打开同一个项目文件。",
+            "path": [
+              "工作台",
+              "文件"
+            ],
+            "steps": [
+              "点击回答中的文件名。也可从右侧「文件」页签浏览目录，或用输入框的 @ 文件选择器查找。",
+              "在文件菜单中按需复制路径、添加到对话或在系统文件管理器中显示。"
+            ]
           },
           {
             "id": "edit",
             "title": "编辑源码与预览",
-            "text": "在预览页切换到编辑，保存时会检查磁盘上的新改动。Markdown 和 HTML 可切换源码与预览。公开网页链接也可在工作台阅读。"
+            "text": "在工作台修改并保存源码。",
+            "path": [
+              "文件预览",
+              "编辑"
+            ],
+            "steps": [
+              "在文件预览中切换到「编辑」。Markdown 和 HTML 可以在源码与预览之间切换。",
+              "保存时若提示磁盘内容已变化，先核对差异再重试。公开网页链接也可在工作台阅读。"
+            ]
           },
           {
             "id": "git",
             "title": "审阅、暂存与提交",
-            "text": "在「变更」按文件或差异块审阅修改、添加批注、暂存并提交。需要推送或开 PR 时，核对分支和提交内容。"
+            "text": "按审查范围选择本轮改动或整个仓库。",
+            "path": [
+              "工作台",
+              "变更"
+            ],
+            "steps": [
+              "从回复下方的文件变更卡片点「审查」，查看本轮文件和增删，包括 Qoder 直接创建或编辑的文件。",
+              "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
+              "可对差异逐行批注。在 Git 工作区核对变更后，再暂存文件或差异块并提交。"
+            ]
           },
           {
             "id": "terminal",
             "title": "打开终端与 Pi TUI",
-            "text": "从工作台的终端标签打开 Shell。空闲会话可以交给 Pi TUI，返回网页后继续同一段对话。"
+            "text": "在当前项目里打开 Shell，或临时转到 Pi TUI。",
+            "path": [
+              "工作台",
+              "终端"
+            ],
+            "steps": [
+              "打开工作台「终端」页签运行项目命令。",
+              "会话空闲时可转到 Pi TUI，操作完回到网页继续同一会话。"
+            ]
           },
           {
             "id": "checkpoint",
             "title": "恢复检查点或安排定时任务",
-            "text": "在会话的检查点操作中先预览文件改动再确认回退。在自动化入口配置定时任务，并查看运行结果。"
+            "text": "回退前先确认受影响的文件。",
+            "steps": [
+              "打开会话中的检查点操作，选择目标轮次。",
+              "核对预览里的文件和差异，确认后再恢复。"
+            ],
+            "note": "需要重复运行的工作可在自动化入口安排，并在那里查看每次运行的结果。"
           }
         ]
       },
       "images": {
         "title": "图片生成",
-        "intro": "选择生图模型，生成图片并找到原文件。",
+        "intro": "选定生图模型，给出画面要求，再把原文件带回项目。",
         "entries": [
           {
             "id": "model",
             "title": "配置生图模型",
-            "text": "在「设置 → 图片生成」选择自动或指定模型。使用 Qoder ImageGen 时，先登录 Qoder CLI，再手动选中它。"
+            "text": "从设置确认当前可用的生图模型。",
+            "path": [
+              "设置",
+              "图片生成"
+            ],
+            "steps": [
+              "在「图片生成」里选择自动或指定模型。",
+              "使用 Qoder ImageGen 时，先登录 Qoder CLI，再手动选中它。"
+            ],
+            "action": {
+              "label": "打开图片生成设置",
+              "href": "/settings/images"
+            }
           },
           {
             "id": "generate",
             "title": "描述画面",
-            "text": "在会话中说明主体、画幅和风格。也可以直接使用命令。",
-            "example": "/generate-image A small cabin beside a lake"
+            "text": "把主体、画幅和风格写进同一条请求。",
+            "example": "/generate-image A small cabin beside a lake",
+            "steps": [
+              "在对话中描述要画什么、画幅和风格。",
+              "也可以用 /generate-image 开头，后面接描述，发送后在会话里看结果。"
+            ]
           },
           {
             "id": "file",
             "title": "找到图片原件",
-            "text": "点击结果图片可预览或下载，在右侧工作台可查看并复制文件路径。",
-            "screenshot": "image"
+            "text": "预览结果，再下载或定位项目中的原件。",
+            "screenshot": "image",
+            "path": [
+              "工作台",
+              "复制完整路径"
+            ],
+            "steps": [
+              "点回复里的图片可放大预览或下载。",
+              "在右侧工作台打开图片，点「复制完整路径」。生成文件保存在会话工作目录的 .pi-studio-images 下。"
+            ]
           }
         ]
       },
       "settings": {
         "title": "设置与诊断",
-        "intro": "调整项目配置与界面偏好，检查本地服务状态。",
+        "intro": "先确认配置影响范围，再保存修改或检查本机服务。",
         "entries": [
           {
             "id": "scope",
             "title": "选择配置作用域并保存",
-            "text": "打开侧栏「设置」。支持项目配置的页面可切换全局或当前项目。修改后在页头或编辑器标题栏保存；如果磁盘内容发生变化，先核对新旧版本。"
+            "text": "让修改只作用于你选中的配置范围。",
+            "path": [
+              "设置",
+              "全局 / 项目"
+            ],
+            "steps": [
+              "从侧栏打开设置。支持项目配置的页面可切换「全局」或当前项目。",
+              "在页头或编辑器标题栏保存。如果提示磁盘文件已变，先核对差异。"
+            ],
+            "action": {
+              "label": "打开核心参数",
+              "href": "/settings/core"
+            }
           },
           {
             "id": "trust",
             "title": "检查项目指令与信任",
-            "text": "在「上下文与提示词」查看 AGENTS.md、SYSTEM.md 与加载顺序。用「项目信任」检查项目级 .pi 配置，再决定是否授权。"
+            "text": "核对项目会加载哪些规则和资源。",
+            "path": [
+              "设置",
+              "项目信任"
+            ],
+            "steps": [
+              "打开「上下文与提示词」，查看 AGENTS.md、SYSTEM.md 和加载顺序。",
+              "打开「项目信任」，核对项目级 .pi 配置后再决定是否授权。"
+            ],
+            "action": {
+              "label": "打开项目信任",
+              "href": "/settings/trust"
+            }
           },
           {
             "id": "extensions",
             "title": "配置 MCP、包与权限",
-            "text": "在「MCP 服务」配置或测试工具服务器。在「包与扩展」管理 Pi 包、内置开关与 ACP 工具权限。Skill、提示词模板、终端快捷键和主题各有独立设置页。"
+            "text": "先验证工具服务连通，再在项目中使用。",
+            "path": [
+              "设置",
+              "MCP 服务"
+            ],
+            "steps": [
+              "在「MCP 服务」选择全局或项目配置，填写服务后点「测试连接」。",
+              "在「包与扩展」管理 Pi 包、内置开关与 ACP 工具权限。Skill 和提示词模板也可在各自的设置页管理。"
+            ],
+            "action": {
+              "label": "打开 MCP 服务",
+              "href": "/settings/mcp"
+            }
           },
           {
             "id": "service",
             "title": "检查本地服务或重新配对",
-            "text": "用 piw status 查看服务状态，piw status --json 可供脚本读取。piw doctor 可检查环境与配置，piw help doctor 可查看诊断选项。",
-            "example": "piw doctor"
+            "text": "从服务状态和诊断结果定位连接问题。",
+            "example": "piw doctor",
+            "steps": [
+              "运行 piw status 查看服务状态。脚本中可以用 piw status --json。",
+              "运行 piw doctor 检查环境与配置，用 piw help doctor 查看可用选项。需要换浏览器时，重新运行 piw --no-open 并打开新链接。"
+            ],
+            "action": {
+              "label": "打开本地服务",
+              "href": "/settings/service"
+            }
           }
         ]
       }
     }
   },
   en: {
+    home: {
+      title: ["From terminal", "to workbench"],
+      intro: "Launch Pi Studio in your project. Connect a model, give it a task, and review the changes file by file.",
+      start: "Get started",
+      browse: "Find a task",
+      stepsLabel: "Your first session",
+      steps: ["Launch in your project", "Connect a model", "Send a first task"],
+      review: "Review file changes",
+      lookUp: "Look up a shortcut"
+    },
+    shortcuts: { platform: "Keyboard platform", filter: "Find a command or key", common: "Frequently used shortcuts", empty: "No matching shortcuts. Try “terminal” or “Ctrl”." },
+    searchEmpty: "No matching topics. Try “models,” “browser,” or “shortcuts.”",
+    searchClear: "Clear search",
+    previous: "Previous chapter",
+    onThisPage: "On this page",
+    appearance: "Appearance",
+    palette: "Color palette",
+    scheme: "Color mode",
+    schemes: { system: "System", light: "Light", dark: "Dark" },
     copyExample: "Copy example command",
-    themeToDark: "Switch to dark reading mode",
-    themeToLight: "Switch to light reading mode",
+    copyPrompt: "Copy example message",
     index: "Contents",
     shortcutsHint: "Use the keyboard button at the bottom of the sidebar to open the shortcut reference anytime.",
     gallery: {
@@ -307,29 +607,56 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
     topics: {
       "quick-start": {
         "title": "Quick start",
-        "intro": "Open a project, connect a model, and run your first chat.",
+        "intro": "Open the workbench in an existing project, send a first task, and inspect the result.",
         "entries": [
           {
             "id": "open",
             "title": "Launch in your project",
-            "text": "Run piw in the project directory to connect in your default browser. To use another browser, run piw --no-open and open the one-time link within 60 seconds.",
-            "example": "piw"
+            "text": "Open the workbench in your project's directory.",
+            "example": "piw",
+            "steps": [
+              "Open a terminal and change to the project directory.",
+              "Run piw. The workbench opens and connects in your default browser."
+            ],
+            "note": "To use another browser, run piw --no-open and open the one-time link from the terminal within 60 seconds."
           },
           {
             "id": "model",
             "title": "Connect a model",
-            "text": "If the welcome screen asks for a model, choose an account, API key, or custom endpoint. If a model is already available, you can start chatting."
+            "text": "Connect an available model so you can send a task.",
+            "steps": [
+              "If the welcome screen asks you to connect a model, choose an account, API key, or custom endpoint.",
+              "Finish authorization or save the configuration, then check the selected model in the composer. Skip this step if a model is already available."
+            ],
+            "action": {
+              "label": "See models and accounts",
+              "href": "#accounts"
+            }
           },
           {
             "id": "ask",
             "title": "Send a first task",
-            "text": "Try “Read the README and tell me how to start this project and run its tests.” Send a follow-up in the same chat or start another from the sidebar."
+            "text": "Start with a task that can be answered from the files you already have.",
+            "steps": [
+              "Tell Pi Studio which file to read and what you want to learn.",
+              "Send the message. You can follow up in the same chat or start another in the sidebar."
+            ],
+            "example": "Read the README and tell me how to start the project and run its tests.",
+            "exampleKind": "prompt"
           },
           {
             "id": "inspect",
             "title": "Open a file from a reply",
-            "text": "Click a filename in the reply to preview it in the workbench. Expand the activity for that turn to inspect tool calls.",
-            "screenshot": "overview"
+            "text": "Open a referenced file to check the answer against your project.",
+            "screenshot": "overview",
+            "steps": [
+              "Select README.md in the reply to open it in the workbench.",
+              "Expand the activity for that turn to inspect tool calls. When files changed, choose Review on the file changes card to see the diff."
+            ],
+            "action": {
+              "label": "See file review steps",
+              "href": "#workbench/git"
+            }
           }
         ]
       },
@@ -340,178 +667,392 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           {
             "id": "chatgpt",
             "title": "Sign in with ChatGPT",
-            "text": "In Settings → Provider sign-in, choose Sign in on the OpenAI row. For OpenAI Codex models, use the OpenAI Codex row. Complete authorization in your browser and return to the workbench."
+            "path": [
+              "Settings",
+              "Provider sign-in",
+              "OpenAI Codex",
+              "Sign in"
+            ],
+            "text": "To use Codex with a ChatGPT account, choose Sign in on the OpenAI Codex row. Finish authorization in your browser, then return to the workbench and select a model."
           },
           {
             "id": "provider-sign-in",
             "title": "Sign in with Claude, Radius, or Copilot",
-            "text": "Choose the provider on the Provider sign-in page. Finish Claude or Radius sign-in in your browser. For GitHub Copilot, copy the device code shown in the workbench and enter it on GitHub’s authorization page."
+            "path": [
+              "Settings",
+              "Provider sign-in",
+              "Sign in"
+            ],
+            "text": "Finish Claude or Radius sign-in in your browser. For GitHub Copilot, copy the device code shown in the workbench and enter it on GitHub’s authorization page."
           },
           {
             "id": "acp",
             "title": "Sign in with Antigravity or Qoder",
-            "text": "Open Settings → Provider sign-in → ACP accounts. Choose Install and connect, or Connect account if the components are installed. Qoder can reuse a signed-in official CLI."
+            "path": [
+              "Settings",
+              "Provider sign-in",
+              "ACP accounts"
+            ],
+            "text": "Choose Install and connect, or Connect account if the components are installed. Qoder can reuse a signed-in official CLI."
           },
           {
             "id": "gemini",
             "title": "Use a Gemini API key",
-            "text": "In Provider sign-in, find Google Gemini and choose API Key. To use a Google account for Gemini models, choose Google Antigravity on the same page."
+            "path": [
+              "Settings",
+              "Provider sign-in",
+              "Google Gemini",
+              "API Key"
+            ],
+            "text": "Save your Gemini API key on the Google Gemini row. To use a Google account for Gemini models, choose Google Antigravity on the same page."
           },
           {
             "id": "model-list",
             "title": "Choose a model and thinking level",
-            "text": "Use the model picker under the composer for the current chat. In Settings → Model catalog, set defaults and manage favorites. Expand a provider to scroll within a long list, or search for a model directly. If a connected model is missing, check the favorites filter and refresh the catalog."
+            "path": [
+              "Settings",
+              "Model catalog"
+            ],
+            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Open the Model catalog to set defaults and manage favorites."
           },
           {
             "id": "endpoints",
             "title": "Add an endpoint or inspect usage",
-            "text": "In Custom endpoints, enter the service URL, model ID, and credentials. Open the quota indicator in the header to see reported balances, resets, or local usage."
+            "path": [
+              "Settings",
+              "Custom endpoints"
+            ],
+            "text": "Enter the service URL, model ID, and credentials. Open the quota indicator in the header to see reported balances, resets, or local usage."
           }
         ]
       },
       "browser": {
         "title": "Browser & desktop",
-        "intro": "Use signed-in websites or work with a desktop window you authorize.",
+        "intro": "Choose a browser tab or desktop window, then authorize the specific target for your task.",
         "entries": [
           {
             "id": "opencli",
             "title": "Browse with OpenCLI",
-            "text": "In Settings → Browser & Computer Use, enable browser control and select OpenCLI. Enable Browser Bridge in your usual Chrome profile. Each task gets its own tab and inherits the profile’s site sign-ins."
+            "text": "Reuse site sign-ins from your regular Chrome profile. OpenCLI comes with a standard Pi Studio installation.",
+            "path": [
+              "Settings",
+              "Browser & Computer Use",
+              "Browser control"
+            ],
+            "steps": [
+              "Enable Browser control in settings and choose OpenCLI · Browser Bridge.",
+              "Enable the Browser Bridge extension in your usual Chrome profile, then choose Test browser connection.",
+              "Return to chat and describe the website and task. Pi Studio opens a separate tab for the task."
+            ],
+            "action": {
+              "label": "Open browser settings",
+              "href": "/settings/computer-use"
+            }
           },
           {
             "id": "playwright",
             "title": "Work with an existing tab in Playwright",
-            "text": "Choose Playwright · Chrome or Edge and install its extension in that profile. Select the existing page and click Allow. Clicking Allow without selecting a page opens a new tab."
+            "text": "Select a tab you already have open, or open a fresh tab for the task.",
+            "path": [
+              "Browser control",
+              "Playwright · Chrome / Edge"
+            ],
+            "steps": [
+              "Choose Playwright · Chrome or Playwright · Edge and install the official extension in that browser profile.",
+              "When connecting, select the existing page before choosing Allow. Choosing Allow alone opens a new tab."
+            ],
+            "action": {
+              "label": "Open browser settings",
+              "href": "/settings/computer-use"
+            }
           },
           {
             "id": "permissions",
             "title": "Authorize a desktop window",
-            "text": "Enable Computer Use and check system permissions. macOS requires Accessibility and Screen Recording. Windows requires an unlocked desktop. Linux requires a graphical session, and Wayland support varies. Confirm the target window when prompted."
+            "text": "Authorize the specific desktop window Computer Use should operate.",
+            "path": [
+              "Settings",
+              "Browser & Computer Use",
+              "Check system permissions"
+            ],
+            "steps": [
+              "Enable Computer Use and check system permissions. Check Accessibility and Screen Recording on macOS, keep the desktop unlocked on Windows, or use a graphical session on Linux.",
+              "When the task prompts for access, confirm the target window."
+            ],
+            "note": "Wayland support depends on the Linux desktop environment."
           },
           {
             "id": "sharing",
             "title": "Manage screenshots and controls",
-            "text": "Window captures may be sent to the current model and saved in the chat history. You can turn browser and desktop control off independently."
+            "text": "Check what a screenshot contains and who will receive it.",
+            "steps": [
+              "Check the capture area before granting permission. Window captures may go to the current model and be saved in the chat history.",
+              "Turn Browser control and Computer Use off independently in settings when you finish."
+            ]
           }
         ]
       },
       "chats": {
         "title": "Projects & chats",
-        "intro": "Find previous chats, work in parallel, and reuse commands and skills.",
+        "intro": "Find a chat from its project, continue the thread, or open a separate working directory for another task.",
         "entries": [
           {
             "id": "history",
             "title": "Find, pin, or archive a chat",
-            "text": "Use sidebar search to find projects and Pi CLI history. Filter by running, unread, or pinned. Pin or archive a chat from its menu. The project menu lets you view and restore archived chats."
+            "text": "Find a previous chat, including one from Pi CLI.",
+            "path": [
+              "Project sidebar",
+              "Search / Filter"
+            ],
+            "steps": [
+              "Search projects and chats from the sidebar or filter by running, unread, or pinned.",
+              "Pin or archive from the chat menu. Use the project menu to view and restore archived chats."
+            ]
           },
           {
             "id": "worktree",
             "title": "Start in an isolated worktree",
-            "text": "Use + on the project row to start a regular chat. For a Git project, open the project menu to start an isolated worktree chat or manage its directories."
+            "text": "Give a Git task its own directory for parallel work.",
+            "path": [
+              "Project menu",
+              "Isolated Worktree chat"
+            ],
+            "steps": [
+              "Open the Git project menu and choose the isolated Worktree chat action.",
+              "Check the working directory before sending the first task. Use the plus on the project row for a regular chat."
+            ]
           },
           {
             "id": "follow-ups",
             "title": "Queue, edit, or branch a message",
-            "text": "Queue a follow-up while a task runs, edit the queue, or send it immediately. Use the composer arrows for prompt history, /fork to branch, and /tree to revisit a branch."
+            "text": "Add a follow-up while a task runs or branch from an earlier message.",
+            "path": [
+              "Composer",
+              "Queue follow-up"
+            ],
+            "steps": [
+              "Queued follow-ups send after the turn. Use the queue to edit or reorder them.",
+              "Switch to Send immediately to change direction. This stops the response in progress.",
+              "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
+            ]
           },
           {
             "id": "skills",
             "title": "Add a skill to a message",
-            "text": "Type /skill in the composer, then choose a skill. Remove its inline tag to take it out of the message.",
-            "screenshot": "skill"
+            "text": "Apply a skill when composing a message.",
+            "screenshot": "skill",
+            "steps": [
+              "Type /skill in the composer and choose the skill.",
+              "Check that the removable tag is present, then send the message."
+            ]
           },
           {
             "id": "review",
             "title": "Plan, review, and set permissions",
-            "text": "Use /plan to draft a read-only plan and approve it when ready. Use /review to inspect a diff. Use /permission to adjust permissions and review the target of each approval.",
-            "example": "/review"
+            "text": "Approve the plan, then review the resulting changes.",
+            "example": "/review",
+            "steps": [
+              "Use /plan to draft a read-only plan. Approve it when ready.",
+              "Use /review to inspect changes. Use /permission to change the current chat's permissions and check each approval target."
+            ]
           },
           {
             "id": "delegate",
             "title": "Goals, interviews, and agents",
-            "text": "Use /goal to set a completion target or /grill-me to clarify requirements. Choose a role with /agent or split tasks with /team. Use /export for a handoff or /export --raw for a transcript.",
-            "example": "/export --raw"
+            "text": "Define the finish line and preserve context for a handoff.",
+            "example": "/export --raw",
+            "steps": [
+              "Use /goal to set a completion target or /grill-me to resolve open questions.",
+              "Use /agent to select a role or /team to delegate tasks that can run separately.",
+              "Use /export for a handoff or /export --raw for the original conversation."
+            ]
           }
         ]
       },
       "workbench": {
         "title": "Files, Git & terminal",
-        "intro": "Follow a file link from a reply to inspect source, review changes, or open a shell.",
+        "intro": "Inspect source, diffs, and terminal output before staging or committing changes.",
         "entries": [
           {
             "id": "files",
             "title": "Find and preview files",
-            "text": "Open a file from a reply, the @ file picker, or the workbench tree. Use its menu to copy the path, attach it to a chat, or show it in the system file manager."
+            "text": "Open the same project file from a reply or the file tree.",
+            "path": [
+              "Workbench",
+              "Files"
+            ],
+            "steps": [
+              "Click a filename in a reply. You can also browse the Files tab or use the @ file picker in the composer.",
+              "Use the file menu to copy its path, attach it to a chat, or show it in your system file manager."
+            ]
           },
           {
             "id": "edit",
             "title": "Edit source and preview changes",
-            "text": "Switch to Edit in a file preview. Saving checks for conflicting changes on disk. Markdown and HTML support source and preview views. Public web links can also be read in the workbench."
+            "text": "Edit source and save it from the workbench.",
+            "path": [
+              "File preview",
+              "Edit"
+            ],
+            "steps": [
+              "Switch to Edit in the file preview. For Markdown and HTML, switch between source and preview when needed.",
+              "If saving reports that the file changed on disk, review the difference before trying again. Public web links can also be read in the workbench."
+            ]
           },
           {
             "id": "git",
             "title": "Review, stage, and commit",
-            "text": "Open Changes to inspect file or hunk diffs, add comments, stage, and commit. Check the branch and staged changes before pushing or opening a PR."
+            "text": "Choose the scope you want to review.",
+            "path": [
+              "Workbench",
+              "Changes"
+            ],
+            "steps": [
+              "Select Review on the file changes card under a reply to see the files and line changes in that turn, including files Qoder created or edited directly.",
+              "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
+              "Comment on lines in the diff. In Git workspace, inspect the changes before staging files or hunks and committing."
+            ]
           },
           {
             "id": "terminal",
             "title": "Open a terminal or Pi TUI",
-            "text": "Open a shell from the Terminal tab. Hand an idle chat to Pi TUI and return to the same conversation in the web UI."
+            "text": "Open a shell in your project, or take over an idle chat in Pi TUI.",
+            "path": [
+              "Workbench",
+              "Terminal"
+            ],
+            "steps": [
+              "Open the Terminal tab in the workbench to run a project command.",
+              "An idle chat can be handed to Pi TUI. Return to the web UI to continue the same chat."
+            ]
           },
           {
             "id": "checkpoint",
             "title": "Restore checkpoints or schedule tasks",
-            "text": "Preview file changes before restoring a chat checkpoint. Open Automations to schedule tasks and inspect their results."
+            "text": "Check which files will be affected before restoring a checkpoint.",
+            "steps": [
+              "Open the checkpoint action in the chat and choose a turn.",
+              "Review the files and diffs in the preview before confirming the restore."
+            ],
+            "note": "Use Automations for recurring tasks and to inspect the results of each run."
           }
         ]
       },
       "images": {
         "title": "Image generation",
-        "intro": "Choose an image model, generate an image, and find the original file.",
+        "intro": "Choose an image model, describe a result, and bring the original file back into your project.",
         "entries": [
           {
             "id": "model",
             "title": "Choose an image model",
-            "text": "Open Settings → Image generation to select a model or use automatic selection. Sign in to Qoder CLI before selecting Qoder ImageGen manually."
+            "text": "Check which image model you can use.",
+            "path": [
+              "Settings",
+              "Image generation"
+            ],
+            "steps": [
+              "Open Image generation settings and select a model or use automatic selection.",
+              "To use Qoder ImageGen, sign in to Qoder CLI and select it manually."
+            ],
+            "action": {
+              "label": "Open image generation settings",
+              "href": "/settings/images"
+            }
           },
           {
             "id": "generate",
             "title": "Describe an image",
-            "text": "Describe the subject, framing, and style in chat, or start with a command.",
-            "example": "/generate-image A small cabin beside a lake"
+            "text": "Describe the subject, framing, and style in one request.",
+            "example": "/generate-image A small cabin beside a lake",
+            "steps": [
+              "In a chat, describe what to draw and specify the composition or style.",
+              "You can start with /generate-image and follow it with your description. The result appears in the chat."
+            ]
           },
           {
             "id": "file",
             "title": "Find the original image",
-            "text": "Click the result to preview or download the image. The workbench shows the file path and lets you copy it.",
-            "screenshot": "image"
+            "text": "Preview the result and find the file in your project.",
+            "screenshot": "image",
+            "path": [
+              "Workbench",
+              "Copy full path"
+            ],
+            "steps": [
+              "Open the image in the reply to enlarge it or download it.",
+              "Open the image in the workbench and select Copy full path. Generated images are stored in .pi-studio-images in the chat's working directory."
+            ]
           }
         ]
       },
       "settings": {
         "title": "Settings & diagnostics",
-        "intro": "Manage project configuration, interface preferences, and local service health.",
+        "intro": "Check which scope a change applies to before saving or diagnosing the local service.",
         "entries": [
           {
             "id": "scope",
             "title": "Choose a scope and save changes",
-            "text": "Open Settings from the sidebar. On pages with project settings, choose global or project scope. Save from the page or editor header. If the file changes externally, review the difference first."
+            "text": "Save configuration in the scope you intend to change.",
+            "path": [
+              "Settings",
+              "Global / Project"
+            ],
+            "steps": [
+              "Open Settings in the sidebar. On supported pages, choose global or the current project scope.",
+              "Save from the page or editor header. If the file changed on disk, review the difference before saving."
+            ],
+            "action": {
+              "label": "Open core settings",
+              "href": "/settings/core"
+            }
           },
           {
             "id": "trust",
             "title": "Review project instructions and trust",
-            "text": "In Context & prompts, inspect AGENTS.md, SYSTEM.md, and their load order. Review project .pi configuration under Project trust before granting trust."
+            "text": "Inspect the rules and resources a project will load.",
+            "path": [
+              "Settings",
+              "Project trust"
+            ],
+            "steps": [
+              "Open Context & prompts to see AGENTS.md, SYSTEM.md, and their load order.",
+              "Open Project trust to inspect project .pi configuration before granting trust."
+            ],
+            "action": {
+              "label": "Open project trust",
+              "href": "/settings/trust"
+            }
           },
           {
             "id": "extensions",
             "title": "Manage MCP, packages, and permissions",
-            "text": "Use MCP servers to configure and test tool connections. Manage Pi packages, built-in options, and ACP tool permissions in Packages & add-ons. Skills, prompt templates, terminal shortcuts, and themes have dedicated settings."
+            "text": "Check the connection to a tool server before using it in a project.",
+            "path": [
+              "Settings",
+              "MCP servers"
+            ],
+            "steps": [
+              "Open MCP servers, select a scope, add a server, and choose Test connection.",
+              "Use Packages & add-ons for Pi packages, built-in options, and ACP tool permissions. Skills and prompt templates have their own settings."
+            ],
+            "action": {
+              "label": "Open MCP servers",
+              "href": "/settings/mcp"
+            }
           },
           {
             "id": "service",
             "title": "Diagnose the service or pair again",
-            "text": "Use piw status to inspect the service, or piw status --json in scripts. Run piw doctor to check your environment and configuration. See piw help doctor for diagnostic options.",
-            "example": "piw doctor"
+            "text": "Use the service status and diagnostics to investigate connection issues.",
+            "example": "piw doctor",
+            "steps": [
+              "Run piw status to inspect the service or piw status --json for scripting.",
+              "Run piw doctor to check the environment and configuration, or piw help doctor for options. To switch browsers, run piw --no-open and open the fresh link."
+            ],
+            "action": {
+              "label": "Open local service",
+              "href": "/settings/service"
+            }
           }
         ]
       }

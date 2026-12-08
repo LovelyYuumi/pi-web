@@ -12,6 +12,7 @@ export type AppShortcutAction =
 
 export interface ShortcutItem {
   action: AppShortcutAction;
+  guideId?: string;
   group: "布局导航" | "会话与编辑" | "终端与界面";
   label: string;
   macKeys: string[];
@@ -49,6 +50,7 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
   },
   {
     action: "toggle_workbench",
+    guideId: "toggle_workbench_compat",
     group: "布局导航",
     label: "显示 / 隐藏右侧工作台（兼容键）",
     macKeys: ["⌘", "\\"],
@@ -98,6 +100,7 @@ export const SHORTCUT_ITEMS: ShortcutItem[] = [
   },
   {
     action: "toggle_terminal",
+    guideId: "toggle_terminal_quick",
     group: "终端与界面",
     label: "终端快速切出/切回（通用）",
     macKeys: ["Ctrl", "`"],

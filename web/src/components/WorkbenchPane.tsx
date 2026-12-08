@@ -1642,18 +1642,23 @@ export function WorkbenchPane({
     setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
   };
 
-  // Extract unique file paths touched by tool calls in this session
+  // The overview includes tool reads and recorded changes, including Qoder writes.
   const touchedFiles = useMemo(() => {
     if (!project || activeTabId !== "overview") return [];
     const seen = new Map<string, { folderId: string; folderName: string; relPath: string; toolName: string }>();
+    const remember = (path: string, toolName: string) => {
+      const target = workspaceFile(project, snapshot.cwd, path);
+      if (!target?.relPath) return;
+      const { folder, relPath } = target;
+      const key = `${folder.folderId}:${relPath}`;
+      seen.set(key, { folderId: folder.folderId, folderName: folder.name, relPath, toolName });
+    };
     for (const turn of snapshot.turns) {
       for (const tc of turn.toolCalls) {
-        if (!tc.filePath) continue;
-        const target = workspaceFile(project, snapshot.cwd, tc.filePath);
-        if (!target?.relPath) continue;
-        const { folder, relPath } = target;
-        const key = `${folder.folderId}:${relPath}`;
-        seen.set(key, { folderId: folder.folderId, folderName: folder.name, relPath, toolName: tc.toolName });
+        if (tc.filePath) remember(tc.filePath, tc.toolName);
+      }
+      for (const change of turn.fileChanges ?? []) {
+        remember(change.path, change.source);
       }
     }
     return Array.from(seen.values()).reverse().slice(0, 20);

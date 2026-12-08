@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 
 const marker = process.env.PI_WEB_FAKE_QODER_ACCOUNT;
 if (!marker) throw new Error("Test fixture requires a temporary account marker");
@@ -85,6 +86,35 @@ if (process.argv[2] === "--sdk") {
     method: "session/update",
     params: { sessionId, update: { sessionUpdate: type, content: { type: "text", text } } },
   });
+  const updateTool = (update) => send({
+    method: "session/update",
+    params: { sessionId, update },
+  });
+  const editFixtureFiles = async () => {
+    const mutate = async (toolCallId, toolName, filePath, contents) => {
+      updateTool({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        status: "pending",
+        kind: "edit",
+        rawInput: { file_path: filePath },
+        _meta: { qoder: { toolName } },
+      });
+      await delay(40);
+      if (contents !== undefined) writeFileSync(filePath, contents);
+      updateTool({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: contents === undefined ? "failed" : "completed",
+      });
+    };
+    const document = join(process.cwd(), "design.md");
+    await mutate("write-doc", "Write", document, "# Design\nDraft\n");
+    writeFileSync(join(process.cwd(), "unrelated.md"), "External workspace change\n");
+    await mutate("edit-doc", "Edit", document, "# Design\nFinal\n");
+    await mutate("same-file", "Edit", join(process.cwd(), "unchanged.md"), "Unchanged\n");
+    await mutate("failed-file", "Write", join(process.cwd(), "missing.md"));
+  };
 
   const callImageTool = async () => {
     const headers = Object.fromEntries(imageServer.headers.map(({ name, value }) => [name, value]));
@@ -124,6 +154,7 @@ if (process.argv[2] === "--sdk") {
       const prompt = params.prompt.at(-1).text;
       pending = { id, prompt, wantsImage: prompt === "帮我生成一张红色风筝的图片" };
       if (permissionMode === "bypass_permissions") {
+        if (prompt === "Test Qoder file changes") await editFixtureFiles();
         if (pending.wantsImage) {
           try {
             await callImageTool();

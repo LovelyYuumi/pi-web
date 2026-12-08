@@ -32,7 +32,7 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <span class="guide-figure-stage">
+        <span class="guide-figure-stage guide-media-tone">
           <img
             src={src}
             alt={alt}
@@ -69,7 +69,7 @@ export function GuideFigure({ screenshot, language, copy }: GuideFigureProps) {
                 </form>
               </div>
             </div>
-            <div class="guide-image-frame">
+            <div class="guide-image-frame guide-media-tone">
               <img src={src} alt={alt} width={width} height={height} />
             </div>
             <p>{caption}</p>

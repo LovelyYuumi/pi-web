@@ -1,0 +1,343 @@
+.guide-lead-illustrated {
+  display: grid;
+  grid-template-columns: minmax(0, .94fr) minmax(0, 1.06fr);
+  align-items: center;
+  gap: clamp(1.4rem, 4vw, 3.65rem);
+  padding: clamp(1.3rem, 3.3vw, 3rem);
+  border-color: color-mix(in oklab, var(--accent) 23%, var(--line));
+  background: linear-gradient(122deg, var(--surface), color-mix(in oklab, var(--accent) 13%, var(--canvas)));
+}
+
+.guide-lead-illustrated h1 {
+  font-size: clamp(2.25rem, 1.35rem + 3.1vw, 4.4rem);
+}
+
+.guide-chapter-art {
+  --scene-back: color-mix(in oklab, black 80%, var(--accent));
+  --scene-paper: color-mix(in oklab, var(--accent) 23%, var(--scene-back));
+  --scene-border: color-mix(in oklab, var(--accent) 40%, #858585);
+  --scene-ink: color-mix(in oklab, white 91%, var(--accent));
+  --scene-secondary: color-mix(in oklab, white 73%, var(--accent));
+  --scene-accent: color-mix(in oklab, white 47%, var(--accent));
+  --scene-stroke: color-mix(in oklab, var(--scene-accent) 45%, transparent);
+  min-inline-size: 0;
+}
+
+.guide-chapter-scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-block-size: clamp(12.2rem, 19vw, 16rem);
+  padding: .85rem;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--scene-border);
+  border-radius: .9rem;
+  background:
+    radial-gradient(ellipse at 72% 15%, color-mix(in oklab, var(--accent) 38%, transparent), transparent 62%),
+    repeating-linear-gradient(0deg, color-mix(in oklab, var(--scene-accent) 6%, transparent) 0 1px, transparent 1px 1.45rem),
+    repeating-linear-gradient(90deg, color-mix(in oklab, var(--scene-accent) 6%, transparent) 0 1px, transparent 1px 1.45rem),
+    var(--scene-back);
+  color: var(--scene-ink);
+}
+
+.guide-chapter-scene svg { color: var(--scene-accent); }
+
+.guide-scene-window {
+  position: relative;
+  min-inline-size: 0;
+  border: 1px solid var(--scene-stroke);
+  border-radius: .65rem;
+  background: var(--scene-paper);
+  box-shadow: 0 .65rem 1.2rem color-mix(in oklab, black 26%, transparent);
+  overflow: hidden;
+}
+
+.guide-scene-cap {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.05rem;
+  gap: .43rem;
+  padding-inline: .7rem;
+  border-block-end: 1px solid var(--scene-stroke);
+  background: color-mix(in oklab, var(--scene-accent) 9%, var(--scene-paper));
+  color: var(--scene-secondary);
+  font-size: .76rem;
+  font-weight: 600;
+}
+
+.guide-pane-bars { display: grid; gap: .34rem; inline-size: 100%; }
+.guide-pane-bars i { block-size: .24rem; inline-size: 75%; border-radius: 1rem; background: var(--scene-stroke); }
+.guide-pane-bars i:nth-child(2) { inline-size: 100%; }
+.guide-pane-bars i:last-child { inline-size: 52%; }
+
+.guide-launch-scene,
+.guide-target-scene {
+  position: relative;
+  inline-size: min(100%, 28rem);
+  block-size: clamp(10.8rem, 16vw, 13.1rem);
+}
+
+.guide-scene-workspace {
+  position: absolute;
+  inset: .15rem 0 auto 24%;
+}
+
+.guide-scene-workspace-body {
+  display: grid;
+  grid-template-columns: auto minmax(2rem, 1fr) auto;
+  align-items: center;
+  gap: .65rem;
+  min-block-size: 5.35rem;
+  padding: .55rem .85rem;
+}
+
+.guide-scene-workspace-body > span:first-child {
+  display: grid;
+  place-items: center;
+  padding: .55rem;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--scene-accent) 14%, var(--scene-paper));
+}
+
+.guide-scene-terminal {
+  position: absolute;
+  inset: auto 37% .05rem 0;
+  background: var(--scene-back);
+  border-color: var(--scene-border);
+}
+
+.guide-scene-terminal > code {
+  display: block;
+  padding: .55rem .72rem .75rem;
+  font: 650 clamp(1.45rem, 1.15rem + 1vw, 2.15rem) / 1.2 var(--font-mono);
+}
+
+.guide-scene-terminal > code span { color: var(--scene-accent); }
+
+.guide-scene-browser {
+  position: absolute;
+  inset: .1rem 28% auto 0;
+  padding-block-end: .7rem;
+}
+
+.guide-scene-desktop {
+  position: absolute;
+  inset: auto 0 .05rem 43%;
+  border-color: var(--scene-border);
+}
+
+.guide-target-tab {
+  padding: .52rem .68rem .32rem;
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+.guide-target-engines { display: flex; gap: .32rem; padding-inline: .62rem; }
+
+.guide-target-engines span {
+  padding: .17rem .34rem;
+  border: 1px solid var(--scene-stroke);
+  border-radius: var(--radius-xs);
+  font: .68rem / 1.4 var(--font-mono);
+  color: var(--scene-secondary);
+}
+
+.guide-target-frame {
+  display: flex;
+  align-items: center;
+  gap: .42rem;
+  min-block-size: 2.75rem;
+  margin: .55rem;
+  padding-inline: .52rem;
+  border: 1px dashed var(--scene-stroke);
+  border-radius: var(--radius-sm);
+  font-size: .76rem;
+}
+
+.guide-scene-chat, .guide-scene-diff, .guide-scene-image, .guide-scene-config { inline-size: min(100%, 27rem); }
+
+.guide-scene-chat-body {
+  display: grid;
+  grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr);
+}
+
+.guide-chat-directory {
+  display: grid;
+  align-content: center;
+  gap: .36rem;
+  padding: .54rem;
+  border-inline-end: 1px solid var(--scene-stroke);
+  background: color-mix(in oklab, var(--scene-accent) 7%, var(--scene-paper));
+}
+
+.guide-chat-directory > span {
+  display: flex;
+  gap: .35rem;
+  align-items: center;
+  padding: .3rem;
+  color: var(--scene-secondary);
+  overflow-wrap: anywhere;
+  font-size: .73rem;
+}
+
+.guide-chat-directory > span:first-child {
+  background: color-mix(in oklab, var(--scene-accent) 14%, var(--scene-paper));
+  border-radius: var(--radius-xs);
+}
+
+.guide-chat-dialog { display: grid; justify-items: start; gap: .45rem; padding: .58rem; }
+.guide-chat-dialog .guide-pane-bars { inline-size: 72%; }
+.guide-chat-prompt, .guide-chat-followup { padding: .32rem .45rem; border-radius: var(--radius-xs); font-size: .74rem; }
+.guide-chat-prompt { justify-self: end; background: color-mix(in oklab, var(--scene-accent) 22%, var(--scene-paper)); }
+.guide-chat-followup { border: 1px dashed var(--scene-stroke); color: var(--scene-secondary); }
+
+.guide-diff-tabs { display: flex; align-items: center; border-block-end: 1px solid var(--scene-stroke); }
+.guide-diff-tabs span { padding: .36rem .63rem; color: var(--scene-secondary); font-size: .78rem; }
+.guide-diff-tabs span:first-child { color: var(--scene-ink); box-shadow: inset 0 -2px var(--scene-accent); }
+.guide-diff-lines { display: grid; padding-block: .38rem; }
+
+.guide-diff-lines code {
+  display: flex;
+  gap: .55rem;
+  padding: .32rem .8rem;
+  background: color-mix(in oklab, var(--scene-accent) 8%, var(--scene-paper));
+  font: .8rem / 1.5 var(--font-mono);
+}
+
+.guide-diff-lines code + code { background: color-mix(in oklab, var(--scene-accent) 22%, var(--scene-paper)); }
+.guide-diff-lines code span { color: var(--scene-accent); font-weight: 650; }
+
+.guide-scene-photo { display: block; isolation: isolate; background: var(--accent); }
+
+.guide-scene-photo img {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(6.7rem, 11vw, 10.2rem);
+  object-fit: cover;
+  object-position: center 61%;
+  mix-blend-mode: luminosity;
+  filter: grayscale(1);
+}
+
+.guide-scene-file {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .33rem .63rem;
+  color: var(--scene-secondary);
+  font-size: .74rem;
+}
+
+.guide-scene-file code { flex: 1; }
+
+.guide-config-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.guide-config-scopes > span {
+  display: grid;
+  align-content: center;
+  gap: .1rem;
+  min-block-size: 3.75rem;
+  padding: .55rem .73rem;
+  font-size: .85rem;
+}
+
+.guide-config-scopes > span:first-child {
+  border-inline-end: 1px solid var(--scene-stroke);
+  background: color-mix(in oklab, var(--scene-accent) 12%, var(--scene-paper));
+}
+
+.guide-config-scopes code { color: var(--scene-secondary); font: .77rem var(--font-mono); }
+
+.guide-config-command {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .56rem .73rem;
+  border-block-start: 1px solid var(--scene-stroke);
+  background: var(--scene-back);
+  font-size: .79rem;
+}
+
+.guide-chapter-jumps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .3rem clamp(.25rem, 1.5vw, 1.1rem);
+  list-style: none;
+  margin: .55rem 0 0;
+  padding: 0;
+}
+
+.guide-chapter-jumps a {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-block-size: 2.3rem;
+  color: var(--accent);
+  border-block-end: 1px solid transparent;
+  font-size: .83rem;
+  font-weight: 620;
+}
+
+.guide-chapter-jumps a:hover { border-color: currentColor; }
+
+.guide-entries .guide-task-result {
+  margin-block: .5rem .6rem;
+  color: var(--ink);
+  font-weight: 580;
+}
+
+.guide-task-steps {
+  max-inline-size: 67ch;
+  margin-block: 0 .8rem;
+  padding-inline-start: 1.4rem;
+  color: var(--ink-2);
+  line-height: 1.66;
+}
+
+.guide-task-steps li { padding-inline-start: .22rem; }
+.guide-task-steps li + li { margin-block-start: .32rem; }
+.guide-task-steps li::marker { color: var(--accent); font-weight: 650; }
+
+.guide-entries .guide-task-note {
+  margin: .84rem 0 0;
+  padding: .6rem .75rem;
+  border-inline-start: 2px solid var(--accent-line);
+  background: var(--accent-soft);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--ink-2);
+  font-size: .92rem;
+}
+
+.guide-entries .guide-text-link { font-size: .93rem; font-weight: 630; }
+.guide-entries .guide-text-link:hover { text-decoration: underline; }
+
+.guide-media-tone {
+  isolation: isolate;
+  background: color-mix(in oklab, var(--canvas) 54%, var(--accent));
+}
+
+.guide-media-tone img { mix-blend-mode: luminosity; filter: grayscale(1); }
+.guide-image-frame.guide-media-tone { border-radius: var(--radius-sm); overflow: hidden; }
+
+@media (max-width: 40rem) {
+  .guide-lead-illustrated {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 1.05rem;
+  }
+
+  .guide-chapter-scene { min-block-size: 10.4rem; padding: .6rem; }
+  .guide-launch-scene { block-size: 10.2rem; }
+  .guide-target-scene { display: grid; gap: .42rem; block-size: auto; }
+  .guide-scene-browser, .guide-scene-desktop { position: relative; inset: auto; }
+  .guide-scene-browser { margin-inline-end: 19%; }
+  .guide-scene-desktop { margin-inline-start: 33%; }
+  .guide-chapter-jumps { column-gap: .7rem; }
+  .guide-chapter-jumps a { min-block-size: 2.75rem; }
+}
+
+@media (forced-colors: active) {
+  .guide-chapter-scene, .guide-scene-window { border: 1px solid CanvasText; }
+  .guide-media-tone img, .guide-scene-photo img { mix-blend-mode: normal; }
+}

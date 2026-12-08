@@ -1,43 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
-  BookOpenIcon,
-  GlobeIcon,
-  KeyIcon,
-  SearchIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  CopyIcon,
-  FolderIcon,
-  ImageIcon,
-  KeyboardIcon,
-  MoonIcon,
-  PanelRightIcon,
-  SlidersIcon,
-  SunIcon,
-  TerminalIcon
+  BookOpenIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, FolderIcon,
+  GitBranchIcon, GlobeIcon, ImageIcon, KeyboardIcon, KeyIcon, PanelRightIcon,
+  SlidersIcon, SparklesIcon, TerminalIcon
 } from "../components/Icons";
-import { LanguageSelect } from "../components/LanguageSelect";
 import {
-  APPEARANCE_STORAGE_KEYS,
-  applyAppearanceToDocument,
-  readStoredAppearance,
-  resolveColorScheme,
-  writeStoredAppearance
+  APPEARANCE_STORAGE_KEYS, applyAppearanceToDocument, readStoredAppearance, writeStoredAppearance
 } from "../lib/appearance";
 import { uiText, useLanguage } from "../lib/i18n";
 import { isMacPlatform, SHORTCUT_ITEMS } from "../lib/shortcuts";
 import { GUIDE_COPY, GUIDE_TOPICS } from "./content";
 import { GuideFigure } from "./GuideFigure";
-import startArt from "./images/guide-start.jpg";
-import accountsArt from "./images/guide-accounts.jpg";
-import browserArt from "./images/guide-browser.jpg";
+import { GuideChapterArt } from "./GuideChapterArt";
+import { GuideShortcuts, shortcutGuideId } from "./GuideShortcuts";
+import { GuideTopbar, type GuideSearchResult } from "./GuideTopbar";
+import heroArt from "./images/guide-workbench-poster.jpg";
 
 const chapters = [...GUIDE_TOPICS, "shortcuts"] as const;
 type Chapter = typeof chapters[number];
 
 function readRoute() {
   const [slug, entry] = location.hash.slice(1).split("/");
-  return { chapter: chapters.find(id => id === slug) ?? "quick-start", entry };
+  return { chapter: chapters.find(id => id === slug), entry };
 }
 
 const topicIcons = {
@@ -45,113 +29,148 @@ const topicIcons = {
   images: ImageIcon, workbench: PanelRightIcon, settings: SlidersIcon, shortcuts: KeyboardIcon
 };
 
-function GuideExample({ value, copyLabel }: { value: string; copyLabel: string }) {
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const timerRef = useRef<number | undefined>(undefined);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
-  }, []);
+function GuideExample({ value, copyLabel, showLabel = false, prompt = false }: {
+  value: string;
+  copyLabel: string;
+  showLabel?: boolean;
+  prompt?: boolean;
+}) {
+  const [feedback, setFeedback] = useState<"copied" | "failed">();
+  const timer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   async function handleCopy() {
-    setFailed(false);
+    window.clearTimeout(timer.current);
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+      setFeedback("copied");
+      timer.current = window.setTimeout(() => setFeedback(undefined), 1800);
     } catch {
-      setFailed(true);
-      setCopied(false);
+      setFeedback("failed");
     }
   }
 
-  return (
-    <div class="guide-example-bar">
-      <code class="guide-example">{value}</code>
-      <button
-        type="button"
-        class={`guide-example-copy ${copied ? "is-copied" : ""}`}
-        aria-label={`${copyLabel}: ${value}`}
-        onClick={() => void handleCopy()}
-      >
-        {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
-      </button>
-      <span role="status">{failed ? uiText("请手动复制") : copied ? uiText("已复制") : ""}</span>
-    </div>
-  );
+  return <div class="guide-example-bar">
+    <code class="guide-example" data-shell={!prompt && !value.startsWith("/") ? "true" : undefined}>{value}</code>
+    <button type="button" class="guide-example-copy" aria-label={`${copyLabel} ${value}`} onClick={() => void handleCopy()}>
+      {feedback === "copied" ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
+      {showLabel && uiText("复制")}
+    </button>
+    <span role="status">{feedback === "failed" ? uiText("请手动复制") : feedback === "copied" ? uiText("已复制") : ""}</span>
+  </div>;
 }
 
 export function GuidePage() {
   const language = useLanguage();
   const copy = GUIDE_COPY[language];
   const title = uiText("使用指南");
-  const shortcutsTitle = uiText("键盘快捷键");
   const [route, setRoute] = useState(readRoute);
-  const [query, setQuery] = useState("");
-  const search = query.trim().toLocaleLowerCase();
-  const active = route.chapter;
-  const topic = active === "shortcuts" ? undefined : copy.topics[active];
-  const chapterTitle = (id: Chapter) => id === "shortcuts" ? shortcutsTitle : copy.topics[id].title;
-  const next = chapters[chapters.indexOf(active) + 1];
-  const illustration = active === "quick-start" ? startArt : active === "accounts" ? accountsArt : active === "browser" ? browserArt : undefined;
+  const [appearance, setAppearance] = useState(readStoredAppearance);
+  const [macKeys, setMacKeys] = useState(isMacPlatform);
+  const [shortcutQuery, setShortcutQuery] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const initial = useRef(true);
-  const isMac = isMacPlatform();
-  const results = search ? GUIDE_TOPICS.flatMap(id => copy.topics[id].entries.filter(entry =>
-    [copy.topics[id].title, entry.title, entry.text, entry.example].some(field => field?.toLocaleLowerCase().includes(search))
-  ).map(entry => ({ chapter: id as Chapter, entry }))) : [];
-  if (search) {
+  const active = route.chapter;
+  const illustrated = active && active !== "shortcuts" && active !== "accounts" ? active : undefined;
+  const topic = active && active !== "shortcuts" ? copy.topics[active] : undefined;
+  const chapterTitle = (id: Chapter) => id === "shortcuts" ? uiText("键盘快捷键") : copy.topics[id].title;
+  const chapterIndex = active ? chapters.indexOf(active) : -1;
+  const previous = chapterIndex > 0 ? chapters[chapterIndex - 1] : undefined;
+  const next = chapterIndex >= 0 ? chapters[chapterIndex + 1] : undefined;
+  const chapterEntries = () => topic?.entries.map(entry => {
+    const href = `#${active}/${entry.id}`;
+    return <li key={entry.id}><a href={href} aria-current={route.entry === entry.id ? "location" : undefined}
+      onClick={event => {
+        if (location.hash === href) { event.preventDefault(); navigate(href); }
+        event.currentTarget.closest("details")?.removeAttribute("open");
+      }}>{entry.title}</a></li>;
+  });
+
+  function navigate(href: string) {
+    if (location.hash === href) {
+      setShortcutQuery("");
+      setRoute(readRoute());
+    } else location.hash = href;
+  }
+
+  function search(text: string): GuideSearchResult[] {
+    const query = text.trim().toLowerCase();
+    const terms = query.split(/\s+/);
+    const matches = (...fields: Array<string | undefined>) => {
+      const combined = fields.join(" ").toLowerCase();
+      return terms.every(term => combined.includes(term));
+    };
+    const results = GUIDE_TOPICS.flatMap(id => copy.topics[id].entries
+      .filter(entry => matches(chapterTitle(id), entry.title, entry.text, entry.example, entry.path?.join(" "),
+        entry.steps?.join(" "), entry.note, entry.action?.label))
+      .map(entry => {
+        const excerpt = [entry.text, ...(entry.steps ?? []), entry.note].find(line => line && matches(line));
+        return { href: `#${id}/${entry.id}`, title: entry.title, chapter: chapterTitle(id), text: excerpt ?? entry.text };
+      }));
     for (const item of SHORTCUT_ITEMS) {
-      const keys = (isMac ? item.macKeys : item.otherKeys).join("+");
       const label = uiText(item.label);
-      if ([shortcutsTitle, label, keys].some(field => field.toLocaleLowerCase().includes(search))) {
-        results.push({ chapter: "shortcuts", entry: { id: item.action, title: label, text: keys } });
+      const keys = (macKeys ? item.macKeys : item.otherKeys).join(" + ");
+      if (matches(chapterTitle("shortcuts"), label, item.macKeys.join("+"), item.otherKeys.join("+"))) {
+        results.push({ href: `#shortcuts/${shortcutGuideId(item)}`, title: label, chapter: chapterTitle("shortcuts"), text: keys });
       }
     }
+    const score = (label: string) => label.toLowerCase() === query ? 2 : Number(label.toLowerCase().includes(query));
+    return results.sort((left, right) => score(right.title) - score(left.title));
   }
-  const [appearance, setAppearance] = useState(() => readStoredAppearance());
-  const [osDark, setOsDark] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(prefers-color-scheme: dark)").matches : false
-  );
-  const resolvedTheme = resolveColorScheme(appearance.theme, osDark);
 
   useEffect(() => {
-    document.title = `${title} | Pi Studio`;
-  }, [title]);
+    document.title = `${active ? chapterTitle(active) : title} | Pi Studio`;
+  }, [active, language]);
 
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onMedia = (e: MediaQueryListEvent) => setOsDark(e.matches);
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === null || APPEARANCE_STORAGE_KEYS.some((key) => key === e.key)) {
-        const next = readStoredAppearance();
-        setAppearance(next);
-        applyAppearanceToDocument(next);
+    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    const canvas = document.createElement("canvas");
+    const drawing = canvas.getContext("2d");
+    if (!link || !drawing) return;
+    canvas.width = canvas.height = 64;
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => {
+      const colors = getComputedStyle(document.documentElement);
+      drawing.clearRect(0, 0, 64, 64);
+      drawing.fillStyle = colors.getPropertyValue("--accent").trim();
+      drawing.beginPath();
+      drawing.roundRect(0, 0, 64, 64, 13);
+      drawing.fill();
+      drawing.fillStyle = colors.getPropertyValue("--accent-ink").trim();
+      drawing.font = "600 48px system-ui";
+      drawing.textAlign = "center";
+      drawing.textBaseline = "middle";
+      drawing.fillText("π", 32, 31);
+      link.type = "image/png";
+      link.href = canvas.toDataURL("image/png");
+    };
+    paint();
+    system.addEventListener("change", paint);
+    return () => system.removeEventListener("change", paint);
+  }, [appearance.palette, appearance.theme]);
+
+  useEffect(() => {
+    const synchronize = (event: StorageEvent) => {
+      if (event.key === null || APPEARANCE_STORAGE_KEYS.some(key => key === event.key)) {
+        const saved = readStoredAppearance();
+        setAppearance(saved);
+        applyAppearanceToDocument(saved);
       }
     };
-    mq.addEventListener("change", onMedia);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      mq.removeEventListener("change", onMedia);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  useEffect(() => {
-    const changed = () => { setQuery(""); setRoute(readRoute()); };
+    const changed = () => { setShortcutQuery(""); setRoute(readRoute()); };
     window.addEventListener("hashchange", changed);
-    return () => window.removeEventListener("hashchange", changed);
+    window.addEventListener("storage", synchronize);
+    return () => {
+      window.removeEventListener("hashchange", changed);
+      window.removeEventListener("storage", synchronize);
+    };
   }, []);
 
   useLayoutEffect(() => {
     const target = route.entry && document.getElementById(`entry-${route.entry}`);
     if (target) {
-      (target.querySelector("summary") ?? target).focus({ preventScroll: true });
-      target.scrollIntoView({ block: "start" });
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start", behavior: "instant" });
     } else if (!initial.current) {
       window.scrollTo({ top: 0, behavior: "instant" });
       heading.current?.focus({ preventScroll: true });
@@ -159,107 +178,116 @@ export function GuidePage() {
     initial.current = false;
   }, [route]);
 
-  function toggleTheme() {
-    const nextTheme = resolvedTheme === "dark" ? "light" : "dark";
-    const next = { ...appearance, theme: nextTheme } as const;
-    setAppearance(next);
-    writeStoredAppearance(next);
-    applyAppearanceToDocument(next);
-  }
+  return <>
+    <GuideTopbar active={active ? `#${active}` : "#home"}
+      chapters={[{ href: "#home", title }, ...chapters.map(id => ({ href: `#${id}`, title: chapterTitle(id) }))]}
+      appearance={appearance} search={search} onNavigate={navigate}
+      onAppearance={nextAppearance => {
+        setAppearance(nextAppearance);
+        writeStoredAppearance(nextAppearance);
+        applyAppearanceToDocument(nextAppearance);
+      }} />
 
-  const themeLabel = resolvedTheme === "dark" ? copy.themeToLight : copy.themeToDark;
-
-  return (
-    <>
-      <header class="guide-header">
-        <div class="guide-container guide-header-row">
-          <span class="guide-brand">
-            <img src="/favicon.svg" width="24" height="24" alt="" />
-            <span>Pi Studio</span>
-            <span class="guide-brand-sep" aria-hidden="true">/</span>
-            <span class="guide-brand-sub">{title}</span>
-          </span>
-          <div class="guide-header-actions">
-            <LanguageSelect />
-            <button
-              type="button"
-              class="guide-theme-btn"
-              onClick={toggleTheme}
-              aria-label={themeLabel}
-              title={themeLabel}
-            >
-              {resolvedTheme === "dark" ? <SunIcon size={15} /> : <MoonIcon size={15} />}
-            </button>
-            <a class="guide-workbench-link" href="/" aria-label={uiText("打开工作台")} title={uiText("打开工作台")}>
-              <PanelRightIcon size={15} />
-              <span>{uiText("打开工作台")}</span>
-            </a>
+    {!active ? <main id="guide-main" tabIndex={-1} class="guide-home">
+      <section class="guide-poster guide-container">
+        <div class="guide-poster-art" aria-hidden="true"><img src={heroArt} width="1440" height="960" alt="" fetchpriority="high" /></div>
+        <div class="guide-poster-copy">
+          <h1 ref={heading} tabIndex={-1}><span>{copy.home.title[0]}</span> <span>{copy.home.title[1]}</span></h1>
+          <p>{copy.home.intro}</p>
+          <div class="guide-poster-actions">
+            <a class="guide-main-cta" href="#quick-start">{copy.home.start}<ChevronRightIcon size={18} /></a>
+            <GuideExample value="piw" copyLabel={copy.copyExample} showLabel />
           </div>
         </div>
-      </header>
-
-      <main class="guide-container guide-body">
-        <nav class="guide-index" aria-label={copy.index}>
-          <h2><BookOpenIcon size={15} />{copy.index}</h2>
-          <ul>{chapters.map(id => {
-            const Icon = topicIcons[id];
-            return <li key={id}><a href={`#${id}`} aria-current={!search && active === id ? "page" : undefined}
-              onClick={() => setQuery("")}><Icon size={16} />{chapterTitle(id)}</a></li>;
-          })}</ul>
-          <select aria-label={copy.index} class="guide-mobile-index" value={active}
-            onChange={event => { setQuery(""); location.hash = event.currentTarget.value; }}>
-            {chapters.map(id => <option key={id} value={id}>{chapterTitle(id)}</option>)}
-          </select>
-        </nav>
-        <div class="guide-chapters">
-          <label class="guide-search"><SearchIcon size={16} />
-            <input type="search" value={query} placeholder={uiText("搜索指南")}
-              aria-label={uiText("搜索指南")} onInput={e => setQuery(e.currentTarget.value)} />
-          </label>
-          {search ? <section class="guide-chapter">
-            <h1>{uiText("搜索结果")}</h1>
-            <p class="guide-summary" role="status">{uiText("找到 {0} 个主题", results.length)}</p>
-            <ul class="guide-results">{results.map(({ chapter, entry }) =>
-              <li key={chapter + entry.id}><a href={`#${chapter}/${entry.id}`} onClick={() => {
-                setQuery("");
-                if (location.hash === `#${chapter}/${entry.id}`) setRoute(readRoute());
-              }}><span>{entry.title}</span><small>{chapterTitle(chapter)}</small></a></li>
-            )}</ul>
-          </section> : <article class="guide-chapter" key={active}>
-            <header class={illustration ? "guide-lead is-illustrated" : "guide-lead"}><div>
-            <h1 ref={heading} tabIndex={-1}>{chapterTitle(active)}</h1>
-            <p class="guide-summary">{topic?.intro ?? copy.shortcutsHint}
-              {active === "accounts" && <a class="guide-settings-link" href="/settings/providers">{uiText("前往 Provider 认证")}<ChevronRightIcon size={14} /></a>}
-              {active === "browser" && <a class="guide-settings-link" href="/settings/computer-use">{uiText("浏览器与 Computer Use")}<ChevronRightIcon size={14} /></a>}
-            </p>
-            </div>
-            {illustration && <img class="guide-illustration" src={illustration} alt="" width="640" height="300" />}
-            </header>
-            {topic ? active === "quick-start" ? <ol class="guide-steps">
-              {topic.entries.map(entry => <li class="guide-step" id={`entry-${entry.id}`} key={entry.id} tabIndex={-1}>
-                <h2>{entry.title}</h2><p>{entry.text}</p>
-                {entry.example && <GuideExample value={entry.example} copyLabel={copy.copyExample} />}
-                {entry.screenshot && <details class="guide-inline-figure"><summary>{copy.gallery.screenshots[entry.screenshot].title}</summary>
-                  <GuideFigure screenshot={entry.screenshot} language={language} copy={copy.gallery} />
-                </details>}
-              </li>)}
-            </ol> : <div class="guide-topics">
-              {topic.entries.map((entry, index) => <details id={`entry-${entry.id}`} key={entry.id}
-                open={route.entry ? route.entry === entry.id : index === 0}>
-                <summary>{entry.title}<ChevronRightIcon size={16} /></summary>
-                <div class="guide-topic-body"><p>{entry.text}</p>
-                  {entry.example && <GuideExample value={entry.example} copyLabel={copy.copyExample} />}
-                  {entry.screenshot && <GuideFigure screenshot={entry.screenshot} language={language} copy={copy.gallery} />}
-                </div>
-              </details>)}
-            </div> : <dl class="guide-shortcuts">{SHORTCUT_ITEMS.map(item => {
-              const keys = isMac ? item.macKeys : item.otherKeys;
-              return <div key={item.action} id={`entry-${item.action}`} tabIndex={-1}><dt>{uiText(item.label)}</dt><dd>{keys.map(key => <kbd key={key}>{key}</kbd>)}</dd></div>;
-            })}</dl>}
-            {next && <footer class="guide-footer"><a href={`#${next}`}>{uiText("下一章")} · {chapterTitle(next)}<ChevronRightIcon size={15} /></a></footer>}
-          </article>}
+      </section>
+      <section class="guide-container guide-launch" aria-labelledby="guide-launch-title">
+        <h2 id="guide-launch-title">{copy.home.stepsLabel}</h2>
+        <ol>
+          {(["#quick-start/open", "#accounts", "#quick-start/ask"] as const).map((href, index) =>
+            <li key={href}><a href={href}><span class="guide-step-number" aria-hidden="true">{index + 1}</span>
+              <strong>{copy.home.steps[index]}</strong><ChevronRightIcon size={16} /></a></li>
+          )}
+        </ol>
+      </section>
+      <section class="guide-container guide-home-topics" aria-labelledby="guide-browse">
+        <h2 id="guide-browse">{copy.home.browse}</h2>
+        <div class="guide-home-featured">
+          <a href="#accounts" class="guide-feature guide-feature-accounts">
+            <div class="guide-feature-icon" aria-hidden="true"><KeyIcon size={31} /></div>
+            <div><h3>{chapterTitle("accounts")}</h3><p>{copy.topics.accounts.intro}</p></div><ChevronRightIcon size={20} />
+          </a>
+          <a href="#workbench/git" class="guide-feature">
+            <div class="guide-feature-icon" aria-hidden="true"><GitBranchIcon size={30} /></div>
+            <div><h3>{copy.home.review}</h3><p>{copy.topics.workbench.intro}</p></div><ChevronRightIcon size={20} />
+          </a>
         </div>
-      </main>
-    </>
-  );
+        <ul class="guide-topic-links">
+          {(["chats", "browser", "images", "settings", "shortcuts"] as const).map(id => {
+            const Icon = topicIcons[id];
+            return <li key={id}><a href={`#${id}`}><Icon size={19} /><span>{id === "shortcuts" ? copy.home.lookUp : chapterTitle(id)}</span><ChevronRightIcon size={15} /></a></li>;
+          })}
+        </ul>
+      </section>
+    </main> : <main id="guide-main" tabIndex={-1} class={`guide-container guide-chapter-page ${active === "accounts" || active === "shortcuts" ? "guide-special-page" : ""}`}>
+      <div class="guide-breadcrumb"><a href="#home">{title}</a><ChevronRightIcon size={13} /><span aria-current="page">{chapterTitle(active)}</span></div>
+      <header class={`guide-lead guide-lead-${active}${illustrated ? " guide-lead-illustrated" : ""}`}>
+        <div class="guide-lead-copy">
+          <h1 ref={heading} tabIndex={-1}>{chapterTitle(active)}</h1>
+          <p>{topic?.intro ?? copy.shortcutsHint}</p>
+          {active === "accounts" && <a class="guide-main-cta" href="/settings/providers">
+            {uiText("前往 Provider 认证")}<ChevronRightIcon size={17} />
+          </a>}
+          {active === "browser" && <a class="guide-main-cta" href="/settings/computer-use">{uiText("浏览器与 Computer Use")}<ChevronRightIcon size={16} /></a>}
+        </div>
+        {active === "accounts" && <div class="guide-account-map">
+          <div class="guide-account-hub" aria-hidden="true"><SparklesIcon size={29} /></div>
+          <ul>
+            {([
+              { id: "chatgpt", label: language === "zh-CN" ? "已有账号" : "Existing account", icon: KeyIcon },
+              { id: "gemini", label: "API Key", icon: TerminalIcon },
+              { id: "endpoints", label: language === "zh-CN" ? "自定义端点" : "Custom endpoint", icon: SlidersIcon }
+            ] as const).map(({ id, label, icon: Icon }) =>
+              <li key={id}><a href={`#accounts/${id}`} onClick={() => {
+                if (location.hash === `#accounts/${id}`) navigate(location.hash);
+              }}><Icon size={18} /><span>{label}</span><ChevronRightIcon size={15} /></a></li>
+            )}
+          </ul>
+        </div>}
+        {illustrated && <GuideChapterArt chapter={illustrated} onRepeat={navigate} />}
+      </header>
+      {active === "shortcuts"
+        ? <GuideShortcuts isMac={macKeys} onPlatform={setMacKeys} query={shortcutQuery} onQuery={setShortcutQuery} onJump={navigate} />
+        : topic && <div class="guide-chapter-grid">
+          <nav class="guide-page-index" aria-label={copy.onThisPage}>
+            <div class="guide-wide-index">
+              <h2><BookOpenIcon size={16} />{copy.onThisPage}</h2>
+              <ul>{chapterEntries()}</ul>
+            </div>
+            <details class="guide-narrow-index">
+              <summary><BookOpenIcon size={16} />{copy.onThisPage}<ChevronDownIcon size={15} /></summary>
+              <ul>{chapterEntries()}</ul>
+            </details>
+          </nav>
+          <div class={`guide-entries ${active === "quick-start" ? "guide-start-entries" : ""}`}>
+            {topic.entries.map((entry, index) => <section key={entry.id} id={`entry-${entry.id}`} tabIndex={-1}>
+              <h2>{active === "quick-start" && <span class="guide-step-number" aria-hidden="true">{index + 1}</span>}{entry.title}</h2>
+              {entry.path && <ol class="guide-ui-path" aria-label={language === "zh-CN" ? "操作路径" : "Navigation path"}>
+                {entry.path.map((part, partIndex) => <li key={part}>{partIndex > 0 && <ChevronRightIcon size={13} />}<span>{part}</span></li>)}
+              </ol>}
+              <p class={entry.steps ? "guide-task-result" : undefined}>{entry.text}</p>
+              {entry.steps && <ol class="guide-task-steps">{entry.steps.map(step => <li key={step}>{step}</li>)}</ol>}
+              {entry.example && <GuideExample value={entry.example} prompt={entry.exampleKind === "prompt"}
+                copyLabel={entry.exampleKind === "prompt" ? copy.copyPrompt : copy.copyExample} />}
+              {entry.note && <p class="guide-task-note" role="note">{entry.note}</p>}
+              {entry.action && <a class="guide-text-link" href={entry.action.href}>{entry.action.label}<ChevronRightIcon size={15} /></a>}
+              {entry.screenshot && <GuideFigure screenshot={entry.screenshot} language={language} copy={copy.gallery} />}
+            </section>)}
+          </div>
+        </div>}
+      <nav class="guide-footer" aria-label={copy.index}>
+        <a href={previous ? `#${previous}` : "#home"}><ChevronLeftIcon size={18} /><span><small>{copy.previous}</small>{previous ? chapterTitle(previous) : title}</span></a>
+        <a href={next ? `#${next}` : "#home"}><span><small>{uiText("下一章")}</small>{next ? chapterTitle(next) : title}</span><ChevronRightIcon size={18} /></a>
+      </nav>
+    </main>}
+  </>;
 }

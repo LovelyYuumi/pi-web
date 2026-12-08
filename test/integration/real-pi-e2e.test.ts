@@ -219,6 +219,24 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(fs.readFileSync(path.join(tmp, artifact), "base64")).toBe(FIXTURE_PNG);
   expect(fs.readFileSync(`${accountFile}.images`, "utf8")).toBe("ImageGen\n");
   expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-request-id");
+
+  fs.writeFileSync(path.join(tmp, "unchanged.md"), "Unchanged\n");
+  expect((await chat.sendPrompt({ message: "Test Qoder file changes" })).disposition).toBe("started");
+  await vi.waitFor(() => {
+    const { turns, sessionFileChanges } = chat.getSnapshot();
+    expect(turns[2]).toMatchObject({
+      status: "completed",
+      fileChanges: [expect.objectContaining({
+        path: "design.md", source: "write", kind: "created", added: 2, removed: 0, revertible: false
+      })]
+    });
+    expect(sessionFileChanges?.map((change) => change.path)).toEqual(["design.md"]);
+  }, { timeout: 8_000 });
+  const diff = await chat.getTurnFileDiff(chat.getSnapshot().turns[2]!.id, "design.md");
+  expect(diff?.diff).toContain("+Final");
+  expect(diff?.diff).not.toContain("Draft");
+  expect(fs.existsSync(path.join(tmp, "unrelated.md"))).toBe(true);
+
   expect((await chat.sendPrompt({ message: "/generate-image Test an image outside the temporary directory" })).disposition).toBe("handled");
   await vi.waitFor(() => expect(chat.getSnapshot().turns.at(-1)).toMatchObject({
     status: "error", generatedImages: [], errorMessage: "Qoder ImageGen 本次未返回可用的图片。"

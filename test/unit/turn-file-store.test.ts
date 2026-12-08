@@ -140,6 +140,7 @@ describe("turn-file-tracker extension & TurnFileStore", () => {
     // Simulate Pi 1.8.0 extension registration & synchronous hooks
     const handlers: Record<string, Array<(ev: unknown, ctx: unknown) => unknown>> = {};
     const fakePi = {
+      events: { on() {} },
       on(name: string, fn: (ev: unknown, ctx: unknown) => unknown) {
         handlers[name] = handlers[name] || [];
         handlers[name]!.push(fn);

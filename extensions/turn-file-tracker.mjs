@@ -24,6 +24,8 @@ export const MAX_GIT_PRE_TOTAL_BYTES = 8 * 1024 * 1024;
 export const MAX_GIT_PRE_FILES = 200;
 export const GIT_TIMEOUT_MS = 1500;
 export const AUTHORIZED_ROOTS_FILE = "authorized-roots.json";
+const MAX_ACP_FILE_CALLS = 200;
+const MAX_ACP_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 
 function normalizeCompare(p) {
   let out = process.platform === "win32" ? p.replaceAll("\\", "/") : p;
@@ -626,9 +628,16 @@ export default function turnFileTracker(pi) {
   const runEpoch = Number.isFinite(rawEpoch) ? rawEpoch : undefined;
 
   let gitCapturedForRun = false;
+  const acpPending = new Map();
+  let acpCapturedBytes = 0;
+  let acpSeenCalls = 0;
+  let acpCompletedCalls = 0;
 
   pi.on("agent_start", () => {
     gitCapturedForRun = false;
+    acpPending.clear();
+    acpCapturedBytes = 0;
+    acpSeenCalls = 0;
   });
 
   // Reset per steered user turn so mid-run steer commands capture a fresh Git baseline.
@@ -640,6 +649,43 @@ export default function turnFileTracker(pi) {
 
   pi.on("agent_end", () => {
     gitCapturedForRun = false;
+    acpPending.clear();
+  });
+
+  pi.events.on("pi-studio:acp-file-call", ({ key, toolName, rawPath, cwd, status }) => {
+    try {
+      if (toolName !== "write" && toolName !== "edit") return;
+      if (status === "pending") {
+        if (acpSeenCalls >= MAX_ACP_FILE_CALLS) return;
+        const cleaned = cleanToolPathArg(rawPath);
+        if (!cleaned || cleaned.includes("\0")) return;
+        const roots = resolveCurrentAuthorizedRoots(snapDir, cwd);
+        const absPath = resolveCanonicalWithinRoots(resolve(cwd, cleaned), roots);
+        if (!absPath) return;
+        const before = readFileSnapshotSync(absPath, acpCapturedBytes + MAX_SNAPSHOT_BYTES > MAX_ACP_SNAPSHOT_BYTES);
+        if (!before) return;
+        if (before.contentBase64 !== null) acpCapturedBytes += before.size;
+        acpSeenCalls++;
+        acpPending.set(key, { absPath, toolName, before });
+        return;
+      }
+
+      const pending = acpPending.get(key);
+      acpPending.delete(key);
+      if (status !== "completed" || !pending) return;
+      const roots = resolveCurrentAuthorizedRoots(snapDir, cwd);
+      const absPath = resolveCanonicalWithinRoots(resolve(cwd, cleanToolPathArg(rawPath)), roots);
+      if (absPath !== pending.absPath) return;
+      const after = readFileSnapshotSync(absPath, acpCapturedBytes + MAX_SNAPSHOT_BYTES > MAX_ACP_SNAPSHOT_BYTES);
+      if (!after) return;
+      if (after.contentBase64 !== null) acpCapturedBytes += after.size;
+      const completedAt = Date.now();
+      const sequence = String(++acpCompletedCalls).padStart(8, "0");
+      const name = `acp-file-${completedAt}-${sequence}.json`;
+      atomicWriteJson(join(snapDir, name), { ...pending, after, completedAt, runEpoch });
+    } catch {
+      // Tracking is best effort and must never interfere with tool execution.
+    }
   });
 
   pi.on("tool_call", async (event, ctx) => {

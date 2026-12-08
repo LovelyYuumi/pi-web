@@ -158,9 +158,10 @@ export function recordedEditTarget(folder: string, relPath: string): RecordedEdi
   for (;;) {
     const entry = lstatSync(directory);
     if (!entry.isDirectory()) return undefined;
-    // Changes to a directory's children advance mtime and ctime together.
-    // Keep ctime for metadata-only changes, such as a rename, or if birthtime is unavailable.
-    const identityTime = entry.ctimeMs === entry.mtimeMs && entry.birthtimeMs > 0
+    // On Unix child entries advance both times, while a rename can change ctime alone.
+    // Windows does not update those times in lockstep, so use directory creation time there.
+    const childEntriesMayHaveChanged = process.platform === "win32" || entry.ctimeMs === entry.mtimeMs;
+    const identityTime = childEntriesMayHaveChanged && entry.birthtimeMs > 0
       ? entry.birthtimeMs
       : entry.ctimeMs;
     unchangedSince = Math.max(unchangedSince, identityTime);

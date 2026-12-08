@@ -103,7 +103,8 @@ function runCompletion(model, context, options, extensionContext, events) {
     if (fileCalls.has(id) || fileCalls.size >= 200) return;
     const name = update._meta?.qoder?.toolName;
     if (name !== "Write" && name !== "Edit" && name !== "MultiEdit") return;
-    const rawPath = update.rawInput?.file_path ?? update.rawInput?.path;
+    const rawPath = update.rawInput?.file_path ?? update.rawInput?.path ??
+      (update.locations?.length === 1 ? update.locations[0]?.path : undefined);
     if (typeof rawPath !== "string" || !rawPath || rawPath.length > 32768) return;
     // Identity is local to this ACP prompt, even when a later prompt reuses a tool ID.
     const call = { key: {}, toolName: name === "Write" ? "write" : "edit", rawPath, cwd };

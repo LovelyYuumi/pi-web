@@ -1,10 +1,13 @@
 import crypto from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PiRpcProcess } from "../pi/rpc-process.js";
 import { killPidTree } from "../platform/process.js";
 import { supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import { sanitizeTextAttachment } from "../shared/secret-file-guard.js";
+import { THINKING_LEVELS } from "../shared/types.js";
 import type {
   ActiveSessionSummary,
   AutomationDefinition,
@@ -12,7 +15,8 @@ import type {
   AutomationMode,
   AutomationRunRecord,
   AutomationRunStatus,
-  AutomationsOverviewPayload
+  AutomationsOverviewPayload,
+  ThinkingLevel
 } from "../shared/types.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { writeAtomicSecure } from "./state-files.js";
@@ -25,6 +29,24 @@ const MAX_REPORT_CHARS = 64_000;
 const DEFAULT_MAX_COST_USD = 2;
 const TICK_INTERVAL_MS = 20_000;
 const MAX_CATCHUP_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function automationModel(value: unknown): AutomationDefinition["model"] {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== "object" || !("provider" in value) || !("id" in value) ||
+    typeof value.provider !== "string" || !value.provider.trim() ||
+    typeof value.id !== "string" || !value.id.trim()) {
+    throw new Error("请选择有效的定时任务模型。");
+  }
+  const provider = value.provider.trim();
+  if (!supportsPiToolGuard(provider)) throw new Error("此模型不支持无人值守的工具权限，请选择其他模型。");
+  return { provider, id: value.id.trim() };
+}
+
+function automationThinkingLevel(value: unknown): ThinkingLevel | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!THINKING_LEVELS.includes(value as ThinkingLevel)) throw new Error("请选择有效的思考强度。");
+  return value as ThinkingLevel;
+}
 
 interface PersistedAutomationsFile {
   version: 1;
@@ -219,6 +241,7 @@ export interface AutomationSchedulerOptions {
   filePath?: string;
   runtimes: RuntimeManager;
   onChanged?: () => void;
+  canStartRun?: () => boolean;
 }
 
 /**
@@ -233,6 +256,7 @@ export class AutomationScheduler {
   private readonly filePath?: string;
   private readonly runtimes: RuntimeManager;
   private readonly onChanged?: () => void;
+  private readonly canStartRun?: () => boolean;
   private automations = new Map<string, AutomationDefinition>();
   private runs: AutomationRunRecord[] = [];
   private activeRuns = new Map<string, ActiveRunHandle>();
@@ -243,6 +267,7 @@ export class AutomationScheduler {
     this.filePath = options.filePath;
     this.runtimes = options.runtimes;
     this.onChanged = options.onChanged;
+    this.canStartRun = options.canStartRun;
     if (this.filePath) {
       this.loadFromDisk(this.filePath);
     }
@@ -373,7 +398,10 @@ export class AutomationScheduler {
     name: string;
     projectId: string;
     prompt: string;
+    model?: unknown;
+    thinkingLevel?: unknown;
     cron: string;
+    runAt?: number;
     timezone?: string;
     mode?: string;
     enabled?: boolean;
@@ -386,15 +414,17 @@ export class AutomationScheduler {
     const prompt = input.prompt.trim();
     if (!name) throw new Error("自动化任务名称不能为空。");
     if (!prompt) throw new Error("巡检提示词不能为空。");
-    if (!this.runtimes.getProject(input.projectId)) {
+    if (input.projectId && !this.runtimes.getProject(input.projectId)) {
       throw new Error(`找不到已授权的项目：${input.projectId}`);
     }
     if (input.mode && input.mode !== "read-only" && input.mode !== "isolated-worktree") {
       throw new Error("无人值守自动化永久禁止直接写入母项目目录，仅支持 read-only 或 isolated-worktree 模式。");
     }
     const mode: AutomationMode = input.mode === "isolated-worktree" ? "isolated-worktree" : "read-only";
+    if (mode === "isolated-worktree" && !input.projectId) throw new Error("隔离 Worktree 需要选择项目。");
     const misfirePolicy: AutomationMisfirePolicy = input.misfirePolicy === "run-once" ? "run-once" : "skip";
-    parseCronExpression(input.cron);
+    if (input.runAt === undefined) parseCronExpression(input.cron);
+    else if (!Number.isFinite(input.runAt) || input.runAt <= Date.now()) throw new Error("请选择未来的执行时间。");
     const timezone = validateTimezone(input.timezone || "");
     const maxDurationSec = Math.max(30, Math.min(1800, Math.round(Number(input.maxDurationSec) || 300)));
     const maxSubagents = Math.max(0, Math.min(3, Math.round(Number(input.maxSubagents) || 0)));
@@ -409,7 +439,10 @@ export class AutomationScheduler {
       name,
       projectId: input.projectId,
       prompt,
+      model: automationModel(input.model),
+      thinkingLevel: automationThinkingLevel(input.thinkingLevel),
       cron: input.cron.trim(),
+      ...(input.runAt !== undefined ? { runAt: input.runAt } : {}),
       timezone,
       mode,
       enabled: input.enabled !== false,
@@ -430,8 +463,12 @@ export class AutomationScheduler {
     id: string,
     patch: Partial<{
       name: string;
+      projectId: string;
       prompt: string;
+      model: unknown;
+      thinkingLevel: unknown;
       cron: string;
+      runAt: number | null;
       timezone: string;
       mode: string;
       enabled: boolean;
@@ -445,6 +482,14 @@ export class AutomationScheduler {
     if (!existing) throw new Error(`找不到自动化任务：${id}`);
 
     const next = { ...existing };
+    if (patch.model !== undefined) next.model = automationModel(patch.model);
+    if (patch.thinkingLevel !== undefined) next.thinkingLevel = automationThinkingLevel(patch.thinkingLevel);
+    if (patch.projectId !== undefined) {
+      if (typeof patch.projectId !== "string" || (patch.projectId && !this.runtimes.getProject(patch.projectId))) {
+        throw new Error("找不到已授权的项目。");
+      }
+      next.projectId = patch.projectId;
+    }
     if (patch.name !== undefined) {
       const trimmed = patch.name.trim();
       if (!trimmed) throw new Error("自动化任务名称不能为空。");
@@ -455,10 +500,15 @@ export class AutomationScheduler {
       if (!trimmed) throw new Error("巡检提示词不能为空。");
       next.prompt = trimmed;
     }
-    if (patch.cron !== undefined) {
-      parseCronExpression(patch.cron);
-      next.cron = patch.cron.trim();
+    if (patch.runAt === null) delete next.runAt;
+    else if (patch.runAt !== undefined) {
+      if (patch.runAt !== existing.runAt && (!Number.isFinite(patch.runAt) || patch.runAt <= Date.now())) {
+        throw new Error("请选择未来的执行时间。");
+      }
+      next.runAt = patch.runAt;
     }
+    if (patch.cron !== undefined) next.cron = patch.cron.trim();
+    if (next.runAt === undefined) parseCronExpression(next.cron);
     if (patch.timezone !== undefined) {
       next.timezone = validateTimezone(patch.timezone);
     }
@@ -474,6 +524,10 @@ export class AutomationScheduler {
     if (patch.enabled !== undefined) {
       next.enabled = Boolean(patch.enabled);
       if (next.enabled) next.lastEvaluatedAt = Date.now();
+    }
+    if (next.mode === "isolated-worktree" && !next.projectId) throw new Error("隔离 Worktree 需要选择项目。");
+    if (next.enabled && !existing.enabled && next.runAt !== undefined && next.runAt <= Date.now()) {
+      throw new Error("请选择未来的执行时间。");
     }
     if (patch.maxDurationSec !== undefined) {
       next.maxDurationSec = Math.max(30, Math.min(1800, Math.round(Number(patch.maxDurationSec) || 300)));
@@ -512,12 +566,21 @@ export class AutomationScheduler {
    * and host-sleep misfire coalescing (`skip` vs at-most-one `run-once`).
    */
   evaluateTick(nowMs: number, dryRun = false): Array<{ automationId: string; scheduleSlot: string }> {
+    if (!dryRun && this.canStartRun?.() === false) return [];
     const due: Array<{ automationId: string; scheduleSlot: string }> = [];
     const currentMinuteMs = Math.floor(nowMs / 60_000) * 60_000;
     let mutated = false;
 
     for (const def of this.automations.values()) {
       if (!def.enabled) continue;
+      if (def.runAt !== undefined) {
+        const scheduleSlot = `once:${def.runAt}`;
+        if (nowMs >= def.runAt && !this.hasSlotExecuted(def.id, scheduleSlot)) {
+          due.push({ automationId: def.id, scheduleSlot });
+          if (!dryRun) void this.triggerRun(def.id, "scheduled", scheduleSlot).catch(() => {});
+        }
+        continue;
+      }
       let spec: ParsedCronSpec;
       try {
         spec = parseCronExpression(def.cron);
@@ -580,6 +643,7 @@ export class AutomationScheduler {
     trigger: "scheduled" | "manual",
     scheduleSlot?: string
   ): Promise<AutomationRunRecord> {
+    if (this.stopped || this.canStartRun?.() === false) throw new Error("后台服务正在重启，请稍后重试。");
     const def = this.automations.get(automationId);
     if (!def) throw new Error(`找不到自动化任务：${automationId}`);
     if (scheduleSlot && this.hasSlotExecuted(automationId, scheduleSlot)) {
@@ -594,9 +658,9 @@ export class AutomationScheduler {
 
     const projectRec = this.runtimes.getProject(def.projectId);
     const folderRec = this.runtimes.getProjectFolder(def.projectId);
-    if (!projectRec || !folderRec) {
-      throw new Error(`自动化关联的项目或主目录不可用：${def.projectId}`);
-    }
+    const unavailableProject = def.projectId && (!projectRec || !folderRec)
+      ? `自动化关联的项目或主目录不可用：${def.projectId}`
+      : def.mode === "isolated-worktree" && !folderRec ? "隔离 Worktree 需要选择项目。" : undefined;
 
     const runId = `run-${crypto.randomBytes(6).toString("hex")}`;
     const startedAt = Date.now();
@@ -613,12 +677,26 @@ export class AutomationScheduler {
       deniedDialogsCount: 0
     };
 
+    let privateCwd: string | undefined;
+    try {
+      if (unavailableProject) throw new Error(unavailableProject);
+      if (!def.projectId) privateCwd = realpathSync(mkdtempSync(join(tmpdir(), "pi-studio-task-")));
+    } catch (error) {
+      record.status = "failed";
+      record.endedAt = Date.now();
+      record.errorMessage = error instanceof Error ? error.message : String(error);
+    }
     this.runs.unshift(record);
     if (this.runs.length > MAX_STORED_RUNS) {
       this.runs = this.runs.slice(0, MAX_STORED_RUNS);
     }
     def.lastRunAt = startedAt;
-    def.lastRunStatus = "running";
+    def.lastRunStatus = record.status;
+    if (trigger === "scheduled" && def.runAt !== undefined) def.enabled = false;
+    if (record.status === "failed") {
+      this.notify();
+      return record;
+    }
 
     let terminalOverride: { status: "cancelled" | "timed_out" | "budget_exceeded"; reason: string } | null = null;
     const getOverride = () => terminalOverride;
@@ -644,8 +722,8 @@ export class AutomationScheduler {
     this.activeRuns.set(runId, handle);
     this.notify();
 
-    let runCwd = folderRec.folder.path;
-    let authorizedRoots = projectRec.project.folders.map((f) => f.path);
+    let runCwd = privateCwd ?? folderRec!.folder.path;
+    let authorizedRoots = privateCwd ? [privateCwd] : projectRec!.project.folders.map((f) => f.path);
 
     if (def.mode === "isolated-worktree") {
       // Create a fresh isolated Git worktree and NEVER execute `.pi/worktree-setup.sh`!
@@ -654,8 +732,8 @@ export class AutomationScheduler {
           store: this.runtimes.worktreeStore,
           worktreesBaseDir: this.runtimes.worktreesBaseDir,
           projectId: def.projectId,
-          sourceFolderId: folderRec.folder.folderId,
-          sourceFolderPath: folderRec.folder.path,
+          sourceFolderId: folderRec!.folder.folderId,
+          sourceFolderPath: folderRec!.folder.path,
           taskLabel: `auto-${def.name.slice(0, 24)}`
         });
         runCwd = created.worktree.worktreePath;
@@ -678,6 +756,7 @@ export class AutomationScheduler {
 
     const cancelledBeforeRpc = getOverride();
     if (cancelledBeforeRpc) {
+      if (privateCwd) rmSync(privateCwd, { recursive: true, force: true });
       record.status = cancelledBeforeRpc.status;
       record.endedAt = Date.now();
       record.errorMessage = cancelledBeforeRpc.reason;
@@ -715,7 +794,9 @@ export class AutomationScheduler {
     // Launch execution asynchronously in background so HTTP trigger returns immediately
     void this.executeRunBackground(def, record, rpc, handle, () => terminalOverride, (fn) => {
       finishWait = fn;
-    });
+    }).finally(() => {
+      if (privateCwd) rmSync(privateCwd, { recursive: true, force: true });
+    }).catch(() => {});
 
     return record;
   }
@@ -772,16 +853,34 @@ export class AutomationScheduler {
         return;
       }
 
-      const state = await rpc.sendCommand<{ model?: { provider?: string; id?: string } }>({ type: "get_state" }, 8000).catch(() => null);
-      if (state?.model?.provider) record.provider = state.model.provider;
-      if (state?.model?.id) record.modelId = state.model.id;
+      const selectedModel = automationModel(def.model);
+      if (selectedModel) {
+        await rpc.sendCommand({ type: "set_model", provider: selectedModel.provider, modelId: selectedModel.id }, 8000)
+          .catch(() => { throw new Error(`无法使用任务所选模型：${selectedModel.provider}/${selectedModel.id}`); });
+      }
+      const level = automationThinkingLevel(def.thinkingLevel);
+      if (level !== undefined) {
+        const available = await rpc.sendCommand<{ levels?: ThinkingLevel[] }>({ type: "get_available_thinking_levels" }, 8000);
+        if (!available?.levels?.includes(level)) throw new Error("当前任务模型不支持所选思考强度。");
+        await rpc.sendCommand({ type: "set_thinking_level", level }, 8000);
+      }
+      const state = await rpc.sendCommand<{ model?: { provider?: string; id?: string; api?: string }; thinkingLevel?: ThinkingLevel }>({ type: "get_state" }, 8000);
+      const actualModel = state?.model;
+      if (!actualModel?.provider || !actualModel.id) throw new Error("没有可用于定时任务的模型。");
+      if (selectedModel && (actualModel.provider !== selectedModel.provider || actualModel.id !== selectedModel.id)) {
+        throw new Error(`无法使用任务所选模型：${selectedModel.provider}/${selectedModel.id}`);
+      }
+      record.provider = actualModel.provider;
+      record.modelId = actualModel.id;
+      record.thinkingLevel = automationThinkingLevel(state.thinkingLevel);
 
-      // Fail closed on ACP providers that bypass Pi's tool_call guard hooks
-      if (state?.model?.provider && !supportsPiToolGuard(state.model.provider)) {
+      // ACP providers can execute outside Pi's tool_call guard.
+      if (!supportsPiToolGuard(actualModel.provider, actualModel.api)) {
         throw new Error(
-          `当前默认模型供应商（${state.model.provider}）不支持 Pi 工具拦截守卫，已拒绝执行无人值守巡检以防绕过权限隔离。`
+          `当前任务模型供应商（${actualModel.provider}）不支持无人值守的工具权限，请编辑任务并选择其他模型。`
         );
       }
+      if (level !== undefined && level !== record.thinkingLevel) throw new Error("当前任务模型不支持所选思考强度。");
 
       if (getOverride()) {
         const ov = getOverride()!;
@@ -842,7 +941,7 @@ export class AutomationScheduler {
 
       const unattendedHeader =
         def.mode === "read-only"
-          ? "[Pi Studio Unattended Read-Only Inspection] You are running in forced read-only mode. Do NOT attempt file modifications; output a structured Markdown inspection report."
+          ? "[Pi Studio Scheduled Task] Use the task instructions below. File access is read-only. Give the user the requested result in Markdown."
           : "[Pi Studio Unattended Isolated Worktree Task] You are running inside an isolated Git worktree copy. Unattended approval prompts are automatically denied. Output a concise Markdown summary of findings and changes.";
 
       if (!getOverride()) {
@@ -862,11 +961,17 @@ export class AutomationScheduler {
         if (statsRes.status === "fulfilled" && typeof statsRes.value?.cost?.total === "number") {
           record.costUsd = statsRes.value.cost.total;
         }
-        const rawReport =
-          msgRes.status === "fulfilled" && Array.isArray(msgRes.value?.messages)
-            ? extractLastAssistantReport(msgRes.value.messages)
-            : "";
-        const sanitized = sanitizeTextAttachment(rawReport || "（巡检已完成，未产生正文输出）");
+        if (msgRes.status === "rejected") throw msgRes.reason;
+        const messages = msgRes.value?.messages ?? [];
+        const lastAssistant = [...messages].reverse().find((message) => message?.role === "assistant");
+        if (lastAssistant?.stopReason === "error" || lastAssistant?.stopReason === "aborted") {
+          const reason = typeof lastAssistant.errorMessage === "string" && lastAssistant.errorMessage
+            ? lastAssistant.errorMessage
+            : "模型未能完成定时任务。";
+          throw new Error(sanitizeTextAttachment(reason).sanitized);
+        }
+        const rawReport = extractLastAssistantReport(messages);
+        const sanitized = sanitizeTextAttachment(rawReport || "（任务已完成，未产生正文输出）");
         finalReport = sanitized.sanitized.slice(0, MAX_REPORT_CHARS);
         finalStatus = "completed";
       }

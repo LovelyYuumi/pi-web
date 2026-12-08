@@ -1,5 +1,5 @@
 import { uiText, useLanguage, type Language } from "./i18n";
-import { generatedImageAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
+import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
@@ -195,7 +195,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink
         return <del key={key}>{renderInline((tok as Tokens.Del).tokens, key, onOpenLink)}</del>;
       case "codespan": {
         const text = (tok as Tokens.Codespan).text;
-        const file = onOpenLink && generatedImageAnswerLink(text);
+        const file = onOpenLink && inlineFileAnswerLink(text);
         const code = <code key={key} class="md-inline-code">{text}</code>;
         return file ? (
           <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>{code}</button>
@@ -285,8 +285,11 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         if (h.depth === 3) return <h4 key={key}>{children}</h4>;
         return <h5 key={key}>{children}</h5>;
       }
-      case "paragraph":
-        return <p key={key}>{renderInline((tok as Tokens.Paragraph).tokens, key, onOpenLink)}</p>;
+      case "paragraph": {
+        const { tokens } = tok as Tokens.Paragraph;
+        const emphasisLine = tokens.length === 1 && tokens[0]?.type === "strong";
+        return <p key={key} class={emphasisLine ? "md-emphasis-line" : undefined}>{renderInline(tokens, key, onOpenLink)}</p>;
+      }
       case "code": {
         const c = tok as Tokens.Code;
         return <MdCodeBlock key={key} lang={c.lang} code={c.text} />;

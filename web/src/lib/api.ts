@@ -429,6 +429,10 @@ export function revealProjectEntry(projectId: string, folderId: string, relPath:
   });
 }
 
+export function revealExternalFile(path: string): Promise<{ ok: boolean }> {
+  return apiFetch("/api/external-file/reveal", { method: "POST", body: JSON.stringify({ path }) });
+}
+
 export function fetchProjectGit(projectId: string, folderId?: string): Promise<{ folders: GitFolderStatus[] }> {
   const qs = folderId ? `?${new URLSearchParams({ folderId }).toString()}` : "";
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git${qs}`);
@@ -909,6 +913,17 @@ export function fetchServiceStatus(): Promise<DaemonStatusPayload> {
   return apiFetch("/api/service/status");
 }
 
+export function fetchStudioUpdate(refresh = false) {
+  return apiFetch<import("@shared/types").StudioUpdateStatus>(`/api/service/update${refresh ? "?refresh=1" : ""}`);
+}
+
+export function installStudioUpdate(version: string, projectId: string) {
+  return apiFetch<{ installedVersion: string; handoffCode?: string }>("/api/service/update", {
+    method: "POST",
+    body: JSON.stringify({ version, projectId })
+  });
+}
+
 export function fetchPlatformCapabilities(): Promise<PlatformCapabilities> {
   return apiFetch("/api/platform/capabilities");
 }
@@ -1352,7 +1367,10 @@ export async function createAutomationApi(payload: {
   name: string;
   projectId: string;
   prompt: string;
+  model?: AutomationDefinition["model"];
+  thinkingLevel?: AutomationDefinition["thinkingLevel"];
   cron: string;
+  runAt?: number;
   timezone?: string;
   mode: AutomationMode;
   enabled?: boolean;
@@ -1371,8 +1389,12 @@ export async function updateAutomationApi(
   id: string,
   patch: Partial<{
     name: string;
+    projectId: string;
     prompt: string;
+    model: AutomationDefinition["model"] | null;
+    thinkingLevel: AutomationDefinition["thinkingLevel"] | null;
     cron: string;
+    runAt: number | null;
     timezone: string;
     mode: AutomationMode;
     enabled: boolean;

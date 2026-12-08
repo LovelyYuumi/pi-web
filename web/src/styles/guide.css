@@ -464,6 +464,15 @@ h1[tabindex="-1"]:focus { outline: none; }
   letter-spacing: -.045em;
   text-wrap: balance;
 }
+.guide-poster h1:lang(zh),
+.guide-lead h1:lang(zh) {
+  line-height: 1.16;
+  letter-spacing: -.02em;
+}
+.guide-home-topics h2:lang(zh),
+.guide-entries h2:lang(zh) {
+  letter-spacing: normal;
+}
 .guide-lead p { color: var(--ink-2); font-size: clamp(1rem, 1.45vw, 1.15rem); margin-block-start: .7rem; text-wrap: pretty; }
 .guide-lead .guide-main-cta { margin-block-start: 1.15rem; }
 .guide-text-link { display: inline-flex; align-items: center; gap: .4rem; color: var(--accent); margin-block-start: .85rem; }

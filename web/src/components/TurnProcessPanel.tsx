@@ -9,6 +9,7 @@ interface TurnProcessPanelProps {
   items: TurnActivity[];
   liveStatus?: string;
   onOpenFile?: (filePath: string) => void;
+  preservePosition: (anchor: HTMLElement, change: () => void) => void;
 }
 
 type StepCategory = "think" | "read" | "write" | "exec" | "error";
@@ -43,9 +44,9 @@ const DEFAULT_VISIBLE_STEPS = 5;
  * Replaces the flat gray "调用 N 次工具" line with a color-coded activity sparkline
  * and a left vertical timeline spine (docs/design/03-pages.md §3.4).
  */
-export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: TurnProcessPanelProps) {
+export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, preservePosition }: TurnProcessPanelProps) {
   const isActive = liveStatus !== undefined;
-  const [open, setOpen] = useState(isActive);
+  const [groupOpen, setGroupOpen] = useState(isActive);
   const [showAllSteps, setShowAllSteps] = useState(false);
   const [expandedStepKeys, setExpandedStepKeys] = useState<Record<string, boolean>>({});
   const [expandedOutputs, setExpandedOutputs] = useState<
@@ -53,6 +54,9 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
   >({});
 
   const liveText = serverText(liveStatus) || uiText("正在思考…");
+  const singleThinking = items.length === 1 && items[0]?.kind === "thinking" ? items[0].block : undefined;
+  const singleThinkingKey = singleThinking ? `thinking-${singleThinking.index}` : undefined;
+  const isOpen = singleThinkingKey ? Boolean(expandedStepKeys[singleThinkingKey]) : groupOpen;
 
   if (!items.length) {
     return (
@@ -147,25 +151,28 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
         : items.slice(0, DEFAULT_VISIBLE_STEPS);
   const hiddenCount = items.length - visibleItems.length;
 
-  const toggleStep = (stepKey: string, defaultExpanded = false) => {
-    setExpandedStepKeys((prev) => ({
+  const toggleStep = (anchor: HTMLElement, stepKey: string, defaultExpanded = false) => {
+    preservePosition(anchor, () => setExpandedStepKeys((prev) => ({
       ...prev,
       [stepKey]: !(prev[stepKey] ?? defaultExpanded)
-    }));
+    })));
   };
 
   return (
-    <div class={`wt-wrap ${open ? "is-open" : ""}`}>
+    <div class={`wt-wrap ${isOpen ? "is-open" : ""}`}>
       <button
         type="button"
         class="wt-bar"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        aria-expanded={isOpen}
+        onClick={(e) => {
+          if (singleThinkingKey) toggleStep(e.currentTarget, singleThinkingKey);
+          else preservePosition(e.currentTarget, () => setGroupOpen((value) => !value));
+        }}
       >
         <span class="wt-bar-lead">
           <ChevronRightIcon size={14} class="wt-chev" />
           {isActive ? <span class="ui-dot ui-dot-run" aria-hidden="true" /> : null}
-          <span>{isActive ? liveText : uiText("工作轨迹")}</span>
+          <span class="wt-bar-title">{isActive ? liveText : sparkBars.length ? uiText("工作轨迹") : uiText("思考摘要")}</span>
         </span>
 
         {displayedSpark.length > 0 ? (
@@ -176,24 +183,24 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
           </span>
         ) : null}
 
-        <span class="wt-stats">
+        {displayedSpark.length > 0 ? <span class="wt-stats">
           {readCount > 0 ? <span>{uiText("读取")} <b>{readCount}</b></span> : null}
           {writeCount > 0 ? <span>{uiText("编辑")} <b>{writeCount}</b></span> : null}
           {execCount > 0 ? <span>{uiText("命令")} <b>{execCount}</b></span> : null}
           {errorCount > 0 ? <span class="wt-stat-err">{uiText("出错")} <b>{errorCount}</b></span> : null}
-          {readCount === 0 && writeCount === 0 && execCount === 0 && errorCount === 0 ? (
-            <span>{uiText("思考摘要")}</span>
-          ) : null}
-        </span>
+        </span> : null}
 
         <span class="wt-bar-grow" />
+        {isOpen || singleThinking ? <span class="wt-bar-action">{uiText(isOpen ? "收起" : "展开")}</span> : null}
 
         {totalDurationMs > 0 ? (
           <span class="wt-duration">{formatStepDuration(totalDurationMs)}</span>
         ) : null}
       </button>
 
-      {open ? (
+      {isOpen && singleThinking ? (
+        <div class="wt-summary-detail process-thinking">{singleThinking.text}</div>
+      ) : isOpen ? (
         <div class="wt-body">
           {slicingTail && hiddenCount > 0 ? (
             <button
@@ -215,7 +222,7 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
                     type="button"
                     class="wt-step is-think"
                     aria-expanded={isExpanded}
-                    onClick={() => toggleStep(stepKey)}
+                    onClick={(e) => toggleStep(e.currentTarget, stepKey)}
                   >
                     <span class="wt-step-what">
                       <span class="wt-verb">{stepVerb("think")}</span>
@@ -266,13 +273,13 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile }: 
                   role={hasDetail ? "button" : undefined}
                   tabIndex={hasDetail ? 0 : undefined}
                   aria-expanded={hasDetail ? isExpanded : undefined}
-                  onClick={() => {
-                    if (hasDetail) toggleStep(key, defaultExpanded);
+                  onClick={(e) => {
+                    if (hasDetail) toggleStep(e.currentTarget, key, defaultExpanded);
                   }}
                   onKeyDown={(e) => {
-                    if (hasDetail && (e.key === "Enter" || e.key === " ")) {
+                    if (e.target === e.currentTarget && hasDetail && (e.key === "Enter" || e.key === " ")) {
                       e.preventDefault();
-                      toggleStep(key, defaultExpanded);
+                      toggleStep(e.currentTarget, key, defaultExpanded);
                     }
                   }}
                 >

@@ -2,6 +2,7 @@ import type { ThirdPartyAgentId } from "./acp-agents.js";
 import { supportsPiToolGuard } from "./provider-capabilities.js";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 export interface ImageContent {
   type: "image";
@@ -49,6 +50,7 @@ export interface SafeModelInfo {
   name: string;
   provider: string;
   reasoning: boolean;
+  thinkingLevels?: ThinkingLevel[];
   supportsPiToolGuard?: boolean;
   input: Array<"text" | "image">;
   contextWindow: number;
@@ -154,6 +156,7 @@ export interface RawPiModel {
   id: string;
   name?: string;
   provider: string;
+  api?: string;
   reasoning?: boolean;
   thinkingLevelMap?: Record<string, string | null>;
   input?: Array<string>;
@@ -179,8 +182,14 @@ export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeMod
     id: String(model.id),
     name: String(model.name || model.id),
     provider: String(model.provider),
-    supportsPiToolGuard: supportsPiToolGuard(String(model.provider)),
+    supportsPiToolGuard: supportsPiToolGuard(String(model.provider), model.api),
     reasoning: Boolean(model.reasoning),
+    ...(model.reasoning ? {
+      thinkingLevels: THINKING_LEVELS.filter((level) => {
+        const mapped = model.thinkingLevelMap?.[level];
+        return mapped !== null && (level !== "xhigh" && level !== "max" || typeof mapped === "string");
+      })
+    } : {}),
     input: inputs,
     contextWindow: Number(model.contextWindow || 0),
     maxTokens: Number(model.maxTokens || 0),
@@ -949,6 +958,16 @@ export interface PlatformCapabilities {
     openrouterChatImages: boolean;
     appendUsage: boolean;
   };
+}
+
+export interface StudioUpdateStatus {
+  currentVersion: string;
+  state: "offline" | "current" | "available" | "unavailable";
+  latestVersion?: string;
+  installedVersion?: string;
+  releaseUrl: string;
+  canInstall: boolean;
+  canRestart: boolean;
 }
 
 export interface DaemonStatusPayload {
@@ -1757,7 +1776,10 @@ export interface AutomationDefinition {
   name: string;
   projectId: string;
   prompt: string;
+  model?: { provider: string; id: string };
+  thinkingLevel?: ThinkingLevel;
   cron: string;
+  runAt?: number;
   timezone: string;
   mode: AutomationMode;
   enabled: boolean;
@@ -1787,6 +1809,7 @@ export interface AutomationRunRecord {
   worktreeBranch?: string;
   provider?: string;
   modelId?: string;
+  thinkingLevel?: ThinkingLevel;
   costUsd?: number;
   deniedDialogsCount: number;
   reportMarkdown?: string;

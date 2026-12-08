@@ -65,9 +65,16 @@ export class QoderAcp {
     const incoming = this.#pending.get(message.id);
     if (!incoming) return;
     if (message.error) {
-      incoming.reject(message.error.code === -32000
-        ? new QoderAuthRequired()
-        : new Error(`Qoder rejected the ACP request: ${incoming.method}.`));
+      const { code, message: detail } = message.error;
+      if (code === -32000) {
+        incoming.reject(new QoderAuthRequired());
+      } else if (incoming.method === "session/prompt" && typeof detail === "string"
+        && /^(?:inference\.remoteChat\.stream failed \(406\): )?Session blocked, Please clear context try again\.?$/i.test(detail.trim())) {
+        // Qoder wraps the upstream 406 in an ACP error with code 500.
+        incoming.reject(new Error("Qoder 拦截了本轮请求（406）。请新建会话后继续。"));
+      } else {
+        incoming.reject(new Error(`Qoder rejected the ACP request: ${incoming.method}.`));
+      }
     } else incoming.resolve(message.result);
   }
 

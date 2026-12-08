@@ -40,7 +40,7 @@ import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { CommandPalette } from "./components/CommandPalette";
-import { AutomationsModal } from "./components/AutomationsModal";
+import { ScheduledTasks } from "./components/AutomationsModal";
 import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
 import {
@@ -54,12 +54,14 @@ import {
   parseStudioLocation,
   serializeStudioLocation,
   syncLocationRoute,
+  type AutomationTab,
   type StudioRoute,
   type TuiSubTab,
   type WorkbenchRouteTab
 } from "./lib/url-route";
 import { SessionOverviewCard } from "./components/SessionOverviewCard";
 import { Sidebar } from "./components/Sidebar";
+import { StudioVersion } from "./components/StudioVersion";
 import { ImageLightbox } from "./components/ImageLightbox";
 import type { ImageLightboxState, LightboxImageItem } from "./lib/image-lightbox";
 import {
@@ -141,7 +143,6 @@ import { notifyTask } from "./lib/task-notification";
 
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
-const OVERVIEW_HIDDEN_STORAGE_KEY = "pi-web-overview-hidden";
 const LAST_CHAT_ROUTE_KEY = "pi-studio:last-chat-route";
 const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 const MODEL_CONFIG_RESOURCES = new Set(["auth", "models", "settings", "packages", "trust"]);
@@ -220,14 +221,6 @@ function parsePermissionStatus(raw?: string): SessionPermissionState {
     };
   } catch {
     return { baseMode: "standard", effectiveReadOnly: false, locks: [], forced: false, sessionRuleCount: 0 };
-  }
-}
-
-function readStoredOverviewHidden(): boolean {
-  try {
-    return localStorage.getItem(OVERVIEW_HIDDEN_STORAGE_KEY) === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -337,7 +330,7 @@ export function App() {
     open: false,
     mode: "create"
   });
-  const [workspaceView, setWorkspaceView] = useState<"chat" | "config" | "archive">(() => initialRoute.view);
+  const [workspaceView, setWorkspaceView] = useState<StudioRoute["view"]>(() => initialRoute.view);
   const viewedArchiveProjectRef = useRef("");
   viewedArchiveProjectRef.current = workspaceView === "archive" ? archiveProjectId : "";
   const configReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -431,7 +424,14 @@ export function App() {
   const [goalNowMs, setGoalNowMs] = useState(() => Date.now());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [automationsOpen, setAutomationsOpen] = useState(false);
+  const automationsOpen = workspaceView === "automations";
+  const [automationTab, setAutomationTab] = useState<AutomationTab>(() => initialRoute.automationTab ?? "schedules");
+  const [automationRunId, setAutomationRunId] = useState(() => initialRoute.automationRunId);
+  const navigateAutomationTab = (tab: AutomationTab, runId?: string) => {
+    hashSyncModeRef.current = "push";
+    setAutomationTab(tab);
+    setAutomationRunId(runId);
+  };
   const [automationsRefreshSeq, setAutomationsRefreshSeq] = useState(0);
   const [activeAutomationRuns, setActiveAutomationRuns] = useState(0);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
@@ -464,7 +464,6 @@ export function App() {
   const [terminalMinimized, setTerminalMinimized] = useState(false);
   const [terminalSubMode, setTerminalSubMode] = useState<TerminalSubMode>("console");
   const [wbTerminalActive, setWbTerminalActive] = useState(false);
-  const [overviewHidden, setOverviewHidden] = useState<boolean>(() => readStoredOverviewHidden());
   const [terminalSlotRect, setTerminalSlotRect] = useState<{
     left: number;
     top: number;
@@ -672,6 +671,10 @@ export function App() {
   const currentProjectForTitle = projects.find((p) => p.projectId === currentProjectId);
 
   useEffect(() => {
+    if (automationsOpen) {
+      document.title = uiText("定时任务") + " — Pi Studio";
+      return;
+    }
     if (extensionTitle) {
       document.title = extensionTitle;
       return;
@@ -685,7 +688,7 @@ export function App() {
     } else {
       document.title = uiText("Pi Studio · 本地工作台");
     }
-  }, [language, extensionTitle, currentProjectForTitle?.name, snapshot?.projectName, snapshot?.sessionName]);
+  }, [language, automationsOpen, extensionTitle, currentProjectForTitle?.name, snapshot?.projectName, snapshot?.sessionName]);
 
   useLayoutEffect(() => {
     applyAppearanceToDocument(appearance);
@@ -1027,7 +1030,7 @@ export function App() {
     let cancelled = false;
     const bootstrap = async () => {
       const { route, authCode } = parseStudioLocation(window.location);
-      const savedChat = route.view === "config" ? lastChatRouteRef.current : null;
+      const savedChat = (route.view === "config" || route.view === "automations") ? lastChatRouteRef.current : null;
       const targetProjId = route.projectId || savedChat?.projectId;
       const targetSessionId = route.session || savedChat?.session;
 
@@ -1398,7 +1401,7 @@ export function App() {
         .then((cfg) => setGlobalAvailableModels(cfg.availableModels))
         .catch(() => {});
     }
-    const savedChat = route.view === "config" ? lastChatRouteRef.current : null;
+    const savedChat = (route.view === "config" || route.view === "automations") ? lastChatRouteRef.current : null;
     await loadWorkspace(route.projectId || savedChat?.projectId || res.projectId, route.session || savedChat?.session);
   };
 
@@ -2035,19 +2038,6 @@ export function App() {
     setWbOpenReq({ type: "files", seq: ++wbReqSeqRef.current });
   }, [setWorkbenchOpen]);
 
-  const toggleOverviewHidden = useCallback(() => {
-    setOverviewHidden((prev) => {
-      const next = !prev;
-      try {
-        if (next) localStorage.setItem(OVERVIEW_HIDDEN_STORAGE_KEY, "1");
-        else localStorage.removeItem(OVERVIEW_HIDDEN_STORAGE_KEY);
-      } catch {
-        // ignore storage restrictions
-      }
-      return next;
-    });
-  }, []);
-
   const startResizeWorkbench = (e: PointerEvent) => {
     e.preventDefault();
     const shell = shellRef.current;
@@ -2168,6 +2158,7 @@ export function App() {
           }
         : {}),
       ...(workspaceView === "archive" && archiveProjectId ? { archiveProject: archiveProjectId } : {}),
+      ...(workspaceView === "automations" ? { automationTab, automationRunId } : {}),
       ...(workspaceView === "chat" ? wbRouteState : {})
     }),
     [
@@ -2179,6 +2170,8 @@ export function App() {
       configEditorMode,
       configTuiTab,
       archiveProjectId,
+      automationTab,
+      automationRunId,
       wbRouteState
     ]
   );
@@ -2191,7 +2184,7 @@ export function App() {
 
   // Sync application route state -> window.location (/settings/<panel> or /#...) after authentication.
   useLayoutEffect(() => {
-    if (authState !== "authenticated" || (!snapshot && workspaceView !== "config")) return;
+    if (authState !== "authenticated" || (!snapshot && workspaceView === "chat" && hashSyncModeRef.current !== "push")) return;
     const mode = hashSyncModeRef.current;
     hashSyncModeRef.current = "replace";
     if (mode === "skip") return;
@@ -2210,6 +2203,11 @@ export function App() {
 
       hashSyncModeRef.current = "skip";
       setWorkspaceView(route.view);
+      if (route.view === "automations") {
+        setAutomationTab(route.automationTab ?? "schedules");
+        setAutomationRunId(route.automationRunId);
+        return;
+      }
       if (route.view === "config") {
         setConfigPanel(route.panel ?? "appearance");
         setConfigScope(route.scope ?? "global");
@@ -2468,6 +2466,13 @@ export function App() {
       ? projects.find((p) => p.projectId === projectModal.projectId) || currentProject || null
       : null;
 
+  const openScheduledTasks = () => {
+    closeDrawer();
+    if (automationsOpen) return;
+    navigateAutomationTab("schedules");
+    setWorkspaceView("automations");
+  };
+
   if (!snapshot && workspaceView === "config") {
     return (
       <div class="app-shell config-open">
@@ -2513,6 +2518,9 @@ export function App() {
   }
 
   if (!snapshot && projects.length === 0) {
+    if (automationsOpen) return <ScheduledTasks open projects={projects} currentProjectId=""
+      refreshSeq={automationsRefreshSeq} tab={automationTab} runId={automationRunId} onNavigate={navigateAutomationTab}
+      onClose={returnToConversation} onNotify={pushToast} />;
     return (
       <main class="auth-gate">
         <section class="auth-card">
@@ -2526,6 +2534,7 @@ export function App() {
             class="btn-primary"
             onClick={() => setProjectModal({ open: true, mode: "create" })}
           >{uiText("添加本地项目")}</button>
+          <button type="button" class="ui-btn ui-btn-ghost" onClick={openScheduledTasks}>{uiText("定时任务")}</button>
         </section>
         <ProjectModal
           open={projectModal.open}
@@ -2564,7 +2573,6 @@ export function App() {
       (key !== "pi-studio-image" || !imageCommandRunning)
   );
   const sessionChanges = deriveSessionFileChanges(snapshot, currentProject?.folders);
-  const showFloatingOverview = !workbenchOpen && snapshot.turns.length > 0;
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
   const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
   const histMatch = (sessionsByProject[currentProjectId] || []).find(
@@ -2589,8 +2597,9 @@ export function App() {
   const shellClasses = [
     "app-shell",
     !sidebarOpen ? "sidebar-collapsed" : "",
-    workbenchOpen ? "workbench-open" : "workbench-closed",
-    workbenchOpen && workbenchMaximized && !phoneLayout ? "workbench-maximized" : "",
+    workbenchOpen && !automationsOpen ? "workbench-open" : "workbench-closed",
+    workbenchOpen && workbenchMaximized && !phoneLayout && !automationsOpen ? "workbench-maximized" : "",
+    automationsOpen ? "automations-open" : "",
     workspaceView === "config" ? "config-open" : "",
     workspaceView === "archive" && archiveProject ? "archive-open" : ""
   ]
@@ -2611,9 +2620,9 @@ export function App() {
         sessionUiState={sessionUiState}
         loadingSessions={loadingSessions}
         focusSearchSeq={focusSearchSeq}
-        onSelectProject={(id) => void handleSelectProject(id)}
-        onNewSession={(pid, fid) => void handleNewSession(pid, fid)}
-        onResumeSession={(pid, session, hit) => void handleResumeSession(pid, session, hit)}
+        onSelectProject={handleSelectProject}
+        onNewSession={handleNewSession}
+        onResumeSession={handleResumeSession}
         onOpenSessionLibrary={openArchiveView}
         onSessionAction={handleSessionAction}
         onRefreshAll={() => void refreshAllProjectsAndSessions()}
@@ -2629,7 +2638,16 @@ export function App() {
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
-        onOpenAutomations={() => setAutomationsOpen(true)}
+        versionControl={<StudioVersion projectId={currentProjectId} onReconnect={async (handoffCode) => {
+          restartingRef.current = true;
+          try {
+            await reconnectAfterRestart(handoffCode, uiText("正在重启本地后台服务，请稍候…"));
+          } finally {
+            restartingRef.current = false;
+          }
+        }} />}
+        onOpenAutomations={openScheduledTasks}
+        automationsOpen={automationsOpen}
         activeAutomationRuns={activeAutomationRuns}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleSidebar={() => setSidebarOpen((open) => !open)}
@@ -2706,6 +2724,18 @@ export function App() {
           onOpenProviderSettings={() => openConfigPanel("providers")}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleWorkbench={toggleWorkbench}
+          overviewSlot={currentProject ? (
+            <SessionOverviewCard
+              projectName={currentProject.name}
+              branch={snapshot.worktree?.branchName}
+              turnsCount={snapshot.turns.length}
+              sessionChanges={sessionChanges}
+              terminalActive={terminalPtyRunning}
+              onOpenReview={(path) => openReviewInWorkbench("session", undefined, path)}
+              onOpenFiles={openFilesInWorkbench}
+              onOpenTerminal={openTerminalPinned}
+            />
+          ) : null}
           onToggleTheme={toggleQuickTheme}
           onRenameSession={async (name) => {
             try {
@@ -2895,19 +2925,6 @@ export function App() {
               onNotify={pushToast}
             />
           ) : undefined}
-          hasExpandedOverview={showFloatingOverview && !overviewHidden}
-          overviewSlot={showFloatingOverview ? (
-            <SessionOverviewCard
-              turnsCount={snapshot.turns.length}
-              sessionChanges={sessionChanges}
-              terminalActive={terminalPtyRunning}
-              hidden={overviewHidden}
-              onToggleHidden={toggleOverviewHidden}
-              onOpenReview={() => openReviewInWorkbench("session")}
-              onOpenFiles={openFilesInWorkbench}
-              onOpenTerminal={openTerminalPinned}
-            />
-          ) : null}
           cancellingSubagentId={cancellingSubagentId}
           onOpenFile={openFileInWorkbench}
           onOpenTurnDiff={openTurnDiffInWorkbench}
@@ -3159,7 +3176,7 @@ export function App() {
             onPointerDown={startResizeWorkbench}
           />
           <WorkbenchPane key={`${snapshot.projectId}:${snapshot.worktree?.worktreeId ?? "main"}`}
-            visible={workspaceView === "chat"}
+            visible={workspaceView === "chat" && !automationsOpen}
             project={effectiveWorkbenchProject}
             snapshot={snapshot}
             onError={(message) => pushToast(message, "error")}
@@ -3348,12 +3365,15 @@ export function App() {
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <AutomationsModal
+      <ScheduledTasks
         open={automationsOpen}
         projects={projects}
         currentProjectId={currentProjectId}
         refreshSeq={automationsRefreshSeq}
-        onClose={() => setAutomationsOpen(false)}
+        tab={automationTab}
+        runId={automationRunId}
+        onNavigate={navigateAutomationTab}
+        onClose={returnToConversation}
         onNotify={pushToast}
       />
       <CommandPalette
@@ -3436,7 +3456,7 @@ export function App() {
         }}
         onToggleTheme={toggleQuickTheme}
         onOpenSettingsPanel={(panel) => openConfigPanel(panel)}
-        onOpenAutomations={() => setAutomationsOpen(true)}
+        onOpenAutomations={openScheduledTasks}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onFocusSidebarSearch={() => {
           setSidebarOpen(true);

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, openSync, realpathSync, statSync } from "node:fs";
 import http from "node:http";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import readline from "node:readline";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { formatDoctorReport, runDoctorChecks } from "./cli/doctor.js";
 import { c, cliUsage, renderBanner, renderCard, renderHelp, validateCommandFlag, type CliCommand } from "./cli/format.js";
-import { runUpdateCommand } from "./cli/update.js";
+import { readPackageVersion, runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
 import { setupLocalComputerControls } from "./pi/computer-controls.js";
@@ -23,17 +23,6 @@ import {
   withStartupLock
 } from "./server/state-files.js";
 import type { ActiveSessionSummary, DaemonInfo, DaemonStatusPayload, RegisteredProject } from "./shared/types.js";
-
-function readPackageVersion(): string {
-  try {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const pkgPath = resolve(here, "..", "package.json");
-    const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
-    return raw.version || "0.1.0";
-  } catch {
-    return "0.1.0";
-  }
-}
 
 interface ParsedCli {
   command: CliCommand | "help" | "version";

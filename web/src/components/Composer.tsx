@@ -41,16 +41,17 @@ import {
   stepPromptHistoryUp,
   type PromptHistoryState
 } from "../lib/prompt-history";
-import { readStreamingSendMode, writeStreamingSendMode, type StreamingSendMode } from "../lib/streaming-send-mode";
+import { isMacPlatform } from "../lib/shortcuts";
 import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
 import { findProjectFiles, previewTextAttachment } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
+import { ActionMenu } from "./ActionMenu";
 import { ModelControlPicker } from "./Dropdown";
 import { ExtensionDialogBanner } from "./ExtensionDialogBanner";
 import { PromptTag } from "./PromptTag";
 import { TextAttachmentModal } from "./TextAttachmentModal";
-import { ArrowDownIcon, BoltIcon, CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, PlusIcon, SendIcon, ShieldIcon, SlashIcon, SparklesIcon, StopIcon, WandIcon } from "./Icons";
+import { CheckIcon, CloseIcon, ExpandIcon, FileCodeIcon, ImageIcon, PlusIcon, QueueIcon, SendIcon, ShieldIcon, SlashIcon, SparklesIcon, StopIcon, TrashIcon, WandIcon } from "./Icons";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 
@@ -108,14 +109,6 @@ export function Composer(props: ComposerProps) {
   const drafts = useComposerDrafts(true);
   if (props.project) drafts.bindFile(props.sessionKey, props.project.projectId, props.sessionFile);
   const editorRef = useRef<HTMLDivElement>(null);
-  const [streamingMode, setStreamingMode] = useState<StreamingSendMode>(() => readStreamingSendMode());
-  const toggleStreamingMode = useCallback(() => {
-    setStreamingMode((prev) => {
-      const next: StreamingSendMode = prev === "followUp" ? "interrupt" : "followUp";
-      writeStreamingSendMode(next);
-      return next;
-    });
-  }, []);
   const injection = props.externalDraftInjection;
   const skills = useMemo(() => new Set(props.commands.filter(command => command.source === "skill" && command.name.startsWith("skill:"))
     .map(command => command.name.slice("skill:".length))), [props.commands]);
@@ -146,8 +139,6 @@ export function Composer(props: ComposerProps) {
       drafts={drafts}
       skills={skills}
       editorRef={editorRef}
-      streamingMode={streamingMode}
-      onToggleStreamingMode={toggleStreamingMode}
     />
   );
 }
@@ -237,15 +228,11 @@ function SessionComposer({
   planBanner,
   goalBanner,
   sessionUserPrompts = [],
-  emptyCentered = false,
-  streamingMode,
-  onToggleStreamingMode
+  emptyCentered = false
 }: ComposerProps & {
   drafts: ComposerDrafts;
   skills: ReadonlySet<string>;
   editorRef: RefObject<HTMLDivElement>;
-  streamingMode: StreamingSendMode;
-  onToggleStreamingMode: () => void;
 }) {
   const { prompt, images, sending, reading, attachmentNotice } = drafts.get(sessionKey);
   const draft = describePrompt(prompt);
@@ -683,7 +670,14 @@ function SessionComposer({
   };
 
   const canSubmitPrompt = !draft.image || (Boolean(draft.body.trim()) && (!isStreaming || Boolean(draft.skill)));
-  const handleSubmit = async () => {
+  const promptText = promptMessage(prompt).trim();
+  const canSendFollowUp = isStreaming && !INTERNAL_CONTROL_PROMPT_RE.test(promptText)
+    && !(/^\/export(?=\s|$)/i.test(promptText) && /(?:^|\s)--raw(?=\s|$)/.test(promptText))
+    && Boolean(draft.skill || draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.agent || draft.team || !promptText.startsWith("/"));
+  const macShortcuts = isMacPlatform();
+  const queueShortcut = macShortcuts ? "⌘ Enter" : "Ctrl+Enter";
+
+  const handleSubmit = async (streamingBehavior: "steer" | "followUp" = "steer") => {
     if (!canSend || composition.current) return;
     history.current = { undo: [], redo: [], group: undefined };
     historyStateRef.current = INITIAL_PROMPT_HISTORY_STATE;
@@ -691,12 +685,6 @@ function SessionComposer({
     setCursorPos(0);
     setDismissedTriggerKey(null);
     const trimmedMsg = promptMessage(drafts.get(sessionKey).prompt).trim();
-    const isImmediateLocalSlash =
-      /^\/(?:goal\s+(?:stop|cancel|status|_preserve)|plan\s+(?:stop|cancel|status|approve(?:\s+.*)?))\s*$/i.test(trimmedMsg) ||
-      (/^\/export(?=\s|$)/i.test(trimmedMsg) && /(?:^|\s)--raw(?=\s|$)/.test(trimmedMsg));
-    const supportsStreamingMode =
-      !isImmediateLocalSlash &&
-      (draft.skill || draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.agent || draft.team || !trimmedMsg.startsWith("/"));
     const currentTextAttachments = [...textAttachments];
     const attachmentSuffix = currentTextAttachments
       .map((att) => {
@@ -711,7 +699,7 @@ function SessionComposer({
       await onSend({
         message: finalMessage,
         images: attached.length > 0 ? attached : undefined,
-        streamingBehavior: isStreaming && supportsStreamingMode ? streamingMode : undefined
+        streamingBehavior: canSendFollowUp ? streamingBehavior : undefined
       });
       if (currentTextAttachments.length > 0) {
         setTextAttachments([]);
@@ -749,10 +737,10 @@ function SessionComposer({
     }
   };
 
-  const handleEnter = () => {
+  const handleEnter = (streamingBehavior: "steer" | "followUp") => {
     const chosen = filteredCommands[selectedCmdIdx] ?? filteredCommands[0];
     if (chosen && (fileMatch || (slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()))) selectSuggestion(chosen.name);
-    else void handleSubmit().catch(() => {});
+    else void handleSubmit(streamingBehavior).catch(() => {});
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -826,10 +814,10 @@ function SessionComposer({
       }
     }
 
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.altKey) {
       e.preventDefault();
       if (e.shiftKey) insertEditorText("\n");
-      else handleEnter();
+      else handleEnter((macShortcuts ? e.metaKey : e.ctrlKey) ? "followUp" : "steer");
     }
   };
 
@@ -918,7 +906,7 @@ function SessionComposer({
           <div class="queue-strip" aria-label={uiText("消息队列")} role="region">
             {queue.steering.length > 0 ? (
               <p class="queue-steering" data-tooltip={queue.steering.join("\n")}>
-                {uiText("等待引导 ({0})", queue.steering.length)} · {queue.steering.join(" · ")}
+                {uiText("当前工具完成后发送（{0}）", queue.steering.length)} · {queue.steering.join(" · ")}
               </p>
             ) : null}
             {queue.followUp.length > 0 ? (() => {
@@ -939,12 +927,7 @@ function SessionComposer({
               };
               return (
                 <>
-                  <div class="queue-strip-head">
-                    <p style={{ margin: 0 }}>{uiText("排队追问 ({0})", queue.followUp.length)}</p>
-                    {hostIds.length > 0 ? (
-                      <span class="queue-strip-caption">{uiText("宿主待投递队列（尚未进入 Pi，支持行内编辑/重排/删除）")}</span>
-                    ) : null}
-                  </div>
+                  <p class="queue-strip-head">{uiText("排队消息（{0}）", queue.followUp.length)}</p>
                   <ul class="queue-follow-ups" role="list">
                     {queue.followUp.map((message, index) => {
                       const id = queue.followUpIds?.[index];
@@ -988,52 +971,17 @@ function SessionComposer({
                             </form>
                           ) : (
                             <>
-                              <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
+                              <QueueIcon size={14} class="queue-row-icon" />
+                              <span class="queue-item-text">
+                                <span class="queue-prompt-preview" data-tooltip={text}>{text}</span>
+                                {failed ? <span class="queue-failed">{uiText("发送失败")}</span> : null}
+                              </span>
                               {id ? (
                                 <div class="queue-item-actions">
-                                  {onReorderFollowUps && hostIds.length > 1 ? (
-                                    <>
-                                      <button
-                                        type="button"
-                                        class="queue-action-btn"
-                                        disabled={disabled || aborting || queueOpBusy || hostPos <= 0}
-                                        aria-label={uiText("上移排队消息")}
-                                        data-tooltip={uiText("上移")}
-                                        onClick={() => void moveHostItem(id, -1)}
-                                      >
-                                        ↑
-                                      </button>
-                                      <button
-                                        type="button"
-                                        class="queue-action-btn"
-                                        disabled={disabled || aborting || queueOpBusy || hostPos >= hostIds.length - 1}
-                                        aria-label={uiText("下移排队消息")}
-                                        data-tooltip={uiText("下移")}
-                                        onClick={() => void moveHostItem(id, 1)}
-                                      >
-                                        ↓
-                                      </button>
-                                    </>
-                                  ) : null}
-                                  {onUpdateFollowUp ? (
-                                    <button
-                                      type="button"
-                                      class="queue-action-btn"
-                                      disabled={disabled || aborting || queueOpBusy}
-                                      aria-label={uiText("编辑排队消息")}
-                                      data-tooltip={uiText("编辑")}
-                                      onClick={() => {
-                                        setEditingQueueId(id);
-                                        setEditingQueueText(message);
-                                      }}
-                                    >
-                                      {uiText("编辑")}
-                                    </button>
-                                  ) : null}
-                                  <button class="queue-promote-btn" type="button"
+                                  {isStreaming || failed ? <button class="queue-promote-btn" type="button"
                                     disabled={disabled || aborting || Boolean(promotingFollowUp) || queueOpBusy}
-                                    aria-label={uiText(failed ? "重试追问 {0}" : "引导追问 {0}", index + 1)}
-                                    data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "在当前工具调用结束后引导模型")}
+                                    aria-label={uiText(failed ? "重试追问 {0}" : "插入排队消息 {0}", index + 1)}
+                                    data-tooltip={uiText(failed ? "这条追问尚未送达，点击重试" : "当前工具完成后，将这条追问加入本轮")}
                                     onClick={async () => {
                                       setPromotingFollowUp(id);
                                       try {
@@ -1042,8 +990,8 @@ function SessionComposer({
                                         setPromotingFollowUp(undefined);
                                       }
                                     }}>
-                                    {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "引导")}
-                                  </button>
+                                    {uiText(promotingFollowUp === id ? "发送中…" : failed ? "重试" : "插入")}
+                                  </button> : null}
                                   {onDeleteFollowUp ? (
                                     <button
                                       type="button"
@@ -1056,8 +1004,28 @@ function SessionComposer({
                                         void onDeleteFollowUp(id).finally(() => setQueueOpBusy(false));
                                       }}
                                     >
-                                      ×
+                                      <TrashIcon size={14} />
                                     </button>
+                                  ) : null}
+                                  {(onUpdateFollowUp || (onReorderFollowUps && hostIds.length > 1)) && !queueOpBusy
+                                    && !disabled && !aborting ? (
+                                    <ActionMenu label={uiText("排队消息操作")} triggerClass="queue-action-btn" entries={() => [
+                                      ...(onUpdateFollowUp ? [{
+                                        label: uiText("编辑排队消息"),
+                                        onSelect: () => {
+                                          setEditingQueueId(id);
+                                          setEditingQueueText(message);
+                                        }
+                                      }] : []),
+                                      ...(onReorderFollowUps && hostPos > 0 ? [{
+                                        label: uiText("上移排队消息"),
+                                        onSelect: () => moveHostItem(id, -1)
+                                      }] : []),
+                                      ...(onReorderFollowUps && hostPos < hostIds.length - 1 ? [{
+                                        label: uiText("下移排队消息"),
+                                        onSelect: () => moveHostItem(id, 1)
+                                      }] : [])
+                                    ]} />
                                   ) : null}
                                 </div>
                               ) : (
@@ -1242,7 +1210,7 @@ function SessionComposer({
               } else if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") {
                 e.preventDefault();
                 if (e.inputType === "insertLineBreak") insertEditorText("\n");
-                else handleEnter();
+                else handleEnter("steer");
               } else {
                 selection.current = currentSelection();
               }
@@ -1535,23 +1503,6 @@ function SessionComposer({
             </div>
 
             <div class="composer-actions">
-              {isStreaming ? (
-                <button
-                  type="button"
-                  class={`composer-pill queue-mode-pill${streamingMode === "interrupt" ? " is-immediate" : ""}`}
-                  onClick={onToggleStreamingMode}
-                  data-tooltip={
-                    streamingMode === "interrupt"
-                      ? uiText("当前：立即发送（中止当前生成并立刻发送）。点击切换为「排队追问」")
-                      : uiText("当前：排队追问（等本轮完成后自动发送）。点击切换为「立即发送」")
-                  }
-                  aria-label={streamingMode === "interrupt" ? uiText("立即发送") : uiText("排队追问")}
-                >
-                  {streamingMode === "interrupt" ? <BoltIcon /> : <ArrowDownIcon />}
-                  <span>{streamingMode === "interrupt" ? uiText("立即发送") : uiText("排队追问")}</span>
-                </button>
-              ) : null}
-
               {(!emptyCentered || (stats?.contextUsage?.percent ?? 0) > 0 || (stats?.contextUsage?.tokens ?? 0) > 0) ? (
                 <ContextMeter
                   stats={stats}
@@ -1576,14 +1527,29 @@ function SessionComposer({
                 </button>
               ) : null}
 
+              {canSendFollowUp && canSend ? (
+                <button
+                  type="button"
+                  class="composer-pill composer-queue-btn"
+                  onClick={() => void handleSubmit("followUp").catch(() => {})}
+                  data-tooltip={uiText("排队 · 本轮结束后发送（{0}）", queueShortcut)}
+                  aria-label={uiText("排队发送")}
+                  aria-keyshortcuts={macShortcuts ? "Meta+Enter" : "Control+Enter"}
+                >
+                  <QueueIcon size={15} />
+                  <span>{uiText("排队")}</span>
+                </button>
+              ) : null}
+
               {(!isGeneratingImage && (!isStreaming || canSend)) ? (
                 <button
                   type="button"
                   class={`composer-circle-btn ${canSend ? "is-send" : "is-idle"}`}
                   disabled={!canSend}
                   onClick={() => void handleSubmit().catch(() => {})}
-                  data-tooltip={isStreaming ? (streamingMode === "interrupt" ? uiText("中止当前生成并立即发送") : uiText("加入追问队列")) : uiText("发送 (Enter)")}
-                  aria-label={isStreaming ? (streamingMode === "interrupt" ? uiText("中止当前生成并立即发送") : uiText("加入追问队列")) : uiText("发送消息")}
+                  data-tooltip={canSendFollowUp ? uiText("插入本轮（Enter）") : uiText("发送 (Enter)")}
+                  aria-label={canSendFollowUp ? uiText("插入本轮") : uiText("发送消息")}
+                  aria-keyshortcuts="Enter"
                 >
                   <SendIcon />
                 </button>
@@ -1593,7 +1559,8 @@ function SessionComposer({
         </div>
 
         <p id={keyboardHintId} class="composer-keyboard-hint">
-          <span><kbd>Enter</kbd>{uiText(" 发送")}</span>
+          <span><kbd>Enter</kbd> {canSendFollowUp ? uiText("插入本轮") : uiText("发送")}</span>
+          {canSendFollowUp ? <span><kbd>{queueShortcut}</kbd> {uiText("排队")}</span> : null}
           <span><kbd>Shift</kbd> + <kbd>Enter</kbd>{uiText(" 换行")}</span>
         </p>
 

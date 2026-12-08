@@ -152,6 +152,19 @@ if (process.argv[2] === "--sdk") {
       answer(id, { configOptions: [option] });
     } else if (method === "session/prompt") {
       const prompt = params.prompt.at(-1).text;
+      if (prompt === "Test Qoder session blocked") {
+        chunk("agent_message_chunk", "Fixture answer before the block.");
+        send({ id, error: {
+          code: 500,
+          message: "inference.remoteChat.stream failed (406): Session blocked, Please clear context try again",
+          data: { requestId: "fixture-private-qoder-blocked-request-id" }
+        } });
+        return;
+      }
+      if (prompt === "Test Qoder unknown error") {
+        send({ id, error: { code: 500, message: "Unrecognized error: fixture-private-qoder-error" } });
+        return;
+      }
       pending = { id, prompt, wantsImage: prompt === "帮我生成一张红色风筝的图片" };
       if (permissionMode === "bypass_permissions") {
         if (prompt === "Test Qoder file changes") await editFixtureFiles();

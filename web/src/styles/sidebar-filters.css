@@ -79,10 +79,13 @@
 
 .tree-project-group {
   --proj-row-bg: var(--rail);
+  --tree-branch-inset: 15px;
+  --tree-branch-gap: 7px;
+  --tree-row-end: 8px;
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   padding: 0;
   border-radius: 8px;
   border: 0;
@@ -105,7 +108,7 @@
   align-items: center;
   gap: 5px;
   min-height: 30px;
-  padding: 2px 6px 2px 4px;
+  padding: 2px var(--tree-row-end) 2px 4px;
   border-radius: 8px;
   transition: background-color 0.12s ease;
 }
@@ -179,7 +182,7 @@
   outline-offset: -2px;
 }
 
-/* Main clickable project identity (text aligns cleanly at x = 41px; gets full width at rest) */
+/* Project name */
 .sidebar .tree-project-main {
   flex: 1;
   min-inline-size: 0;
@@ -191,9 +194,9 @@
   border-radius: 6px;
   background: transparent;
   text-align: left;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
   color: var(--ink-2);
   transition: color 0.12s ease;
 }
@@ -217,7 +220,6 @@
   align-items: center;
   gap: 5px;
   flex-shrink: 0;
-  padding-inline-end: 2px;
   transition: opacity 0.12s ease;
 }
 
@@ -243,7 +245,6 @@
   color: var(--ink-3);
   min-width: 14px;
   text-align: right;
-  opacity: 0.72;
 }
 
 /* Zero-truncation hover overlay for project action icons */
@@ -299,31 +300,20 @@
   color: var(--ink);
 }
 
-/* ---------- Clearly Indented Session Branch Beneath Folder Icon ----------
- * Horizontal alignment geometry (inside 10px rail padding):
- *   - Folder icon center: 10 + 4 + 11 = 25px  (guide hairline drops straight down at margin-inline-start: 15px)
- *   - Project name text:  10 + 4 + 22 + 5 = 41px
- *   - Session pill edge:  25 + 1 + 19 = 45px  (indented past project name start)
- *   - Session title text: 45 + 1 + 15 = 61px  (+20px deeper than project name, aligned across all states)
- */
+/* The branch guide runs through the folder icon and carries the current-session marker. */
 .tree-sessions-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-inline-start: 15px;
-  padding: 3px 0 2px 19px;
-  border-inline-start: 1px solid color-mix(in oklab, var(--line) 82%, transparent);
+  margin-inline-start: var(--tree-branch-inset);
+  padding: 2px 0 2px var(--tree-branch-gap);
+  border-inline-start: 1px solid var(--line);
   opacity: 1;
   /* IMPORTANT: must be `none` at rest so `position: fixed` drag drop markers stay viewport-anchored */
   translate: none;
   transition:
     opacity 0.18s cubic-bezier(0.2, 0, 0, 1),
-    translate 0.18s cubic-bezier(0.2, 0, 0, 1),
-    border-color 0.16s ease;
-}
-
-.tree-project-group.is-active-group > .tree-sessions-list {
-  border-inline-start-color: color-mix(in oklab, var(--accent) 28%, var(--line));
+    translate 0.18s cubic-bezier(0.2, 0, 0, 1);
 }
 
 @starting-style {
@@ -345,38 +335,32 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    box-shadow 0.14s ease;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-micro) ease;
 }
 
 .tree-session-row:hover {
   background: var(--surface-hover, var(--hover-tint));
 }
 
-/* Remove legacy outer ::before bar; active session uses an elevated pill + inset dot */
 .tree-session-row.is-current::before {
-  display: none;
+  inset-inline-start: calc(-1 * var(--tree-branch-gap) - 2px);
+  inset-block: 7px;
+  inline-size: 3px;
 }
 
 .tree-session-row.is-current {
-  background: var(--elevated);
-  border-color: color-mix(in oklab, var(--accent) 24%, var(--line));
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.055);
+  background: var(--accent-soft);
 }
 
 .tree-session-row.is-current:hover {
-  background: var(--elevated);
-  border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
+  background: color-mix(in oklab, var(--accent) 5%, var(--accent-soft));
 }
 
 .tree-session-item {
   position: relative;
-  min-block-size: 30px;
-  padding: 4px 8px 4px 15px;
+  min-block-size: 32px;
+  padding: 4px var(--tree-row-end) 4px 13px;
   gap: 6px;
   border-radius: 7px;
 }
@@ -386,7 +370,7 @@
   min-inline-size: 0;
 }
 
-/* Status/active indicator sits in the 15px left inset slot so session titles never shift horizontally */
+/* Keep room for live status without moving the session title. */
 .tree-session-dot {
   position: absolute;
   inset-inline-start: 5px;
@@ -401,16 +385,10 @@
   display: none;
 }
 
-.tree-session-dot.is-active-dot[data-status="idle"] {
-  display: block;
-  background: var(--accent);
-  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--accent) 18%, transparent);
-}
-
 .tree-session-title {
-  font-size: 12.5px;
-  font-weight: 430;
-  color: color-mix(in oklab, var(--ink) 78%, var(--rail));
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  color: var(--ink-2);
 }
 
 .tree-session-row:hover .tree-session-title {
@@ -419,7 +397,7 @@
 
 .tree-session-row.is-current .tree-session-title {
   color: var(--ink);
-  font-weight: 560;
+  font-weight: var(--weight-medium);
 }
 
 /* Clean primary micro-pill for leading /goal /skill:xxx command tokens */
@@ -440,7 +418,7 @@
   background: color-mix(in oklab, var(--accent) 10%, var(--surface));
   color: color-mix(in oklab, var(--accent) 84%, var(--ink));
   font-size: 10px;
-  font-weight: 560;
+  font-weight: var(--weight-medium);
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
@@ -453,10 +431,13 @@
 }
 
 .tree-session-time {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--ink-3);
-  opacity: 0.72;
+}
+
+.tree-session-status {
+  font-weight: var(--weight-medium);
 }
 
 .tree-session-pin-badge {
@@ -489,33 +470,8 @@
 .tree-session-empty {
   font-size: 11.5px;
   color: var(--ink-3);
-  padding: 5px 8px 5px 15px;
+  padding: 5px var(--tree-row-end) 5px 13px;
   opacity: 0.8;
-}
-
-/* Dark mode surface calibration for active pill & tree guide */
-:root[data-theme="dark"] .tree-session-row.is-current {
-  background: color-mix(in oklab, var(--elevated) 86%, var(--accent) 14%);
-  border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-}
-
-:root[data-theme="dark"] .tree-session-row.is-current:hover {
-  background: color-mix(in oklab, var(--elevated) 82%, var(--accent) 18%);
-  border-color: color-mix(in oklab, var(--accent) 44%, var(--line));
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .tree-session-row.is-current {
-    background: color-mix(in oklab, var(--elevated) 86%, var(--accent) 14%);
-    border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
-  }
-
-  :root:not([data-theme="light"]) .tree-session-row.is-current:hover {
-    background: color-mix(in oklab, var(--elevated) 82%, var(--accent) 18%);
-    border-color: color-mix(in oklab, var(--accent) 44%, var(--line));
-  }
 }
 
 /* Preserve comfortable touch target inside mobile navigation drawer */
@@ -527,9 +483,25 @@
     min-height: 38px;
   }
 
-  .navigation-drawer .tree-sessions-list {
-    margin-inline-start: 20px;
-    padding-inline-start: 20px;
+  .navigation-drawer .tree-project-group {
+    --tree-branch-inset: 20px;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .navigation-drawer .tree-project-group:has(> .tree-project-row > .tree-drag-handle) {
+    --tree-branch-inset: 43px;
+  }
+
+  .tree-session-item {
+    min-block-size: 40px;
+  }
+}
+
+@media (forced-colors: active) {
+  .tree-session-row.is-current::before {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }
 

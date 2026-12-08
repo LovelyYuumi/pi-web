@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { c, renderBanner, renderCard } from "./format.js";
 
 const DEFAULT_REPO = "LovelyYuumi/pi-web";
-const DEFAULT_RELEASE_API = `https://api.github.com/repos/${DEFAULT_REPO}/releases/latest`;
+export const STUDIO_RELEASES_URL = `https://github.com/${DEFAULT_REPO}/releases`;
+export const DEFAULT_RELEASE_API = `https://api.github.com/repos/${DEFAULT_REPO}/releases/latest`;
 
 export interface CheckLatestReleaseOptions {
   webLatestUrl?: string | null;
@@ -180,6 +181,15 @@ export function getPackageRoot(): string {
   const here = dirname(fileURLToPath(import.meta.url));
   // Compiled: dist/cli/update.js -> root; Source (vitest): src/cli/update.ts -> root
   return resolve(here, "..", "..");
+}
+
+export function readPackageVersion(rootDir = getPackageRoot()): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8")) as { version?: string };
+    return pkg.version || "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
 }
 
 export function detectInstallMethod(rootDir = getPackageRoot()): "git" | "npm-global" | "unknown" {

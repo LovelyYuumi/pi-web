@@ -1,4 +1,5 @@
-import { uiText } from "../lib/i18n";
+import type { ComponentChildren } from "preact";
+import { serverText, uiText } from "../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { ProviderQuotasPayload, RegisteredProject, SessionSnapshot } from "@shared/types";
 import type { ColorSchemePref } from "../lib/appearance";
@@ -31,6 +32,7 @@ interface HeaderBarProps {
   resolvedTheme: "light" | "dark";
   quotas: ProviderQuotasPayload | null;
   quotasLoading: boolean;
+  overviewSlot?: ComponentChildren;
   onEnsureFreshQuotas: () => void;
   onRefreshQuotas: () => void;
   onOpenProviderSettings: () => void;
@@ -63,6 +65,7 @@ export function HeaderBar({
   resolvedTheme,
   quotas,
   quotasLoading,
+  overviewSlot,
   onEnsureFreshQuotas,
   onRefreshQuotas,
   onOpenProviderSettings,
@@ -99,17 +102,11 @@ export function HeaderBar({
   };
 
   const dotState =
-    snapshot.statusLabel === "运行中"
-      ? "ui-dot-run"
-      : snapshot.statusLabel === "等待输入"
-        ? "ui-dot-wait"
-        : snapshot.statusLabel === "已中断" ||
-            snapshot.statusLabel === "出错" ||
-            connectionState === "disconnected"
-          ? "ui-dot-error"
-          : connectionState === "connecting"
-            ? "ui-dot-wait"
-            : "ui-dot-off";
+    connectionState === "disconnected" ? "ui-dot-error"
+      : connectionState === "connecting" || snapshot.statusLabel === "等待输入" ? "ui-dot-wait"
+      : snapshot.statusLabel === "运行中" ? "ui-dot-run"
+      : snapshot.statusLabel === "已中断" || snapshot.statusLabel === "出错" ? "ui-dot-error"
+      : "ui-dot-off";
 
   const activeFolder = project?.folders.find((f) => f.path === snapshot.cwd);
   const isMultiFolder = (project?.folders.length ?? 0) > 1;
@@ -131,12 +128,15 @@ export function HeaderBar({
     ? uiText("点击重命名会话（会话 ID：{0}）", snapshot.sessionId)
     : uiText("点击重命名当前会话");
 
-  const statusText =
+  const statusSummary =
     connectionState === "disconnected"
       ? uiText("重连中")
       : connectionState === "connecting"
         ? uiText("连接中")
         : uiText(snapshot.statusLabel);
+  const statusText = connectionState === "connected" && snapshot.statusLabel === "运行中"
+    ? serverText(snapshot.turns.at(-1)?.liveStatusText) || statusSummary
+    : statusSummary;
 
   return (
     <header class={`header-bar ${isEmptySession ? "is-empty" : ""}`}>
@@ -204,10 +204,11 @@ export function HeaderBar({
         {showStatusIndicator ? (
           <span
             class="ui-status header-live-status"
-            data-tooltip={uiText("连接状态：{0}", connectionState)}
+            data-tooltip={statusText}
           >
             <span class={`ui-dot ${dotState}`} aria-hidden="true" />
-            <span>{statusText}</span>
+            <span class="header-live-label">{statusText}</span>
+            <span class="header-live-short">{statusSummary}</span>
           </span>
         ) : null}
       </div>
@@ -340,6 +341,7 @@ export function HeaderBar({
           ) : null}
         </div>
 
+        {overviewSlot}
         <span class="header-vsep" aria-hidden="true" />
 
         <button

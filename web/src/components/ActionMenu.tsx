@@ -11,7 +11,7 @@ interface MenuItem {
 const hasAnchorPositioning = typeof CSS !== "undefined" && CSS.supports("position-area", "block-end span-inline-start");
 const hasCommandInvoker = typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
 
-export function SidebarActionMenu({ label, triggerClass, entries }: {
+export function ActionMenu({ label, triggerClass, entries }: {
   label: string;
   triggerClass: string;
   entries: () => MenuItem[];

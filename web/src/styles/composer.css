@@ -249,15 +249,20 @@
   text-overflow: ellipsis;
 }
 
-.composer-box .queue-mode-pill {
-  min-width: 88px;
-  width: auto;
-  padding-inline: 10px;
-  justify-content: center;
+.composer-box .composer-queue-btn {
+  gap: var(--space-1);
+  min-height: 34px;
+  padding-inline: var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
-.queue-mode-pill > svg {
-  display: none;
+.composer-box .composer-queue-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .composer-box .composer-circle-btn {
@@ -300,7 +305,6 @@
   }
 
   .composer-command-trigger span,
-  .queue-mode-pill > span,
   .picker-trigger-unified .picker-trigger-thinking {
     display: none;
   }
@@ -309,18 +313,10 @@
     max-width: 11em;
   }
 
-  .composer-box .queue-mode-pill {
-    width: 32px;
-    padding-inline: 0;
-  }
-
-  .queue-mode-pill > svg {
-    display: block;
-  }
 }
 
 @container composer (max-width: 440px) {
-  .composer-inner .composer-toolbar:has(.queue-mode-pill) {
+  .composer-inner .composer-toolbar:has(.composer-queue-btn) {
     grid-template-columns: minmax(0, 1fr);
   }
 

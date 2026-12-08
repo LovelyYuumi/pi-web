@@ -7,6 +7,15 @@ import {
 } from "../../web/src/lib/url-route";
 
 describe("url-route hash state parsing and serialization", () => {
+  it("keeps the scheduled tasks page and selected run in a standalone route", () => {
+    const loc = { pathname: "/automations/", search: "?tab=runs&run=run-abc", hash: "#code=pairing" };
+    const { route, authCode } = parseStudioLocation(loc);
+    expect(authCode).toBe("pairing");
+    expect(route).toEqual({ view: "automations", automationTab: "runs", automationRunId: "run-abc" });
+    expect(serializeStudioLocation(route)).toBe("/automations?tab=runs&run=run-abc");
+    expect(serializeStudioLocation(parseStudioLocation({ pathname: "/automations", search: "?run=ignored" }).route)).toBe("/automations");
+  });
+
   it("parses and serializes config view with panel, scope, editor mode, and tui tab", () => {
     const { route, authCode } = parseStudioRoute(
       "#project=proj1&session=sess1&view=config&panel=tui&scope=project&mode=json&tab=keybindings"

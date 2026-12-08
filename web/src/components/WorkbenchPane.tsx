@@ -47,6 +47,7 @@ import {
   fetchTurnFileDiff,
   pollExternalFile,
   pollProjectFile,
+  revealExternalFile,
   revealProjectEntry,
   saveExternalFile,
   saveProjectFile,
@@ -60,6 +61,7 @@ import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
+import { ActionMenu } from "./ActionMenu";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
 import { GitControlBar } from "./git/GitControlBar";
 import { GitCommitModal } from "./git/GitCommitModal";
@@ -2890,7 +2892,7 @@ export function WorkbenchPane({
                 >
                   <RefreshIcon size={12} />
                 </button>
-                {copyableFileValue !== undefined ? (
+                {copyableFileValue !== undefined && !(activeFileTarget.kind === "external" && absoluteImagePath) ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -2913,6 +2915,18 @@ export function WorkbenchPane({
                   >
                     <FolderIcon size={12} /> {revealLabel}
                   </button>
+                ) : null}
+                {activeFileTarget.kind === "external" && activeFile?.external && activeFile.absPath ? (
+                  <ActionMenu label={uiText("文件操作")} triggerClass="btn-ghost-sm" entries={() => {
+                    const path = activeFile.absPath!;
+                    return [
+                      { label: revealLabel, onSelect: async () => {
+                        try { await revealExternalFile(path); }
+                        catch (error) { onError(error instanceof Error ? error.message : uiText("无法在文件管理器中打开此文件。")); }
+                      } },
+                      { label: uiText("复制完整路径"), onSelect: () => copyPath(path, "absolute") }
+                    ];
+                  }} />
                 ) : null}
               </div>
             </div>

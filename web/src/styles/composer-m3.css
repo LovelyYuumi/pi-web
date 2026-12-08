@@ -1,14 +1,23 @@
 .queue-strip-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+  font-weight: var(--weight-medium);
+  color: var(--ink);
 }
 
-.queue-strip-caption {
-  font-size: 11px;
-  color: var(--text-muted);
+.queue-row-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.queue-item-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.queue-failed {
+  color: var(--danger);
+  font-size: var(--text-xs);
 }
 
 .queue-item-actions {
@@ -16,6 +25,14 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .queue-item-actions .queue-action-btn,
+  .queue-item-actions .queue-promote-btn {
+    min-height: 36px;
+    min-width: 36px;
+  }
 }
 
 .queue-action-btn {
@@ -26,10 +43,10 @@
   height: 22px;
   padding: 0 5px;
   border-radius: 6px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-canvas);
-  color: var(--text-muted);
-  font-size: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
   cursor: pointer;
 }
 

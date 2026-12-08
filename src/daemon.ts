@@ -14,6 +14,7 @@ import {
 import { AuthManager } from "./server/auth.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import { PiWebHttpServer } from "./server/http-server.js";
+import type { StudioUpdateOptions } from "./server/studio-update.js";
 import { RuntimeManager } from "./server/runtime-manager.js";
 import { TerminalManager } from "./server/terminal-manager.js";
 import {
@@ -41,6 +42,7 @@ export interface StartServerOptions {
   webDistDir?: string;
   buildId?: string;
   getCurrentBuildId?: () => string;
+  updateOverrides?: Pick<StudioUpdateOptions, "check" | "install">;
   quotaOverrides?: Partial<
     Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota" | "codexHomeOverride">
   >;
@@ -123,6 +125,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     piWarning: piInfo.warning,
     stateDir: resolvedStateDir,
     offline: options.offline,
+    updateOverrides: options.updateOverrides,
     auth,
     runtimes,
     providerAuth,

@@ -307,7 +307,7 @@ export function QuotaPopover({
     loading && !quotas
       ? "…"
       : badges.length > 0
-        ? badges.map((b) => `${b.remainingPercent}%`).join(" · ")
+        ? badges.map((b) => `${b.label} ${b.remainingPercent}%`).join(" · ")
         : lowest !== undefined
           ? `${lowest}%`
           : quotas && quotas.live.length > 0 && quotas.live[0]?.balanceText
@@ -343,7 +343,7 @@ export function QuotaPopover({
         type="button"
         class={`header-quota-pill ${open ? "is-open" : ""} ${pillTone}`}
         aria-expanded={open}
-        aria-label={uiText("查看各 Provider 额度与用量")}
+        aria-label={pillTooltip}
         onClick={() => setOpen((v) => !v)}
         data-tooltip={pillTooltip}
       >

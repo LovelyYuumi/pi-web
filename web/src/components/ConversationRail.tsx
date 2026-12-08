@@ -1,8 +1,9 @@
 import { uiText, useLanguage, serverText } from "../lib/i18n";
 import { memo, useSyncExternalStore } from "preact/compat";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
+import { ChevronDownIcon } from "./Icons";
 
 interface ConversationRailProps {
   sessionView: SessionViewStore;
@@ -46,11 +47,15 @@ function AnswerSnippet({ sessionView, index }: { sessionView: SessionViewStore; 
 export const ConversationRail = memo(function ConversationRail({ sessionView, activeTurnId, onJumpToTurn }: ConversationRailProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [cardTopPx, setCardTopPx] = useState(0);
+  const [compactOpen, setCompactOpen] = useState(false);
+  const trackId = useId();
   const railRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const leaveTimerRef = useRef<number | null>(null);
 
   const language = useLanguage();
-  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace)?.turns;
+  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspaceTurns);
   const items = useMemo(
     () =>
       (turns ?? []).map((turn, idx) => ({
@@ -74,6 +79,17 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
       setHoveredIdx(null);
     }
   }, [items.length, hoveredIdx]);
+
+  useLayoutEffect(() => {
+    const track = trackRef.current;
+    const current = track?.querySelector<HTMLElement>(".is-active");
+    if (!track?.clientHeight || !current || hoveredIdx !== null) return;
+    const top = track.getBoundingClientRect().top + track.clientTop;
+    const bottom = top + track.clientHeight;
+    const tick = current.getBoundingClientRect();
+    if (tick.top < top) track.scrollTop -= Math.ceil(top - tick.top);
+    else if (tick.bottom > bottom) track.scrollTop += Math.ceil(tick.bottom - bottom);
+  }, [activeTurnId, compactOpen, items.length]);
 
   const cancelLeave = () => {
     if (leaveTimerRef.current !== null) {
@@ -105,6 +121,10 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
   const handleJump = (turnId: string) => {
     cancelLeave();
     setHoveredIdx(null);
+    if (compactOpen && toggleRef.current?.getClientRects().length) {
+      setCompactOpen(false);
+      toggleRef.current.focus({ preventScroll: true });
+    }
     onJumpToTurn(turnId);
   };
 
@@ -113,12 +133,23 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
   return (
     <nav
       ref={railRef}
-      class="conv-rail"
+      class={compactOpen ? "conv-rail is-compact-open" : "conv-rail"}
       aria-label={uiText("对话快速导航")}
       onMouseEnter={cancelLeave}
       onMouseLeave={scheduleLeave}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !compactOpen || !toggleRef.current?.getClientRects().length) return;
+        event.stopPropagation();
+        setCompactOpen(false);
+        toggleRef.current.focus({ preventScroll: true });
+      }}
     >
-      <div class="conv-rail-track">
+      <button type="button" ref={toggleRef} class="conv-rail-toggle"
+        aria-controls={trackId} aria-expanded={compactOpen}
+        onClick={() => setCompactOpen((value) => !value)}>
+        {uiText("对话快速导航")} <ChevronDownIcon size={13} />
+      </button>
+      <div class="conv-rail-track" id={trackId} ref={trackRef}>
         {items.map((item) => {
           const isActive = item.turn.id === activeTurnId;
           const isHovered = hoveredIdx === item.index;
@@ -136,6 +167,7 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
               onClick={() => handleJump(item.turn.id)}
             >
               <span class="conv-rail-bar" aria-hidden="true" />
+              <span class="conv-rail-tick-title" aria-hidden="true">{item.index + 1}. {item.question}</span>
             </button>
           );
         })}

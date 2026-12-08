@@ -465,7 +465,7 @@ export function CommandPalette({
           ? [
               {
                 id: "act:automations",
-                title: uiText("定时自治巡检 (Automations)"),
+                title: uiText("定时任务"),
                 subtitle: uiText("管理 Cron 定时只读/Worktree 巡检任务与查看报告"),
                 keywords: "automation cron schedule inspect report 定时 巡检 自动化 调度 报告",
                 run: () => {

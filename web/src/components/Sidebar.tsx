@@ -1,5 +1,6 @@
 import { uiText, currentLanguage, type Language } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import type { HistoricalSessionMeta, RegisteredProject, SessionTextMatch, SessionUiStateSnapshot } from "@shared/types";
 import type { WorktreeListItem } from "../lib/api";
 import { sessionUiStateId } from "@shared/types";
@@ -21,7 +22,7 @@ import {
 import { useSmoothReorder, type ReorderMeta } from "../lib/use-smooth-reorder";
 import { parseSessionDisplayTitle } from "../lib/sidebar-visuals";
 import { Select } from "./Select";
-import { SidebarActionMenu } from "./SidebarActionMenu";
+import { ActionMenu } from "./ActionMenu";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
 import {
   BookOpenIcon,
@@ -35,6 +36,7 @@ import {
   PinIcon,
   PlusIcon,
   ProjectFolderIcon,
+  ProjectDisclosureIcon,
   RefreshIcon,
   SearchIcon,
   FolderTreeIcon,
@@ -70,7 +72,9 @@ interface SidebarProps {
   orphanWorktreesByProject?: Record<string, WorktreeListItem[]>;
   onOpenOrphanWorktrees?: (project: RegisteredProject) => void;
   onOpenSettings: (trigger: HTMLButtonElement) => void;
+  versionControl: ComponentChildren;
   onOpenAutomations?: () => void;
+  automationsOpen?: boolean;
   activeAutomationRuns?: number;
   onOpenShortcuts: () => void;
   onToggleSidebar?: () => void;
@@ -123,7 +127,9 @@ export function Sidebar({
   orphanWorktreesByProject,
   onOpenOrphanWorktrees,
   onOpenSettings,
+  versionControl,
   onOpenAutomations,
+  automationsOpen,
   activeAutomationRuns = 0,
   onOpenShortcuts,
   onToggleSidebar,
@@ -392,6 +398,16 @@ export function Sidebar({
     });
   };
 
+  const setAllProjectsExpanded = (open: boolean) => {
+    setExpanded((prev) => {
+      const next = { ...prev };
+      for (const { projectId } of projects) next[projectId] = open;
+      writeSidebarExpanded(next);
+      return next;
+    });
+  };
+  const projectsOpen = projects.filter(({ projectId }) => expanded[projectId] ?? projectId === currentProjectId).length;
+
   const newSessionHint = formatShortcutHint("new_session");
   const searchHint = formatShortcutHint("focus_search");
   const settingsHint = formatShortcutHint("open_settings");
@@ -458,6 +474,18 @@ export function Sidebar({
           </div>
         </div>
 
+        {onOpenAutomations ? (
+          <a href="/automations" class="sidebar-scheduled-link" aria-current={automationsOpen ? "page" : undefined}
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              onOpenAutomations();
+            }}>
+            <ClockIcon size={15} /><span>{uiText("定时任务")}</span>
+            {activeAutomationRuns > 0 ? <span class="sidebar-scheduled-count" title={uiText("{0} 个任务正在运行", activeAutomationRuns)}>{activeAutomationRuns}</span> : null}
+          </a>
+        ) : null}
+
         {searchOpen && <div class="sidebar-search-box" id="sidebar-search-field">
           <SearchIcon class="sidebar-search-icon" />
           <input ref={searchInputRef} type="text" class="sidebar-search-input clean-input"
@@ -482,6 +510,14 @@ export function Sidebar({
           {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sidebar-project-count-pill">{filteredTree.length}</span>
         </span>
         <div class="sidebar-head-actions">
+          <button type="button" class="btn-ghost btn-icon-xs"
+            disabled={Boolean(trimmedQuery) || projectsOpen === projects.length}
+            aria-label={uiText("展开所有项目")} data-tooltip={uiText("展开所有项目")}
+            onClick={() => setAllProjectsExpanded(true)}><ProjectDisclosureIcon /></button>
+          <button type="button" class="btn-ghost btn-icon-xs"
+            disabled={Boolean(trimmedQuery) || projectsOpen === 0}
+            aria-label={uiText("收起所有项目")} data-tooltip={uiText("收起所有项目")}
+            onClick={() => setAllProjectsExpanded(false)}><ProjectDisclosureIcon collapse /></button>
           <button
             type="button"
             class="btn-ghost btn-icon-xs"
@@ -545,7 +581,7 @@ export function Sidebar({
             return (
               <div
                 key={project.projectId}
-                class={`tree-project-group${isOpen ? " is-open" : ""}${isActiveProject ? " is-active-group" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
+                class={`tree-project-group${isOpen ? " is-open" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
                 data-reorder-item={project.projectId}
                 data-reorder-kind="project"
               >
@@ -620,7 +656,7 @@ export function Sidebar({
                     >
                       <PlusIcon size={14} />
                     </button>
-                    <SidebarActionMenu label={uiText("{0} 的项目操作", project.name)} triggerClass="tree-action-btn"
+                    <ActionMenu label={uiText("{0} 的项目操作", project.name)} triggerClass="tree-action-btn"
                       entries={() => [
                         ...(onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
                         { label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) },
@@ -725,7 +761,7 @@ export function Sidebar({
                             >
                               <span class="tree-session-left">
                                 <span
-                                  class={`tree-session-dot${isCurrentSession ? " is-active-dot" : ""}`}
+                                  class="tree-session-dot"
                                   data-status={rowStatus}
                                   aria-hidden="true"
                                 />
@@ -761,9 +797,12 @@ export function Sidebar({
                                   />
                                 ) : null}
                                 {rowStatus === "running" || rowStatus === "waiting_input" ? (
-                                  <span class="tree-session-status" data-status={rowStatus}>{statusLabel}</span>
-                                ) : null}
-                                <time class="tree-session-time" dateTime={s.modifiedAt}>{formatCompactTime(s.modifiedAt)}</time>
+                                  <span class="tree-session-status" data-status={rowStatus} aria-hidden="true">{statusLabel}</span>
+                                ) : (
+                                  <time class="tree-session-time" dateTime={s.modifiedAt}
+                                    aria-label={uiText("上次更新 {0}", formatCompactTime(s.modifiedAt))}
+                                  >{formatCompactTime(s.modifiedAt)}</time>
+                                )}
                               </span>
                             </button>
                             <SessionActionMenu title={title}
@@ -801,23 +840,7 @@ export function Sidebar({
           <span>{uiText("设置")}</span>
         </button>
 
-        {onOpenAutomations ? (
-          <button
-            type="button"
-            class="ui-icon-btn ui-icon-btn-sm"
-            style={{ position: "relative" }}
-            onClick={onOpenAutomations}
-            data-tooltip={
-              activeAutomationRuns > 0
-                ? uiText("定时自治巡检（{0} 个运行中）", activeAutomationRuns)
-                : uiText("定时自治巡检 (Automations)")
-            }
-            aria-label={uiText("打开定时自治巡检")}
-          >
-            <ClockIcon size={14} />
-            {activeAutomationRuns > 0 ? <span class="auto-active-dot" aria-hidden="true" /> : null}
-          </button>
-        ) : null}
+        {versionControl}
 
         <button
           type="button"

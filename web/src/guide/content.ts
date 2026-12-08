@@ -193,7 +193,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Provider 认证",
               "ACP 账号登录"
             ],
-            "text": "首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。"
+            "text": "首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。遇到 Qoder 会话拦截（406）时，请新建会话后继续。"
           },
           {
             "id": "gemini",
@@ -306,6 +306,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "用侧栏放大镜搜索项目与会话，或用筛选菜单查看进行中、未读和置顶。",
+              "用「项目」标题右侧的两个按钮展开或收起全部项目。退出搜索后会恢复之前的展开状态。",
               "从会话菜单置顶或归档。从项目行「⋯」查看并恢复归档会话。"
             ]
           },
@@ -328,11 +329,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "text": "在一轮执行期间补充信息，或从较早的消息另开分支。",
             "path": [
               "输入框",
-              "排队追问"
+              "运行中的追问"
             ],
             "steps": [
-              "保持「排队追问」会等本轮结束再发送。可在队列里编辑或重排。",
-              "需要现在改变方向时切换「立即发送」。当前生成会中止。",
+              "按 Enter 或点发送箭头，将追问插入当前任务。Pi 会在当前工具调用结束后接收。",
+              "按 ⌘+Enter（Windows/Linux 为 Ctrl+Enter）或点「排队」，等本轮结束后发送。已排队的消息可点击「插入」，也可从更多菜单编辑或重排。",
+              "单条思考摘要点一次即可查看正文。阅读较长的工作轨迹时，向下滚动后仍可用固定在上方的「收起」关闭轨迹或当前步骤。",
+              "把鼠标移到对话左侧刻度查看轮次摘要，点刻度即可跳转。窄屏可以点「对话快速导航」打开轮次列表。",
+              "把鼠标移到输入框旁的上下文用量环，可查看 Token 用量。点击可固定详情，在触屏上点击即可打开。",
               "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
             ]
           },
@@ -383,7 +387,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "点击回答中的文件名。也可从右侧「文件」页签浏览目录，或用输入框的 @ 文件选择器查找。",
-              "在文件菜单中按需复制路径、添加到对话或在系统文件管理器中显示。"
+              "在项目文件菜单中按需复制路径、添加到对话或在系统文件管理器中显示。",
+              "点击回复里的完整本机文件路径可打开预览。项目外的文件可从预览右上角「文件操作」复制完整路径，或在访达等系统文件管理器中显示。"
             ]
           },
           {
@@ -408,10 +413,12 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "变更"
             ],
             "steps": [
-              "从回复下方的文件变更卡片点「审查」，查看本轮文件和增删，包括 Qoder 直接创建或编辑的文件。",
+              "从回复下方的文件变更卡片点「审查」，查看本轮文件和增删。只有一个文件时，点文件名可直接打开源码。",
+              "点击顶栏的「会话摘要」图标，查看轮数、文件变更和文件列表，也可进入项目文件或终端。再次点击可收起。",
               "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
               "可对差异逐行批注。在 Git 工作区核对变更后，再暂存文件或差异块并提交。"
-            ]
+            ],
+            "note": "Qoder 直接创建或编辑、且 Pi Studio 已核实的项目文件会出现在变更摘要中。重启后仍可查看记录和定位文件。完整差异和撤销依赖当轮快照。"
           },
           {
             "id": "terminal",
@@ -428,13 +435,24 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             "id": "checkpoint",
-            "title": "恢复检查点或安排定时任务",
+            "title": "恢复检查点",
             "text": "回退前先确认受影响的文件。",
             "steps": [
               "打开会话中的检查点操作，选择目标轮次。",
               "核对预览里的文件和差异，确认后再恢复。"
+            ]
+          },
+          {
+            "id": "scheduled-tasks",
+            "title": "安排定时任务",
+            "text": "用提示词安排一次性提醒、日报、每周计划或项目例行工作。",
+            "path": ["侧栏", "定时任务"],
+            "steps": [
+              "点击「新建任务」或选择模板，写清任务内容，再设定执行时间和频率。「每小时整点」会在所选时区的每个整点执行。",
+              "选择执行模型和思考强度，再选择关联项目或独立运行。需要修改项目文件时，在执行环境中选择隔离工作树。",
+              "保存后可以编辑、暂停或立即运行，并在「运行记录」查看结果。"
             ],
-            "note": "需要重复运行的工作可在自动化入口安排，并在那里查看每次运行的结果。"
+            "note": "关闭浏览器后，本机 Pi Studio 服务仍须运行。定时任务页和运行记录有独立地址。点击「执行模型」旁的说明图标，可查看 Qoder ACP 暂不支持定时任务的原因。"
           }
         ]
       },
@@ -553,6 +571,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "label": "打开本地服务",
               "href": "/settings/service"
             }
+          },
+          {
+            "id": "studio-update",
+            "title": "查看版本与更新 Pi Studio",
+            "text": "工作台会自动检查官方正式版。点击侧栏左下角的版本号可查看更新状态和发布说明。",
+            "steps": [
+              "通过 npm 全局安装的 Pi Studio 可在任务空闲时点「安装并重启」。源码等其他安装方式按提示在终端运行 piw update。"
+            ]
           }
         ]
       }
@@ -693,7 +719,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Provider sign-in",
               "ACP accounts"
             ],
-            "text": "Choose Install and connect, or Connect account if the components are installed. Qoder can reuse a signed-in official CLI."
+            "text": "Choose Install and connect, or Connect account if the components are installed. Qoder can reuse a signed-in official CLI. If Qoder blocks a turn (406), start a new chat to continue."
           },
           {
             "id": "gemini",
@@ -806,6 +832,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "Search projects and chats from the sidebar or filter by running, unread, or pinned.",
+              "Use the two buttons next to Projects to expand or collapse every project. Leaving search restores your previous expansion state.",
               "Pin or archive from the chat menu. Use the project menu to view and restore archived chats."
             ]
           },
@@ -828,11 +855,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "text": "Add a follow-up while a task runs or branch from an earlier message.",
             "path": [
               "Composer",
-              "Queue follow-up"
+              "Follow-ups while working"
             ],
             "steps": [
-              "Queued follow-ups send after the turn. Use the queue to edit or reorder them.",
-              "Switch to Send immediately to change direction. This stops the response in progress.",
+              "Press Enter or use the send arrow to insert a follow-up. Pi receives it after the current tools finish.",
+              "Press Command+Enter (Ctrl+Enter on Windows/Linux) or choose Queue to send after the turn. Use Insert to move a queued message into the current turn. The row menu lets you edit or reorder it.",
+              "Open a single thinking summary with one click. While scrolling through a long work trace, use the pinned Collapse controls to close the trace or the current step.",
+              "Hover over a mark to the left of the chat for a turn summary, then click it to jump. On narrow screens, open Conversation navigation to choose a turn.",
+              "Hover over the context meter by the composer to see token usage. Click to keep the details open or tap the meter on a touch screen.",
               "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
             ]
           },
@@ -883,7 +913,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "Click a filename in a reply. You can also browse the Files tab or use the @ file picker in the composer.",
-              "Use the file menu to copy its path, attach it to a chat, or show it in your system file manager."
+              "Use a project file's menu to copy its path, attach it to a chat, or show it in your system file manager.",
+              "Click a full local file path in a reply to open its preview. For files outside the project, use File actions to copy the full path or show the file in Finder or your system file manager."
             ]
           },
           {
@@ -908,10 +939,12 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Changes"
             ],
             "steps": [
-              "Select Review on the file changes card under a reply to see the files and line changes in that turn, including files Qoder created or edited directly.",
+              "Select Review on the file changes card under a reply to see the files and line changes in that turn. When the card has one file, click its name to open the source directly.",
+              "Open Session summary in the top bar to see the turn count and changed files, or to open the project files or terminal.",
               "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
               "Comment on lines in the diff. In Git workspace, inspect the changes before staging files or hunks and committing."
-            ]
+            ],
+            "note": "Verified project files Qoder created or edited directly appear in the change summary. After a restart, the summary and file location are still available. Full diffs and undo require the turn's snapshots."
           },
           {
             "id": "terminal",
@@ -928,13 +961,24 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
           },
           {
             "id": "checkpoint",
-            "title": "Restore checkpoints or schedule tasks",
+            "title": "Restore a checkpoint",
             "text": "Check which files will be affected before restoring a checkpoint.",
             "steps": [
               "Open the checkpoint action in the chat and choose a turn.",
               "Review the files and diffs in the preview before confirming the restore."
+            ]
+          },
+          {
+            "id": "scheduled-tasks",
+            "title": "Schedule a task",
+            "text": "Schedule one-off reminders, daily briefings, weekly plans, or repeatable project work with a prompt.",
+            "path": ["Sidebar", "Scheduled tasks"],
+            "steps": [
+              "Select New task or choose a template, describe the work, then set a time and frequency. Hourly runs at the top of each hour in the selected time zone.",
+              "Select a model and thinking level, then choose a project or run independently. Select an isolated worktree as the execution environment when the task needs to write project files.",
+              "After saving, you can edit, pause, or run the task now. See the results in Run history."
             ],
-            "note": "Use Automations for recurring tasks and to inspect the results of each run."
+            "note": "Keep the local Pi Studio service running even if you close the browser. Scheduled tasks and run history have their own URLs. Use the information icon next to Model to see why Qoder ACP is unavailable for scheduled tasks."
           }
         ]
       },
@@ -1053,6 +1097,14 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "label": "Open local service",
               "href": "/settings/service"
             }
+          },
+          {
+            "id": "studio-update",
+            "title": "Check your version and update Pi Studio",
+            "text": "The workbench checks for official stable releases. Select the version at the bottom of the sidebar to see update status and release notes.",
+            "steps": [
+              "For a global npm installation, select Install and restart when tasks are idle. For source and other installations, run piw update in a terminal as directed."
+            ]
           }
         ]
       }

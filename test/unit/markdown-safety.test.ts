@@ -3,7 +3,7 @@ import type { VNode } from "preact";
 import { marked } from "marked";
 import { SafeMarkdown, isSafeHref } from "../../web/src/lib/markdown.js";
 import { lexStreamingMarkdown, type MarkdownStream } from "../../web/src/lib/markdown-stream.js";
-import { workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
+import { inlineFileAnswerLink, workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
 
 function serializeVNode(node: unknown): string {
   if (node === null || node === undefined || typeof node === "boolean") return "";
@@ -91,6 +91,16 @@ describe("Markdown untrusted rendering safety", () => {
     expect(html).toContain(`<code class="md-inline-code">https://example.com/${image}</code>`);
     expect(html).toContain('<code class="md-inline-code">git status</code>');
     expect(serializeVNode(SafeMarkdown({ text }))).not.toContain("<button ");
+  });
+
+  it("opens inline absolute local file references in the workbench", () => {
+    const text = "文件 `/tmp/简报 #1.md`、`~/Downloads/IMG_9648.HEIC`，命令 `open /tmp/notes.md`。";
+    const html = serializeVNode(SafeMarkdown({ text, onOpenLink: () => {} }));
+    expect(html.match(/<button /g) ?? []).toHaveLength(2);
+    expect(inlineFileAnswerLink("/tmp/简报 #1.md")).toMatchObject({ path: "/tmp/简报 #1.md" });
+    expect(inlineFileAnswerLink("C:\\My Repo\\notes.md:12")).toMatchObject({ path: "C:\\My Repo\\notes.md", line: 12 });
+    expect(inlineFileAnswerLink("//remote/share/notes.md")).toBeUndefined();
+    expect(inlineFileAnswerLink("git status")).toBeUndefined();
   });
 
   it("renders syntax-highlighted code blocks, accessible GFM tables, and GitHub callouts safely", () => {

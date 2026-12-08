@@ -88,7 +88,7 @@ export function TurnFiles({
   };
 
   const openSource = (item: TurnFileChangeSummary) => {
-    if (item.kind === "deleted" && !item.reverted) {
+    if (!onOpenFile || (item.kind === "deleted" && !item.reverted)) {
       openReview(item);
       return;
     }
@@ -107,8 +107,9 @@ export function TurnFiles({
         <button
           type="button"
           class="tf-head-toggle"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={isSingle ? undefined : expanded}
+          data-tooltip={singleItem?.path}
+          onClick={() => singleItem ? openSource(singleItem) : setExpanded((prev) => !prev)}
         >
           {isSingle && singleTag && singleParts ? (
             <>
@@ -126,7 +127,7 @@ export function TurnFiles({
               <b>+{totalAdded}</b> <i>-{totalRemoved}</i>
             </span>
           ) : null}
-          <ChevronRightIcon size={13} class={`tf-chevron ${expanded ? "is-open" : ""}`} />
+          {!isSingle ? <ChevronRightIcon size={13} class={`tf-chevron ${expanded ? "is-open" : ""}`} /> : null}
         </button>
 
         <div class="tf-head-actions">
@@ -192,7 +193,7 @@ export function TurnFiles({
         </div>
       ) : null}
 
-      {expanded ? (
+      {expanded && !isSingle ? (
         <ul class="tf-list">
           {items.map((item) => {
             const { fileName, dirPath } = splitDisplayPath(item.path);

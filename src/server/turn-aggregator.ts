@@ -1,5 +1,6 @@
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
+import { ACP_FILE_CHANGES_ENTRY } from "../../extensions/turn-file-tracker.mjs";
 import { normalizeAskQuestionAnswers, normalizeAskQuestionParams } from "../../extensions/ask-question.mjs";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
@@ -1533,7 +1534,11 @@ export class TurnAggregator {
    * Aligns existing UI turns with Pi's authoritative active branch `entries` (`get_entries`) so
    * every persisted user turn carries its stable native `entryId` even after re-aggregation.
    */
-  syncBranchEntries(entries: Array<Record<string, unknown>>, leafId: string | null): boolean {
+  syncBranchEntries(
+    entries: Array<Record<string, unknown>>,
+    leafId: string | null,
+    restoreFileChange?: (data: Record<string, unknown>) => TurnFileChangeSummary | undefined
+  ): boolean {
     if (!Array.isArray(entries) || entries.length === 0 || !leafId) {
       return false;
     }
@@ -1556,7 +1561,7 @@ export class TurnAggregator {
     }
     branch.reverse();
 
-    const userGroups: Array<{ userEntryId: string; lastEntryId: string }> = [];
+    const userGroups: Array<{ userEntryId: string; lastEntryId: string; fileChanges?: Map<string, TurnFileChangeSummary> }> = [];
     for (const entry of branch) {
       const id = typeof entry.id === "string" ? entry.id : "";
       if (!id) continue;
@@ -1566,6 +1571,15 @@ export class TurnAggregator {
         userGroups.push({ userEntryId: id, lastEntryId: id });
       } else if (userGroups.length > 0 && type === "message") {
         userGroups[userGroups.length - 1]!.lastEntryId = id;
+      } else if (restoreFileChange && type === "custom" && entry.customType === ACP_FILE_CHANGES_ENTRY && Array.isArray(entry.data)) {
+        const group = userGroups.at(-1);
+        if (!group) continue;
+        group.fileChanges ??= new Map();
+        for (const data of entry.data.slice(0, 200)) {
+          if (!data || typeof data !== "object") continue;
+          const summary = restoreFileChange(data);
+          if (summary) group.fileChanges.set(summary.path, summary);
+        }
       }
     }
 
@@ -1584,6 +1598,10 @@ export class TurnAggregator {
       if (turn.userEntryId !== group.userEntryId || turn.assistantLeafEntryId !== group.lastEntryId) {
         turn.userEntryId = group.userEntryId;
         turn.assistantLeafEntryId = group.lastEntryId;
+        changed = true;
+      }
+      if (!turn.fileChanges?.length && group.fileChanges?.size) {
+        turn.fileChanges = [...group.fileChanges.values()];
         changed = true;
       }
     }

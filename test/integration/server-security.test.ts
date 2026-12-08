@@ -129,6 +129,23 @@ describe("Local HTTP & WebSocket security boundaries", () => {
     });
     expect(await blockedPreview.json()).toEqual({ status: "blocked" });
 
+    const revealUrl = `${server.url}/api/external-file/reveal`;
+    const reveal = (target: string, headers: Record<string, string>) => fetch(revealUrl, {
+      method: "POST", headers, body: JSON.stringify({ path: target })
+    });
+    const revealHeaders = { ...previewHeaders, "x-pi-web-csrf": csrfToken };
+    const credentials = path.join(agentDir, "auth.json");
+    fs.writeFileSync(credentials, "{}");
+    expect((await reveal(credentials, previewHeaders)).status).toBe(403);
+    expect((await reveal(credentials, revealHeaders)).status).toBe(403);
+    expect((await reveal(path.join(tmp, "missing.md"), revealHeaders)).status).toBe(404);
+    expect((await reveal(tmp, revealHeaders)).status).toBe(400);
+    if (process.platform !== "win32") {
+      const symlink = path.join(tmp, "notes.txt");
+      fs.symlinkSync(credentials, symlink);
+      expect((await reveal(symlink, revealHeaders)).status).toBe(403);
+    }
+
     // 7. Unknown projectId -> 404
     const unknownProj = await fetch(`${server.url}/api/projects/deadbeefcafe/open`, {
       method: "POST",

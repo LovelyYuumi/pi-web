@@ -3,11 +3,14 @@ import { CONFIG_PANELS, type ConfigPanelId } from "../components/config/types";
 
 export type WorkbenchRouteTab = "overview" | "files" | "changes" | "terminal" | "file";
 export type TuiSubTab = "tui" | "keybindings" | "themes";
+export type AutomationTab = "schedules" | "runs";
 
 export interface StudioRoute {
   projectId?: string;
   session?: string;
-  view: "chat" | "config" | "archive";
+  view: "chat" | "config" | "archive" | "automations";
+  automationTab?: AutomationTab;
+  automationRunId?: string;
   panel?: ConfigPanelId;
   scope?: ConfigScope;
   editorMode?: "form" | "json";
@@ -118,6 +121,19 @@ export function parseStudioLocation(loc: {
   const searchStr = loc.search?.startsWith("?") ? loc.search.slice(1) : (loc.search || "");
   const searchParams = new URLSearchParams(searchStr);
 
+  if (pathname === "/automations") {
+    const showRuns = searchParams.get("tab") === "runs";
+    const run = searchParams.get("run");
+    return {
+      route: {
+        view: "automations",
+        ...(showRuns ? { automationTab: "runs" } : {}),
+        ...(showRuns && run && /^[a-zA-Z0-9_-]{1,80}$/.test(run) ? { automationRunId: run } : {})
+      },
+      ...(hashParsed.authCode ? { authCode: hashParsed.authCode } : {})
+    };
+  }
+
   if (pathname === "/settings" || pathname.startsWith("/settings/")) {
     const seg = pathname === "/settings" ? "" : pathname.slice("/settings/".length).split("/")[0] || "";
     const panel = normalizeSettingsPanelSegment(seg);
@@ -196,6 +212,12 @@ export function serializeStudioRoute(route: StudioRoute): string {
  * - otherwise -> `/#...`
  */
 export function serializeStudioLocation(route: StudioRoute): string {
+  if (route.view === "automations") {
+    if (route.automationTab !== "runs") return "/automations";
+    const params = new URLSearchParams({ tab: "runs" });
+    if (route.automationRunId) params.set("run", route.automationRunId);
+    return "/automations?" + params.toString();
+  }
   if (route.view === "config") {
     const panel = route.panel && VALID_CONFIG_PANELS.has(route.panel) ? route.panel : "appearance";
     const params = new URLSearchParams();

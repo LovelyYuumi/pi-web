@@ -72,29 +72,8 @@ export function ContextMeter({
     };
   }, [open]);
 
-  useEffect(() => {
-    return () => {
-      if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
-    };
-  }, []);
-
-  const clearHoverTimer = () => {
-    if (hoverTimerRef.current) {
-      window.clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = undefined;
-    }
-  };
-
-  const handleEnter = (event: PointerEvent) => {
-    if (event.pointerType === "touch") return;
-    clearHoverTimer();
-    setDisplay((current) => current === "pinned" ? current : "hover");
-  };
-
-  const handleLeave = () => {
-    clearHoverTimer();
-    hoverTimerRef.current = window.setTimeout(() => setDisplay((current) => current === "hover" ? "closed" : current), 160);
-  };
+  const cancelHoverClose = () => window.clearTimeout(hoverTimerRef.current);
+  useEffect(() => cancelHoverClose, []);
 
   const handleCompactClick = async () => {
     if (compactingManual || isStreaming || isCompacting) return;
@@ -117,19 +96,26 @@ export function ContextMeter({
           : "";
 
   return (
-    <div
-      ref={wrapRef}
-      class="ctx-meter-wrap"
-      onPointerEnter={handleEnter}
-      onPointerLeave={handleLeave}
-    >
+    <div ref={wrapRef} class="ctx-meter-wrap"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "touch") return;
+        cancelHoverClose();
+        setDisplay((current) => current === "pinned" ? current : "hover");
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "touch") return;
+        cancelHoverClose();
+        hoverTimerRef.current = window.setTimeout(() => {
+          setDisplay((current) => current === "hover" ? "closed" : current);
+        }, 160);
+      }}>
       <button
         type="button"
         class={`ctx-trigger ${open ? "is-open" : ""} ${ringTone}`}
         aria-expanded={open}
         aria-label={uiText("上下文窗口使用 {0}%", displayPercent)}
         onClick={() => {
-          clearHoverTimer();
+          cancelHoverClose();
           setDisplay((current) => current === "pinned" ? "closed" : "pinned");
         }}
         aria-description={
@@ -155,7 +141,7 @@ export function ContextMeter({
 
       {open ? (
         <div
-          class="ctx-popover"
+          class={display === "hover" ? "ctx-popover is-hover-preview" : "ctx-popover"}
           role="region"
           aria-label={uiText("上下文窗口详情")}
         >

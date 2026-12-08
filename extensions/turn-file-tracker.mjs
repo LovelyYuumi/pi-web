@@ -24,6 +24,7 @@ export const MAX_GIT_PRE_TOTAL_BYTES = 8 * 1024 * 1024;
 export const MAX_GIT_PRE_FILES = 200;
 export const GIT_TIMEOUT_MS = 1500;
 export const AUTHORIZED_ROOTS_FILE = "authorized-roots.json";
+export const ACP_FILE_CHANGES_ENTRY = "pi-studio:acp-file-changes";
 const MAX_ACP_FILE_CALLS = 200;
 const MAX_ACP_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 
@@ -629,6 +630,7 @@ export default function turnFileTracker(pi) {
 
   let gitCapturedForRun = false;
   const acpPending = new Map();
+  const acpHistory = new Map();
   let acpCapturedBytes = 0;
   let acpSeenCalls = 0;
   let acpCompletedCalls = 0;
@@ -636,6 +638,7 @@ export default function turnFileTracker(pi) {
   pi.on("agent_start", () => {
     gitCapturedForRun = false;
     acpPending.clear();
+    acpHistory.clear();
     acpCapturedBytes = 0;
     acpSeenCalls = 0;
   });
@@ -650,6 +653,23 @@ export default function turnFileTracker(pi) {
   pi.on("agent_end", () => {
     gitCapturedForRun = false;
     acpPending.clear();
+  });
+
+  pi.on("turn_end", () => {
+    const changes = [];
+    for (const { absPath, toolName, before, after } of acpHistory.values()) {
+      if (before.existed === after.existed &&
+        (before.sha256 && after.sha256 ? before.sha256 === after.sha256 :
+          before.size === after.size && before.mtimeMs === after.mtimeMs)) continue;
+      const kind = before.existed ? (after.existed ? "edited" : "deleted") : "created";
+      const text = kind === "created" ? after.contentBase64 : kind === "deleted" ? before.contentBase64 : null;
+      const isBinary = before.isBinary || after.isBinary;
+      const lines = text === null || isBinary ? undefined : Buffer.from(text, "base64").toString("utf8").match(/[^\n]*\n|[^\n]+$/g)?.length ?? 0;
+      changes.push({ absPath, toolName, kind, isBinary, tooLarge: before.tooLarge || after.tooLarge, lines });
+    }
+    acpHistory.clear();
+    // Keep branch-local metadata without putting file contents or revert snapshots into the JSONL.
+    if (changes.length) pi.appendEntry?.(ACP_FILE_CHANGES_ENTRY, changes);
   });
 
   pi.events.on("pi-studio:acp-file-call", ({ key, toolName, rawPath, cwd, status }) => {
@@ -683,6 +703,10 @@ export default function turnFileTracker(pi) {
       const sequence = String(++acpCompletedCalls).padStart(8, "0");
       const name = `acp-file-${completedAt}-${sequence}.json`;
       atomicWriteJson(join(snapDir, name), { ...pending, after, completedAt, runEpoch });
+      if (!/^(?:auth|mcp-auth)\.json$/i.test(basename(absPath))) {
+        const previous = acpHistory.get(absPath);
+        acpHistory.set(absPath, { ...pending, before: previous?.before ?? pending.before, after });
+      }
     } catch {
       // Tracking is best effort and must never interfere with tool execution.
     }

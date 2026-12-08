@@ -3,6 +3,7 @@ export const MAX_GIT_PRE_TOTAL_BYTES: number;
 export const MAX_GIT_PRE_FILES: number;
 export const GIT_TIMEOUT_MS: number;
 export const AUTHORIZED_ROOTS_FILE: string;
+export const ACP_FILE_CHANGES_ENTRY: string;
 
 export interface CapturedFileSnapshot {
   existed: boolean;

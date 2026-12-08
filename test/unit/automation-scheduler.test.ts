@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AutomationScheduler,
   cronMatchesParts,
@@ -43,6 +43,37 @@ afterEach(async () => {
 });
 
 describe("§7.1 Scheduled Automations Scheduler", () => {
+  it("runs a one-time task without a project and keeps its history across scheduler restarts", async () => {
+    const { stateDir, runtimes } = makeEnv();
+    const filePath = path.join(stateDir, "automations.json");
+    const scheduler = new AutomationScheduler({ filePath, runtimes });
+    schedulers.push(scheduler);
+    const runAt = Date.now() + 60_000;
+    const input = { name: "Weekly planning", projectId: "", prompt: "Draft a plan", cron: "", runAt };
+    expect(() => scheduler.createAutomation({ ...input, mode: "isolated-worktree" })).toThrow(/需要选择项目/);
+    expect(() => scheduler.createAutomation({ ...input, model: { provider: "qoder-acp", id: "qoder" } }))
+      .toThrow(/无人值守的工具权限/);
+    const task = scheduler.createAutomation({
+      ...input, model: { provider: "fake-openai", id: "fake-fast" }, thinkingLevel: "off"
+    });
+    expect(scheduler.evaluateTick(runAt - 1, true)).toEqual([]);
+    scheduler.evaluateTick(runAt);
+    await vi.waitFor(() => expect(scheduler.getOverview().runs[0]).toMatchObject({
+      projectId: "", status: "completed", scheduleSlot: `once:${runAt}`,
+      provider: "fake-openai", modelId: "fake-fast", thinkingLevel: "off",
+      reportMarkdown: expect.stringContaining("fake-fast")
+    }));
+    expect(scheduler.evaluateTick(runAt + 1000)).toEqual([]);
+    const reopened = new AutomationScheduler({ filePath, runtimes });
+    schedulers.push(reopened);
+    expect(reopened.getOverview().automations[0]).toMatchObject({
+      id: task.id, enabled: false, model: { provider: "fake-openai", id: "fake-fast" }, thinkingLevel: "off"
+    });
+    expect(reopened.evaluateTick(runAt + 60_000)).toEqual([]);
+    expect(() => reopened.updateAutomation(task.id, { thinkingLevel: "extreme" })).toThrow(/思考强度/);
+    expect(reopened.updateAutomation(task.id, { model: null, thinkingLevel: null }).model).toBeUndefined();
+  });
+
   it("parses 5-field cron expressions accurately across timezones and rejects invalid syntax", () => {
     const spec = parseCronExpression("30 9 * * 1-5");
     // 2026-12-07 is a Monday; 09:30 Asia/Shanghai == 01:30 UTC
@@ -59,6 +90,42 @@ describe("§7.1 Scheduled Automations Scheduler", () => {
 
     expect(() => parseCronExpression("invalid cron")).toThrow();
     expect(() => parseCronExpression("99 * * * *")).toThrow();
+  });
+
+  it("records one failure when a scheduled task's project is removed", async () => {
+    const { runtimes, project } = makeEnv();
+    const scheduler = new AutomationScheduler({ runtimes });
+    schedulers.push(scheduler);
+    const runAt = Date.now() + 60_000;
+    const task = scheduler.createAutomation({
+      name: "Review notes", prompt: "Review notes", projectId: project.projectId, cron: "", runAt
+    });
+    await runtimes.removeProject(project.projectId);
+    scheduler.evaluateTick(runAt);
+    expect(scheduler.getOverview().runs[0]).toMatchObject({
+      automationId: task.id, status: "failed", errorMessage: expect.stringContaining("主目录不可用")
+    });
+    expect(scheduler.getOverview().automations[0]).toMatchObject({ enabled: false, lastRunStatus: "failed" });
+    expect(scheduler.evaluateTick(runAt + 20_000)).toEqual([]);
+  });
+
+  it("rejects a virtual model before dispatching the prompt", async () => {
+    const { stateDir, runtimes } = makeEnv();
+    runtimes.options.agentDirOverride = stateDir;
+    fs.writeFileSync(path.join(stateDir, "models.json"), JSON.stringify({ providers: {
+      router: { api: "pi-virtual", models: [{ id: "router", name: "Virtual Router" }] }
+    } }));
+    const scheduler = new AutomationScheduler({ runtimes });
+    schedulers.push(scheduler);
+    const task = scheduler.createAutomation({
+      name: "Review notes", prompt: "Review notes", projectId: "", cron: "0 * * * *",
+      model: { provider: "router", id: "router" }
+    });
+    await scheduler.triggerRun(task.id, "manual");
+    await vi.waitFor(() => expect(scheduler.getOverview().runs[0]).toMatchObject({
+      status: "failed", errorMessage: expect.stringContaining("不支持无人值守的工具权限")
+    }));
+    expect(scheduler.getOverview().runs[0]?.reportMarkdown).toBeUndefined();
   });
 
   it("forbids unattended main-directory write mode, reconciles crashed runs on restart, deduplicates slots, and coalesces misfires", () => {

@@ -19,6 +19,14 @@ export function generatedImageAnswerLink(raw: string): Extract<AnswerLink, { typ
   if (isGeneratedImagePath(relative)) return { type: "file", path };
 }
 
+export function inlineFileAnswerLink(raw: string): Extract<AnswerLink, { type: "file" }> | undefined {
+  const image = generatedImageAnswerLink(raw);
+  if (image) return image;
+  const path = raw.trim();
+  if (!/^(?:\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(path) || !/\.[a-z0-9]{1,16}(?::\d+(?::\d+)?)?$/i.test(path)) return;
+  return workspaceAnswerLink(path.replaceAll("%", "%25").replaceAll("#", "%23"));
+}
+
 export function workspaceAnswerLink(raw: string): Extract<AnswerLink, { type: "file" }> | undefined {
   let href = raw.trim();
   if (!href || href.startsWith("#") || /^[\\/]{2}/.test(href) || DISALLOWED.test(href)) return;

@@ -20,12 +20,13 @@ interface SelectProps<Value extends string> {
   disabled?: boolean;
   triggerContent?: ComponentChildren;
   tooltip?: string;
+  describedBy?: string;
   align?: "start" | "end";
 }
 
 const supportsPopover = typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype;
 
-export function Select<Value extends string>({ id, label, value, options, onChange, className, disabled, triggerContent, tooltip, align = "start" }: SelectProps<Value>) {
+export function Select<Value extends string>({ id, label, value, options, onChange, className, disabled, triggerContent, tooltip, describedBy, align = "start" }: SelectProps<Value>) {
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const search = useRef({ prefix: "", time: 0 });
@@ -183,7 +184,8 @@ export function Select<Value extends string>({ id, label, value, options, onChan
     <>
       <button id={id} ref={trigger} type="button" role="combobox"
         class={className ? `studio-select ${className}` : "studio-select"}
-        data-tooltip={open ? undefined : tooltip} aria-label={label} aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
+        data-tooltip={open ? undefined : tooltip} aria-label={label} aria-describedby={describedBy}
+        aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? listId + "-" + active : undefined}
         disabled={disabled || !options.length} onKeyDown={handleKey}
         onClick={() => {

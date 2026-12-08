@@ -1,5 +1,5 @@
 import { uiText } from "../lib/i18n";
-import { SidebarActionMenu } from "./SidebarActionMenu";
+import { ActionMenu } from "./ActionMenu";
 
 export type SessionRowAction = "pin" | "unpin" | "export" | "clone" | "archive" | "delete";
 
@@ -16,7 +16,7 @@ export function SessionActionMenu({ title, pinned = false, onAction }: {
   onAction: (action: SessionRowAction) => Promise<void>;
 }) {
   const pinEntry: readonly [SessionRowAction, string] = pinned ? ["unpin", "取消置顶"] : ["pin", "置顶会话"];
-  return <SidebarActionMenu label={uiText("管理会话 {0}", title)} triggerClass="tree-session-menu"
+  return <ActionMenu label={uiText("管理会话 {0}", title)} triggerClass="tree-session-menu"
     entries={() => [pinEntry, ...actions].map(([action, label]) => ({
       label: uiText(label), onSelect: () => onAction(action), danger: action === "delete"
     }))} />;

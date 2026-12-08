@@ -132,6 +132,7 @@
 
 /* ---------- Signature Component: Work Trace (工作轨迹) ---------- */
 .wt-wrap {
+  --wt-bar-height: 2.375rem;
   margin-bottom: var(--space-4);
 }
 
@@ -153,7 +154,7 @@
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  min-height: 2.25rem;
+  min-height: var(--wt-bar-height);
   padding: var(--space-1-5) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -167,9 +168,31 @@
     background-color var(--dur-micro) var(--ease-standard);
 }
 
+.wt-wrap.is-open .wt-bar {
+  position: sticky;
+  inset-block-start: calc(-1 * var(--feed-top-inset));
+  z-index: 3;
+  background: var(--rail);
+}
+
+.wt-wrap.is-open .wt-bar:hover {
+  background: var(--surface);
+}
+
 .wt-bar:hover {
   border-color: var(--line-strong);
   background: var(--rail);
+}
+
+@media (pointer: coarse) {
+  .wt-bar {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .wt-bar:active,
+  .wt-wrap.is-open .wt-bar:active {
+    background: color-mix(in oklab, var(--accent) 14%, var(--rail));
+  }
 }
 
 .wt-bar:focus-visible {
@@ -184,7 +207,13 @@
   color: var(--ink);
   font-weight: var(--weight-medium);
   font-size: var(--text-sm);
-  flex: none;
+  min-inline-size: 0;
+}
+
+.wt-bar-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wt-chev {
@@ -220,8 +249,9 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-  flex-wrap: wrap;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .wt-stats b {
@@ -243,6 +273,12 @@
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
   flex: none;
+}
+
+.wt-bar-action {
+  flex: none;
+  color: var(--accent);
+  font-weight: var(--weight-medium);
 }
 
 /* Vertical timeline spine */
@@ -295,6 +331,20 @@
 .wt-step:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+}
+
+.wt-step[aria-expanded="true"] {
+  position: sticky;
+  inset-block-start: calc(var(--wt-bar-height) - var(--feed-top-inset));
+  z-index: 2;
+  background: var(--surface);
+}
+
+@container feed-stage (max-width: 520px) {
+  .wt-spark,
+  .wt-duration {
+    display: none;
+  }
 }
 
 .wt-step::before {
@@ -389,6 +439,13 @@
   border-radius: var(--radius-sm);
   background: var(--surface);
   font-size: var(--text-xs);
+}
+
+.wt-summary-detail {
+  margin-block: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-inline-start-color: var(--accent-line);
+  overflow-wrap: anywhere;
 }
 
 .wt-more-btn {

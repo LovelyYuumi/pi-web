@@ -4,8 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
+import { DEFAULT_RELEASE_API, STUDIO_RELEASES_URL, type UpdateCheckResult } from "../../src/cli/update.js";
 import { startPiWebServer } from "../../src/daemon.js";
 import { readControlToken, readDaemonInfo } from "../../src/server/state-files.js";
 
@@ -24,6 +25,80 @@ afterEach(async () => {
 });
 
 describe("Stale build detection, service restart lifecycle, image dedup, and live TPS", () => {
+  it("checks official releases once for multiple tabs and protects the browser installer", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-release-"));
+    const version = "99.1.0";
+    const asset = `${STUDIO_RELEASES_URL}/download/v${version}/pi-web-${version}.tgz`;
+    const check = vi.fn(async (currentVersion: string): Promise<UpdateCheckResult> => ({
+      status: "update_available", currentVersion, latestVersion: version,
+      release: { tagName: `v${version}`, version, htmlUrl: `${STUDIO_RELEASES_URL}/tag/v${version}`, tarballAssetUrl: asset }
+    }));
+    let finishInstall: (installed: boolean) => void = () => {};
+    const install = vi.fn((_url: string) => new Promise<boolean>((resolve) => { finishInstall = resolve; }));
+    let finishRestart = () => {};
+    const restart = vi.fn((_options: { handoffCode: string; projectId?: string }) =>
+      new Promise<void>((resolve) => { finishRestart = resolve; }));
+    const server = await startPiWebServer({
+      preferredPort: 0, strictPort: true, piBin: FAKE_PI, writeStateFiles: false,
+      agentDirOverride: path.join(tmp, "agent"), sessionDirOverride: path.join(tmp, "sessions"),
+      updateOverrides: { check, install }, onRequestRestart: restart
+    });
+    cleanups.push(async () => {
+      finishInstall(false);
+      finishRestart();
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+    const { projectId } = server.runtimes.registerProject(tmp);
+    const code = server.auth.mintHandoff(projectId).handoffCode;
+    const pair = await fetch(`${server.url}/api/auth/exchange`, {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: server.url }, body: JSON.stringify({ code })
+    });
+    const headers = { Cookie: pair.headers.get("set-cookie")!.split(";")[0]!, Origin: server.url, "Content-Type": "application/json" };
+    const { csrfToken } = await pair.json() as { csrfToken: string };
+    const mutationHeaders = { ...headers, "x-pi-web-csrf": csrfToken };
+    const endpoint = `${server.url}/api/service/update`;
+    expect((await fetch(endpoint)).status).toBe(401);
+    const checks = await Promise.all([fetch(endpoint, { headers }), fetch(endpoint, { headers })]);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledWith(expect.any(String), DEFAULT_RELEASE_API);
+    for (const response of checks) expect(await response.json()).toMatchObject({
+      state: "available", latestVersion: version, canInstall: true
+    });
+    const apply = (target: string, csrf = true) => fetch(endpoint, {
+      method: "POST", headers: { ...headers, ...(csrf ? { "x-pi-web-csrf": csrfToken } : {}) },
+      body: JSON.stringify({ version: target, projectId })
+    });
+    expect((await apply(version, false)).status).toBe(403);
+    expect((await apply("https://example.invalid/package.tgz")).status).toBe(409);
+
+    const runtime = await server.runtimes.openProjectDefaultSession(projectId);
+    await runtime.sendPrompt({ message: "hold [CONFIRM]" });
+    await vi.waitFor(() => expect(runtime.waitingInput).toBe(true));
+    expect((await apply(version)).status).toBe(409);
+    expect(install).not.toHaveBeenCalled();
+    runtime.respondExtensionDialog(runtime.getSnapshot().pendingDialogs[0]!.id, { confirmed: true });
+    await vi.waitFor(() => expect(runtime.getSnapshot().isStreaming).toBe(false));
+
+    const request = apply(version);
+    await vi.waitFor(() => expect(install).toHaveBeenCalledWith(asset));
+    expect((await apply(version)).status).toBe(409);
+    expect((await fetch(`${server.url}/api/service/restart`, {
+      method: "POST", headers: { ...headers, "x-pi-web-csrf": csrfToken }, body: JSON.stringify({ confirm: true })
+    })).status).toBe(409);
+    finishInstall(true);
+    const response = await request;
+    expect(response.status).toBe(200);
+    const result = await response.json() as { installedVersion: string; handoffCode: string };
+    expect(result.installedVersion).toBe(version);
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledWith({ handoffCode: result.handoffCode, projectId }));
+    expect((await fetch(`${server.url}/api/automations`, {
+      method: "POST", headers: mutationHeaders, body: JSON.stringify({ name: "No work after the restart handoff" })
+    })).status).toBe(503);
+    finishRestart();
+    expect((await apply(version)).status).toBe(409);
+  });
+
   it("reports staleBuild on mismatch and supports POST /api/service/restart confirmation & busy guard", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-stale-"));
     const proj = path.join(tmp, "proj");

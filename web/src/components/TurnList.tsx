@@ -4,6 +4,7 @@ import { uiText } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, TurnFileChangeSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
+import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import type { AnswerLink } from "../lib/answer-links";
@@ -18,8 +19,6 @@ interface TurnListProps {
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   sessionView: SessionViewStore;
   emptySlot?: ComponentChildren;
-  overviewSlot?: ComponentChildren;
-  hasExpandedOverview?: boolean;
   cancellingSubagentId?: string | null;
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
@@ -80,8 +79,6 @@ export function TurnList({
   projectFolders,
   sessionView,
   emptySlot,
-  overviewSlot,
-  hasExpandedOverview = false,
   cancellingSubagentId,
   onOpenFile,
   onOpenTurnDiff,
@@ -100,7 +97,6 @@ export function TurnList({
 }: TurnListProps) {
   const needsScrollFallback = typeof ResizeObserver === "undefined";
   const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
-  const wrapRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
   const startedUnderDeferThresholdRef = useRef(turns.length < 48);
@@ -162,7 +158,26 @@ export function TurnList({
   const jumpSeqRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
   const [showJumpBtn, setShowJumpBtn] = useState(false);
+  const [activeTurnId, setActiveTurnId] = useState("");
   const [highlightedTurnId, setHighlightedTurnId] = useState<string>("");
+
+  const syncActiveTurn = useCallback((scroller: HTMLElement, nearBottom = nearBottomRef.current) => {
+    const cards = scroller.firstElementChild?.children;
+    if (!cards || cards.length < 2) return;
+    let high = cards.length - 1;
+    if (!nearBottom) {
+      const readingLine = scroller.getBoundingClientRect().top + Math.min(180, scroller.clientHeight * 0.35);
+      let low = 0;
+      // Cards are ordered vertically. A binary search avoids measuring the entire history on scroll.
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        if (cards[mid]!.getBoundingClientRect().top <= readingLine) low = mid;
+        else high = mid - 1;
+      }
+    }
+    const id = (cards[high] as HTMLElement).dataset.turnId;
+    if (id) setActiveTurnId(id);
+  }, []);
 
   const syncScrollBottom = useCallback((el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
@@ -171,7 +186,40 @@ export function TurnList({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight
     };
-  }, []);
+    syncActiveTurn(el, true);
+  }, [syncActiveTurn]);
+
+  const preserveTracePosition = useCallback((anchor: HTMLElement, change: () => void) => {
+    const scroller = scrollRef.current;
+    if (!scroller || !scroller.contains(anchor)) {
+      change();
+      return;
+    }
+
+    jumpSeqRef.current++;
+    programmaticScrollRef.current = false;
+    userScrolledUpRef.current = true;
+    sendPinUntilRef.current = 0;
+    const topBefore = anchor.getBoundingClientRect().top;
+    const overflowAnchor = scroller.style.overflowAnchor;
+    scroller.style.overflowAnchor = "none";
+    try {
+      flushSync(change);
+      scroller.scrollTop += anchor.getBoundingClientRect().top - topBefore;
+    } finally {
+      scroller.style.overflowAnchor = overflowAnchor;
+    }
+
+    const distance = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    nearBottomRef.current = distance <= 72;
+    prevMetricsRef.current = {
+      scrollTop: scroller.scrollTop,
+      scrollHeight: scroller.scrollHeight,
+      clientHeight: scroller.clientHeight
+    };
+    setShowJumpBtn(!nearBottomRef.current);
+    syncActiveTurn(scroller);
+  }, [syncActiveTurn]);
 
   const checkNearBottom = () => {
     const el = scrollRef.current;
@@ -198,6 +246,7 @@ export function TurnList({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight
     };
+    syncActiveTurn(el);
   };
 
   useLayoutEffect(() => {
@@ -207,6 +256,7 @@ export function TurnList({
     userScrolledUpRef.current = false;
     sendPinUntilRef.current = 0;
     setShowJumpBtn(false);
+    setActiveTurnId("");
     setHighlightedTurnId("");
     const el = scrollRef.current;
     if (el) {
@@ -347,6 +397,7 @@ export function TurnList({
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottomRef.current = distance <= 72;
     setShowJumpBtn(!nearBottomRef.current);
+    setActiveTurnId(turnId);
 
     setHighlightedTurnId(turnId);
     if (highlightTimerRef.current !== null) {
@@ -374,7 +425,7 @@ export function TurnList({
       const target = e.target as HTMLElement | null;
       if (target?.closest("input, textarea, [contenteditable='true'], .terminal-host, dialog[open]")) return;
       const el = scrollRef.current;
-      if (!el) return;
+      if (!el?.getClientRects().length) return;
       const anchorY = el.getBoundingClientRect().top + 96;
       const cards = Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]"));
       if (cards.length === 0) return;
@@ -401,15 +452,16 @@ export function TurnList({
   };
 
   const deferCutoff = Math.max(0, turns.length - 6);
+  const hasRail = turns.length >= 2;
   const [emptyPromptBefore = "", emptyPromptAfter = ""] = uiText("在 {0} 中，想做点什么？", "\u0000").split("\u0000");
 
   return (
-    <div
-      ref={wrapRef}
-      class={`feed-wrap ${hasExpandedOverview ? "has-overview-card" : ""}`}
-    >
-      {overviewSlot}
-
+    <div class={hasRail ? "feed-wrap has-conv-rail" : "feed-wrap"}>
+      {hasRail ? (
+        <ConversationRail key={sessionKey} sessionView={sessionView}
+          activeTurnId={turns.some((turn) => turn.id === activeTurnId) ? activeTurnId : lastTurn?.id ?? ""}
+          onJumpToTurn={jumpToTurn} />
+      ) : null}
       <div
         ref={scrollRef}
         class={`feed-scroll ${turns.length ? "" : "is-empty"}`}
@@ -464,6 +516,7 @@ export function TurnList({
                 highlighted={turn.id === highlightedTurnId}
                 cancellingSubagentId={cancellingSubagentId}
                 onOpenFile={onOpenFile}
+                preserveTracePosition={preserveTracePosition}
                 onOpenTurnDiff={onOpenTurnDiff}
                 onReviewTurn={onReviewTurn}
                 onTurnFilesReverted={onTurnFilesReverted}

@@ -26,6 +26,7 @@ import { redactExportSecrets } from "@shared/export-redact";
 import { PromptTag } from "./PromptTag";
 
 interface TurnItemProps {
+  preserveTracePosition: (anchor: HTMLElement, change: () => void) => void;
   cwd: string;
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   sessionKey: string;
@@ -161,6 +162,7 @@ export const TurnItem = memo(function TurnItem({
   deferOffscreen,
   highlighted = false,
   cancellingSubagentId,
+  preserveTracePosition,
   onOpenFile,
   onOpenTurnDiff,
   onReviewTurn,
@@ -563,7 +565,7 @@ export const TurnItem = memo(function TurnItem({
         </div>
       ) : (
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}
-          liveStatus={part.liveStatus} onOpenFile={onOpenFile} />
+          liveStatus={part.liveStatus} onOpenFile={onOpenFile} preservePosition={preserveTracePosition} />
       ))}
 
       {turn.subagentRuns?.length ? (

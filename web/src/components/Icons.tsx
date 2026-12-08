@@ -35,6 +35,23 @@ export function PanelRightIcon({ size = 16, class: cls }: IconProps) {
   );
 }
 
+export function SessionSummaryIcon({ size = 16, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.25" />
+      <path d="M5.1 5.8h5.8M5.1 8h5.8m-5.8 2.2h3.6" />
+    </svg>
+  );
+}
+
+export function QueueIcon({ size = 16, class: cls }: IconProps) {
+  return (
+    <svg {...svgBase(size, cls)}>
+      <path d="M2.5 3.6h10.7M2.5 7h7.2m-7.2 3.4h3.4m2.4 1.6h5.2m-2-2 2 2-2 2" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ size = 15, class: cls }: IconProps) {
   return (
     <svg aria-hidden="true" {...svgBase(size, cls)}>
@@ -58,6 +75,12 @@ export function FolderPlusIcon({ size = 15, class: cls }: IconProps) {
       <path d="M8 7v3.4M6.3 8.7h3.4" />
     </svg>
   );
+}
+
+export function ProjectDisclosureIcon({ size = 14, class: cls, collapse = false }: IconProps & { collapse?: boolean }) {
+  return <svg class={cls} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d={collapse ? "m4.5 3 3.5 3.5L11.5 3m-7 10L8 9.5l3.5 3.5" : "M4.5 6 8 2.5 11.5 6m-7 4L8 13.5l3.5-3.5"} />
+  </svg>;
 }
 
 export function ChevronDownIcon({ size = 14, class: cls }: IconProps) {

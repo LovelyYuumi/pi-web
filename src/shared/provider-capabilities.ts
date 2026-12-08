@@ -33,7 +33,9 @@ export function isToolListStrictlyReadOnly(tools: readonly string[]): boolean {
  * hook so `permission-guard.mjs` and `plan-mode.mjs` can enforce tool-level read-only constraints.
  * External ACP providers execute tools inside their own ACP daemon/transport and return `false`.
  */
-export function supportsPiToolGuard(provider: string | undefined): boolean {
+export function supportsPiToolGuard(provider: string | undefined, api?: string): boolean {
+  // Pi resolves virtual models to a physical provider only when it sends the request.
+  if (api === "pi-virtual") return false;
   if (!provider || typeof provider !== "string") return true;
   const normalized = provider.trim().toLowerCase();
   if (!normalized) return true;

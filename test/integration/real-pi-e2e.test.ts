@@ -243,6 +243,26 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   }));
   const copy = await server.runtimes.cloneSession(projectId, server.runtimes.getProjects()[0]!.defaultFolderId, chat.currentSessionId);
   expect(copy.getSnapshot().turns[0]?.generatedImages).toEqual([artifact]);
+  const archivedChange = copy.getSnapshot().turns[2]?.fileChanges?.[0];
+  expect(archivedChange).toMatchObject({ path: "design.md", kind: "created", added: 2, revertible: false });
+  expect(copy.getSnapshot().sessionFileChanges?.map((change) => change.path)).toEqual(["design.md"]);
+  expect(await copy.getTurnFileDiff(copy.getSnapshot().turns[2]!.id, "design.md")).toMatchObject({
+    path: "design.md", added: 2, revertible: false
+  });
+
+  expect((await chat.sendPrompt({ message: "Test Qoder session blocked" })).disposition).toBe("started");
+  await vi.waitFor(() => expect(chat.getSnapshot().turns.at(-1)).toMatchObject({
+    status: "error",
+    assistantText: "Fixture answer before the block.",
+    errorMessage: "Qoder 拦截了本轮请求（406）。请新建会话后继续。"
+  }));
+  expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-blocked-request-id");
+
+  expect((await chat.sendPrompt({ message: "Test Qoder unknown error" })).disposition).toBe("started");
+  await vi.waitFor(() => expect(chat.getSnapshot().turns.at(-1)).toMatchObject({
+    status: "error", errorMessage: "Qoder rejected the ACP request: session/prompt."
+  }));
+  expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-error");
 }, 30_000);
 
 describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {

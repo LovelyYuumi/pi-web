@@ -1,7 +1,7 @@
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -691,7 +691,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.treeBranchCount = Math.max(1, leaves);
     }
 
-    return this.aggregator.syncBranchEntries(safeEntries, safeLeaf);
+    return this.aggregator.syncBranchEntries(safeEntries, safeLeaf, (data) => {
+      const { absPath, toolName, kind } = data;
+      if (typeof absPath !== "string" || !isAbsolute(absPath) || isBlockedSecretFile(absPath)) return;
+      if ((toolName !== "write" && toolName !== "edit") || (kind !== "created" && kind !== "edited" && kind !== "deleted")) return;
+      const target = this.turnFiles.confineAuthorizedPath(absPath);
+      if (!target || isBlockedSecretFile(target.absPath)) return;
+      const lines = typeof data.lines === "number" && Number.isSafeInteger(data.lines) && data.lines >= 0 ? data.lines : undefined;
+      return {
+        path: target.displayPath, folderId: target.folderId, relPath: target.relPath, kind, source: toolName,
+        added: kind === "created" ? lines ?? 0 : 0, removed: kind === "deleted" ? lines ?? 0 : 0,
+        isBinary: data.isBinary === true, tooLarge: data.tooLarge === true, statsUnavailable: lines === undefined,
+        revertible: false
+      };
+    });
   }
 
   getTurnUpdate(turnId: string, seq: number): Extract<WsServerMessage, { type: "turn_upsert" }> | undefined {
@@ -838,7 +851,27 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         }
       }
 
-      if (turn.fileChanges !== undefined) continue;
+      if (turn.fileChanges !== undefined) {
+        if (this.turnFiles.getTurnSummaries(turn.id) === undefined) {
+          for (const item of turn.fileChanges) {
+            if (item.external) continue;
+            const target = this.turnFiles.confineAuthorizedPath(item.path,
+              item.folderId && item.relPath ? { folderId: item.folderId, relPath: item.relPath } : undefined);
+            if (!target) continue;
+            const previous = histByKey.get(target.canonicalKey);
+            const seenTurnIds = previous?.seenTurnIds ?? new Set<string>();
+            seenTurnIds.add(turn.id);
+            histByKey.set(target.canonicalKey, {
+              orderIdx: i, seenTurnIds,
+              summary: {
+                ...item, latestTurnId: turn.id, turnCount: seenTurnIds.size,
+                ...(previous ? { added: 0, removed: 0, statsUnavailable: true } : {})
+              }
+            });
+          }
+        }
+        continue;
+      }
       for (const call of turn.toolCalls) {
         if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) continue;
         const target = this.turnFiles.confineAuthorizedPath(call.fileChange.groupPath ?? call.filePath);
@@ -956,7 +989,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     for (let i = turns.length - 1; i >= 0; i--) {
       const turn = turns[i]!;
-      const hasMatch = turn.toolCalls.some((call) => {
+      const hasMatch = turn.fileChanges?.some((item) => !item.external &&
+        this.turnFiles.confineAuthorizedPath(item.path)?.canonicalKey === target.canonicalKey) || turn.toolCalls.some((call) => {
         if (!call.fileChange || !call.filePath || call.status !== "completed" || call.isError) return false;
         const resolved = this.turnFiles.confineAuthorizedPath(call.fileChange.groupPath ?? call.filePath);
         return resolved?.canonicalKey === target.canonicalKey;
@@ -997,7 +1031,19 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
     }
     const preview = this.aggregator.getHistoricalFilePreview(turnId, target.absPath, this.cwd, verifiedTarget);
-    if (!preview) return null;
+    if (!preview) {
+      const recorded = this.aggregator.getTurnById(turnId)?.fileChanges?.find((item) => !item.external &&
+        this.turnFiles.confineAuthorizedPath(item.path)?.canonicalKey === target.canonicalKey);
+      if (!recorded) return null;
+      return {
+        turnId, path: target.displayPath, folderId: recorded.folderId, relPath: recorded.relPath,
+        kind: recorded.kind, source: recorded.source, added: recorded.added, removed: recorded.removed,
+        isBinary: recorded.isBinary ?? false, tooLarge: recorded.tooLarge,
+        isGitRepo: await this.turnFiles.checkFolderIsGitRepo(target.folderRoot), diff: "",
+        revertible: false, reverted: recorded.reverted ?? false,
+        note: "本轮保留了文件变更摘要。可打开源文件查看当前内容。"
+      };
+    }
 
     const isGitRepo = await this.turnFiles.checkFolderIsGitRepo(target.folderRoot);
     let diff = "";

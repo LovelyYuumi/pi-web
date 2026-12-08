@@ -49,6 +49,7 @@ import { handleGitRoute } from "./git-routes.js";
 import { handleWorktreeRoute } from "./worktree-routes.js";
 import { ConfigWatcher, type ConfigWatchEvent } from "./config-watcher.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
+import { StudioUpdate, type StudioUpdateOptions } from "./studio-update.js";
 import { isExternalEditorId, openFileInEditor, resolveEditorBinary } from "../platform/editor-ui.js";
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
@@ -85,6 +86,7 @@ import { WorkspaceFileIndex } from "./workspace-file-index.js";
 import { isAllowedHost, isAllowedOrigin, PiWebWsServer } from "./ws-server.js";
 
 const MAX_JSON_BODY_BYTES = 12 * 1024 * 1024; // Allow base64 image attachments up to ~8MB
+const UPDATE_IN_PROGRESS = "Pi Studio 正在安装更新。";
 const MAX_PREVIEW_ASSET_BYTES = 32 * 1024 * 1024;
 const PREVIEW_SESSION_TTL_MS = 30 * 60 * 1000;
 const MAX_PREVIEW_SESSIONS = 64;
@@ -128,6 +130,7 @@ export interface HttpServerOptions {
   startedAt: string;
   buildId?: string;
   getCurrentBuildId?: () => string;
+  updateOverrides?: Pick<StudioUpdateOptions, "check" | "install">;
   piBin: string;
   piVersion: string;
   piWarning?: string;
@@ -202,6 +205,8 @@ export class PiWebHttpServer {
   private readonly configWatcher: ConfigWatcher;
   private readonly fileIndex: WorkspaceFileIndex;
   private readonly automations: AutomationScheduler;
+  private pendingMutations = 0;
+  private restartPending = false;
   private readonly unsubscribeProjectFolders: () => void;
   private configRevision = 0;
   private readonly previewSessions = new Map<
@@ -210,11 +215,15 @@ export class PiWebHttpServer {
     | { kind: "external"; baseDir: string; expiresAt: number }
   >();
   private readonly startupBuildId: string;
+  private readonly studioUpdate: StudioUpdate;
 
   constructor(options: HttpServerOptions) {
     this.options = options;
     this.webDistDir = options.webDistDir || defaultWebDistDir();
     this.startupBuildId = options.buildId || computeServerBuildId();
+    this.studioUpdate = new StudioUpdate({
+      offline: Boolean(options.offline), canRestart: Boolean(options.onRequestRestart), ...options.updateOverrides
+    });
     this.providerAuth =
       options.providerAuth ??
       new ProviderAuthManager({
@@ -279,6 +288,7 @@ export class PiWebHttpServer {
     this.automations = new AutomationScheduler({
       filePath: options.stateDir ? join(options.stateDir, "automations.json") : undefined,
       runtimes: options.runtimes,
+      canStartRun: () => !this.restartPending,
       onChanged: () => {
         this.wsServer.broadcast({ type: "automations_updated" });
       }
@@ -409,6 +419,24 @@ export class PiWebHttpServer {
     return [...this.options.runtimes.getBusySummaries(), ...this.automations.getActiveBusySummaries()];
   }
 
+  private reserveRestart(res: ServerResponse, projectId?: string, piBin?: string, force = false): string | undefined {
+    const restart = this.options.onRequestRestart;
+    if (!restart || this.restartPending ||
+      (!force && (this.pendingMutations > 1 || this.getAllBusySummaries().length))) return undefined;
+    // Prevent work admission between the final idle check and flushing the handoff.
+    this.restartPending = true;
+    const handoffCode = crypto.randomBytes(24).toString("base64url");
+    res.once("finish", () => {
+      void restart({ handoffCode, projectId, ...(piBin ? { piBin } : {}) })
+        .catch(() => {})
+        .finally(() => { this.restartPending = false; });
+    });
+    res.once("close", () => {
+      if (!res.writableFinished) this.restartPending = false;
+    });
+    return handoffCode;
+  }
+
   private getStatusPayload(): DaemonStatusPayload {
     const build = this.checkBuildStatus();
     const managedPath = this.options.stateDir ? getManagedPiBinaryPath(this.options.stateDir) : undefined;
@@ -448,6 +476,7 @@ export class PiWebHttpServer {
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let countedMutation = false;
     try {
       const hostHeader = req.headers.host;
       if (!isAllowedHost(hostHeader, this.boundPort)) {
@@ -458,6 +487,14 @@ export class PiWebHttpServer {
       const url = new URL(req.url || "/", this.baseUrl);
       const path = url.pathname;
       const method = (req.method || "GET").toUpperCase();
+      if ((path.startsWith("/api/") || path.startsWith("/internal/")) && method !== "GET" && method !== "HEAD") {
+        if (this.restartPending) {
+          sendJson(res, 503, { error: "后台服务正在重启，请稍后重试。" });
+          return;
+        }
+        countedMutation = true;
+        this.pendingMutations++;
+      }
 
       if (path.startsWith("/internal/")) {
         await this.handleInternal(req, res, path, method);
@@ -482,6 +519,8 @@ export class PiWebHttpServer {
       }
       const msg = err instanceof Error ? err.message : "服务器内部错误";
       sendJson(res, 500, { error: msg });
+    } finally {
+      if (countedMutation) this.pendingMutations--;
     }
   }
 
@@ -543,6 +582,10 @@ export class PiWebHttpServer {
 
     if (method === "POST" && path === "/internal/shutdown") {
       const body = await readJsonBody(req);
+      if (this.studioUpdate.installing) {
+        sendJson(res, 409, { error: UPDATE_IN_PROGRESS });
+        return;
+      }
       const force = Boolean(body.force);
       const busy = this.getAllBusySummaries();
       if (busy.length > 0 && !force) {
@@ -649,6 +692,42 @@ export class PiWebHttpServer {
 
     if (path === "/api/service/status" && method === "GET") {
       sendJson(res, 200, this.getStatusPayload());
+      return;
+    }
+
+    if (path === "/api/service/update" && method === "GET") {
+      sendJson(res, 200, await this.studioUpdate.status(url.searchParams.get("refresh") === "1"));
+      return;
+    }
+
+    if (path === "/api/service/update" && method === "POST") {
+      const body = await readJsonBody(req);
+      const update = await this.studioUpdate.status(true);
+      if (this.studioUpdate.installing) {
+        sendJson(res, 409, { error: UPDATE_IN_PROGRESS });
+        return;
+      }
+      const restart = this.options.onRequestRestart;
+      if (!update.canInstall || this.studioUpdate.installedVersion || !restart || body.version !== update.latestVersion || !update.latestVersion) {
+        sendJson(res, 409, { error: "此版本当前无法在网页安装，请重新检查更新。" });
+        return;
+      }
+      if (this.getAllBusySummaries().length) {
+        sendJson(res, 409, { error: "请等运行中或等待确认的任务结束后，再安装更新。" });
+        return;
+      }
+      this.studioUpdate.installing = true;
+      try {
+        if (!await this.studioUpdate.apply(update.latestVersion)) {
+          sendJson(res, 502, { error: "安装 Pi Studio 更新失败。可在终端运行 piw update 查看详情。" });
+          return;
+        }
+        const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
+        const handoffCode = this.reserveRestart(res, projectId);
+        sendJson(res, 200, { installedVersion: update.latestVersion, handoffCode });
+      } finally {
+        this.studioUpdate.installing = false;
+      }
       return;
     }
 
@@ -775,6 +854,10 @@ export class PiWebHttpServer {
 
     if (path === "/api/service/stop" && method === "POST") {
       const body = await readJsonBody(req);
+      if (this.studioUpdate.installing) {
+        sendJson(res, 409, { error: UPDATE_IN_PROGRESS });
+        return;
+      }
       const confirmStop = Boolean(body.confirm);
       const busy = this.getAllBusySummaries();
       if (!confirmStop) {
@@ -797,6 +880,10 @@ export class PiWebHttpServer {
 
     if (path === "/api/service/restart" && method === "POST") {
       const body = await readJsonBody(req);
+      if (this.studioUpdate.installing) {
+        sendJson(res, 409, { error: UPDATE_IN_PROGRESS });
+        return;
+      }
       const confirmRestart = Boolean(body.confirm);
       const busy = this.getAllBusySummaries();
       if (!confirmRestart) {
@@ -817,12 +904,12 @@ export class PiWebHttpServer {
         return;
       }
       const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
-      const handoffCode = crypto.randomBytes(24).toString("base64url");
-      const restartHandler = this.options.onRequestRestart;
+      const handoffCode = this.reserveRestart(res, projectId, undefined, Boolean(body.force));
+      if (!handoffCode) {
+        sendJson(res, 409, { error: "当前仍有运行中或等待确认的会话任务", busySessions: busy });
+        return;
+      }
       sendJson(res, 200, { restarting: true, handoffCode, url: this.baseUrl });
-      setTimeout(() => {
-        void restartHandler({ handoffCode, projectId });
-      }, 40).unref();
       return;
     }
 
@@ -853,20 +940,14 @@ export class PiWebHttpServer {
       const installed = await installManagedPiBinary(stateDir, { offline: this.options.offline });
       if (wantsRestart && this.options.onRequestRestart) {
         const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
-        const handoffCode = crypto.randomBytes(24).toString("base64url");
-        const restartHandler = this.options.onRequestRestart;
-        sendJson(res, 200, {
-          installed: true,
-          piVersion: installed.version,
-          piBin: installed.path,
-          restarting: true,
-          handoffCode,
-          url: this.baseUrl
-        });
-        setTimeout(() => {
-          void restartHandler({ handoffCode, projectId, piBin: installed.path });
-        }, 40).unref();
-        return;
+        const handoffCode = this.reserveRestart(res, projectId, installed.path, force);
+        if (handoffCode) {
+          sendJson(res, 200, {
+            installed: true, piVersion: installed.version, piBin: installed.path,
+            restarting: true, handoffCode, url: this.baseUrl
+          });
+          return;
+        }
       }
       sendJson(res, 200, {
         installed: true,
@@ -1719,6 +1800,32 @@ export class PiWebHttpServer {
       const token = this.issuePreviewToken(projectId, folderRec.folder.folderId);
       const encodedRel = normalizedRel.split("/").map((seg) => encodeURIComponent(seg)).join("/");
       sendJson(res, 200, { url: `/preview/${token}/${encodedRel}` });
+      return;
+    }
+
+    if (path === "/api/external-file/reveal" && method === "POST") {
+      const body = await readJsonBody(req);
+      const targetPath = typeof body.path === "string" ? body.path : "";
+      try {
+        const { targetReal } = resolveExternalFilePath(targetPath);
+        if (!statSync(targetReal).isFile()) {
+          sendJson(res, 400, { error: "只能定位常规文件。" });
+          return;
+        }
+        const outcome = await revealInFileManager(targetReal, process.platform, "select");
+        if (outcome === "selection-requested" || outcome === "folder-opened") {
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        sendJson(res, 502, { error: "无法在文件管理器中打开此文件。" });
+      } catch (err) {
+        if (err instanceof ForbiddenPathError) throw err;
+        if (err instanceof FileNotFoundError) {
+          sendJson(res, 404, { error: err.message });
+        } else {
+          sendJson(res, 502, { error: "无法在文件管理器中打开此文件。" });
+        }
+      }
       return;
     }
 

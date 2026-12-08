@@ -414,7 +414,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "从回复下方的文件变更卡片点「审查」，查看本轮文件和增删。只有一个文件时，点文件名可直接打开源码。",
-              "点击顶栏的「会话摘要」图标，查看轮数、文件变更和文件列表，也可进入项目文件或终端。再次点击可收起。",
+              "点击顶栏的「会话摘要」图标查看轮数和文件变更。工作台关闭时，摘要固定在正文右侧或窄窗口的正文上方，再点图标即可收起。打开工作台会暂时隐藏固定摘要。分栏时可以点图标临时查看，点击外部或移出焦点就会收起。关闭工作台后，摘要恢复打开前的固定状态。",
+              "点击工作台右上角的「最大化工作台」展开审查区。桌面上的项目侧栏仍可使用，再次点击可还原分栏。",
               "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
               "可对差异逐行批注。在 Git 工作区核对变更后，再暂存文件或差异块并提交。"
             ],
@@ -940,7 +941,8 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             ],
             "steps": [
               "Select Review on the file changes card under a reply to see the files and line changes in that turn. When the card has one file, click its name to open the source directly.",
-              "Open Session summary in the top bar to see the turn count and changed files, or to open the project files or terminal.",
+              "Select Session summary in the top bar to see the turn count and changed files. With the workbench closed, the summary stays pinned beside the conversation, or above it in a narrow window. Select the icon again to close it. Opening the workbench hides the pinned summary. In split view, select the icon for a temporary preview that closes when you click or move focus outside it. Closing the workbench restores the previous pinned state.",
+              "Select Maximize workbench to expand the review area. The desktop project sidebar remains available. Select Restore workbench split to bring the conversation back beside the workbench.",
               "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
               "Comment on lines in the diff. In Git workspace, inspect the changes before staging files or hunks and committing."
             ],

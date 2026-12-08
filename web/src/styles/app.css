@@ -113,7 +113,7 @@ textarea.clean-input:focus-visible {
 }
 
 .app-shell.workbench-open.workbench-maximized {
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
 }
 
 .app-shell.sidebar-collapsed.workbench-open.workbench-maximized {

@@ -89,6 +89,7 @@ import {
   PlusIcon,
   RefreshIcon,
   RestorePaneIcon,
+  SidebarIcon,
   ShieldIcon,
   FolderTreeIcon,
   StarIcon,
@@ -172,6 +173,8 @@ interface WorkbenchPaneProps {
   reviewDisabled?: boolean;
   maximized?: boolean;
   canMaximize?: boolean;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
   onToggleMaximize?: () => void;
   onClosePane: () => void;
   onDirtyStateChange?: (dirty: boolean) => void;
@@ -525,6 +528,8 @@ export function WorkbenchPane({
   reviewDisabled = false,
   maximized = false,
   canMaximize = false,
+  sidebarOpen = false,
+  onToggleSidebar,
   onToggleMaximize,
   onClosePane,
   onDirtyStateChange,
@@ -2010,6 +2015,14 @@ export function WorkbenchPane({
   return (
     <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
       <div class="wb-tab-bar">
+        {onToggleSidebar ? (
+          <button type="button" class="wb-pane-action" onClick={onToggleSidebar}
+            aria-controls="workspace-navigation" aria-expanded={sidebarOpen}
+            aria-label={uiText(sidebarOpen ? "收起项目与会话栏" : "展开项目与会话栏")}
+            data-tooltip={uiText(sidebarOpen ? "收起项目与会话栏" : "展开项目与会话栏")}>
+            <SidebarIcon size={16} />
+          </button>
+        ) : null}
         <div class="wb-tabs-scroll" role="tablist" aria-label={uiText("工作台")}>
           {PINNED_TABS.map((tab) => {
             const isActive = activeTab.id === tab.id;

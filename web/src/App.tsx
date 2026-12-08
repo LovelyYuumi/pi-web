@@ -1,7 +1,7 @@
 import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import { useSyncExternalStore } from "preact/compat";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { sessionUiStateId } from "@shared/types";
 import type {
   ConfigScope,
@@ -59,7 +59,7 @@ import {
   type TuiSubTab,
   type WorkbenchRouteTab
 } from "./lib/url-route";
-import { SessionOverviewCard } from "./components/SessionOverviewCard";
+import { SessionOverviewCard, SessionOverviewPreview, SessionOverviewToggle } from "./components/SessionOverviewCard";
 import { Sidebar } from "./components/Sidebar";
 import { StudioVersion } from "./components/StudioVersion";
 import { ImageLightbox } from "./components/ImageLightbox";
@@ -315,12 +315,16 @@ export function App() {
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionView] = useState(() => new SessionViewStore());
   const snapshot = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace);
+  const summaryPanelId = useId();
+  const [pinnedSummaryOpen, setPinnedSummaryOpen] = useState(false);
+  const workbenchOpenedFromSummary = useRef(false);
+  useLayoutEffect(() => { setPinnedSummaryOpen(false); }, [snapshot?.sessionKey]);
   const setSnapshot = sessionView.setSnapshot;
   useLayoutEffect(() => () => sessionView.dispose(), [sessionView]);
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
   const {
     sidebarIsDrawer, phoneLayout, sidebarOpen, setSidebarOpen, closeDrawer,
-    workbenchOpen, setWorkbenchOpen
+    workbenchOpen, setWorkbenchOpen, workbenchOverlaysChat
   } = useWorkspaceLayout();
   const [workbenchWidth, setWorkbenchWidth] = useState<number>(() => readStoredWorkbenchWidth());
   const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
@@ -743,21 +747,37 @@ export function App() {
   const toggleWorkbenchMaximize = useCallback(() => {
     if (phoneLayout || workspaceView !== "chat") return;
     if (!workbenchOpen) {
-      setWorkbenchOpen(true);
+      setWorkbenchOpen(true, { preserveSidebarDrawer: true });
       setWorkbenchMaximized(true);
       return;
     }
     setWorkbenchMaximized((v) => !v);
-    if (sidebarIsDrawer) closeDrawer();
-  }, [phoneLayout, workspaceView, workbenchOpen, setWorkbenchOpen, sidebarIsDrawer, closeDrawer]);
+  }, [phoneLayout, workspaceView, workbenchOpen, setWorkbenchOpen]);
+
+  const toggleSidebar = useCallback(() => {
+    if (workbenchMaximized && sidebarOpen && !sidebarIsDrawer &&
+        shellRef.current?.querySelector("#workspace-navigation")?.contains(document.activeElement)) {
+      shellRef.current?.querySelector<HTMLButtonElement>(".workbench-pane [aria-controls='workspace-navigation']")
+        ?.focus({ preventScroll: true });
+    }
+    setSidebarOpen((open) => !open);
+  }, [workbenchMaximized, sidebarOpen, sidebarIsDrawer, setSidebarOpen]);
 
   const phoneWorkbenchShown = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const shown = phoneLayout && workbenchOpen;
-    if (shown !== phoneWorkbenchShown.current) {
-      const selector = shown ? ".wb-pane-close" : "[aria-controls='workspace-workbench']";
-      shellRef.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+    let focusTarget: string | undefined;
+    if (workbenchOpenedFromSummary.current) {
+      if (workbenchOpen) {
+        focusTarget = ".wb-pane-close";
+      } else {
+        workbenchOpenedFromSummary.current = false;
+        if (document.activeElement === document.body) focusTarget = ".header-summary-trigger";
+      }
+    } else if (shown !== phoneWorkbenchShown.current) {
+      focusTarget = shown ? ".wb-pane-close" : "[aria-controls='workspace-workbench']";
     }
+    if (focusTarget) shellRef.current?.querySelector<HTMLElement>(focusTarget)?.focus({ preventScroll: true });
     phoneWorkbenchShown.current = shown;
   }, [phoneLayout, workbenchOpen]);
 
@@ -785,7 +805,7 @@ export function App() {
       if (action === "command_palette") {
         setCommandPaletteOpen((v) => !v);
       } else if (action === "toggle_sidebar") {
-        setSidebarOpen((prev) => !prev);
+        toggleSidebar();
       } else if (action === "toggle_workbench") {
         if (!workbenchOpen || confirmDiscardWorkbenchEdits()) setWorkbenchOpen(!workbenchOpen);
       } else if (action === "maximize_workbench") {
@@ -820,7 +840,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, setSidebarOpen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel, closeConfigPanel]);
+  }, [phoneLayout, setWorkbenchOpen, toggleSidebar, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, projects, osDark, workspaceView, configPanel, closeConfigPanel]);
 
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
@@ -2650,7 +2670,7 @@ export function App() {
         automationsOpen={automationsOpen}
         activeAutomationRuns={activeAutomationRuns}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+        onToggleSidebar={toggleSidebar}
         onCloseMobileSidebar={closeDrawer}
       />
 
@@ -2706,6 +2726,28 @@ export function App() {
           !onboardingDismissed &&
           snapshot.turns.length === 0 &&
           !snapshot.tuiTerminalId;
+        const showPinnedSummary = Boolean(currentProject && pinnedSummaryOpen && !workbenchOpen);
+        const summaryProps = {
+          id: summaryPanelId,
+          branch: snapshot.worktree?.branchName,
+          turnsCount: snapshot.turns.length,
+          sessionChanges,
+          terminalActive: terminalPtyRunning,
+          onOpenReview: (path?: string) => openReviewInWorkbench("session", undefined, path),
+          onOpenFiles: openFilesInWorkbench,
+          onOpenTerminal: openTerminalPinned
+        };
+        const overviewSlot = !currentProject ? null : workbenchOpen
+          ? !workbenchMaximized && !workbenchOverlaysChat && workspaceView === "chat" && !automationsOpen && (
+            <SessionOverviewPreview {...summaryProps} />
+          )
+          : (
+            <SessionOverviewToggle
+              panelId={summaryPanelId}
+              open={showPinnedSummary}
+              onToggle={() => setPinnedSummaryOpen((open) => !open)}
+            />
+          );
         return (
       <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding ? " is-empty-hero" : ""}`}>
         <HeaderBar
@@ -2724,18 +2766,7 @@ export function App() {
           onOpenProviderSettings={() => openConfigPanel("providers")}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleWorkbench={toggleWorkbench}
-          overviewSlot={currentProject ? (
-            <SessionOverviewCard
-              projectName={currentProject.name}
-              branch={snapshot.worktree?.branchName}
-              turnsCount={snapshot.turns.length}
-              sessionChanges={sessionChanges}
-              terminalActive={terminalPtyRunning}
-              onOpenReview={(path) => openReviewInWorkbench("session", undefined, path)}
-              onOpenFiles={openFilesInWorkbench}
-              onOpenTerminal={openTerminalPinned}
-            />
-          ) : null}
+          overviewSlot={overviewSlot}
           onToggleTheme={toggleQuickTheme}
           onRenameSession={async (name) => {
             try {
@@ -2905,6 +2936,12 @@ export function App() {
           </div>
         ) : null}
 
+        <div class={showPinnedSummary ? "conversation-layout has-summary" : "conversation-layout"}>
+          {currentProject && !workbenchOpen ? (
+            <SessionOverviewCard {...summaryProps} open={showPinnedSummary}
+              onAction={() => { workbenchOpenedFromSummary.current = true; }} />
+          ) : null}
+          <div class="conversation-reading">
         <TurnList
           searchJump={searchJump}
           onSearchJumpConsumed={() => setSearchJump(null)}
@@ -3157,6 +3194,8 @@ export function App() {
           onPreviewImages={openImageLightbox}
           emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding}
         />
+          </div>
+        </div>
       </main>
         );
       })()}
@@ -3219,6 +3258,8 @@ export function App() {
             }
             maximized={workbenchMaximized && !phoneLayout}
             canMaximize={!phoneLayout}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={workbenchMaximized ? toggleSidebar : undefined}
             onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
             onDirtyStateChange={handleWorkbenchDirtyChange}

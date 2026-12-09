@@ -199,7 +199,7 @@
   background: transparent;
   text-align: left;
   font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
   letter-spacing: normal;
   color: var(--ink-2);
   transition: color 0.12s ease;
@@ -439,8 +439,53 @@
   color: var(--ink-3);
 }
 
-.tree-session-status {
-  font-weight: var(--weight-medium);
+/* Live session state: a moving ring instead of a text pill, so the row keeps its
+ * width and the title stays the loudest thing. The text survives for screen
+ * readers and the tooltip. */
+.tree-session-live {
+  display: grid;
+  place-items: center;
+  inline-size: 12px;
+  block-size: 12px;
+  flex: none;
+}
+
+.tree-session-live[data-status="running"] {
+  border: 1.5px solid color-mix(in oklab, var(--accent) 26%, transparent);
+  border-block-start-color: var(--accent);
+  border-radius: var(--radius-full);
+  animation: spin-rotate 0.9s linear infinite;
+}
+
+.tree-session-live[data-status="waiting_input"] {
+  position: relative;
+  border: 1.5px solid color-mix(in oklab, var(--warn) 45%, transparent);
+  border-radius: var(--radius-full);
+}
+
+.tree-session-live[data-status="waiting_input"]::before,
+.tree-session-live[data-status="waiting_input"]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2.5px;
+  inline-size: 1.5px;
+  block-size: 4px;
+  border-radius: var(--radius-full);
+  background: var(--warn);
+}
+
+.tree-session-live[data-status="waiting_input"]::before { inset-inline-start: 3px; }
+.tree-session-live[data-status="waiting_input"]::after { inset-inline-end: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-session-live[data-status="running"] { animation: none; }
+}
+
+@media (forced-colors: active) {
+  .tree-session-live[data-status="running"] { border-color: CanvasText; border-block-start-color: Highlight; }
+  .tree-session-live[data-status="waiting_input"] { border-color: CanvasText; }
+  .tree-session-live[data-status="waiting_input"]::before,
+  .tree-session-live[data-status="waiting_input"]::after { background: CanvasText; }
 }
 
 .tree-session-pin-badge {

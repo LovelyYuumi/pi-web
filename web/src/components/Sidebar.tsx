@@ -820,7 +820,7 @@ export function Sidebar({
                                   />
                                 ) : null}
                                 {rowStatus === "running" || rowStatus === "waiting_input" ? (
-                                  <span class="tree-session-status" data-status={rowStatus} aria-hidden="true">{statusLabel}</span>
+                                  <span class="tree-session-live" data-status={rowStatus} aria-hidden="true" />
                                 ) : (
                                   <time class="tree-session-time" dateTime={s.modifiedAt}
                                     aria-label={uiText("上次更新 {0}", formatCompactTime(s.modifiedAt))}

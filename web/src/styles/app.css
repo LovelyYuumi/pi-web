@@ -705,23 +705,6 @@ textarea.clean-input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-.tree-session-status {
-  padding: 1px 5px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
-  white-space: nowrap;
-}
-
-.tree-session-status[data-status="waiting_input"] {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-
 .sidebar-footer {
   --footer-control-size: 32px;
   padding: 8px;

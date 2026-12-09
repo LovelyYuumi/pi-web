@@ -12,22 +12,21 @@ interface TurnProcessPanelProps {
   preservePosition: (anchor: HTMLElement, change: () => void) => void;
 }
 
-type StepCategory = "think" | "read" | "write" | "exec" | "error";
+type ToolCategory = "read" | "write" | "exec";
+type ToolTone = ToolCategory | "error";
 
 const WRITE_TOOL_RE = /^(?:edit|write|create|patch|delete|remove|apply_patch|replace|multi_edit|rename|mkdir)/i;
 const EXEC_TOOL_RE = /^(?:bash|exec|shell|run|terminal|cmd|mcp|web|fetch|search_web|browser|agent|subagent|task|image|generate)/i;
 
-function classifyTool(toolName: string, isError: boolean): StepCategory {
-  if (isError) return "error";
+function classifyTool(toolName: string): ToolCategory {
   if (WRITE_TOOL_RE.test(toolName)) return "write";
   if (EXEC_TOOL_RE.test(toolName)) return "exec";
   return "read";
 }
 
-function stepVerb(category: StepCategory, toolName?: string): string {
-  if (category === "think") return uiText("思考");
+function stepVerb(category: ToolCategory, toolName: string): string {
   if (category === "write") return uiText("编辑");
-  if (category === "exec") return toolName && /^(?:bash|shell|exec|terminal)$/i.test(toolName) ? uiText("命令") : (toolName || uiText("执行"));
+  if (category === "exec") return /^(?:bash|shell|exec|terminal)$/i.test(toolName) ? uiText("命令") : toolName;
   return uiText("读取");
 }
 
@@ -38,12 +37,8 @@ function formatStepDuration(ms?: number): string {
 }
 
 const DEFAULT_VISIBLE_STEPS = 5;
+const MAX_ACTIVITY_BARS = 24;
 
-/**
- * Signature visual component: Work Trace (工作轨迹)
- * Replaces the flat gray "调用 N 次工具" line with a color-coded activity sparkline
- * and a left vertical timeline spine.
- */
 export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, preservePosition }: TurnProcessPanelProps) {
   const isActive = liveStatus !== undefined;
   const [groupOpen, setGroupOpen] = useState(isActive);
@@ -108,39 +103,20 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
     }
   };
 
-  let readCount = 0;
-  let writeCount = 0;
-  let execCount = 0;
+  const toolTones: ToolTone[] = [];
   let errorCount = 0;
   let totalDurationMs = 0;
-  const sparkBars: Array<"r" | "w" | "x" | "e"> = [];
-
   for (const item of items) {
     if (item.kind !== "tool") continue;
-    const cat = classifyTool(item.block.toolName, item.block.isError);
-    if (item.block.durationMs && Number.isFinite(item.block.durationMs)) {
-      totalDurationMs += item.block.durationMs;
-    }
-    if (cat === "error") {
-      errorCount++;
-      sparkBars.push("e");
-    } else if (cat === "write") {
-      writeCount++;
-      sparkBars.push("w");
-    } else if (cat === "exec") {
-      execCount++;
-      sparkBars.push("x");
-    } else {
-      readCount++;
-      sparkBars.push("r");
-    }
+    const { toolName, isError, durationMs } = item.block;
+    toolTones.push(isError ? "error" : classifyTool(toolName));
+    if (isError) errorCount++;
+    if (durationMs !== undefined && Number.isFinite(durationMs)) totalDurationMs += durationMs;
   }
 
-  // Cap sparkline at 24 bars by uniform sampling so long traces stay crisp
-  const displayedSpark =
-    sparkBars.length <= 24
-      ? sparkBars
-      : Array.from({ length: 24 }, (_, idx) => sparkBars[Math.floor((idx * sparkBars.length) / 24)]!);
+  const toolCount = toolTones.length;
+  const activityBars = toolCount <= MAX_ACTIVITY_BARS ? toolTones :
+    Array.from({ length: MAX_ACTIVITY_BARS }, (_, i) => toolTones[Math.floor(i * toolCount / MAX_ACTIVITY_BARS)]!);
 
   const slicingTail = isActive && !showAllSteps && items.length > DEFAULT_VISIBLE_STEPS;
   const visibleItems =
@@ -160,43 +136,31 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
 
   return (
     <div class={`wt-wrap ${isOpen ? "is-open" : ""}`}>
-      <button
-        type="button"
-        class="wt-bar"
-        aria-expanded={isOpen}
-        onClick={(e) => {
-          if (singleThinkingKey) toggleStep(e.currentTarget, singleThinkingKey);
-          else preservePosition(e.currentTarget, () => setGroupOpen((value) => !value));
-        }}
-      >
-        <span class="wt-bar-lead">
-          <ChevronRightIcon size={14} class="wt-chev" />
-          {isActive ? <span class="ui-dot ui-dot-run" aria-hidden="true" /> : null}
-          <span class="wt-bar-title">{isActive ? liveText : sparkBars.length ? uiText("工作轨迹") : uiText("思考摘要")}</span>
-        </span>
-
-        {displayedSpark.length > 0 ? (
-          <span class="wt-spark" aria-hidden="true">
-            {displayedSpark.map((tone, idx) => (
-              <i key={idx} class={tone} />
-            ))}
+      <div class="wt-header">
+        <button
+          type="button"
+          class="wt-bar"
+          aria-expanded={isOpen}
+          onClick={(e) => {
+            if (singleThinkingKey) toggleStep(e.currentTarget, singleThinkingKey);
+            else preservePosition(e.currentTarget, () => setGroupOpen((value) => !value));
+          }}
+        >
+          <span class="wt-bar-lead">
+            <ChevronRightIcon size={14} class="wt-chev" />
+            {isActive ? <span class="ui-dot ui-dot-run" aria-hidden="true" /> : null}
+            <span class="wt-bar-title">{isActive ? liveText : toolCount ? uiText("工作轨迹") : uiText("思考摘要")}</span>
           </span>
-        ) : null}
-
-        {displayedSpark.length > 0 ? <span class="wt-stats">
-          {readCount > 0 ? <span>{uiText("读取")} <b>{readCount}</b></span> : null}
-          {writeCount > 0 ? <span>{uiText("编辑")} <b>{writeCount}</b></span> : null}
-          {execCount > 0 ? <span>{uiText("命令")} <b>{execCount}</b></span> : null}
-          {errorCount > 0 ? <span class="wt-stat-err">{uiText("出错")} <b>{errorCount}</b></span> : null}
-        </span> : null}
-
-        <span class="wt-bar-grow" />
-        {isOpen || singleThinking ? <span class="wt-bar-action">{uiText(isOpen ? "收起" : "展开")}</span> : null}
-
-        {totalDurationMs > 0 ? (
-          <span class="wt-duration">{formatStepDuration(totalDurationMs)}</span>
-        ) : null}
-      </button>
+          {activityBars.length > 0 ? (
+            <span class="wt-spark" aria-hidden="true">
+              {activityBars.map((tone, i) => <span key={i} data-tool-tone={tone} />)}
+            </span>
+          ) : null}
+          {toolCount > 0 ? <span class="wt-count">{uiText("调用了 {0} 次工具", toolCount)}</span> : null}
+          {errorCount > 0 ? <span class="wt-stat-err">{uiText("出错")} {errorCount}</span> : null}
+          {totalDurationMs > 0 ? <span class="wt-duration">{formatStepDuration(totalDurationMs)}</span> : null}
+        </button>
+      </div>
 
       {isOpen && singleThinking ? (
         <div class="wt-summary-detail process-thinking">{singleThinking.text}</div>
@@ -225,7 +189,7 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
                     onClick={(e) => toggleStep(e.currentTarget, stepKey)}
                   >
                     <span class="wt-step-what">
-                      <span class="wt-verb">{stepVerb("think")}</span>
+                      <span class="wt-verb">{uiText("思考")}</span>
                       <span class="wt-obj">{firstLine}</span>
                     </span>
                     <span class="wt-step-time">{isExpanded ? uiText("收起") : uiText("展开")}</span>
@@ -241,7 +205,7 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
 
             const tc = item.block;
             const key = tc.outputKey ?? tc.toolCallId;
-            const cat = classifyTool(tc.toolName, tc.isError);
+            const cat = classifyTool(tc.toolName);
             const defaultExpanded = Boolean(tc.askQuestion) || tc.isError;
             const isExpanded = expandedStepKeys[key] ?? defaultExpanded;
             const extra = expandedOutputs[key];
@@ -249,15 +213,6 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
             const shownBytes = tc.previewText ? (extra ? 4096 + extra.text.length : tc.previewText.length) : 0;
             const moreAvailableInBuffer = tc.bufferedBytes > 4096 && (!extra || extra.hasMore);
             const hasDetail = Boolean(tc.askQuestion || displayOutput || tc.bufferedBytes > 4096 || tc.truncated);
-
-            const stepModifier =
-              cat === "error"
-                ? "is-error"
-                : cat === "write"
-                  ? "is-write"
-                  : cat === "exec"
-                    ? "is-exec"
-                    : "";
 
             const rightLabel =
               tc.status === "running"
@@ -269,7 +224,8 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
             return (
               <div key={key} class="wt-step-block">
                 <div
-                  class={`wt-step ${stepModifier}`}
+                  class="wt-step"
+                  data-tool-tone={tc.isError ? "error" : cat}
                   role={hasDetail ? "button" : undefined}
                   tabIndex={hasDetail ? 0 : undefined}
                   aria-expanded={hasDetail ? isExpanded : undefined}

@@ -48,7 +48,7 @@ export function useAgentConnections(onModelsReady: () => void, active = true) {
   const readyAgents = useRef(new Set<ThirdPartyAgentId>());
   const running = agents.some(isAgentRunning);
 
-  const load = useCallback(async (update?: { id: ThirdPartyAgentId; action: AgentSetupAction | "cancel" }) => {
+  const load = useCallback(async (update?: { id: ThirdPartyAgentId; action: AgentSetupAction | "cancel" | "uninstall" }) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -56,12 +56,14 @@ export function useAgentConnections(onModelsReady: () => void, active = true) {
       const payload = update
         ? await updateThirdPartyAgent(update.id, update.action, controller.signal)
         : await fetchThirdPartyAgents(controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
       setAgents(payload.agents);
       if (payload.acpPermissions) setAcpPermissions(payload.acpPermissions);
       setError("");
+      return true;
     } catch (error) {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : uiText("读取 Agent 状态失败"));
+      return false;
     }
   }, []);
 
@@ -93,13 +95,23 @@ export function useAgentConnections(onModelsReady: () => void, active = true) {
     if (added) onModelsReady();
   }, [agents, onModelsReady]);
 
-  const run = async (id: ThirdPartyAgentId, action: AgentSetupAction | "cancel") => {
+  const [uninstallingId, setUninstallingId] = useState<ThirdPartyAgentId | null>(null);
+
+  const run = async (id: ThirdPartyAgentId, action: AgentSetupAction | "cancel" | "uninstall") => {
     setRequesting(true);
-    await load({ id, action });
-    setRequesting(false);
+    if (action === "uninstall") setUninstallingId(id);
+    try {
+      const ok = await load({ id, action });
+      if (ok && action === "uninstall") {
+        onModelsReady();
+      }
+    } finally {
+      setRequesting(false);
+      if (action === "uninstall") setUninstallingId(null);
+    }
   };
 
-  return { agents, setAgents, acpPermissions, setAcpPermissions, requesting, error, setError, running, load, run };
+  return { agents, setAgents, acpPermissions, setAcpPermissions, requesting, uninstallingId, error, setError, running, load, run };
 }
 
 export function AgentConnectionActions({ agent, connection, ready, onOpenModels, className = "agent-setup-actions" }: {
@@ -109,14 +121,44 @@ export function AgentConnectionActions({ agent, connection, ready, onOpenModels,
   onOpenModels: () => void;
   className?: string;
 }) {
+  const [confirmingUninstall, setConfirmingUninstall] = useState(false);
   const pending = isAgentRunning(agent);
   const installed = agent.extensionInstalled && agent.cliInstalled !== false;
+  const canUninstall = agent.extensionInstalled || ready;
+  const uninstalling = connection.uninstallingId === agent.id;
+
+  useEffect(() => {
+    if (!canUninstall || pending) setConfirmingUninstall(false);
+  }, [canUninstall, pending]);
+
   return (
     <div class={className}>
       {pending ? (
         <button type="button" class="btn-secondary" disabled={connection.requesting} onClick={() => void connection.run(agent.id, "cancel")}>
           {uiText("取消接入")}
         </button>
+      ) : confirmingUninstall ? (
+        <>
+          <button
+            type="button"
+            class="btn-danger"
+            disabled={connection.requesting || connection.running}
+            onClick={() => {
+              setConfirmingUninstall(false);
+              void connection.run(agent.id, "uninstall");
+            }}
+          >
+            {uninstalling ? uiText("卸载中…") : uiText("确认卸载")}
+          </button>
+          <button
+            type="button"
+            class="btn-secondary"
+            disabled={connection.requesting}
+            onClick={() => setConfirmingUninstall(false)}
+          >
+            {uiText("取消")}
+          </button>
+        </>
       ) : (
         <>
           <button
@@ -129,7 +171,18 @@ export function AgentConnectionActions({ agent, connection, ready, onOpenModels,
           </button>
           {installed ? (
             <button type="button" class="btn-secondary" disabled={connection.requesting || connection.running} onClick={() => void connection.run(agent.id, "check")}>
-              <RefreshIcon /> {uiText("检查模型")}
+              <RefreshIcon size={13} /> {uiText("检查模型")}
+            </button>
+          ) : null}
+          {canUninstall ? (
+            <button
+              type="button"
+              class="btn-danger"
+              disabled={connection.requesting || connection.running}
+              title={uiText("清除 Pi 里的该 ACP 登录记录并卸载 Pi Studio 托管组件")}
+              onClick={() => setConfirmingUninstall(true)}
+            >
+              {uninstalling ? uiText("卸载中…") : uiText("卸载")}
             </button>
           ) : null}
         </>

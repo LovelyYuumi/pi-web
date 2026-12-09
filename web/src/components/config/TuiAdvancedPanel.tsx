@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, DualScopeSettingsPayload, KeybindingsPayload, ThemesOverviewPayload } from "@shared/types";
 import {
   deleteThemeApi,
@@ -11,8 +11,9 @@ import {
 import { uiText } from "../../lib/i18n";
 import { TerminalIcon, CloseIcon, PaletteIcon, PlusIcon, RefreshIcon, SearchIcon, TrashIcon, UndoIcon } from "../Icons";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigEmptyState, ConfigGroup, PageSaveActions, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigEmptyState, ConfigGroup, PageAutoSaveStatus, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { useAutoSave, type AutoSaveContext } from "./useAutoSave";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
 const TUI_WATCH_RESOURCES = ["settings", "keybindings", "themes"] as const;
@@ -153,16 +154,37 @@ export function TuiAdvancedPanel({
     return count;
   }, [kbData, kbDraft]);
 
+  const isOwnTuiSaveRecentRef = useRef<() => boolean>(() => false);
+  const isOwnKbSaveRecentRef = useRef<() => boolean>(() => false);
+
+  const tuiDraftKey = useMemo(
+    () =>
+      JSON.stringify([
+        scope,
+        shellPath.trim(),
+        shellCommandPrefix.trim(),
+        tuiMode.trim(),
+        themeSetting.trim(),
+        showImages,
+        clearOnShrink,
+        codeBlockIndent
+      ]),
+    [scope, shellPath, shellCommandPrefix, tuiMode, themeSetting, showImages, clearOnShrink, codeBlockIndent]
+  );
+
+  const kbDraftKey = useMemo(() => JSON.stringify(kbDraft), [kbDraft]);
+
   const { hasExternalUpdate, dismissExternalUpdate, acceptExternalUpdate } = useConfigAutoRefresh({
     active: active && (editorMode !== "json" || subTab === "themes"),
     configRevision,
     lastConfigResource,
     watchResources: TUI_WATCH_RESOURCES,
     isDirty: tuiDirtyCount > 0 || kbDirtyCount > 0,
+    suppressEcho: () => isOwnTuiSaveRecentRef.current() || isOwnKbSaveRecentRef.current(),
     onReload: loadAll
   });
 
-  const handleSaveTui = async () => {
+  const handleSaveTui = async (ctx?: AutoSaveContext) => {
     setSaving(true);
     setErrMsg("");
     try {
@@ -204,23 +226,27 @@ export function TuiAdvancedPanel({
         patch.markdown = { codeBlockIndent: indentNext };
       }
 
+      if (Object.keys(patch).length === 0) return false;
+
       const res = await saveDualScopeSettings({
         scope,
         projectId: project?.projectId,
         patch
       });
       setSettingsData(res);
-      syncTuiFromSettings(res);
+      if (!ctx || ctx.isLatest()) {
+        syncTuiFromSettings(res);
+      }
       if (res.trustRequired) onTrustRequired?.();
-      onNotify(uiText("已保存 Shell 与 TUI 高级参数"), "saved");
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存失败"));
+      throw err;
     } finally {
       setSaving(false);
     }
   };
 
-  const handleSaveKeybindings = async () => {
+  const handleSaveKeybindings = async (ctx?: AutoSaveContext) => {
     setSaving(true);
     setErrMsg("");
     try {
@@ -240,14 +266,36 @@ export function TuiAdvancedPanel({
       }
       const res = await saveKeybindingsApi({ bindings: out });
       setKbData(res);
-      syncKbFromPayload(res);
-      onNotify(uiText("已通过 Schema 校验并保存 keybindings.json"), "saved");
+      if (!ctx || ctx.isLatest()) {
+        syncKbFromPayload(res);
+      }
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存快捷键失败"));
+      throw err;
     } finally {
       setSaving(false);
     }
   };
+
+  const tuiAutoSave = useAutoSave({
+    enabled: Boolean(settingsData) && !hasExternalUpdate && editorMode !== "json",
+    active: active && subTab === "tui" && editorMode !== "json",
+    dirty: tuiDirtyCount > 0,
+    draftKey: tuiDraftKey,
+    debounceMs: 600,
+    onSave: handleSaveTui
+  });
+  isOwnTuiSaveRecentRef.current = tuiAutoSave.isOwnSaveRecent;
+
+  const kbAutoSave = useAutoSave({
+    enabled: Boolean(kbData) && !hasExternalUpdate && editorMode !== "json",
+    active: active && subTab === "keybindings" && editorMode !== "json",
+    dirty: kbDirtyCount > 0,
+    draftKey: kbDraftKey,
+    debounceMs: 650,
+    onSave: handleSaveKeybindings
+  });
+  isOwnKbSaveRecentRef.current = kbAutoSave.isOwnSaveRecent;
 
   const q = kbSearch.trim().toLowerCase();
   const filteredKbActions = useMemo(
@@ -452,15 +500,17 @@ export function TuiAdvancedPanel({
               />
             </ConfigGroup>
 
-            <PageSaveActions active={active}
-              dirtyCount={tuiDirtyCount}
+            <PageAutoSaveStatus
+              active={active}
+              status={tuiAutoSave.status}
               scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
-              saving={saving}
-              saveLabel={uiText("保存 Shell / TUI 参数")}
+              errorMessage={tuiAutoSave.errorMessage}
+              onRetry={tuiAutoSave.retryNow}
               onReset={() => {
                 if (settingsData) syncTuiFromSettings(settingsData);
+                setErrMsg("");
+                tuiAutoSave.clearError();
               }}
-              onSave={() => void handleSaveTui()}
             />
           </div>
         )
@@ -553,15 +603,17 @@ export function TuiAdvancedPanel({
                 })}
               </div>
             )}
-            <PageSaveActions active={active}
-              dirtyCount={kbDirtyCount}
+            <PageAutoSaveStatus
+              active={active}
+              status={kbAutoSave.status}
               scopeText="keybindings.json"
-              saving={saving}
-              saveLabel={uiText("保存快捷键")}
+              errorMessage={kbAutoSave.errorMessage}
+              onRetry={kbAutoSave.retryNow}
               onReset={() => {
                 if (kbData) syncKbFromPayload(kbData);
+                setErrMsg("");
+                kbAutoSave.clearError();
               }}
-              onSave={() => void handleSaveKeybindings()}
             />
           </div>
         )

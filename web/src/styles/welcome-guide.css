@@ -1,0 +1,870 @@
+.wg-stage {
+  width: 100%;
+  max-width: 580px;
+  margin: auto;
+  padding: 20px 16px 12px;
+  box-sizing: border-box;
+}
+
+.wg-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 22px 26px 20px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: 0 4px 24px color-mix(in oklab, var(--ink) 5%, transparent);
+}
+
+/* Minimalist Top Progress */
+.wg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wg-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wg-step-counter {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.wg-progress-track {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  max-width: 220px;
+}
+
+.wg-progress-seg {
+  flex: 1;
+  height: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line);
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.wg-progress-seg:disabled {
+  cursor: default;
+}
+
+.wg-progress-seg.is-done {
+  background: color-mix(in oklab, var(--accent) 55%, var(--line));
+}
+
+.wg-progress-seg.is-active {
+  background: var(--accent);
+}
+
+.wg-skip-btn {
+  flex-shrink: 0;
+  color: var(--ink-3);
+}
+
+.wg-error-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--danger) 30%, var(--line));
+  background: color-mix(in oklab, var(--danger) 8%, var(--elevated));
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.wg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.wg-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wg-hero-row {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.wg-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wg-optional-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.wg-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.wg-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+/* Step 1: 4 spacious choice cards */
+.wg-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wg-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 15px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--bg-rail);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+
+.wg-choice-card:hover {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--line));
+  background: color-mix(in oklab, var(--accent) 5%, var(--surface));
+  transform: translateY(-1px);
+}
+
+.wg-choice-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wg-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wg-choice-text strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.wg-choice-text span {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+/* Focused inner box for Steps 2-5 */
+.wg-focus-box {
+  padding: 18px 16px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--bg-rail);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wg-single-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 4px;
+  text-align: center;
+}
+
+.wg-site-toggle,
+.wg-btn-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.wg-btn-row > button,
+.wg-btn-row > a {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.wg-center-note {
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.wg-progress-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.wg-progress-meta {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.wg-bar-track {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.wg-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.24s ease;
+}
+
+.wg-bar-fill.is-indeterminate {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  animation: wg-bar-slide 1.25s ease-in-out infinite;
+}
+
+@keyframes wg-bar-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(310%);
+  }
+}
+
+.wg-syncing-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.wg-done-icon.is-sm {
+  width: 20px;
+  height: 20px;
+}
+
+.wg-pick-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.wg-pick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.wg-pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.wg-pick-chip.is-checked {
+  border-color: color-mix(in oklab, var(--accent) 46%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.wg-done-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.wg-done-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* OAuth & API Key */
+.wg-oauth-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wg-oauth-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wg-oauth-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wg-oauth-btn.is-ready {
+  border-color: color-mix(in oklab, var(--accent) 40%, var(--line));
+}
+
+.wg-oauth-action {
+  font-size: 11.5px;
+  color: var(--accent);
+}
+
+.wg-oauth-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wg-mini-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wg-apikey-box {
+  gap: 12px;
+}
+
+.wg-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wg-dot-ready {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: inline-block;
+  margin-left: 4px;
+}
+
+.wg-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wg-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--elevated);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  appearance: none;
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 4%, transparent);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.wg-input.is-mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.wg-input::placeholder {
+  color: var(--ink-3);
+}
+
+.wg-input:hover:not(:focus):not(:disabled) {
+  border-color: color-mix(in oklab, var(--ink) 28%, var(--line-strong));
+}
+
+.wg-input:focus {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+}
+
+.wg-inline-submit {
+  height: 36px;
+  padding: 0 14px;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+
+/* Step 3: Models */
+.wg-model-box {
+  padding: 14px;
+  gap: 10px;
+}
+
+.wg-model-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wg-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: var(--elevated);
+  color: var(--ink-3);
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 4%, transparent);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
+}
+
+.wg-search-bar:hover:not(:focus-within) {
+  border-color: color-mix(in oklab, var(--ink) 28%, var(--line-strong));
+}
+
+.wg-search-bar:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-halo);
+  color: var(--ink);
+}
+
+.wg-search-icon {
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.wg-search-bar input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  box-shadow: none;
+  appearance: none;
+}
+
+.wg-search-bar input::placeholder {
+  color: var(--ink-3);
+}
+
+.wg-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.wg-search-clear:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.wg-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding: 1px;
+}
+
+.wg-model-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.wg-model-tile.is-checked {
+  border-color: color-mix(in oklab, var(--accent) 46%, var(--line));
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+
+.wg-model-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+}
+
+.wg-model-tile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wg-model-tile-name {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wg-model-tile-prov {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wg-model-star {
+  opacity: 0.42;
+  flex-shrink: 0;
+}
+
+.wg-model-tile:hover .wg-model-star,
+.wg-model-star.is-default {
+  opacity: 1;
+}
+
+.wg-model-star.is-default {
+  color: var(--accent);
+}
+
+/* Step 4: Preferences */
+.wg-pref-stack {
+  gap: 16px;
+}
+
+.wg-pref-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wg-pref-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.wg-autosave-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.wg-autosave-tag.is-saved {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* Step 5: Optional Browser Control & Computer Use */
+.wg-ctrl-stack {
+  padding: 12px;
+  gap: 10px;
+}
+
+.wg-ctrl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--elevated);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.wg-ctrl-item.is-enabled {
+  border-color: color-mix(in oklab, var(--accent) 42%, var(--line));
+}
+
+.wg-ctrl-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wg-ctrl-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wg-ctrl-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wg-ctrl-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.wg-ctrl-text span {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+.wg-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.16s ease;
+}
+
+.wg-switch.is-on {
+  background: var(--accent);
+}
+
+.wg-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wg-switch-thumb {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transform: translateX(0);
+  transition: transform 0.16s ease;
+}
+
+.wg-switch.is-on .wg-switch-thumb {
+  transform: translateX(16px);
+}
+
+.wg-ctrl-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.wg-ctrl-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.wg-ctrl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wg-ctrl-status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--accent);
+}
+
+/* Step 6: Finish */
+.wg-finish-box {
+  gap: 12px;
+}
+
+.wg-starter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wg-starter-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.wg-starter-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.wg-finish-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* Footer */
+.wg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.wg-foot.is-end {
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .wg-stage {
+    padding: 12px 10px 6px;
+  }
+  .wg-card {
+    padding: 16px 16px 14px;
+  }
+  .wg-choice-grid,
+  .wg-oauth-grid,
+  .wg-model-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

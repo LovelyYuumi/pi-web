@@ -13,11 +13,15 @@ import { browserTools, enabledWebTools } from "./qoder/web-tools.mjs";
 const require = createRequire(import.meta.url);
 export function protectedOrigins() {
   const ports = new Set();
-  try {
-    const state = process.env.PI_WEB_STATE_DIR || join(homedir(), ".pi-web");
-    const { port } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
-    if (Number.isInteger(port)) ports.add(port);
-  } catch { /* An independent CLI connection can exist without a daemon. */ }
+  const candidates = process.env.PI_WEB_STATE_DIR
+    ? [process.env.PI_WEB_STATE_DIR]
+    : [join(homedir(), ".pi", "studio"), join(homedir(), ".pi-web")];
+  for (const state of candidates) {
+    try {
+      const { port } = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8"));
+      if (Number.isInteger(port)) ports.add(port);
+    } catch { /* An independent CLI connection can exist without a daemon. */ }
+  }
   return new Set([...ports].flatMap(port => ["127.0.0.1", "localhost", "[::1]"].map(host => `http://${host}:${port}`)));
 }
 

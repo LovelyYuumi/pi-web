@@ -1,11 +1,13 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomicSecure } from "../server/state-files.js";
+import { stripThinkingSuffix } from "../shared/model-scope.js";
 import type {
   CustomProviderModelInput,
   CustomProviderUpsertInput,
   PiModelSettings,
   SafeCustomProviderConfig,
+  SafeModelInfo,
   ThinkingLevel
 } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
@@ -65,6 +67,91 @@ export function getPiModelsConfigPath(agentDirOverride?: string): string {
   return join(resolveAgentDir(agentDirOverride), "models.json");
 }
 
+export function getPiContextWindowPolicyPath(agentDirOverride?: string): string {
+  return join(resolveAgentDir(agentDirOverride), "pi-studio", "context-window.json");
+}
+
+export function readGlobalDefaultContextWindow(agentDirOverride?: string): number | undefined {
+  const data = readJsonObject(getPiContextWindowPolicyPath(agentDirOverride));
+  const raw = data.defaultContextWindow;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    const rounded = Math.round(raw);
+    if (rounded >= 4096 && rounded <= 10_000_000) return rounded;
+  }
+  return undefined;
+}
+
+export function writeGlobalDefaultContextWindow(
+  contextWindow: number | null,
+  agentDirOverride?: string
+): number | undefined {
+  if (
+    contextWindow !== null &&
+    (!Number.isFinite(contextWindow) || contextWindow < 4096 || contextWindow > 10_000_000)
+  ) {
+    throw new Error("上下文窗口大小需在 4K ~ 10M token 之间（4096 ~ 10000000）");
+  }
+  const filePath = getPiContextWindowPolicyPath(agentDirOverride);
+  const policyDir = join(resolveAgentDir(agentDirOverride), "pi-studio");
+  ensureDir(policyDir);
+  const current = readJsonObjectForWrite(filePath, "context-window.json");
+  if (contextWindow === null) {
+    delete current.defaultContextWindow;
+  } else {
+    current.defaultContextWindow = Math.round(contextWindow);
+  }
+  writeAtomicSecure(filePath, JSON.stringify(current, null, 2) + "\n");
+  return readGlobalDefaultContextWindow(agentDirOverride);
+}
+
+/**
+ * Returns explicit per-model contextWindow overrides from `<agentDir>/models.json`
+ * (`providers[id].modelOverrides[modelId].contextWindow`), keyed by lowercase `${provider}/${modelId}`.
+ */
+export function readModelContextWindowOverrides(agentDirOverride?: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  const doc = readJsonObject(getPiModelsConfigPath(agentDirOverride));
+  const providers = doc.providers;
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
+    return out;
+  }
+  for (const [providerId, rawProv] of Object.entries(providers as Record<string, unknown>)) {
+    if (!rawProv || typeof rawProv !== "object" || Array.isArray(rawProv)) continue;
+    const prov = rawProv as Record<string, unknown>;
+    const provKey = providerId.trim().toLowerCase();
+    if (!provKey) continue;
+    if (prov.modelOverrides && typeof prov.modelOverrides === "object" && !Array.isArray(prov.modelOverrides)) {
+      for (const [modelId, rawOverride] of Object.entries(prov.modelOverrides as Record<string, unknown>)) {
+        if (!rawOverride || typeof rawOverride !== "object" || Array.isArray(rawOverride)) continue;
+        const cw = (rawOverride as Record<string, unknown>).contextWindow;
+        if (typeof cw === "number" && Number.isFinite(cw) && cw > 0) {
+          out[`${provKey}/${modelId.trim().toLowerCase()}`] = Math.round(cw);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Applies the global default contextWindow policy to any model without an explicit
+ * per-model override in `models.json`.
+ */
+export function applyGlobalDefaultContextWindowToModels(
+  models: SafeModelInfo[],
+  agentDirOverride?: string
+): SafeModelInfo[] {
+  const globalDefault = readGlobalDefaultContextWindow(agentDirOverride);
+  if (globalDefault === undefined) return models;
+  const overrides = readModelContextWindowOverrides(agentDirOverride);
+  return models.map((m) => {
+    const key = `${m.provider.trim().toLowerCase()}/${m.id.trim().toLowerCase()}`;
+    if (overrides[key] !== undefined) return m;
+    if (m.contextWindow === globalDefault) return m;
+    return { ...m, contextWindow: globalDefault };
+  });
+}
+
 export function readPiModelSettings(agentDirOverride?: string): PiModelSettings {
   const data = readJsonObject(getPiSettingsPath(agentDirOverride));
   const enabledModels = Array.isArray(data.enabledModels)
@@ -83,11 +170,16 @@ export function readPiModelSettings(agentDirOverride?: string): PiModelSettings 
     ? (rawThinking as ThinkingLevel)
     : undefined;
 
+  const defaultContextWindow = readGlobalDefaultContextWindow(agentDirOverride);
+  const contextWindowOverrides = readModelContextWindowOverrides(agentDirOverride);
+
   return {
     enabledModels,
     defaultProvider,
     defaultModel,
-    defaultThinkingLevel
+    defaultThinkingLevel,
+    defaultContextWindow,
+    contextWindowOverrides
   };
 }
 
@@ -97,6 +189,7 @@ export function writePiModelSettings(
     defaultProvider: string | null;
     defaultModel: string | null;
     defaultThinkingLevel: ThinkingLevel | null;
+    defaultContextWindow: number | null;
   }>,
   agentDirOverride?: string
 ): PiModelSettings {
@@ -153,6 +246,9 @@ export function writePiModelSettings(
   }
 
   writeAtomicSecure(settingsPath, JSON.stringify(current, null, 2) + "\n");
+  if (patch.defaultContextWindow !== undefined) {
+    writeGlobalDefaultContextWindow(patch.defaultContextWindow, agentDirOverride);
+  }
   return readPiModelSettings(agentDirOverride);
 }
 
@@ -204,6 +300,8 @@ export function readCustomProvidersSafe(agentDirOverride?: string): SafeCustomPr
       models.push({
         id: rec.id.trim(),
         name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : undefined,
+        api: typeof rec.api === "string" && rec.api.trim() ? rec.api.trim() : undefined,
+        baseUrl: typeof rec.baseUrl === "string" && rec.baseUrl.trim() ? rec.baseUrl.trim() : undefined,
         reasoning: typeof rec.reasoning === "boolean" ? rec.reasoning : undefined,
         input: inputs.length > 0 ? inputs : undefined,
         contextWindow: typeof rec.contextWindow === "number" ? rec.contextWindow : undefined,
@@ -296,6 +394,15 @@ export function upsertCustomProvider(
     existing.authHeader = input.authHeader;
   }
 
+  if (input.compat && typeof input.compat === "object" && !Array.isArray(input.compat)) {
+    existing.compat = {
+      ...(existing.compat && typeof existing.compat === "object" && !Array.isArray(existing.compat)
+        ? (existing.compat as Record<string, unknown>)
+        : {}),
+      ...input.compat
+    };
+  }
+
   if (input.clearApiKey) {
     delete existing.apiKey;
   } else if (typeof input.apiKey === "string" && input.apiKey.trim()) {
@@ -308,6 +415,11 @@ export function upsertCustomProvider(
       if (!m || typeof m.id !== "string" || !m.id.trim()) continue;
       const entry: Record<string, unknown> = { id: m.id.trim() };
       if (m.name?.trim()) entry.name = m.name.trim();
+      if (m.api?.trim()) entry.api = m.api.trim();
+      if (m.baseUrl?.trim()) entry.baseUrl = m.baseUrl.trim();
+      if (m.compat && typeof m.compat === "object" && !Array.isArray(m.compat)) {
+        entry.compat = { ...m.compat };
+      }
       if (typeof m.reasoning === "boolean") entry.reasoning = m.reasoning;
       if (Array.isArray(m.input) && m.input.length > 0) entry.input = m.input;
       if (typeof m.contextWindow === "number" && Number.isFinite(m.contextWindow) && m.contextWindow > 0) {
@@ -369,9 +481,126 @@ export function deleteCustomProvider(
 }
 
 /**
- * Sets or clears a contextWindow override for a single model in `<agentDir>/models.json`.
- * Updates `providers[providerId].models[]` if defined there; otherwise writes
- * `providers[providerId].modelOverrides[modelId].contextWindow` per Pi 1.7.0 docs.
+ * Removes stale `enabledModels` entries and `defaultProvider`/`defaultModel` references
+ * belonging to `providerId` from `<agentDir>/settings.json`.
+ * When `keepModelIds` is provided, only models of `providerId` not present in that set are removed.
+ */
+export function pruneProviderFromModelSettings(
+  providerId: string,
+  keepModelIds?: ReadonlySet<string>,
+  agentDirOverride?: string
+): boolean {
+  const cleanProvider = providerId.trim().toLowerCase();
+  if (!cleanProvider) return false;
+  const settingsPath = getPiSettingsPath(agentDirOverride);
+  if (!existsSync(settingsPath)) return false;
+
+  let doc: Record<string, unknown>;
+  try {
+    doc = readJsonObjectForWrite(settingsPath, "settings.json");
+  } catch {
+    return false;
+  }
+
+  let changed = false;
+  const prefix = `${cleanProvider}/`;
+  const keepLower = keepModelIds
+    ? new Set(Array.from(keepModelIds, (id) => id.trim().toLowerCase()))
+    : undefined;
+
+  if (Array.isArray(doc.enabledModels)) {
+    const before = doc.enabledModels;
+    const after = before.filter((entry) => {
+      if (typeof entry !== "string") return true;
+      const normalized = stripThinkingSuffix(entry.trim()).toLowerCase();
+      if (!normalized.startsWith(prefix)) return true;
+      if (!keepLower) return false;
+      const modelId = normalized.slice(prefix.length);
+      return keepLower.has(modelId);
+    });
+    if (after.length !== before.length) {
+      changed = true;
+      if (after.length > 0) {
+        doc.enabledModels = after;
+      } else {
+        delete doc.enabledModels;
+      }
+    }
+  }
+
+  if (
+    typeof doc.defaultProvider === "string" &&
+    doc.defaultProvider.trim().toLowerCase() === cleanProvider
+  ) {
+    const currentDefaultModel =
+      typeof doc.defaultModel === "string" ? doc.defaultModel.trim().toLowerCase() : "";
+    if (!keepLower || !currentDefaultModel || !keepLower.has(currentDefaultModel)) {
+      delete doc.defaultProvider;
+      delete doc.defaultModel;
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writeAtomicSecure(settingsPath, JSON.stringify(doc, null, 2) + "\n");
+  }
+  return changed;
+}
+
+/**
+ * When `<agentDir>/settings.json` already defines a non-empty `enabledModels` allowlist,
+ * appends missing `<providerId>/<modelId>` entries so newly synced models show up immediately
+ * in the chat model selector. No-ops when no `enabledModels` restriction is active.
+ */
+export function addProviderModelsToEnabledScope(
+  providerId: string,
+  modelIds: readonly string[],
+  agentDirOverride?: string
+): number {
+  const cleanProvider = providerId.trim();
+  if (!cleanProvider || modelIds.length === 0) return 0;
+  const settingsPath = getPiSettingsPath(agentDirOverride);
+  if (!existsSync(settingsPath)) return 0;
+
+  let doc: Record<string, unknown>;
+  try {
+    doc = readJsonObjectForWrite(settingsPath, "settings.json");
+  } catch {
+    return 0;
+  }
+
+  if (!Array.isArray(doc.enabledModels) || doc.enabledModels.length === 0) {
+    return 0;
+  }
+
+  const existing = doc.enabledModels.filter((x): x is string => typeof x === "string" && x.trim().length > 0);
+  if (existing.length === 0) return 0;
+
+  const seenNormalized = new Set(existing.map((entry) => stripThinkingSuffix(entry.trim()).toLowerCase()));
+  let added = 0;
+  const next = [...existing];
+  for (const rawId of modelIds) {
+    const modelId = rawId.trim();
+    if (!modelId) continue;
+    const full = `${cleanProvider}/${modelId}`;
+    const norm = full.toLowerCase();
+    if (seenNormalized.has(norm)) continue;
+    seenNormalized.add(norm);
+    next.push(full);
+    added += 1;
+  }
+
+  if (added > 0) {
+    doc.enabledModels = next;
+    writeAtomicSecure(settingsPath, JSON.stringify(doc, null, 2) + "\n");
+  }
+  return added;
+}
+
+/**
+ * Sets or clears a contextWindow override for a single model in `<agentDir>/models.json`
+ * via `providers[providerId].modelOverrides[modelId].contextWindow` (Pi's topmost override
+ * layer, applying cleanly to both built-in and custom/Magpie models without mutating catalog definitions).
  */
 export function setModelContextWindowOverride(
   providerId: string,
@@ -408,64 +637,35 @@ export function setModelContextWindowOverride(
       ? ({ ...(providers[cleanId] as Record<string, unknown>) })
       : {};
 
-  // 1. Check custom provider models[] first
-  let updatedCustomModel = false;
-  if (Array.isArray(provObj.models)) {
-    const nextModels = provObj.models.map((item) => {
-      if (
-        item &&
-        typeof item === "object" &&
-        !Array.isArray(item) &&
-        String((item as Record<string, unknown>).id || "").trim() === cleanModelId
-      ) {
-        updatedCustomModel = true;
-        const copy = { ...(item as Record<string, unknown>) };
-        if (normalizedWindow === null) {
-          delete copy.contextWindow;
-        } else {
-          copy.contextWindow = normalizedWindow;
-        }
-        return copy;
-      }
-      return item;
-    });
-    if (updatedCustomModel) {
-      provObj.models = nextModels;
-    }
-  }
+  const overrides =
+    provObj.modelOverrides &&
+    typeof provObj.modelOverrides === "object" &&
+    !Array.isArray(provObj.modelOverrides)
+      ? ({ ...(provObj.modelOverrides as Record<string, unknown>) })
+      : {};
+  const modelOverride =
+    overrides[cleanModelId] &&
+    typeof overrides[cleanModelId] === "object" &&
+    !Array.isArray(overrides[cleanModelId])
+      ? ({ ...(overrides[cleanModelId] as Record<string, unknown>) })
+      : {};
 
-  // 2. Otherwise use Pi's documented `modelOverrides` layer
-  if (!updatedCustomModel) {
-    const overrides =
-      provObj.modelOverrides &&
-      typeof provObj.modelOverrides === "object" &&
-      !Array.isArray(provObj.modelOverrides)
-        ? ({ ...(provObj.modelOverrides as Record<string, unknown>) })
-        : {};
-    const modelOverride =
-      overrides[cleanModelId] &&
-      typeof overrides[cleanModelId] === "object" &&
-      !Array.isArray(overrides[cleanModelId])
-        ? ({ ...(overrides[cleanModelId] as Record<string, unknown>) })
-        : {};
-
-    if (normalizedWindow === null) {
-      delete modelOverride.contextWindow;
-      if (Object.keys(modelOverride).length === 0) {
-        delete overrides[cleanModelId];
-      } else {
-        overrides[cleanModelId] = modelOverride;
-      }
+  if (normalizedWindow === null) {
+    delete modelOverride.contextWindow;
+    if (Object.keys(modelOverride).length === 0) {
+      delete overrides[cleanModelId];
     } else {
-      modelOverride.contextWindow = normalizedWindow;
       overrides[cleanModelId] = modelOverride;
     }
+  } else {
+    modelOverride.contextWindow = normalizedWindow;
+    overrides[cleanModelId] = modelOverride;
+  }
 
-    if (Object.keys(overrides).length > 0) {
-      provObj.modelOverrides = overrides;
-    } else {
-      delete provObj.modelOverrides;
-    }
+  if (Object.keys(overrides).length > 0) {
+    provObj.modelOverrides = overrides;
+  } else {
+    delete provObj.modelOverrides;
   }
 
   if (Object.keys(provObj).length > 0) {

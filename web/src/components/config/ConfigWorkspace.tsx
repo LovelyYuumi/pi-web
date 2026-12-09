@@ -23,6 +23,7 @@ import { SkillsPanel } from "./SkillsPanel";
 import { AppearancePanel, ServicePanel } from "./StudioPanels";
 import { TrustPanel } from "./TrustPanel";
 import { TuiAdvancedPanel } from "./TuiAdvancedPanel";
+import { UsagePanel } from "./UsagePanel";
 import {
   CONFIG_PANELS,
   type ActiveProjectSummary,
@@ -54,6 +55,8 @@ interface ConfigWorkspaceProps {
   onServiceStopped: () => void;
   onRestartService?: (force: boolean) => Promise<void>;
   onInstallManagedPi?: (force: boolean) => Promise<void>;
+  welcomeGuideCompleted?: boolean;
+  onResetWelcomeGuide?: () => void;
   serviceRestarting?: boolean;
   activeProject: ActiveProjectSummary | null;
   projectTrustStatus?: ProjectTrustNotice | null;
@@ -68,6 +71,7 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
   "models",
   "providers",
   "custom",
+  "usage",
   "core",
   "trust",
   "context",
@@ -102,6 +106,8 @@ export function ConfigWorkspace({
   onServiceStopped,
   onRestartService,
   onInstallManagedPi,
+  welcomeGuideCompleted,
+  onResetWelcomeGuide,
   serviceRestarting = false,
   activeProject,
   projectTrustStatus,
@@ -307,6 +313,8 @@ export function ConfigWorkspace({
                     serviceRestarting={serviceRestarting}
                     onRestartService={onRestartService}
                     onInstallManagedPi={onInstallManagedPi}
+                    welcomeGuideCompleted={welcomeGuideCompleted}
+                    onResetWelcomeGuide={onResetWelcomeGuide}
                     onServiceStopped={onServiceStopped}
                   />
                 ) : null}
@@ -364,6 +372,12 @@ export function ConfigWorkspace({
                     onConfigSynced={onConfigSynced}
                     onNotify={notifyInSettings}
                   />
+                ) : null}
+              </div>
+
+              <div hidden={activePanel !== "usage"}>
+                {(activePanel === "usage" || visitedPanels.has("usage")) ? (
+                  <UsagePanel active={open && activePanel === "usage"} />
                 ) : null}
               </div>
 

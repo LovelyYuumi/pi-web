@@ -6,6 +6,7 @@ import { Type } from "typebox";
 import { availableCodexImage, CODEX_IMAGE, CODEX_IMAGE_ERRORS, generateCodexImage } from "./codex-image.mjs";
 import { startImageMcp } from "./image-mcp.mjs";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity-policy.mjs";
+import { availableMagpieImageModels, generateMagpieImage, isMagpieImageModelId, MAGPIE_IMAGE_ERRORS } from "./magpie-image.mjs";
 import { availableQoderImage, generateQoderImage, QODER_IMAGE, QODER_IMAGE_ERRORS } from "./qoder/image.mjs";
 
 const DEFAULT_NATIVE_MODEL = "openrouter/google/gemini-2.5-flash-image";
@@ -67,13 +68,34 @@ async function generate(prompt, ctx, signal) {
   const modelId = readPreference();
   if (modelId === "off") throw new Error("图片生成已停用。请到设置中选择生图模型。");
   const deadline = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(180_000)]);
-  const models = modelId === CODEX_IMAGE.id || modelId === QODER_IMAGE.id ? [] : await nativeModels(ctx.modelRegistry, deadline);
+  const models =
+    modelId === CODEX_IMAGE.id || modelId === QODER_IMAGE.id || isMagpieImageModelId(modelId)
+      ? []
+      : await nativeModels(ctx.modelRegistry, deadline);
   const model = modelId === "auto" ? models[0] : models.find((item) => key(item) === modelId);
   let output;
   if (modelId === QODER_IMAGE.id) {
     output = await generateQoderImage(getAgentDir(), prompt, deadline);
-  } else if (modelId === CODEX_IMAGE.id || (modelId === "auto" && !model)) {
+  } else if (isMagpieImageModelId(modelId)) {
+    output = await generateMagpieImage(getAgentDir(), modelId, prompt, deadline);
+  } else if (modelId === CODEX_IMAGE.id) {
     output = await generateCodexImage(prompt, deadline);
+  } else if (modelId === "auto" && !model) {
+    try {
+      output = await generateCodexImage(prompt, deadline);
+    } catch (codexErr) {
+      const codexUnavailable =
+        codexErr?.message === CODEX_IMAGE_ERRORS.cli ||
+        codexErr?.message === CODEX_IMAGE_ERRORS.login ||
+        codexErr?.message === CODEX_IMAGE_ERRORS.unsupported;
+      if (!codexUnavailable) throw codexErr;
+      const magpieModels = await availableMagpieImageModels(getAgentDir(), deadline).catch(() => []);
+      if (magpieModels.length > 0) {
+        output = await generateMagpieImage(getAgentDir(), magpieModels[0].id, prompt, deadline);
+      } else {
+        throw codexErr;
+      }
+    }
   } else {
     if (!model) throw new Error("没有可用的生图模型。请在设置中连接支持生成图片的 Provider。");
     const result = await ctx.modelRegistry.generateImages(model, { input: [{ type: "text", text: prompt }] }, { signal: deadline });
@@ -105,7 +127,7 @@ async function generate(prompt, ctx, signal) {
 function publicImageError(error) {
   const messages = new Set([
     "图片描述须为 1–4000 个字符。", "图片生成已停用。请到设置中选择生图模型。",
-    ...Object.values(CODEX_IMAGE_ERRORS), ...Object.values(QODER_IMAGE_ERRORS),
+    ...Object.values(CODEX_IMAGE_ERRORS), ...Object.values(MAGPIE_IMAGE_ERRORS), ...Object.values(QODER_IMAGE_ERRORS),
     "没有可用的生图模型。请在设置中连接支持生成图片的 Provider。",
     "生图模型未返回结果。请检查账号额度或稍后重试。", "图片保存目录不可用。",
     "无法保存生成的图片。", "生图模型未返回支持的图片格式。"
@@ -118,11 +140,15 @@ export default function imageGeneration(pi) {
     pi.on("session_start", async (_event, ctx) => {
       const signal = AbortSignal.timeout(25_000);
       try {
-        const [models, codex, qoder] = await Promise.all([
-          nativeModels(ctx.modelRegistry, signal), availableCodexImage(signal), availableQoderImage(getAgentDir(), signal).catch(() => false)
+        const [models, codex, magpieModels, qoder] = await Promise.all([
+          nativeModels(ctx.modelRegistry, signal),
+          availableCodexImage(signal),
+          availableMagpieImageModels(getAgentDir(), signal).catch(() => []),
+          availableQoderImage(getAgentDir(), signal).catch(() => false)
         ]);
         const available = models.map((model) => ({ id: key(model), provider: model.provider, name: model.name }));
         if (codex) available.push(CODEX_IMAGE);
+        for (const item of magpieModels) available.push(item);
         const automatic = available[0]?.id ?? null;
         if (qoder) available.push(QODER_IMAGE);
         writeSync(3, JSON.stringify({ type: "pi_studio_image_catalog", models: available, automatic }) + "\n");

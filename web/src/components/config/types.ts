@@ -8,6 +8,7 @@ export type ConfigPanelId =
   | "models"
   | "providers"
   | "custom"
+  | "usage"
   | "core"
   | "trust"
   | "context"
@@ -40,6 +41,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
     case "images":
     case "providers":
     case "custom":
+    case "usage":
     case "service":
     case "core":
     case "trust":
@@ -97,8 +99,8 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     id: "service",
     group: "studio",
     label: "本地服务",
-    subtitle: "守护进程状态、构建指纹、通知权限与安全重启",
-    keywords: "daemon service restart stop port build 守护进程 服务 重启 通知",
+    subtitle: "守护进程状态、构建指纹、通知权限、新手引导与安全重启",
+    keywords: "daemon service restart stop port build onboarding guide welcome 守护进程 服务 重启 通知 新手引导 重置引导",
     scopeMode: "pi-global"
   },
   {
@@ -131,6 +133,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     label: "自定义端点",
     subtitle: "维护 models.json 中的 Ollama 与兼容代理端点",
     keywords: "custom models.json ollama openai anthropic endpoint 自定义 代理 端点",
+    scopeMode: "pi-global"
+  },
+  {
+    id: "usage",
+    group: "models",
+    label: "用量统计",
+    subtitle: "查看本机模型 Token 消耗、缓存命中率与生成速度趋势",
+    keywords: "usage analytics token stats tps ttft cache chart cost model 用量 统计 图表 趋势 速度 缓存 费用",
     scopeMode: "pi-global"
   },
   {

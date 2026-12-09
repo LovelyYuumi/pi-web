@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
+import { applyGlobalDefaultContextWindowToModels } from "../pi/settings-store.js";
 import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
 import { readSessionFileRawMarkdown } from "../pi/session-export.js";
 import {
@@ -1645,9 +1646,10 @@ export class RuntimeManager {
     try {
       await rpc.start();
       const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
-      return Array.isArray(res?.models)
+      const models = Array.isArray(res?.models)
         ? res.models.filter(allowsStudioModel).map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
         : [];
+      return applyGlobalDefaultContextWindowToModels(models, this.options.agentDirOverride);
     } catch {
       return [];
     } finally {

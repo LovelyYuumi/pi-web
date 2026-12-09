@@ -1142,6 +1142,8 @@ export interface PiModelSettings {
   defaultProvider?: string;
   defaultModel?: string;
   defaultThinkingLevel?: ThinkingLevel;
+  defaultContextWindow?: number;
+  contextWindowOverrides?: Record<string, number>;
 }
 
 export interface ModelConfigPayload {
@@ -1181,6 +1183,9 @@ export interface ProviderLoginFlowState {
 export interface CustomProviderModelInput {
   id: string;
   name?: string;
+  api?: string;
+  baseUrl?: string;
+  compat?: Record<string, unknown>;
   reasoning?: boolean;
   input?: Array<"text" | "image">;
   contextWindow?: number;
@@ -1206,8 +1211,73 @@ export interface CustomProviderUpsertInput {
   apiKey?: string;
   clearApiKey?: boolean;
   authHeader?: boolean;
+  compat?: Record<string, unknown>;
   models: CustomProviderModelInput[];
 }
+
+export interface MagpieModelPreview {
+  id: string;
+  name: string;
+  displayName?: string;
+  owner?: string;
+  api: string;
+  reasoning: boolean;
+  contextWindow?: number;
+}
+
+export type MagpieQoderSite = "qoder" | "qoder-cn";
+
+export interface MagpieQoderLoginState {
+  phase: "installing" | "signing_in" | "syncing" | "completed" | "failed" | "cancelled";
+  site?: MagpieQoderSite;
+  authUrl?: string;
+  message?: string;
+  error?: string;
+}
+
+export interface MagpieInstallState {
+  phase: "downloading" | "verifying" | "installing" | "starting" | "completed" | "failed" | "cancelled";
+  version?: string;
+  percent?: number;
+  message?: string;
+  error?: string;
+}
+
+export interface MagpieStatusInfo {
+  gatewayUrl: string;
+  installed: boolean;
+  canInstallApp: boolean;
+  canLaunchApp: boolean;
+  canInstallPlugin: boolean;
+  running: boolean;
+  version?: string;
+  serves?: string;
+  configured: boolean;
+  configuredBaseUrl?: string;
+  configuredModelCount: number;
+  configuredModelIds: string[];
+  hasEnabledModelsScope: boolean;
+  viaPiMagpieExtension: boolean;
+  qoderPluginInstalled: boolean;
+  qoderLogin?: MagpieQoderLoginState;
+  installState?: MagpieInstallState;
+  modelCount: number;
+  qoderModelCount: number;
+  hasQoderModels: boolean;
+  models: MagpieModelPreview[];
+  modelsPreview: MagpieModelPreview[];
+  error?: string;
+}
+
+export type MagpieActionKind =
+  | "install_magpie"
+  | "cancel_magpie_install"
+  | "uninstall_magpie"
+  | "launch"
+  | "prepare_qoder_plugin"
+  | "install_qoder_plugin"
+  | "login_qoder"
+  | "cancel_qoder_login";
 
 export interface ProviderQuotaWindow {
   id: string;
@@ -1237,6 +1307,81 @@ export interface ProviderLocalUsageSummary {
   weekTokens: number;
   todayTurns: number;
   weekTurns: number;
+}
+
+export type UsageAnalyticsRange = "today" | "7d" | "30d" | "all";
+
+export interface UsageAnalyticsSummary {
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheHitRate?: number;
+  calls: number;
+  sessions: number;
+  totalCost: number;
+  avgTps?: number;
+  avgTtftMs?: number;
+  timedCalls: number;
+  unmeteredCalls: number;
+}
+
+export interface UsageTimelineBucket {
+  key: string;
+  label: string;
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  calls: number;
+}
+
+export interface UsageProviderBreakdown {
+  id: string;
+  label: string;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  calls: number;
+  sharePercent: number;
+  avgTps?: number;
+}
+
+export interface UsageModelBreakdown {
+  key: string;
+  provider: string;
+  providerLabel: string;
+  modelId: string;
+  modelName: string;
+  totalTokens: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheHitRate?: number;
+  calls: number;
+  sessions: number;
+  cost: number;
+  avgTps?: number;
+  avgTtftMs?: number;
+}
+
+export interface UsageHourlyBucket {
+  hour: number;
+  tokens: number;
+  calls: number;
+}
+
+export interface UsageAnalyticsPayload {
+  range: UsageAnalyticsRange;
+  granularity: "hour" | "day";
+  generatedAt: number;
+  summary: UsageAnalyticsSummary;
+  timeline: UsageTimelineBucket[];
+  byProvider: UsageProviderBreakdown[];
+  byModel: UsageModelBreakdown[];
+  hourly: UsageHourlyBucket[];
 }
 
 export interface ProviderQuotaEntry {

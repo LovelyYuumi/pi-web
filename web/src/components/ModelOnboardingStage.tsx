@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact
 import type {
   AgentSetupAction,
   AgentSetupError,
+  MagpieStatusInfo,
   ProviderLoginFlowState,
   ProviderQuotasPayload,
   ProviderStatusInfo,
@@ -10,6 +11,7 @@ import type {
 } from "@shared/types";
 import {
   cancelProviderLoginFlow,
+  fetchMagpieStatus,
   fetchProviders,
   fetchThirdPartyAgents,
   pollProviderLoginFlow,
@@ -32,6 +34,7 @@ import {
   SparklesIcon,
   TerminalIcon
 } from "./Icons";
+import { MagpieGatewayCard } from "./MagpieGatewayCard";
 import "../styles/onboarding.css";
 
 interface ModelOnboardingStageProps {
@@ -105,6 +108,8 @@ export function ModelOnboardingStage({
   const [copiedCode, setCopiedCode] = useState(false);
   const [activeAgentId, setActiveAgentId] = useState<ThirdPartyAgentId | null>(null);
   const [agentRequesting, setAgentRequesting] = useState(false);
+  const [magpieStatus, setMagpieStatus] = useState<MagpieStatusInfo | null>(null);
+  const [magpieDrawerOpen, setMagpieDrawerOpen] = useState(false);
   const [apiKeyOpen, setApiKeyOpen] = useState(false);
   const [apiMode, setApiMode] = useState<"preset" | "custom">("preset");
   const [selectedPreset, setSelectedPreset] = useState<string>("openai");
@@ -147,12 +152,14 @@ export function ModelOnboardingStage({
   }, []);
 
   const loadStatuses = useCallback(async () => {
-    const [provRes, agentRes] = await Promise.allSettled([
+    const [provRes, agentRes, magpieRes] = await Promise.allSettled([
       fetchProviders(false),
-      fetchThirdPartyAgents()
+      fetchThirdPartyAgents(),
+      fetchMagpieStatus()
     ]);
     if (provRes.status === "fulfilled") setProviders(provRes.value.providers);
     if (agentRes.status === "fulfilled") setAgents(agentRes.value.agents);
+    if (magpieRes.status === "fulfilled") setMagpieStatus(magpieRes.value.status);
   }, []);
 
   useEffect(() => {
@@ -222,9 +229,17 @@ export function ModelOnboardingStage({
   const antigravityAgent = agentMap.get("antigravity");
   const qoderAgent = agentMap.get("qoder");
 
+  const handleMagpiePrimary = async () => {
+    setErrorMsg("");
+    setActiveAgentId(null);
+    // Open the guided drawer so users can log in to Qoder or pick specific models to sync.
+    setMagpieDrawerOpen((open) => !open);
+  };
+
   const startOAuth = async (providerId: string) => {
     setErrorMsg("");
     setActiveAgentId(null);
+    setMagpieDrawerOpen(false);
     setStartingProvider(providerId);
     try {
       if (loginFlow && (loginFlow.status === "running" || loginFlow.status === "waiting_input")) {
@@ -444,34 +459,52 @@ export function ModelOnboardingStage({
           </div>
         </article>
 
-        {/* Card 3: Qoder */}
-        <article class={`onboard-card${activeAgentId === "qoder" ? " is-active" : ""}`}>
+        {/* Card 3: Qoder / Magpie */}
+        <article class={`onboard-card${activeAgentId === "qoder" || magpieDrawerOpen ? " is-active" : ""}`}>
           <div class="onboard-card-top">
             <span class="onboard-card-icon" aria-hidden="true"><TerminalIcon size={15} /></span>
             <div class="onboard-card-meta">
               <div class="onboard-card-name-row">
-                <h2 class="onboard-card-name">Qoder</h2>
-                {qoderAgent?.setup?.phase === "ready" && qoderAgent.models.length > 0 ? (
-                  <span class="onboard-badge is-ready"><CheckIcon size={10} />{uiText("已连接")}</span>
+                <h2 class="onboard-card-name">{uiText("Qoder / Magpie")}</h2>
+                {magpieStatus?.configured ? (
+                  <span class="onboard-badge is-ready"><CheckIcon size={10} />{uiText("Magpie 已接入")}</span>
+                ) : magpieStatus?.running && magpieStatus.modelCount > 0 ? (
+                  <span class="onboard-badge is-detected">{uiText("检测到 Magpie · {0} 个模型", magpieStatus.modelCount)}</span>
+                ) : qoderAgent?.setup?.phase === "ready" && qoderAgent.models.length > 0 ? (
+                  <span class="onboard-badge is-ready"><CheckIcon size={10} />{uiText("ACP 已连接")}</span>
+                ) : magpieStatus?.installed ? (
+                  <span class="onboard-badge is-detected">{uiText("本机已装 Magpie")}</span>
                 ) : qoderAgent?.cliInstalled ? (
-                  <span class="onboard-badge is-detected">{uiText("本机已安装")}</span>
+                  <span class="onboard-badge is-detected">{uiText("本机已装 Qoder")}</span>
                 ) : null}
               </div>
-              <p class="onboard-card-desc">{uiText("使用 Qoder 账号模型额度，并支持对话内原生生图")}</p>
+              <p class="onboard-card-desc">
+                {magpieStatus?.running && magpieStatus.hasQoderModels
+                  ? uiText("已检测到本机 Magpie 与 Qoder 模型，点击即可挑选并一键配置到 Pi")
+                  : uiText("推荐通过 Magpie 直连 Qoder 等订阅（支持 TPS 与原生工具），也保留官方 ACP")}
+              </p>
             </div>
           </div>
-          <div class="onboard-card-foot">
+          <div class="onboard-card-foot onboard-card-foot-dual">
             <button
               type="button"
-              class="onboard-btn-secondary onboard-connect-btn"
-              disabled={agentRequesting || isAgentBusy(qoderAgent)}
-              onClick={() => void connectThirdParty("qoder")}
+              class="btn-primary-sm"
+              onClick={() => void handleMagpiePrimary()}
             >
-              {isAgentBusy(qoderAgent)
-                ? uiText("接入中…")
-                : qoderAgent?.extensionInstalled && qoderAgent?.cliInstalled !== false
-                  ? uiText("登录账号")
-                  : uiText("一键接入")}
+              {magpieStatus?.running && magpieStatus.modelCount > 0 && !magpieStatus.configured
+                ? uiText("选择并配置")
+                : uiText("Magpie 直连")}
+            </button>
+            <button
+              type="button"
+              class="onboard-btn-secondary"
+              disabled={agentRequesting || isAgentBusy(qoderAgent)}
+              onClick={() => {
+                setMagpieDrawerOpen(false);
+                void connectThirdParty("qoder");
+              }}
+            >
+              {isAgentBusy(qoderAgent) ? uiText("接入中…") : uiText("ACP 备选")}
             </button>
           </div>
         </article>
@@ -616,6 +649,22 @@ export function ModelOnboardingStage({
           ) : null}
 
           {loginFlow.error ? <p class="onboard-flow-error" role="alert">{loginFlow.error}</p> : null}
+        </div>
+      ) : null}
+
+      {/* Inline Magpie Guided Setup Drawer */}
+      {magpieDrawerOpen ? (
+        <div class="onboard-flow-panel" role="region" aria-label={uiText("Magpie 接入引导")}>
+          <MagpieGatewayCard
+            variant="onboarding"
+            initialStatus={magpieStatus}
+            onStatusChange={setMagpieStatus}
+            onClose={() => setMagpieDrawerOpen(false)}
+            onNotify={onNotify}
+            onSynced={async () => {
+              await triggerModelsReady("Magpie");
+            }}
+          />
         </div>
       ) : null}
 

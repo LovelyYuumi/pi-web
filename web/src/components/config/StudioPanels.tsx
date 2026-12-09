@@ -3,7 +3,7 @@ import type { DaemonStatusPayload } from "@shared/types";
 import { fetchServiceStatus, stopService } from "../../lib/api";
 import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
-import { InfoIcon, MonitorIcon, RefreshIcon, ServerIcon } from "../Icons";
+import { InfoIcon, MonitorIcon, RefreshIcon, ServerIcon, SparklesIcon } from "../Icons";
 import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 
 export { AppearancePanel } from "./AppearancePanel";
@@ -12,6 +12,8 @@ interface ServicePanelProps {
   serviceRestarting?: boolean;
   onRestartService?: (force: boolean) => Promise<void>;
   onInstallManagedPi?: (force: boolean) => Promise<void>;
+  welcomeGuideCompleted?: boolean;
+  onResetWelcomeGuide?: () => void;
   onServiceStopped: () => void;
 }
 
@@ -19,6 +21,8 @@ export function ServicePanel({
   serviceRestarting = false,
   onRestartService,
   onInstallManagedPi,
+  welcomeGuideCompleted = false,
+  onResetWelcomeGuide,
   onServiceStopped
 }: ServicePanelProps) {
   const [taskAlerts, setTaskAlerts] = useState(taskNotificationsEnabled);
@@ -243,6 +247,37 @@ export function ServicePanel({
               </span>
             </div>
           ) : null}
+        </ConfigGroup>
+      ) : null}
+
+      {onResetWelcomeGuide ? (
+        <ConfigGroup icon={SparklesIcon}
+          title={uiText("新手引导")}
+          description={uiText("重新体验首次使用的快速上手步骤，不会改动已有模型、认证或会话记录。")}
+        >
+          <SettingRow
+            label={uiText("首次使用引导")}
+            description={
+              welcomeGuideCompleted
+                ? uiText("已完成引导。点击右侧按钮可重置引导状态并立即返回空白对话页重新体验。")
+                : uiText("当前尚未完成引导，可在空白对话页直接查看；也可点击重置回到初始状态。")
+            }
+            badge={
+              <span class={`cfg-origin-pill${welcomeGuideCompleted ? " is-project" : ""}`}>
+                {welcomeGuideCompleted ? uiText("已完成") : uiText("待体验")}
+              </span>
+            }
+            control={
+              <button
+                type="button"
+                class="btn-secondary"
+                onClick={onResetWelcomeGuide}
+              >
+                <RefreshIcon size={13} />
+                <span>{uiText("重置并重新开始引导")}</span>
+              </button>
+            }
+          />
         </ConfigGroup>
       ) : null}
 

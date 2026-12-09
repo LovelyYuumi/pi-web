@@ -1,3 +1,4 @@
+import { relativeMarkdownImagePath } from "../../../src/shared/markdown-image.js";
 import { uiText, useLanguage, type Language } from "./i18n";
 import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
@@ -217,23 +218,50 @@ export function isSafeHref(rawHref: string | undefined | null): string | null {
   }
 }
 
-function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink?: (link: AnswerLink) => void): ComponentChildren {
+interface MarkdownImageSource {
+  projectId: string;
+  folderId: string;
+  relPath: string;
+}
+
+type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource">;
+
+function imageAlt(alt: string, key?: string) {
+  return <span key={key} class="md-img-alt">{uiText("[图片: ")}{alt || uiText("图片预览")}]</span>;
+}
+
+function MarkdownPreviewImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return imageAlt(alt);
+  return <img
+    src={src}
+    alt={alt}
+    loading="lazy"
+    decoding="async"
+    referrerPolicy="no-referrer"
+    style={{ maxInlineSize: "100%", blockSize: "auto" }}
+    onError={() => setFailed(true)}
+  />;
+}
+
+function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: MarkdownRenderOptions): ComponentChildren {
   if (!tokens || tokens.length === 0) return null;
+  const { onOpenLink, imageSource } = options;
   return tokens.map((tok, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (tok.type) {
       case "text": {
         const t = tok as Tokens.Text;
-        return t.tokens ? renderInline(t.tokens, key, onOpenLink) : t.text;
+        return t.tokens ? renderInline(t.tokens, key, options) : t.text;
       }
       case "escape":
         return (tok as Tokens.Escape).text;
       case "strong":
-        return <strong key={key}>{renderInline((tok as Tokens.Strong).tokens, key, onOpenLink)}</strong>;
+        return <strong key={key}>{renderInline((tok as Tokens.Strong).tokens, key, options)}</strong>;
       case "em":
-        return <em key={key}>{renderInline((tok as Tokens.Em).tokens, key, onOpenLink)}</em>;
+        return <em key={key}>{renderInline((tok as Tokens.Em).tokens, key, options)}</em>;
       case "del":
-        return <del key={key}>{renderInline((tok as Tokens.Del).tokens, key, onOpenLink)}</del>;
+        return <del key={key}>{renderInline((tok as Tokens.Del).tokens, key, options)}</del>;
       case "codespan": {
         const text = (tok as Tokens.Codespan).text;
         const file = onOpenLink && inlineFileAnswerLink(text);
@@ -246,17 +274,18 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink
         return <br key={key} />;
       case "link": {
         const link = tok as Tokens.Link;
+        const children = renderInline(link.tokens, key, { imageSource });
         const file = onOpenLink && workspaceAnswerLink(link.href);
         if (file) {
           return <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>
-            {renderInline(link.tokens, key)}
+            {children}
           </button>;
         }
         const safe = isSafeHref(link.href);
         if (!safe) {
           return (
             <span key={key} data-tooltip={uiText("已屏蔽不安全链接")}>
-              {renderInline(link.tokens, key)}
+              {children}
             </span>
           );
         }
@@ -267,14 +296,17 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, onOpenLink
             event.preventDefault();
             onOpenLink?.({ type: "page", url: safe, label: link.text });
           } : undefined}>
-            {renderInline(link.tokens, key)}
+            {children}
           </a>
         );
       }
       case "image": {
-        // Do not auto-fetch untrusted remote images from model markdown; render alt text safely.
         const img = tok as Tokens.Image;
-        return <span key={key} class="md-img-alt">{uiText("[图片: ")}{img.text || "image"}]</span>;
+        if (!imageSource || !relativeMarkdownImagePath(img.href)) return imageAlt(img.text, key);
+        const { projectId, folderId, relPath } = imageSource;
+        const query = new URLSearchParams({ folderId, relPath, href: img.href });
+        const src = `/api/projects/${encodeURIComponent(projectId)}/markdown-image?${query}`;
+        return <MarkdownPreviewImage key={`${key}:${src}`} src={src} alt={img.text} />;
       }
       case "html":
         // Treat raw HTML strictly as untrusted literal text
@@ -312,15 +344,15 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   };
 }
 
-function renderBlockInline(tokens: Token[], key: string, onOpenLink: ((link: AnswerLink) => void) | undefined, streaming: boolean) {
+function renderBlockInline(tokens: Token[], key: string, options: MarkdownRenderOptions, streaming: boolean) {
   const pending = streaming ? splitPendingMarkdownLink(tokens) : undefined;
   return <>
-    {renderInline(pending?.tokens ?? tokens, key, onOpenLink)}
+    {renderInline(pending?.tokens ?? tokens, key, options)}
     {pending ? <span class="md-streaming-tail">{pending.label}</span> : null}
   </>;
 }
 
-function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: AnswerLink) => void, startIndex = 0, streaming = false): ComponentChildren[] {
+function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRenderOptions, startIndex = 0, streaming = false): ComponentChildren[] {
   const lastBlockIndex = tokens.length - 1;
   return tokens.map((tok, i) => {
     const key = `${keyPrefix}-${startIndex + i}`;
@@ -331,13 +363,13 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
       case "heading": {
         const h = tok as Tokens.Heading;
         const Heading = MARKDOWN_HEADINGS[h.depth - 1] ?? "h6";
-        return <Heading key={key}>{renderBlockInline(h.tokens, key, onOpenLink, live)}</Heading>;
+        return <Heading key={key}>{renderBlockInline(h.tokens, key, options, live)}</Heading>;
       }
       case "paragraph": {
         const { tokens } = tok as Tokens.Paragraph;
         const emphasisLine = tokens.length === 1 && tokens[0]?.type === "strong";
         return <p key={key} class={emphasisLine ? "md-emphasis-line" : undefined}>
-          {renderBlockInline(tokens, key, onOpenLink, live)}
+          {renderBlockInline(tokens, key, options, live)}
         </p>;
       }
       case "code": {
@@ -352,11 +384,11 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
           return (
             <aside key={key} class={`md-callout is-${callout.kind}`}>
               <div class="md-callout-title"><Icon size={14} />{uiText(callout.title)}</div>
-              <div class="md-callout-body">{renderBlocks(callout.restTokens, key, onOpenLink, 0, live)}</div>
+              <div class="md-callout-body">{renderBlocks(callout.restTokens, key, options, 0, live)}</div>
             </aside>
           );
         }
-        return <blockquote key={key}>{renderBlocks(bq.tokens, key, onOpenLink, 0, live)}</blockquote>;
+        return <blockquote key={key}>{renderBlocks(bq.tokens, key, options, 0, live)}</blockquote>;
       }
       case "list": {
         const l = tok as Tokens.List;
@@ -364,7 +396,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         const items = l.items.map((item, j) => (
           <li key={`${key}-li-${j}`} class={item.task ? "md-task-item" : undefined}>
             {item.task ? <input type="checkbox" checked={Boolean(item.checked)} disabled /> : null}
-            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`, onOpenLink, 0, live && j === l.items.length - 1)}</div>
+            <div class="md-li-body">{renderBlocks(item.tokens, `${key}-li-${j}`, options, 0, live && j === l.items.length - 1)}</div>
           </li>
         ));
         return l.ordered ? (
@@ -392,7 +424,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
                       scope="col"
                       style={align ? { textAlign: align } : undefined}
                     >
-                      {renderInline(cell.tokens, `${key}-th-${ci}`, onOpenLink)}
+                      {renderInline(cell.tokens, `${key}-th-${ci}`, options)}
                     </th>
                   );
                 })}
@@ -408,7 +440,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
                         key={`${key}-td-${ri}-${ci}`}
                         style={align ? { textAlign: align } : undefined}
                       >
-                        {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, onOpenLink)}
+                        {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, options)}
                       </td>
                     );
                   })}
@@ -427,7 +459,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, onOpenLink?: (link: An
         return <pre key={key} class="md-raw-html">{(tok as Tokens.HTML).raw}</pre>;
       case "text": {
         const tx = tok as Tokens.Text;
-        return tx.tokens ? <span key={key}>{renderBlockInline(tx.tokens, key, onOpenLink, live)}</span> : <span key={key}>{tx.text}</span>;
+        return tx.tokens ? <span key={key}>{renderBlockInline(tx.tokens, key, options, live)}</span> : <span key={key}>{tx.text}</span>;
       }
       default:
         return "raw" in tok && typeof tok.raw === "string" ? <p key={key}>{tok.raw}</p> : null;
@@ -440,25 +472,25 @@ interface MarkdownProps {
   nested?: boolean;
   streaming?: boolean;
   onOpenLink?: (link: AnswerLink) => void;
+  imageSource?: MarkdownImageSource;
 }
 
 /**
  * Render untrusted Markdown safely into Preact VDOM via `marked.lexer` + `lowlight` HAST.
  * Zero `innerHTML` / `dangerouslySetInnerHTML`. Raw HTML is rendered as literal text.
  */
-function renderMarkdown({ text, nested = false, streaming = false, onOpenLink }: MarkdownProps) {
+function renderMarkdown({ text, nested = false, streaming = false, ...options }: MarkdownProps) {
   if (!text) return null;
   const tokens = marked.lexer(text, { gfm: true, breaks: true });
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>
-    {renderBlocks(tokens, "md", onOpenLink, 0, streaming)}
+    {renderBlocks(tokens, "md", options, 0, streaming)}
   </div>;
 }
 
-interface RenderedStream {
+interface RenderedStream extends MarkdownRenderOptions {
   parsed: MarkdownStream;
   blocks: ComponentChildren[];
   language: Language;
-  onOpenLink?: MarkdownProps["onOpenLink"];
 }
 
 const MIN_STREAM_CACHE_LENGTH = 4096;
@@ -467,19 +499,20 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
   const language = useLanguage();
   const cache = useRef<RenderedStream>();
   const previous = cache.current;
-  const { text, streaming, nested, onOpenLink } = props;
+  const { text, streaming, nested, onOpenLink, imageSource } = props;
   if ((!streaming && !previous) || text.length < MIN_STREAM_CACHE_LENGTH) {
     cache.current = undefined;
     return renderMarkdown(props);
   }
 
   const parsed = lexStreamingMarkdown(text, previous?.parsed);
-  const reusable = previous?.language === language && previous.onOpenLink === onOpenLink ? previous : undefined;
+  const reusable = previous?.language === language && previous.onOpenLink === onOpenLink &&
+    previous.imageSource === imageSource ? previous : undefined;
   const reusedCount = reusable ? (reusable.parsed === parsed
     ? (streaming ? parsed.tokens.length : parsed.stableCount)
     : parsed.reusedCount) : 0;
-  const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", onOpenLink, reusedCount, streaming);
+  const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", props, reusedCount, streaming);
   const blocks = reusable ? reusable.blocks.slice(0, reusedCount).concat(tail) : tail;
-  cache.current = streaming ? { parsed, blocks, language, onOpenLink } : undefined;
+  cache.current = streaming ? { parsed, blocks, language, onOpenLink, imageSource } : undefined;
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{blocks}</div>;
 }) : renderMarkdown;

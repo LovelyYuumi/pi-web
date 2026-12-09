@@ -14,6 +14,7 @@ const SERVER_FILES = [
   "server/turn-diff",
   "server/turn-file-store",
   "server/web-page-preview",
+  "server/markdown-image-preview",
   "server/automation-routes",
   "server/automation-scheduler",
   "server/diff-hunks",
@@ -29,6 +30,8 @@ const SERVER_FILES = [
   "pi/provider-auth",
   "pi/provider-quota",
   "pi/qoder-quota",
+  "pi/magpie",
+  "pi/usage-analytics",
   "pi/third-party-agents",
   "pi/setup-process",
   "pi/install",
@@ -37,6 +40,7 @@ const SERVER_FILES = [
   "pi/web-tools",
   "pi/computer-controls",
   "pi/settings-store",
+  "shared/markdown-image",
   "shared/prompt-invocations",
   "shared/secret-file-guard",
   "shared/provider-capabilities",
@@ -76,9 +80,9 @@ export function computeServerBuildId(): string {
 
   for (const relative of [
     "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/antigravity-policy.mjs", "extensions/ask-question.mjs", "extensions/code-review.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/turn-file-tracker.mjs",
-    "extensions/mac-desktop-proxy.mjs", "extensions/reply-timing.mjs",
+    "extensions/mac-desktop-proxy.mjs", "extensions/reply-timing.mjs", "extensions/context-window-policy.mjs",
     "extensions/browser-mcp.mjs", "extensions/opencli-browser.mjs", "extensions/desktop-runtime.mjs", "extensions/computer-use.mjs",
-    "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs",
+    "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs", "extensions/magpie-image.mjs",
     "extensions/qoder/index.js", "extensions/qoder/cli.mjs", "extensions/qoder/settings.mjs",
     "extensions/qoder/acp.mjs", "extensions/qoder/image.mjs", "extensions/qoder/web-tools.mjs", "extensions/qoder/filtered-web-mcp.mjs", "extensions/qoder/session-env.mjs"
   ]) {

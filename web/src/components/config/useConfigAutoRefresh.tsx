@@ -9,6 +9,8 @@ interface UseConfigAutoRefreshOptions {
   lastConfigResource?: string;
   watchResources: ReadonlyArray<string>;
   isDirty: boolean;
+  /** Optional predicate returning true right after this panel's own auto-save to ignore self WS echoes. */
+  suppressEcho?: () => boolean;
   onReload: (resource?: string) => void | Promise<void>;
 }
 
@@ -24,6 +26,7 @@ export function useConfigAutoRefresh({
   lastConfigResource,
   watchResources,
   isDirty,
+  suppressEcho,
   onReload
 }: UseConfigAutoRefreshOptions) {
   const [hasExternalUpdate, setHasExternalUpdate] = useState(false);
@@ -35,8 +38,11 @@ export function useConfigAutoRefresh({
   onReloadRef.current = onReload;
   const isDirtyRef = useRef(isDirty);
   isDirtyRef.current = isDirty;
+  const suppressEchoRef = useRef(suppressEcho);
+  suppressEchoRef.current = suppressEcho;
 
   const triggerOrNotify = useCallback((resource?: string) => {
+    if (suppressEchoRef.current?.()) return;
     if (isDirtyRef.current) {
       setHasExternalUpdate(true);
     } else {

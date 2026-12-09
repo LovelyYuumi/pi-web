@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../../lib/i18n";
 import {
+  BarChartIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -48,6 +49,8 @@ function panelIcon(id: ConfigPanelId) {
       return <KeyIcon size={14} />;
     case "custom":
       return <SlidersIcon size={14} />;
+    case "usage":
+      return <BarChartIcon size={14} />;
     case "core":
       return <TerminalIcon size={14} />;
     case "trust":

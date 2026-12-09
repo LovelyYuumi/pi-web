@@ -29,6 +29,18 @@ import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
 import { Composer } from "./components/Composer";
 import { ModelOnboardingStage } from "./components/ModelOnboardingStage";
+import { WelcomeGuideStage } from "./components/WelcomeGuideStage";
+import {
+  completeWelcomeGuide,
+  markWelcomeGuideStep,
+  readWelcomeGuideState,
+  resetWelcomeGuide,
+  setWelcomeGuideActiveStep,
+  type WelcomeConnectMethod,
+  type WelcomeGuideState,
+  type WelcomeGuideStepId,
+  type WelcomeWizardStep
+} from "./lib/welcome-guide";
 import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
@@ -388,6 +400,16 @@ export function App() {
     try {
       sessionStorage.removeItem("pi-studio:onboarding-dismissed:v1");
     } catch { /* optional */ }
+  }, []);
+  const [welcomeGuideState, setWelcomeGuideState] = useState<WelcomeGuideState>(() => readWelcomeGuideState());
+  const handleChangeWelcomeStep = useCallback((nextStep: WelcomeWizardStep, method?: WelcomeConnectMethod) => {
+    setWelcomeGuideState(setWelcomeGuideActiveStep(nextStep, method));
+  }, []);
+  const handleMarkWelcomeGuideStep = useCallback((step: WelcomeGuideStepId) => {
+    setWelcomeGuideState(markWelcomeGuideStep(step));
+  }, []);
+  const handleCompleteWelcomeGuide = useCallback(() => {
+    setWelcomeGuideState(completeWelcomeGuide());
   }, []);
   const wasShowingOnboardingRef = useRef(false);
   const activeSessionKeyForOnboardingRef = useRef("");
@@ -1751,6 +1773,9 @@ export function App() {
       }
       if (autoSend && res.text.trim()) {
         setSendScrollSeq((n) => n + 1);
+    if (!welcomeGuideState.completed) {
+      setWelcomeGuideState(completeWelcomeGuide());
+    }
         const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
         await sendPrompt(res.snapshot.sessionKey, {
           message: res.text,
@@ -1803,6 +1828,9 @@ export function App() {
       return;
     }
     setSendScrollSeq((n) => n + 1);
+    if (!welcomeGuideState.completed) {
+      setWelcomeGuideState(completeWelcomeGuide());
+    }
     const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     try {
       await sendPrompt(snapshot.sessionKey, { ...params, clientRequestId });
@@ -2624,6 +2652,13 @@ export function App() {
             onServiceStopped={() => setServiceStopped(true)}
             onRestartService={handleRestartService}
             onInstallManagedPi={handleInstallManagedPi}
+            welcomeGuideCompleted={welcomeGuideState.completed}
+            onResetWelcomeGuide={() => {
+              setWelcomeGuideState(resetWelcomeGuide());
+              reopenOnboarding();
+              closeConfigPanel();
+              pushToast(uiText("已重置新手引导，可重新体验快速上手步骤。"), "info");
+            }}
             serviceRestarting={serviceRestarting}
             activeProject={activeProjectSummary}
             projectTrustStatus={currentProject?.trustNotice}
@@ -2819,7 +2854,12 @@ export function App() {
           snapshot.availableModels.length === 0 &&
           !hasRealSnapshotModel &&
           globalAvailableModels.length === 0;
+        const showWelcomeGuide =
+          !welcomeGuideState.completed &&
+          snapshot.turns.length === 0 &&
+          !snapshot.tuiTerminalId;
         const showModelOnboarding =
+          !showWelcomeGuide &&
           hasZeroModels &&
           !onboardingDismissed &&
           snapshot.turns.length === 0 &&
@@ -2847,7 +2887,7 @@ export function App() {
             />
           );
         return (
-      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding ? " is-empty-hero" : ""}`}>
+      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide ? " is-empty-hero" : ""}`}>
         <HeaderBar
           key={snapshot.sessionKey}
           project={currentProject}
@@ -3050,7 +3090,31 @@ export function App() {
           cwd={snapshot.cwd}
           projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
-          emptySlot={showModelOnboarding ? (
+          emptySlot={showWelcomeGuide ? (
+            <WelcomeGuideStage
+              projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
+              hasProject={snapshot.projectId !== STANDALONE_SCOPE_ID}
+              availableModels={snapshot.availableModels ?? globalAvailableModels}
+              currentModel={snapshot.model}
+              guideState={welcomeGuideState}
+              onChangeStep={handleChangeWelcomeStep}
+              onMarkStep={handleMarkWelcomeGuideStep}
+              onSyncModels={async (payload) => {
+                syncModelConfig(payload);
+                await handleOnboardingModelsReady();
+              }}
+              onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
+              onOpenWorkbench={() => setWorkbenchOpen(true)}
+              onInsertSamplePrompt={(prompt) => {
+                setExternalDraft({ sessionKey: snapshot.sessionKey, text: prompt, seq: ++draftSeqRef.current });
+              }}
+              onOpenUserGuide={() => {
+                window.open("/guide.html", "_blank", "noopener,noreferrer");
+              }}
+              onComplete={handleCompleteWelcomeGuide}
+              onNotify={(msg, kind) => pushToast(msg, kind === "saved" ? "info" : kind ?? "info")}
+            />
+          ) : showModelOnboarding ? (
             <ModelOnboardingStage
               projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
               quotas={quotas}
@@ -3508,6 +3572,16 @@ export function App() {
         onServiceStopped={() => setServiceStopped(true)}
         onRestartService={handleRestartService}
         onInstallManagedPi={handleInstallManagedPi}
+        welcomeGuideCompleted={welcomeGuideState.completed}
+        onResetWelcomeGuide={() => {
+          setWelcomeGuideState(resetWelcomeGuide());
+          reopenOnboarding();
+          closeConfigPanel();
+          if (snapshot.turns.length > 0) {
+            void handleNewSession();
+          }
+          pushToast(uiText("已重置新手引导，可重新体验快速上手步骤。"), "info");
+        }}
         serviceRestarting={serviceRestarting}
         activeProject={activeProjectSummary}
         projectTrustStatus={currentProject?.trustNotice}

@@ -286,11 +286,13 @@ function SourceLines({ file, line }: { file: WorkspaceFilePreview; line?: number
 const FilePreview = memo(function FilePreview({
   file,
   sourceMode,
+  projectId,
   line,
   onPreviewImages
 }: {
   file: WorkspaceFilePreview;
   sourceMode: boolean;
+  projectId?: string;
   line?: number;
   onPreviewImages?: WorkbenchPaneProps["onPreviewImages"];
 }) {
@@ -325,7 +327,10 @@ const FilePreview = memo(function FilePreview({
         </div>
       ) : file.kind === "markdown" && !sourceMode ? (
         <div class="wb-md-preview">
-          <SafeMarkdown text={file.content || ""} />
+          <SafeMarkdown
+            text={file.content || ""}
+            imageSource={projectId && !file.external ? { projectId, folderId: file.folderId, relPath: file.relPath } : undefined}
+          />
         </div>
       ) : (
         <SourceLines key={`${file.folderId ?? "ext"}:${file.absPath ?? file.relPath}`} file={file} line={line} />
@@ -3095,6 +3100,7 @@ export function WorkbenchPane({
               <FilePreview
                 file={activeFile}
                 sourceMode={activeFile.kind === "html" ? true : Boolean(mdSourceMode[activeTab.id])}
+                projectId={activeFileTarget.kind === "project" ? activeFileTarget.projectId : undefined}
                 line={activeTab.line}
                 onPreviewImages={onPreviewImages}
               />

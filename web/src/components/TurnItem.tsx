@@ -10,7 +10,7 @@ import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, Ext
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { SubagentRuns } from "./SubagentRuns";
-import { downloadMarkdownFile, generatedImageUrl, saveSessionExport } from "../lib/api";
+import { downloadMarkdownFile, generatedImageUrl, runMagpieActionApi, saveSessionExport } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import {
   agentCommandPrompt,
@@ -154,6 +154,18 @@ function ReplyModelDetails({ model, language }: { model: TurnModelInfo; language
   );
 }
 
+const MAGPIE_CONN_ERR_RE =
+  /econnrefused|fetch failed|failed to fetch|connection error|connection refused|unable to connect|socket hang up/i;
+
+function isMagpieConnectionError(
+  modelsUsed: ReadonlyArray<TurnModelInfo> | undefined,
+  errorMessage?: string
+): boolean {
+  if (!errorMessage || !MAGPIE_CONN_ERR_RE.test(errorMessage)) return false;
+  if (modelsUsed?.some((m) => m.provider === "magpie")) return true;
+  return /127\.0\.0\.1:3425|localhost:3425|magpie/i.test(errorMessage);
+}
+
 export const TurnItem = memo(function TurnItem({
   cwd,
   projectFolders,
@@ -180,6 +192,7 @@ export const TurnItem = memo(function TurnItem({
 }: TurnItemProps) {
   const language = useLanguage();
   const [copied, setCopied] = useState(false);
+  const [launchingMagpie, setLaunchingMagpie] = useState(false);
   const [exportCopied, setExportCopied] = useState(false);
   const [savingExport, setSavingExport] = useState(false);
   const [savedExportPath, setSavedExportPath] = useState<string | undefined>(turn.exportMeta?.savedRelPath);
@@ -816,8 +829,37 @@ export const TurnItem = memo(function TurnItem({
 
       {turn.errorMessage || turn.status === "error" ? (
         <div class="turn-error-box">
-          {turn.status === "interrupted" ? uiText("任务已中断：") : uiText("执行出错：")}
-          {serverText(turn.errorMessage) || uiText("模型请求失败")}
+          <div>
+            {turn.status === "interrupted" ? uiText("任务已中断：") : uiText("执行出错：")}
+            {serverText(turn.errorMessage) || uiText("模型请求失败")}
+          </div>
+          {isMagpieConnectionError(modelsUsed, turn.errorMessage) ? (
+            <div class="turn-error-recovery">
+              <span>{uiText("本机 Magpie 网关似乎未启动，打开 Magpie 后即可重新发送。")}</span>
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                disabled={launchingMagpie}
+                onClick={async () => {
+                  setLaunchingMagpie(true);
+                  try {
+                    const res = await runMagpieActionApi("launch");
+                    onNotify?.(serverText(res.message), "info");
+                  } catch (err) {
+                    onNotify?.(
+                      err instanceof Error ? serverText(err.message) : uiText("启动 Magpie 失败"),
+                      "error"
+                    );
+                  } finally {
+                    setLaunchingMagpie(false);
+                  }
+                }}
+              >
+                <ExternalLinkIcon size={12} />
+                <span>{launchingMagpie ? uiText("启动中…") : uiText("打开 Magpie")}</span>
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {turn.status !== "running" && turn.status !== "waiting_input" && (

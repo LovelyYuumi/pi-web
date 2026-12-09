@@ -20,14 +20,18 @@ function makeEnv() {
   tempDirs.push(base);
   const projectDir = path.join(base, "proj");
   const stateDir = path.join(base, "state");
+  const agentDir = path.join(base, "agent");
   fs.mkdirSync(projectDir, { recursive: true });
   fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(agentDir, { recursive: true });
   const runtimes = new RuntimeManager({
     piBin: fakePiPath,
+    idleTimeoutMs: 60_000,
+    agentDirOverride: agentDir,
     projectsFilePath: path.join(stateDir, "projects.json"),
     sessionUiStateFilePath: path.join(stateDir, "session-ui-state.json"),
     worktreesFilePath: path.join(stateDir, "worktrees.json"),
-    worktreesBaseDir: path.join(stateDir, "worktrees")
+    worktreesDir: path.join(stateDir, "worktrees")
   });
   const project = runtimes.registerProject(projectDir);
   return { base, projectDir, stateDir, runtimes, project };

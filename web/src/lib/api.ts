@@ -35,6 +35,9 @@ import type {
   ImageContent,
   RecalledFollowUp,
   ImageGenerationSettings,
+  MagpieActionKind,
+  MagpieQoderSite,
+  MagpieStatusInfo,
   ModelConfigPayload,
   NativeDirectoryPickResult,
   PlatformCapabilities,
@@ -63,6 +66,8 @@ import type {
   TreeNavigateResponse,
   TurnFileDiffResponse,
   TurnRevertResponse,
+  UsageAnalyticsPayload,
+  UsageAnalyticsRange,
   WebPagePreviewResult,
   WebBrowserMode,
   WebToolsStatus,
@@ -1019,6 +1024,7 @@ export function saveModelConfig(patch: {
   defaultProvider?: string | null;
   defaultModel?: string | null;
   defaultThinkingLevel?: ThinkingLevel | null;
+  defaultContextWindow?: number | null;
 }): Promise<ModelConfigPayload> {
   return apiFetch("/api/models/config", {
     method: "PUT",
@@ -1038,6 +1044,7 @@ export function updateModelContextWindow(params: {
   contextWindow: number | null;
   reloaded: number;
   deferred: number;
+  settings?: ModelConfigPayload["settings"];
   availableModels: SessionSnapshot["availableModels"];
   snapshot?: SessionSnapshot;
 }> {
@@ -1055,7 +1062,7 @@ export function fetchThirdPartyAgents(
 
 export function updateThirdPartyAgent(
   agent: ThirdPartyAgentId,
-  action: AgentSetupAction | "cancel",
+  action: AgentSetupAction | "cancel" | "uninstall",
   signal?: AbortSignal
 ): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
   return apiFetch(`/api/agents/${agent}/${action}`, { method: "POST", signal });
@@ -1189,6 +1196,71 @@ export function deleteCustomProviderApi(
   return apiFetch(`/api/providers/custom/${encodeURIComponent(providerId)}`, {
     method: "DELETE",
     body: JSON.stringify({})
+  });
+}
+
+export function fetchMagpieStatus(
+  gatewayUrl?: string,
+  signal?: AbortSignal
+): Promise<{ status: MagpieStatusInfo }> {
+  const qs = gatewayUrl && gatewayUrl.trim() ? `?gatewayUrl=${encodeURIComponent(gatewayUrl.trim())}` : "";
+  return apiFetch(`/api/magpie/status${qs}`, { signal });
+}
+
+export function syncMagpieToPiApi(
+  gatewayUrl?: string,
+  modelIds?: string[],
+  addToEnabledModels?: boolean
+): Promise<{
+  status: MagpieStatusInfo;
+  syncedModels: number;
+  addedToEnabledModels?: number;
+  skippedBecauseExtension: boolean;
+  reloaded: number;
+  deferred: number;
+}> {
+  return apiFetch("/api/magpie/sync", {
+    method: "POST",
+    body: JSON.stringify({
+      ...(gatewayUrl && gatewayUrl.trim() ? { gatewayUrl: gatewayUrl.trim() } : {}),
+      ...(Array.isArray(modelIds) ? { modelIds } : {}),
+      ...(typeof addToEnabledModels === "boolean" ? { addToEnabledModels } : {})
+    })
+  });
+}
+
+export function disconnectMagpieApi(): Promise<{
+  status: MagpieStatusInfo;
+  reloaded: number;
+  deferred: number;
+}> {
+  return apiFetch("/api/magpie/connection", {
+    method: "DELETE",
+    body: JSON.stringify({})
+  });
+}
+
+export function fetchUsageAnalytics(
+  range: UsageAnalyticsRange,
+  signal?: AbortSignal
+): Promise<UsageAnalyticsPayload> {
+  return apiFetch(`/api/usage/analytics?range=${encodeURIComponent(range)}`, { signal });
+}
+
+export function runMagpieActionApi(
+  action: MagpieActionKind,
+  gatewayUrl?: string,
+  site?: MagpieQoderSite,
+  options?: { background?: boolean }
+): Promise<{ ok: boolean; message: string; status: MagpieStatusInfo }> {
+  return apiFetch("/api/magpie/action", {
+    method: "POST",
+    body: JSON.stringify({
+      action,
+      ...(gatewayUrl && gatewayUrl.trim() ? { gatewayUrl: gatewayUrl.trim() } : {}),
+      ...(site ? { site } : {}),
+      ...(options?.background ? { background: true } : {})
+    })
   });
 }
 

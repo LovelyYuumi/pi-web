@@ -158,8 +158,8 @@ if ! node "$CLI_ENTRY" setup; then
   warn "Pi CLI setup could not finish. Run '${CLI_NAME} setup' to retry, or pass '--pi-bin' to use an existing Pi CLI."
 fi
 
-STATE_DIR="${PI_WEB_STATE_DIR:-$HOME/.pi-web}"
-if [ -f "${STATE_DIR}/daemon.json" ]; then
+STATE_DIR="${PI_WEB_STATE_DIR:-$HOME/.pi/studio}"
+if [ -f "${STATE_DIR}/daemon.json" ] || { [ -z "${PI_WEB_STATE_DIR:-}" ] && [ -f "$HOME/.pi-web/daemon.json" ]; }; then
   info "Detected an existing Pi Studio daemon. Attempting a graceful restart..."
   if ! node "$CLI_ENTRY" restart </dev/null; then
     warn "Could not restart the running daemon. Run '${CLI_NAME} restart' after active tasks finish."

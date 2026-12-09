@@ -696,3 +696,368 @@ fieldset.cfg-tristate {
 .computer-approval-setting { margin-block-end: .75rem; color: var(--text-muted); }
 .computer-approval-setting label { color: var(--ink); }
 #acp-universal-permissions { scroll-margin-block-start: 1rem; }
+
+/* ── Models & Providers 2-Column Scannable Grids ── */
+
+.config-workspace .enabled-order-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.config-workspace .enabled-order-chip {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  gap: 8px;
+  min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.config-workspace .enabled-order-chip:hover {
+  border-color: var(--line-strong);
+}
+
+.config-workspace .enabled-order-chip.is-default {
+  border-color: color-mix(in oklab, var(--accent) 44%, var(--line));
+  background: color-mix(in oklab, var(--accent) 5%, var(--surface));
+}
+
+.config-workspace .enabled-order-label.is-resolved {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.config-workspace .enabled-order-name {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.3;
+  max-width: 100%;
+}
+
+.config-workspace .enabled-order-meta {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--ink-3);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.enabled-order-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.config-workspace .enabled-order-actions .tree-action-btn {
+  opacity: 0.58;
+  transition: opacity 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.config-workspace .enabled-order-chip:hover .enabled-order-actions .tree-action-btn,
+.config-workspace .enabled-order-chip:focus-within .enabled-order-actions .tree-action-btn {
+  opacity: 1;
+}
+
+.model-chip-count {
+  margin-inline-start: 4px;
+  opacity: 0.68;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-workspace .settings-model-group-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-model-group-selected {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.config-workspace .settings-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-block-size: min(32rem, 58dvh);
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.config-workspace .settings-model-row {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.config-workspace .settings-model-row:hover {
+  border-color: var(--line-strong);
+}
+
+.config-workspace .settings-model-row.is-checked {
+  border-color: color-mix(in oklab, var(--accent) 46%, var(--line));
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+
+.settings-model-title {
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.settings-model-star-btn {
+  opacity: 0.56;
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.config-workspace .settings-model-row:hover .settings-model-star-btn,
+.config-workspace .settings-model-row:focus-within .settings-model-star-btn {
+  opacity: 1;
+}
+
+/* Provider 2-Column Card Grids */
+.cfg-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cfg-provider-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cfg-provider-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+  transition: border-color 0.14s ease;
+}
+
+.cfg-provider-card:hover {
+  border-color: var(--line-strong);
+}
+
+.cfg-provider-card.is-editing {
+  grid-column: 1 / -1;
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+}
+
+.cfg-provider-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.cfg-provider-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 70%, transparent);
+}
+
+.cfg-provider-card.is-compact {
+  padding: 10px 13px;
+  gap: 8px;
+  justify-content: center;
+}
+
+.cfg-provider-compact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cfg-provider-name {
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cfg-provider-filter-pills {
+  margin: 0;
+}
+
+.cfg-provider-more-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+@container cfg-main (max-width: 760px) {
+  .config-workspace .enabled-order-list,
+  .config-workspace .settings-model-grid,
+  .cfg-provider-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Auto-save Status & Context Window Controls ── */
+
+.cfg-save-status.is-error {
+  color: var(--danger);
+}
+
+.cfg-ctx-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+}
+
+.cfg-ctx-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.cfg-ctx-presets .dir-quick-chip {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  line-height: 1;
+}
+
+.cfg-ctx-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.config-workspace .cfg-ctx-custom .cfg-input.cfg-ctx-input {
+  width: 142px;
+  min-width: 142px;
+  max-width: 142px;
+  flex: 0 0 142px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 26px;
+  box-sizing: border-box;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.config-workspace .cfg-ctx-custom .cfg-input.cfg-ctx-input::-webkit-outer-spin-button,
+.config-workspace .cfg-ctx-custom .cfg-input.cfg-ctx-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.config-workspace .cfg-ctx-custom .btn-secondary,
+.config-workspace .cfg-ctx-custom .btn-primary,
+.config-workspace .cfg-ctx-custom .btn-ghost-sm {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.config-workspace .settings-model-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.config-workspace .settings-model-row.is-ctx-editing {
+  grid-column: 1 / -1;
+  border-color: color-mix(in oklab, var(--accent) 48%, var(--line));
+}
+
+.settings-model-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-model-ctx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-surface);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.settings-model-ctx-btn:hover,
+.settings-model-ctx-btn.is-open {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.settings-model-ctx-btn.is-overridden {
+  border-color: color-mix(in oklab, var(--accent) 45%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-model-ctx-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 75%, transparent);
+}

@@ -4,6 +4,30 @@
 
 ## 未发布
 
+## [0.19.0] - 2026-12-09
+
+- **Magpie 本地网关按需集成（推荐用于 Qoder 直连）**：支持在引导页与「设置 → Provider 认证」一键下载官方 Magpie（校验 SHA-256）、静默托盘启动（不弹窗遮挡）、后台预热 Qoder 插件并一键拉起浏览器授权（支持国际版与国内版 CN）；支持按上游分组选择性同步模型、展示清晰模型名称、在顶栏聚合展示脱敏实时额度、一键打开 Magpie 管理窗口，以及一键断开并完整卸载 Magpie。
+- **Magpie 生图网关桥接**：在「设置 → 图片生成」与 `/generate-image` 中新增本机 Magpie 生图模型自动发现与调用（`/v1/models?kind=image` + `/v1/images/generations`），并在仅使用 Magpie Qoder 时提供 Qoder CLI ImageGen 使用说明。
+- **全新 6 步原位轻向导**：首次打开空白会话页直接呈现 6 步原位微向导（选接入方式 → 就地完成连接 → 挑选常用模型 → 设置默认偏好 → 浏览器与桌面操控（可选）→ 发出首条指令），不跳转设置页、每步只做一件事，并可在「设置 → 本地服务」随时一键重置重走。
+- **纯本地模型用量统计看板**：新增「设置 → 用量统计」，直接扫描本机 `~/.pi/agent/sessions` 增量缓存统计总 Token、输入/输出/缓存读写构成、缓存命中率、真实平均 TPS、供应商占比、24 小时活跃节奏与模型排行。
+- **全局 + 单模型上下文窗口策略**：新增全局默认上下文窗口（64K–1M 预设与自定义 K）及模型目录内的单模型独立覆写（非破坏性存储于 `models.json`），实时生效于自动压缩阈值与上下文仪表盘。
+- **免保存按钮的冲突防御自动保存与双列布局**：结构化设置页全面改为单飞队列自动保存（带过期响应防护与后端写入串行锁）；「模型目录」与「Provider 认证」升级为响应式双列布局并支持 ACP 账号一键卸载及残留模型自动清理。
+- **配置目录整合至 `~/.pi/studio`**：Pi Studio 守护进程与托管 Pi 状态统一收拢至 `~/.pi/studio`（启动时自动兼容迁移旧版 `~/.pi-web`）。
+- **全新视觉动效使用指南页（`/guide.html`）**：全面推倒重构双语使用指南，新增 4 模态首屏交互演示舞台、6 步上手交互轨、Magpie 动态信号流图、斜杠命令操练场、上下文窗口交互沙盒、快捷键 3D 键帽墙与 `⌘K` 指南速搜，支持浅色/深色与中英文切换。
+- **Markdown 相对路径本地图片预览**：工作台预览授权项目目录内的 Markdown 文件时，安全渲染同目录下的相对路径栅格图片（PNG/JPEG/GIF/WebP）。
+
+### English
+
+- **On-demand local Magpie gateway integration (recommended for Qoder direct API)**: One-click SHA-256-verified Magpie install, silent tray startup (no blocking window), background Qoder plugin pre-warming, browser OAuth sign-in (International & CN), grouped selective model sync with clean labels, sanitized live quota reporting, launch app shortcut, and clean one-click uninstall.
+- **Magpie image generation bridge**: Automatically discovers and invokes image models exposed by a running local Magpie gateway (`/v1/models?kind=image` + `/v1/images/generations`) alongside Pi native models, Codex CLI, and Qoder CLI ImageGen.
+- **6-step in-place onboarding micro-wizard**: Guides new users through source choice, in-place sign-in, favorite models, default preferences, optional Browser & Computer Use setup, and starter prompts right on the main canvas — with one-click reset & replay in Settings → Local service.
+- **Local Model Usage Analytics dashboard**: New Settings → Usage Analytics tab reading local Pi session JSONL logs with incremental caching to show token trends, cache read/write hit rate, measured TPS, provider share, 24-hour activity rhythm, and top models.
+- **Global & per-model context window policy**: Configure a global default context window (64K–1M presets or custom K) or override individual models non-destructively in `models.json`.
+- **Conflict-safe auto-save & 2-column settings layouts**: Structured settings auto-save via a single-flight coalescing queue with backend write serialization; Model Catalog and Provider Auth use responsive 2-column grids, and ACP accounts support clean one-click uninstall that prunes stale models.
+- **Consolidated `~/.pi/studio` state directory**: Daemon state and managed Pi CLI now live under `~/.pi/studio` with automatic migration from legacy `~/.pi-web`.
+- **Rebuilt interactive User Guide (`/guide.html`)**: Ground-up redesign featuring a 4-mode kinetic hero stage, interactive 6-step walkthrough, animated Magpie architecture diagram, slash command playground, interactive context window sandbox, filterable 3D shortcut wall, and `⌘K` guide search in both Chinese and English.
+- **Relative Markdown image previews**: Safely renders relative raster images (PNG/JPEG/GIF/WebP) inside authorized project folders during workbench Markdown preview.
+
 ## [0.18.5] - 2026-12-09
 
 - 重写中英文 README，区分 Pi 与工作台的职责、基础安装与可选集成，并补充示例界面截图和权限边界。

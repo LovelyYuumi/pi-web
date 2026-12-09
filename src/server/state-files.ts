@@ -17,7 +17,21 @@ import type { DaemonInfo } from "../shared/types.js";
 
 export function resolveStateDir(): string {
   const custom = process.env.PI_WEB_STATE_DIR?.trim();
-  const dir = custom ? resolve(custom) : join(homedir(), ".pi-web");
+  const dir = custom ? resolve(custom) : join(homedir(), ".pi", "studio");
+  if (!custom && !existsSync(dir)) {
+    const legacyDir = join(homedir(), ".pi-web");
+    if (existsSync(legacyDir)) {
+      try {
+        const piParent = join(homedir(), ".pi");
+        if (!existsSync(piParent)) {
+          mkdirSync(piParent, { recursive: true, mode: 0o700 });
+        }
+        renameSync(legacyDir, dir);
+      } catch {
+        // Fall through to creating the new state directory cleanly if rename fails
+      }
+    }
+  }
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }

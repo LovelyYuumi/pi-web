@@ -717,3 +717,14 @@ export function LockIcon({ size = 14, class: cls }: IconProps) {
     </svg>
   );
 }
+
+export function BarChartIcon({ size = 14, class: cls }: IconProps) {
+  return (
+    <svg aria-hidden="true" {...svgBase(size, cls)}>
+      <path d="M2.5 13.5h11" />
+      <rect x="3.5" y="8.2" width="2.2" height="5.3" rx="0.6" />
+      <rect x="6.9" y="4.8" width="2.2" height="8.7" rx="0.6" />
+      <rect x="10.3" y="2.6" width="2.2" height="10.9" rx="0.6" />
+    </svg>
+  );
+}

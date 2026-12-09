@@ -5,8 +5,9 @@ import { uiText } from "../../lib/i18n";
 import { ArchiveIcon, CodeIcon, CompressIcon, GlobeIcon, RefreshIcon, UndoIcon } from "../Icons";
 import { Select } from "../Select";
 import { SchemaJsonEditor } from "./SchemaJsonEditor";
-import { ConfigGroup, PageSaveActions, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
+import { ConfigGroup, PageAutoSaveStatus, PathCopyChip, SettingRow, TriStateControl } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
+import { useAutoSave, type AutoSaveContext } from "./useAutoSave";
 import { ExternalUpdateBanner, useConfigAutoRefresh } from "./useConfigAutoRefresh";
 
 const CORE_SETTINGS_WATCH_RESOURCES = ["settings"] as const;
@@ -77,6 +78,7 @@ function CoreSettingsForm({
   onDirtyChangeRef.current = onDirtyChange;
   const loadSeqRef = useRef(0);
   const dirtyRef = useRef(false);
+  const isOwnSaveRecentRef = useRef<() => boolean>(() => false);
 
   const [data, setData] = useState<DualScopeSettingsPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -209,6 +211,40 @@ function CoreSettingsForm({
     cacheWarming, sessionDir
   ]);
 
+  const coreDraftKey = useMemo(
+    () =>
+      JSON.stringify([
+        scope,
+        defaultTools,
+        codemodeEnabled,
+        compactionEnabled,
+        compactionReserve.trim(),
+        compactionKeepRecent.trim(),
+        branchSummaryReserve.trim(),
+        retryEnabled,
+        retryMaxRetries.trim(),
+        retryBaseDelayMs.trim(),
+        retryMaxDelayMs.trim(),
+        transport.trim(),
+        httpProxy.trim(),
+        streamingBehavior.trim(),
+        steeringMode.trim(),
+        followUpMode.trim(),
+        bashTimeout.trim(),
+        requestTimeoutMs.trim(),
+        autoResizeImages,
+        hideThinkingBlock,
+        cacheWarming.trim(),
+        sessionDir.trim()
+      ]),
+    [
+      scope, defaultTools, codemodeEnabled, compactionEnabled, compactionReserve, compactionKeepRecent,
+      branchSummaryReserve, retryEnabled, retryMaxRetries, retryBaseDelayMs, retryMaxDelayMs, transport, httpProxy,
+      streamingBehavior, steeringMode, followUpMode, bashTimeout, requestTimeoutMs, autoResizeImages, hideThinkingBlock,
+      cacheWarming, sessionDir
+    ]
+  );
+
   dirtyRef.current = dirtyCount > 0;
   useLayoutEffect(() => onDirtyChangeRef.current(dirtyCount > 0), [dirtyCount]);
 
@@ -218,6 +254,7 @@ function CoreSettingsForm({
     lastConfigResource,
     watchResources: CORE_SETTINGS_WATCH_RESOURCES,
     isDirty: dirtyCount > 0,
+    suppressEcho: () => isOwnSaveRecentRef.current(),
     onReload: () => load(true)
   });
 
@@ -266,8 +303,21 @@ function CoreSettingsForm({
     );
   };
 
-  const handleSave = async () => {
-    if (scope === "project" && !project) return;
+  const handleSave = async (ctx?: AutoSaveContext) => {
+    if (scope === "project" && !project) return false;
+    const numericStrings = [
+      compactionReserve,
+      compactionKeepRecent,
+      branchSummaryReserve,
+      retryMaxRetries,
+      retryBaseDelayMs,
+      retryMaxDelayMs,
+      bashTimeout,
+      requestTimeoutMs
+    ];
+    for (const s of numericStrings) {
+      if (s.trim() !== "" && !Number.isFinite(Number(s))) return false;
+    }
     setSaving(true);
     setErrMsg("");
     try {
@@ -328,26 +378,39 @@ function CoreSettingsForm({
         setScalarDiff("sessionDir", strOrNull(sessionDir));
       }
 
+      if (Object.keys(patch).length === 0) return false;
+
       const res = await saveDualScopeSettings({
         scope,
         projectId: project?.projectId,
         patch
       });
       setData(res);
-      syncFromPayload(res);
+      if (!ctx || ctx.isLatest()) {
+        syncFromPayload(res);
+      }
       if (res.trustRequired) {
         onTrustRequired?.();
         onNotify(uiText("项目 settings.json 已写入，需在「项目信任」中批准后才会生效"), "warning");
-      } else {
-        onNotify(uiText("核心参数已保存并同步到 Pi"), "saved");
       }
       onConfigChanged?.();
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : uiText("保存核心参数失败"));
+      throw err;
     } finally {
       setSaving(false);
     }
   };
+
+  const coreAutoSave = useAutoSave({
+    enabled: Boolean(data) && !loading && !hasExternalUpdate && (scope === "global" || Boolean(project)),
+    active,
+    dirty: dirtyCount > 0,
+    draftKey: coreDraftKey,
+    debounceMs: 600,
+    onSave: handleSave
+  });
+  isOwnSaveRecentRef.current = coreAutoSave.isOwnSaveRecent;
 
   const activeFile = scope === "project" ? data?.projectPath : data?.globalPath;
   const inheritOrDefault = scope === "project" ? uiText("继承全局") : uiText("默认");
@@ -765,15 +828,17 @@ function CoreSettingsForm({
         ) : null}
       </ConfigGroup>
 
-      <PageSaveActions active={active}
-        dirtyCount={dirtyCount}
+      <PageAutoSaveStatus
+        active={active}
+        status={coreAutoSave.status}
         scopeText={scope === "project" ? project?.name || ".pi/settings.json" : "~/.pi/agent/settings.json"}
-        saving={saving || loading}
-        saveLabel={uiText("保存核心参数")}
+        errorMessage={coreAutoSave.errorMessage}
+        onRetry={coreAutoSave.retryNow}
         onReset={() => {
           if (data) syncFromPayload(data);
+          setErrMsg("");
+          coreAutoSave.clearError();
         }}
-        onSave={() => void handleSave()}
       />
     </div>
   );

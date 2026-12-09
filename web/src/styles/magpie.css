@@ -1,0 +1,429 @@
+/* ---------- Magpie Local Gateway Guided Setup ---------- */
+.magpie-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.magpie-guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.magpie-guide-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.magpie-guide-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.magpie-guide-sub {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--ink-2);
+}
+
+.magpie-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  background: var(--surface);
+  color: var(--ink-2);
+  border: 1px solid var(--line);
+}
+
+.magpie-pill.is-ready {
+  background: var(--success-soft);
+  color: var(--success);
+  border-color: color-mix(in oklab, var(--success) 26%, transparent);
+}
+
+.magpie-pill.is-running {
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 26%, transparent);
+}
+
+.magpie-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.magpie-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.magpie-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--elevated);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-3);
+}
+
+.magpie-step.is-active {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.magpie-step.is-active .magpie-step-num {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.magpie-step.is-done {
+  color: var(--success);
+}
+
+.magpie-step.is-done .magpie-step-num {
+  background: var(--success-soft);
+  border-color: color-mix(in oklab, var(--success) 32%, transparent);
+  color: var(--success);
+}
+
+.magpie-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.magpie-step-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.magpie-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+}
+
+.magpie-cmd-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.magpie-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.magpie-actions > button,
+.magpie-actions > a {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+/* Qoder one-click login progress bar */
+.magpie-login-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--line));
+  background: color-mix(in oklab, var(--accent) 5%, var(--surface));
+}
+
+.magpie-login-box.is-error {
+  border-color: color-mix(in oklab, var(--danger) 35%, var(--line));
+  background: var(--danger-soft);
+}
+
+.magpie-login-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.magpie-progress-track {
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--accent) 14%, var(--canvas));
+}
+
+.magpie-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+/* Grouped model selector */
+.magpie-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.magpie-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.magpie-picker-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.magpie-picker-link {
+  border: none;
+  background: transparent;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.magpie-picker-link:hover {
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+}
+
+.magpie-picker-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.magpie-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+}
+
+.magpie-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.magpie-group-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+.magpie-group-count {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ink-3);
+}
+
+.magpie-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.magpie-group-toggle:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.magpie-group-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.magpie-model-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.magpie-model-option-id {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.magpie-model-option:hover {
+  border-color: color-mix(in oklab, var(--accent) 40%, var(--line));
+}
+
+.magpie-model-option.is-selected {
+  border-color: color-mix(in oklab, var(--accent) 48%, var(--line));
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+  color: var(--ink);
+}
+
+.magpie-model-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.magpie-addr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.magpie-footnote {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+.magpie-inline-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
+.magpie-inline-info {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--accent);
+}
+
+.magpie-scope-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  cursor: pointer;
+  user-select: none;
+}
+
+.magpie-scope-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.magpie-site-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  gap: 2px;
+}
+
+.magpie-site-btn {
+  border: none;
+  background: transparent;
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.magpie-site-btn.is-active {
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.turn-error-recovery {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in oklab, var(--danger) 22%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}

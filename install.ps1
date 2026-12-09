@@ -148,8 +148,9 @@ try {
         Warn "Pi CLI setup could not finish. Run '$CliName setup' to retry, or pass '--pi-bin' to use an existing Pi CLI."
     }
 
-    $StateDir = if ($env:PI_WEB_STATE_DIR) { $env:PI_WEB_STATE_DIR } else { Join-Path $HOME '.pi-web' }
-    if (Test-Path -LiteralPath (Join-Path $StateDir 'daemon.json')) {
+    $StateDir = if ($env:PI_WEB_STATE_DIR) { $env:PI_WEB_STATE_DIR } else { Join-Path (Join-Path $HOME '.pi') 'studio' }
+    $LegacyDaemon = Join-Path (Join-Path $HOME '.pi-web') 'daemon.json'
+    if ((Test-Path -LiteralPath (Join-Path $StateDir 'daemon.json')) -or ((-not $env:PI_WEB_STATE_DIR) -and (Test-Path -LiteralPath $LegacyDaemon))) {
         Info 'Detected an existing Pi Studio daemon. Attempting a graceful restart...'
         & node $CliEntry restart
         if ($LASTEXITCODE -ne 0) {

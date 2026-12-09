@@ -1,1213 +1,847 @@
 import type { Language } from "../lib/i18n";
-import type { GuideScreenshot } from "./screenshots";
 
-export const GUIDE_TOPICS = ["quick-start", "accounts", "browser", "chats", "workbench", "images", "settings"] as const;
+export type GuideSectionId = "quickstart" | "connect" | "workflows" | "controls" | "insights" | "shortcuts";
+export type HeroStageMode = "magpie" | "plan" | "controls" | "usage";
+export type ConnectTabId = "magpie" | "acp" | "oauth" | "apikey";
 
-interface GuideEntry {
-  id: string;
+export interface GuideNavItem {
+  id: GuideSectionId;
+  label: string;
+}
+
+export interface GuideCliPreset {
+  id: "install" | "start" | "reset";
+  label: string;
+  command: string;
+  note: string;
+}
+
+export interface GuideWizardStepCopy {
+  step: number;
   title: string;
-  text: string;
-  example?: string;
-  screenshot?: GuideScreenshot;
-  path?: string[];
-  steps?: string[];
-  note?: string;
-  action?: { label: string; href: string };
-  exampleKind?: "prompt";
+  summary: string;
+  detail: string;
+  highlight: string;
 }
 
-interface GuideTopic {
-  intro: string;
+export interface GuideConnectMethodCopy {
+  id: ConnectTabId;
+  name: string;
+  badge: string;
+  headline: string;
+  summary: string;
+  points: string[];
+  actionHint: string;
+}
+
+export interface GuideSlashCommandCopy {
+  cmd: string;
   title: string;
-  entries: GuideEntry[];
+  summary: string;
+  example: string;
+  outcome: string;
 }
 
-export interface GuideGalleryCopy {
-  enlarge: string;
-  original: string;
-  close: string;
-  screenshots: Record<GuideScreenshot, { title: string; alt: string; caption: string }>;
+export interface GuideImagePipelineStage {
+  label: string;
+  detail: string;
 }
 
-interface GuideCopy {
-  home: {
-    title: [string, string];
-    intro: string;
-    start: string;
-    browse: string;
-    stepsLabel: string;
-    steps: [string, string, string];
-    review: string;
-    lookUp: string;
+export interface GuideContent {
+  pageTitle: string;
+  brandSub: string;
+  nav: GuideNavItem[];
+  topbar: {
+    searchPlaceholder: string;
+    searchButton: string;
+    openWorkbench: string;
+    themeLight: string;
+    themeDark: string;
+    langSwitch: string;
   };
-  shortcuts: { platform: string; filter: string; common: string; empty: string };
-  searchEmpty: string;
-  searchClear: string;
-  previous: string;
-  onThisPage: string;
-  appearance: string;
-  palette: string;
-  scheme: string;
-  schemes: { system: string; macos: string; light: string; dark: string };
-  copyExample: string;
-  copyPrompt: string;
-  index: string;
-  shortcutsHint: string;
-  gallery: GuideGalleryCopy;
-  topics: Record<(typeof GUIDE_TOPICS)[number], GuideTopic>;
+  hero: {
+    headline: string;
+    subline: string;
+    primaryCta: string;
+    secondaryCta: string;
+    copied: string;
+    copy: string;
+    cliPresets: GuideCliPreset[];
+    stageModes: Record<HeroStageMode, { label: string; title: string; caption: string }>;
+  };
+  quickstart: {
+    title: string;
+    subline: string;
+    replayNote: string;
+    steps: GuideWizardStepCopy[];
+  };
+  connect: {
+    title: string;
+    subline: string;
+    methods: GuideConnectMethodCopy[];
+    flowLabels: {
+      studio: string;
+      gateway: string;
+      vendor: string;
+      gatewayMeta: string;
+      benefits: string[];
+    };
+  };
+  workflows: {
+    title: string;
+    subline: string;
+    copyCmd: string;
+    copiedCmd: string;
+    exampleLabel: string;
+    outcomeLabel: string;
+    commands: GuideSlashCommandCopy[];
+    galleryTitle: string;
+    galleryCaption: string;
+    zoomHint: string;
+  };
+  controls: {
+    title: string;
+    subline: string;
+    browser: {
+      title: string;
+      summary: string;
+      channels: string[];
+      steps: string[];
+    };
+    desktop: {
+      title: string;
+      summary: string;
+      approvalNote: string;
+      platforms: Array<{ name: string; note: string }>;
+    };
+    images: {
+      title: string;
+      summary: string;
+      pipelineLabel: string;
+      pipeline: GuideImagePipelineStage[];
+      qoderNote: string;
+    };
+  };
+  insights: {
+    title: string;
+    subline: string;
+    contextCard: {
+      title: string;
+      summary: string;
+      interactiveLabel: string;
+      modelDefaultLabel: string;
+      compactionLabel: string;
+      overrideNote: string;
+    };
+    usageCard: {
+      title: string;
+      summary: string;
+      previewBadge: string;
+      metrics: Array<{ label: string; desc: string }>;
+      privacyNote: string;
+    };
+    storageCard: {
+      title: string;
+      summary: string;
+      paths: Array<{ path: string; desc: string }>;
+    };
+  };
+  shortcuts: {
+    title: string;
+    subline: string;
+    searchPlaceholder: string;
+    allGroups: string;
+    emptyResult: string;
+    macLabel: string;
+    otherLabel: string;
+    groupLabels: Record<"布局导航" | "会话与编辑" | "终端与界面", string>;
+  };
+  spotlight: {
+    placeholder: string;
+    empty: string;
+    escHint: string;
+    enterHint: string;
+    sectionBadge: string;
+    commandBadge: string;
+    shortcutBadge: string;
+  };
+  footer: {
+    tagline: string;
+    openStudio: string;
+    openSettings: string;
+    backToTop: string;
+  };
 }
 
-export const GUIDE_COPY: Record<Language, GuideCopy> = {
+export const GUIDE_CONTENT: Record<Language, GuideContent> = {
   "zh-CN": {
-    home: {
-      title: ["从终端", "到工作台"],
-      intro: "从项目目录启动 Pi Studio。连接模型，交代第一个任务，再逐项审查改动。",
-      start: "开始上手",
-      browse: "按任务查阅",
-      stepsLabel: "第一次使用",
-      steps: ["在项目目录启动", "连接第一个模型", "发送第一个任务"],
-      review: "审查文件差异",
-      lookUp: "查看快捷键"
+    pageTitle: "使用指南 | Pi Studio",
+    brandSub: "本地 AI 工程工作台",
+    nav: [
+      { id: "quickstart", label: "6 步上手" },
+      { id: "connect", label: "模型接入" },
+      { id: "workflows", label: "核心工作流" },
+      { id: "controls", label: "操控与生图" },
+      { id: "insights", label: "窗口与用量" },
+      { id: "shortcuts", label: "快捷键" }
+    ],
+    topbar: {
+      searchPlaceholder: "搜索命令、功能或快捷键…",
+      searchButton: "速搜",
+      openWorkbench: "打开工作台",
+      themeLight: "切到浅色",
+      themeDark: "切到深色",
+      langSwitch: "EN"
     },
-    shortcuts: { platform: "键盘平台", filter: "查找命令或按键", common: "常用快捷键", empty: "没有匹配的快捷键。试试「终端」或「Ctrl」。" },
-    searchEmpty: "没有找到匹配的内容。试试「模型」「浏览器」或「快捷键」。",
-    searchClear: "清空搜索",
-    previous: "上一章",
-    onThisPage: "本章内容",
-    appearance: "外观",
-    palette: "配色",
-    scheme: "显示模式",
-    schemes: { system: "跟随浏览器", macos: "跟随本机 macOS", light: "浅色", dark: "深色" },
-    copyExample: "复制示例命令",
-    copyPrompt: "复制示例消息",
-    index: "查阅目录",
-    shortcutsHint: "侧栏底部的键盘按钮也能打开快捷键速查。",
-    gallery: {
-      enlarge: "放大截图",
-      original: "查看原图",
-      close: "关闭截图",
-      screenshots: {
-        overview: {
-          title: "工作台总览",
-          alt: "Tide Notes 示例项目，左侧是会话列表，中间是对话，右侧打开了 README.md。",
-          caption: "在对话里点击 README.md，文件会在右侧工作台打开。"
+    hero: {
+      headline: "一个本地窗口，\n驾驭全链路 AI 工程",
+      subline: "基于官方 Pi CLI 的本机浏览器工作台——直连订阅、只读规划、差异审查、浏览器与桌面操控，全部运行在你自己的电脑上。",
+      primaryCta: "开始 6 步上手",
+      secondaryCta: "浏览斜杠命令",
+      copied: "已复制",
+      copy: "复制",
+      cliPresets: [
+        {
+          id: "start",
+          label: "启动工作台",
+          command: "piw",
+          note: "在任意项目目录运行，自动启动本地服务并在浏览器打开工作台。"
         },
-        skill: {
-          title: "输入框中的 Skill 标签",
-          alt: "输入框里的普通文字后面有一个可移除的 review-notes 标签。",
-          caption: "选定的 Skill 会显示在输入的位置。点标签右侧的叉可移除它。"
+        {
+          id: "install",
+          label: "首次安装",
+          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash",
+          note: "自动安装 Pi Studio 与托管版 Pi CLI，所有本地数据集中存放在 ~/.pi/studio。"
         },
-        image: {
-          title: "工作台中的图片预览",
-          alt: "工作台预览了一张插图，顶部显示 .pi-studio-images 下的文件路径和「复制完整路径」按钮。",
-          caption: "右侧预览栏显示相对路径。点「复制完整路径」可定位磁盘上的原文件。"
+        {
+          id: "reset",
+          label: "仅终端启动",
+          command: "piw --no-open",
+          note: "不自动弹浏览器，终端输出 60 秒有效的一次性安全访问链接。"
+        }
+      ],
+      stageModes: {
+        magpie: {
+          label: "Qoder 直连",
+          title: "Magpie 本地网关直连 API",
+          caption: "静默托盘运行，跳过中间封装，直接获得真实 TPS、上下文与原生工具链。"
+        },
+        plan: {
+          label: "/plan 规划",
+          title: "先只读探索，确认后再动手改代码",
+          caption: "规划阶段自动锁定只读工具，审批方案后才允许写入与执行命令。"
+        },
+        controls: {
+          label: "浏览器 & 桌面",
+          title: "直接操控已登录网页与桌面应用",
+          caption: "按范围授权审批，支持 OpenCLI Browser Bridge、Playwright 与 CuaDriver。"
+        },
+        usage: {
+          label: "用量统计",
+          title: "纯本地 Token、缓存命中率与 TPS 看板",
+          caption: "直接读取 ~/.pi/agent/sessions，增量缓存统计，零云端上报。"
         }
       }
     },
-    topics: {
-      "quick-start": {
-        "title": "快速开始",
-        "intro": "从现有项目目录打开工作台，跑通第一轮对话并看到结果。",
-        "entries": [
-          {
-            "id": "open",
-            "title": "在项目目录启动",
-            "text": "从项目目录打开工作台。",
-            "example": "piw",
-            "steps": [
-              "在终端进入你要操作的项目目录。",
-              "运行 piw，默认浏览器会打开工作台并自动连接。"
-            ],
-            "note": "想用另一个浏览器时，运行 piw --no-open，再打开终端中 60 秒有效的一次性连接链接。"
-          },
-          {
-            "id": "model",
-            "title": "连接第一个模型",
-            "text": "连接一个可用模型后就能发送任务。",
-            "steps": [
-              "若首屏出现「连接模型」，选已有账号、API Key 或自定义端点。",
-              "完成授权或保存配置，回到输入框确认已选中模型。已有可用模型时直接继续。"
-            ],
-            "action": {
-              "label": "查看模型与账号",
-              "href": "#accounts"
-            }
-          },
-          {
-            "id": "ask",
-            "title": "发送第一个任务",
-            "text": "先发一个能从现有文件得到答案的小任务。",
-            "steps": [
-              "在输入框描述要查看的文件和希望得到的结果。",
-              "发送后可以在同一会话追问，或从左侧栏新建会话。"
-            ],
-            "example": "读一下 README，告诉我怎样启动项目、怎样运行测试。",
-            "exampleKind": "prompt"
-          },
-          {
-            "id": "inspect",
-            "title": "打开回答里提到的文件",
-            "text": "打开模型引用的文件，核对回答与项目内容。",
-            "screenshot": "overview",
-            "steps": [
-              "点击回复里的 README.md，文件会在右侧工作台打开。",
-              "展开本轮「工作轨迹」可核对执行过程。有文件改动时，点回复下方卡片里的「审查」查看差异。"
-            ],
-            "action": {
-              "label": "查看文件与变更操作",
-              "href": "#workbench/git"
-            }
-          }
+    quickstart: {
+      title: "首次打开，6 步点完即用",
+      subline: "不需要跳进密密麻麻的设置页。空白会话自带原位轻向导，每屏只做一件事，随时可跳过。",
+      replayNote: "完成后随时可在「设置 → 本地服务」一键重置并重走引导。",
+      steps: [
+        {
+          step: 1,
+          title: "选接入方式",
+          summary: "从 4 张清晰入口卡片里挑一个最顺手的来源。",
+          detail: "支持 Qoder 订阅直连（Magpie）、Google Antigravity、OpenAI/Claude 等账号一键 OAuth，或直接粘贴 API Key。",
+          highlight: "如果本机已经存在可用凭据，也可以直接跳过接入进入下一步。"
+        },
+        {
+          step: 2,
+          title: "就地完成连接",
+          summary: "每一步只显示当前唯一动作，不跳出主页面。",
+          detail: "选择 Qoder 直连时会自动下载官方 Magpie（校验 SHA-256）、静默托盘启动、后台预热 Qoder 插件并唤起浏览器授权。",
+          highlight: "浏览器完成授权切回标签页后，状态立刻自动同步，无需手动刷新。"
+        },
+        {
+          step: 3,
+          title: "挑选常用模型",
+          summary: "勾出最常用的几个模型，让底部模型选择器干净利落。",
+          detail: "支持按名称、ID 或供应商即时检索，点击星标直接设为新会话默认模型，所有改动实时自动保存。",
+          highlight: "不想筛选？留空即展示全部可用模型。"
+        },
+        {
+          step: 4,
+          title: "设置默认偏好",
+          summary: "一键定好默认思考强度与全局上下文窗口。",
+          detail: "提供低/中/高/极高思考档位，以及 128K 到 1M 的全局上下文预设，后续对话中也能随时切换。",
+          highlight: "点选即写入配置，不再需要到处找保存按钮。"
+        },
+        {
+          step: 5,
+          title: "浏览器与桌面",
+          summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
+          detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
+          highlight: "随时可以在「设置 → 浏览器与 Computer Use」增减或修改审批策略。"
+        },
+        {
+          step: 6,
+          title: "发出第一条指令",
+          summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
+          detail: "右上角可随时展开文件树、Git 差异、单块暂存与交互终端；按 ⌘K / Ctrl+K 打开全局命令面板。",
+          highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
+        }
+      ]
+    },
+    connect: {
+      title: "四条接入路径，各取所长",
+      subline: "按你的账号类型选择最稳、最顺手的连接方式，全部凭据仅保存在本机。",
+      methods: [
+        {
+          id: "magpie",
+          name: "Qoder 订阅直连（Magpie）",
+          badge: "推荐",
+          headline: "直连 API，解锁真实 TPS 与完整上下文",
+          summary: "Pi Studio 内置官方 Magpie 下载安装、SHA-256 校验、静默托盘启动与 Qoder 一键授权；装完不弹遮挡窗口，支持按需勾选同步模型与一键卸载。",
+          points: [
+            "直走 OpenAI / Responses 协议，精准统计真实 TPS 与上下文占比",
+            "自动后台预热 Qoder 插件，缩短首次浏览器授权等待时间",
+            "右上角状态栏直接聚合显示 Magpie 实时额度，同步后立刻可用"
+          ],
+          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证 → Magpie 本地网关」"
+        },
+        {
+          id: "acp",
+          name: "Google Antigravity（ACP）",
+          badge: "安全授权",
+          headline: "通过官方渠道安全使用 Gemini 模型",
+          summary: "为降低账号风控风险，Google Antigravity 坚持走官方 ACP 桥接接入；支持一键安装、账号授权与完整卸载清理。",
+          points: [
+            "一键自动拉起安装与 Google 账号授权流程",
+            "卸载时自动清理关联扩展与残留模型条目",
+            "支持独立配置 ACP 工具审批策略，掌控每一次执行"
+          ],
+          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证 → ACP 账号登录」"
+        },
+        {
+          id: "oauth",
+          name: "账号一键 OAuth",
+          badge: "免配 Key",
+          headline: "OpenAI Codex、Claude、Copilot 浏览器直登",
+          summary: "选择服务商后在浏览器完成授权，切回 Pi Studio 瞬间完成凭据同步与模型刷新，并自动展示订阅周期额度。",
+          points: [
+            "支持浏览器自动回调与设备码一键复制",
+            "授权完成后自动刷新模型目录与顶栏额度胶囊",
+            "凭证安全写入 ~/.pi/agent/auth.json（仅本机 600 权限）"
+          ],
+          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证」"
+        },
+        {
+          id: "apikey",
+          name: "API Key & 自定义端点",
+          badge: "全兼容",
+          headline: "DeepSeek、OpenAI、Gemini、Kimi 与本地 Ollama",
+          summary: "粘贴主流服务商 API Key 即可生效；也支持添加任意 OpenAI / Anthropic 兼容中转站或本地推理服务。",
+          points: [
+            "密钥只存本机，服务端严格剥离，绝不回传浏览器",
+            "支持自定义端点模型清单、上下文窗口与推理开关",
+            "多 Provider 并行共存，随时在对话框底部无缝切换"
+          ],
+          actionHint: "路径：「设置 → Provider 认证」或「设置 → 自定义端点」"
+        }
+      ],
+      flowLabels: {
+        studio: "Pi Studio",
+        gateway: "Magpie 本地网关",
+        vendor: "Qoder / 上游 API",
+        gatewayMeta: "127.0.0.1:3425 · 静默托盘运行",
+        benefits: ["真实 TPS 计时", "精准上下文占比", "自选同步模型", "一键干净卸载"]
+      }
+    },
+    workflows: {
+      title: "输入 / 触发核心工程工作流",
+      subline: "把高频研发动作沉淀为清晰可控的斜杠命令，点一下即可预览用法并复制。",
+      copyCmd: "复制命令",
+      copiedCmd: "已复制",
+      exampleLabel: "示例指令",
+      outcomeLabel: "工作台效果",
+      commands: [
+        {
+          cmd: "/plan",
+          title: "先只读规划，审批后再改动",
+          summary: "自动进入只读探索模式：AI 可以读代码、搜符号，但不能修改文件或跑破坏性命令，直到你点批准。",
+          example: "/plan 给登录接口加上限流与审计日志，先列出改动文件和风险点",
+          outcome: "生成结构化方案横幅，确认后一键切回执行模式按计划落地。"
+        },
+        {
+          cmd: "/grill-me",
+          title: "先对齐需求，再动第一行代码",
+          summary: "面对模糊需求时，让 AI 通过结构化选择题逐项追问关键边界，避免做偏返工。",
+          example: "/grill-me 我想重构团队的权限系统，先和我对齐关键设计决策",
+          outcome: "弹出清晰的交互式问答卡片，点选确认后直接产出精准实施方案。"
+        },
+        {
+          cmd: "/review",
+          title: "只读代码审查",
+          summary: "针对当前分支改动、指定提交或未暂存 Diff 发起系统性审查，挑出逻辑漏洞、竞态与边界缺陷。",
+          example: "/review --base main --focus 安全性与并发状态更新",
+          outcome: "按严重级别输出可点击的文件行号定位报告，全程不污染工作区。"
+        },
+        {
+          cmd: "/goal",
+          title: "多轮自主推进与验收",
+          summary: "适合需要反复编译、测试、修错直到全绿的长任务，支持设定最大轮次与明确验收条件。",
+          example: "/goal --max-rounds 6 修复所有 Vitest 失败用例并保证 typecheck 零警告",
+          outcome: "AI 自动循环执行验证与修复，每轮进度清晰可中断、可接管。"
+        },
+        {
+          cmd: "/generate-image",
+          title: "对话内直接生图",
+          summary: "快速生成界面概念图、配图或图标，自动保存到项目 .pi-studio-images 目录并直接在消息流渲染预览。",
+          example: "/generate-image 一盏极简翡翠绿玻璃台灯，柔和建筑日光摄影质感",
+          outcome: "支持点击灯箱放大查看与文件定位，自动按优先级回退可用生图源。"
+        },
+        {
+          cmd: "/export",
+          title: "一键导出会话交接文档",
+          summary: "把当前对话的决策、改动摘要与待办整理成干净的 Markdown，方便归档或团队交接。",
+          example: "/export --save docs/handover.md 重点整理数据库迁移与回滚步骤",
+          outcome: "直接生成结构化交接文件，无需手动翻聊天记录拼凑。"
+        }
+      ],
+      galleryTitle: "对话与代码，在同一个画面协同",
+      galleryCaption: "左侧项目管理、中间流式对话与代码差异、右侧文件树 / Git 单块暂存 / 交互终端无缝联动。",
+      zoomHint: "点击查看大图"
+    },
+    controls: {
+      title: "超越对话：浏览器、桌面与生图",
+      subline: "让 AI 真正动手帮你打开页面、核对界面、操作桌面软件，甚至生成视觉素材。",
+      browser: {
+        title: "浏览器操控",
+        summary: "直接复用你已登录的 Chrome / Edge 标签页，自动点击、填表、读取页面内容与验证本地前端效果。",
+        channels: ["OpenCLI · Browser Bridge", "Playwright · Chrome", "Playwright · Edge"],
+        steps: [
+          "在「设置 → 浏览器与 Computer Use」或引导第 5 步打开开关",
+          "按提示安装对应的官方浏览器扩展",
+          "点击「测试连接」验证通过即可在对话中直接指挥浏览器"
         ]
       },
-      "accounts": {
-        "title": "模型与账号",
-        "intro": "连接已有账号、填写密钥，或设置会话默认使用的模型。",
-        "entries": [
-          {
-            "id": "chatgpt",
-            "title": "用 ChatGPT 账号登录",
-            "path": [
-              "设置",
-              "Provider 认证",
-              "OpenAI Codex",
-              "账号登录"
-            ],
-            "text": "使用 ChatGPT 账号接入 Codex 时，点 OpenAI Codex 的「账号登录」。在打开的浏览器授权页完成登录，再回到工作台选择模型。"
-          },
-          {
-            "id": "provider-sign-in",
-            "title": "用 Claude、Radius 或 Copilot 账号登录",
-            "path": [
-              "设置",
-              "Provider 认证",
-              "账号登录"
-            ],
-            "text": "Claude 和 Radius 在浏览器完成授权。GitHub Copilot 需要设备代码，按工作台提示复制代码并在 GitHub 的授权页输入。"
-          },
-          {
-            "id": "acp",
-            "title": "用 Antigravity 或 Qoder 账号登录",
-            "path": [
-              "设置",
-              "Provider 认证",
-              "ACP 账号登录"
-            ],
-            "text": "首次点「安装并连接」，已有组件时点「连接账号」。Qoder 可复用已登录的官方 CLI。遇到 Qoder 会话拦截（406）时，请新建会话后继续。"
-          },
-          {
-            "id": "gemini",
-            "title": "使用 Gemini API Key",
-            "path": [
-              "设置",
-              "Provider 认证",
-              "Google Gemini",
-              "API Key"
-            ],
-            "text": "将 Gemini API Key 保存在 Google Gemini 行。使用 Google 账号授权 Gemini 模型时，选择同页的 Google Antigravity。"
-          },
-          {
-            "id": "model-list",
-            "title": "选择模型与思考强度",
-            "path": [
-              "设置",
-              "模型目录"
-            ],
-            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。切入或切出 ACP Provider 时，请等待当前回合结束。在模型目录设置新会话默认模型和常用清单。回答详情会随新回答保存生成速度（TPS）和当时的模型参数。重开会话后仍可按当时的模型配置比较速度；没有记录的历史数据不补算。"
-          },
-          {
-            "id": "endpoints",
-            "title": "添加自定义端点或检查额度",
-            "path": [
-              "设置",
-              "自定义端点"
-            ],
-            "text": "填写服务地址、模型 ID 和相应凭据。顶栏的额度入口可查看当前提供方报告的余额、重置时间或本机用量。"
-          }
+      desktop: {
+        title: "Computer Use 桌面操控",
+        summary: "查看应用窗口与屏幕画面，使用键鼠完成跨软件操作；默认按范围确认，重要权限始终由你掌控。",
+        approvalNote: "支持「按范围确认」（记住已授权窗口）与「标准模式自动允许」两种策略。",
+        platforms: [
+          { name: "macOS", note: "为 CuaDriver.app 授予辅助功能与屏幕录制权限，支持一键检查与 Finder 定位。" },
+          { name: "Windows / Linux", note: "在已登录的图形桌面会话中使用，管理员窗口仍由你亲自操作。" }
         ]
       },
-      "browser": {
-        "title": "浏览器与桌面",
-        "intro": "先选浏览器标签页或桌面窗口，再授权需要操作的目标。",
-        "entries": [
-          {
-            "id": "opencli",
-            "title": "用 OpenCLI 打开已登录的网站",
-            "text": "复用常用 Chrome 资料中的网站登录态。OpenCLI 随 Pi Studio 标准安装提供。",
-            "path": [
-              "设置",
-              "浏览器与 Computer Use",
-              "浏览器操控"
-            ],
-            "steps": [
-              "在设置中启用「浏览器操控」，选择「OpenCLI · Browser Bridge」。",
-              "在常用 Chrome 资料中启用 Browser Bridge 扩展，再点「测试浏览器连接」。",
-              "通过后返回会话，描述要访问的网站和任务。Pi Studio 会为任务打开独立标签页。"
-            ],
-            "action": {
-              "label": "打开浏览器设置",
-              "href": "/settings/computer-use"
-            }
-          },
-          {
-            "id": "playwright",
-            "title": "用 Playwright 操作已打开的标签页",
-            "text": "选中正在使用的标签页，或让任务打开一个新标签页。",
-            "path": [
-              "浏览器操控",
-              "Playwright · Chrome / Edge"
-            ],
-            "steps": [
-              "选择「Playwright · Chrome」或「Playwright · Edge」，在对应浏览器资料里安装官方扩展。",
-              "发起连接后，先勾选已有页面，再点「允许」。直接点「允许」会新开任务标签页。"
-            ],
-            "action": {
-              "label": "打开浏览器设置",
-              "href": "/settings/computer-use"
-            }
-          },
-          {
-            "id": "permissions",
-            "title": "设置桌面与 Agent 审批",
-            "text": "选择 Computer Use 如何确认桌面操作，并单独管理 ACP 工具审批。",
-            "path": [
-              "设置",
-              "浏览器与 Computer Use",
-              "桌面操作审批"
-            ],
-            "steps": [
-              "开启 Computer Use，点「检查系统权限」。macOS 检查辅助功能和屏幕录制，Windows 保持图形桌面已解锁，Linux 使用图形会话。",
-              "默认按范围确认，同一桌面连接会记住获准的窗口、整屏截图和前台键鼠操作。选「标准模式自动允许」可跳过 Pi Studio 的桌面确认。",
-              "使用 Qoder 或 Antigravity 时，点输入框旁的盾牌可为本会话自动确认 Pi Studio 能识别的 ACP 工具审批。选「跟随 ACP 设置」可撤销本会话的自动确认。要修改长期策略，点设置页的「打开 ACP 权限设置」。"
-            ],
-            "note": "Linux 上的 Wayland 支持随桌面环境而异。"
-          },
-          {
-            "id": "sharing",
-            "title": "管理截图与开关",
-            "text": "在发送截图前确认内容和接收对象。",
-            "steps": [
-              "授权时核对截图范围。窗口截图可能送给当前模型并保存在会话记录中。",
-              "结束后可到设置分别关闭「浏览器操控」或 Computer Use。"
-            ]
-          }
-        ]
+      images: {
+        title: "多源图片生成",
+        summary: "统一整合 Pi 原生模型、Codex CLI、Magpie 网关与 Qoder CLI，自动挑选最优生图源。",
+        pipelineLabel: "自动回退优先级",
+        pipeline: [
+          { label: "1. Pi 原生模型", detail: "OpenRouter / Gemini / OpenAI 直连生图" },
+          { label: "2. Codex CLI", detail: "复用本机已登录 Codex 账号直接出图" },
+          { label: "3. Magpie 网关", detail: "自动发现 GPT Image / Grok / Qwen 生图" },
+          { label: "4. Qoder ImageGen", detail: "装好 Qoder CLI 后可手动选用出图" }
+        ],
+        qoderNote: "说明：Magpie 直连的 Qoder 插件仅提供对话模型；如需使用 Qoder ImageGen，请在「Provider 认证」连接 Qoder CLI。"
+      }
+    },
+    insights: {
+      title: "精细掌控上下文、用量与本地数据",
+      subline: "所有设置点选即自动保存并做好并发冲突防御，数据 100% 留在本机。",
+      contextCard: {
+        title: "全局 + 单模型上下文窗口策略",
+        summary: "可统一设置全局默认上下文上限（影响自动压缩阈值与底栏占比），也支持在模型目录里为任意模型单独覆写。",
+        interactiveLabel: "点选预设预览上下文策略效果",
+        modelDefaultLabel: "跟随模型默认",
+        compactionLabel: "自动压缩预警线",
+        overrideNote: "单模型单独设置的窗口大小优先级高于全局默认，且非破坏性存储于 models.json。"
       },
-      "chats": {
-        "title": "项目与对话",
-        "intro": "从项目找到会话，在同一对话追问，或把新任务放进独立工作目录。",
-        "entries": [
-          {
-            "id": "history",
-            "title": "查找、置顶或归档会话",
-            "text": "按项目查看缩进排列的会话，包括 Pi CLI 的历史。当前会话带有强调色标记。",
-            "path": [
-              "项目侧栏",
-              "搜索 / 筛选"
-            ],
-            "steps": [
-              "用侧栏放大镜搜索项目与会话，或用筛选菜单查看进行中、未读和置顶。",
-              "用「项目」标题右侧的两个按钮展开或收起全部项目。退出搜索后会恢复之前的展开状态。",
-              "从会话菜单置顶或归档。从项目行「⋯」查看并恢复归档会话。"
-            ]
-          },
-          {
-            "id": "fullscreen",
-            "title": "隐藏浏览器工具栏",
-            "text": "全屏查看 Pi Studio，可以隐藏浏览器的标签栏和地址栏。",
-            "path": ["侧栏底部", "版本号右侧的全屏按钮"],
-            "steps": [
-              "点击全屏按钮切换，也可按 macOS 的 ⌥⌘↵ 或 Windows／Linux 的 Ctrl+Alt+Enter。按 Esc 可退出全屏。",
-              "如果浏览器限制网页全屏，可使用浏览器菜单中的全屏功能。"
-            ]
-          },
-          {
-            "id": "no-project",
-            "title": "开始无项目会话",
-            "text": "提问或起草内容时可以直接对话，无需先添加项目。",
-            "path": ["新建会话", "选择项目", "不绑定项目"],
-            "steps": [
-              "点「新建会话」，在输入框上方选「不绑定项目」。发送第一条消息前可切换项目，草稿和已确认的附件会一起迁移。目标已有草稿时，请先打开目标处理。",
-              "已发送的会话可在侧栏「无项目会话」中打开、搜索、置顶或归档。终端和文件预览使用 Pi Studio 管理的会话工作目录。"
-            ]
-          },
-          {
-            "id": "worktree",
-            "title": "在独立工作目录开始",
-            "text": "把 Git 任务放进隔离目录，方便并行处理。",
-            "path": [
-              "项目菜单",
-              "新建隔离 Worktree 会话"
-            ],
-            "steps": [
-              "打开 Git 项目行「⋯」，选择「新建隔离 Worktree 会话」。",
-              "在新会话确认工作目录后发送任务。普通会话可直接点项目行的「＋」。"
-            ]
-          },
-          {
-            "id": "follow-ups",
-            "title": "排队、编辑与分叉",
-            "text": "在一轮执行期间补充信息，或从较早的消息另开分支。",
-            "path": [
-              "输入框",
-              "运行中的追问"
-            ],
-            "steps": [
-              "按 Enter 或点发送箭头，将追问插入当前任务。Pi 会在当前工具调用结束后接收。",
-              "按 ⌘+Enter（Windows/Linux 为 Ctrl+Enter）或点「排队」，等本轮结束后发送。点「插入」可把排队消息加入当前任务。",
-              "在排队消息的更多菜单点「编辑排队消息」，文字和图片会撤回到下方输入框，并追加到已有草稿。修改完可重新发送或排队。也可用更多菜单调整顺序。",
-              "「思考摘要」和「工作轨迹」以简洁的文字行穿插在回复中。工作轨迹的彩色短条概览工具调用；点标题或箭头可展开时间线。滚动长轨迹时，可点固定在上方的标题或步骤收起详情。",
-              "把鼠标移到对话左侧刻度查看轮次摘要，点刻度即可跳转。窄屏可以点「对话快速导航」打开轮次列表。",
-              "点回答下方的信息图标查看发送和完成时间。刷新后用时从会话记录恢复，缺少完成时间的历史记录会省略该字段。",
-              "在「设置 → 外观与排版」中可以单独调整对话行宽、内容字号和行高，也可在不改变正文大小的情况下调整侧栏和控件密度。",
-              "对话正文默认使用 15px 字号和 1.8 倍行高。设置页顶部可预览段落、列表和引用随外观变化的效果。",
-              "回答还在生成时，未写完的行内链接先显示为文字，完整后即可打开。",
-              "回答中的链接用主题强调色和略粗的字重标识。悬浮或键盘聚焦时显示同色下划线。",
-              "表格或代码的边缘有阴影时，可以在块内横向滑动，也可聚焦后用左右方向键查看。代码块顶部可以切换自动换行。",
-              "把鼠标移到输入框旁的上下文用量环，可查看 Token 用量。点击可固定详情，在触屏上点击即可打开。",
-              "用输入框的方向键翻阅历史输入。用 /fork 创建会话分支，或用 /tree 切回已有分支。"
-            ]
-          },
-          {
-            "id": "skills",
-            "title": "在消息里使用 Skill",
-            "text": "把一个 Skill 应用到当前消息。",
-            "screenshot": "skill",
-            "steps": [
-              "在输入框输入 /skill，选择需要的 Skill。",
-              "确认输入框出现可移除的标签，再发送任务。"
-            ]
-          },
-          {
-            "id": "review",
-            "title": "规划、审查与权限",
-            "text": "先核对计划，再按需要执行和审查改动。",
-            "example": "/review",
-            "steps": [
-              "用 /plan 生成只读方案，确认后再执行。",
-              "用 /review 查看代码差异。需要调整本轮权限时用 /permission 并核对授权对象。"
-            ]
-          },
-          {
-            "id": "delegate",
-            "title": "目标、访谈与多 Agent",
-            "text": "为长任务明确目标，并保留可交接的上下文。",
-            "example": "/export --raw",
-            "steps": [
-              "用 /goal 设定验收目标，或用 /grill-me 梳理未定需求。",
-              "Agent 发出多个问题时，可在输入框上方切换题目。选项较多时可滚动查看，再点「提交选择」。",
-              "用 /agent 选择角色，或用 /team 分派可独立处理的任务。",
-              "用 /export 汇总交接说明，或用 /export --raw 导出原始会话。"
-            ]
-          }
-        ]
+      usageCard: {
+        title: "纯本地模型用量统计看板",
+        summary: "直接扫描本机 Pi 原生会话日志，按文件变更增量缓存，呈现 Token 趋势、缓存命中率、平均 TPS 与 24 小时活跃节奏。",
+        previewBadge: "可视化示意",
+        metrics: [
+          { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
+          { label: "真实平均 TPS", desc: "基于 Pi 原生会话计时计算，告别估算水分" },
+          { label: "24 小时节奏 & 排行", desc: "按用量、调用次数或生成速度一键排序模型" }
+        ],
+        privacyNote: "入口：「设置 → 用量统计」。数据仅在你本机计算，不向任何外部服务器发送统计。"
       },
-      "workbench": {
-        "title": "文件、Git 与终端",
-        "intro": "核对源码、变更和终端输出，确认改动后再暂存或提交。",
-        "entries": [
-          {
-            "id": "files",
-            "title": "查找并预览文件",
-            "text": "从回答或文件树打开同一个项目文件。",
-            "path": [
-              "工作台",
-              "文件"
-            ],
-            "steps": [
-              "点击回答中的文件名。也可从右侧「文件」页签浏览目录，或用输入框的 @ 文件选择器查找。",
-              "在项目文件菜单中按需复制路径、添加到对话或在系统文件管理器中显示。",
-              "点击回复里的完整本机文件路径可打开预览。项目外的文件可从预览右上角「文件操作」复制完整路径，或在访达等系统文件管理器中显示。"
-            ]
-          },
-          {
-            "id": "edit",
-            "title": "编辑源码与预览",
-            "text": "在工作台修改并保存源码。",
-            "path": [
-              "文件预览",
-              "编辑"
-            ],
-            "steps": [
-              "在文件预览中切换到「编辑」。Markdown 和 HTML 可以在源码与预览之间切换。最大化工作台可拓宽 Markdown 预览。",
-              "在外观设置中可为 Markdown 预览选择「随工作台」或「舒适行宽」，并独立设置代码和终端字号。",
-              "保存时若提示磁盘内容已变化，先核对差异再重试。公开网页链接也可在工作台阅读。"
-            ]
-          },
-          {
-            "id": "git",
-            "title": "审阅、暂存与提交",
-            "text": "按审查范围选择本轮改动或整个仓库。",
-            "path": [
-              "工作台",
-              "变更"
-            ],
-            "steps": [
-              "从回复下方的文件变更卡片点「审查」，查看本轮文件和增删。只有一个文件时，点文件名可直接打开源码。",
-              "点击顶栏的「会话摘要」图标查看轮数和文件变更。工作台关闭时，摘要固定在正文右侧或窄窗口的正文上方，再点图标即可收起。打开工作台会暂时隐藏固定摘要。分栏时可以点图标临时查看，点击外部或移出焦点就会收起。关闭工作台后，摘要恢复打开前的固定状态。",
-              "点击工作台右上角的「最大化工作台」展开审查区。桌面上的项目侧栏仍可使用，再次点击可还原分栏。",
-              "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
-              "会话和本轮审查默认把空间留给差异。点文件名或文件列表图标来筛选和切换，宽工作台的列表停靠在右侧，窄栏选中文件后会收起。「⋯」可查看全会话、打开 Git 差异或撤销（取决于当前文件）。差异可按块跳转、批注或暂存（Git 工作区）。如需核对补丁文本，打开差异摘要右侧的「⋯ → 查看原始补丁」；仅有补丁元数据时，入口会直接显示在正文。"
-            ],
-            "note": "服务重启后，Pi Studio 会从原生会话记录恢复路径仍可核实的写入和编辑差异。路径无法核实或记录里只有摘要时，变更面板会说明原因。Qoder 已核实的文件重启后仍可查看摘要。完整差异和撤销依赖当轮快照。"
-          },
-          {
-            "id": "terminal",
-            "title": "打开终端与 Pi TUI",
-            "text": "在当前项目里打开 Shell，或临时转到 Pi TUI。",
-            "path": [
-              "工作台",
-              "终端"
-            ],
-            "steps": [
-              "打开工作台「终端」页签运行项目命令。",
-              "会话空闲时可转到 Pi TUI，操作完回到网页继续同一会话。"
-            ]
-          },
-          {
-            "id": "checkpoint",
-            "title": "恢复检查点",
-            "text": "回退前先确认受影响的文件。",
-            "steps": [
-              "打开会话中的检查点操作，选择目标轮次。",
-              "核对预览里的文件和差异，确认后再恢复。"
-            ]
-          },
-          {
-            "id": "scheduled-tasks",
-            "title": "安排定时任务",
-            "text": "用提示词安排一次性提醒、日报、每周计划或项目例行工作。",
-            "path": ["侧栏", "定时任务"],
-            "steps": [
-              "点击「新建任务」或选择模板，写清任务内容，再设定执行时间和频率。「每小时整点」会在所选时区的每个整点执行。",
-              "选择执行模型和思考强度，再选择关联项目或独立运行。需要修改项目文件时，在执行环境中选择隔离工作树。",
-              "保存后可以编辑、暂停或立即运行，并在「运行记录」查看结果。"
-            ],
-            "note": "关闭浏览器后，本机 Pi Studio 服务仍须运行。定时任务页和运行记录有独立地址。点击「执行模型」旁的说明图标，可查看 Qoder ACP 暂不支持定时任务的原因。"
-          }
-        ]
-      },
-      "images": {
-        "title": "图片生成",
-        "intro": "选定生图模型，给出画面要求，再把原文件带回项目。",
-        "entries": [
-          {
-            "id": "model",
-            "title": "配置生图模型",
-            "text": "从设置确认当前可用的生图模型。",
-            "path": [
-              "设置",
-              "图片生成"
-            ],
-            "steps": [
-              "在「图片生成」里选择自动或指定模型。",
-              "使用 Qoder ImageGen 时，先登录 Qoder CLI，再手动选中它。"
-            ],
-            "action": {
-              "label": "打开图片生成设置",
-              "href": "/settings/images"
-            }
-          },
-          {
-            "id": "generate",
-            "title": "描述画面",
-            "text": "把主体、画幅和风格写进同一条请求。",
-            "example": "/generate-image A small cabin beside a lake",
-            "steps": [
-              "在对话中描述要画什么、画幅和风格。",
-              "也可以用 /generate-image 开头，后面接描述，发送后在会话里看结果。"
-            ]
-          },
-          {
-            "id": "file",
-            "title": "找到图片原件",
-            "text": "预览结果，再下载或定位项目中的原件。",
-            "screenshot": "image",
-            "path": [
-              "工作台",
-              "复制完整路径"
-            ],
-            "steps": [
-              "点回复里的图片可放大预览或下载。",
-              "在右侧工作台打开图片，点「复制完整路径」。生成文件保存在会话工作目录的 .pi-studio-images 下。"
-            ]
-          }
-        ]
-      },
-      "settings": {
-        "title": "设置与诊断",
-        "intro": "先确认配置影响范围，再保存修改或检查本机服务。",
-        "entries": [
-          {
-            "id": "appearance",
-            "title": "配置外观方案",
-            "text": "按阅读、审查代码和终端使用场景调整当前浏览器的外观。",
-            "path": ["设置", "外观与排版"],
-            "steps": [
-              "在实时预览下方的「语言与区域」切换界面语言。",
-              "「跟随浏览器」会显示浏览器当前报告的模式。Pi Studio 在 Mac 上运行时，选择「跟随本机 macOS」可直接使用这台 Mac 的系统外观。也可以固定使用浅色或深色。",
-              "打开分别设置后，可单独编辑两种模式的主题、颜色与字体。",
-              "默认英文字体是本地打包的 Sora，中文使用系统字体。可在字体与排版中切换回 Inter，也可单独设置内容字体。",
-              "从长文阅读、代码审查或高对比开始，展开「精调字号与行高」继续调整。页面顶部可以预览对话、文档、代码审查和终端的外观，也可模拟窄屏。",
-              "带勾的方案与当前设置一致。可以连续应用多个方案，共同调整的设置以后一次应用为准。手动调整后，勾选状态会随当前设置更新。",
-              "悬停、按 Tab 聚焦或点按设置旁的问号，可以查看用途、作用范围和生效条件。按 Esc 或点按提示外部关闭说明。",
-              "修改即时生效。在「我的方案与导入导出」保存、复制或导出配置，带到另一浏览器时导入 JSON。也可在全局搜索中按名字应用方案，再回到外观页面撤销。",
-              "减少动态效果之后，处理状态和交互提示仍会显示。拼写检查和中文智能标点仅作用于消息输入框。拼写检查设为「浏览器默认」时，由浏览器决定是否检查。"
-            ],
-            "action": { "label": "打开外观与排版", "href": "/settings/appearance" }
-          },
-          {
-            "id": "scope",
-            "title": "选择配置作用域并保存",
-            "text": "让修改只作用于你选中的配置范围。",
-            "path": [
-              "设置",
-              "全局 / 项目"
-            ],
-            "steps": [
-              "从侧栏打开设置。支持项目配置的页面可切换「全局」或当前项目。",
-              "在页头或编辑器标题栏保存。如果提示磁盘文件已变，先核对差异。"
-            ],
-            "action": {
-              "label": "打开核心参数",
-              "href": "/settings/core"
-            }
-          },
-          {
-            "id": "trust",
-            "title": "检查项目指令与信任",
-            "text": "核对项目会加载哪些规则和资源。",
-            "path": [
-              "设置",
-              "项目信任"
-            ],
-            "steps": [
-              "打开「上下文与提示词」，查看 AGENTS.md、SYSTEM.md 和加载顺序。",
-              "打开「项目信任」，核对项目级 .pi 配置后再决定是否授权。"
-            ],
-            "action": {
-              "label": "打开项目信任",
-              "href": "/settings/trust"
-            }
-          },
-          {
-            "id": "extensions",
-            "title": "配置 MCP、包与权限",
-            "text": "先验证工具服务连通，再在项目中使用。",
-            "path": [
-              "设置",
-              "MCP 服务"
-            ],
-            "steps": [
-              "在「MCP 服务」选择全局或项目配置，填写服务后点「测试连接」。",
-              "在「包与扩展」管理 Pi 包、内置开关与 ACP 工具权限。Skill 和提示词模板也可在各自的设置页管理。"
-            ],
-            "action": {
-              "label": "打开 MCP 服务",
-              "href": "/settings/mcp"
-            }
-          },
-          {
-            "id": "service",
-            "title": "检查本地服务或重新配对",
-            "text": "从服务状态和诊断结果定位连接问题。",
-            "example": "piw doctor",
-            "steps": [
-              "运行 piw status 查看服务状态。脚本中可以用 piw status --json。",
-              "运行 piw doctor 检查环境与配置，用 piw help doctor 查看可用选项。需要换浏览器时，重新运行 piw --no-open 并打开新链接。"
-            ],
-            "action": {
-              "label": "打开本地服务",
-              "href": "/settings/service"
-            }
-          },
-          {
-            "id": "studio-update",
-            "title": "查看版本与更新 Pi Studio",
-            "text": "工作台会在页面可见时定期检查官方正式版，切回页面或恢复联网时也会检查。发现新版后会提示一次，并在侧栏版本号上显示更新标记。点版本号可查看更新详情。",
-            "steps": [
-              "通过 npm 全局安装的 Pi Studio 可在任务空闲时点「安装并重启」。保持当前标签页打开，后台恢复后会自动回到原会话。安装期间如果有其他任务开始，等它们结束后可在同一页点「重启并应用」。",
-              "源码等其他安装方式按提示在终端运行 piw update。"
-            ]
-          }
+      storageCard: {
+        title: "统一整洁的本机目录结构",
+        summary: "Pi Studio 自身状态已整合至 ~/.pi/studio，与 Pi CLI 原生目录清晰分层，便于备份与迁移。",
+        paths: [
+          { path: "~/.pi/studio/", desc: "Pi Studio 本地守护进程、托管版 Pi CLI 与工作台状态" },
+          { path: "~/.pi/agent/", desc: "Pi 原生会话记录（sessions/）、认证凭据、models.json 与 AGENTS.md" },
+          { path: "127.0.0.1:4721", desc: "严格仅监听本机环回地址，带 CSRF 校验与 60 秒一次性登录链接" }
         ]
       }
+    },
+    shortcuts: {
+      title: "快捷键速查",
+      subline: "常用操作一手直达，记住 ⌘K / Ctrl+K 就能调出几乎全部功能。",
+      searchPlaceholder: "按功能名或按键过滤快捷键…",
+      allGroups: "全部",
+      emptyResult: "没有匹配的快捷键，换个关键词试试。",
+      macLabel: "macOS",
+      otherLabel: "Windows / Linux",
+      groupLabels: {
+        "布局导航": "布局导航",
+        "会话与编辑": "会话与编辑",
+        "终端与界面": "终端与界面"
+      }
+    },
+    spotlight: {
+      placeholder: "搜索使用指南：功能、/命令、快捷键…",
+      empty: "没有找到相关条目",
+      escHint: "ESC 关闭",
+      enterHint: "↵ 跳转",
+      sectionBadge: "章节",
+      commandBadge: "命令",
+      shortcutBadge: "快捷键"
+    },
+    footer: {
+      tagline: "Pi Studio · 本地优先的 Pi CLI 浏览器工作台",
+      openStudio: "回到工作台",
+      openSettings: "打开设置",
+      backToTop: "回到顶部"
     }
   },
   en: {
-    home: {
-      title: ["From terminal", "to workbench"],
-      intro: "Launch Pi Studio in your project. Connect a model, give it a task, and review the changes file by file.",
-      start: "Get started",
-      browse: "Find a task",
-      stepsLabel: "Your first session",
-      steps: ["Launch in your project", "Connect a model", "Send a first task"],
-      review: "Review file changes",
-      lookUp: "Look up a shortcut"
+    pageTitle: "User Guide | Pi Studio",
+    brandSub: "Local AI Engineering Workbench",
+    nav: [
+      { id: "quickstart", label: "6-Step Start" },
+      { id: "connect", label: "Connect" },
+      { id: "workflows", label: "Workflows" },
+      { id: "controls", label: "Controls & Art" },
+      { id: "insights", label: "Context & Usage" },
+      { id: "shortcuts", label: "Shortcuts" }
+    ],
+    topbar: {
+      searchPlaceholder: "Search commands, features, or shortcuts…",
+      searchButton: "Search",
+      openWorkbench: "Open Workbench",
+      themeLight: "Light mode",
+      themeDark: "Dark mode",
+      langSwitch: "中文"
     },
-    shortcuts: { platform: "Keyboard platform", filter: "Find a command or key", common: "Frequently used shortcuts", empty: "No matching shortcuts. Try “terminal” or “Ctrl”." },
-    searchEmpty: "No matching topics. Try “models,” “browser,” or “shortcuts.”",
-    searchClear: "Clear search",
-    previous: "Previous chapter",
-    onThisPage: "On this page",
-    appearance: "Appearance",
-    palette: "Color palette",
-    scheme: "Color mode",
-    schemes: { system: "Follow browser", macos: "Follow local macOS", light: "Light", dark: "Dark" },
-    copyExample: "Copy example command",
-    copyPrompt: "Copy example message",
-    index: "Contents",
-    shortcutsHint: "Use the keyboard button at the bottom of the sidebar to open the shortcut reference anytime.",
-    gallery: {
-      enlarge: "Enlarge screenshot",
-      original: "View original",
-      close: "Close screenshot",
-      screenshots: {
-        overview: {
-          title: "Workbench overview",
-          alt: "The Tide Notes example shows its chat list on the left, a conversation in the center, and README.md on the right.",
-          caption: "Select README.md in a reply to open the file in the workbench on the right."
+    hero: {
+      headline: "One local studio for every AI coding workflow",
+      subline: "Pi Studio wraps the official Pi CLI in a fast local browser workbench: direct subscriptions, read-only planning, diff review, browser & desktop controls, and private usage analytics — all on your machine.",
+      primaryCta: "Start 6-Step Guide",
+      secondaryCta: "Explore Commands",
+      copied: "Copied",
+      copy: "Copy",
+      cliPresets: [
+        {
+          id: "start",
+          label: "Launch Studio",
+          command: "piw",
+          note: "Run inside any project folder to start the local daemon and open the workbench."
         },
-        skill: {
-          title: "An inline skill tag",
-          alt: "A removable review-notes tag follows the text in the composer.",
-          caption: "The selected skill appears where you entered it. Use the cross on the tag to remove it."
+        {
+          id: "install",
+          label: "Fresh Install",
+          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash",
+          note: "Installs Pi Studio and managed Pi CLI together. Local state lives cleanly under ~/.pi/studio."
         },
-        image: {
-          title: "An image preview in the workbench",
-          alt: "The workbench shows an illustration, its path under .pi-studio-images, and the Copy full path button.",
-          caption: "The preview shows the relative path. Select Copy full path to locate the original on disk."
+        {
+          id: "reset",
+          label: "Link Only",
+          command: "piw --no-open",
+          note: "Starts without opening a browser and prints a 60-second single-use local handoff link."
+        }
+      ],
+      stageModes: {
+        magpie: {
+          label: "Qoder Direct",
+          title: "Direct API via Local Magpie Gateway",
+          caption: "Runs silently in your tray for real TPS, accurate context windows, and native Pi tools."
+        },
+        plan: {
+          label: "/plan Mode",
+          title: "Explore Read-Only First, Edit After Approval",
+          caption: "Locks tools to read-only while designing the plan; unlocks edits only when you approve."
+        },
+        controls: {
+          label: "Browser & Desktop",
+          title: "Automate Signed-In Tabs & Desktop Apps",
+          caption: "Scoped approvals with OpenCLI Browser Bridge, Playwright, and CuaDriver."
+        },
+        usage: {
+          label: "Usage Analytics",
+          title: "Local Token, Cache Hit Rate & TPS Dashboard",
+          caption: "Computed incrementally from ~/.pi/agent/sessions with zero external telemetry."
         }
       }
     },
-    topics: {
-      "quick-start": {
-        "title": "Quick start",
-        "intro": "Open the workbench in an existing project, send a first task, and inspect the result.",
-        "entries": [
-          {
-            "id": "open",
-            "title": "Launch in your project",
-            "text": "Open the workbench in your project's directory.",
-            "example": "piw",
-            "steps": [
-              "Open a terminal and change to the project directory.",
-              "Run piw. The workbench opens and connects in your default browser."
-            ],
-            "note": "To use another browser, run piw --no-open and open the one-time link from the terminal within 60 seconds."
-          },
-          {
-            "id": "model",
-            "title": "Connect a model",
-            "text": "Connect an available model so you can send a task.",
-            "steps": [
-              "If the welcome screen asks you to connect a model, choose an account, API key, or custom endpoint.",
-              "Finish authorization or save the configuration, then check the selected model in the composer. Skip this step if a model is already available."
-            ],
-            "action": {
-              "label": "See models and accounts",
-              "href": "#accounts"
-            }
-          },
-          {
-            "id": "ask",
-            "title": "Send a first task",
-            "text": "Start with a task that can be answered from the files you already have.",
-            "steps": [
-              "Tell Pi Studio which file to read and what you want to learn.",
-              "Send the message. You can follow up in the same chat or start another in the sidebar."
-            ],
-            "example": "Read the README and tell me how to start the project and run its tests.",
-            "exampleKind": "prompt"
-          },
-          {
-            "id": "inspect",
-            "title": "Open a file from a reply",
-            "text": "Open a referenced file to check the answer against your project.",
-            "screenshot": "overview",
-            "steps": [
-              "Select README.md in the reply to open it in the workbench.",
-              "Expand the activity for that turn to inspect tool calls. When files changed, choose Review on the file changes card to see the diff."
-            ],
-            "action": {
-              "label": "See file review steps",
-              "href": "#workbench/git"
-            }
-          }
+    quickstart: {
+      title: "Ready in 6 calm, in-place steps",
+      subline: "Zero redirects into crowded settings screens. Your first empty chat walks you through one clear action per screen.",
+      replayNote: "Replay anytime from Settings → Local service → Reset & replay onboarding.",
+      steps: [
+        {
+          step: 1,
+          title: "Pick a source",
+          summary: "Choose from 4 clean entry cards based on your account.",
+          detail: "Connect Qoder directly via Magpie, Google Antigravity via ACP, 1-click OAuth for OpenAI/Claude/Copilot, or paste an API Key.",
+          highlight: "Already have credentials on this machine? Skip straight ahead to picking models."
+        },
+        {
+          step: 2,
+          title: "Finish connecting in place",
+          summary: "One focused action at a time — never leaves the main page.",
+          detail: "Qoder direct downloads official Magpie with SHA-256 verification, starts it silently in the tray, pre-warms the Qoder plugin, and opens browser sign-in.",
+          highlight: "Switching back from your browser tab refreshes status and models instantaneously."
+        },
+        {
+          step: 3,
+          title: "Pick favorite models",
+          summary: "Check your go-to models so the bottom picker stays crisp.",
+          detail: "Filter by name, ID, or provider, star any model as default, and enjoy conflict-safe instant auto-save.",
+          highlight: "Leave unchecked to keep every available model visible."
+        },
+        {
+          step: 4,
+          title: "Set default preferences",
+          summary: "Choose default thinking effort and global context window.",
+          detail: "Pick Low/Medium/High/XHigh thinking effort plus 128K–1M context presets. You can override both per chat anytime.",
+          highlight: "Every click auto-saves cleanly — no Save button hunt."
+        },
+        {
+          step: 5,
+          title: "Browser & Desktop",
+          summary: "Optionally enable signed-in browser automation and Computer Use.",
+          detail: "Collapsed and weightless by default. Toggle either on to install extensions, test connectivity, or verify macOS permissions right inside the card.",
+          highlight: "Don't need it yet? One click skips straight to Finish."
+        },
+        {
+          step: 6,
+          title: "Send your first task",
+          summary: "Click a starter prompt or peek at the right-hand Workbench.",
+          detail: "Open the file tree, Git diffs, hunk staging, and interactive terminal top-right, or press ⌘K / Ctrl+K for global search.",
+          highlight: "The guide tucks away automatically once you send your first message."
+        }
+      ]
+    },
+    connect: {
+      title: "Four connection paths, built for every setup",
+      subline: "Pick the cleanest route for your subscriptions or keys. Credentials stay strictly on your machine.",
+      methods: [
+        {
+          id: "magpie",
+          name: "Qoder Direct (Magpie)",
+          badge: "Recommended",
+          headline: "Direct API speed with real TPS & full context",
+          summary: "One-click official Magpie install (SHA-256 verified), silent tray startup without blocking windows, background Qoder plugin pre-warming, selective model sync, and clean one-click uninstall.",
+          points: [
+            "Calls OpenAI / Responses APIs directly for accurate TPS and real context metering",
+            "Pre-warms the Qoder plugin in the background to cut first-time sign-in wait",
+            "Shows live Magpie quota directly in the top-right status pill"
+          ],
+          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth → Local Magpie Gateway"
+        },
+        {
+          id: "acp",
+          name: "Google Antigravity (ACP)",
+          badge: "Safe Auth",
+          headline: "Official Google sign-in for Gemini models",
+          summary: "Connects via the official ACP adapter to keep Google accounts safe, complete with one-click install and clean uninstall that prunes stale models.",
+          points: [
+            "Guided one-click adapter install and Google account authorization",
+            "Uninstalling automatically cleans up residual model entries",
+            "Dedicated ACP tool approval controls for every tool action"
+          ],
+          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth → ACP Account Sign-In"
+        },
+        {
+          id: "oauth",
+          name: "1-Click Account OAuth",
+          badge: "No Keys",
+          headline: "Browser sign-in for OpenAI Codex, Claude & Copilot",
+          summary: "Authorize in your browser and return to Pi Studio for instant credential sync, refreshed models, and live quota tracking.",
+          points: [
+            "Supports automatic browser callbacks and 1-click device code copy",
+            "Instantly detects completion the moment you return to the tab",
+            "Saved locally in ~/.pi/agent/auth.json with 0600 permissions"
+          ],
+          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth"
+        },
+        {
+          id: "apikey",
+          name: "API Keys & Custom Endpoints",
+          badge: "Universal",
+          headline: "DeepSeek, OpenAI, Gemini, Kimi & local Ollama",
+          summary: "Paste keys for major providers or register any OpenAI/Anthropic-compatible relay or local model server.",
+          points: [
+            "Secrets are stripped server-side and never sent back to the browser",
+            "Configure custom model lists, reasoning flags, and context sizes",
+            "Mix multiple providers freely and switch mid-conversation"
+          ],
+          actionHint: "Where: Settings → Provider Auth or Settings → Custom Endpoints"
+        }
+      ],
+      flowLabels: {
+        studio: "Pi Studio",
+        gateway: "Local Magpie Gateway",
+        vendor: "Qoder / Upstream API",
+        gatewayMeta: "127.0.0.1:3425 · Silent tray mode",
+        benefits: ["True TPS timing", "Accurate context meter", "Selective model sync", "Clean 1-click uninstall"]
+      }
+    },
+    workflows: {
+      title: "Type / to launch structured workflows",
+      subline: "High-leverage engineering habits turned into crisp slash commands. Click any command to inspect and copy.",
+      copyCmd: "Copy command",
+      copiedCmd: "Copied",
+      exampleLabel: "Example prompt",
+      outcomeLabel: "What happens",
+      commands: [
+        {
+          cmd: "/plan",
+          title: "Read-only planning before edits",
+          summary: "Switches tools to read-only so the AI maps files and trade-offs without touching disk until you approve.",
+          example: "/plan Add rate limiting and audit logging to login; list touched files and risks first",
+          outcome: "Displays an approval banner; one click transitions to execution."
+        },
+        {
+          cmd: "/grill-me",
+          title: "Align requirements interactively",
+          summary: "Turns vague ideas into a short multiple-choice interview so design decisions are settled before coding.",
+          example: "/grill-me Help me redesign our RBAC permissions model before writing code",
+          outcome: "Presents crisp decision cards and feeds your answers straight into implementation."
+        },
+        {
+          cmd: "/review",
+          title: "Read-only code review",
+          summary: "Audits branch changes, commits, or working-tree diffs for bugs, races, and edge cases without mutating files.",
+          example: "/review --base main --focus concurrency and auth boundaries",
+          outcome: "Produces severity-ranked findings with clickable file and line jumps."
+        },
+        {
+          cmd: "/goal",
+          title: "Autonomous multi-round delivery",
+          summary: "Iterates through edit, build, and test cycles until acceptance criteria pass, bounded by max rounds.",
+          example: "/goal --max-rounds 6 Fix every failing Vitest case and keep typecheck clean",
+          outcome: "Shows per-round progress and stays interruptible at any moment."
+        },
+        {
+          cmd: "/generate-image",
+          title: "In-chat image generation",
+          summary: "Creates illustrations, UI concepts, or assets directly into .pi-studio-images with instant inline lightbox previews.",
+          example: "/generate-image Minimalist jade glass desk lamp in crisp architectural daylight",
+          outcome: "Renders inline with full-resolution zoom and automatic provider fallback."
+        },
+        {
+          cmd: "/export",
+          title: "Clean Markdown handover",
+          summary: "Distills decisions, file changes, and next steps from the current thread into a shareable Markdown brief.",
+          example: "/export --save docs/handover.md Focus on schema migration and rollback",
+          outcome: "Saves a structured summary right in your repo without manual copy-paste."
+        }
+      ],
+      galleryTitle: "Chat and code, unified in one workspace",
+      galleryCaption: "Projects on the left, streaming reasoning and diffs in the center, file tree, hunk staging, and terminal on the right.",
+      zoomHint: "Click to zoom"
+    },
+    controls: {
+      title: "Beyond chat: browser, desktop & image studio",
+      subline: "Let your agent verify live pages, drive desktop apps safely, and generate visual assets.",
+      browser: {
+        title: "Browser Control",
+        summary: "Reuse your signed-in Chrome or Edge profile to navigate, click, fill forms, and inspect running web apps.",
+        channels: ["OpenCLI · Browser Bridge", "Playwright · Chrome", "Playwright · Edge"],
+        steps: [
+          "Toggle on in Onboarding Step 5 or Settings → Browser & Computer Use",
+          "Install the matching official browser extension",
+          "Click Test Connection once to verify live tab access"
         ]
       },
-      "accounts": {
-        "title": "Models & accounts",
-        "intro": "Connect an account, add a key, or choose the default model for new chats.",
-        "entries": [
-          {
-            "id": "chatgpt",
-            "title": "Sign in with ChatGPT",
-            "path": [
-              "Settings",
-              "Provider sign-in",
-              "OpenAI Codex",
-              "Sign in"
-            ],
-            "text": "To use Codex with a ChatGPT account, choose Sign in on the OpenAI Codex row. Finish authorization in your browser, then return to the workbench and select a model."
-          },
-          {
-            "id": "provider-sign-in",
-            "title": "Sign in with Claude, Radius, or Copilot",
-            "path": [
-              "Settings",
-              "Provider sign-in",
-              "Sign in"
-            ],
-            "text": "Finish Claude or Radius sign-in in your browser. For GitHub Copilot, copy the device code shown in the workbench and enter it on GitHub’s authorization page."
-          },
-          {
-            "id": "acp",
-            "title": "Sign in with Antigravity or Qoder",
-            "path": [
-              "Settings",
-              "Provider sign-in",
-              "ACP accounts"
-            ],
-            "text": "Choose Install and connect, or Connect account if the components are installed. Qoder can reuse a signed-in official CLI. If Qoder blocks a turn (406), start a new chat to continue."
-          },
-          {
-            "id": "gemini",
-            "title": "Use a Gemini API key",
-            "path": [
-              "Settings",
-              "Provider sign-in",
-              "Google Gemini",
-              "API Key"
-            ],
-            "text": "Save your Gemini API key on the Google Gemini row. To use a Google account for Gemini models, choose Google Antigravity on the same page."
-          },
-          {
-            "id": "model-list",
-            "title": "Choose a model and thinking level",
-            "path": [
-              "Settings",
-              "Model catalog"
-            ],
-            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Wait for the current turn to finish before switching to or from an ACP provider. Open the Model catalog to set defaults and manage favorites. Response details preserve generation speed (TPS) and the model settings used for new replies. Reopen the chat to compare speeds against the original settings. Missing historical measurements or settings are not estimated."
-          },
-          {
-            "id": "endpoints",
-            "title": "Add an endpoint or inspect usage",
-            "path": [
-              "Settings",
-              "Custom endpoints"
-            ],
-            "text": "Enter the service URL, model ID, and credentials. Open the quota indicator in the header to see reported balances, resets, or local usage."
-          }
+      desktop: {
+        title: "Computer Use",
+        summary: "See application windows and drive mouse & keyboard with scoped approvals — system permissions always remain yours.",
+        approvalNote: "Choose Per-Scope Confirmation (remembers approved windows) or Standard Auto-Allow.",
+        platforms: [
+          { name: "macOS", note: "Grant Accessibility & Screen Recording to CuaDriver.app with built-in permission check and Finder reveal." },
+          { name: "Windows / Linux", note: "Operates inside your signed-in desktop session; elevated admin windows stay under your control." }
         ]
       },
-      "browser": {
-        "title": "Browser & desktop",
-        "intro": "Choose a browser tab or desktop window, then authorize the specific target for your task.",
-        "entries": [
-          {
-            "id": "opencli",
-            "title": "Browse with OpenCLI",
-            "text": "Reuse site sign-ins from your regular Chrome profile. OpenCLI comes with a standard Pi Studio installation.",
-            "path": [
-              "Settings",
-              "Browser & Computer Use",
-              "Browser control"
-            ],
-            "steps": [
-              "Enable Browser control in settings and choose OpenCLI · Browser Bridge.",
-              "Enable the Browser Bridge extension in your usual Chrome profile, then choose Test browser connection.",
-              "Return to chat and describe the website and task. Pi Studio opens a separate tab for the task."
-            ],
-            "action": {
-              "label": "Open browser settings",
-              "href": "/settings/computer-use"
-            }
-          },
-          {
-            "id": "playwright",
-            "title": "Work with an existing tab in Playwright",
-            "text": "Select a tab you already have open, or open a fresh tab for the task.",
-            "path": [
-              "Browser control",
-              "Playwright · Chrome / Edge"
-            ],
-            "steps": [
-              "Choose Playwright · Chrome or Playwright · Edge and install the official extension in that browser profile.",
-              "When connecting, select the existing page before choosing Allow. Choosing Allow alone opens a new tab."
-            ],
-            "action": {
-              "label": "Open browser settings",
-              "href": "/settings/computer-use"
-            }
-          },
-          {
-            "id": "permissions",
-            "title": "Set desktop and agent approvals",
-            "text": "Choose how Computer Use approves desktop operations and manage ACP tool approvals separately.",
-            "path": [
-              "Settings",
-              "Browser & Computer Use",
-              "Desktop approvals"
-            ],
-            "steps": [
-              "Enable Computer Use and check system permissions. Check Accessibility and Screen Recording on macOS, keep the desktop unlocked on Windows, or use a graphical session on Linux.",
-              "Ask by scope remembers approved windows, full-screen capture, and foreground input for each desktop connection. Select Auto-approve in Standard mode to skip Pi Studio’s desktop confirmations.",
-              "With Qoder or Antigravity, select the shield next to the composer to auto-approve recognized ACP tool requests for this session. Choose Follow ACP settings to remove the session override. To change the saved policy, use Open ACP permission settings in Settings."
-            ],
-            "note": "Wayland support depends on the Linux desktop environment."
-          },
-          {
-            "id": "sharing",
-            "title": "Manage screenshots and controls",
-            "text": "Check what a screenshot contains and who will receive it.",
-            "steps": [
-              "Check the capture area before granting permission. Window captures may go to the current model and be saved in the chat history.",
-              "Turn Browser control and Computer Use off independently in settings when you finish."
-            ]
-          }
-        ]
+      images: {
+        title: "Multi-Source Image Generation",
+        summary: "Combines Pi native image models, local Codex CLI, local Magpie gateway drawers, and Qoder CLI automatically.",
+        pipelineLabel: "Automatic fallback order",
+        pipeline: [
+          { label: "1. Pi Native", detail: "OpenRouter, Gemini, OpenAI, and other direct Pi image models" },
+          { label: "2. Codex CLI", detail: "Draws directly through your signed-in local Codex CLI" },
+          { label: "3. Magpie Gateway", detail: "Auto-discovers GPT Image, Grok Imagine, Qwen Image, etc. from local Magpie" },
+          { label: "4. Qoder ImageGen", detail: "Available for manual selection when Qoder CLI is installed and signed in" }
+        ],
+        qoderNote: "Note: Qoder via Magpie exposes chat models only. Connect Qoder CLI under Provider Auth to use Qoder ImageGen."
+      }
+    },
+    insights: {
+      title: "Precision context, local analytics & clean storage",
+      subline: "Every setting auto-saves with conflict protection, and every byte stays on your computer.",
+      contextCard: {
+        title: "Global + Per-Model Context Window",
+        summary: "Set one global default context cap (governing auto-compaction and context meter %) or override any individual model.",
+        interactiveLabel: "Click a preset to preview context behavior",
+        modelDefaultLabel: "Model default",
+        compactionLabel: "Auto-compaction zone",
+        overrideNote: "Per-model overrides always take priority over the global default and are stored non-destructively in models.json."
       },
-      "chats": {
-        "title": "Projects & chats",
-        "intro": "Find a chat from its project, continue the thread, or open a separate working directory for another task.",
-        "entries": [
-          {
-            "id": "history",
-            "title": "Find, pin, or archive a chat",
-            "text": "Chats are indented under their project, including chats from Pi CLI. An accent marker indicates the current chat.",
-            "path": [
-              "Project sidebar",
-              "Search / Filter"
-            ],
-            "steps": [
-              "Search projects and chats from the sidebar or filter by running, unread, or pinned.",
-              "Use the two buttons next to Projects to expand or collapse every project. Leaving search restores your previous expansion state.",
-              "Pin or archive from the chat menu. Use the project menu to view and restore archived chats."
-            ]
-          },
-          {
-            "id": "fullscreen",
-            "title": "Hide the browser toolbar",
-            "text": "View Pi Studio in fullscreen to hide the browser’s tab strip and address bar.",
-            "path": ["Sidebar footer", "Full screen button to the right of the version number"],
-            "steps": [
-              "Select the full screen button or press Option+Command+Enter on macOS or Ctrl+Alt+Enter on Windows and Linux. Press Esc to exit fullscreen.",
-              "If your browser blocks page fullscreen, use its own fullscreen menu option."
-            ]
-          },
-          {
-            "id": "no-project",
-            "title": "Start a chat without a project",
-            "text": "Ask a question or draft something without adding a project.",
-            "path": ["New chat", "Choose project", "No project"],
-            "steps": [
-              "Select New chat, then No project in the picker above the composer. Switching projects before the first message carries your draft and confirmed attachments. If the destination already has a draft, review it there first.",
-              "Find, search, pin, or archive these chats under Chats without a project in the sidebar. The terminal and file preview use a working directory managed by Pi Studio."
-            ]
-          },
-          {
-            "id": "worktree",
-            "title": "Start in an isolated worktree",
-            "text": "Give a Git task its own directory for parallel work.",
-            "path": [
-              "Project menu",
-              "Isolated Worktree chat"
-            ],
-            "steps": [
-              "Open the Git project menu and choose the isolated Worktree chat action.",
-              "Check the working directory before sending the first task. Use the plus on the project row for a regular chat."
-            ]
-          },
-          {
-            "id": "follow-ups",
-            "title": "Queue, edit, or branch a message",
-            "text": "Add a follow-up while a task runs or branch from an earlier message.",
-            "path": [
-              "Composer",
-              "Follow-ups while working"
-            ],
-            "steps": [
-              "Press Enter or use the send arrow to insert a follow-up. Pi receives it after the current tools finish.",
-              "Press Command+Enter (Ctrl+Enter on Windows/Linux) or choose Queue to send after the turn. Use Insert to move a queued message into the current turn.",
-              "Choose Edit queued message from its menu to return the text and images to the end of the current draft. You can then send it or queue it again. The same menu lets you reorder messages.",
-              "Thinking summaries and work traces appear as compact rows between parts of a reply. Colored ticks summarize tool activity. Select the label or chevron to expand the details. While scrolling through a long trace, select the pinned trace or step to collapse it.",
-              "Hover over a mark to the left of the chat for a turn summary, then click it to jump. On narrow screens, open Conversation navigation to choose a turn.",
-              "Select the info icon under an answer for its sent and finished times. The chat history restores the duration after a reload. Older entries without a known finish time omit it.",
-              "In Settings → Appearance & typography, set chat width, content size, and line height independently. You can adjust sidebar and control density without resizing the answers.",
-              "Chat text defaults to 15 px with 1.8 line spacing. Preview paragraphs, lists, and quotes at the top of appearance settings.",
-              "While an answer is streaming, an unfinished inline link appears as text and becomes clickable once complete.",
-              "Links in answers use the theme accent color and a slightly heavier weight. Hover or use the keyboard to focus a link and show a matching underline.",
-              "A shaded edge on a table or code block means there is more to the side. Scroll inside the block, or focus it and use the arrow keys. Toggle line wrapping at the top of a code block.",
-              "Hover over the context meter by the composer to see token usage. Click to keep the details open or tap the meter on a touch screen.",
-              "Use the composer arrows to browse prompt history, /fork to create a branch, or /tree to switch to an existing branch."
-            ]
-          },
-          {
-            "id": "skills",
-            "title": "Add a skill to a message",
-            "text": "Apply a skill when composing a message.",
-            "screenshot": "skill",
-            "steps": [
-              "Type /skill in the composer and choose the skill.",
-              "Check that the removable tag is present, then send the message."
-            ]
-          },
-          {
-            "id": "review",
-            "title": "Plan, review, and set permissions",
-            "text": "Approve the plan, then review the resulting changes.",
-            "example": "/review",
-            "steps": [
-              "Use /plan to draft a read-only plan. Approve it when ready.",
-              "Use /review to inspect changes. Use /permission to change the current chat's permissions and check each approval target."
-            ]
-          },
-          {
-            "id": "delegate",
-            "title": "Goals, interviews, and agents",
-            "text": "Define the finish line and preserve context for a handoff.",
-            "example": "/export --raw",
-            "steps": [
-              "Use /goal to set a completion target or /grill-me to resolve open questions.",
-              "When an agent asks several questions, switch between them above the composer. Scroll through long option lists, then submit your choices.",
-              "Use /agent to select a role or /team to delegate tasks that can run separately.",
-              "Use /export for a handoff or /export --raw for the original conversation."
-            ]
-          }
-        ]
+      usageCard: {
+        title: "Private Local Usage Analytics",
+        summary: "Reads your local Pi session JSONL logs with mtime/size caching to visualize token trends, cache hit rate, average TPS, and 24-hour rhythm.",
+        previewBadge: "Visual preview",
+        metrics: [
+          { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },
+          { label: "Measured TPS", desc: "Derived from native Pi session timing with zero guesswork" },
+          { label: "24h rhythm & top models", desc: "Sort models by tokens, calls, or generation speed" }
+        ],
+        privacyNote: "Find it in Settings → Usage Analytics. Computed strictly locally with zero cloud reporting."
       },
-      "workbench": {
-        "title": "Files, Git & terminal",
-        "intro": "Inspect source, diffs, and terminal output before staging or committing changes.",
-        "entries": [
-          {
-            "id": "files",
-            "title": "Find and preview files",
-            "text": "Open the same project file from a reply or the file tree.",
-            "path": [
-              "Workbench",
-              "Files"
-            ],
-            "steps": [
-              "Click a filename in a reply. You can also browse the Files tab or use the @ file picker in the composer.",
-              "Use a project file's menu to copy its path, attach it to a chat, or show it in your system file manager.",
-              "Click a full local file path in a reply to open its preview. For files outside the project, use File actions to copy the full path or show the file in Finder or your system file manager."
-            ]
-          },
-          {
-            "id": "edit",
-            "title": "Edit source and preview changes",
-            "text": "Edit source and save it from the workbench.",
-            "path": [
-              "File preview",
-              "Edit"
-            ],
-            "steps": [
-              "Switch to Edit in the file preview. For Markdown and HTML, switch between source and preview when needed. Maximize the workbench for a wider Markdown preview.",
-              "In appearance settings, choose Fit workbench or Reading width for Markdown files, and set code and terminal sizes independently.",
-              "If saving reports that the file changed on disk, review the difference before trying again. Public web links can also be read in the workbench."
-            ]
-          },
-          {
-            "id": "git",
-            "title": "Review, stage, and commit",
-            "text": "Choose the scope you want to review.",
-            "path": [
-              "Workbench",
-              "Changes"
-            ],
-            "steps": [
-              "Select Review on the file changes card under a reply to see the files and line changes in that turn. When the card has one file, click its name to open the source directly.",
-              "Select Session summary in the top bar to see the turn count and changed files. With the workbench closed, the summary stays pinned beside the conversation, or above it in a narrow window. Select the icon again to close it. Opening the workbench hides the pinned summary. In split view, select the icon for a temporary preview that closes when you click or move focus outside it. Closing the workbench restores the previous pinned state.",
-              "Select Maximize workbench to expand the review area. The desktop project sidebar remains available. Select Restore workbench split to bring the conversation back beside the workbench.",
-              "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
-              "Session and turn reviews start with the diff filling the pane. Select the filename or file-list icon to filter and switch files. The list docks on the right in a wide pane and closes after selection in a narrow one. The ⋯ menu offers session changes, Git diff, or undo where available. Jump between blocks, comment on lines, or stage Git changes. Use ⋯ → View raw patch next to the diff summary to inspect the patch text. If a patch has no line-by-line changes to show, the link appears in the diff body."
-            ],
-            "note": "After a restart, Pi Studio can recover recorded writes and edits when it can still verify the file path. Changes explains when a path cannot be verified or only a summary was saved. Summaries of verified Qoder changes are still available after a restart. Full diffs and undo require the turn's snapshots."
-          },
-          {
-            "id": "terminal",
-            "title": "Open a terminal or Pi TUI",
-            "text": "Open a shell in your project, or take over an idle chat in Pi TUI.",
-            "path": [
-              "Workbench",
-              "Terminal"
-            ],
-            "steps": [
-              "Open the Terminal tab in the workbench to run a project command.",
-              "An idle chat can be handed to Pi TUI. Return to the web UI to continue the same chat."
-            ]
-          },
-          {
-            "id": "checkpoint",
-            "title": "Restore a checkpoint",
-            "text": "Check which files will be affected before restoring a checkpoint.",
-            "steps": [
-              "Open the checkpoint action in the chat and choose a turn.",
-              "Review the files and diffs in the preview before confirming the restore."
-            ]
-          },
-          {
-            "id": "scheduled-tasks",
-            "title": "Schedule a task",
-            "text": "Schedule one-off reminders, daily briefings, weekly plans, or repeatable project work with a prompt.",
-            "path": ["Sidebar", "Scheduled tasks"],
-            "steps": [
-              "Select New task or choose a template, describe the work, then set a time and frequency. Hourly runs at the top of each hour in the selected time zone.",
-              "Select a model and thinking level, then choose a project or run independently. Select an isolated worktree as the execution environment when the task needs to write project files.",
-              "After saving, you can edit, pause, or run the task now. See the results in Run history."
-            ],
-            "note": "Keep the local Pi Studio service running even if you close the browser. Scheduled tasks and run history have their own URLs. Use the information icon next to Model to see why Qoder ACP is unavailable for scheduled tasks."
-          }
-        ]
-      },
-      "images": {
-        "title": "Image generation",
-        "intro": "Choose an image model, describe a result, and bring the original file back into your project.",
-        "entries": [
-          {
-            "id": "model",
-            "title": "Choose an image model",
-            "text": "Check which image model you can use.",
-            "path": [
-              "Settings",
-              "Image generation"
-            ],
-            "steps": [
-              "Open Image generation settings and select a model or use automatic selection.",
-              "To use Qoder ImageGen, sign in to Qoder CLI and select it manually."
-            ],
-            "action": {
-              "label": "Open image generation settings",
-              "href": "/settings/images"
-            }
-          },
-          {
-            "id": "generate",
-            "title": "Describe an image",
-            "text": "Describe the subject, framing, and style in one request.",
-            "example": "/generate-image A small cabin beside a lake",
-            "steps": [
-              "In a chat, describe what to draw and specify the composition or style.",
-              "You can start with /generate-image and follow it with your description. The result appears in the chat."
-            ]
-          },
-          {
-            "id": "file",
-            "title": "Find the original image",
-            "text": "Preview the result and find the file in your project.",
-            "screenshot": "image",
-            "path": [
-              "Workbench",
-              "Copy full path"
-            ],
-            "steps": [
-              "Open the image in the reply to enlarge it or download it.",
-              "Open the image in the workbench and select Copy full path. Generated images are stored in .pi-studio-images in the chat's working directory."
-            ]
-          }
-        ]
-      },
-      "settings": {
-        "title": "Settings & diagnostics",
-        "intro": "Check which scope a change applies to before saving or diagnosing the local service.",
-        "entries": [
-          {
-            "id": "appearance",
-            "title": "Customize your appearance",
-            "text": "Set up this browser for reading, code review, and terminal work.",
-            "path": ["Settings", "Appearance & typography"],
-            "steps": [
-              "Change the interface language in Language & region, just below the live preview.",
-              "Follow browser shows the color mode your browser reports. When Pi Studio runs on a Mac, Follow local macOS uses that Mac’s system appearance directly. Light and Dark keep a fixed mode.",
-              "Enable separate appearance settings to edit the theme, colors, and fonts for each mode.",
-              "Sora is bundled for Latin text, with system fonts for Chinese. Select Inter in Fonts & typography to switch back, or choose a separate content font.",
-              "Start with Reading, Code review, or High contrast, then fine-tune type size and line height. At the top of the page, preview chat, documents, code review, or the terminal, including on a narrow screen.",
-              "A check mark means your current settings match that profile. You can apply several profiles, and the latest one wins for shared settings. Check marks update when you adjust settings manually.",
-              "Hover over, tab to, or tap a question mark to see what a setting changes and when it applies. Press Esc or tap outside to dismiss the explanation.",
-              "Changes apply immediately. Save a profile, copy or export it in Saved profiles and import/export, and import the JSON in another browser. Apply profiles by name from global search and undo them in appearance settings.",
-              "Reduced motion keeps status and interaction feedback visible. Spellcheck and Chinese smart punctuation apply to the chat composer. Choose Browser default to let the browser decide whether to check spelling."
-            ],
-            "action": { "label": "Open appearance settings", "href": "/settings/appearance" }
-          },
-          {
-            "id": "scope",
-            "title": "Choose a scope and save changes",
-            "text": "Save configuration in the scope you intend to change.",
-            "path": [
-              "Settings",
-              "Global / Project"
-            ],
-            "steps": [
-              "Open Settings in the sidebar. On supported pages, choose global or the current project scope.",
-              "Save from the page or editor header. If the file changed on disk, review the difference before saving."
-            ],
-            "action": {
-              "label": "Open core settings",
-              "href": "/settings/core"
-            }
-          },
-          {
-            "id": "trust",
-            "title": "Review project instructions and trust",
-            "text": "Inspect the rules and resources a project will load.",
-            "path": [
-              "Settings",
-              "Project trust"
-            ],
-            "steps": [
-              "Open Context & prompts to see AGENTS.md, SYSTEM.md, and their load order.",
-              "Open Project trust to inspect project .pi configuration before granting trust."
-            ],
-            "action": {
-              "label": "Open project trust",
-              "href": "/settings/trust"
-            }
-          },
-          {
-            "id": "extensions",
-            "title": "Manage MCP, packages, and permissions",
-            "text": "Check the connection to a tool server before using it in a project.",
-            "path": [
-              "Settings",
-              "MCP servers"
-            ],
-            "steps": [
-              "Open MCP servers, select a scope, add a server, and choose Test connection.",
-              "Use Packages & add-ons for Pi packages, built-in options, and ACP tool permissions. Skills and prompt templates have their own settings."
-            ],
-            "action": {
-              "label": "Open MCP servers",
-              "href": "/settings/mcp"
-            }
-          },
-          {
-            "id": "service",
-            "title": "Diagnose the service or pair again",
-            "text": "Use the service status and diagnostics to investigate connection issues.",
-            "example": "piw doctor",
-            "steps": [
-              "Run piw status to inspect the service or piw status --json for scripting.",
-              "Run piw doctor to check the environment and configuration, or piw help doctor for options. To switch browsers, run piw --no-open and open the fresh link."
-            ],
-            "action": {
-              "label": "Open local service",
-              "href": "/settings/service"
-            }
-          },
-          {
-            "id": "studio-update",
-            "title": "Check your version and update Pi Studio",
-            "text": "The workbench checks for official stable releases while the page is visible, when you return to it, and after reconnecting. A new release triggers a notification and marks the version in the sidebar. Select it to view the update and release notes.",
-            "steps": [
-              "For a global npm installation, select Install and restart when tasks are idle. Keep this tab open so Pi Studio can reconnect and return to the same chat. If another task starts during installation, wait for it to finish and select Restart and apply in the same tab.",
-              "For source and other installations, run piw update in a terminal as directed."
-            ]
-          }
+      storageCard: {
+        title: "Consolidated local layout",
+        summary: "All Pi Studio daemon and workbench files now live together under ~/.pi/studio, cleanly separated from Pi's native ~/.pi/agent.",
+        paths: [
+          { path: "~/.pi/studio/", desc: "Pi Studio daemon state, managed Pi CLI binary, and studio config" },
+          { path: "~/.pi/agent/", desc: "Native Pi sessions, auth credentials, models.json, and AGENTS.md" },
+          { path: "127.0.0.1:4721", desc: "Strictly loopback-bound with CSRF protection and 60s single-use auth links" }
         ]
       }
+    },
+    shortcuts: {
+      title: "Keyboard shortcuts",
+      subline: "Navigate without lifting your hands. Start with ⌘K / Ctrl+K to reach almost everything.",
+      searchPlaceholder: "Filter shortcuts by action or key…",
+      allGroups: "All",
+      emptyResult: "No matching shortcuts found.",
+      macLabel: "macOS",
+      otherLabel: "Windows / Linux",
+      groupLabels: {
+        "布局导航": "Navigation",
+        "会话与编辑": "Sessions & Editing",
+        "终端与界面": "Terminal & Interface"
+      }
+    },
+    spotlight: {
+      placeholder: "Search guide: features, /commands, shortcuts…",
+      empty: "No matching entries",
+      escHint: "ESC close",
+      enterHint: "↵ jump",
+      sectionBadge: "Section",
+      commandBadge: "Command",
+      shortcutBadge: "Shortcut"
+    },
+    footer: {
+      tagline: "Pi Studio · Local-first browser workbench for Pi CLI",
+      openStudio: "Back to Workbench",
+      openSettings: "Open Settings",
+      backToTop: "Back to top"
     }
   }
 };

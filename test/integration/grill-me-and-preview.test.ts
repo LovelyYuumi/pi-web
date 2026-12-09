@@ -268,3 +268,94 @@ describe("/grill-me flow, mid-stream model switching & sandboxed HTML preview", 
     expect(invalidTokenRes.status).toBe(404);
   });
 });
+
+it("serves raster images relative to the Markdown file in its authorized folder only", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-markdown-preview-"));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const primary = path.join(tmp, "primary");
+  const secondary = path.join(tmp, "secondary");
+  const agentDir = path.join(tmp, "agent");
+  const sessionDir = path.join(tmp, "sessions");
+  const docs = "docs/README.md";
+  const imageName = "界面 截图.PNG";
+  const png = Buffer.from(TINY_PNG_BASE64, "base64");
+  for (const folder of [primary, secondary]) {
+    fs.mkdirSync(path.join(folder, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(folder, "images"));
+    fs.writeFileSync(path.join(folder, docs), `![Screenshot](<../images/${imageName}>)`);
+  }
+  fs.mkdirSync(agentDir);
+  fs.mkdirSync(sessionDir);
+  fs.writeFileSync(path.join(secondary, "images", imageName), png);
+  const readmeScreenshot = "docs/images/pi-studio-workbench.jpg";
+  const jpeg = fs.readFileSync(new URL(`../../${readmeScreenshot}`, import.meta.url));
+  fs.mkdirSync(path.join(secondary, "docs", "images"));
+  fs.writeFileSync(path.join(secondary, readmeScreenshot), jpeg);
+  fs.writeFileSync(path.join(secondary, "README.md"), `![Workbench screenshot](${readmeScreenshot})`);
+  const oversized = path.join(secondary, "images", "oversized.png");
+  fs.writeFileSync(oversized, png);
+  fs.truncateSync(oversized, 4 * 1024 * 1024 + 1);
+  fs.writeFileSync(path.join(secondary, "images", "disguised.png"), "<svg></svg>");
+  fs.writeFileSync(path.join(secondary, "images", "graphic.svg"), "<svg></svg>");
+  fs.writeFileSync(path.join(secondary, "models.json"), '{"apiKey":"private"}');
+  fs.writeFileSync(path.join(secondary, "docs", "plain.txt"), "not Markdown");
+  fs.writeFileSync(path.join(tmp, "outside.png"), png);
+  fs.symlinkSync(path.join(tmp, "outside.png"), path.join(secondary, "images", "escape.png"));
+  fs.symlinkSync(path.join(secondary, "models.json"), path.join(secondary, "images", "secret.png"));
+
+  const server = await startPiWebServer({
+    preferredPort: 0,
+    strictPort: true,
+    piBin: FAKE_PI,
+    agentDirOverride: agentDir,
+    sessionDirOverride: sessionDir,
+    writeStateFiles: false,
+    idleTimeoutMs: 0
+  });
+  cleanups.push(() => server.stop());
+  const project = server.runtimes.registerProject(primary);
+  const added = server.runtimes.addFolderToProject(project.projectId, secondary);
+  const folderId = added.folders.find((folder) => folder.folderId !== project.defaultFolderId)!.folderId;
+  const client = await authClient(server.url, server.auth.mintHandoff(project.projectId).handoffCode);
+  const href = `../images/${encodeURIComponent(imageName)}`;
+  const url = (imageHref = href, relPath = docs, id = folderId) =>
+    `${server.url}/api/projects/${project.projectId}/markdown-image?${new URLSearchParams({ folderId: id, relPath, href: imageHref })}`;
+  const get = (imageHref?: string, relPath?: string, id?: string) => fetch(url(imageHref, relPath, id), { headers: client.headers });
+
+  expect((await fetch(url())).status).toBe(401);
+  expect((await fetch(url(), { headers: { ...client.headers, Origin: "https://example.com" } })).status).toBe(403);
+  expect((await fetch(url(), { headers: { Cookie: client.cookie, "Sec-Fetch-Site": "same-site" } })).status).toBe(403);
+  const image = await fetch(url(), { headers: { Cookie: client.cookie, "Sec-Fetch-Site": "same-origin" } });
+  expect(image.status).toBe(200);
+  expect(image.headers.get("content-type")).toBe("image/png");
+  expect(image.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(image.headers.get("cache-control")).toBe("no-store");
+  expect(image.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+  const readmeImage = await get(readmeScreenshot, "README.md");
+  expect(readmeImage.status).toBe(200);
+  expect(readmeImage.headers.get("content-type")).toBe("image/jpeg");
+  expect(Buffer.from(await readmeImage.arrayBuffer())).toEqual(jpeg);
+  expect((await get(href, docs, project.defaultFolderId)).status).toBe(404);
+  expect((await get(href, docs, "")).status).toBe(400);
+  expect((await get(href, "docs/plain.txt")).status).toBe(404);
+  expect((await get(href, path.join(secondary, docs))).status).toBe(400);
+  expect((await get("../images/missing.png")).status).toBe(404);
+  expect((await get("../images/disguised.png")).status).toBe(404);
+  expect((await get("../images/oversized.png")).status).toBe(404);
+  for (const unsafe of [
+    "../images/graphic.svg", "https://example.com/a.png", "//example.com/a.png", "data:image/png,123",
+    "/outside.png", "C:/outside.png", "%2foutside.png", "%5coutside.png", "bad%00name.png"
+  ]) {
+    expect((await get(unsafe)).status, unsafe).toBe(400);
+  }
+  for (const unsafe of ["../../outside.png", "%2e%2e/%2e%2e/outside.png", "../images/escape.png", "../images/secret.png"]) {
+    const response = await get(unsafe);
+    expect(response.status, unsafe).toBe(403);
+    expect(await response.text()).not.toContain(tmp);
+  }
+
+  fs.renameSync(secondary, `${secondary}-moved`);
+  fs.symlinkSync(`${secondary}-moved`, secondary, "dir");
+  expect((await get()).status).toBe(403);
+});

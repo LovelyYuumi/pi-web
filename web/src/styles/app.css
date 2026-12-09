@@ -910,11 +910,16 @@ textarea.clean-input:focus-visible {
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, var(--border-color));
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 13px;
   font-weight: 500;
+}
+
+.btn-danger:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .btn-danger:hover:not(:disabled) {
@@ -6140,8 +6145,12 @@ dialog.settings-modal[open] {
 }
 
 .agent-setup-actions .btn-primary,
-.agent-setup-actions .btn-secondary {
+.agent-setup-actions .btn-secondary,
+.agent-setup-actions .btn-danger {
+  height: 34px;
   min-block-size: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
 }
 
 .web-tools-list {

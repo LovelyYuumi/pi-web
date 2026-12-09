@@ -17,6 +17,7 @@ import type {
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
+import { relativeMarkdownImagePath } from "../shared/markdown-image.js";
 import {
   isSensitiveAttachmentPath,
   MAX_TEXT_ATTACHMENT_BYTES,
@@ -26,6 +27,14 @@ import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
 import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
+import { LocalUsageAnalyticsScanner, normalizeUsageRange } from "../pi/usage-analytics.js";
+import {
+  disconnectMagpieFromPi,
+  inspectMagpieStatus,
+  runMagpieAction,
+  syncMagpieToPi,
+  uninstallMagpieFromHost
+} from "../pi/magpie.js";
 import { isThirdPartyAgentId, ThirdPartyAgentManager } from "../pi/third-party-agents.js";
 import { normalizeAcpPermissionMode, normalizeAcpProviderId } from "../../extensions/acp-permissions.mjs";
 import { normalizeQoderPermissionMode } from "../../extensions/qoder/settings.mjs";
@@ -55,6 +64,7 @@ import { isExternalEditorId, openFileInEditor, resolveEditorBinary } from "../pl
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
+import { readMarkdownImage } from "./markdown-image-preview.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
@@ -217,6 +227,17 @@ export class PiWebHttpServer {
   >();
   private readonly startupBuildId: string;
   private readonly studioUpdate: StudioUpdate;
+  private readonly usageAnalytics: LocalUsageAnalyticsScanner;
+  private configWriteQueue: Promise<unknown> = Promise.resolve();
+
+  private enqueueConfigWrite<T>(fn: () => Promise<T> | T): Promise<T> {
+    const next = this.configWriteQueue.then(fn, fn);
+    this.configWriteQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
 
   constructor(options: HttpServerOptions) {
     this.options = options;
@@ -239,6 +260,7 @@ export class PiWebHttpServer {
         offline: options.runtimes.options.offline,
         providerAuth: this.providerAuth
       });
+    this.usageAnalytics = new LocalUsageAnalyticsScanner(options.runtimes.options.agentDirOverride);
     this.agents = new ThirdPartyAgentManager({
       piBin: options.piBin,
       agentDirOverride: options.runtimes.options.agentDirOverride,
@@ -992,6 +1014,7 @@ export class PiWebHttpServer {
         defaultProvider?: string | null;
         defaultModel?: string | null;
         defaultThinkingLevel?: ThinkingLevel | null;
+        defaultContextWindow?: number | null;
       } = {};
       if (Array.isArray(body.enabledModels)) {
         patch.enabledModels = body.enabledModels.filter((x): x is string => typeof x === "string");
@@ -1008,13 +1031,48 @@ export class PiWebHttpServer {
             ? (body.defaultThinkingLevel as ThinkingLevel)
             : null;
       }
-      this.configWatcher.markInternalWrite("settings");
-      const settings = writePiModelSettings(patch, agentDir);
-      this.options.runtimes.broadcastModelSettings(settings.enabledModels);
-      const availableModels = await this.options.runtimes.getAvailableModelsSnapshot();
-      const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
-      this.broadcastConfigUpdated("global", "settings", "ui", 0, 0);
-      sendJson(res, 200, { settings, availableModels, scopedModels });
+      if ("defaultContextWindow" in body) {
+        const rawCw = body.defaultContextWindow;
+        if (rawCw === null || rawCw === "") {
+          patch.defaultContextWindow = null;
+        } else {
+          const parsedCw = typeof rawCw === "number" ? rawCw : Number(rawCw);
+          if (!Number.isFinite(parsedCw) || parsedCw < 4096 || parsedCw > 10_000_000) {
+            sendJson(res, 400, { error: "上下文窗口大小需在 4K ~ 10M token 之间（4096 ~ 10000000）" });
+            return;
+          }
+          patch.defaultContextWindow = Math.round(parsedCw);
+        }
+      }
+      try {
+        const result = await this.enqueueConfigWrite(async () => {
+          const prevDefaultCw = readPiModelSettings(agentDir).defaultContextWindow;
+          this.configWatcher.markInternalWrite("settings");
+          const settings = writePiModelSettings(patch, agentDir);
+          const cwChanged =
+            patch.defaultContextWindow !== undefined && prevDefaultCw !== settings.defaultContextWindow;
+          this.options.runtimes.broadcastModelSettings(settings.enabledModels);
+          let reloadStats = { reloaded: 0, deferred: 0 };
+          if (cwChanged) {
+            reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          }
+          const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({
+            forceRefresh: cwChanged
+          });
+          const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
+          this.broadcastConfigUpdated(
+            "global",
+            cwChanged ? "models" : "settings",
+            "ui",
+            reloadStats.reloaded,
+            reloadStats.deferred
+          );
+          return { settings, availableModels, scopedModels };
+        });
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "保存模型设置失败" });
+      }
       return;
     }
 
@@ -1033,21 +1091,26 @@ export class PiWebHttpServer {
       }
 
       try {
-        this.configWatcher.markInternalWrite("models");
-        const result = setModelContextWindowOverride(provider, modelId, contextWindow, agentDir);
-        this.getProviderAuth().invalidateCache();
-        this.images.invalidateCache();
-        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
-        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
-        const rt = sessionKey ? this.options.runtimes.getRuntime(sessionKey) : undefined;
-        const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: true });
-        sendJson(res, 200, {
-          ok: true,
-          ...result,
-          ...reloadStats,
-          availableModels,
-          snapshot: rt?.getSnapshot()
+        const payload = await this.enqueueConfigWrite(async () => {
+          this.configWatcher.markInternalWrite("models");
+          const result = setModelContextWindowOverride(provider, modelId, contextWindow, agentDir);
+          this.getProviderAuth().invalidateCache();
+          this.images.invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+          const rt = sessionKey ? this.options.runtimes.getRuntime(sessionKey) : undefined;
+          const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: true });
+          const settings = readPiModelSettings(agentDir);
+          return {
+            ok: true,
+            ...result,
+            ...reloadStats,
+            settings,
+            availableModels,
+            snapshot: rt?.getSnapshot()
+          };
         });
+        sendJson(res, 200, payload);
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : "设置上下文窗口失败" });
       }
@@ -1123,11 +1186,31 @@ export class PiWebHttpServer {
       return;
     }
 
-    const agentAction = /^\/api\/agents\/([^/]+)\/(connect|check|cancel)$/.exec(path);
+    const agentAction = /^\/api\/agents\/([^/]+)\/(connect|check|cancel|uninstall)$/.exec(path);
     if (agentAction && method === "POST") {
       const [, id, action] = agentAction;
       if (!isThirdPartyAgentId(id)) {
         sendJson(res, 404, { error: "未知的第三方 Agent" });
+        return;
+      }
+      if (action === "uninstall") {
+        try {
+          this.configWatcher.markInternalWrite("auth");
+          this.configWatcher.markInternalWrite("settings");
+          const agents = await this.agents.uninstall(id);
+          this.getProviderAuth().invalidateCache();
+          this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+          sendJson(res, 200, {
+            agents,
+            acpPermissions: this.agents.getAcpPermissions(),
+            ...reloadStats
+          });
+        } catch (error) {
+          sendJson(res, 409, { error: error instanceof Error ? error.message : "卸载 ACP Agent 失败。" });
+        }
         return;
       }
       if (action === "cancel") {
@@ -1295,6 +1378,13 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/usage/analytics" && method === "GET") {
+      const range = normalizeUsageRange(url.searchParams.get("range"));
+      const data = this.usageAnalytics.query(range);
+      sendJson(res, 200, data);
+      return;
+    }
+
     if (path === "/api/providers/refresh-catalog" && method === "POST") {
       try {
         const result = await this.getProviderAuth().refreshModelCatalog();
@@ -1304,6 +1394,124 @@ export class PiWebHttpServer {
         sendJson(res, 200, { ok: true, message: result.message, ...reloadStats });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : "刷新模型目录失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/magpie/status" && method === "GET") {
+      const gatewayUrl = url.searchParams.get("gatewayUrl") || undefined;
+      try {
+        const status = await inspectMagpieStatus(this.options.runtimes.options.agentDirOverride, gatewayUrl);
+        sendJson(res, 200, { status });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "检测 Magpie 状态失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/magpie/sync" && method === "POST") {
+      const body = await readJsonBody(req);
+      const gatewayUrl = typeof body.gatewayUrl === "string" ? body.gatewayUrl : undefined;
+      const modelIds = Array.isArray(body.modelIds)
+        ? body.modelIds.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+        : undefined;
+      const addToEnabledModels = body.addToEnabledModels !== false;
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      try {
+        this.configWatcher.markInternalWrite("models");
+        this.configWatcher.markInternalWrite("settings");
+        const result = await syncMagpieToPi(agentDir, gatewayUrl, modelIds, addToEnabledModels);
+        this.getProviderAuth().invalidateCache();
+        this.providerQuota.invalidateCache();
+        this.images.invalidateCache();
+        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+        sendJson(res, 200, {
+          status: result.status,
+          syncedModels: result.syncedModels,
+          addedToEnabledModels: result.addedToEnabledModels,
+          skippedBecauseExtension: result.skippedBecauseExtension,
+          ...reloadStats
+        });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "同步 Magpie 模型失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/magpie/connection" && method === "DELETE") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      try {
+        this.configWatcher.markInternalWrite("models");
+        this.configWatcher.markInternalWrite("settings");
+        disconnectMagpieFromPi(agentDir);
+        this.getProviderAuth().invalidateCache();
+        this.providerQuota.invalidateCache();
+        this.images.invalidateCache();
+        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+        const status = await inspectMagpieStatus(agentDir);
+        sendJson(res, 200, { status, ...reloadStats });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "断开 Magpie 连接失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/magpie/action" && method === "POST") {
+      const body = await readJsonBody(req);
+      const action =
+        body.action === "install_magpie" ||
+        body.action === "cancel_magpie_install" ||
+        body.action === "uninstall_magpie" ||
+        body.action === "launch" ||
+        body.action === "prepare_qoder_plugin" ||
+        body.action === "install_qoder_plugin" ||
+        body.action === "login_qoder" ||
+        body.action === "cancel_qoder_login"
+          ? body.action
+          : null;
+      const gatewayUrl = typeof body.gatewayUrl === "string" ? body.gatewayUrl : undefined;
+      if (!action) {
+        sendJson(res, 400, { error: "无效的 Magpie 操作" });
+        return;
+      }
+      if (
+        (action === "install_magpie" ||
+          action === "prepare_qoder_plugin" ||
+          action === "install_qoder_plugin" ||
+          action === "login_qoder") &&
+        this.options.offline
+      ) {
+        sendJson(res, 400, { error: "离线模式（--offline）下无法下载、安装或登录，请联网启动后重试。" });
+        return;
+      }
+      try {
+        if (action === "uninstall_magpie") {
+          const agentDir = this.options.runtimes.options.agentDirOverride;
+          this.configWatcher.markInternalWrite("models");
+          this.configWatcher.markInternalWrite("settings");
+          const result = await uninstallMagpieFromHost(agentDir, gatewayUrl);
+          this.getProviderAuth().invalidateCache();
+          this.providerQuota.invalidateCache();
+          this.images.invalidateCache();
+          const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+          this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+          sendJson(res, 200, {
+            ok: true,
+            message: result.message,
+            status: result.status,
+            ...reloadStats
+          });
+          return;
+        }
+        const site = body.site === "qoder-cn" ? "qoder-cn" : "qoder";
+        const background = body.background === true;
+        const out = await runMagpieAction(action, gatewayUrl, { site, background });
+        const status = await inspectMagpieStatus(this.options.runtimes.options.agentDirOverride, gatewayUrl);
+        sendJson(res, 200, { ok: true, message: out.message, status });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "执行 Magpie 操作失败" });
       }
       return;
     }
@@ -1784,6 +1992,48 @@ export class PiWebHttpServer {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "保存文件失败" });
         }
       }
+      return;
+    }
+
+    const markdownImageMatch = /^\/api\/projects\/([a-f0-9]+)\/markdown-image$/.exec(path);
+    if (markdownImageMatch && method === "GET") {
+      // An image request from a different origin may carry no Origin header.
+      const fetchSite = req.headers["sec-fetch-site"];
+      if (fetchSite === "cross-site" || fetchSite === "same-site") {
+        sendJson(res, 403, { error: "Markdown image access forbidden" });
+        return;
+      }
+      const folderId = url.searchParams.get("folderId");
+      const relPath = url.searchParams.get("relPath");
+      const imagePath = relativeMarkdownImagePath(url.searchParams.get("href") || "");
+      if (!folderId || !relPath || relPath.startsWith("/") || /[\\:\u0000-\u001f]/.test(relPath) || !imagePath) {
+        sendJson(res, 400, { error: "Invalid Markdown image reference" });
+        return;
+      }
+      const folder = this.options.runtimes.getProjectFolder(markdownImageMatch[1]!, folderId)?.folder;
+      if (folder) {
+        try {
+          const image = await readMarkdownImage(folder.path, relPath, imagePath);
+          if (image) {
+            res.writeHead(200, {
+              "Content-Type": image.mime,
+              "Content-Length": String(image.bytes.length),
+              "X-Content-Type-Options": "nosniff",
+              "Cache-Control": "no-store",
+              "Cross-Origin-Resource-Policy": "same-origin"
+            });
+            res.end(image.bytes);
+            return;
+          }
+        } catch (error) {
+          if (error instanceof ForbiddenPathError) {
+            sendJson(res, 403, { error: "Markdown image access forbidden" });
+            return;
+          }
+          // Do not disclose local filesystem paths in lookup or read errors.
+        }
+      }
+      sendJson(res, 404, { error: "Markdown image unavailable" });
       return;
     }
 

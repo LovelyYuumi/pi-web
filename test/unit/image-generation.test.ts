@@ -1,7 +1,13 @@
+import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  availableMagpieImageModels,
+  generateMagpieImage,
+  parseMagpieImageCatalog
+} from "../../extensions/magpie-image.mjs";
 
 const runSetupProcessMock = vi.hoisted(() => vi.fn());
 vi.mock("../../src/pi/setup-process.js", () => ({
@@ -138,5 +144,82 @@ describe("ImageGenerationManager caching and invalidation", () => {
     const nextResult = await mgr.settings(false);
     expect(nextResult.status).toBe("ready");
     expect(callCount).toBe(2);
+  });
+});
+
+describe("Magpie image generation bridge", () => {
+  it("parses Magpie image drawer models and ignores chat-only models", () => {
+    const models = parseMagpieImageCatalog({
+      data: [
+        { id: "qoder/ultimate", display_name: "Ultimate", modalities: { input: ["text", "image"], output: ["text"] } },
+        {
+          id: "codex/gpt-image-2",
+          kind: "image",
+          display_name: "GPT Image",
+          magpie_label: "GPT Image · ChatGPT",
+          output_modalities: ["image"],
+          magpie_via: ["secret-account-id"]
+        }
+      ]
+    });
+    expect(models).toEqual([
+      { id: "magpie-image/codex/gpt-image-2", provider: "magpie", name: "GPT Image · ChatGPT" }
+    ]);
+  });
+
+  it("discovers models and generates images against a loopback Magpie mock", async () => {
+    const pngBytes = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    let capturedBody: Record<string, unknown> | null = null;
+    const server = createServer((req, res) => {
+      if (req.method === "GET" && req.url === "/v1/models?kind=image") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            data: [{ id: "codex/gpt-image-2", kind: "image", magpie_label: "GPT Image · ChatGPT" }]
+          })
+        );
+        return;
+      }
+      if (req.method === "POST" && req.url === "/v1/images/generations") {
+        const chunks: Buffer[] = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          capturedBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ data: [{ b64_json: pngBytes.toString("base64") }] }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    try {
+      const models = await availableMagpieImageModels(undefined, AbortSignal.timeout(5_000), baseUrl);
+      expect(models).toEqual([
+        { id: "magpie-image/codex/gpt-image-2", provider: "magpie", name: "GPT Image · ChatGPT" }
+      ]);
+
+      const images = await generateMagpieImage(
+        undefined,
+        "magpie-image/codex/gpt-image-2",
+        "a jade studio lamp",
+        AbortSignal.timeout(5_000),
+        baseUrl
+      );
+      expect(images).toHaveLength(1);
+      expect(images[0]?.equals(pngBytes)).toBe(true);
+      expect(capturedBody).toEqual({
+        model: "codex/gpt-image-2",
+        prompt: "a jade studio lamp",
+        response_format: "b64_json"
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

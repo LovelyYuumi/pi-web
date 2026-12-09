@@ -15,7 +15,7 @@ import { workspacePathKey } from "../shared/workspace-path.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
-import { readPiModelSettings } from "../pi/settings-store.js";
+import { applyGlobalDefaultContextWindowToModels, readPiModelSettings } from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
 import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
@@ -142,6 +142,7 @@ const sessionTreeExtension = fileURLToPath(new URL("../../extensions/session-tre
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const replyTimingExtension = fileURLToPath(new URL("../../extensions/reply-timing.mjs", import.meta.url));
+const contextWindowPolicyExtension = fileURLToPath(new URL("../../extensions/context-window-policy.mjs", import.meta.url));
 
 function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
   return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
@@ -496,6 +497,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         turnFileTrackerExtension,
         "--extension",
         replyTimingExtension,
+        "--extension",
+        contextWindowPolicyExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
       ],
       extraEnv: {
@@ -561,10 +564,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     ]);
 
     if (modelsRes.status === "fulfilled" && Array.isArray(modelsRes.value?.models)) {
-      this.availableModels = modelsRes.value.models
+      const sanitized = modelsRes.value.models
         .filter(allowsStudioModel)
         .map((m) => sanitizeModelInfo(m))
         .filter((m): m is SafeModelInfo => Boolean(m));
+      this.availableModels = applyGlobalDefaultContextWindowToModels(sanitized, this.options.agentDir);
     }
     if (levelsRes.status === "fulfilled" && Array.isArray(levelsRes.value?.levels)) {
       this.availableThinkingLevels = levelsRes.value.levels;
@@ -603,6 +607,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       join(agentDir, "models.json"),
       join(agentDir, "settings.json"),
       join(agentDir, "auth.json"),
+      join(agentDir, "pi-studio", "context-window.json"),
       join(this.cwd, ".pi", "settings.json")
     ];
     return paths

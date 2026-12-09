@@ -2,8 +2,9 @@ import { createContext, type ComponentChildren, type ComponentType } from "preac
 import { createPortal } from "preact/compat";
 import { useContext, useEffect, useId, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, HelpCircleIcon } from "../Icons";
+import { CheckIcon, HelpCircleIcon, WarningIcon } from "../Icons";
 import { PathText } from "../ui";
+import type { AutoSaveStatus } from "./useAutoSave";
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
@@ -239,6 +240,62 @@ export function PageSaveActions({ active, ...props }: SaveActionsProps & { activ
   if (!active) return null;
   const actions = <SaveActions {...props} />;
   return target ? createPortal(actions, target) : actions;
+}
+
+export interface AutoSaveStatusProps {
+  active: boolean;
+  status: AutoSaveStatus;
+  scopeText: string;
+  errorMessage?: string;
+  onRetry?: () => void;
+  onReset?: () => void;
+}
+
+export function PageAutoSaveStatus({
+  active,
+  status,
+  scopeText,
+  errorMessage,
+  onRetry,
+  onReset
+}: AutoSaveStatusProps) {
+  const target = useContext(PageSaveTarget);
+  if (!active || status === "idle") return null;
+
+  const content = (
+    <div class="cfg-save-actions cfg-autosave-pill" role="status" aria-label={uiText("自动保存到 {0}", scopeText)}>
+      {status === "pending" || status === "saving" ? (
+        <span class="cfg-save-status">
+          <span class="ui-dot ui-dot-wait" aria-hidden="true" />
+          <span>{uiText("自动保存中…")}</span>
+        </span>
+      ) : status === "saved" ? (
+        <span class="cfg-save-receipt">
+          <CheckIcon size={13} />
+          <span>{uiText("已自动保存")}</span>
+        </span>
+      ) : status === "error" ? (
+        <>
+          <span class="cfg-save-status is-error" title={errorMessage}>
+            <WarningIcon size={13} />
+            <span>{uiText("保存失败")}</span>
+          </span>
+          {onRetry ? (
+            <button type="button" class="btn-secondary btn-sm" onClick={onRetry}>
+              {uiText("重试")}
+            </button>
+          ) : null}
+          {onReset ? (
+            <button type="button" class="btn-ghost-sm" onClick={onReset}>
+              {uiText("放弃更改")}
+            </button>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+
+  return target ? createPortal(content, target) : content;
 }
 
 interface PathCopyChipProps {

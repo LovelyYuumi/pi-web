@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ImageGenerationSettings as Settings } from "@shared/types";
-import { fetchImageSettings, setImageModel } from "../lib/api";
+import type { ImageGenerationSettings as Settings, MagpieStatusInfo } from "@shared/types";
+import { fetchImageSettings, fetchMagpieStatus, setImageModel } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import { ImageIcon, RefreshIcon } from "./Icons";
 import { Select } from "./Select";
@@ -21,6 +21,7 @@ export function ImageGenerationSettings({
   onOpenProviders: () => void;
 }) {
   const [settings, setSettings] = useState<Settings>();
+  const [magpieStatus, setMagpieStatus] = useState<MagpieStatusInfo | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const reqSeqRef = useRef(0);
@@ -48,6 +49,11 @@ export function ImageGenerationSettings({
   useEffect(() => {
     const controller = new AbortController();
     void refresh(false, controller.signal);
+    void fetchMagpieStatus()
+      .then((res) => {
+        if (!controller.signal.aborted) setMagpieStatus(res.status);
+      })
+      .catch(() => {});
     return () => {
       controller.abort();
       activeCtrlRef.current?.abort();
@@ -174,12 +180,19 @@ export function ImageGenerationSettings({
             <span class="cfg-setting-label">{uiText("调用方式与回退顺序")}</span>
             <p class="cfg-setting-desc">
               {uiText(
-                "在对话中要求生成图片，或使用 /generate-image 加上图片描述直接生成。自动模式优先使用 Pi 生图模型，其次使用本机已登录的 Codex CLI。"
+                "在对话中要求生成图片，或使用 /generate-image 加上图片描述直接生成。自动模式优先使用 Pi 生图模型，其次使用本机已登录的 Codex CLI，以及本机 Magpie 网关暴露的生图模型。"
               )}
               {settings?.models.some((model) => model.provider === "qoder")
                 ? ` ${uiText("Qoder · ImageGen 需要手动选择，使用 Qoder 账号的 Credits。")}`
                 : ""}
             </p>
+            {magpieStatus?.hasQoderModels && !settings?.models.some((model) => model.provider === "qoder") ? (
+              <p class="cfg-setting-desc" style={{ marginTop: "6px" }}>
+                {uiText(
+                  "提示：Magpie 直连的 Qoder 暂不提供 ImageGen 接口；如需使用 Qoder 生图，可在「Provider 认证」连接 Qoder CLI，或直接使用上方其他可用生图模型。"
+                )}
+              </p>
+            ) : null}
           </div>
         </div>
       </ConfigGroup>

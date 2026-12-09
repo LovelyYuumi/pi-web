@@ -23,6 +23,7 @@ import {
 } from "./net-proxy.js";
 import type { ProviderAuthManager } from "./provider-auth.js";
 import { QODER_PROVIDER } from "../../extensions/qoder/cli.mjs";
+import { MAGPIE_PROVIDER_ID, readMagpieQuotas } from "./magpie.js";
 import { readQoderQuota } from "./qoder-quota.js";
 
 const LIVE_TTL_MS = 2 * 60_000;
@@ -724,11 +725,13 @@ export interface ProviderQuotaManagerOptions {
   httpRequest?: (url: string, opts?: HttpJsonRequestOptions) => Promise<{ status: number; data: unknown; rawText: string }>;
   runAntigravityQuota?: () => Promise<string>;
   runQoderQuota?: typeof readQoderQuota;
+  runMagpieQuota?: typeof readMagpieQuotas;
 }
 
 const LIVE_CAPABLE_PROVIDERS = new Set([
   "antigravity-acp",
   QODER_PROVIDER,
+  MAGPIE_PROVIDER_ID,
   "openai-codex",
   "openai",
   "kimi-coding",
@@ -768,6 +771,7 @@ export class ProviderQuotaManager {
   private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
   private readonly customAntigravityRunner?: () => Promise<string>;
   private readonly runQoderQuota: typeof readQoderQuota;
+  private readonly runMagpieQuota: typeof readMagpieQuotas;
   private readonly usageScanner: LocalPiUsageScanner;
 
   private cache = new Map<string, CacheSlot>();
@@ -784,6 +788,7 @@ export class ProviderQuotaManager {
     this.httpRequest = options.httpRequest ?? httpsJsonRequest;
     this.customAntigravityRunner = options.runAntigravityQuota;
     this.runQoderQuota = options.runQoderQuota ?? readQoderQuota;
+    this.runMagpieQuota = options.runMagpieQuota ?? readMagpieQuotas;
     this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
   }
 
@@ -1203,6 +1208,23 @@ export class ProviderQuotaManager {
         const norm = normalizeDeepSeekQuota(res.data);
         if (!norm) throw new Error("DeepSeek 余额响应无效");
         partial = { category: "live", status: "ok", balanceText: norm.balanceText, windows: norm.windows };
+      } else if (provider.id === MAGPIE_PROVIDER_ID) {
+        const norm = await this.runMagpieQuota(this.agentDirOverride);
+        if (!norm) {
+          return {
+            ...baseEntry,
+            category: "local_only",
+            status: "unsupported",
+            note: "Magpie 暂无缓存额度数据，已统计本机 Pi 用量"
+          };
+        }
+        partial = {
+          category: "live",
+          status: "ok",
+          plan: norm.plan,
+          balanceText: norm.balanceText,
+          windows: norm.windows
+        };
       }
 
       const merged: ProviderQuotaEntry = {

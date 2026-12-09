@@ -116,10 +116,11 @@ export function formatContextWindow(tokens: number): string {
 
 const CONTEXT_PRESETS: Array<{ label: string; value: number | null }> = [
   { label: "默认", value: null },
+  { label: "64K", value: 64_000 },
   { label: "128K", value: 128_000 },
   { label: "200K", value: 200_000 },
   { label: "256K", value: 256_000 },
-  { label: "500K", value: 500_000 },
+  { label: "512K", value: 512_000 },
   { label: "1M", value: 1_000_000 }
 ];
 

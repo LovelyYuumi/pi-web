@@ -4,7 +4,8 @@ import http from "node:http";
  * Local 127.0.0.1 mock OpenAI-completions SSE server for offline real-Pi E2E verification.
  * Supports multi-turn tool call (`read`) followed by a final assistant answer.
  */
-export function startMockOpenAiServer() {
+export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0 } = {}) {
+  const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [];
 
   const server = http.createServer((req, res) => {
@@ -15,7 +16,7 @@ export function startMockOpenAiServer() {
 
     const chunks = [];
     req.on("data", (c) => chunks.push(c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       requests.push(body);
 
@@ -23,6 +24,7 @@ export function startMockOpenAiServer() {
       const lastMsg = messages[messages.length - 1];
       const hasToolResult = lastMsg?.role === "tool";
 
+      if (responseDelayMs) await delay(responseDelayMs);
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
@@ -73,6 +75,7 @@ export function startMockOpenAiServer() {
             }
           ]
         });
+        if (streamDelayMs) await delay(streamDelayMs);
         sendChunk({}, "tool_calls", { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 });
         res.write("data: [DONE]\n\n");
         res.end();
@@ -87,6 +90,7 @@ export function startMockOpenAiServer() {
       sendChunk({ role: "assistant", content: "" });
       const mid = Math.ceil(replyText.length / 2);
       sendChunk({ content: replyText.slice(0, mid) });
+      if (streamDelayMs) await delay(streamDelayMs);
       sendChunk({ content: replyText.slice(mid) });
       sendChunk({}, "stop", { prompt_tokens: 25, completion_tokens: 15, total_tokens: 40 });
       res.write("data: [DONE]\n\n");

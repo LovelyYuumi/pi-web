@@ -213,7 +213,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "设置",
               "模型目录"
             ],
-            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。切入或切出 ACP Provider 时，请等待当前回合结束。在模型目录设置新会话默认模型和常用清单。"
+            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。切入或切出 ACP Provider 时，请等待当前回合结束。在模型目录设置新会话默认模型和常用清单。回答详情会随新回答保存生成速度（TPS）和当时的模型参数。重开会话后仍可按当时的模型配置比较速度；没有记录的历史数据不补算。"
           },
           {
             "id": "endpoints",
@@ -789,7 +789,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Settings",
               "Model catalog"
             ],
-            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Wait for the current turn to finish before switching to or from an ACP provider. Open the Model catalog to set defaults and manage favorites."
+            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Wait for the current turn to finish before switching to or from an ACP provider. Open the Model catalog to set defaults and manage favorites. Response details preserve generation speed (TPS) and the model settings used for new replies. Reopen the chat to compare speeds against the original settings. Missing historical measurements or settings are not estimated."
           },
           {
             "id": "endpoints",

@@ -4,6 +4,92 @@ import { turnSequence } from "../../web/src/lib/turn-sequence.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
 
 describe("TurnAggregator", () => {
+  it("restores measured TPS across multiple model calls without borrowing another branch's timing", () => {
+    const agg = new TurnAggregator();
+    const user = { role: "user", timestamp: 1000, content: "Check the project" };
+    const step = { role: "assistant", timestamp: 1200, model: "mock", provider: "local", usage: { output: 100 }, content: [] };
+    const reply = { ...step, timestamp: 15000, usage: { output: 200 }, content: "Done." };
+    const sample = (id: string, parentId: string, messageEntryId: string, llmMs: number, ttftMs: number) => ({
+      id, parentId, type: "custom", customType: "pi-studio:reply-timing",
+      data: { version: 1, messageEntryId, llmMs, ttftMs }
+    });
+    const entries = [
+      { id: "prompt", type: "message", message: user },
+      { id: "step", parentId: "prompt", type: "message", message: step },
+      sample("timing1", "step", "step", 1300, 300),
+      { id: "reply", parentId: "timing1", type: "message", message: reply },
+      sample("timing2", "reply", "reply", 2500, 500),
+      { id: "sibling", parentId: "timing1", type: "message", message: reply },
+      sample("sibling-timing", "sibling", "sibling", 5500, 500)
+    ];
+
+    agg.loadFromAgentMessages([user, step, reply]);
+    agg.syncBranchEntries(entries, "timing2");
+    expect(agg.getTurns()[0]!.metrics).toEqual({
+      outputTokens: 300, llmCallCount: 2, ttftMs: 300, decodeDurationMs: 3000, llmDurationMs: 3800,
+      decodeTps: 100, e2eTps: 78.9
+    });
+    expect(agg.syncBranchEntries(entries, "timing2")).toBe(false);
+
+    agg.loadFromAgentMessages([user, step, reply]);
+    agg.syncBranchEntries(entries, "reply");
+    expect(agg.getTurns()[0]!.metrics?.decodeTps).toBe(100);
+
+    agg.loadFromAgentMessages([user, step, reply]);
+    agg.syncBranchEntries(entries.filter(entry => entry.id !== "timing2"), "reply");
+    expect(agg.getTurns()[0]!.metrics).toEqual({ outputTokens: 300, llmCallCount: 2 });
+  });
+
+  it("removes a discarded retry attempt from live statistics and restores the same values", () => {
+    const agg = new TurnAggregator();
+    const user = { role: "user", timestamp: 1000, content: "Request" };
+    const failed = { role: "assistant", timestamp: 1100, model: "failed", provider: "local", content: [],
+      stopReason: "error", usage: { output: 50, reasoning: 20 } };
+    const reply = { ...failed, timestamp: 3000, model: "working", stopReason: "stop", usage: { output: 100, reasoning: 10 } };
+    agg.applyPiEvent({ type: "message_start", message: user });
+    for (const message of [failed, reply]) {
+      agg.applyPiEvent({ type: "message_start", message });
+      agg.applyPiEvent({ type: "message_end", message });
+    }
+    agg.applyPiEvent({ type: "agent_settled" });
+    expect(agg.getTurns()[0]!.metrics?.outputTokens).toBe(150);
+    const entries = [
+      { id: "user", type: "message", message: user },
+      { id: "failed", parentId: "user", type: "message", message: failed },
+      { id: "omit", parentId: "failed", type: "context_edit", targetId: "failed", replacement: null },
+      { id: "reply", parentId: "omit", type: "message", message: reply, timestamp: new Date(4500).toISOString() },
+      { id: "timing", parentId: "reply", type: "custom", customType: "pi-studio:reply-timing",
+        data: { version: 1, messageEntryId: "reply", llmMs: 1300, ttftMs: 300 } },
+      { id: "bash", parentId: "timing", type: "message", message: { role: "bashExecution" }, timestamp: new Date(9000).toISOString() }
+    ];
+    agg.syncBranchEntries(entries, "bash");
+    const finished = agg.getTurns()[0]!;
+    expect(finished).toMatchObject({ completedAt: 4500, modelsUsed: [{ provider: "local", id: "working" }] });
+    expect(finished.metrics).toMatchObject({ outputTokens: 100, reasoningTokens: 10, llmCallCount: 1, decodeTps: 100 });
+    agg.loadFromAgentMessages([user, reply]);
+    agg.syncBranchEntries(entries, "bash");
+    expect(agg.getTurns()[0]!.metrics).toEqual(finished.metrics);
+  });
+
+  it("restores only captured model parameters even without output usage", () => {
+    const agg = new TurnAggregator();
+    const user = { role: "user", timestamp: 1000, content: "Request" };
+    const reply = { role: "assistant", timestamp: 1200, model: "mock", provider: "local", content: "No usage reported." };
+    agg.loadFromAgentMessages([user, reply]);
+    agg.syncBranchEntries([
+      { id: "user", type: "message", message: user },
+      { id: "reply", parentId: "user", type: "message", message: reply },
+      { id: "details", parentId: "reply", type: "custom", customType: "pi-studio:reply-timing", data: {
+        version: 1, messageEntryId: "reply", llmMs: 100,
+        model: { name: "Session model", contextWindow: 32000, maxTokens: -1, thinkingLevel: "low", ignored: true }
+      } }
+    ], "details");
+    expect(agg.getTurns()[0]?.modelsUsed).toEqual([
+      { id: "mock", provider: "local", name: "Session model", contextWindow: 32000, thinkingLevel: "low" }
+    ]);
+    expect(agg.getTurns()[0]?.metrics).toBeUndefined();
+  });
+
   it("restores saved completion for a goal continuation", () => {
     const aggregator = new TurnAggregator();
     const start = new Date(10500).toISOString();

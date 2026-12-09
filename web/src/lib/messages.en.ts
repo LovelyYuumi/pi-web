@@ -1153,7 +1153,7 @@ export const english: Readonly<Record<string, string>> = {
   "模型输出上限": "Model output limit",
   "输出速度（Decode TPS）": "Output speed (decode TPS)",
   "公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ": "Output tokens divided by generation time. The model reports the count in ",
-  "（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。": ", including reasoning, text, and tool arguments. Timing runs from the first output chunk to the end of generation, excluding time to first token and local tools.",
+  "（含思考、正文与工具调用参数）。通常从首个输出分片计时；分片缺失或解码太短时，改用含首字等待的本次模型调用耗时。不计本地工具执行时间。": ", including reasoning, text, and tool arguments. Timing normally starts at the first output chunk. If chunks are unavailable or the decode is too brief, it uses the full model call, including the wait for the first token. Local tool time is excluded.",
   "输出 Tokens": "Output tokens",
   "（含思考 {0}）": " (including {0} reasoning)",
   "纯生成耗时": "Generation time",

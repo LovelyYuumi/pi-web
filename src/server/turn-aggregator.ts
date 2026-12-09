@@ -1,6 +1,7 @@
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { ACP_FILE_CHANGES_ENTRY } from "../../extensions/turn-file-tracker.mjs";
+import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
 import { normalizeAskQuestionAnswers, normalizeAskQuestionParams } from "../../extensions/ask-question.mjs";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
@@ -14,6 +15,7 @@ import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey, workspaceRelative } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import type {
   AskQuestionSummary,
   ImageContent,
@@ -60,7 +62,53 @@ function extractUsageNumbers(rawUsage: unknown): { output: number; reasoning: nu
   return { output: rawOut, reasoning: rawReas };
 }
 
-function addReplyModel(turn: Turn, message: Record<string, unknown>, configured?: CallModel): void {
+type ReplyTiming = { llmMs: number; ttftMs?: number };
+type ReplyModelParameters = Omit<TurnModelInfo, "provider" | "id">;
+type ReplyDetails = ReplyTiming & { model?: ReplyModelParameters };
+type TrackedReply = { key?: string; output: number; reasoning: number; model?: TurnModelInfo };
+type TimingTotals = { decodeDurationMs: number; llmDurationMs: number; ttftMs?: number };
+
+// get_messages projects messages without their entry IDs. These fields survive
+// projection (including context edits); ambiguous matches are discarded below.
+function replyTimingKey(message: Record<string, unknown>, output: number): string | undefined {
+  const { timestamp, provider, model } = message;
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp) ||
+      typeof provider !== "string" || typeof model !== "string") return;
+  return JSON.stringify([timestamp, provider, model, output]);
+}
+
+function accumulateReplyTiming(total: TimingTotals, { llmMs, ttftMs }: ReplyTiming): void {
+  if (total.ttftMs === undefined && ttftMs !== undefined) total.ttftMs = Math.round(ttftMs);
+  const decodeMs = ttftMs === undefined ? 0 : llmMs - ttftMs;
+  // Fall back to call time when the provider delivers a burst or no deltas.
+  total.decodeDurationMs += decodeMs >= 50 ? decodeMs : llmMs;
+  total.llmDurationMs += llmMs;
+}
+
+function timingMetrics({ decodeDurationMs, llmDurationMs, ttftMs }: TimingTotals, output: number): Partial<TurnMetrics> {
+  return {
+    ...(decodeDurationMs >= 50 ? {
+      decodeDurationMs: Math.round(decodeDurationMs), decodeTps: Number((1000 * output / decodeDurationMs).toFixed(1))
+    } : {}),
+    ...(llmDurationMs >= 50 ? {
+      llmDurationMs: Math.round(llmDurationMs), e2eTps: Number((1000 * output / llmDurationMs).toFixed(1))
+    } : {}),
+    ...(ttftMs !== undefined ? { ttftMs } : {})
+  };
+}
+
+function readReplyModelParameters(raw: unknown): ReplyModelParameters | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const { name, thinkingLevel, contextWindow, maxTokens } = raw as Record<string, unknown>;
+  const params: ReplyModelParameters = {};
+  if (typeof name === "string" && name) params.name = name.slice(0, 256);
+  if (KNOWN_THINKING_LEVELS.has(thinkingLevel)) params.thinkingLevel = thinkingLevel as ThinkingLevel;
+  if (typeof contextWindow === "number" && Number.isSafeInteger(contextWindow) && contextWindow > 0) params.contextWindow = contextWindow;
+  if (typeof maxTokens === "number" && Number.isSafeInteger(maxTokens) && maxTokens > 0) params.maxTokens = maxTokens;
+  return Object.keys(params).length ? params : undefined;
+}
+
+function replyModelInfo(message: Record<string, unknown>, configured?: CallModel): TurnModelInfo | undefined {
   const { provider, model: id, thinkingLevel } = message;
   if (typeof provider !== "string" || !provider || typeof id !== "string" || !id) return;
 
@@ -72,10 +120,11 @@ function addReplyModel(turn: Turn, message: Record<string, unknown>, configured?
     if (Number.isSafeInteger(configured.maxTokens) && configured.maxTokens > 0) info.maxTokens = configured.maxTokens;
   }
 
-  const recorded = turn.modelsUsed ?? [];
-  if (recorded.some(item => item.provider === provider && item.id === id && item.thinkingLevel === info.thinkingLevel
-    && item.contextWindow === info.contextWindow && item.maxTokens === info.maxTokens)) return;
-  turn.modelsUsed = [...recorded, info];
+  return info;
+}
+
+function addDistinctModel(models: TurnModelInfo[], model: TurnModelInfo): void {
+  if (!models.some(existing => isDeepStrictEqual(existing, model))) models.push(model);
 }
 
 export function extractTextContent(content: unknown, separator = "\n"): string {
@@ -310,9 +359,9 @@ export class TurnAggregator {
   private activeStepTiming: {
     startMs: number;
     firstTokenMs: number | null;
-    lastTokenMs: number | null;
     model?: CallModel;
   } | null = null;
+  private readonly repliesByTurn = new WeakMap<Turn, TrackedReply[]>();
   private turnTimingAccum = new Map<
     string,
     {
@@ -702,7 +751,6 @@ export class TurnAggregator {
           current.status = "completed";
           this.turns.push(current);
         }
-        addReplyModel(current, msg);
         const blocks = Array.isArray(msg.content) ? msg.content : [];
         let firstText = true;
         for (const block of blocks) {
@@ -725,6 +773,7 @@ export class TurnAggregator {
           }
         }
         const { output: histOut, reasoning: histReas } = extractUsageNumbers(msg.usage);
+        this.trackReply(current, msg, histOut, histReas);
         if (histOut > 0) {
           const prevMetrics: TurnMetrics = current.metrics ?? {
             outputTokens: 0,
@@ -747,9 +796,6 @@ export class TurnAggregator {
         } else {
           current.status = "completed";
         }
-        if (typeof msg.timestamp === "number" && Number.isFinite(msg.timestamp) && msg.timestamp > current.startedAt) {
-          current.completedAt = msg.timestamp;
-        }
         recomputeStats(current);
         continue;
       }
@@ -765,6 +811,19 @@ export class TurnAggregator {
     }
 
     finalizePrevious();
+  }
+
+  private trackReply(turn: Turn, message: Record<string, unknown>, output: number, reasoning: number, configured?: CallModel): void {
+    const model = replyModelInfo(message, configured);
+    if (!model && output <= 0) return;
+    const replies = this.repliesByTurn.get(turn) ?? [];
+    replies.push({ key: replyTimingKey(message, output), output, reasoning, model });
+    this.repliesByTurn.set(turn, replies);
+    if (model) {
+      const models = [...(turn.modelsUsed ?? [])];
+      addDistinctModel(models, model);
+      turn.modelsUsed = models;
+    }
   }
 
   private createTurn(
@@ -1147,7 +1206,6 @@ export class TurnAggregator {
         this.activeStepTiming = {
           startMs: this.nowMs(),
           firstTokenMs: null,
-          lastTokenMs: null,
           model: configuredModel
         };
         this.streamingTextBlocks.clear();
@@ -1190,12 +1248,8 @@ export class TurnAggregator {
         (subType === "thinking_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
         (subType === "toolcall_delta" && typeof ame.delta === "string" && ame.delta.length > 0) ||
         subType === "toolcall_start";
-      if (isTokenArrival && this.activeStepTiming) {
-        const now = this.nowMs();
-        if (this.activeStepTiming.firstTokenMs === null) {
-          this.activeStepTiming.firstTokenMs = now;
-        }
-        this.activeStepTiming.lastTokenMs = now;
+      if (isTokenArrival && this.activeStepTiming?.firstTokenMs === null) {
+        this.activeStepTiming.firstTokenMs = this.nowMs();
       }
 
       if (subType === "text_delta" && typeof ame.delta === "string") {
@@ -1319,7 +1373,6 @@ export class TurnAggregator {
       this.activeStepTiming = null;
       const turn = this.getActiveTurn();
       if (!turn) return {};
-      addReplyModel(turn, msg, timing?.model);
 
       const blocks = Array.isArray(msg.content) ? msg.content : [];
       const finalTexts: string[] = [];
@@ -1362,6 +1415,7 @@ export class TurnAggregator {
 
       // Accumulate authoritative usage.output + pure decode timing (excluding TTFT and tool execution time)
       const { output: stepOutput, reasoning: stepReasoning } = extractUsageNumbers(msg.usage);
+      this.trackReply(turn, msg, stepOutput, stepReasoning, timing?.model);
       if (stepOutput > 0) {
         const acc = this.turnTimingAccum.get(turn.id) ?? {
           outputTokens: 0,
@@ -1375,36 +1429,16 @@ export class TurnAggregator {
         acc.llmCallCount += 1;
 
         if (timing) {
-          const stepLlmMs = Math.max(0, endMs - timing.startMs);
-          if (acc.ttftMs === undefined && timing.firstTokenMs !== null) {
-            acc.ttftMs = Math.round(Math.max(0, timing.firstTokenMs - timing.startMs));
-          }
-          const rawDecodeMs =
-            timing.firstTokenMs !== null ? Math.max(0, endMs - timing.firstTokenMs) : 0;
-          const effectiveDecodeMs =
-            rawDecodeMs >= 50 ? rawDecodeMs : stepLlmMs >= 50 ? stepLlmMs : 0;
-          acc.decodeDurationMs += effectiveDecodeMs;
-          acc.llmDurationMs += stepLlmMs >= 50 ? stepLlmMs : effectiveDecodeMs;
+          accumulateReplyTiming(acc, {
+            llmMs: Math.max(0, endMs - timing.startMs),
+            ttftMs: timing.firstTokenMs !== null ? Math.max(0, timing.firstTokenMs - timing.startMs) : undefined
+          });
         }
         this.turnTimingAccum.set(turn.id, acc);
-
-        const decodeTps =
-          acc.decodeDurationMs >= 50
-            ? Number((acc.outputTokens / (acc.decodeDurationMs / 1000)).toFixed(1))
-            : undefined;
-        const e2eTps =
-          acc.llmDurationMs >= 50
-            ? Number((acc.outputTokens / (acc.llmDurationMs / 1000)).toFixed(1))
-            : undefined;
-
         turn.metrics = {
           outputTokens: acc.outputTokens,
           ...(acc.reasoningTokens > 0 ? { reasoningTokens: acc.reasoningTokens } : {}),
-          ...(decodeTps !== undefined ? { decodeTps } : {}),
-          ...(e2eTps !== undefined ? { e2eTps } : {}),
-          ...(acc.ttftMs !== undefined ? { ttftMs: acc.ttftMs } : {}),
-          ...(acc.decodeDurationMs > 0 ? { decodeDurationMs: Math.round(acc.decodeDurationMs) } : {}),
-          ...(acc.llmDurationMs > 0 ? { llmDurationMs: Math.round(acc.llmDurationMs) } : {}),
+          ...timingMetrics(acc, acc.outputTokens),
           llmCallCount: acc.llmCallCount
         };
       }
@@ -1551,10 +1585,18 @@ export class TurnAggregator {
       return false;
     }
     const byId = new Map<string, Record<string, unknown>>();
+    const detailsByReplyId = new Map<string, ReplyDetails>();
     for (const entry of entries) {
       if (entry && typeof entry.id === "string") {
         byId.set(entry.id, entry);
       }
+      if (entry?.type !== "custom" || entry.customType !== REPLY_TIMING_ENTRY ||
+          !entry.data || typeof entry.data !== "object") continue;
+      const { version, messageEntryId, llmMs, ttftMs, model } = entry.data as Record<string, unknown>;
+      if (version !== 1 || typeof messageEntryId !== "string" || detailsByReplyId.has(messageEntryId) ||
+          typeof llmMs !== "number" || !Number.isFinite(llmMs) || llmMs < 0 ||
+          (ttftMs !== undefined && (typeof ttftMs !== "number" || !Number.isFinite(ttftMs) || ttftMs < 0 || ttftMs > llmMs))) continue;
+      detailsByReplyId.set(messageEntryId, { llmMs, ttftMs, model: readReplyModelParameters(model) });
     }
 
     const branch: Array<Record<string, unknown>> = [];
@@ -1568,6 +1610,12 @@ export class TurnAggregator {
       cursor = typeof entry.parentId === "string" ? entry.parentId : null;
     }
     branch.reverse();
+    const omittedIds = new Set<string>();
+    for (const entry of branch) {
+      if (entry.type !== "context_edit" || typeof entry.targetId !== "string") continue;
+      if (entry.replacement === null) omittedIds.add(entry.targetId);
+      else omittedIds.delete(entry.targetId);
+    }
 
     type Timing = { startedAt?: number; completedAt?: number };
     type UserGroup = Timing & {
@@ -1578,6 +1626,10 @@ export class TurnAggregator {
     const userGroups: UserGroup[] = [];
     const goalTimings: Timing[] = [];
     let timingGroup: Timing | undefined;
+    // Details are tied to the assistant entry, not its later metadata node. A
+    // rewind to the reply itself can still recover them, but not a sibling's.
+    const branchReplyDetails = new Map<string, ReplyDetails | undefined>();
+    const omittedReplyKeys = new Set<string>();
     for (const entry of branch) {
       const id = typeof entry.id === "string" ? entry.id : "";
       if (!id) continue;
@@ -1591,11 +1643,19 @@ export class TurnAggregator {
         userGroups.push(group);
         timingGroup = group;
       } else if (type === "message") {
+        if (msg?.role === "assistant" && (detailsByReplyId.size > 0 || omittedIds.size > 0)) {
+          const key = replyTimingKey(msg, extractUsageNumbers(msg.usage).output);
+          if (key !== undefined) {
+            if (omittedIds.has(id)) omittedReplyKeys.add(key);
+            else branchReplyDetails.set(key, branchReplyDetails.has(key) ? undefined : detailsByReplyId.get(id));
+          }
+        }
+        if (omittedIds.has(id)) continue;
         const group = userGroups.at(-1);
         if (group) group.lastEntryId = id;
         // The message timestamp can be the start of generation. Pi stamps
         // the containing entry when the finished message is written.
-        if (timingGroup && (msg?.role === "assistant" || msg?.role === "toolResult" || msg?.role === "bashExecution")
+        if (timingGroup && (msg?.role === "assistant" || msg?.role === "toolResult")
           && typeof entry.timestamp === "string") {
           const savedAt = Date.parse(entry.timestamp);
           if (savedAt >= (timingGroup.completedAt ?? timingGroup.startedAt ?? Infinity)) {
@@ -1628,6 +1688,52 @@ export class TurnAggregator {
     });
 
     let changed = false;
+    if (branchReplyDetails.size > 0 || omittedReplyKeys.size > 0) {
+      for (const turn of this.turns) {
+        const replies = this.repliesByTurn.get(turn);
+        if (!replies?.length || turn.status === "running" || turn.status === "waiting_input") continue;
+        const totals: TimingTotals = { decodeDurationMs: 0, llmDurationMs: 0 };
+        const models: TurnModelInfo[] = [];
+        let matched = 0;
+        let removed = false;
+        let outputTokens = 0;
+        let reasoningTokens = 0;
+        let llmCallCount = 0;
+        for (const reply of replies) {
+          if (reply.key !== undefined && omittedReplyKeys.has(reply.key) && !branchReplyDetails.has(reply.key)) {
+            removed = true;
+            continue;
+          }
+          const details = reply.key === undefined ? undefined : branchReplyDetails.get(reply.key);
+          if (reply.model) addDistinctModel(models, { ...reply.model, ...details?.model });
+          if (reply.output <= 0) continue;
+          outputTokens += reply.output;
+          reasoningTokens += reply.reasoning;
+          llmCallCount++;
+          if (details) {
+            accumulateReplyTiming(totals, details);
+            matched++;
+          }
+        }
+        const restoredModels = models.length ? models : undefined;
+        if (!isDeepStrictEqual(turn.modelsUsed, restoredModels)) {
+          turn.modelsUsed = restoredModels;
+          changed = true;
+        }
+        // Keep live timing when no attempt was discarded and the stored timing is
+        // incomplete. Never divide all output tokens by a subset of the call times.
+        if (!removed && matched !== llmCallCount) continue;
+        const restored = llmCallCount === 0 ? undefined : {
+          outputTokens, llmCallCount,
+          ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
+          ...(matched === llmCallCount ? timingMetrics(totals, outputTokens) : {})
+        };
+        if (!isDeepStrictEqual(turn.metrics, restored)) {
+          turn.metrics = restored;
+          changed = true;
+        }
+      }
+    }
     const restoreTiming = (turn: Turn, timing: Timing) => {
       if (turn.status === "running" || turn.status === "waiting_input" ||
         timing.startedAt !== turn.userMessage.timestamp || timing.completedAt === undefined ||

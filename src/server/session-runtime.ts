@@ -21,6 +21,7 @@ import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
+import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { supportsAcpSessionApproval, supportsPiToolGuard } from "../shared/provider-capabilities.js";
@@ -140,6 +141,41 @@ const sessionExportExtension = fileURLToPath(new URL("../../extensions/session-e
 const sessionTreeExtension = fileURLToPath(new URL("../../extensions/session-tree.mjs", import.meta.url));
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
+const replyTimingExtension = fileURLToPath(new URL("../../extensions/reply-timing.mjs", import.meta.url));
+
+function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
+  return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
+}
+
+function replyTimingParents(entries: Array<Record<string, unknown>>): Map<string, string> {
+  const parents = new Map<string, string>();
+  for (const entry of entries) {
+    if (isReplyTimingEntry(entry) && typeof entry.id === "string" && typeof entry.parentId === "string") {
+      parents.set(entry.id, entry.parentId);
+    }
+  }
+  return parents;
+}
+
+function visibleTreeId(id: string, timingParents: ReadonlyMap<string, string>): string {
+  const seen = new Set<string>();
+  while (!seen.has(id)) {
+    const parent = timingParents.get(id);
+    if (!parent) break;
+    seen.add(id);
+    id = parent;
+  }
+  return id;
+}
+
+function treeTargetWithReplyTiming(id: string, entries: Array<Record<string, unknown>>): string {
+  // Move across metadata only, never across tool results, summaries or messages.
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (typeof entry?.id === "string" && entry.parentId === id && isReplyTimingEntry(entry)) return entry.id;
+  }
+  return id;
+}
 const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
 const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
 
@@ -458,6 +494,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         projectSessionScopeExtension,
         "--extension",
         turnFileTrackerExtension,
+        "--extension",
+        replyTimingExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
       ],
       extraEnv: {
@@ -683,13 +721,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (safeEntries.length === 0) {
       this.treeBranchCount = 1;
     } else {
+      const timingParents = replyTimingParents(safeEntries);
       const parentIds = new Set<string>();
       for (const e of safeEntries) {
-        if (typeof e?.parentId === "string" && e.parentId) parentIds.add(e.parentId);
+        if (!isReplyTimingEntry(e) && typeof e?.parentId === "string" && e.parentId) {
+          parentIds.add(visibleTreeId(e.parentId, timingParents));
+        }
       }
       let leaves = 0;
       for (const e of safeEntries) {
-        if (typeof e?.id === "string" && e.id && !parentIds.has(e.id)) leaves++;
+        if (!isReplyTimingEntry(e) && typeof e?.id === "string" && e.id && !parentIds.has(e.id)) leaves++;
       }
       this.treeBranchCount = Math.max(1, leaves);
     }
@@ -2953,7 +2994,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       cursor = typeof entry?.parentId === "string" ? entry.parentId : null;
     }
 
-    const diskTailId = this.diskTailEntryId;
+    const timingParents = replyTimingParents(entries);
+    const visibleLeafId = activeLeafId ? visibleTreeId(activeLeafId, timingParents) : null;
+    const diskTailId = this.diskTailEntryId ? visibleTreeId(this.diskTailEntryId, timingParents) : null;
     const summarizeEntry = (entry: Record<string, unknown>): {
       role: SessionTreeNodeView["role"];
       excerpt: string;
@@ -2993,38 +3036,36 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     };
 
     const rawRoots = Array.isArray(treeRes?.tree) ? treeRes.tree : [];
-    const mapNode = (node: Record<string, unknown>, depth: number): SessionTreeNodeView | null => {
+    const mapNode = (node: Record<string, unknown>, depth: number): SessionTreeNodeView[] => {
       const entry = node.entry && typeof node.entry === "object" ? (node.entry as Record<string, unknown>) : null;
-      if (!entry || typeof entry.id !== "string") return null;
+      if (!entry || typeof entry.id !== "string") return [];
+      const rawChildren = Array.isArray(node.children) ? (node.children as Array<Record<string, unknown>>) : [];
+      if (isReplyTimingEntry(entry)) return rawChildren.flatMap(child => mapNode(child, depth));
       const id = entry.id;
       const summary = summarizeEntry(entry);
-      const rawChildren = Array.isArray(node.children) ? (node.children as Array<Record<string, unknown>>) : [];
-      const children = rawChildren
-        .map((c) => mapNode(c, depth + 1))
-        .filter((c): c is SessionTreeNodeView => Boolean(c));
-      return {
+      return [{
         id,
-        parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+        parentId: typeof entry.parentId === "string" ? visibleTreeId(entry.parentId, timingParents) : null,
         type: String(entry.type || "unknown"),
         role: summary.role,
         ...(typeof node.label === "string" && node.label ? { label: node.label } : {}),
         ...(typeof entry.timestamp === "string" ? { timestamp: entry.timestamp } : {}),
         excerpt: summary.excerpt,
         forkable: summary.forkable,
-        isActiveLeaf: id === activeLeafId,
+        isActiveLeaf: id === visibleLeafId,
         isDiskTail: id === diskTailId,
         isOnActiveBranch: activeBranchIds.has(id),
         depth,
-        children
-      };
+        children: rawChildren.flatMap(child => mapNode(child, depth + 1))
+      }];
     };
 
-    const roots = rawRoots.map((n) => mapNode(n, 0)).filter((n): n is SessionTreeNodeView => Boolean(n));
+    const roots = rawRoots.flatMap(node => mapNode(node, 0));
     return {
       sessionKey: this.sessionKey,
-      activeLeafId,
+      activeLeafId: visibleLeafId,
       diskTailEntryId: diskTailId,
-      isDetachedFromDiskTail: Boolean(activeLeafId && diskTailId && activeLeafId !== diskTailId),
+      isDetachedFromDiskTail: Boolean(visibleLeafId && diskTailId && visibleLeafId !== diskTailId),
       branchCount: this.treeBranchCount,
       roots
     };
@@ -3408,7 +3449,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         editorText = extractTextContent(targetEntry.content);
       }
 
-      const navResult = await this.runTreeNavigateBridge(targetId, {
+      const nativeTargetId = treeTargetWithReplyTiming(targetId, preEntries?.entries ?? []);
+      const navResult = await this.runTreeNavigateBridge(nativeTargetId, {
         summarize: Boolean(req.summarize),
         customInstructions: req.customInstructions,
         label: req.label

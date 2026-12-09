@@ -751,7 +751,7 @@ export const TurnItem = memo(function TurnItem({
                     <span id={`${tpsId}-title`}>{decodeTps ? uiText("输出速度（Decode TPS）") : uiText("回答详情")}</span>
                     {decodeTps ? <span class="tps-tooltip-value mono">{decodeTps} tok/s</span> : null}
                   </div>
-                  {decodeTps ? <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数），耗时仅统计首个输出分片到达至流结束的纯解码时间，自动剔除首字等待（TTFT）与本地工具执行耗时。")}</p> : null}
+                  {decodeTps ? <p class="tps-tooltip-desc">{uiText("公式：输出总 Tokens ÷ 纯生成耗时。Token 数取自模型返回的权威 ")}<code>usage.output</code>{uiText("（含思考、正文与工具调用参数）。通常从首个输出分片计时；分片缺失或解码太短时，改用含首字等待的本次模型调用耗时。不计本地工具执行时间。")}</p> : null}
                   {(metrics || sentTimeText || completedTimeText) ? <div class="tps-tooltip-grid">
                     {metrics ? (
                       <>

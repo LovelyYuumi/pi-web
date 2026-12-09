@@ -324,7 +324,7 @@ describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.writeFileSync(path.join(projDir, "hello.txt"), "HELLO_FROM_REAL_PI_WORKSPACE\n", "utf8");
 
-    const mockProvider = await startMockOpenAiServer();
+    const mockProvider = await startMockOpenAiServer({ responseDelayMs: 100, streamDelayMs: 90 });
     cleanups.push(async () => {
       await mockProvider.close();
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -402,7 +402,7 @@ describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
     });
 
     // 2. Start pi-web server driving real Pi 1.8.0
-    const server = await startPiWebServer({
+    const startServer = () => startPiWebServer({
       preferredPort: 0,
       strictPort: true,
       agentDirOverride: agentDir,
@@ -411,7 +411,9 @@ describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
       writeStateFiles: false,
       idleTimeoutMs: 0
     });
-    cleanups.push(() => server.stop());
+    const server = await startServer();
+    let activeServer = server;
+    cleanups.push(() => activeServer.stop());
 
     expect(server.piVersion).toMatch(/^1\./);
     const project = server.runtimes.registerProject(projDir);
@@ -451,6 +453,59 @@ describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
     expect(jsonlContent).toContain("First CLI turn");
     expect(jsonlContent).toContain("USE_READ_TOOL");
     expect(jsonlContent).toContain("HELLO_FROM_REAL_PI_WORKSPACE");
+    const entries = jsonlContent.trim().split("\n").map(line => JSON.parse(line));
+    const timings = entries.filter(entry => entry.type === "custom" && entry.customType === "pi-studio:reply-timing");
+    expect(timings).toHaveLength(2);
+    for (const { data } of timings) {
+      expect(data.llmMs).toBeGreaterThanOrEqual(50);
+      expect(entries.find(entry => entry.id === data.messageEntryId)?.message?.role).toBe("assistant");
+    }
+    expect(mockProvider.requests.every(req => !JSON.stringify(req.messages).includes("pi-studio:reply-timing"))).toBe(true);
+    await vi.waitFor(() => expect(rt.getSnapshot().diskTailEntryId).toBe(entries.at(-1).id));
+    const liveTurn = rt.getSnapshot().turns[1]!;
+    const measured = liveTurn.metrics!;
+    expect(measured.decodeTps).toBeGreaterThan(0);
+    expect(measured.ttftMs).toBeGreaterThanOrEqual(90);
+    expect(measured.llmCallCount).toBe(2);
+    const historicalModel = [{
+      provider: "local-mock", id: "mock-gpt", name: "Mock GPT", thinkingLevel: "off",
+      contextWindow: 128000, maxTokens: 4096
+    }];
+    expect(liveTurn.modelsUsed).toEqual(historicalModel);
+
+    await server.stop();
+    const modelsFile = path.join(agentDir, "models.json");
+    const config = JSON.parse(fs.readFileSync(modelsFile, "utf8"));
+    Object.assign(config.providers["local-mock"].models[0], { name: "Renamed GPT", contextWindow: 64000, maxTokens: 2048 });
+    fs.writeFileSync(modelsFile, JSON.stringify(config));
+    activeServer = await startServer();
+    const reopenedProject = activeServer.runtimes.registerProject(projDir);
+    const reopened = await activeServer.runtimes.resumeSession(reopenedProject.projectId, cliSession.sessionId);
+    const reopenedSnapshot = reopened.getSnapshot();
+    expect(reopenedSnapshot.model).toMatchObject({ name: "Renamed GPT", contextWindow: 64000, maxTokens: 2048 });
+    const [legacyTurn, measuredTurn] = reopenedSnapshot.turns;
+    expect(legacyTurn?.metrics?.outputTokens).toBeGreaterThan(0);
+    expect(legacyTurn?.metrics?.decodeTps).toBeUndefined();
+    expect(measuredTurn?.metrics).toEqual(measured);
+    expect(measuredTurn?.modelsUsed).toEqual(historicalModel);
+    expect(measuredTurn).toMatchObject({ startedAt: liveTurn.startedAt, completedAt: liveTurn.completedAt });
+    const clone = await activeServer.runtimes.cloneSession(reopenedProject.projectId, reopenedProject.defaultFolderId, cliSession.sessionId);
+    expect(clone.getSnapshot().turns.at(-1)?.metrics).toEqual(measured);
+    expect(clone.getSnapshot().turns.at(-1)?.modelsUsed).toEqual(historicalModel);
+
+    const lastTiming = timings.at(-1);
+    const tree = await reopened.getSessionTree();
+    expect(tree.activeLeafId).toBe(lastTiming.data.messageEntryId);
+    expect(JSON.stringify(tree.roots)).not.toContain("pi-studio:reply-timing");
+    expect((await reopened.navigateTree({ targetId: lastTiming.data.messageEntryId })).leafId).toBe(lastTiming.id);
+    await reopened.sendPrompt({ message: "Continue from the saved reply" });
+    await vi.waitFor(() => expect(reopened.getSnapshot().turns[2]?.userEntryId).toBeTruthy());
+    const entryId = reopened.getSnapshot().turns[2]!.userEntryId!;
+    expect((await reopened.getSessionTree()).branchCount).toBe(1);
+    const fork = await activeServer.runtimes.forkSession(reopened.sessionKey, { entryId });
+    expect(fork.kind).toBe("session");
+    expect(fork.snapshot.turns[1]?.metrics).toEqual(measured);
+    expect(fork.snapshot.turns[1]?.modelsUsed).toEqual(historicalModel);
   });
 });
 

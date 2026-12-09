@@ -123,6 +123,7 @@ import {
   removeProjectFolder,
   reorderFollowUpMessages,
   setSessionPermissionMode,
+  setAcpSessionApproval,
   recallFollowUpMessage,
   renameSession,
   respondExtensionDialog,
@@ -453,6 +454,7 @@ export function App() {
   const [workspaceRefreshSeq, setWorkspaceRefreshSeq] = useState(0);
   const [gitRefreshSeq, setGitRefreshSeq] = useState(0);
   const [permissionUpdating, setPermissionUpdating] = useState(false);
+  const acpApprovalPendingSession = useRef<string>();
   const [worktreesByProject, setWorktreesByProject] = useState<Record<string, WorktreeListItem[]>>({});
   const [worktreeCreateProject, setWorktreeCreateProject] = useState<RegisteredProject | null>(null);
   const [worktreeSetupModal, setWorktreeSetupModal] = useState<{
@@ -1781,6 +1783,11 @@ export function App() {
     streamingBehavior?: "steer" | "followUp" | "interrupt";
   }) => {
     if (!snapshot) return;
+    if (acpApprovalPendingSession.current === snapshot.sessionKey) {
+      const message = uiText("请等待 ACP 审批设置更新后再发送。");
+      pushToast(message, "info");
+      throw new Error(message);
+    }
     const trimmedCmd = params.message.trim();
     if (/^\/tree\s*$/i.test(trimmedCmd) && !params.images?.length) {
       setTreeDrawerOpen(true);
@@ -2482,6 +2489,20 @@ export function App() {
     [snapshot?.sessionKey, permissionUpdating, pushToast]
   );
 
+  const handleChangeAcpApproval = useCallback(async (provider: string, autoApprove: boolean) => {
+    if (!snapshot?.sessionKey || permissionUpdating || acpApprovalPendingSession.current) return;
+    acpApprovalPendingSession.current = snapshot.sessionKey;
+    setPermissionUpdating(true);
+    try {
+      await setAcpSessionApproval(snapshot.sessionKey, provider, autoApprove);
+    } catch (err) {
+      pushToast(err instanceof Error ? serverText(err.message) : uiText("切换会话权限模式失败"), "error");
+    } finally {
+      acpApprovalPendingSession.current = undefined;
+      setPermissionUpdating(false);
+    }
+  }, [snapshot?.sessionKey, permissionUpdating, pushToast]);
+
   useEffect(() => {
     if (authState !== "authenticated") return;
     void fetchSessionUiState().then(setSessionUiState).catch(() => {});
@@ -3083,6 +3104,9 @@ export function App() {
           thinkingLevel={snapshot.thinkingLevel}
           availableThinkingLevels={snapshot.availableThinkingLevels}
           permissionState={permissionState}
+          acpSessionAutoApprove={snapshot.acpSessionAutoApprove}
+          acpApprovalBusy={Boolean(snapshot.isCompacting || snapshot.isRetrying || snapshot.pendingDialogs.length)}
+          acpApprovalConnected={connectionState === "connected"}
           permissionUpdating={permissionUpdating}
           updatingContextWindow={updatingContextWindow}
           stats={snapshot.stats}
@@ -3219,6 +3243,7 @@ export function App() {
               );
           }}
           onChangePermissionMode={handleChangePermissionMode}
+          onChangeAcpApproval={handleChangeAcpApproval}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;
             setUpdatingContextWindow(true);

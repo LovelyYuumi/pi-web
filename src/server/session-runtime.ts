@@ -23,7 +23,7 @@ import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
-import { supportsPiToolGuard } from "../shared/provider-capabilities.js";
+import { supportsAcpSessionApproval, supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import { SubagentManager } from "./subagent-manager.js";
 import {
   buildExportFilename,
@@ -658,6 +658,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       sessionFileChanges: this.computeSessionFileChanges(),
       queue: this.getQueue(),
       pendingDialogs: Array.from(this.pendingDialogs.values()),
+      acpSessionAutoApprove: [...this.acpSessionAutoApprove],
       extensionStatuses: { ...this.extensionStatuses },
       extensionWidgets: Array.from(this.extensionWidgets.values()),
       notifications: [...this.notifications],
@@ -1599,7 +1600,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         if (activeProvider && isAcpProviderId(activeProvider) && (dialog.method === "confirm" || fromAntigravityPermissionTool)) {
           const classified = classifyAcpPermissionDialog(dialog, activeProvider);
           if (classified) {
-            const blocked = this.isToolGuardEnforced() || process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
+            const blocked = this.isAcpApprovalBlocked();
             const automatic = !blocked && (this.acpSessionAutoApprove.has(activeProvider) ||
               resolveAcpPermissionMode(resolveAgentDir(this.options.agentDir), activeProvider) === "allow_all");
             if (blocked || automatic) {
@@ -2391,11 +2392,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       if (dialog.method !== "confirm" && dialog.method !== "select") return false;
       const provider = dialog.acpPermission?.provider;
       const classified = provider && classifyAcpPermissionDialog(dialog, provider);
-      if (!provider || !classified || this.isToolGuardEnforced() || process.env.PI_STUDIO_FORCE_READ_ONLY === "1") return false;
+      if (!provider || !classified || this.isAcpApprovalBlocked()) return false;
       if ("confirmed" in response && response.confirmed !== true) return false;
       if ("value" in response) return false;
       if (response.acpRemember === "session") {
-        this.acpSessionAutoApprove.add(provider);
+        this.updateAcpSessionApproval(provider, true);
       } else {
         try {
           writeAcpPermissions(resolveAgentDir(this.options.agentDir), { providerId: provider, mode: "allow_all" });
@@ -2543,6 +2544,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.touch();
     await this.ensureStarted();
     this.assertModelPolicy({ provider, id: modelId });
+    const currentProvider = this.model?.provider?.trim().toLowerCase();
+    const nextProvider = provider.trim().toLowerCase();
+    // ACP permission dialogs are attributed to the current provider. Keep that provider
+    // stable until the active turn and its tool approvals have settled.
+    if (currentProvider !== nextProvider && (isAcpProviderId(currentProvider) || isAcpProviderId(nextProvider)) &&
+        (this.isBusy || this.inFlightRequests.size > 0)) {
+      throw new Error("涉及 ACP 的跨供应商模型切换需等到当前回合结束。");
+    }
     if (!supportsPiToolGuard(provider) && this.isToolGuardEnforced()) {
       throw new Error(
         `当前模型供应商「${provider}」不支持 Pi 工具拦截守卫，请先将权限模式切换为「标准（standard）」或退出只读/规划模式后再切换。`
@@ -2645,6 +2654,39 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private isToolGuardEnforced(): boolean {
     return this.isReadOnlyEnforced() || this.getPermissionState().baseMode === "ask-risky";
+  }
+
+  private isAcpApprovalBlocked(): boolean {
+    return process.env.PI_STUDIO_FORCE_READ_ONLY === "1" || this.getPermissionState().forced || this.isToolGuardEnforced();
+  }
+
+  setAcpSessionApproval(provider: string, autoApprove: boolean): void {
+    if (this.disposed || this.stopPromise) {
+      throw new Error("会话已关闭或正在关闭，无法更改 ACP 审批。");
+    }
+    if (!supportsAcpSessionApproval(provider) || provider !== this.model?.provider?.trim().toLowerCase()) {
+      throw new Error("当前模型不支持在对话中切换 ACP 审批，或模型已切换。");
+    }
+    if (this.isBusy || this.inFlightRequests.size > 0) {
+      throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换权限模式。");
+    }
+    if (autoApprove && this.isAcpApprovalBlocked()) {
+      throw new Error("当前会话受权限护栏限制，无法开启 ACP 自动确认。");
+    }
+    this.touch();
+    this.updateAcpSessionApproval(provider, autoApprove);
+  }
+
+  private updateAcpSessionApproval(provider: string, autoApprove: boolean): void {
+    if (this.acpSessionAutoApprove.has(provider) === autoApprove) return;
+    if (autoApprove) this.acpSessionAutoApprove.add(provider);
+    else this.acpSessionAutoApprove.delete(provider);
+    this.emitWs({
+      type: "state_patch",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      patch: { acpSessionAutoApprove: [...this.acpSessionAutoApprove] }
+    });
   }
 
   async setPermissionMode(mode: SessionPermissionMode): Promise<SessionPermissionState> {

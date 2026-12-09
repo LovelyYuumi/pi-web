@@ -180,6 +180,8 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the protocol adapter, single-writer s
 
 **v0.15.2** fixes local browser sign-in for OpenAI Codex, Claude, and Radius and corrects the available sign-in and API key actions in Provider settings.
 
+**v0.18.3** adds session-only ACP auto-approval for Qoder and Antigravity in the shield menu next to the composer. Global and per-provider policies remain in Settings. [Release notes](CHANGELOG.md#0183---2026-12-09)
+
 **v0.16.0** adds a dedicated scheduled tasks page and sidebar updates, restores turn navigation, improves Qoder file review, and refreshes the bilingual guide. [Release notes](CHANGELOG.md#0160---2026-12-08)
 
 **v0.18.0** adds projectless chats, in-app fullscreen, and a direct macOS appearance option. A configurable Computer Use approval policy cuts repeated prompts. This release also fixes clipped controls in question panels and historical diffs disappearing after an unrelated folder was added. [Release notes](CHANGELOG.md#0180---2026-12-08)

@@ -793,6 +793,7 @@ export interface SessionSnapshot {
   sessionFileChanges?: SessionFileChangeSummary[];
   queue: SessionQueueState;
   pendingDialogs: ExtensionDialogRequest[];
+  acpSessionAutoApprove?: string[];
   extensionStatuses: Record<string, string>;
   extensionWidgets: ExtensionWidget[];
   notifications: ExtensionNotification[];
@@ -813,7 +814,7 @@ export type WsServerMessage =
   | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }

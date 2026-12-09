@@ -2602,6 +2602,21 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "acp-approval" && !subId && method === "POST") {
+        const { provider, autoApprove } = await readJsonBody(req);
+        if (typeof provider !== "string" || typeof autoApprove !== "boolean") {
+          sendJson(res, 400, { error: "无效的 ACP 会话审批设置。" });
+          return;
+        }
+        try {
+          runtime.setAcpSessionApproval(provider, autoApprove);
+          sendJson(res, 200, { ok: true });
+        } catch (err) {
+          sendJson(res, 409, { error: err instanceof Error ? err.message : "切换会话权限模式失败" });
+        }
+        return;
+      }
+
       if (action === "permission" && method === "POST") {
         const body = await readJsonBody(req);
         const mode = typeof body.mode === "string" ? body.mode.trim() : "";

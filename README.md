@@ -171,6 +171,8 @@ PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
 
 **v0.15.2** 修复 OpenAI Codex、Claude 和 Radius 的本机浏览器登录，并校准 Provider 认证页的账号登录与密钥入口。
 
+**v0.18.3** 可在对话输入框旁的盾牌菜单设置 Qoder 或 Antigravity 当前会话的 ACP 自动确认。全局和按 Provider 保存的策略仍在设置页管理。 [本版更新](CHANGELOG.md#0183---2026-12-09)
+
 **v0.16.0** 新增独立定时任务页和侧栏版本更新入口，恢复对话刻度导航，改进 Qoder 文件变更记录，更新中英文使用指南。 [本版更新](CHANGELOG.md#0160---2026-12-08)
 
 **v0.18.0** 支持新建无项目会话、网页全屏和在 macOS 上直接跟随系统外观。可配置 Computer Use 审批策略以减少重复确认。修复提问面板裁切，以及新增无关目录导致历史差异无法显示的问题。 [本版更新](CHANGELOG.md#0180---2026-12-08)

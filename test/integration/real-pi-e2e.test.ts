@@ -177,8 +177,54 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   });
   expect(selected.status).toBe(200);
 
+  const approvalChat = await server.runtimes.createDraftSession(projectId);
+  await approvalChat.setModel("qoder-acp", "test-selected");
+  const setApproval = (provider: string, autoApprove: boolean, requestHeaders: Record<string, string> = headers) =>
+    fetch(`${server.url}/api/sessions/${encodeURIComponent(approvalChat.sessionKey)}/acp-approval`, {
+      method: "POST",
+      headers: { ...requestHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, autoApprove })
+    });
+  expect((await setApproval("qoder-acp", true, { Cookie: cookie, Origin: server.url })).status).toBe(403);
+  expect((await setApproval("antigravity-acp", true)).status).toBe(409);
+  const storedAcpPolicy = path.join(agentDir, "pi-studio", "acp-permissions.json");
+  const readSavedPolicy = () => fs.existsSync(storedAcpPolicy) ? fs.readFileSync(storedAcpPolicy, "utf8") : null;
+  const savedPolicy = readSavedPolicy();
+  vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", "1");
+  try {
+    expect((await setApproval("qoder-acp", true)).status).toBe(409);
+    expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual([]);
+  } finally {
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", undefined);
+  }
+  expect((await setApproval("qoder-acp", true)).status).toBe(200);
+  expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual(["qoder-acp"]);
+  await approvalChat.sendPrompt({ message: "Verify session-only approval" });
+  await vi.waitFor(() => {
+    const snapshot = approvalChat.getSnapshot();
+    expect(snapshot.pendingDialogs).toEqual([]);
+    expect(snapshot.turns[0]?.status).toBe("completed");
+    expect(snapshot.turns[0]?.assistantText).toContain("Qoder (test-selected, yes)");
+  }, { timeout: 8_000 });
+  expect((await setApproval("qoder-acp", false)).status).toBe(200);
+  expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual([]);
+  expect(readSavedPolicy()).toBe(savedPolicy);
+  await approvalChat.sendPrompt({ message: "Verify approval after revocation" });
+  await vi.waitFor(() => expect(approvalChat.getSnapshot().pendingDialogs[0]?.acpPermission).toEqual({ provider: "qoder-acp" }));
+  expect((await setApproval("qoder-acp", true)).status).toBe(409);
+  await expect(approvalChat.setModel("openai", "fixture-other")).rejects.toThrow("跨供应商模型切换");
+  expect(approvalChat.getSnapshot().model?.provider).toBe("qoder-acp");
+  const pendingApproval = approvalChat.getSnapshot().pendingDialogs[0]!;
+  expect(approvalChat.respondExtensionDialog(pendingApproval.id, { confirmed: true, acpRemember: "session" })).toBe(true);
+  expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual(["qoder-acp"]);
+  expect(readSavedPolicy()).toBe(savedPolicy);
+  await vi.waitFor(() => expect(approvalChat.getSnapshot().turns[1]?.status).toBe("completed"));
+  await approvalChat.shutdown();
+  expect(() => approvalChat.setAcpSessionApproval("qoder-acp", true)).toThrow("会话已关闭");
+
   const chat = await server.runtimes.createDraftSession(projectId);
   await chat.setModel("qoder-acp", "test-selected");
+  expect(chat.getSnapshot().acpSessionAutoApprove).toEqual([]);
   const imagePrompt = "帮我生成一张红色风筝的图片";
   expect((await chat.sendPrompt({ message: imagePrompt })).disposition).toBe("started");
   await vi.waitFor(() => {

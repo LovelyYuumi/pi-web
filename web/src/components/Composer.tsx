@@ -2,7 +2,7 @@ import { serverText, uiText } from "../lib/i18n";
 import { render, type ComponentChildren, type RefObject } from "preact";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { AGENT_COMMAND, EXPORT_COMMAND, GOAL_COMMAND, GRILL_ME_COMMAND, IMAGE_COMMAND, PLAN_COMMAND, REVIEW_COMMAND, TEAM_COMMAND } from "@shared/prompt-invocations";
-import { supportsPiToolGuard } from "@shared/provider-capabilities";
+import { supportsAcpSessionApproval, supportsPiToolGuard } from "@shared/provider-capabilities";
 import {
   isSensitiveAttachmentPath,
   MAX_TEXT_ATTACHMENT_BYTES,
@@ -81,6 +81,9 @@ interface ComposerProps {
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
   permissionState?: SessionPermissionState;
+  acpSessionAutoApprove?: readonly string[];
+  acpApprovalBusy?: boolean;
+  acpApprovalConnected?: boolean;
   permissionUpdating?: boolean;
   updatingContextWindow?: boolean;
   stats?: SafeSessionStats;
@@ -105,6 +108,7 @@ interface ComposerProps {
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
   onChangePermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
+  onChangeAcpApproval?: (provider: string, autoApprove: boolean) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
   onOpenModelSettings: () => void;
@@ -254,6 +258,9 @@ function SessionComposer({
   thinkingLevel,
   availableThinkingLevels,
   permissionState,
+  acpSessionAutoApprove,
+  acpApprovalBusy = false,
+  acpApprovalConnected = false,
   permissionUpdating = false,
   updatingContextWindow = false,
   stats,
@@ -273,6 +280,7 @@ function SessionComposer({
   onChangeModel,
   onChangeThinking,
   onChangePermissionMode,
+  onChangeAcpApproval,
   onChangeContextWindow,
   onCompact,
   onOpenModelSettings,
@@ -408,9 +416,17 @@ function SessionComposer({
   }, [triggerKey]);
 
   const toolGuardSupported = supportsPiToolGuard(model?.provider);
+  const provider = model?.provider.trim().toLowerCase();
+  const acpProvider = acpSessionAutoApprove && supportsAcpSessionApproval(provider) ? provider : undefined;
+  const acpAutoApprove = acpProvider !== undefined && acpSessionAutoApprove?.includes(acpProvider);
+  const acpApprovalLocked = Boolean(permissionState?.forced || permissionState?.effectiveReadOnly || permissionState?.locks.length ||
+    (permissionState && permissionState.baseMode !== "standard"));
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuWrapRef = useRef<HTMLDivElement>(null);
-  const [permMenuOpen, setPermMenuOpen] = useState(false);
+  const permMenuKey = JSON.stringify([sessionKey, provider]);
+  const [openPermMenuKey, setOpenPermMenuKey] = useState<string>();
+  const permMenuOpen = openPermMenuKey === permMenuKey;
+  const togglePermissionMenu = () => setOpenPermMenuKey(permMenuOpen ? undefined : permMenuKey);
   const permWrapRef = useRef<HTMLDivElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const [pendingTextPreview, setPendingTextPreview] = useState<TextAttachmentPreviewResponse | null>(null);
@@ -458,9 +474,9 @@ function SessionComposer({
   };
 
   useEffect(() => {
-    setPermMenuOpen(false);
+    setOpenPermMenuKey(undefined);
     setAddMenuOpen(false);
-  }, [sessionKey, disabled, toolGuardSupported]);
+  }, [sessionKey, disabled, provider]);
 
   useEffect(() => {
     if (!addMenuOpen) return;
@@ -480,15 +496,25 @@ function SessionComposer({
     };
   }, [addMenuOpen]);
 
+  const closePermissionMenu = () => {
+    setOpenPermMenuKey(undefined);
+    permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-capsule-btn")?.focus();
+  };
+
   useEffect(() => {
     if (!permMenuOpen) return;
+    if (acpProvider) {
+      const target = permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option.is-active:not(:disabled)") ??
+        permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option:not(:disabled)");
+      target?.focus();
+    }
     const onDocDown = (e: MouseEvent) => {
       if (permWrapRef.current && !permWrapRef.current.contains(e.target as Node)) {
-        setPermMenuOpen(false);
+        setOpenPermMenuKey(undefined);
       }
     };
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPermMenuOpen(false);
+      if (e.key === "Escape") closePermissionMenu();
     };
     document.addEventListener("mousedown", onDocDown);
     document.addEventListener("keydown", onEsc);
@@ -496,7 +522,7 @@ function SessionComposer({
       document.removeEventListener("mousedown", onDocDown);
       document.removeEventListener("keydown", onEsc);
     };
-  }, [permMenuOpen]);
+  }, [permMenuOpen, acpProvider]);
 
   const effectiveCommands = useMemo(() => {
     const base = [...commands];
@@ -905,7 +931,7 @@ function SessionComposer({
   const aboveWidgets = widgets.filter((w) => w.widgetPlacement === "aboveEditor");
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
-  const canSend = !disabled && !isGeneratingImage && !reading && !readingText && !sending && !modelMismatch && canSubmitPrompt
+  const canSend = !disabled && !permissionUpdating && !isGeneratingImage && !reading && !readingText && !sending && !modelMismatch && canSubmitPrompt
     && (draft.image || Boolean(draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0 || textAttachments.length > 0);
   const placeholder = draft.image
     ? uiText("描述想生成的图片…")
@@ -1419,7 +1445,59 @@ function SessionComposer({
                 />
               )}
 
-              {toolGuardSupported ? (() => {
+              {acpProvider ? (
+                <div class="perm-capsule-wrap" ref={permWrapRef}>
+                  <button
+                    type="button"
+                    class="composer-pill perm-capsule-btn"
+                    disabled={disabled || !onChangeAcpApproval}
+                    aria-expanded={permMenuOpen}
+                    aria-haspopup="dialog"
+                    aria-label={uiText("ACP 会话审批：{0}", uiText(acpAutoApprove ? "本会话自动确认" : "跟随 ACP 设置"))}
+                    onClick={togglePermissionMenu}
+                  >
+                    <ShieldIcon size={13} />
+                    <span>{uiText(acpAutoApprove ? "自动确认" : "ACP 审批")}</span>
+                  </button>
+                  {permMenuOpen ? (
+                    <div class="perm-popover" role="dialog" aria-label={uiText("ACP 会话审批")}>
+                      <div class="perm-popover-head">{uiText("{0} · ACP 会话审批", acpProvider)}</div>
+                      {!acpApprovalConnected ? (
+                        <div class="perm-lock-note">{uiText("重新连接后可切换 ACP 审批。")}</div>
+                      ) : isStreaming || isGeneratingImage || acpApprovalBusy ? (
+                        <div class="perm-lock-note">{uiText("本轮结束后可切换审批模式。")}</div>
+                      ) : acpApprovalLocked ? (
+                        <div class="perm-lock-note">{uiText("当前会话受权限护栏限制，无法开启 ACP 自动确认。")}</div>
+                      ) : null}
+                      {[false, true].map((autoApprove) => {
+                        const active = Boolean(acpAutoApprove) === autoApprove;
+                        return (
+                          <button
+                            key={String(autoApprove)}
+                            type="button"
+                            class={`perm-mode-option ${active ? "is-active" : ""}`}
+                            aria-pressed={active}
+                            disabled={!acpApprovalConnected || isStreaming || isGeneratingImage || acpApprovalBusy || permissionUpdating || (autoApprove && acpApprovalLocked)}
+                            onClick={() => {
+                              closePermissionMenu();
+                              if (!active || !autoApprove) void onChangeAcpApproval?.(acpProvider, autoApprove);
+                            }}
+                          >
+                            <span class="perm-mode-option-title">
+                              <span>{uiText(autoApprove ? "本会话自动确认" : "跟随 ACP 设置")}</span>
+                              {active ? <CheckIcon size={13} /> : null}
+                            </span>
+                            <span class="perm-mode-option-desc">{uiText(autoApprove
+                              ? "自动确认本会话中 Pi Studio 能识别的 ACP 工具审批请求。"
+                              : "仅撤销本会话的自动确认，继续使用设置中的 ACP 审批策略。")}</span>
+                          </button>
+                        );
+                      })}
+                      <div class="perm-popover-disclaimer">{uiText("仅影响当前会话和当前 Provider，不修改全局设置，也不提供只读保护。")}</div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : toolGuardSupported ? (() => {
                 const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
                 const permLocks = permissionState?.locks ?? [];
                 const permForced = Boolean(permissionState?.forced);
@@ -1463,7 +1541,7 @@ function SessionComposer({
                       disabled={permDisabled}
                       aria-expanded={permMenuOpen}
                       aria-haspopup="dialog"
-                      onClick={() => setPermMenuOpen((open) => !open)}
+                      onClick={togglePermissionMenu}
                       data-tooltip={uiText("会话权限模式（点击切换：只读 / 高危确认 / 标准）")}
                     >
                       <ShieldIcon size={13} />
@@ -1501,7 +1579,7 @@ function SessionComposer({
                               class={`perm-mode-option ${active ? "is-active" : ""}`}
                               disabled={optionDisabled}
                               onClick={() => {
-                                setPermMenuOpen(false);
+                                setOpenPermMenuKey(undefined);
                                 if (!active) {
                                   void onChangePermissionMode?.(item.mode);
                                 }
@@ -1524,7 +1602,7 @@ function SessionComposer({
                               class="btn-ghost-sm"
                               disabled={permDisabled}
                               onClick={() => {
-                                setPermMenuOpen(false);
+                                setOpenPermMenuKey(undefined);
                                 void onSend({ message: "/permission clear-rules" });
                               }}
                             >

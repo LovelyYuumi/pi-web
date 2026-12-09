@@ -10,6 +10,13 @@ export const READ_ONLY_EXTENSION_TOOLS = [
 const READ_ONLY_CORE_SET = new Set<string>(READ_ONLY_CORE_TOOLS);
 export const UNSUPPORTED_ACP_PROVIDERS = new Set(["qoder-acp", "antigravity-acp", "gemini-acp"]);
 
+// Independent of Pi guard support: only adapters with recognized host dialogs opt in.
+const ACP_SESSION_APPROVAL_PROVIDERS = new Set(["qoder-acp", "antigravity-acp", "gemini-acp"]);
+
+export function supportsAcpSessionApproval(provider: string | undefined): boolean {
+  return ACP_SESSION_APPROVAL_PROVIDERS.has(provider?.trim().toLowerCase() ?? "");
+}
+
 /**
  * Returns true only for built-in read-only inspection tools safe inside read-only subagents.
  * Unknown tools fail closed (`false`).

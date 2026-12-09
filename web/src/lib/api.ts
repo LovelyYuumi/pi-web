@@ -658,6 +658,13 @@ export function setSessionPermissionMode(
   });
 }
 
+export function setAcpSessionApproval(sessionKey: string, provider: string, autoApprove: boolean): Promise<{ ok: true }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/acp-approval`, {
+    method: "POST",
+    body: JSON.stringify({ provider, autoApprove })
+  });
+}
+
 export function fetchCheckpointPreview(
   sessionKey: string,
   turnId: string

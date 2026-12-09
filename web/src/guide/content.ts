@@ -213,7 +213,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "设置",
               "模型目录"
             ],
-            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。在模型目录设置新会话默认模型和常用清单。"
+            "text": "点输入框底部的模型名称，可为当前会话切换模型、选择思考强度或调整上下文窗口。切入或切出 ACP Provider 时，请等待当前回合结束。在模型目录设置新会话默认模型和常用清单。"
           },
           {
             "id": "endpoints",
@@ -278,7 +278,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "steps": [
               "开启 Computer Use，点「检查系统权限」。macOS 检查辅助功能和屏幕录制，Windows 保持图形桌面已解锁，Linux 使用图形会话。",
               "默认按范围确认，同一桌面连接会记住获准的窗口、整屏截图和前台键鼠操作。选「标准模式自动允许」可跳过 Pi Studio 的桌面确认。",
-              "使用 Qoder 或 Antigravity 时，点「打开 ACP 权限设置」。可为 ACP 工具请求选择「全部自动放行」，也可只修改一个 Provider。"
+              "使用 Qoder 或 Antigravity 时，点输入框旁的盾牌可为本会话自动确认 Pi Studio 能识别的 ACP 工具审批。选「跟随 ACP 设置」可撤销本会话的自动确认。要修改长期策略，点设置页的「打开 ACP 权限设置」。"
             ],
             "note": "Linux 上的 Wayland 支持随桌面环境而异。"
           },
@@ -789,7 +789,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Settings",
               "Model catalog"
             ],
-            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Open the Model catalog to set defaults and manage favorites."
+            "text": "Select the model name in the composer to change the current chat’s model, thinking level, or context window. Wait for the current turn to finish before switching to or from an ACP provider. Open the Model catalog to set defaults and manage favorites."
           },
           {
             "id": "endpoints",
@@ -854,7 +854,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
             "steps": [
               "Enable Computer Use and check system permissions. Check Accessibility and Screen Recording on macOS, keep the desktop unlocked on Windows, or use a graphical session on Linux.",
               "Ask by scope remembers approved windows, full-screen capture, and foreground input for each desktop connection. Select Auto-approve in Standard mode to skip Pi Studio’s desktop confirmations.",
-              "For Qoder or Antigravity, select Open ACP permission settings. Choose Auto-approve all for ACP tool requests or change the policy for one provider."
+              "With Qoder or Antigravity, select the shield next to the composer to auto-approve recognized ACP tool requests for this session. Choose Follow ACP settings to remove the session override. To change the saved policy, use Open ACP permission settings in Settings."
             ],
             "note": "Wayland support depends on the Linux desktop environment."
           },

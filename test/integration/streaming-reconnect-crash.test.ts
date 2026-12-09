@@ -127,6 +127,9 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     fs.mkdirSync(proj, { recursive: true });
     fs.mkdirSync(agentDir, { recursive: true });
     fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
+      providers: { "qoder-acp": { models: [{ id: "fixture-qoder" }] } }
+    }));
 
     const server = await startPiWebServer({
       preferredPort: 0,
@@ -178,6 +181,19 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
       tab2.ws.close();
       sidebarTab.ws.close();
     });
+
+    const nativeModel = snapshot.model!;
+    expect((await post("model", { provider: "qoder-acp", modelId: "fixture-qoder" })).status).toBe(200);
+    for (const autoApprove of [true, false]) {
+      expect((await post("acp-approval", { provider: "qoder-acp", autoApprove })).status).toBe(200);
+      for (const tab of [tab1, tab2]) {
+        await waitFor(() => tab.msgs.some((msg) => msg.type === "state_patch" && msg.sessionKey === sessionKey &&
+          msg.patch.acpSessionAutoApprove?.includes("qoder-acp") === autoApprove), "ACP approval sync");
+      }
+    }
+    expect(sidebarTab.msgs.some((msg) => msg.type === "state_patch" && msg.patch.acpSessionAutoApprove !== undefined)).toBe(false);
+    expect(otherSession.getSnapshot().acpSessionAutoApprove).toEqual([]);
+    expect((await post("model", { provider: nativeModel.provider, modelId: nativeModel.id })).status).toBe(200);
 
     // 1. Idempotent prompt with [TOOL] + [THINK]
     const reqBody = JSON.stringify({

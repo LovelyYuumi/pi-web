@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useDiffComments } from "../../web/src/components/DiffComments.js";
+import { useDiffComments, type DiffCommentsState } from "../../web/src/components/DiffComments.js";
 import { DiffViewer } from "../../web/src/components/diff/DiffViewer.js";
 import { getFolderGitDiff } from "../../src/server/workspace-inspector.js";
 import { computeIntralineDiff } from "../../web/src/components/diff/diff-intraline.js";
@@ -60,6 +60,34 @@ describe("layered git diff, split diff parser, intraline diff & syntax guard", (
     expect(canSyntaxHighlightDiff(100, 4096, true)).toBe(false);
   });
 
+  it("keeps numeric code and its indentation intact in both unified patches and Pi display rows", () => {
+    const rows = parseDiffLines([
+      "@@ -4 +4 @@",
+      "- 1 before",
+      "+ 2 after",
+      "\\ No newline at end of file",
+      ""
+    ].join("\n"));
+
+    expect(rows.map((r) => r.cls)).toEqual(["diff-hunk", "diff-del", "diff-add", "diff-meta"]);
+    expect(rows[1]).toMatchObject({ oldNo: "4", text: "- 1 before" });
+    expect(splitDiffPrefix(rows[1]!)).toEqual({ prefix: "-", code: " 1 before" });
+    expect(splitDiffPrefix(rows[2]!)).toEqual({ prefix: "+", code: " 2 after" });
+    expect(parseDiffLines("@@ -9,2 +9,2 @@\n--- code\n+++ code\n \n").slice(1)).toMatchObject([
+      { cls: "diff-del", oldNo: "9", text: "--- code" },
+      { cls: "diff-add", newNo: "9", text: "+++ code" },
+      { cls: "diff-ctx", oldNo: "10", newNo: "10", text: " " }
+    ]);
+    expect(parseDiffLines("@@ -10,2 +20,2 @@\n\n-old\n+new\n").slice(1)).toMatchObject([
+      { cls: "diff-ctx", oldNo: "10", newNo: "20", text: "" },
+      { cls: "diff-del", oldNo: "11", text: "-old" },
+      { cls: "diff-add", newNo: "21", text: "+new" }
+    ]);
+    const piRow = parseDiffLines("+ 14   indented code")[0]!;
+    expect(piRow.newNo).toBe("14");
+    expect(splitDiffPrefix(piRow)).toEqual({ prefix: "+ 14 ", code: "  indented code" });
+  });
+
   it("separates git-staged and git-unstaged layers with distinct fingerprints on simultaneous edits", async () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-diff-layers-"));
     dirs.push(repo);
@@ -91,6 +119,99 @@ describe("layered git diff, split diff parser, intraline diff & syntax guard", (
   });
 });
 
+it("presents numbered change blocks while preserving raw text, annotation anchors and Git hunk actions", async () => {
+  const { document, window } = parseHTML("<html><body><div id='app'></div></body></html>");
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { fn(0); });
+  const root = document.getElementById("app")!;
+  const unstaged = [
+    "diff --git a/daily.txt b/daily.txt",
+    "index 0aaa..0bbb 100644",
+    "--- a/daily.txt",
+    "+++ b/daily.txt",
+    "@@ -4 +4 @@ function example()",
+    "-  old code",
+    "+  new code",
+    "@@ -30,0 +31,2 @@",
+    "+\tindented",
+    "+long".padEnd(280, "x"),
+    ""
+  ].join("\n");
+  const staged = "@@ -2 +2,0 @@\n-deleted";
+  const diff = {
+    diff: unstaged + staged,
+    isBinary: false,
+    layers: [
+      { layer: "git-unstaged" as const, diff: unstaged, diffVersion: "unstaged-v", hunkIds: ["unstaged-0", "unstaged-1"], fingerprint: "raw-un" },
+      { layer: "git-staged" as const, diff: staged, diffVersion: "staged-v", hunkIds: ["staged-0"], fingerprint: "raw-st" }
+    ]
+  };
+  const onHunkAction = vi.fn(async () => {});
+  const select = vi.fn(() => "annotation");
+  const onLoadContextSlice = vi.fn(async () => ["\tcontext"]);
+  const click = (selector: string) => act(() => root.querySelector<HTMLButtonElement>(selector)!.click());
+  function Preview() {
+    const review: DiffCommentsState = { ...useDiffComments("session"), select };
+    return h(DiffViewer, {
+      diff, path: "daily.txt", source: "git", oldLine: 4, review, onHunkAction, onLoadContextSlice,
+      onAdd: () => {}, verify: async () => new Map()
+    });
+  }
+
+  try {
+    act(() => render(h(Preview, {}), root));
+    const changes = Array.from(root.querySelectorAll(".wb-diff-change"));
+    expect(changes.map((change) => change.querySelector("h3")?.textContent)).toEqual([
+      "第 1 块旧版 4 → 新版 4", "第 2 块旧版 — → 新版 31–32", "第 3 块旧版 2 → 新版 —"
+    ]);
+    expect(changes[0]?.textContent).not.toContain("@@");
+    expect(changes[0]?.textContent).not.toContain("---");
+    expect(root.querySelector(".wb-diff-patch-fallback")).toBeNull();
+    const dialog = root.querySelector<HTMLDialogElement>(".wb-diff-patch-dialog")!;
+    dialog.showModal = vi.fn(() => dialog.setAttribute("open", ""));
+    dialog.close = vi.fn(() => dialog.removeAttribute("open"));
+    expect(dialog.querySelector("pre")).toBeNull();
+    const menu = root.querySelector<HTMLDivElement & { hidePopover(): void }>(".wb-diff-toolbar [role=menu]")!;
+    menu.hidePopover = vi.fn();
+    const beforeToggle = Object.assign(new window.Event("beforetoggle"), { newState: "open" });
+    act(() => menu.dispatchEvent(beforeToggle));
+    expect(menu.querySelector("[role=menuitem]")?.textContent).toBe("查看原始补丁");
+    click(".wb-diff-toolbar [role=menuitem]");
+    expect(dialog.showModal).toHaveBeenCalledOnce();
+    expect(Array.from(dialog.querySelectorAll("pre"), pre => pre.textContent)).toEqual([unstaged, staged]);
+    act(() => dialog.dispatchEvent(new window.Event("close")));
+    expect(dialog.querySelector("pre")).toBeNull();
+    expect(root.querySelectorAll("select option")).toHaveLength(4);
+    expect(root.querySelectorAll(".wb-diff-viewer.is-wrap")).toHaveLength(3);
+    expect(root.querySelector(".is-reference-line .wb-line-code")?.textContent).toBe("  old code");
+    expect(changes[1]?.querySelector(".diff-add .wb-line-code")?.textContent).toBe("\tindented");
+    click("button.wb-diff-control");
+    expect(root.querySelectorAll(".wb-diff-viewer.is-nowrap")).toHaveLength(3);
+    click(".is-reference-line .wb-diff-old-no");
+    expect(select).toHaveBeenCalledWith({
+      path: "daily.txt", source: "git", layer: "git-unstaged", fingerprint: "raw-un", side: "old", line: "4", code: "-  old code"
+    });
+    click(".wb-diff-layer-block .wb-diff-change:nth-of-type(2) .wb-hunk-action-btn");
+    expect(onHunkAction).toHaveBeenLastCalledWith("git-unstaged", "unstaged-v", "unstaged-1");
+    await act(async () => root.querySelector<HTMLButtonElement>(".wb-diff-context-expander button")!.click());
+    expect(onLoadContextSlice).toHaveBeenCalledWith(5, 24);
+    expect(changes[1]?.querySelector(".diff-ctx .wb-line-code")?.textContent).toBe("\tcontext");
+
+    click(".wb-diff-mode-btn[aria-pressed='false']");
+    expect(root.querySelectorAll(".wb-diff-split-viewer")).toHaveLength(3);
+    expect(root.querySelectorAll(".wb-diff-split-row.is-reference-line .wb-diff-split-cell")).toHaveLength(2);
+    expect(root.querySelector(".wb-diff-split-cell.diff-del .wb-diff-split-code")?.textContent).toBe("  old code");
+    expect(root.querySelector(".wb-diff-split-cell.diff-add .wb-diff-split-code")?.textContent).toBe("  new code");
+    act(() => root.querySelectorAll<HTMLButtonElement>(".wb-hunk-action-btn")[2]!.click());
+    expect(onHunkAction).toHaveBeenLastCalledWith("git-staged", "staged-v", "staged-0");
+  } finally {
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
+  }
+});
+
 it("explains an unavailable historical diff without describing it as unchanged", () => {
   const { document, window } = parseHTML("<html><body><div id='app'></div></body></html>");
   vi.stubGlobal("document", document);
@@ -100,10 +221,10 @@ it("explains an unavailable historical diff without describing it as unchanged",
   const note = "Could not verify the historical file path.";
   const emptyMessage = "The file has no text changes.";
 
-  function Preview({ note }: { note?: string }) {
+  function Preview({ note, input = diff }: { note?: string; input?: typeof diff }) {
     const review = useDiffComments("session");
     return h(DiffViewer, {
-      diff, path: "daily.md", source: "turn", review, verify: async () => new Map(), note, emptyMessage
+      diff: input, path: "daily.md", source: "turn", review, verify: async () => new Map(), note, emptyMessage
     });
   }
 
@@ -115,6 +236,20 @@ it("explains an unavailable historical diff without describing it as unchanged",
     act(() => render(h(Preview, {}), root));
     expect(root.textContent).not.toContain(note);
     expect(root.textContent).toContain(emptyMessage);
+    expect(root.querySelector(".wb-diff-patch-dialog")).toBeNull();
+
+    const metadata = "diff --git a/daily.md b/daily.md\nold mode 100644\nnew mode 100755\n@@ -0,0 +0,0 @@\n";
+    act(() => render(h(Preview, { input: { diff: metadata, isBinary: false } }), root));
+    expect(root.querySelector(".wb-diff-toolbar")).toBeNull();
+    expect(root.textContent).not.toContain(emptyMessage);
+    const fallback = root.querySelector<HTMLButtonElement>(".wb-diff-patch-fallback button")!;
+    const dialog = root.querySelector<HTMLDialogElement>(".wb-diff-patch-dialog")!;
+    dialog.showModal = vi.fn();
+    act(() => fallback.click());
+    expect(dialog.querySelector("pre")?.textContent).toBe(metadata);
+
+    act(() => render(h(Preview, { input: { diff: metadata, isBinary: true } }), root));
+    expect(root.querySelector(".wb-diff-patch-dialog, .wb-diff-patch-fallback")).toBeNull();
   } finally {
     act(() => render(null, root));
     vi.unstubAllGlobals();

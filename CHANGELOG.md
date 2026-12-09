@@ -4,6 +4,20 @@
 
 ## 未发布
 
+## [0.18.5] - 2026-12-09
+
+- 重写中英文 README，区分 Pi 与工作台的职责、基础安装与可选集成，并补充示例界面截图和权限边界。
+- 工作台差异按变更块显示行号范围，可跳转；单栏默认换行。原始补丁移入差异摘要的「⋯」，只有补丁存在但没有可显示的逐行差异时才在正文提供入口。
+- 会话和本轮差异使用单行工具栏，文件列表可筛选，宽栏打开时停靠右侧，窄栏选中文件后收起。次要操作收进「⋯」，让更多高度留给差异正文。
+- 修正 Git 省略空白上下文行前缀时的批注行号。不再用当前工作区内容填补历史或已暂存差异的上下文。
+
+### English
+
+- Updated both READMEs with sample workbench screenshots and clearer installation and integration guidance.
+- Diff blocks show line ranges and support jumping. Unified diffs wrap by default; the raw patch opens from ⋯, with a direct link only when there is no line-by-line diff to show.
+- Session and turn reviews use a compact toolbar and a filterable file list that docks on the right when there is room.
+- Fixed annotation line numbers when Git omits blank context prefixes. Historical and staged diffs no longer use live workspace contents to fill context gaps.
+
 ## [0.18.4] - 2026-12-09
 
 - 新回答的生成速度（TPS）、首字延迟和模型参数快照随 Pi 会话保存。重开会话后，回答详情仍显示当时的模型名称、思考强度、上下文窗口和输出上限，不受后续配置修改影响。旧回答缺失的计时或参数不补算。

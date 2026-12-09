@@ -447,7 +447,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "点击顶栏的「会话摘要」图标查看轮数和文件变更。工作台关闭时，摘要固定在正文右侧或窄窗口的正文上方，再点图标即可收起。打开工作台会暂时隐藏固定摘要。分栏时可以点图标临时查看，点击外部或移出焦点就会收起。关闭工作台后，摘要恢复打开前的固定状态。",
               "点击工作台右上角的「最大化工作台」展开审查区。桌面上的项目侧栏仍可使用，再次点击可还原分栏。",
               "在工作台「变更」选择「本会话」查看会话累计改动，或选择「Git 工作区」查看当前仓库的改动。",
-              "可对差异逐行批注。在 Git 工作区核对变更后，再暂存文件或差异块并提交。"
+              "会话和本轮审查默认把空间留给差异。点文件名或文件列表图标来筛选和切换，宽工作台的列表停靠在右侧，窄栏选中文件后会收起。「⋯」可查看全会话、打开 Git 差异或撤销（取决于当前文件）。差异可按块跳转、批注或暂存（Git 工作区）。如需核对补丁文本，打开差异摘要右侧的「⋯ → 查看原始补丁」；仅有补丁元数据时，入口会直接显示在正文。"
             ],
             "note": "服务重启后，Pi Studio 会从原生会话记录恢复路径仍可核实的写入和编辑差异。路径无法核实或记录里只有摘要时，变更面板会说明原因。Qoder 已核实的文件重启后仍可查看摘要。完整差异和撤销依赖当轮快照。"
           },
@@ -1023,7 +1023,7 @@ export const GUIDE_COPY: Record<Language, GuideCopy> = {
               "Select Session summary in the top bar to see the turn count and changed files. With the workbench closed, the summary stays pinned beside the conversation, or above it in a narrow window. Select the icon again to close it. Opening the workbench hides the pinned summary. In split view, select the icon for a temporary preview that closes when you click or move focus outside it. Closing the workbench restores the previous pinned state.",
               "Select Maximize workbench to expand the review area. The desktop project sidebar remains available. Select Restore workbench split to bring the conversation back beside the workbench.",
               "In the workbench's Changes tab, choose This session for cumulative chat changes or Git workspace for repository changes.",
-              "Comment on lines in the diff. In Git workspace, inspect the changes before staging files or hunks and committing."
+              "Session and turn reviews start with the diff filling the pane. Select the filename or file-list icon to filter and switch files. The list docks on the right in a wide pane and closes after selection in a narrow one. The ⋯ menu offers session changes, Git diff, or undo where available. Jump between blocks, comment on lines, or stage Git changes. Use ⋯ → View raw patch next to the diff summary to inspect the patch text. If a patch has no line-by-line changes to show, the link appears in the diff body."
             ],
             "note": "After a restart, Pi Studio can recover recorded writes and edits when it can still verify the file path. Changes explains when a path cannot be verified or only a summary was saved. Summaries of verified Qoder changes are still available after a restart. Full diffs and undo require the turn's snapshots."
           },

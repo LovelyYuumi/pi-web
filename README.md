@@ -1,67 +1,42 @@
-<h1 align="center">Pi Studio</h1>
+# Pi Studio
 
-<p align="center">
-  <strong>给 Pi CLI 加上本地浏览器工作台</strong><br>
-  对话、项目与会话管理、文件和 Git 差异、交互终端<br>
-  从终端运行 <code>piw</code>
-</p>
+**Pi CLI 的本地浏览器工作台。** 在浏览器里继续 Pi 对话，整理项目与会话，边读回答边查看文件、Git 差异和终端。
 
-<p align="center">
-  <a href="README.md"><strong>简体中文</strong></a> ·
-  <a href="README.en.md">English</a> ·
-  <a href="https://github.com/LovelyYuumi/pi-web/releases">Releases</a> ·
-  <a href="https://github.com/LovelyYuumi/pi-web/actions/workflows/ci.yml">CI</a> ·
-  <a href="LICENSE">MIT</a>
-</p>
+[English](README.en.md) · [安装与启动](#安装与启动) · [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases) · [更新日志](CHANGELOG.md)
 
-![Pi Studio 插图。Pi CLI 终端旁是带项目列表、对话和文件预览的本地工作台。](docs/images/pi-studio-workbench.jpg)
+![概念插图：Pi 终端与带项目列表、对话和文件预览的浏览器工作台。](docs/images/pi-studio-workbench.jpg)
 
-## Pi Studio 做了什么
+Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-Pi 继续负责 Agent 循环、模型调用、工具运行、上下文管理和原生 JSONL 会话。Pi Studio 通过官方 `pi --mode rpc` 驱动 Pi，把对话、会话历史和项目文件放进本机浏览器。你已配置的模型、账号、技能、扩展与会话可以继续使用。想直接使用 Pi 时，照常运行 `pi`。 [Pi RPC 文档](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md)
+## 安装与启动
 
-工作台带来的常驻开销是一个本地 Node.js 守护进程和浏览器界面。会话按需启动 Pi RPC 子进程，空闲进程默认 15 分钟后回收。正常 Web 会话还会加载随包提供的生图和 Antigravity 策略扩展。界面采用「安静的仪器」v3 设计系统（4 套建筑调色板 × 浅/深双色与 3 档密度、空会话居中英雄态与平滑停靠、彩色微条形图与垂直时间线「工作轨迹」、5 槽位精简顶栏与窄屏覆盖式工作台抽屉）；全屏**配置中心**（`⌘,`）统一管理 Pi 的全局与项目配置、项目信任审计、`AGENTS.md` 上下文链、Pi 包与 `builtin:*` 能力开关、通用 MCP 控制中心（含多工具一键导入与单服测试）、Skill、提示词模板、快捷键与主题；`⌘K` 提供覆盖会话、项目、文件（基于增量索引）、命令与操作的全局命令面板（`⇧⌘F` 聚焦侧栏筛选），工作台还内置一等 Git Worktree 隔离会话、Hunk 块级暂存与 AI 提交/Push/PR 交付、两阶段原子联合 Checkpoint 回退以及支持独立任务和项目任务的本地调度。浏览器连接与当前平台的桌面驱动随安装包就绪。
+需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.8.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，安装经过 SHA-256 校验的官方 Pi 发布包。较旧的 Pi 1.x 不一定支持所有工作台功能。
 
-- **定时任务**。从侧栏安排日报、提醒或项目例行工作，可为每项任务选择模型和思考强度，设置一次、每小时整点、每天、工作日、每周或自定义 Cron，并在独立的运行记录页查看结果。本机服务保持运行时，关闭浏览器也可以继续执行。
-- **无项目会话**。新建会话时，在输入框上方选择「不绑定项目」。这些会话在侧栏单独显示，终端与文件预览使用 Pi Studio 管理的工作目录。
-- **项目与文件**。项目栏可一键展开或收起。外部文件在工作台预览中可复制完整路径或在访达等系统文件管理器中显示。Qoder 直接修改的项目文件会记录到会话变更摘要。
+### macOS / Linux
 
-| 使用方式 | 会加载或安装什么 |
-| --- | --- |
-| 打开工作台 | 本地服务、浏览器界面和按需启动的 Pi 进程 |
-| 打开交互 Shell 或接管为 Pi TUI | 可选依赖 `@lydell/node-pty`（macOS 和 Linux 缺失时回退 `python3` PTY 桥）以及 Shell 或 Pi TUI |
-| 浏览器与 Computer Use | 默认启用现有 Chrome 的扩展连接和当前平台的 Cua Driver；公开搜索与抓取可单独安装 |
-| 接入第三方 Agent | Qoder 或 Antigravity 对应的 CLI、Pi 扩展和厂商授权 |
-| 发起生图 | 已选生图 Provider。选择 Codex 或 Qoder 时临时启动对应的本机 CLI |
-
-**[Pi CLI 扩展与改造清单](PI-INTEGRATION.md)** 逐项记录原生能力、Pi Studio 新增行为、启用条件、依赖、配置写入和数据位置。本文说明当前仓库里的使用方式，安装某个 Release 时请查对应版本的功能。 [更新日志](CHANGELOG.md)
-
-## 快速开始
-
-需要 **Node.js 20.11+** 和 npm。集成以 **Pi CLI 1.8.0** 为参考，并会紧跟 Pi 的新正式版。Pi Studio 优先复用可用的 Pi 1.x，缺失时下载并校验官方 Pi 1.8.0 发布包，安装到自己的状态目录。支持 macOS、Linux 和 Windows：实机验证环境为 macOS，Linux 和 Windows 由 CI 三系统矩阵覆盖。交互终端和交互式认证使用可选依赖 `@lydell/node-pty`（含 Windows ConPTY，无需 Python）；macOS 和 Linux 上它不可用时回退到 `python3`，都不可用时终端入口会说明原因，对话和工作台不受影响。
-
-### 安装
-
-**用安装脚本**。macOS 和 Linux 需要 `curl`、`tar`、Node.js 和 npm。脚本优先安装提供 `piw` 的 GitHub Release 安装包，否则从源码构建。安装后会检查 Pi。
+需要 `curl` 和 `tar`。脚本优先从 GitHub Release 安装，没有可用发行包时从源码构建。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash
 ```
 
-**Windows**。需要 Node.js 和 npm，在 PowerShell 中运行：
+### Windows（PowerShell）
 
 ```powershell
 irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
 ```
 
-**从 Release 手动安装**。下载提供 `piw` 的 `pi-web-*.tgz`，用实际文件名替换下方的 `pi-web-X.Y.Z.tgz`。 [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases)
+<details>
+<summary>手动安装或从源码构建</summary>
+
+从 [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases) 下载 `pi-web-X.Y.Z.tgz`，用实际文件名安装。发行页另提供校验和；[项目来源说明](docs/PROJECT-ORIGIN.md)列出了验证方法。
 
 ```sh
 npm install -g ./pi-web-X.Y.Z.tgz
 piw setup
 ```
 
-**从源码安装**。需要 Git。
+从源码安装（需要 Git）：
 
 ```sh
 git clone https://github.com/LovelyYuumi/pi-web.git
@@ -69,123 +44,73 @@ cd pi-web
 npm ci
 npm run build
 npm link
+piw setup
 ```
 
-Pi Studio 的终端命令是 `piw`，仓库和 npm 包名是 `pi-web`。新版也提供 `pi-web` 兼容入口。早期发行包使用 `pi-web`，用 `npm link` 安装过源码的用户可在重新构建后再次执行 `npm link`，生成 `piw`。
+</details>
 
-### 打开项目
+### 打开第一个项目
 
 ```sh
 cd /path/to/your-project
 piw
 ```
 
-`piw` 会启动或复用本地服务，默认优先使用 `http://127.0.0.1:4721`，然后用系统浏览器打开工作台。也可以传入指定目录。正常启动会自动连接。若要换个浏览器打开，运行 `piw --no-open`，在 60 秒内打开终端中的一次性链接。
+`piw` 会启动或复用本地服务，然后打开默认浏览器，默认优先使用 `http://127.0.0.1:4721`。如果还没有可用模型，可在工作台里连接 Provider；打开界面本身不需要 Chrome 扩展或第三方 Agent 账号。要改用另一个本机浏览器，运行 `piw --no-open`，在 60 秒内打开终端给出的一次性连接链接。
 
-```sh
-piw /path/to/another-project
-piw --no-open
-piw status
-```
+日常使用 `piw`；`pi-web` 是仓库和发行包名，也保留为兼容命令。若旧安装找不到 `piw`，请更新发行包，或重新构建后执行 `npm link`。
 
-若已从 Pi Studio 移除当前项目，直接运行 `piw` 会打开工作台并尊重移除记录。需要加回时，可用左侧「添加项目」或在该目录运行 `piw .`。移除项目登记和管理会话文件是两项独立操作。
+## 工作台里能做什么
 
-## 日常使用
+![实际工作台截图：左侧是示例项目和会话，中间是 Pi 对话，右侧预览项目 README。](web/src/guide/images/overview-zh.jpg)
 
-从侧栏底部打开「使用指南」，即可查看快速开始、对话与 Skill、图片生成、工作台和快捷键。指南配有可放大的实际界面截图，随 Pi Studio 一起安装并可离线阅读。右上角可切换简体中文或 English，语言偏好与工作台同步。
+*示例项目 Tide Notes：在对话旁打开 Pi 提到的文件。*
 
-- **项目、隔离 Worktree 与会话管理**。一个项目可关联多个本地目录并指定默认目录；原生目录选择器支持多选添加，设为默认主目录后自动置顶。通过内置 [`project-session-scope.mjs`](extensions/project-session-scope.mjs) 实现严格的项目级会话归属隔离，共享目录的新建或已有项目之间不会互相继承或串号历史会话。完整 Git 仓库项目支持一键创建**一等 Git Worktree 隔离并行会话**（独立分支、严格隔离工作目录/授权根/工作台文件树/Git/终端/子 Agent、`.pi/worktree-setup.sh` SHA-256 单次授权、单一路径保守回流、安全清理与启动孤儿巡检）。侧栏支持「全部 / 进行中 / 未读 / 已置顶」筛选、会话置顶与多标签页同步未读提示；会话行「···」可加载、卸载、复制、归档或删除，并配有独立「已归档的会话」工作区视图。
-- **对话、规划、审查、权限与分支树**。输入框支持 `↑`/`↓` 历史 Prompt 连续回溯、附图、工作台文件拖拽引用 `@相对路径`、带脱敏预览弹窗的外部纯文本附件（自动拦截 `.env`/私钥/凭据配置），以及宿主待投递队列行内编辑/上下重排/删除与一键 `steer`。内置 [`/plan`](extensions/plan-mode.mjs) 只读规划模式（`plan_ready` 审批或一键转入 `/goal`）、[`/review`](extensions/code-review.mjs) 只读代码审查、[`/permission`](extensions/permission-guard.mjs) 三档工具权限胶囊（`只读 / 高危确认 / 标准`，高危确认带 60s 倒计时默认拒绝与精确范围记住）、[`/tree`](extensions/session-tree.mjs) 原生分支树抽屉、隔离 `/fork` 与用户轮次原位编辑重发，以及 `/grill-me`、[`/goal`](extensions/goal-mode.mjs) 自主目标模式与 [`/export`](extensions/session-export.mjs) 脱敏交接导出。全量 URL Hash 路由实时保留当前项目、会话、主视图与工作台页签。
-- **文件、分层 Split Diff、安全 Git 控制面与外部编辑器**。右侧工作台默认收起以突出对话空间，支持右上角一键最大化分栏（`⌥⌘M` / `⇧⌘M`）。「变更 → Git 工作区」提供**已暂存 / 未暂存 / 新增文件**分层 Split 语法高亮 Diff（含行内批注与一键「AI 审查」），并支持本地分支切换/新建、单文件与全部暂存/取消暂存、带 `mtimeMs`/`size` 冲突校验的放弃更改以及绑定暂存区指纹的显式提交模态框。文件预览与变更头部支持白名单外部编辑器（Antigravity / Cursor / VS Code / Zed）一键打开；源码编辑带未保存保护、磁盘冲突检测与凭据拦截脱敏，本地 HTML 文件支持源码/沙箱实时预览。
-- **环境诊断与服务运维**。新增本地优先 `piw doctor`（支持 `--json` 与按需 `--network` 探测），一键检查 Node.js、Pi CLI 基线、PTY、守护进程构建指纹一致性、配置 Schema 与编辑器环境。
-- **回答详情**。点开输出速度旁的信息按钮，可查看本轮模型、供应商、思考强度、发送/完成时间及已采集的模型配置，历史回答亦可查看 Pi 保存的模型元数据与时间戳。
-- **网页阅读**。公开网页链接可在工作台打开正文。阅读器保留标题、段落、列表和代码块等结构。需要登录或操作动态页面时，从页签点「在浏览器中打开」。给 Agent 使用的浏览器操作能力在「浏览器与 Computer Use」中管理。
-- **终端**。工作台提供与对话同步的控制台，也可打开真实 PTY Shell。空闲会话可以交给工作台里的 Pi TUI，再归还 Web 并继续原会话。自行打开的外部 Pi TUI 会话，退出终端后再从 Web 恢复。
-- **设置与通知**。「模型管理」「Provider 认证」和「自定义端点」管理 Pi 的模型和凭据，顶部额度面板汇总可用订阅额度和用量。「外观与排版」提供简体中文和 English、独立的浅色与深色配置、实时预览及可导入导出的外观方案。「本地服务」支持开启后台通知，并在本机 Pi CLI 低于基线版本时提示切换或一键安装托管官方 `1.8.0` 发布包（`piw setup --managed`）。
-
-macOS 上用 `⌘K` 搜索项目与会话，`⌥⌘B` 打开工作台，`⌥⌘M` 最大化工作台，`⌘J` 打开终端，`⌘/` 查看完整快捷键。其他平台的对应按键也在速查面板中。
-
-## 按需启用工具
-
-### 浏览器与 Computer Use
-
-打开「设置 → 工作台 → 浏览器与 Computer Use」或直接进入 `/settings/computer-use`。首装默认开启两项能力，每个开关独立保存在当前 Pi 配置中。
-
-- **浏览器操控**在标准安装中随附 OpenCLI 2.0.3（Node.js 20.18.1+）。在常用 Chrome 资料中启用 [Browser Bridge](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)，任务便可在新标签页复用网站登录态。也可在设置里选择 Playwright · Chrome 或 Edge，使用 [Playwright 官方扩展](https://playwright.dev/mcp/configuration/browser-extension) 授权已有标签页。
-- **Computer Use**在交互会话里查看窗口、截图、点击、拖动和输入。系统权限和目标窗口由用户授权；macOS 需要辅助功能及屏幕录制。Windows 需要登录并解锁桌面；Linux 需要图形会话，Wayland 的能力随桌面环境而异。截图可能交给模型并进入 Pi 会话历史。
-- 公开搜索和正文抓取位于「MCP 服务 → 公开网页搜索与抓取」，独立按需安装，要求 Node.js 22.19+。
-
-
-### 第三方 Agent
-
-打开「设置 → Provider 认证 → ACP 账号登录」选择「连接账号」或「安装并连接」。按各自的登录流程完成授权后，从对话模型菜单选择对应 Provider。已登录的 Qoder CLI 可以复用。若模型没有出现在常用列表，选择「显示全部」或到「模型管理」加入。
-
-- **Qoder 国际版**通过官方 CLI 的 ACP 模式运行并使用 Qoder Credits，对话和工具权限提示接回 Pi Studio。 [Qoder 接入明细](PI-INTEGRATION.md#qoder-国际版-acp)
-- **Antigravity ACP** 使用社区维护的 Pi 扩展。Pi Studio 新装时指定 `pi-antigravity-acp-provider@0.1.23`，也会复用已有扩展。Pi Studio 的模型目录仅展示该提供方的 Gemini 选项。该版本的默认路径通过 Google 发布的 ACP 运行时登录、发送提示并处理工具调用。额度面板通过扩展在独立 ACP 会话中运行 `/usage`。Google 凭据由运行时按 Pi 配置保存，扩展会读取本地凭据文件检查登录状态，Pi 认证库保存登录标记。 [Pi Studio 接入明细](PI-INTEGRATION.md#antigravity-acp) · [扩展 0.1.23 源码](https://github.com/zacbemis/pi-antigravity-acp-provider/tree/v0.1.23)
-
-**个人账号使用范围（2026-12-07 核对）。** Google 允许第三方界面通过受支持的 ACP 接口调用未修改的 Antigravity 运行时。第 6 条禁止在官方运行时外直接使用个人订阅凭据或权益、把运行时当作外部 Agent 的原始模型代理，以及多人共享、汇集或转售个人额度。就核对的默认路径而言，模型与工具调用仍由 Antigravity 的 ACP 会话驱动；这项判断取决于所用扩展和运行时版本。违规可能暂停 Antigravity 访问，可申诉；Google 表明该项处罚不影响更广泛的 Google 账号。希望直接调用 Gemini API 时，可在「Provider 认证 → Google Gemini」配置自己的 Gemini API Key。经组织管理的服务适用管理员接受的条款。 [Google 附加条款 §6](https://antigravity.google/terms/) · [Google 官方 FAQ](https://antigravity.google/docs/faq/) · [官方 ACP 文档](https://antigravity.google/docs/cli/acp/)
-
-### 图片生成
-
-打开「设置 → 图片生成」选择自动、指定模型或停用。自动模式优先使用已配置的 Pi 生图模型，其次使用已登录且支持生图的本机 Codex CLI。已登录的 Qoder CLI 1.1.74 或更新版本可手动选择「Qoder · ImageGen」，生图使用该账号的 Credits。
-
-在普通对话里直接提出生图需求即可，也可以使用生图按钮或输入 `/generate-image 描述`。输入框显示可移除的「生成图片」标签。发送后，右侧气泡显示标签与描述，随后显示生成结果。生图与 Skill 一起选用时，Agent 先加载 Skill，再根据描述调用生图工具。
-
-生成文件保存在当前会话工作目录的 `.pi-studio-images/`。右侧工作台的文件树会显示这个目录。点击回答中的路径或图片卡片可以预览，并从预览栏复制完整路径。图片卡片同时提供下载。Codex 返回内容审核拦截时，工具会显示服务返回的结果。 [图片生成明细](PI-INTEGRATION.md#图片生成)
-
-## CLI 速查
-
-| 命令或参数 | 用途 |
+| 工作流 | 能做什么 |
 | --- | --- |
-| `piw [目录]` | 打开指定目录，省略目录时使用当前目录。曾移除的目录需显式添加。 |
-| `piw setup` | 检测 Pi，缺失时安装并校验官方发布包。 |
-| `piw status [--json]` | 查看服务与活跃会话，脚本可读取 JSON 摘要。 |
-| `piw help <命令>` | 查看该命令的用法和可用选项。 |
-| `piw doctor [--json] [--network]` | 检查本机环境；按需输出 JSON 或检查网络。 |
-| `piw restart [--force]` | 重启本地服务，默认保护运行中或等待确认的任务。 |
-| `piw stop [--force]` | 停止本地服务，默认保护运行中或等待确认的任务。 |
-| `piw update [--check] [--yes]` | 查询或安装 GitHub Release。`--check` 仅检查，`--yes` 跳过更新确认。 |
-| `--no-open` | 输出一次性连接链接与备用码，60 秒有效。 |
-| `--port <端口>` | 显式指定端口，`0` 让系统分配。未指定时优先 `4721`，占用时尝试其他端口。 |
-| `--pi-bin <路径>` | 显式指定 Pi。也可设置 `PI_WEB_PI_BIN`。 |
-| `--agent-dir <目录>` / `--session-dir <目录>` | 指定 Pi 配置目录或会话存储目录。 |
-| `--idle-timeout <分钟>` | 设置 Pi 子进程空闲回收时间，默认 15，设为 `0` 时停用回收。 |
-| `--approve` / `--no-approve` | 显式向 Pi 传递本次启动的项目信任选项。 |
-| `--offline` | 将离线参数传给 Pi，并停用 Pi Studio 的部分联网功能。详见清单中的网络边界。 |
-| `--foreground` | 保持服务在当前终端前台运行，方便诊断。 |
-| `--help` / `--version` | 查看帮助或版本。 |
+| **延续或拆分对话** | 搜索、置顶、归档和复制会话；从原生分支树回看，或从历史消息分叉后修改重发。一个项目可以关联多个本地目录，也可以新建不绑定项目的会话。 |
+| **查看代码改了什么** | 在右侧工作台浏览文件、预览 Markdown 和图片，按块阅读会话、本轮和 Git 差异。Git 变更可按文件或块暂存；需要补丁文本时，使用差异摘要右侧的「⋯」。AI 可以起草提交说明，提交、推送和创建 GitHub PR 由用户发起；创建 PR 需要登录 `gh`。 |
+| **并行处理不同改动** | 在已有提交的 Git 仓库根目录创建 Worktree 会话，让任务使用独立检出目录与分支。需要撤回时，Checkpoint 可先预检，再尝试回退受跟踪的文件变更和会话分支。Worktree 不提供系统沙箱。 |
+| **计划、审查与终端** | 用 `/plan` 做只读规划、用 `/review` 审查改动，或打开交互式 Shell。空闲的 Web 会话可交给内置 Pi TUI，再回到同一会话继续。原生工具权限模式与第三方 ACP 审批分别管理。 |
+| **比较生成速度** | 在回答详情查看 TPS、首字延迟、输出 Token 和模型参数。新回答在采集到足够数据时，会把计时和当时的模型参数写入 Pi 会话；重开后不拿当前配置替代旧参数。没有记录的数据不估算。 |
+| **安排本地任务** | 为独立任务或项目任务选择模型、思考强度和触发时间，查看运行记录。关闭浏览器不影响运行，但本机服务必须保持运行；任务不能依赖浏览器里的交互确认，也不支持所有 Provider。 |
 
-本地状态默认保存在 `~/.pi-web`，Pi 配置默认位于 `~/.pi/agent`。如果希望网页工具和第三方扩展装进工作台专用的 Pi 配置，可以为工作台指定独立的状态和配置目录。新配置可以单独登录和管理模型，会话也从该配置的会话目录读取。
+侧栏底部的「使用指南」随应用安装，可离线查看。`⌘K`（macOS）或 `Ctrl+K` 可打开命令面板，搜索项目、会话、文件或操作；其他快捷键以应用内速查为准。
 
-```sh
-PI_WEB_STATE_DIR="$HOME/.pi-web-studio" piw --agent-dir "$HOME/.pi/agent-studio"
-```
+## 按需连接外部能力
 
-## 本地数据和权限
+![集成概念插图：浏览器工作台连接 Pi，Pi 再按需使用网页、图片和第三方工具。](docs/images/pi-studio-integration.jpg)
 
-服务仅监听 `127.0.0.1`，校验请求来源。网页用一次性配对码建立本机会话，浏览器拿到已裁剪的模型和认证状态。Pi 继续管理项目资源的信任和原生会话。工作台按已注册的目录提供文件和 Git 差异读取，交互 Shell 和 Agent 工具按实际运行权限执行。联网的模型、授权、额度和网页功能会连接各自的服务。 [本机数据和权限明细](PI-INTEGRATION.md#本机数据权限与网络边界)
+- **模型与账号**：沿用现有 Pi 配置，或在工作台里设置 Provider 和自定义端点。额度面板只展示当前账号及 Provider 能提供的数据；部分来源展示的是本机用量，而不是订阅剩余额度。
+- **Qoder 与 Antigravity**：在「设置 → Provider 认证 → ACP 账号登录」按需连接。Qoder 国际版通过官方 CLI 的 ACP 模式使用 Qoder 账号；Antigravity 通过社区 Pi 扩展连接，和直接配置 Gemini API Key 是两条路径。模型、账户权益与使用条款由对应厂商决定。输入框旁的盾牌可针对当前会话调整 Pi Studio 识别的 ACP 工具确认，不会修改已保存的 Provider 策略。[接入明细](PI-INTEGRATION.md#随包提供的-pi-扩展和按需接入) · [Antigravity 使用条款](https://antigravity.google/terms/)
+- **公开网页与浏览器操作**：工作台可以读取受支持的公开网页。让 Agent 操作已登录的网站则是另一项能力，需要授权浏览器连接：OpenCLI 需要 Node.js 20.18.1+、Chrome 和 Browser Bridge；也可选择 Playwright · Chrome 或 Edge，按提示授权扩展。公开网页搜索与抓取的 MCP 服务另行安装（Node.js 22.19+）。
+- **桌面 Computer Use**：依赖当前平台可用的桌面驱动、交互桌面和系统权限。macOS 需要辅助功能与屏幕录制授权，Windows 需要已解锁的桌面，Linux 的支持随图形会话而异。截图可能交给所选模型并写进会话。
+- **图片生成**：自动模式优先使用可用的 Pi 生图模型，其次使用已登录且支持生图的本机 Codex CLI；也可手动选择 Qoder · ImageGen（Qoder CLI 1.1.74+）。用输入框生图按钮或 `/generate-image` 指定生图，文件保存到会话工作目录的 `.pi-studio-images/`。
 
-## 开发、测试与发布
+交互 Shell、内置 Pi TUI 和 Pi 的交互式认证需要 PTY。Pi Studio 优先使用随包声明的可选依赖，macOS 和 Linux 可回退到 `python3`；普通对话不依赖这个终端后端。
 
-**v0.15.0** 添加 OpenCLI、图文使用指南、一键连接链接与可验证的正式发行包。 [本版更新](CHANGELOG.md)
+## 本地数据与权限
 
-**v0.15.2** 修复 OpenAI Codex、Claude 和 Radius 的本机浏览器登录，并校准 Provider 认证页的账号登录与密钥入口。
+- **连接**：服务只监听 `127.0.0.1`，校验请求来源并通过一次性链接配对。它不是供公网访问的服务器，也不是多用户托管平台。
+- **数据**：Pi 继续管理原生会话与配置。默认 Pi 配置在 `~/.pi/agent`，Pi Studio 的本地服务状态在 `~/.pi-web`。实际位置取决于你选用的配置和目录参数。
+- **执行**：文件工作台按项目目录管理访问，也支持显式打开符合条件的外部文件。Agent、扩展和 Shell 按实际进程权限运行；Worktree、只读规划和工具审批不等同于操作系统隔离。
+- **网络**：本地运行不等于离线推理。模型、账号登录、配额、安装和网页工具可能连接各自的服务。`--offline` 会传给 Pi 并关闭 Pi Studio 的部分联网功能，不是网络防火墙。
 
-**v0.18.4** 将新回答的生成速度（TPS）和当时的模型参数保存在会话中，重开后仍可比较；未记录的旧数据不补算。 [本版更新](CHANGELOG.md#0184---2026-12-09)
+[数据位置、网络请求和授权边界](PI-INTEGRATION.md#本机数据权限与网络边界)
 
-**v0.18.3** 可在对话输入框旁的盾牌菜单设置 Qoder 或 Antigravity 当前会话的 ACP 自动确认。全局和按 Provider 保存的策略仍在设置页管理。 [本版更新](CHANGELOG.md#0183---2026-12-09)
+## 常用命令
 
-**v0.16.0** 新增独立定时任务页和侧栏版本更新入口，恢复对话刻度导航，改进 Qoder 文件变更记录，更新中英文使用指南。 [本版更新](CHANGELOG.md#0160---2026-12-08)
+| 命令 | 用途 |
+| --- | --- |
+| `piw [目录]` | 打开工作台；显式传入目录可加回已移除的项目。 |
+| `piw setup` / `piw setup --managed` | 检查 Pi；或显式选用托管版本。 |
+| `piw status [--json]` | 查看服务和活跃会话。 |
+| `piw doctor [--network]` | 诊断本机环境；可按需检查网络。 |
+| `piw restart` / `piw stop` | 重启或停止服务，默认保护运行中的任务。 |
+| `piw update [--check]` | 安装或只检查 GitHub Release 更新。 |
+| `piw --help` / `piw help <命令>` | 查看全局选项或某条命令的详细用法。 |
 
-**v0.18.0** 支持新建无项目会话、网页全屏和在 macOS 上直接跟随系统外观。可配置 Computer Use 审批策略以减少重复确认。修复提问面板裁切，以及新增无关目录导致历史差异无法显示的问题。 [本版更新](CHANGELOG.md#0180---2026-12-08)
-
-**v0.17.0** 新增外观方案、实时排版预览、独立的浅色与深色配色和字号设置。对话 Markdown 调整了字体、段落、列表、引用和宽内容区块的阅读体验。 [本版更新](CHANGELOG.md#0170---2026-12-08)
-
-**v0.16.2** 缩短网页检查新版的间隔，切回页面或恢复联网时也会查询。发现新版后，网页会提示一次，并在侧栏版本号处保留更新标记。旧版可点击版本号并选择「检查更新」，或在终端运行 `piw update` 升级。 [本版更新](CHANGELOG.md#0162---2026-12-08)
-
-**v0.14.1** 将 Google Antigravity 和 Qoder 国际版的 ACP 接入集中到「Provider 认证」，Google Gemini 行使用 API Key。
-
-**v0.14.0** 新增「浏览器与 Computer Use」设置。浏览器可沿用已授权的 Chrome 或 Edge 标签页，桌面控制可按窗口截图、点击和输入。新用户可以从首屏连接模型，设置草稿可在页头或编辑器标题栏保存。项目行「＋」新建会话，「⋯」打开项目操作。此版本还改进了 Qoder 思考强度、模型选择及 OAuth 完成后的刷新。Pi 参考版本为 `1.8.0`。 [更新日志](CHANGELOG.md)
+## 开发与项目资料
 
 ```sh
 npm ci
@@ -194,13 +119,8 @@ npm run build
 npm test
 ```
 
-完整测试包含使用本机 Pi 1.8.0 对接环回模拟服务的端到端测试。如果开发环境没有 Pi，可以用下列命令运行 CI 和 Release 使用的测试集合。
+完整测试需要在 `PATH` 中提供 Pi CLI；真实 Pi 端到端用例以 **1.8.0** 对接本地模拟 Provider。没有 Pi 时，可运行 CI 与发布流程共用的测试集合：`npx vitest run --exclude test/integration/real-pi-e2e.test.ts`。CI 还在 macOS、Linux、Windows 上分别覆盖 Node 20 和 22，另有浏览器和部分桌面能力检查，不代表所有供应商或桌面环境都经过实测。
 
-```sh
-npx vitest run --exclude test/integration/real-pi-e2e.test.ts
-npm pack --dry-run
-```
+[架构说明](ARCHITECTURE.md) · [Pi 集成与扩展清单](PI-INTEGRATION.md) · [更新日志](CHANGELOG.md) · [项目来源与发行包校验](docs/PROJECT-ORIGIN.md)
 
-GitHub Release 使用 `vX.Y.Z` 标签和 `package.json` 的版本。本机迭代用 `buildId` 检测过期服务。新增或修改 Pi 扩展与工作台改造时，同步更新扩展与改造清单。 [扩展与改造清单](PI-INTEGRATION.md) · [架构说明](ARCHITECTURE.md) · [更新日志](CHANGELOG.md)
-
-Pi Studio 由 **Yuumi（LovelyYuumi）** 发起，采用 [MIT 许可证](LICENSE)。官方渠道、品牌使用说明及发行包验证方式见[项目来源说明](docs/PROJECT-ORIGIN.md)。
+Pi Studio 由 [Yuumi（LovelyYuumi）](https://github.com/LovelyYuumi) 发起，采用 [MIT 许可证](LICENSE)。

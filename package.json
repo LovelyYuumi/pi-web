@@ -1,7 +1,7 @@
 {
   "name": "pi-web",
-  "version": "0.18.4",
-  "description": "Pi Studio — Local-first AI coding agent web workbench for Pi CLI with multi-folder workspace, AST Markdown, live provider quotas, and a dockable PTY terminal",
+  "version": "0.18.5",
+  "description": "Pi Studio — A local browser workbench for Pi CLI. Continue Pi sessions, organize projects, and inspect files and Git diffs alongside your chats.",
   "keywords": [
     "pi",
     "pi-coding-agent",
@@ -63,6 +63,8 @@
     "PI-INTEGRATION.md",
     "docs/images/pi-studio-workbench.jpg",
     "docs/images/pi-studio-integration.jpg",
+    "web/src/guide/images/overview-en.jpg",
+    "web/src/guide/images/overview-zh.jpg",
     "docs/PROJECT-ORIGIN.md",
     "licenses/Sora-OFL.txt",
     "licenses/Bricolage-Grotesque-OFL.txt",

@@ -1,11 +1,20 @@
 import type { DiffLayerKind, DiffLayerPayload } from "@shared/types";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { serverText, uiText, useLanguage } from "../../lib/i18n";
+import { ActionMenu } from "../ActionMenu";
 import { DiffComments, layerDisplayLabel, type DiffCommentsState, type ReviewComment } from "../DiffComments";
 import { computeIntralineDiff, type InlineDiffSegment } from "./diff-intraline";
-import { buildSplitRows, parseDiffLines, splitDiffPrefix, type ParsedDiffLine } from "./diff-parse";
+import {
+  buildDiffChangeBlocks,
+  buildSplitRows,
+  parseDiffLines,
+  splitDiffPrefix,
+  type DiffChangeBlock,
+  type DiffLineRange,
+  type ParsedDiffLine
+} from "./diff-parse";
 import {
   canSyntaxHighlightDiff,
   languageFromFilePath,
@@ -37,16 +46,10 @@ function writeStoredDiffViewMode(mode: DiffViewMode): void {
   }
 }
 
-function renderSegments(segments: InlineDiffSegment[], cls: string): ComponentChildren {
-  return segments.map((seg, idx) =>
-    seg.changed ? (
-      <mark key={idx} class={cls}>
-        {seg.text}
-      </mark>
-    ) : (
-      seg.text
-    )
-  );
+type Intraline = { cls: string; segments: InlineDiffSegment[] };
+
+function renderSegments({ cls, segments }: Intraline): ComponentChildren {
+  return segments.map((seg, idx) => seg.changed ? <mark key={idx} class={cls}>{seg.text}</mark> : seg.text);
 }
 
 interface DiffInputLike {
@@ -64,52 +67,34 @@ interface ResolvedLayerBlock {
   diffVersion?: string;
   hunkIds?: string[];
   truncated?: boolean;
+  diff: string;
   lines: ParsedDiffLine[];
+  changes: DiffChangeBlock[];
 }
 
-function resolveLayerBlocks(
-  diff: DiffInputLike,
-  source: string
-): ResolvedLayerBlock[] {
-  if (Array.isArray(diff.layers) && diff.layers.length > 0) {
-    return diff.layers
-      .map((item) => ({
-        layer: item.layer,
-        fingerprint: item.fingerprint,
-        diffVersion: item.diffVersion,
-        hunkIds: item.hunkIds,
-        truncated: item.truncated,
-        lines: item.diff.trim() ? parseDiffLines(item.diff) : []
-      }))
-      .filter((item) => item.lines.length > 0);
-  }
+function resolveLayerBlocks(diff: DiffInputLike, source: string): ResolvedLayerBlock[] {
   const fallbackLayer: DiffLayerKind = source === "session" ? "session" : source === "git" ? "git-unstaged" : "turn";
-  const lines = diff.diff.trim() ? parseDiffLines(diff.diff) : [];
-  return lines.length > 0
-    ? [{ layer: fallbackLayer, fingerprint: diff.fingerprint, truncated: diff.truncated, lines }]
-    : [];
+  const layers = Array.isArray(diff.layers) && diff.layers.length > 0 ? diff.layers : [{ layer: fallbackLayer, ...diff }];
+  return layers.filter((item) => item.diff.trim()).map((item) => {
+    const lines = parseDiffLines(item.diff);
+    return { ...item, lines, changes: buildDiffChangeBlocks(lines) };
+  });
 }
 
 function computeUnifiedSegments(lines: readonly ParsedDiffLine[]) {
-  const intralineByIdx = new Map<number, { cls: string; segments: InlineDiffSegment[] }>();
+  const intralineByIdx = new Map<number, Intraline>();
   let i = 0;
   while (i < lines.length) {
     const dels: number[] = [];
-    while (i < lines.length && lines[i]!.cls === "diff-del") {
-      dels.push(i++);
-    }
+    while (i < lines.length && lines[i]!.cls === "diff-del") dels.push(i++);
     const adds: number[] = [];
-    while (i < lines.length && lines[i]!.cls === "diff-add") {
-      adds.push(i++);
-    }
+    while (i < lines.length && lines[i]!.cls === "diff-add") adds.push(i++);
     const pairCount = Math.min(dels.length, adds.length);
     if (pairCount > 0 && pairCount <= MAX_INTRALINE_PAIR_BLOCK) {
       for (let k = 0; k < pairCount; k++) {
         const dIdx = dels[k]!;
         const aIdx = adds[k]!;
-        const oldCode = splitDiffPrefix(lines[dIdx]!).code;
-        const newCode = splitDiffPrefix(lines[aIdx]!).code;
-        const intra = computeIntralineDiff(oldCode, newCode);
+        const intra = computeIntralineDiff(splitDiffPrefix(lines[dIdx]!).code, splitDiffPrefix(lines[aIdx]!).code);
         if (intra) {
           intralineByIdx.set(dIdx, { cls: "wb-diff-inline-del", segments: intra.oldSegments });
           intralineByIdx.set(aIdx, { cls: "wb-diff-inline-add", segments: intra.newSegments });
@@ -123,62 +108,61 @@ function computeUnifiedSegments(lines: readonly ParsedDiffLine[]) {
 
 type UnifiedRenderEntry =
   | { kind: "line"; row: ParsedDiffLine; idx: number }
-  | { kind: "collapsed"; key: string; rows: Array<{ row: ParsedDiffLine; idx: number }> };
+  | { kind: "collapsed"; key: string; count: number };
 
 function buildCollapsibleUnifiedEntries(
   lines: readonly ParsedDiffLine[],
+  changeKey: string,
   expandedKeys: ReadonlySet<string>,
   oldLine?: number
 ): UnifiedRenderEntry[] {
   const entries: UnifiedRenderEntry[] = [];
+  const refNumber = String(oldLine);
+  const addLine = (idx: number) => entries.push({ kind: "line", row: lines[idx]!, idx });
   let i = 0;
   while (i < lines.length) {
     if (lines[i]!.cls !== "diff-ctx") {
-      entries.push({ kind: "line", row: lines[i]!, idx: i });
-      i++;
+      addLine(i++);
       continue;
     }
     const start = i;
-    while (i < lines.length && lines[i]!.cls === "diff-ctx") i++;
-    const runLen = i - start;
-    const collapseKey = `ctx-${start}-${i}`;
-    const containsRef =
-      Boolean(oldLine) &&
-      lines.slice(start, i).some((r) => r.oldNo === String(oldLine));
-    if (runLen > CONTEXT_COLLAPSE_THRESHOLD && !expandedKeys.has(collapseKey) && !containsRef) {
-      for (let k = start; k < start + CONTEXT_VISIBLE_EDGE; k++) {
-        entries.push({ kind: "line", row: lines[k]!, idx: k });
-      }
-      const hiddenRows: Array<{ row: ParsedDiffLine; idx: number }> = [];
-      for (let k = start + CONTEXT_VISIBLE_EDGE; k < i - CONTEXT_VISIBLE_EDGE; k++) {
-        hiddenRows.push({ row: lines[k]!, idx: k });
-      }
-      entries.push({ kind: "collapsed", key: collapseKey, rows: hiddenRows });
-      for (let k = i - CONTEXT_VISIBLE_EDGE; k < i; k++) {
-        entries.push({ kind: "line", row: lines[k]!, idx: k });
-      }
+    let containsRef = false;
+    while (i < lines.length && lines[i]!.cls === "diff-ctx") {
+      if (lines[i]!.oldNo === refNumber) containsRef = true;
+      i++;
+    }
+    const collapseKey = `${changeKey}:ctx-${start}`;
+    if (i - start > CONTEXT_COLLAPSE_THRESHOLD && !expandedKeys.has(collapseKey) && !containsRef) {
+      for (let k = start; k < start + CONTEXT_VISIBLE_EDGE; k++) addLine(k);
+      entries.push({ kind: "collapsed", key: collapseKey, count: i - start - 2 * CONTEXT_VISIBLE_EDGE });
+      for (let k = i - CONTEXT_VISIBLE_EDGE; k < i; k++) addLine(k);
     } else {
-      for (let k = start; k < i; k++) {
-        entries.push({ kind: "line", row: lines[k]!, idx: k });
-      }
+      for (let k = start; k < i; k++) addLine(k);
     }
   }
   return entries;
 }
 
+function formatRange(range: DiffLineRange | undefined): string {
+  if (!range?.count) return "—";
+  return range.count === 1 ? String(range.start) : `${range.start}–${range.start + range.count - 1}`;
+}
+
+function displayLineRange(change: DiffChangeBlock, side: "old" | "new"): string {
+  if (change.hunk) return formatRange(change.hunk[side]);
+  const key = side === "old" ? "oldNo" : "newNo";
+  let first = 0;
+  let last = 0;
+  for (const row of change.lines) {
+    if (!row[key]) continue;
+    last = Number(row[key]);
+    if (!first) first = last;
+  }
+  return formatRange(first ? { start: first, count: last - first + 1 } : undefined);
+}
+
 export const DiffViewer = memo(function DiffViewer({
-  diff,
-  path,
-  source,
-  review,
-  verify,
-  onAdd,
-  oldLine,
-  note,
-  emptyMessage,
-  onLoadContextSlice,
-  onHunkAction,
-  hunkBusy
+  diff, path, source, review, verify, onAdd, oldLine, note, emptyMessage, onLoadContextSlice, onHunkAction, hunkBusy
 }: {
   diff: DiffInputLike;
   path: string;
@@ -194,17 +178,24 @@ export const DiffViewer = memo(function DiffViewer({
   hunkBusy?: boolean;
 }) {
   useLanguage();
+  const viewerId = useId();
   const previewNote = note || (diff.tooLarge
     ? serverText("文件体积或变更规模超过单文件 Diff 上限（512 KB / 10,000 行），已跳过文本预览。")
     : undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const patchDialog = useRef<HTMLDialogElement>(null);
+  const [patchOpen, setPatchOpen] = useState(false);
   const referenceRow = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useState<DiffViewMode>(readStoredDiffViewMode);
   const [narrowPane, setNarrowPane] = useState(false);
+  const [wrap, setWrap] = useState(true);
+  const [jumpTarget, setJumpTarget] = useState("");
   const [expandedCtx, setExpandedCtx] = useState<Set<string>>(() => new Set());
   const [fetchedSlices, setFetchedSlices] = useState<Record<string, string[]>>({});
-  const [loadingSliceKey, setLoadingSliceKey] = useState<string>("");
+  const [loadingSliceKey, setLoadingSliceKey] = useState("");
 
+  const effectiveMode: DiffViewMode = narrowPane ? "unified" : viewMode;
   useEffect(() => {
     setExpandedCtx(new Set());
     setFetchedSlices({});
@@ -212,15 +203,19 @@ export const DiffViewer = memo(function DiffViewer({
   }, [diff, path, source]);
 
   useEffect(() => {
-    referenceRow.current?.scrollIntoView({ block: "center" });
-  }, [diff, oldLine]);
+    setJumpTarget("");
+    if (patchDialog.current?.open) patchDialog.current.close();
+    if (!oldLine && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [path, source, oldLine]);
+
+  useEffect(() => {
+    referenceRow.current?.scrollIntoView?.({ block: "center" });
+  }, [diff, oldLine, effectiveMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      setNarrowPane(el.clientWidth > 0 && el.clientWidth < 768);
-    };
+    const update = () => setNarrowPane(el.clientWidth > 0 && el.clientWidth < 768);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -228,110 +223,221 @@ export const DiffViewer = memo(function DiffViewer({
   }, []);
 
   const blocks = useMemo(() => resolveLayerBlocks(diff, source), [diff, source]);
-  const totalLines = useMemo(() => blocks.reduce((acc, b) => acc + b.lines.length, 0), [blocks]);
-  const diffBytes = diff.diff.length;
+  const { lineCount, additions, deletions } = useMemo(() => {
+    let lineCount = 0, additions = 0, deletions = 0;
+    for (const block of blocks) {
+      lineCount += block.lines.length;
+      for (const row of block.lines) {
+        if (row.cls === "diff-add") additions++;
+        if (row.cls === "diff-del") deletions++;
+      }
+    }
+    return { lineCount, additions, deletions };
+  }, [blocks]);
+  const changeCount = blocks.reduce((acc, b) => acc + b.changes.length, 0);
   const language = useMemo(() => languageFromFilePath(path), [path]);
-  const syntaxEligible = canSyntaxHighlightDiff(totalLines, diffBytes, diff.truncated);
+  const syntaxEligible = canSyntaxHighlightDiff(lineCount, diff.diff.length, diff.truncated);
   const lowlightReady = useDiffHighlighter(language, syntaxEligible);
-  const effectiveMode: DiffViewMode = narrowPane ? "unified" : viewMode;
-  const unifiedIntralineByBlock = useMemo(() => {
-    if (effectiveMode !== "unified") return [];
-    return blocks.map((b) => computeUnifiedSegments(b.lines));
-  }, [blocks, effectiveMode]);
+  const unifiedSegments = useMemo(() => effectiveMode === "unified"
+    ? blocks.map((b) => b.changes.map((change) => computeUnifiedSegments(change.lines)))
+    : [], [blocks, effectiveMode]);
 
-  const lineNumberButton = (
-    row: ParsedDiffLine,
-    side: "old" | "new",
-    layer: DiffLayerKind,
-    fingerprint?: string
-  ) => {
+  const headingId = (number: number) => `${viewerId}-change-${number}`;
+  const jumpToChange = (number: number) => {
+    const scroller = scrollRef.current;
+    const heading = document.getElementById(headingId(number));
+    if (!scroller || !heading) return;
+    const delta = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.scrollTop += delta - (toolbarRef.current?.offsetHeight ?? 0) - 8;
+    heading.focus({ preventScroll: true });
+  };
+
+  const lineNumberButton = (row: ParsedDiffLine, side: "old" | "new", block: ResolvedLayerBlock) => {
     const n = side === "old" ? row.oldNo : row.newNo;
-    const cls = "wb-line-no " + (side === "old" ? "wb-diff-old-no" : "wb-diff-new-no");
+    const cls = `wb-line-no wb-diff-${side}-no`;
     if (!onAdd || !/^\d+$/.test(n)) return <span class={cls}>{n}</span>;
     return (
       <button
         type="button"
-        class={cls + " wb-comment-line"}
+        class={`${cls} wb-comment-line`}
         aria-label={uiText(side === "old" ? "批注旧版第 {0} 行" : "批注新版第 {0} 行", n)}
         data-tooltip={uiText("添加行批注")}
         onClick={() => {
           const id = review.select({
-            path,
-            source,
-            layer,
-            ...(fingerprint ? { fingerprint } : {}),
-            side,
-            line: n,
-            code: row.text
+            path, source, layer: block.layer,
+            ...(block.fingerprint ? { fingerprint: block.fingerprint } : {}),
+            side, line: n, code: row.text
           });
           requestAnimationFrame(() => document.getElementById("review-" + id)?.focus());
         }}
-      >
-        {n}
-      </button>
+      >{n}</button>
     );
   };
 
-  const renderCodeCell = (
-    row: ParsedDiffLine,
-    override?: { cls: string; segments: InlineDiffSegment[] }
-  ) => {
-    const { prefix, code } = splitDiffPrefix(row);
-    const body = override
-      ? renderSegments(override.segments, override.cls)
-      : row.cls === "diff-hunk" || row.cls === "diff-meta"
-        ? code
-        : renderHighlightedDiffCode(code, language, syntaxEligible, lowlightReady);
+  const renderCodeCell = (row: ParsedDiffLine, cls: string, override?: Intraline) => (
+    <>
+      <span class="wb-diff-prefix" aria-hidden="true">
+        {row.cls === "diff-add" ? "+" : row.cls === "diff-del" ? "−" : ""}
+      </span>
+      <span class={cls}>
+        {override ? renderSegments(override) : renderHighlightedDiffCode(splitDiffPrefix(row).code, language, syntaxEligible, lowlightReady)}
+      </span>
+    </>
+  );
+
+  const renderUnifiedLine = (row: ParsedDiffLine, idx: number, block: ResolvedLayerBlock, intra?: Intraline) => {
+    if (row.noNewline) return <div key={idx} class="wb-diff-line-note">{uiText("文件末尾无换行符")}</div>;
+    const isRef = Boolean(oldLine && row.oldNo === String(oldLine));
     return (
-      <>
-        {prefix ? <span class="wb-diff-prefix">{prefix}</span> : null}
-        {body}
-      </>
+      <div key={idx} ref={isRef ? referenceRow : undefined} class={`wb-diff-line ${row.cls}${isRef ? " is-reference-line" : ""}`}>
+        {lineNumberButton(row, "old", block)}
+        {lineNumberButton(row, "new", block)}
+        {renderCodeCell(row, "wb-line-code", intra)}
+      </div>
     );
   };
 
-  const showLayerHeaders = blocks.length > 1 || (source === "git" && blocks.length === 1);
+  const renderSplitCell = (row: ParsedDiffLine | null, side: "old" | "new", block: ResolvedLayerBlock, intra?: Intraline) => (
+    <div class={`wb-diff-split-cell ${row?.cls ?? "is-empty"}`}>
+      {row ? lineNumberButton(row, side, block) : <span class={`wb-line-no wb-diff-${side}-no`} />}
+      {row ? renderCodeCell(row, "wb-diff-split-code", intra) : null}
+    </div>
+  );
 
+  const renderSplit = (change: DiffChangeBlock, block: ResolvedLayerBlock) => (
+    <div class="wb-diff-split-viewer">
+      {buildSplitRows(change.lines).map((entry, idx) => {
+        if (entry.kind === "banner") return <div key={idx} class="wb-diff-line-note">{uiText("文件末尾无换行符")}</div>;
+        const left = entry.kind === "context" ? entry.row : entry.left;
+        const right = entry.kind === "context" ? entry.row : entry.right;
+        const intra = entry.kind === "pair" && left && right
+          ? computeIntralineDiff(splitDiffPrefix(left).code, splitDiffPrefix(right).code) : null;
+        const isRef = Boolean(oldLine && left?.oldNo === String(oldLine));
+        return (
+          <div key={idx} ref={isRef ? referenceRow : undefined} class={`wb-diff-split-row${isRef ? " is-reference-line" : ""}`}>
+            {renderSplitCell(left, "old", block, intra ? { cls: "wb-diff-inline-del", segments: intra.oldSegments } : undefined)}
+            {renderSplitCell(right, "new", block, intra ? { cls: "wb-diff-inline-add", segments: intra.newSegments } : undefined)}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderHunkButton = ({ layer, diffVersion, hunkIds }: ResolvedLayerBlock, change: DiffChangeBlock) => {
+    const hunkId = change.hunk && hunkIds?.[change.hunk.index];
+    if (!onHunkAction || !hunkId || !diffVersion || (layer !== "git-staged" && layer !== "git-unstaged")) return null;
+    const isStaged = layer === "git-staged";
+    return (
+      <button
+        type="button"
+        class="wb-hunk-action-btn"
+        disabled={hunkBusy}
+        onClick={() => void onHunkAction(layer, diffVersion, hunkId)}
+        data-tooltip={isStaged ? uiText("仅取消暂存此 Hunk") : uiText("仅暂存此 Hunk")}
+      >{isStaged ? uiText("− 取消暂存块") : uiText("+ 暂存此块")}</button>
+    );
+  };
+
+  const renderGap = (previous: DiffChangeBlock | undefined, change: DiffChangeBlock, key: string) => {
+    if (!onLoadContextSlice || !previous?.hunk || !change.hunk || effectiveMode === "split") return null;
+    const prevRange = previous.hunk.new;
+    const nextRange = change.hunk.new;
+    const gapStart = prevRange.start + Math.max(1, prevRange.count);
+    const gapEnd = Math.min(nextRange.start - (nextRange.count ? 1 : 0), gapStart + 19);
+    if (prevRange.start === 0 || gapEnd < gapStart) return null;
+    const loaded = fetchedSlices[key];
+    if (loaded) {
+      return loaded.map((code, offset) => (
+        <div key={offset} class="wb-diff-line diff-ctx">
+          <span class="wb-line-no wb-diff-old-no" />
+          <span class="wb-line-no wb-diff-new-no">{gapStart + offset}</span>
+          {renderCodeCell({ cls: "diff-ctx", oldNo: "", newNo: "", text: code }, "wb-line-code")}
+        </div>
+      ));
+    }
+    return (
+      <div class="wb-diff-context-expander">
+        <button
+          type="button"
+          class="wb-diff-expand-btn"
+          disabled={Boolean(loadingSliceKey)}
+          onClick={async () => {
+            if (loadingSliceKey) return;
+            setLoadingSliceKey(key);
+            try {
+              const slice = await onLoadContextSlice(gapStart, gapEnd);
+              if (slice?.length) setFetchedSlices((prev) => ({ ...prev, [key]: slice }));
+            } finally {
+              setLoadingSliceKey("");
+            }
+          }}
+        >{loadingSliceKey === key ? uiText("加载上下文…") : uiText("展开前 {0} 行源文件上下文", gapEnd - gapStart + 1)}</button>
+      </div>
+    );
+  };
+
+  const showLayerHeaders = blocks.length > 1 || source === "git";
+  const openPatch = () => {
+    patchDialog.current?.showModal();
+    setPatchOpen(true);
+  };
+  let changeNumber = 0;
   return (
     <div ref={scrollRef} class="wb-preview-scroll wb-review-scroll">
-      {blocks.length > 0 ? (
-        <div class="wb-diff-toolbar">
+      {!diff.isBinary && changeCount > 0 ? (
+        <div ref={toolbarRef} class="wb-diff-toolbar">
           <div class="wb-diff-toolbar-meta">
-            <span>{uiText("{0} 行差异", totalLines)}</span>
-            {!syntaxEligible ? <span>· {uiText("大差异已降级纯文本")}</span> : null}
-            {narrowPane && viewMode === "split" ? <span>· {uiText("窄视口已切换单栏")}</span> : null}
+            <span>{uiText("{0} 个变更块", changeCount)}</span>
+            <span class="wb-diff-stat" role="img" aria-label={uiText("新增 {0} 行，删除 {1} 行", additions, deletions)}>
+              <span class="wb-diff-stat-add" aria-hidden="true">+{additions}</span>
+              <span class="wb-diff-stat-del" aria-hidden="true">−{deletions}</span>
+            </span>
+            {!syntaxEligible ? <span>{uiText("大差异已降级纯文本")}</span> : null}
+            {narrowPane && viewMode === "split" ? <span>{uiText("窄视口已切换单栏")}</span> : null}
           </div>
-          {!narrowPane ? (
-            <div class="wb-diff-mode-toggle" role="group" aria-label={uiText("Diff 视图模式")}>
-              <button
-                type="button"
-                class={`wb-diff-mode-btn${viewMode === "unified" ? " is-active" : ""}`}
-                onClick={() => {
-                  setViewMode("unified");
-                  writeStoredDiffViewMode("unified");
-                }}
-              >
-                {uiText("单栏")}
+          <div class="wb-diff-toolbar-actions">
+            {!narrowPane ? (
+              <div class="wb-diff-mode-toggle" role="group" aria-label={uiText("Diff 视图模式")}>
+                {(["unified", "split"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    class="wb-diff-mode-btn"
+                    aria-pressed={viewMode === mode}
+                    onClick={() => {
+                      setViewMode(mode);
+                      writeStoredDiffViewMode(mode);
+                    }}
+                  >{mode === "unified" ? uiText("单栏") : uiText("双栏对比")}</button>
+                ))}
+              </div>
+            ) : null}
+            {effectiveMode === "unified" ? (
+              <button type="button" class="wb-diff-control" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+                {uiText("自动换行")}
               </button>
-              <button
-                type="button"
-                class={`wb-diff-mode-btn${viewMode === "split" ? " is-active" : ""}`}
-                onClick={() => {
-                  setViewMode("split");
-                  writeStoredDiffViewMode("split");
-                }}
-              >
-                {uiText("双栏对比")}
-              </button>
-            </div>
-          ) : null}
+            ) : null}
+            {changeCount > 1 ? (
+              <div class="wb-diff-toolbar-actions">
+                <select class="wb-diff-control" aria-label={uiText("跳转到变更块")} value={jumpTarget}
+                  onChange={event => setJumpTarget(event.currentTarget.value)}>
+                  <option value="">{uiText("跳转到变更块")}</option>
+                  {Array.from({ length: changeCount }, (_, idx) => (
+                    <option key={idx + 1} value={idx + 1}>{uiText("第 {0} 块", idx + 1)}</option>
+                  ))}
+                </select>
+                <button type="button" class="wb-diff-control" disabled={!jumpTarget || Number(jumpTarget) > changeCount}
+                  onClick={() => jumpToChange(Number(jumpTarget))}>{uiText("跳转")}</button>
+              </div>
+            ) : null}
+            <ActionMenu label={uiText("差异操作")} triggerClass="btn-ghost btn-icon-xs"
+              entries={() => [{ label: uiText("查看原始补丁"), onSelect: openPatch }]} />
+          </div>
         </div>
       ) : null}
 
       {previewNote ? <div class="wb-truncation-note" role="status">{previewNote}</div> : null}
-      {diff.truncated ? (
-        <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div>
-      ) : null}
+      {diff.truncated ? <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div> : null}
 
       {diff.isBinary ? (
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制文件变更，不支持文本 Diff。")}</div>
@@ -341,227 +447,75 @@ export const DiffViewer = memo(function DiffViewer({
             {emptyMessage || uiText("当前文件没有未提交的文本差异。")}
           </div>
         )
-      ) : (
-        blocks.map((block, blockIdx) => {
-          const intraline = unifiedIntralineByBlock[blockIdx] ?? new Map();
-          const layerLabel = layerDisplayLabel(block.layer);
-          const expandAllInLayer = (key: string) => {
-            setExpandedCtx((prev) => {
-              const next = new Set(prev);
-              next.add(`${block.layer}:${key}`);
-              return next;
-            });
-          };
-          const handleFetchGap = async (gapKey: string, startLine: number, endLine: number) => {
-            if (!onLoadContextSlice || loadingSliceKey) return;
-            setLoadingSliceKey(gapKey);
-            try {
-              const slice = await onLoadContextSlice(startLine, endLine);
-              if (slice && slice.length > 0) {
-                setFetchedSlices((prev) => ({ ...prev, [gapKey]: slice }));
-              }
-            } finally {
-              setLoadingSliceKey("");
-            }
-          };
-
-          const canActOnHunks =
-            Boolean(onHunkAction) &&
-            (block.layer === "git-staged" || block.layer === "git-unstaged") &&
-            Boolean(block.diffVersion) &&
-            Array.isArray(block.hunkIds) &&
-            block.hunkIds.length > 0;
-          const hunkIdByRowIdx = new Map<number, string>();
-          if (canActOnHunks && block.hunkIds) {
-            let hPos = 0;
-            for (let li = 0; li < block.lines.length; li++) {
-              const ln = block.lines[li]!;
-              if (ln.cls === "diff-hunk" && /^@@\s+-\d+/.test(ln.text)) {
-                const hid = block.hunkIds[hPos++];
-                if (hid) hunkIdByRowIdx.set(li, hid);
-              }
-            }
-          }
-          const renderHunkButton = (hunkId: string | undefined) => {
-            if (!hunkId || !canActOnHunks || !block.diffVersion) return null;
-            const isStaged = block.layer === "git-staged";
+      ) : changeCount === 0 ? (
+        <div class="wb-diff-patch-fallback">
+          <span>{uiText("没有可显示的逐行差异。")}</span>
+          <button type="button" class="wb-diff-control" onClick={event => {
+            event.currentTarget.focus({ preventScroll: true });
+            openPatch();
+          }}>{uiText("查看原始补丁")}</button>
+        </div>
+      ) : blocks.map((block, blockIdx) => block.changes.length > 0 ? (
+        <div key={`${block.layer}:${block.fingerprint || ""}`} class="wb-diff-layer-block">
+          {showLayerHeaders ? (
+            <div class="wb-diff-layer-header">
+              <span>{layerDisplayLabel(block.layer)}</span>
+              {block.truncated ? <span>{uiText("已截断")}</span> : null}
+            </div>
+          ) : null}
+          {block.changes.map((change, idx) => {
+            const number = ++changeNumber;
+            const key = `${blockIdx}:${idx}`;
+            const blockId = headingId(number);
             return (
-              <button
-                type="button"
-                class={`wb-hunk-action-btn${isStaged ? " is-unstage" : ""}`}
-                disabled={hunkBusy}
-                onClick={() => void onHunkAction?.(block.layer as "git-staged" | "git-unstaged", block.diffVersion!, hunkId)}
-                data-tooltip={isStaged ? uiText("仅取消暂存此 Hunk") : uiText("仅暂存此 Hunk")}
-              >
-                {isStaged ? uiText("− 取消暂存块") : uiText("+ 暂存此块")}
-              </button>
-            );
-          };
-
-          let splitHunkCounter = 0;
-          return (
-            <div key={`${block.layer}:${block.fingerprint || ""}`} class="wb-diff-layer-block">
-              {showLayerHeaders && layerLabel ? (
-                <div class="wb-diff-layer-header">
-                  <span>{layerLabel}</span>
-                  {block.truncated ? <span>{uiText("已截断")}</span> : null}
+              <section key={key} class="wb-diff-change">
+                <div class="wb-diff-change-header">
+                  <h3 id={blockId} tabIndex={-1} class="wb-diff-change-title">
+                    <span>{uiText("第 {0} 块", number)}</span>
+                    <span class="wb-diff-range">{uiText("旧版 {0} → 新版 {1}", displayLineRange(change, "old"), displayLineRange(change, "new"))}</span>
+                  </h3>
+                  {renderHunkButton(block, change)}
                 </div>
-              ) : null}
-
-              {effectiveMode === "split" ? (
-                <div class="wb-diff-split-viewer">
-                  {buildSplitRows(block.lines).map((entry, idx) => {
-                    if (entry.kind === "banner") {
-                      const hid =
-                        entry.row.cls === "diff-hunk" && /^@@\s+-\d+/.test(entry.row.text)
-                          ? block.hunkIds?.[splitHunkCounter++]
-                          : undefined;
-                      return (
-                        <div key={idx} class="wb-diff-split-banner">
-                          <span class="wb-diff-hunk-text">{entry.row.text}</span>
-                          {renderHunkButton(hid)}
-                        </div>
-                      );
-                    }
-                    if (entry.kind === "context") {
-                      const isRef = Boolean(oldLine && entry.row.oldNo === String(oldLine));
-                      return (
-                        <div
-                          key={idx}
-                          ref={isRef ? referenceRow : undefined}
-                          class={`wb-diff-split-row${isRef ? " is-reference-line" : ""}`}
-                        >
-                          <div class="wb-diff-split-cell diff-ctx">
-                            {lineNumberButton(entry.row, "old", block.layer, block.fingerprint)}
-                            <span class="wb-diff-split-code">{renderCodeCell(entry.row)}</span>
-                          </div>
-                          <div class="wb-diff-split-cell diff-ctx">
-                            {lineNumberButton(entry.row, "new", block.layer, block.fingerprint)}
-                            <span class="wb-diff-split-code">{renderCodeCell(entry.row)}</span>
-                          </div>
-                        </div>
-                      );
-                    }
-                    const intra =
-                      entry.left && entry.right
-                        ? computeIntralineDiff(splitDiffPrefix(entry.left).code, splitDiffPrefix(entry.right).code)
-                        : null;
-                    const leftRef = Boolean(oldLine && entry.left?.oldNo === String(oldLine));
-                    return (
-                      <div key={idx} ref={leftRef ? referenceRow : undefined} class={`wb-diff-split-row${leftRef ? " is-reference-line" : ""}`}>
-                        <div class={`wb-diff-split-cell ${entry.left ? "diff-del" : "is-empty"}`}>
-                          {entry.left
-                            ? lineNumberButton(entry.left, "old", block.layer, block.fingerprint)
-                            : <span class="wb-line-no" />}
-                          <span class="wb-diff-split-code">
-                            {entry.left
-                              ? renderCodeCell(entry.left, intra ? { cls: "wb-diff-inline-del", segments: intra.oldSegments } : undefined)
-                              : "\u00A0"}
-                          </span>
-                        </div>
-                        <div class={`wb-diff-split-cell ${entry.right ? "diff-add" : "is-empty"}`}>
-                          {entry.right
-                            ? lineNumberButton(entry.right, "new", block.layer, block.fingerprint)
-                            : <span class="wb-line-no" />}
-                          <span class="wb-diff-split-code">
-                            {entry.right
-                              ? renderCodeCell(entry.right, intra ? { cls: "wb-diff-inline-add", segments: intra.newSegments } : undefined)
-                              : "\u00A0"}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div class="wb-diff-viewer">
-                  {buildCollapsibleUnifiedEntries(
-                    block.lines,
-                    new Set(
-                      Array.from(expandedCtx)
-                        .filter((k) => k.startsWith(`${block.layer}:`))
-                        .map((k) => k.slice(`${block.layer}:`.length))
-                    ),
-                    oldLine
-                  ).map((item) => {
-                    if (item.kind === "collapsed") {
-                      return (
+                {effectiveMode === "split" ? renderSplit(change, block) : (
+                  <div class={`wb-diff-viewer ${wrap ? "is-wrap" : "is-nowrap"}`}
+                    tabIndex={wrap ? undefined : 0} role={wrap ? undefined : "region"} aria-labelledby={wrap ? undefined : blockId}>
+                    <div class="wb-diff-code-rows">
+                      {block.layer === "git-unstaged" ? renderGap(block.changes[idx - 1], change, key) : null}
+                      {buildCollapsibleUnifiedEntries(change.lines, key, expandedCtx, oldLine).map((item) => item.kind === "collapsed" ? (
                         <div key={item.key} class="wb-diff-context-expander">
-                          <button
-                            type="button"
-                            class="wb-diff-expand-btn"
-                            onClick={() => expandAllInLayer(item.key)}
-                          >
-                            {uiText("展开中间 {0} 行未变更上下文", item.rows.length)}
+                          <button type="button" class="wb-diff-expand-btn" onClick={() => setExpandedCtx((prev) => new Set([...prev, item.key]))}>
+                            {uiText("展开中间 {0} 行未变更上下文", item.count)}
                           </button>
                         </div>
-                      );
-                    }
-                    const { row, idx } = item;
-                    const isRef = Boolean(oldLine && row.oldNo === String(oldLine));
-                    let gapControl: ComponentChildren = null;
-                    if (onLoadContextSlice && row.cls === "diff-hunk" && idx > 0) {
-                      const prevRow = block.lines[idx - 1];
-                      const hunkMatch = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/.exec(row.text);
-                      const prevNew = prevRow && /^\d+$/.test(prevRow.newNo) ? Number(prevRow.newNo) : 0;
-                      const nextNew = hunkMatch ? Number(hunkMatch[2]) : 0;
-                      if (prevNew > 0 && nextNew > prevNew + 1) {
-                        const gapStart = prevNew + 1;
-                        const gapEnd = Math.min(nextNew - 1, gapStart + 19);
-                        const gapKey = `${block.layer}:${idx}`;
-                        const loaded = fetchedSlices[gapKey];
-                        if (loaded) {
-                          gapControl = loaded.map((text, sliceOffset) => {
-                            const ln = String(gapStart + sliceOffset);
-                            const synthRow: ParsedDiffLine = { cls: "diff-ctx", oldNo: "", newNo: ln, text: ` ${text}` };
-                            return (
-                              <div key={`${gapKey}-${sliceOffset}`} class="wb-diff-line diff-ctx">
-                                <span class="wb-line-no wb-diff-old-no" />
-                                <span class="wb-line-no wb-diff-new-no">{ln}</span>
-                                <span class="wb-line-code">{renderCodeCell(synthRow)}</span>
-                              </div>
-                            );
-                          });
-                        } else {
-                          gapControl = (
-                            <div class="wb-diff-context-expander">
-                              <button
-                                type="button"
-                                class="wb-diff-expand-btn"
-                                disabled={loadingSliceKey === gapKey}
-                                onClick={() => void handleFetchGap(gapKey, gapStart, gapEnd)}
-                              >
-                                {loadingSliceKey === gapKey
-                                  ? uiText("加载上下文…")
-                                  : uiText("展开前 {0} 行源文件上下文", gapEnd - gapStart + 1)}
-                              </button>
-                            </div>
-                          );
-                        }
-                      }
-                    }
-                    const hunkId = hunkIdByRowIdx.get(idx);
-                    return (
-                      <div key={idx}>
-                        {gapControl}
-                        <div
-                          ref={isRef ? referenceRow : undefined}
-                          class={`wb-diff-line ${row.cls}${isRef ? " is-reference-line" : ""}`}
-                        >
-                          {lineNumberButton(row, "old", block.layer, block.fingerprint)}
-                          {lineNumberButton(row, "new", block.layer, block.fingerprint)}
-                          <span class="wb-line-code">{renderCodeCell(row, intraline.get(idx))}</span>
-                          {renderHunkButton(hunkId)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })
-      )}
+                      ) : renderUnifiedLine(item.row, item.idx, block, unifiedSegments[blockIdx]?.[idx]?.get(item.idx)))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      ) : null)}
+
+      {!diff.isBinary && blocks.length > 0 ? (
+        <dialog ref={patchDialog} class="wb-diff-patch-dialog" aria-labelledby={`${viewerId}-patch-title`}
+          onClose={() => setPatchOpen(false)}
+          onKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }}>
+          <header class="wb-diff-patch-header">
+            <h2 id={`${viewerId}-patch-title`}>{uiText("原始补丁")}</h2>
+            <button type="button" class="wb-diff-control" autofocus onClick={() => patchDialog.current?.close()}>{uiText("关闭")}</button>
+          </header>
+          {patchOpen ? <div class="wb-diff-patch-body">
+            {blocks.map(block => (
+              <section key={block.layer} class="wb-diff-patch-layer">
+                {showLayerHeaders ? <h3>{layerDisplayLabel(block.layer)}</h3> : null}
+                {block.truncated || diff.truncated ? <p>{uiText("已截断")}</p> : null}
+                <pre tabIndex={0} aria-label={showLayerHeaders ? layerDisplayLabel(block.layer) : uiText("原始补丁")}>{block.diff}</pre>
+              </section>
+            ))}
+          </div> : null}
+        </dialog>
+      ) : null}
 
       {onAdd ? (
         <DiffComments
@@ -571,16 +525,10 @@ export const DiffViewer = memo(function DiffViewer({
           onAdd={onAdd}
           isStale={(noteItem) => {
             if (noteItem.source !== source || noteItem.path !== path) return false;
-            const targetBlock = noteItem.layer
-              ? blocks.find((b) => b.layer === noteItem.layer)
-              : undefined;
+            const targetBlock = noteItem.layer ? blocks.find((b) => b.layer === noteItem.layer) : undefined;
             if (noteItem.layer && !targetBlock) return true;
-            if (noteItem.fingerprint && targetBlock?.fingerprint && noteItem.fingerprint !== targetBlock.fingerprint) {
-              return true;
-            }
-            const rowsToCheck = targetBlock
-              ? targetBlock.lines
-              : blocks.flatMap((b) => b.lines);
+            if (noteItem.fingerprint && targetBlock?.fingerprint && noteItem.fingerprint !== targetBlock.fingerprint) return true;
+            const rowsToCheck = targetBlock?.lines ?? blocks.flatMap((b) => b.lines);
             return !rowsToCheck.some(
               (row) => (noteItem.side === "old" ? row.oldNo : row.newNo) === noteItem.line && row.text === noteItem.code
             );

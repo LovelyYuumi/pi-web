@@ -15,7 +15,7 @@ import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
 import { flushSync, memo } from "preact/compat";
-import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { subagentStatusLabel } from "./SubagentRuns";
 import type {
   GitChangedFile,
@@ -681,6 +681,23 @@ export function WorkbenchPane({
     sessionChanges.length > 0 ? "session" : "git"
   );
   const [reviewTurnId, setReviewTurnId] = useState<string | null>(null);
+  const [reviewFilesOpen, setReviewFilesOpen] = useState(false);
+  const [reviewFileFilter, setReviewFileFilter] = useState("");
+  const reviewFilesId = useId();
+  const reviewFilesTrigger = useRef<HTMLButtonElement>(null);
+  const reviewFilesPanel = useRef<HTMLElement>(null);
+  const reviewFilesSearch = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setReviewFilesOpen(false);
+  }, [visible, snapshot.sessionKey, changesScope, reviewTurnId]);
+  useEffect(() => {
+    if (reviewFilesOpen) reviewFilesSearch.current?.focus({ preventScroll: true });
+    else setReviewFileFilter("");
+  }, [reviewFilesOpen]);
+  const closeReviewFiles = () => {
+    setReviewFilesOpen(false);
+    reviewFilesTrigger.current?.focus({ preventScroll: true });
+  };
   const [selectedReviewPath, setSelectedReviewPath] = useState<string>("");
   const [reviewDiffEntry, setReviewDiffEntry] = useState<{ key: string; diff: TurnFileDiffResponse } | null>(null);
   const [reviewExternalPreview, setReviewExternalPreview] = useState<{ key: string; path: string; preview: WorkspaceFilePreview } | null>(null);
@@ -698,6 +715,11 @@ export function WorkbenchPane({
     }
     return sessionChanges;
   }, [reviewTurnId, snapshot.turns, snapshot.cwd, project?.folders, sessionChanges]);
+
+  const filteredReviewFiles = useMemo(() => {
+    const query = reviewFileFilter.trim().toLowerCase();
+    return query ? reviewList.filter(item => item.path.toLowerCase().includes(query)) : reviewList;
+  }, [reviewFileFilter, reviewList]);
 
   const selectedReviewIdx = useMemo(() => {
     if (reviewList.length === 0) return -1;
@@ -2410,65 +2432,6 @@ export function WorkbenchPane({
                 </div>
               ) : (
                 <div class="wb-review-wrap">
-                  <div class="wb-review-scope-head">
-                    <span class="wb-review-scope-title">
-                      {reviewTurnId
-                        ? uiText("本轮审查 · {0} 个文件", reviewList.length)
-                        : uiText("本会话改动 · {0} 个文件", reviewList.length)}
-                    </span>
-                    {reviewTotals.hasStats ? (
-                      <span class="file-totals">
-                        <b>+{reviewTotals.totalAdded}</b> <i>-{reviewTotals.totalRemoved}</i>
-                      </span>
-                    ) : null}
-                    {reviewTurnId ? (
-                      <button
-                        type="button"
-                        class="btn-ghost-sm"
-                        onClick={() => {
-                          setReviewTurnId(null);
-                          setSelectedReviewPath("");
-                        }}
-                      >
-                        {uiText("查看全会话")}
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <div class="wb-review-filelist" role="listbox" aria-label={uiText("已改动文件列表")}>
-                    {reviewList.map((item, idx) => {
-                      const { fileName, dirPath } = splitDisplayPath(item.path);
-                      const tag = fileTypeTag(item.path);
-                      const isActive = idx === selectedReviewIdx;
-                      const showStats = !item.statsUnavailable && !item.isBinary && !item.tooLarge;
-                      return (
-                        <button
-                          key={item.path}
-                          type="button"
-                          role="option"
-                          aria-selected={isActive}
-                          class={`wb-review-file-row ${isActive ? "is-active" : ""} ${item.reverted ? "is-reverted" : ""}`}
-                          onClick={() => setSelectedReviewPath(item.path)}
-                          data-tooltip={item.path}
-                        >
-                          <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
-                          <span class="wb-review-file-name">{fileName}</span>
-                          {dirPath ? <span class="wb-review-file-dir">{dirPath}</span> : null}
-                          {item.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
-                          {item.reverted || item.kind !== "edited" ? (() => {
-                            const b = turnFileStatusBadge(item.kind, item.reverted);
-                            return <span class={`file-badge ${b.cls}`}>{uiText(b.label)}</span>;
-                          })() : null}
-                          {showStats ? (
-                            <span class="file-totals">
-                              <b>+{item.added}</b> <i>-{item.removed}</i>
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-
                   {selectedReviewItem ? (
                     <>
                       <div class="wb-preview-bar wb-review-diff-bar">
@@ -2504,88 +2467,152 @@ export function WorkbenchPane({
                           </button>
                         </div>
 
-                        <span class="wb-preview-path" data-tooltip={selectedReviewItem.path}>
-                          {splitDisplayPath(selectedReviewItem.path).fileName}
-                        </span>
+                        <button
+                          type="button"
+                          ref={reviewFilesTrigger}
+                          class="wb-review-file-trigger btn-ghost-sm"
+                          aria-expanded={reviewFilesOpen}
+                          aria-controls={reviewFilesId}
+                          aria-label={uiText("选择变更文件：{0}", selectedReviewItem.path)}
+                          data-tooltip={selectedReviewItem.path}
+                          onClick={() => setReviewFilesOpen(open => !open)}
+                          onKeyDown={event => {
+                            if (reviewFilesOpen && event.key === "Escape") {
+                              event.stopPropagation();
+                              closeReviewFiles();
+                            }
+                          }}
+                        >
+                          <span>{splitDisplayPath(selectedReviewItem.path).fileName}</span>
+                          <ChevronDownIcon size={12} />
+                        </button>
 
-                        <div class="wb-preview-actions">
-                          {activeReviewDiff?.isGitRepo && resolvedReviewRef ? (
-                            <button
-                              type="button"
-                              class="btn-ghost-sm"
-                              onClick={() => void openDiffTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
-                              data-tooltip={uiText("查看 Git 工作区差异")}
-                            >
-                              <GitBranchIcon size={12} /> {uiText("Git 差异")}
-                            </button>
-                          ) : null}
-                          {resolvedReviewRef && !(activeReviewDiff?.kind === "deleted" && !activeReviewDiff.reverted) ? (
-                            <button
-                              type="button"
-                              class="btn-ghost-sm"
-                              onClick={() => void openFileTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
-                            >
-                              {uiText("打开源文件")}
-                            </button>
-                          ) : selectedReviewItem.external && !reviewExternalBlocked ? (
-                            <button
-                              type="button"
-                              class="btn-ghost-sm"
-                              onClick={() => void openExternalFileTab(selectedReviewItem.path)}
-                            >
-                              {uiText("打开 / 编辑")}
-                            </button>
-                          ) : null}
-                          {!reviewLoading && activeReviewDiff?.revertible && !activeReviewDiff.reverted ? (
-                            (() => {
-                              const isMultiTurnSessionRevert = !reviewTurnId && (selectedReviewItem.turnCount ?? 1) > 1;
-                              return (
-                                <button
-                                  type="button"
-                                  class="btn-ghost-sm wb-revert-btn"
-                                  disabled={reviewReverting}
-                                  data-tooltip={
-                                    isMultiTurnSessionRevert
-                                      ? uiText("当前预览为整次会话累计差异；此按钮仅撤销最近一轮改动")
-                                      : undefined
-                                  }
-                                  onClick={() => {
-                                    const targetTurnId = reviewTurnId || activeReviewDiff.turnId;
-                                    if (!targetTurnId) return;
-                                    const capturedItem = selectedReviewItem;
-                                    const capturedTurnId = reviewTurnId;
-                                    const clickKey = currentReviewKey;
-                                    setReviewReverting(true);
-                                    void executeTurnFileRevert({
+                        <button
+                          type="button"
+                          class="btn-ghost btn-icon-xs wb-review-files-toggle"
+                          aria-expanded={reviewFilesOpen}
+                          aria-controls={reviewFilesId}
+                          aria-label={uiText(reviewFilesOpen ? "隐藏变更文件" : "显示变更文件")}
+                          data-tooltip={uiText(reviewFilesOpen ? "隐藏变更文件" : "显示变更文件")}
+                          onClick={() => reviewFilesOpen ? closeReviewFiles() : setReviewFilesOpen(true)}
+                        ><FolderTreeIcon size={15} /></button>
+
+                        {resolvedReviewRef && !(activeReviewDiff?.kind === "deleted" && !activeReviewDiff.reverted) ? (
+                          <button
+                            type="button"
+                            class="btn-ghost btn-icon-xs"
+                            aria-label={uiText("打开源文件")}
+                            data-tooltip={uiText("打开源文件")}
+                            onClick={() => void openFileTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
+                          ><FileCodeIcon size={15} /></button>
+                        ) : null}
+                        {reviewTurnId || (activeReviewDiff?.isGitRepo && resolvedReviewRef) ||
+                            (!resolvedReviewRef && selectedReviewItem.external && !reviewExternalBlocked) || activeReviewDiff?.revertible ? (
+                          <ActionMenu label={uiText("文件操作")} triggerClass="btn-ghost btn-icon-xs" entries={() => {
+                            const items: Array<{ label: string; onSelect: () => void | Promise<void>; danger?: boolean }> = [];
+                            if (reviewTurnId) items.push({ label: uiText("查看全会话"), onSelect: () => {
+                              setReviewTurnId(null);
+                              setSelectedReviewPath("");
+                            } });
+                            if (activeReviewDiff?.isGitRepo && resolvedReviewRef) items.push({ label: uiText("查看 Git 工作区差异"),
+                              onSelect: () => openDiffTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath) });
+                            if (!resolvedReviewRef && selectedReviewItem.external && !reviewExternalBlocked) items.push({
+                              label: uiText("打开 / 编辑"), onSelect: () => openExternalFileTab(selectedReviewItem.path)
+                            });
+                            const targetTurnId = reviewTurnId || activeReviewDiff?.turnId;
+                            if (targetTurnId && !reviewLoading && activeReviewDiff?.revertible && !activeReviewDiff.reverted && !reviewReverting) {
+                              items.push({
+                                label: uiText(!reviewTurnId && (selectedReviewItem.turnCount ?? 1) > 1 ? "撤销最近一轮" : "撤销"),
+                                danger: true,
+                                onSelect: async () => {
+                                  setReviewReverting(true);
+                                  try {
+                                    const result = await executeTurnFileRevert({
                                       sessionKey: snapshot.sessionKey,
                                       turnId: targetTurnId,
-                                      path: capturedItem.path,
-                                      folderId: capturedItem.folderId,
-                                      relPath: capturedItem.relPath,
+                                      path: selectedReviewItem.path,
+                                      folderId: selectedReviewItem.folderId,
+                                      relPath: selectedReviewItem.relPath,
                                       onReverted: () => onTurnFilesReverted?.(),
                                       onNotify
-                                    })
-                                      .then((res) => {
-                                        if (currentReviewKeyRef.current === clickKey && (!res || res.revertedPaths.length === 0)) {
-                                          void loadReviewDiff(capturedItem, capturedTurnId);
-                                        }
-                                      })
-                                      .finally(() => setReviewReverting(false));
-                                  }}
-                                >
-                                  <UndoIcon size={12} />{" "}
-                                  {reviewReverting
-                                    ? uiText("撤销中…")
-                                    : isMultiTurnSessionRevert
-                                      ? uiText("撤销最近一轮")
-                                      : uiText("撤销")}
-                                </button>
-                              );
-                            })()
-                          ) : null}
-                        </div>
+                                    });
+                                    if (currentReviewKeyRef.current === currentReviewKey && (!result || result.revertedPaths.length === 0)) {
+                                      void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                                    }
+                                  } finally {
+                                    setReviewReverting(false);
+                                  }
+                                }
+                              });
+                            }
+                            return items;
+                          }} />
+                        ) : null}
                       </div>
 
+                      <div class={`wb-review-body${reviewFilesOpen ? " has-file-list" : ""}`}>
+                      <aside id={reviewFilesId} ref={reviewFilesPanel} class="wb-review-file-panel"
+                        aria-label={uiText("已改动文件列表")} hidden={!reviewFilesOpen} onKeyDown={event => {
+                          if (event.key !== "Escape") return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closeReviewFiles();
+                        }}>
+                        {reviewFilesOpen ? <>
+                          <div class="wb-review-scope-head">
+                            <span class="wb-review-scope-title">
+                              {uiText(reviewTurnId ? "本轮审查 · {0} 个文件" : "本会话改动 · {0} 个文件", reviewList.length)}
+                            </span>
+                            {reviewTotals.hasStats ? <span class="file-totals">
+                              <b>+{reviewTotals.totalAdded}</b> <i>-{reviewTotals.totalRemoved}</i>
+                            </span> : null}
+                          </div>
+                          <input
+                            ref={reviewFilesSearch}
+                            class="wb-review-file-filter"
+                            type="search"
+                            value={reviewFileFilter}
+                            placeholder={uiText("筛选变更文件…")}
+                            aria-label={uiText("筛选变更文件…")}
+                            onInput={event => setReviewFileFilter(event.currentTarget.value)}
+                          />
+                          <div class="wb-review-filelist">
+                            {filteredReviewFiles.map(item => {
+                              const { fileName, dirPath } = splitDisplayPath(item.path);
+                              const tag = fileTypeTag(item.path);
+                              const isActive = item.path === selectedReviewItem.path;
+                              const status = item.reverted || item.kind !== "edited" ? turnFileStatusBadge(item.kind, item.reverted) : null;
+                              return <button
+                                key={item.path}
+                                type="button"
+                                aria-current={isActive ? "true" : undefined}
+                                class={`wb-review-file-row${isActive ? " is-active" : ""}${item.reverted ? " is-reverted" : ""}`}
+                                aria-label={item.path}
+                                data-tooltip={item.path}
+                                onClick={() => {
+                                  setSelectedReviewPath(item.path);
+                                  if (reviewFilesPanel.current && getComputedStyle(reviewFilesPanel.current).getPropertyValue("--review-list-docked").trim() !== "1") {
+                                    closeReviewFiles();
+                                  }
+                                }}
+                              >
+                                <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
+                                <span class="wb-review-file-name">{fileName}</span>
+                                {dirPath ? <span class="wb-review-file-dir">{dirPath}</span> : null}
+                                {item.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
+                                {status ? <span class={`file-badge ${status.cls}`}>{uiText(status.label)}</span> : null}
+                                {!item.statsUnavailable && !item.isBinary && !item.tooLarge ? (
+                                  <span class="file-totals"><b>+{item.added}</b> <i>-{item.removed}</i></span>
+                                ) : null}
+                              </button>;
+                            })}
+                            {filteredReviewFiles.length === 0
+                              ? <div class="wb-empty-note wb-review-filter-empty" role="status">{uiText("没有匹配的文件")}</div> : null}
+                          </div>
+                        </> : null}
+                      </aside>
+
+                      <div class="wb-review-content">
                       {reviewLoading ? (
                         <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
                       ) : reviewExternalBlocked && selectedReviewItem ? (
@@ -2611,16 +2638,10 @@ export function WorkbenchPane({
                           diff={activeReviewDiff}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
-                          onLoadContextSlice={
-                            project && resolvedReviewRef
-                              ? (sLine, eLine) =>
-                                  fetchProjectFileSlice(project.projectId, resolvedReviewRef.folderId, resolvedReviewRef.relPath, sLine, eLine)
-                                    .then((res) => res.lines)
-                                    .catch(() => null)
-                              : undefined
-                          }
                         />
                       ) : null}
+                      </div>
+                      </div>
                     </>
                   ) : null}
                 </div>

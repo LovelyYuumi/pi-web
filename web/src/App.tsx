@@ -657,21 +657,53 @@ export function App() {
 
   const [pageFullscreen, setPageFullscreen] = useState(() => document.fullscreenElement === document.documentElement);
   useEffect(() => {
-    const syncFullscreen = () => setPageFullscreen(document.fullscreenElement === document.documentElement);
+    const syncFullscreen = () => {
+      const active = document.fullscreenElement === document.documentElement;
+      setPageFullscreen(active);
+      if (!active) {
+        const kb = (navigator as Navigator & { keyboard?: { unlock?: () => void } }).keyboard;
+        try {
+          kb?.unlock?.();
+        } catch {
+          // Ignore unsupported or already-unlocked keyboard lock state.
+        }
+      }
+    };
     document.addEventListener("fullscreenchange", syncFullscreen);
     syncFullscreen();
-    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreen);
+      const kb = (navigator as Navigator & { keyboard?: { unlock?: () => void } }).keyboard;
+      try {
+        kb?.unlock?.();
+      } catch {
+        // Ignore cleanup errors.
+      }
+    };
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
     const root = document.documentElement;
+    const kb = (navigator as Navigator & {
+      keyboard?: { lock?: (keyCodes?: string[]) => Promise<void>; unlock?: () => void };
+    }).keyboard;
     try {
       if (document.fullscreenElement === root) {
+        try {
+          kb?.unlock?.();
+        } catch {
+          // Ignore keyboard unlock error before exiting fullscreen.
+        }
         await document.exitFullscreen();
         return;
       }
       if (document.fullscreenEnabled && typeof root.requestFullscreen === "function") {
         await root.requestFullscreen({ navigationUI: "hide" });
+        // Prevent single-tap Escape from accidentally exiting fullscreen in Chromium browsers
+        // (Escape continues to close modals/popovers/terminal modes; Option+Cmd+Enter exits cleanly).
+        if (typeof kb?.lock === "function") {
+          await kb.lock(["Escape"]).catch(() => {});
+        }
         return;
       }
     } catch {
@@ -1495,7 +1527,11 @@ export function App() {
           return;
         }
         sessionView.applyEvent(msg);
-        if (msg.type === "state_patch" && msg.patch.isStreaming === false && currentProjectId) {
+        if (
+          msg.type === "state_patch" &&
+          (msg.patch.isStreaming === false || msg.patch.sessionName !== undefined) &&
+          currentProjectId
+        ) {
           void refreshSessionsList(currentProjectId);
         } else if (msg.type === "extension_ui") {
           if (msg.action === "notify") {

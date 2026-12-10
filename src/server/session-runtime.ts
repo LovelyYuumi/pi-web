@@ -117,6 +117,7 @@ import {
 } from "./turn-file-store.js";
 import { FileConflictError, ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
+import { generateAutoSessionTitle } from "../pi/session-title.js";
 import {
   classifyAcpPermissionDialog,
   isAcpProviderId,
@@ -293,6 +294,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   >();
   private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
   private defaultPermissionMode: SessionPermissionMode = "standard";
+  private autoTitleAttempted = false;
+  private manualSessionNameSet = false;
+  private autoTitleController: AbortController | null = null;
 
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
@@ -1629,6 +1633,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         type: "task_finished", sessionKey: this.sessionKey, sessionId: this.sessionId, projectId: this.projectId,
         projectName: this.projectName, finishedAt: finished.completedAt, outcome: finished.status
       });
+      if (type === "agent_settled" && finished.status === "completed") {
+        this.maybeScheduleAutoSessionTitle(finished);
+      }
     }
     if (type === "agent_settled" && !event.aborted && !finished) {
       this.dispatchNextFollowUp();
@@ -3054,6 +3061,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   async setSessionName(name: string): Promise<void> {
     this.touch();
+    this.manualSessionNameSet = true;
+    this.autoTitleAttempted = true;
+    this.autoTitleController?.abort();
+    this.autoTitleController = null;
     await this.ensureStarted();
     await this.rpc!.sendCommand({ type: "set_session_name", name });
     this.sessionName = name.trim();
@@ -3063,6 +3074,73 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       seq: this.nextSeq(),
       patch: { sessionName: this.sessionName }
     });
+  }
+
+  private maybeScheduleAutoSessionTitle(finishedTurn: Turn): void {
+    if (this.autoTitleAttempted || this.manualSessionNameSet || this.sessionName?.trim()) return;
+    if (this.options.offline || this.disposed || this.stopPromise) return;
+
+    const substantiveTurns = this.aggregator
+      .getTurns()
+      .filter((t) => !t.userMessage.kind || t.userMessage.kind === "user");
+    if (substantiveTurns.length !== 1 || substantiveTurns[0]?.id !== finishedTurn.id) return;
+
+    let userPrompt = finishedTurn.userMessage.text.trim();
+    if (!userPrompt) return;
+    if (userPrompt.startsWith("/")) {
+      const stripped = userPrompt.replace(/^\/(?:plan|goal|grill-me|review|generate-image)\b\s*/i, "").trim();
+      if (!stripped || stripped === userPrompt) return;
+      userPrompt = stripped;
+    }
+
+    const activeModel = this.model;
+    if (!activeModel?.provider || !activeModel?.id || !supportsPiToolGuard(activeModel.provider)) {
+      return;
+    }
+
+    this.autoTitleAttempted = true;
+    const controller = new AbortController();
+    this.autoTitleController = controller;
+
+    void generateAutoSessionTitle({
+      piBin: this.options.piBin,
+      cwd: this.cwd,
+      agentDir: this.options.agentDir,
+      userMessage: userPrompt,
+      assistantReply: finishedTurn.assistantText,
+      model: { provider: activeModel.provider, modelId: activeModel.id },
+      signal: controller.signal
+    })
+      .then(async (title) => {
+        if (this.autoTitleController === controller) {
+          this.autoTitleController = null;
+        }
+        if (
+          !title ||
+          controller.signal.aborted ||
+          this.disposed ||
+          this.stopPromise ||
+          this.manualSessionNameSet ||
+          this.sessionName?.trim() ||
+          !this.rpc?.isAlive
+        ) {
+          return;
+        }
+        await this.rpc.sendCommand({ type: "set_session_name", name: title }, 6000);
+        if (this.manualSessionNameSet || this.sessionName?.trim() || this.disposed) return;
+        this.sessionName = title;
+        this.emitWs({
+          type: "state_patch",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          patch: { sessionName: this.sessionName }
+        });
+      })
+      .catch(() => {
+        if (this.autoTitleController === controller) {
+          this.autoTitleController = null;
+        }
+      });
   }
 
   async compact(customInstructions?: string): Promise<void> {
@@ -3964,6 +4042,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.processState = reason;
     }
     if (this.stopPromise) return this.stopPromise;
+    this.autoTitleController?.abort();
+    this.autoTitleController = null;
     this.tuiTerminalId = undefined;
     this.clearAllDialogs();
     this.treeNavInFlight = false;

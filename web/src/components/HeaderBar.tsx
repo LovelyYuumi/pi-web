@@ -91,24 +91,61 @@ export function HeaderBar({
   onExportRaw
 }: HeaderBarProps) {
   const [editingName, setEditingName] = useState(false);
-  const [draftName, setDraftName] = useState(snapshot.sessionName || "");
+  const [draftName, setDraftName] = useState(snapshot.sessionName || fallbackSessionTitle || "");
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const titleRef = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const cancelEditRef = useRef(false);
   const moreWrapRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const closeMoreMenu = useCallback(() => setMoreMenuOpen(false), []);
 
+  const editableSessionTitle = snapshot.sessionName || fallbackSessionTitle || "";
+
   useEffect(() => {
-    setDraftName(snapshot.sessionName || "");
+    setDraftName(editableSessionTitle);
+    setEditingName(false);
     setMoreMenuOpen(false);
-  }, [snapshot.sessionName, snapshot.sessionKey]);
+  }, [snapshot.sessionKey]);
+
+  useEffect(() => {
+    if (!editingName) {
+      setDraftName(editableSessionTitle);
+    }
+  }, [editableSessionTitle, editingName]);
+
+  useEffect(() => {
+    if (!editingName) return;
+    const input = nameInputRef.current;
+    if (!input) return;
+    input.focus();
+    const end = input.value.length;
+    try {
+      input.setSelectionRange(end, end);
+    } catch {
+      // Ignore selection range errors on unsupported input environments.
+    }
+  }, [editingName]);
 
   useMenuNavigation(moreMenuOpen, closeMoreMenu, moreWrapRef, moreTriggerRef);
 
   const commitName = async (value: string) => {
+    const cancelled = cancelEditRef.current;
+    cancelEditRef.current = false;
     setEditingName(false);
+    if (cancelled) {
+      setDraftName(editableSessionTitle);
+      return;
+    }
     const trimmed = value.trim();
-    if (!trimmed || trimmed === (snapshot.sessionName || "")) return;
+    if (!trimmed || trimmed === (snapshot.sessionName || "")) {
+      setDraftName(editableSessionTitle);
+      return;
+    }
+    if (!snapshot.sessionName && fallbackSessionTitle && trimmed === fallbackSessionTitle.trim()) {
+      setDraftName(editableSessionTitle);
+      return;
+    }
     await onRenameSession(trimmed);
   };
 
@@ -181,6 +218,7 @@ export function HeaderBar({
 
           {editingName ? (
             <input
+              ref={nameInputRef}
               class="session-name-input"
               value={draftName}
               placeholder={uiText("输入会话名称")}
@@ -191,7 +229,9 @@ export function HeaderBar({
                 if (e.isComposing || e.keyCode === 229) return;
                 if (e.key !== "Enter" && e.key !== "Escape") return;
                 e.preventDefault();
-                if (e.key === "Escape") e.currentTarget.value = snapshot.sessionName || "";
+                if (e.key === "Escape") {
+                  cancelEditRef.current = true;
+                }
                 e.currentTarget.blur();
                 requestAnimationFrame(() => titleRef.current?.focus());
               }}
@@ -203,7 +243,8 @@ export function HeaderBar({
               class="session-title-btn"
               ref={titleRef}
               onClick={() => {
-                setDraftName(snapshot.sessionName || "");
+                cancelEditRef.current = false;
+                setDraftName(editableSessionTitle);
                 setEditingName(true);
               }}
               data-tooltip={sessionTitleTooltip}

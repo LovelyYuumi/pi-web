@@ -12,6 +12,7 @@ import {
 import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg } from "../../extensions/turn-file-tracker.mjs";
 import { isPathInsideDir } from "../platform/paths.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
+import { perfStart } from "./perf-log.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
@@ -269,8 +270,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private subagentCleanup: Promise<void> | null = null;
   private disposed = false;
   private revertInFlight = false;
+  private mutatingRpcCount = 0;
   private pendingReloadAfterIdle = false;
+  private pendingConfigReload = false;
   private loadedConfigSig = "";
+  private loadedModelsSig = "";
   private tuiTerminalId: string | undefined;
   lastActivityAt = Date.now();
 
@@ -319,7 +323,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   get canMoveSession(): boolean {
-    return !this.isBusy && !this.startPromise && !this.stopPromise && !this.inFlightRequests.size;
+    return !this.isBusy && !this.mutatingRpcCount && !this.startPromise && !this.stopPromise && !this.inFlightRequests.size;
   }
 
   get isUnusedDraft(): boolean {
@@ -598,7 +602,28 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.stats = statsRes.value;
     }
     this.enabledModels = readPiModelSettings(this.options.agentDir).enabledModels;
+    this.loadedModelsSig = this.computeDiskModelsSignature();
     this.loadedConfigSig = this.computeDiskConfigSignature();
+    this.pendingConfigReload = false;
+  }
+
+  private computeDiskModelsSignature(): string {
+    const agentDir = resolveAgentDir(this.options.agentDir);
+    const paths = [
+      join(agentDir, "models.json"),
+      join(agentDir, "auth.json"),
+      join(agentDir, "pi-studio", "context-window.json")
+    ];
+    return paths
+      .map((p) => {
+        try {
+          const st = statSync(p);
+          return `${st.mtimeMs}:${st.size}`;
+        } catch {
+          return "0";
+        }
+      })
+      .join("|");
   }
 
   private computeDiskConfigSignature(): string {
@@ -622,8 +647,24 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       .join("|");
   }
 
+  /**
+   * True only when files that affect Pi's available model catalog or context windows changed
+   * on disk. Generic settings.json edits (enabledModels, defaultModel, TUI options, etc.)
+   * must not trigger a full Pi process restart just to read available models.
+   */
+  hasStaleModelsSignature(): boolean {
+    return this.processState === "ready" && this.loadedModelsSig !== this.computeDiskModelsSignature();
+  }
+
   hasStaleConfigSignature(): boolean {
-    return this.processState === "ready" && this.loadedConfigSig !== this.computeDiskConfigSignature();
+    return (
+      this.processState === "ready" &&
+      (this.pendingConfigReload || this.loadedConfigSig !== this.computeDiskConfigSignature())
+    );
+  }
+
+  get hasPendingConfigReload(): boolean {
+    return this.pendingConfigReload;
   }
 
   private applyRpcState(state: Record<string, unknown>): void {
@@ -1940,6 +1981,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private async executeSendPrompt(params: PromptRequest, steerRun?: number): Promise<{ disposition: string }> {
+    if (this.pendingConfigReload && this.processState === "ready" && !this.isBusy && !this.startPromise && !this.stopPromise) {
+      await this.reloadForConfigChange({ allowDuringInFlight: true });
+    }
     await this.ensureStarted();
     const rpc = this.rpc!;
     const description = imageCommandPrompt(params.message);
@@ -2588,65 +2632,73 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   async setModel(provider: string, modelId: string): Promise<SafeModelInfo> {
     this.touch();
-    await this.ensureStarted();
-    this.assertModelPolicy({ provider, id: modelId });
-    const currentProvider = this.model?.provider?.trim().toLowerCase();
-    const nextProvider = provider.trim().toLowerCase();
-    // ACP permission dialogs are attributed to the current provider. Keep that provider
-    // stable until the active turn and its tool approvals have settled.
-    if (currentProvider !== nextProvider && (isAcpProviderId(currentProvider) || isAcpProviderId(nextProvider)) &&
-        (this.isBusy || this.inFlightRequests.size > 0)) {
-      throw new Error("涉及 ACP 的跨供应商模型切换需等到当前回合结束。");
+    if (this.pendingConfigReload && this.processState === "ready" && this.canMoveSession) {
+      await this.reloadForConfigChange();
     }
-    if (!supportsPiToolGuard(provider) && this.isToolGuardEnforced()) {
-      throw new Error(
-        `当前模型供应商「${provider}」不支持 Pi 工具拦截守卫，请先将权限模式切换为「标准（standard）」或退出只读/规划模式后再切换。`
-      );
-    }
-    const raw = await this.rpc!.sendCommand<RawPiModel>({ type: "set_model", provider, modelId });
-    this.model = sanitizeModelInfo(raw);
-    const levelsRes = await this.rpc!.sendCommand<{ levels?: ThinkingLevel[] }>({
-      type: "get_available_thinking_levels"
-    });
-    if (Array.isArray(levelsRes?.levels)) {
-      this.availableThinkingLevels = levelsRes.levels;
-    }
-    const [state, stats] = await Promise.all([
-      this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
-      this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" }).catch(() => undefined)
-    ]);
-    // Do NOT overwrite live `isStreaming`/`isCompacting` via applyRpcState while a run may be settling concurrently.
-    if (state) {
-      if (typeof state.sessionId === "string") this.sessionId = state.sessionId;
-      if (typeof state.sessionFile === "string") this.sessionFile = state.sessionFile;
-      if (typeof state.sessionName === "string") this.sessionName = state.sessionName;
-      if (state.model && typeof state.model === "object") {
-        this.model = sanitizeModelInfo(state.model as RawPiModel);
+    this.mutatingRpcCount++;
+    try {
+      await this.ensureStarted();
+      this.assertModelPolicy({ provider, id: modelId });
+      const currentProvider = this.model?.provider?.trim().toLowerCase();
+      const nextProvider = provider.trim().toLowerCase();
+      // ACP permission dialogs are attributed to the current provider. Keep that provider
+      // stable until the active turn and its tool approvals have settled.
+      if (currentProvider !== nextProvider && (isAcpProviderId(currentProvider) || isAcpProviderId(nextProvider)) &&
+          (this.isBusy || this.inFlightRequests.size > 0)) {
+        throw new Error("涉及 ACP 的跨供应商模型切换需等到当前回合结束。");
       }
-      if (typeof state.thinkingLevel === "string") {
-        this.thinkingLevel = state.thinkingLevel as ThinkingLevel;
+      if (!supportsPiToolGuard(provider) && this.isToolGuardEnforced()) {
+        throw new Error(
+          `当前模型供应商「${provider}」不支持 Pi 工具拦截守卫，请先将权限模式切换为「标准（standard）」或退出只读/规划模式后再切换。`
+        );
       }
-    }
-    if (stats) this.stats = stats;
-    this.emitWs({
-      type: "state_patch",
-      sessionKey: this.sessionKey,
-      seq: this.nextSeq(),
-      patch: {
-        model: this.model,
-        thinkingLevel: this.thinkingLevel,
-        availableThinkingLevels: this.availableThinkingLevels,
-        stats: this.stats
+      const raw = await this.rpc!.sendCommand<RawPiModel>({ type: "set_model", provider, modelId });
+      this.model = sanitizeModelInfo(raw);
+      const levelsRes = await this.rpc!.sendCommand<{ levels?: ThinkingLevel[] }>({
+        type: "get_available_thinking_levels"
+      });
+      if (Array.isArray(levelsRes?.levels)) {
+        this.availableThinkingLevels = levelsRes.levels;
       }
-    });
-    if (this.model && !supportsPiToolGuard(this.model.provider) && this.isReadOnlyEnforced()) {
-      this.pushNotification(
-        `当前模型供应商「${this.model.provider}」不支持 Pi 只读工具守卫，建议退出 /plan 或切回原生 Pi 模型。`,
-        "warning"
-      );
+      const [state, stats] = await Promise.all([
+        this.rpc!.sendCommand<Record<string, unknown>>({ type: "get_state" }),
+        this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" }).catch(() => undefined)
+      ]);
+      // Do NOT overwrite live `isStreaming`/`isCompacting` via applyRpcState while a run may be settling concurrently.
+      if (state) {
+        if (typeof state.sessionId === "string") this.sessionId = state.sessionId;
+        if (typeof state.sessionFile === "string") this.sessionFile = state.sessionFile;
+        if (typeof state.sessionName === "string") this.sessionName = state.sessionName;
+        if (state.model && typeof state.model === "object") {
+          this.model = sanitizeModelInfo(state.model as RawPiModel);
+        }
+        if (typeof state.thinkingLevel === "string") {
+          this.thinkingLevel = state.thinkingLevel as ThinkingLevel;
+        }
+      }
+      if (stats) this.stats = stats;
+      this.emitWs({
+        type: "state_patch",
+        sessionKey: this.sessionKey,
+        seq: this.nextSeq(),
+        patch: {
+          model: this.model,
+          thinkingLevel: this.thinkingLevel,
+          availableThinkingLevels: this.availableThinkingLevels,
+          stats: this.stats
+        }
+      });
+      if (this.model && !supportsPiToolGuard(this.model.provider) && this.isReadOnlyEnforced()) {
+        this.pushNotification(
+          `当前模型供应商「${this.model.provider}」不支持 Pi 只读工具守卫，建议退出 /plan 或切回原生 Pi 模型。`,
+          "warning"
+        );
+      }
+      if (!this.model) throw new Error("切换模型失败");
+      return this.model;
+    } finally {
+      this.mutatingRpcCount = Math.max(0, this.mutatingRpcCount - 1);
     }
-    if (!this.model) throw new Error("切换模型失败");
-    return this.model;
   }
 
   private isPlanModeActive(): boolean {
@@ -2879,19 +2931,79 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   /**
-   * Smoothly reload an idle Pi process when auth/custom provider configs change.
-   * Never interrupts active streaming or waiting dialog tasks; defers until settled.
+   * Apply settings that Pi RPC supports live in memory without restarting the Pi process.
    */
-  async reloadForConfigChange(): Promise<"reloaded" | "deferred" | "skipped"> {
+  async applyLiveSettingsPatch(patch: {
+    steeringMode?: "all" | "one-at-a-time";
+    followUpMode?: "all" | "one-at-a-time";
+    autoCompaction?: boolean;
+    autoRetry?: boolean;
+  }): Promise<void> {
+    if (this.disposed || this.processState !== "ready" || !this.rpc?.isAlive) return;
+    const cmds: Array<Record<string, unknown>> = [];
+    if (patch.steeringMode) cmds.push({ type: "set_steering_mode", mode: patch.steeringMode });
+    if (patch.followUpMode) cmds.push({ type: "set_follow_up_mode", mode: patch.followUpMode });
+    if (typeof patch.autoCompaction === "boolean") cmds.push({ type: "set_auto_compaction", enabled: patch.autoCompaction });
+    if (typeof patch.autoRetry === "boolean") cmds.push({ type: "set_auto_retry", enabled: patch.autoRetry });
+    if (cmds.length === 0) return;
+    await Promise.allSettled(cmds.map((cmd) => this.rpc!.sendCommand(cmd, 3000)));
+  }
+
+  /**
+   * Apply updated global default context window to in-memory models snapshot without restarting Pi.
+   */
+  refreshCachedContextWindow(agentDirOverride?: string): void {
+    if (this.disposed || this.availableModels.length === 0) return;
+    this.availableModels = applyGlobalDefaultContextWindowToModels(
+      this.availableModels,
+      agentDirOverride ?? this.options.agentDir
+    );
+    this.emit("broadcast", {
+      type: "state_patch",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      patch: { availableModels: [...this.availableModels] }
+    });
+  }
+
+  /**
+   * Mark this runtime to reload lazily on its next user interaction (prompt/model switch)
+   * instead of killing and cold-starting the Pi subprocess during config saves.
+   */
+  markConfigReloadNeeded(): "deferred" | "skipped" {
     if (this.disposed || this.processState !== "ready") {
       return "skipped";
     }
+    this.options.trustNotice = inspectProjectTrust(this.cwd, this.options.agentDir);
     if (!this.canMoveSession) {
       this.pendingReloadAfterIdle = true;
       if (this.snapDir) this.writeSubagentRoleSummary(this.snapDir);
       return "deferred";
     }
+    this.pendingConfigReload = true;
+    if (this.snapDir) this.writeSubagentRoleSummary(this.snapDir);
+    return "deferred";
+  }
+
+  /**
+   * Smoothly reload an idle Pi process when auth/custom provider configs change.
+   * Never interrupts active streaming or waiting dialog tasks; defers until settled.
+   */
+  async reloadForConfigChange(options?: { allowDuringInFlight?: boolean }): Promise<"reloaded" | "deferred" | "skipped"> {
+    if (this.disposed || this.processState !== "ready") {
+      return "skipped";
+    }
+    const canReloadNow = options?.allowDuringInFlight
+      ? !this.isBusy && !this.startPromise && !this.stopPromise
+      : this.canMoveSession;
+    if (!canReloadNow) {
+      this.pendingReloadAfterIdle = true;
+      if (this.snapDir) this.writeSubagentRoleSummary(this.snapDir);
+      return "deferred";
+    }
+    const endPerf = perfStart("session-runtime", `reload(${this.sessionKey})`, 0);
     this.pendingReloadAfterIdle = false;
+    this.pendingConfigReload = false;
     this.options.trustNotice = inspectProjectTrust(this.cwd, this.options.agentDir);
     const prevModel = this.model;
     const prevThinking = this.thinkingLevel;
@@ -2913,6 +3025,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         await this.setThinkingLevel(prevThinking).catch(() => {});
       }
     }
+    endPerf();
     return "reloaded";
   }
 

@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inspectProjectTrust, resolvePiSessionDir } from "../pi/discovery.js";
+import { inspectProjectTrust, resolveAgentDir, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
+import { perfStart } from "./perf-log.js";
 import { applyGlobalDefaultContextWindowToModels } from "../pi/settings-store.js";
 import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
 import { readSessionFileRawMarkdown } from "../pi/session-export.js";
@@ -114,6 +115,8 @@ export class RuntimeManager {
   );
   private idleTimer: NodeJS.Timeout | null = null;
   private draftCounter = 0;
+  private modelsSnapshotCache: { sig: string; models: SafeModelInfo[]; cachedAt: number } | null = null;
+  private modelsProbeInFlight: Promise<SafeModelInfo[]> | null = null;
   private readonly sessionUiState: SessionUiStateStore;
   readonly worktreeStore: WorktreeStore;
   readonly worktreesBaseDir: string;
@@ -1597,7 +1600,66 @@ export class RuntimeManager {
     }
   }
 
-  async refreshAfterAuthOrModelsChange(): Promise<{ reloaded: number; deferred: number }> {
+  /**
+   * Apply live Pi RPC settings (steeringMode, followUpMode, autoCompaction, autoRetry)
+   * directly to ready runtimes without restarting any Pi subprocess.
+   */
+  async applyLiveSettingsPatch(patch: {
+    steeringMode?: "all" | "one-at-a-time";
+    followUpMode?: "all" | "one-at-a-time";
+    autoCompaction?: boolean;
+    autoRetry?: boolean;
+  }): Promise<void> {
+    const tasks: Array<Promise<void>> = [];
+    for (const rt of this.runtimes.values()) {
+      if (rt.currentProcessState === "ready") {
+        tasks.push(rt.applyLiveSettingsPatch(patch));
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
+  /** Re-apply updated global defaultContextWindow to cached snapshots without restarting Pi. */
+  refreshCachedContextWindow(): void {
+    this.invalidateModelsSnapshotCache();
+    for (const rt of this.runtimes.values()) {
+      if (rt.currentProcessState === "stopped" || rt.currentProcessState === "reclaimed") continue;
+      rt.refreshCachedContextWindow(this.options.agentDirOverride);
+    }
+  }
+
+  invalidateModelsSnapshotCache(): void {
+    this.modelsSnapshotCache = null;
+  }
+
+  private computeModelsDiskSignature(): string {
+    const agentDir = resolveAgentDir(this.options.agentDirOverride);
+    return [
+      join(agentDir, "models.json"),
+      join(agentDir, "auth.json"),
+      join(agentDir, "pi-studio", "context-window.json")
+    ]
+      .map((p) => {
+        try {
+          const st = statSync(p);
+          return `${st.mtimeMs}:${st.size}`;
+        } catch {
+          return "0";
+        }
+      })
+      .join("|");
+  }
+
+  async refreshAfterAuthOrModelsChange(options?: {
+    mode?: "lazy" | "active-only" | "eager";
+    invalidateModels?: boolean;
+  }): Promise<{ reloaded: number; deferred: number }> {
+    const mode = options?.mode ?? "active-only";
+    if (options?.invalidateModels !== false) {
+      this.invalidateModelsSnapshotCache();
+    }
     for (const record of this.projects.values()) {
       for (const fr of record.folderRecords.values()) {
         fr.folder.trustNotice = inspectProjectTrust(fr.folder.path, this.options.agentDirOverride);
@@ -1606,7 +1668,43 @@ export class RuntimeManager {
     }
     let reloaded = 0;
     let deferred = 0;
-    const tasks = Array.from(this.runtimes.values()).map(async (rt) => {
+    const allRuntimes = Array.from(this.runtimes.values());
+    if (allRuntimes.length === 0) return { reloaded: 0, deferred: 0 };
+
+    if (mode === "lazy") {
+      for (const rt of allRuntimes) {
+        const outcome = rt.markConfigReloadNeeded();
+        if (outcome === "deferred") deferred++;
+      }
+      return { reloaded, deferred };
+    }
+
+    if (mode === "active-only") {
+      const mostRecentReady = allRuntimes
+        .filter((rt) => rt.currentProcessState === "ready")
+        .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
+      const tasks: Array<Promise<void>> = [];
+      for (const rt of allRuntimes) {
+        if (mostRecentReady && rt === mostRecentReady) {
+          tasks.push(
+            rt
+              .reloadForConfigChange()
+              .catch(() => "skipped" as const)
+              .then((outcome) => {
+                if (outcome === "reloaded") reloaded++;
+                else if (outcome === "deferred") deferred++;
+              })
+          );
+        } else {
+          const outcome = rt.markConfigReloadNeeded();
+          if (outcome === "deferred") deferred++;
+        }
+      }
+      await Promise.allSettled(tasks);
+      return { reloaded, deferred };
+    }
+
+    const tasks = allRuntimes.map(async (rt) => {
       const outcome = await rt.reloadForConfigChange().catch(() => "skipped" as const);
       if (outcome === "reloaded") reloaded++;
       else if (outcome === "deferred") deferred++;
@@ -1622,39 +1720,78 @@ export class RuntimeManager {
       .sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
 
     if (activeRt) {
-      if (!forceRefresh && !activeRt.hasStaleConfigSignature()) {
+      if (!forceRefresh && !activeRt.hasStaleModelsSignature()) {
         return activeRt.getSnapshot().availableModels;
       }
       if (activeRt.canMoveSession) {
         const outcome = await activeRt.reloadForConfigChange().catch(() => "skipped" as const);
         if (outcome === "reloaded") {
-          return activeRt.getSnapshot().availableModels;
+          const models = activeRt.getSnapshot().availableModels;
+          this.modelsSnapshotCache = {
+            sig: this.computeModelsDiskSignature(),
+            models,
+            cachedAt: Date.now()
+          };
+          return models;
         }
       }
     }
 
-    const firstProj = this.getProjects()[0];
-    const probeCwd = firstProj?.cwd || process.cwd();
-    const rpc = new PiRpcProcess({
-      piBin: this.options.piBin,
-      cwd: probeCwd,
-      sessionDir: this.options.sessionDirOverride,
-      agentDir: this.options.agentDirOverride,
-      offline: this.options.offline,
-      approveMode: this.options.approveMode
-    });
-    try {
-      await rpc.start();
-      const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
-      const models = Array.isArray(res?.models)
-        ? res.models.filter(allowsStudioModel).map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
-        : [];
-      return applyGlobalDefaultContextWindowToModels(models, this.options.agentDirOverride);
-    } catch {
-      return [];
-    } finally {
-      await rpc.shutdown(1000).catch(() => {});
+    const sig = this.computeModelsDiskSignature();
+    if (
+      !forceRefresh &&
+      this.modelsSnapshotCache &&
+      this.modelsSnapshotCache.sig === sig &&
+      Date.now() - this.modelsSnapshotCache.cachedAt < 60_000
+    ) {
+      return this.modelsSnapshotCache.models;
     }
+
+    if (!forceRefresh && this.modelsProbeInFlight) {
+      return this.modelsProbeInFlight;
+    }
+
+    const probeTask = (async (): Promise<SafeModelInfo[]> => {
+      const endPerf = perfStart("runtime-manager", "probeAvailableModels");
+      const firstProj = this.getProjects()[0];
+      const probeCwd = firstProj?.cwd || process.cwd();
+      const rpc = new PiRpcProcess({
+        piBin: this.options.piBin,
+        cwd: probeCwd,
+        sessionDir: this.options.sessionDirOverride,
+        agentDir: this.options.agentDirOverride,
+        extraArgs: ["--no-session", "--no-mcp", "--no-skills", "--no-prompt-templates"],
+        offline: this.options.offline,
+        approveMode: this.options.approveMode
+      });
+      try {
+        await rpc.start();
+        const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
+        const models = Array.isArray(res?.models)
+          ? res.models.filter(allowsStudioModel).map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
+          : [];
+        const withContext = applyGlobalDefaultContextWindowToModels(models, this.options.agentDirOverride);
+        this.modelsSnapshotCache = {
+          sig: this.computeModelsDiskSignature(),
+          models: withContext,
+          cachedAt: Date.now()
+        };
+        endPerf(`count=${withContext.length}`);
+        return withContext;
+      } catch {
+        endPerf("failed");
+        return [];
+      } finally {
+        await rpc.shutdown(1000).catch(() => {});
+      }
+    })().finally(() => {
+      if (this.modelsProbeInFlight === probeTask) {
+        this.modelsProbeInFlight = null;
+      }
+    });
+
+    this.modelsProbeInFlight = probeTask;
+    return probeTask;
   }
 
   async reclaimIdleRuntimes(now = Date.now()): Promise<string[]> {

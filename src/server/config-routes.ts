@@ -60,13 +60,112 @@ function resolveProjectCwd(runtimes: RuntimeManager, projectId: unknown): string
   return proj.cwd;
 }
 
+const NO_RELOAD_SETTINGS_KEYS = new Set([
+  "theme",
+  "hideThinkingBlock",
+  "quietStartup",
+  "collapseChangelog",
+  "doubleEscapeAction",
+  "treeFilterMode",
+  "editorPaddingX",
+  "autocompleteMaxVisible",
+  "showHardwareCursor",
+  "clearOnShrink",
+  "enabledModels",
+  "defaultProvider",
+  "defaultModel",
+  "defaultThinkingLevel",
+  "terminal",
+  "markdown",
+  "notices",
+  "warnings",
+  "lastChangelogVersion",
+  "extensionChangelogVersions",
+  "enableAnalytics",
+  "trackingId",
+  "deviceId"
+]);
+
+const MODEL_AFFECTING_RESOURCES = new Set(["models", "auth", "packages"]);
+
+export interface ClassifiedSettingsImpact {
+  requiresReload: boolean;
+  livePatch: {
+    steeringMode?: "all" | "one-at-a-time";
+    followUpMode?: "all" | "one-at-a-time";
+    autoCompaction?: boolean;
+    autoRetry?: boolean;
+  };
+}
+
+/**
+ * Classify a settings.json patch into:
+ * - L0 (UI/TUI/startup defaults): no runtime reload needed
+ * - L1 (live RPC-supported flags): push via 1ms Pi RPC without restarting
+ * - L2 (startup/runtime core parameters): mark active sessions for lazy reload
+ */
+export function classifySettingsImpact(
+  patch: Record<string, unknown>,
+  resetKeys?: string[]
+): ClassifiedSettingsImpact {
+  let requiresReload = false;
+  const livePatch: ClassifiedSettingsImpact["livePatch"] = {};
+
+  if (Array.isArray(resetKeys)) {
+    for (const key of resetKeys) {
+      if (!NO_RELOAD_SETTINGS_KEYS.has(key)) {
+        requiresReload = true;
+      }
+    }
+  }
+
+  for (const [key, val] of Object.entries(patch)) {
+    if (key === "$schema" || NO_RELOAD_SETTINGS_KEYS.has(key)) continue;
+
+    if (key === "steeringMode" && (val === "all" || val === "one-at-a-time")) {
+      livePatch.steeringMode = val;
+      continue;
+    }
+    if (key === "followUpMode" && (val === "all" || val === "one-at-a-time")) {
+      livePatch.followUpMode = val;
+      continue;
+    }
+    if (key === "compaction" && val && typeof val === "object" && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const keys = Object.keys(obj);
+      if (keys.length === 1 && keys[0] === "enabled" && typeof obj.enabled === "boolean") {
+        livePatch.autoCompaction = obj.enabled;
+        continue;
+      }
+    }
+    if (key === "retry" && val && typeof val === "object" && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const keys = Object.keys(obj);
+      if (keys.length === 1 && keys[0] === "enabled" && typeof obj.enabled === "boolean") {
+        livePatch.autoRetry = obj.enabled;
+        continue;
+      }
+    }
+
+    requiresReload = true;
+  }
+
+  return { requiresReload, livePatch };
+}
+
 async function notifyAndReload(
   ctx: ConfigRouteContext,
   scope: ConfigScope,
-  resource: string
+  resource: string,
+  options?: { mode?: "lazy" | "active-only" | "eager"; skipReload?: boolean }
 ): Promise<{ reloaded: number; deferred: number }> {
   ctx.markInternalWrite?.(resource);
-  const { reloaded, deferred } = await ctx.runtimes.refreshAfterAuthOrModelsChange();
+  const { reloaded, deferred } = options?.skipReload
+    ? { reloaded: 0, deferred: 0 }
+    : await ctx.runtimes.refreshAfterAuthOrModelsChange({
+        mode: options?.mode ?? "lazy",
+        invalidateModels: MODEL_AFFECTING_RESOURCES.has(resource)
+      });
   ctx.wsServer.broadcast({
     type: "config_updated",
     scope,
@@ -132,6 +231,7 @@ async function dispatchConfigRoute(
     const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
     const patch = (body.patch && typeof body.patch === "object" && !Array.isArray(body.patch) ? body.patch : {}) as Record<string, unknown>;
     const resetKeys = Array.isArray(body.resetKeys) ? body.resetKeys.filter((x): x is string => typeof x === "string") : undefined;
+    ctx.markInternalWrite?.("settings");
     const { payload, trustRequired } = patchScopedSettings({
       scope,
       agentDirOverride,
@@ -141,7 +241,19 @@ async function dispatchConfigRoute(
       piBin: ctx.piBin,
       piVersion: ctx.piVersion
     });
-    const reload = await notifyAndReload(ctx, scope, "settings");
+    const impact = classifySettingsImpact(patch, resetKeys);
+    if (
+      impact.livePatch.steeringMode !== undefined ||
+      impact.livePatch.followUpMode !== undefined ||
+      impact.livePatch.autoCompaction !== undefined ||
+      impact.livePatch.autoRetry !== undefined
+    ) {
+      await ctx.runtimes.applyLiveSettingsPatch(impact.livePatch);
+    }
+    const reload = await notifyAndReload(ctx, scope, "settings", {
+      mode: "lazy",
+      skipReload: !impact.requiresReload
+    });
     ctx.sendJson(res, 200, { ...payload, trustRequired, ...reload });
     return true;
   }

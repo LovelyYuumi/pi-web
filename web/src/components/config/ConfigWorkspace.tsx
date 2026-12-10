@@ -185,16 +185,6 @@ export function ConfigWorkspace({
   }, [activePanel]);
 
   const badgeSeqRef = useRef(0);
-  const [visitedPanels, setVisitedPanels] = useState(() => new Set<ConfigPanelId>([activePanel]));
-
-  useEffect(() => {
-    setVisitedPanels((prev) => {
-      if (prev.has(activePanel)) return prev;
-      const next = new Set(prev);
-      next.add(activePanel);
-      return next;
-    });
-  }, [activePanel]);
 
   const refreshBadges = useCallback(async () => {
     const seq = ++badgeSeqRef.current;
@@ -246,8 +236,10 @@ export function ConfigWorkspace({
     void refreshBadges();
   };
 
+  if (!open) return null;
+
   return (
-    <div class="config-ws-shell config-ws-host" hidden={!open}>
+    <div class="config-ws-shell config-ws-host">
       <div ref={workspaceRef} class="config-workspace" role="region" tabIndex={-1} aria-label={uiText("Pi Studio 配置中心")}>
       <ConfigNav
         activePanel={activePanel}
@@ -292,237 +284,204 @@ export function ConfigWorkspace({
         </header>
 
         <div class="cfg-scroll-body" ref={scrollBodyRef}>
-          {visitedPanels.has(activePanel) || open ? (
-            <PageSaveTarget.Provider value={saveTarget}>
-              <div hidden={activePanel !== "appearance"}>
-                {(activePanel === "appearance" || visitedPanels.has("appearance")) ? (
-                  <AppearancePanel
-                    appearance={appearance}
-                    browserDark={browserDark}
-                    macAppearance={macAppearance}
-                    onChangeAppearance={onChangeAppearance}
-                    onReplaceAppearance={onReplaceAppearance}
-                    onUndoAppearance={onUndoAppearance}
-                  />
-                ) : null}
-              </div>
+          <PageSaveTarget.Provider value={saveTarget}>
+            {activePanel === "appearance" ? (
+              <AppearancePanel
+                appearance={appearance}
+                browserDark={browserDark}
+                macAppearance={macAppearance}
+                onChangeAppearance={onChangeAppearance}
+                onReplaceAppearance={onReplaceAppearance}
+                onUndoAppearance={onUndoAppearance}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "service"}>
-                {(activePanel === "service" || visitedPanels.has("service")) ? (
-                  <ServicePanel
-                    serviceRestarting={serviceRestarting}
-                    onRestartService={onRestartService}
-                    onInstallManagedPi={onInstallManagedPi}
-                    welcomeGuideCompleted={welcomeGuideCompleted}
-                    onResetWelcomeGuide={onResetWelcomeGuide}
-                    onServiceStopped={onServiceStopped}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "service" ? (
+              <ServicePanel
+                serviceRestarting={serviceRestarting}
+                onRestartService={onRestartService}
+                onInstallManagedPi={onInstallManagedPi}
+                welcomeGuideCompleted={welcomeGuideCompleted}
+                onResetWelcomeGuide={onResetWelcomeGuide}
+                onServiceStopped={onServiceStopped}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "images"}>
-                {(activePanel === "images" || visitedPanels.has("images")) ? (
-                  <div class="cfg-panel-inner">
-                    <ImageGenerationSettings
-                      active={open && activePanel === "images"}
-                      configRevision={configRevision}
-                      lastConfigResource={lastConfigResource}
-                      onOpenProviders={() => onSelectPanel("providers")}
-                    />
-                  </div>
-                ) : null}
+            {activePanel === "images" ? (
+              <div class="cfg-panel-inner">
+                <ImageGenerationSettings
+                  active
+                  configRevision={configRevision}
+                  lastConfigResource={lastConfigResource}
+                  onOpenProviders={() => onSelectPanel("providers")}
+                />
               </div>
+            ) : null}
 
-              <div hidden={activePanel !== "models"}>
-                {(activePanel === "models" || visitedPanels.has("models")) ? (
-                  <ModelsPanel
-                    active={open && activePanel === "models"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    onConfigSynced={onConfigSynced}
-                    onNotify={notifyInSettings}
-                    onOpenProviders={() => onSelectPanel("providers")}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "models" ? (
+              <ModelsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                onConfigSynced={onConfigSynced}
+                onNotify={notifyInSettings}
+                onOpenProviders={() => onSelectPanel("providers")}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "providers"}>
-                {(activePanel === "providers" || visitedPanels.has("providers")) ? (
-                  <ProvidersPanel
-                    onOpenModels={() => onSelectPanel("models")}
-                    active={open && activePanel === "providers"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    quotas={quotas}
-                    onRefreshQuotas={onRefreshQuotas}
-                    onConfigSynced={onConfigSynced}
-                    onNotify={notifyInSettings}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "providers" ? (
+              <ProvidersPanel
+                onOpenModels={() => onSelectPanel("models")}
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                quotas={quotas}
+                onRefreshQuotas={onRefreshQuotas}
+                onConfigSynced={onConfigSynced}
+                onNotify={notifyInSettings}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "custom"}>
-                {(activePanel === "custom" || visitedPanels.has("custom")) ? (
-                  <CustomEndpointsPanel
-                    active={open && activePanel === "custom"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    editorMode={editorMode}
-                    onRefreshQuotas={onRefreshQuotas}
-                    onConfigSynced={onConfigSynced}
-                    onNotify={notifyInSettings}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "custom" ? (
+              <CustomEndpointsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                editorMode={editorMode}
+                onRefreshQuotas={onRefreshQuotas}
+                onConfigSynced={onConfigSynced}
+                onNotify={notifyInSettings}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "usage"}>
-                {(activePanel === "usage" || visitedPanels.has("usage")) ? (
-                  <UsagePanel active={open && activePanel === "usage"} />
-                ) : null}
-              </div>
+            {activePanel === "usage" ? <UsagePanel active /> : null}
 
-              <div hidden={activePanel !== "core"}>
-                {(activePanel === "core" || visitedPanels.has("core")) ? (
-                  <CoreSettingsPanel
-                    active={open && activePanel === "core"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    editorMode={editorMode}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                    onConfigChanged={() => onConfigSynced()}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "core" ? (
+              <CoreSettingsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                editorMode={editorMode}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "trust"}>
-                {(activePanel === "trust" || visitedPanels.has("trust")) ? (
-                  <TrustPanel
-                    active={open && activePanel === "trust"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    project={activeProject}
-                    onNotify={notifyInSettings}
-                    onTrustUpdated={handleTrustRequired}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "trust" ? (
+              <TrustPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onTrustUpdated={handleTrustRequired}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "context"}>
-                {(activePanel === "context" || visitedPanels.has("context")) ? (
-                  <ContextFilesPanel
-                    active={open && activePanel === "context"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    project={activeProject}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "context" ? (
+              <ContextFilesPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "packages"}>
-                {(activePanel === "packages" || visitedPanels.has("packages")) ? (
-                  <PackagesPanel
-                    active={open && activePanel === "packages"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                    onOpenModels={() => onSelectPanel("models")}
-                    onConfigSynced={() => onConfigSynced()}
-                    openAcpPermissions={openAcpPermissions && activePanel === "packages"}
-                    onAcpPermissionsOpened={() => setOpenAcpPermissions(false)}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "packages" ? (
+              <PackagesPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+                onOpenModels={() => onSelectPanel("models")}
+                onConfigSynced={() => onConfigSynced()}
+                openAcpPermissions={openAcpPermissions}
+                onAcpPermissionsOpened={() => setOpenAcpPermissions(false)}
+              />
+            ) : null}
 
-              {activePanel === "computer-use" && <ComputerControlsPanel onOpenAcpPermissions={() => {
-                setOpenAcpPermissions(true);
-                onSelectPanel("packages");
-              }} />}
+            {activePanel === "computer-use" ? (
+              <ComputerControlsPanel
+                onOpenAcpPermissions={() => {
+                  setOpenAcpPermissions(true);
+                  onSelectPanel("packages");
+                }}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "mcp"}>
-                {(activePanel === "mcp" || visitedPanels.has("mcp")) ? (
-                  <McpPanel
-                    active={open && activePanel === "mcp"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    editorMode={editorMode}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                    onOpenControls={() => onSelectPanel("computer-use")}
-                    onServersLoaded={setMcpCount}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "mcp" ? (
+              <McpPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                editorMode={editorMode}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+                onOpenControls={() => onSelectPanel("computer-use")}
+                onServersLoaded={setMcpCount}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "agents"}>
-                {(activePanel === "agents" || visitedPanels.has("agents")) ? (
-                  <AgentsPanel
-                    active={open && activePanel === "agents"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    availableModels={availableModels}
-                    onNotify={notifyInSettings}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "agents" ? (
+              <AgentsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                availableModels={availableModels}
+                onNotify={notifyInSettings}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "skills"}>
-                {(activePanel === "skills" || visitedPanels.has("skills")) ? (
-                  <SkillsPanel
-                    active={open && activePanel === "skills"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "skills" ? (
+              <SkillsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "prompts"}>
-                {(activePanel === "prompts" || visitedPanels.has("prompts")) ? (
-                  <PromptsPanel
-                    active={open && activePanel === "prompts"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                  />
-                ) : null}
-              </div>
+            {activePanel === "prompts" ? (
+              <PromptsPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
 
-              <div hidden={activePanel !== "tui"}>
-                {(activePanel === "tui" || visitedPanels.has("tui")) ? (
-                  <TuiAdvancedPanel
-                    active={open && activePanel === "tui"}
-                    configRevision={configRevision}
-                    lastConfigResource={lastConfigResource}
-                    scope={effectiveScope}
-                    project={activeProject}
-                    editorMode={editorMode}
-                    subTab={controlledTuiTab}
-                    onSubTabChange={onTuiTabChange}
-                    onNotify={notifyInSettings}
-                    onTrustRequired={handleTrustRequired}
-                  />
-                ) : null}
-              </div>
-            </PageSaveTarget.Provider>
-          ) : null}
+            {activePanel === "tui" ? (
+              <TuiAdvancedPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                editorMode={editorMode}
+                subTab={controlledTuiTab}
+                onSubTabChange={onTuiTabChange}
+                onNotify={notifyInSettings}
+                onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
+          </PageSaveTarget.Provider>
         </div>
       </div>
       </div>

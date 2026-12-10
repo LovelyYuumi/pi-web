@@ -57,20 +57,36 @@ function extractTotalTokens(usage: unknown): number {
  * Incrementally scans `<agentDir>/sessions/*.jsonl` for per-provider today & 7-day token usage.
  * Keeps no prompt or message text in memory; caches unchanged files by mtime & size.
  */
+const SCAN_RESULT_TTL_MS = 3000;
+
 export class LocalPiUsageScanner {
   private readonly agentDirOverride?: string;
   private fileCache = new Map<string, CachedFileRecord>();
+  private lastScanAt = 0;
+  private lastResult: Map<string, ProviderLocalUsageSummary> | null = null;
 
   constructor(agentDirOverride?: string) {
     this.agentDirOverride = agentDirOverride;
   }
 
-  scan(now = new Date()): Map<string, ProviderLocalUsageSummary> {
+  scan(now?: Date): Map<string, ProviderLocalUsageSummary> {
+    const useShortCache = now === undefined;
+    const effectiveNow = now ?? new Date();
+    if (useShortCache && this.lastResult && Date.now() - this.lastScanAt < SCAN_RESULT_TTL_MS) {
+      const copy = new Map<string, ProviderLocalUsageSummary>();
+      for (const [k, v] of this.lastResult) copy.set(k, { ...v });
+      return copy;
+    }
+
     const agentDir = resolveAgentDir(this.agentDirOverride);
     const sessionsDir = join(agentDir, "sessions");
     const result = new Map<string, ProviderLocalUsageSummary>();
     if (!existsSync(sessionsDir)) {
       this.fileCache.clear();
+      if (useShortCache) {
+        this.lastScanAt = Date.now();
+        this.lastResult = result;
+      }
       return result;
     }
 
@@ -83,8 +99,8 @@ export class LocalPiUsageScanner {
       }
     }
 
-    const nowMs = now.getTime();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const nowMs = effectiveNow.getTime();
+    const startOfToday = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), effectiveNow.getDate()).getTime();
     const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
 
     for (const filePath of files) {
@@ -150,6 +166,12 @@ export class LocalPiUsageScanner {
       }
     }
 
+    if (useShortCache) {
+      this.lastScanAt = Date.now();
+      const snapshot = new Map<string, ProviderLocalUsageSummary>();
+      for (const [k, v] of result) snapshot.set(k, { ...v });
+      this.lastResult = snapshot;
+    }
     return result;
   }
 }

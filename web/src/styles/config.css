@@ -2505,3 +2505,14 @@ dialog.cfg-import-dialog::backdrop {
 .cfg-source-details { min-width: 0; }
 .cfg-source-details summary { cursor: pointer; }
 .cfg-source-details[open] .cfg-path-bar { margin-block: 6px; }
+
+/* Performance: skip layout/paint for offscreen long-list items on Windows & low-power GPUs */
+.settings-model-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.cfg-provider-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128px;
+}

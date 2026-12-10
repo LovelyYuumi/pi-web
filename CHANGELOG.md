@@ -4,6 +4,24 @@
 
 ## 未发布
 
+## [0.19.1] - 2026-12-10
+
+- **全平台与 Windows 性能专项优化**：
+  - **配置自动保存毫秒级响应**：解除 `PUT /api/config/settings`、`PUT /api/models/config` 等保存接口对 Pi 进程同步重启的阻塞，按设置影响分级处理（纯 UI/默认值零重载、支持 RPC 的队列/压缩/重试开关走 1ms 内存 RPC 实时生效、重配置标记为懒重载待下次对话合并生效），修复勾选常用模型因 `settings.json` 时间戳变化误触发 Pi 冷重启的问题。
+  - **消除 Provider 检测子进程风暴**：`ProviderAuthManager.listProviders()` 改为基于 `auth.json` 键名元数据、环境变量、自定义端点与可用模型列表做内存预判，仅对存在凭据信号的少数 Provider 按需执行 `pi auth check`，并叠加并发合并与文件指纹缓存（避免一次拉起 40+ 个 `pi` 子进程）；`getAvailableModelsSnapshot()` 增加并发合并、缓存与 `--no-mcp` 轻量化探测参数。
+  - **消除 Windows 主线程同步阻塞**：缓存 `resolvePiInvocation()`（`where pi`）与 `resolvePiSchema()` 结果；Windows 项目配置监听改为异步 `fs.promises` 扫描、降频至 2s 并聚焦当前活跃项目，回声抑制窗口扩至 3s；用量扫描增加短 TTL 节流。
+  - **前端设置页与轮询瘦身**：设置页按需挂载/卸载（关闭设置即释放 DOM、切走面板不再常驻隐藏节点），精细化拆分 `config_updated` 事件分发避免改通用设置连带刷新全部额度，工作台文件轮询在窗口失焦时自动暂停，模型与 Provider 长列表启用 `content-visibility: auto`。
+  - **可选慢操作诊断开关**：支持通过 `PI_WEB_PERF_LOG=1` 打印慢 HTTP 请求、子进程探测与会话重载耗时（默认关闭、零开销、绝不输出凭据）。
+
+### English
+
+- **Cross-platform & Windows performance optimization**:
+  - **Instant config auto-save**: Removed synchronous Pi subprocess restarts from settings/model save endpoints via tiered impact handling (zero-reload for UI/default keys, 1ms live RPC for steering/follow-up/compaction/retry toggles, and lazy deferred reload for startup-only changes), fixing accidental cold restarts when toggling favorite models.
+  - **Eliminated provider & model subprocess storms**: `ProviderAuthManager.listProviders()` now pre-filters providers in memory using `auth.json` top-level keys, environment variables, `models.json`, and active models — invoking `pi auth check` only for signaled providers with in-flight coalescing and mtime-keyed caching; `getAvailableModelsSnapshot()` adds in-flight coalescing, caching, and lightweight `--no-mcp` probing.
+  - **Removed Windows main-thread stalls**: Cached `resolvePiInvocation()` (`where pi`) and `resolvePiSchema()`; migrated Windows project config polling to async `fs.promises` scoped to the active project (2s interval, 3s echo suppression); added short-TTL throttling to local usage scans.
+  - **Frontend memory & render diet**: Config workspace now mounts only the active panel and unmounts cleanly on close; narrowed `config_updated` fan-out to avoid redundant quota/model refetches; paused workbench file polling when unfocused; enabled `content-visibility: auto` on long model/provider grids.
+  - **Opt-in performance diagnostics**: Added `PI_WEB_PERF_LOG=1` slow-operation logging (disabled by default, never logs secrets).
+
 ## [0.19.0] - 2026-12-09
 
 - **Magpie 本地网关按需集成（推荐用于 Qoder 直连）**：支持在引导页与「设置 → Provider 认证」一键下载官方 Magpie（校验 SHA-256）、静默托盘启动（不弹窗遮挡）、后台预热 Qoder 插件并一键拉起浏览器授权（支持国际版与国内版 CN）；支持按上游分组选择性同步模型、展示清晰模型名称、在顶栏聚合展示脱敏实时额度、一键打开 Magpie 管理窗口，以及一键断开并完整卸载 Magpie。

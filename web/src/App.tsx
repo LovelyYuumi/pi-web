@@ -161,8 +161,8 @@ const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
 const LAST_CHAT_ROUTE_KEY = "pi-studio:last-chat-route";
 const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
-const MODEL_CONFIG_RESOURCES = new Set(["auth", "models", "settings", "packages", "trust"]);
-const QUOTA_CONFIG_RESOURCES = new Set(["auth", "models", "settings", "packages"]);
+const MODEL_CONFIG_RESOURCES = new Set(["auth", "models", "packages", "trust"]);
+const QUOTA_CONFIG_RESOURCES = new Set(["auth", "models", "packages"]);
 const PROJECT_TRUST_RESOURCES = new Set(["context", "context-files", "mcp", "packages", "prompts", "skills", "themes"]);
 
 function readStoredLastChatRoute(): StudioRoute | null {
@@ -1434,10 +1434,15 @@ export function App() {
           const all = resource === "all";
           setConfigRevision((n) => n + 1);
           setLastConfigResource(resource);
-          if (all || MODEL_CONFIG_RESOURCES.has(resource)) syncModelConfig();
+          if (all || MODEL_CONFIG_RESOURCES.has(resource) || (resource === "settings" && msg.source === "external")) {
+            syncModelConfig();
+          }
           if (all || QUOTA_CONFIG_RESOURCES.has(resource)) void refreshQuotas();
-          if (all || resource === "trust" || resource === "settings"
-            || (msg.scope === "project" && PROJECT_TRUST_RESOURCES.has(resource))) {
+          if (
+            all ||
+            resource === "trust" ||
+            (msg.scope === "project" && (resource === "settings" || PROJECT_TRUST_RESOURCES.has(resource)))
+          ) {
             void fetchProjects({ includeSessions: false }).then(({ projects }) => setProjects(projects)).catch(() => {});
           }
           return;

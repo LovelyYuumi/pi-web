@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { openBrowserUrl } from "../platform/open-url.js";
 import { resolvePiInvocation } from "../platform/pi-spawn.js";
 import { spawnPtyProcess, type PtyProcessHandle } from "../platform/pty.js";
+import { perfStart } from "../server/perf-log.js";
 import type {
   ProviderLoginFlowState,
   ProviderStatusInfo,
@@ -141,32 +142,58 @@ const POPULAR_PRIORITY = new Map(
 
 const PROVIDER_ENV_VARS: Record<string, readonly string[]> = {
   openai: ["OPENAI_API_KEY"],
-  anthropic: ["ANTHROPIC_API_KEY"],
+  anthropic: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"],
   google: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  "google-vertex": ["GOOGLE_CLOUD_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "GCLOUD_PROJECT"],
+  "amazon-bedrock": ["AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK", "AWS_WEB_IDENTITY_TOKEN_FILE"],
   deepseek: ["DEEPSEEK_API_KEY"],
   openrouter: ["OPENROUTER_API_KEY"],
   groq: ["GROQ_API_KEY"],
   xai: ["XAI_API_KEY"],
   mistral: ["MISTRAL_API_KEY"],
+  radius: ["RADIUS_API_KEY"],
+  typesafe: ["TYPESAFE_API_KEY"],
   "kimi-coding": ["KIMI_API_KEY", "MOONSHOT_API_KEY"],
   moonshotai: ["MOONSHOT_API_KEY"],
   "moonshotai-cn": ["MOONSHOT_API_KEY"],
   minimax: ["MINIMAX_API_KEY"],
-  "minimax-cn": ["MINIMAX_API_KEY"],
+  "minimax-cn": ["MINIMAX_CN_API_KEY", "MINIMAX_API_KEY"],
   zai: ["ZAI_API_KEY"],
-  "zai-coding-cn": ["ZAI_API_KEY"],
+  "zai-coding-cn": ["ZAI_CODING_CN_API_KEY", "ZAI_API_KEY"],
   together: ["TOGETHER_API_KEY"],
   fireworks: ["FIREWORKS_API_KEY"],
   cerebras: ["CEREBRAS_API_KEY"],
   huggingface: ["HF_TOKEN", "HUGGINGFACE_HUB_TOKEN"],
   nvidia: ["NVIDIA_API_KEY"],
   azure: ["AZURE_OPENAI_API_KEY"],
+  "vercel-ai-gateway": ["AI_GATEWAY_API_KEY"],
+  "cloudflare-ai-gateway": ["CLOUDFLARE_API_KEY"],
+  "cloudflare-workers-ai": ["CLOUDFLARE_API_KEY"],
+  opencode: ["OPENCODE_API_KEY"],
+  "opencode-go": ["OPENCODE_API_KEY"],
+  xiaomi: ["XIAOMI_API_KEY"],
+  baseten: ["BASETEN_API_KEY"],
+  "ant-ling": ["ANT_LING_API_KEY"],
+  meta: ["META_API_KEY"],
   "github-copilot": ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"],
-  "qwen-token-plan": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
-  "qwen-token-plan-cn": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
-  "qwen-token-plan-individual": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
-  "qwen-token-plan-individual-cn": ["TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"]
+  "qwen-token-plan": ["QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_API_KEY", "TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-cn": ["QWEN_TOKEN_PLAN_TEAM_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY", "TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-individual": ["QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_API_KEY", "TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"],
+  "qwen-token-plan-individual-cn": ["QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY", "TOKEN_PLAN_API_KEY", "DASHSCOPE_API_KEY"]
 };
+
+function readAuthAndModelsSignature(agentDir: string): string {
+  return ["auth.json", "models.json"]
+    .map((name) => {
+      try {
+        const st = statSync(path.join(agentDir, name));
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return "0";
+      }
+    })
+    .join("|");
+}
 
 function readStoredAuthProviderIds(agentDir: string): Set<string> {
   const out = new Set<string>();
@@ -251,11 +278,18 @@ export class ProviderAuthManager {
   private readonly piBin: string;
   private readonly agentDirOverride?: string;
   private discoveredBuiltins: string[] | null = null;
+  private builtinsInFlight: Promise<string[]> | null = null;
   private statusCache: {
     expiresAt: number;
+    sig: string;
     entries: Map<string, { status: ProviderStatusInfo["status"]; authType?: string; reason?: string }>;
   } | null = null;
+  private statusInFlight: {
+    key: string;
+    promise: Promise<Map<string, { status: ProviderStatusInfo["status"]; authType?: string; reason?: string }>>;
+  } | null = null;
   private activeFlows = new Map<string, ActiveFlowInternal>();
+  private recentlyTouchedProviders = new Set<string>();
 
   constructor(options: { piBin: string; agentDirOverride?: string }) {
     this.piBin = options.piBin;
@@ -277,6 +311,7 @@ export class ProviderAuthManager {
 
   invalidateCache(): void {
     this.statusCache = null;
+    this.statusInFlight = null;
   }
 
   /**
@@ -317,29 +352,38 @@ export class ProviderAuthManager {
 
   private async discoverBuiltinProviders(): Promise<string[]> {
     if (this.discoveredBuiltins) return this.discoveredBuiltins;
+    if (this.builtinsInFlight) return this.builtinsInFlight;
     const agentDir = this.getAgentDir();
-    try {
-      await this.execPi(["--agent-dir", agentDir, "auth", "login", "__probe_providers__"],
-        { cwd: agentDir, timeout: 6000 }
-      );
-      this.discoveredBuiltins = [...FALLBACK_BUILTIN_PROVIDERS];
-      return this.discoveredBuiltins;
-    } catch (err) {
-      const output = `${(err as { stdout?: string }).stdout || ""}\n${(err as { stderr?: string }).stderr || ""}`;
-      const match = /Providers:\s*([^\n]+)/i.exec(output);
-      if (match && match[1]) {
-        const parsed = match[1]
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (parsed.length > 0) {
-          this.discoveredBuiltins = parsed;
-          return parsed;
+    const endPerf = perfStart("provider-auth", "discoverBuiltins");
+    const task = (async (): Promise<string[]> => {
+      try {
+        await this.execPi(["--agent-dir", agentDir, "auth", "login", "__probe_providers__"],
+          { cwd: agentDir, timeout: 6000 }
+        );
+        this.discoveredBuiltins = [...FALLBACK_BUILTIN_PROVIDERS];
+        return this.discoveredBuiltins;
+      } catch (err) {
+        const output = `${(err as { stdout?: string }).stdout || ""}\n${(err as { stderr?: string }).stderr || ""}`;
+        const match = /Providers:\s*([^\n]+)/i.exec(output);
+        if (match && match[1]) {
+          const parsed = match[1]
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          if (parsed.length > 0) {
+            this.discoveredBuiltins = parsed;
+            return parsed;
+          }
         }
+        this.discoveredBuiltins = [...FALLBACK_BUILTIN_PROVIDERS];
+        return this.discoveredBuiltins;
+      } finally {
+        endPerf();
+        this.builtinsInFlight = null;
       }
-      this.discoveredBuiltins = [...FALLBACK_BUILTIN_PROVIDERS];
-      return this.discoveredBuiltins;
-    }
+    })();
+    this.builtinsInFlight = task;
+    return task;
   }
 
   private async checkOneProvider(
@@ -405,32 +449,85 @@ export class ProviderAuthManager {
     );
     const builtinSet = new Set(builtins);
 
+    const agentDir = this.getAgentDir();
+    const storedAuthIds = readStoredAuthProviderIds(agentDir);
+    const diskSig = readAuthAndModelsSignature(agentDir);
+    const modelProvidersSig = Array.from(modelCounts.keys()).sort().join(",");
+    const cacheSig = `${diskSig}|${modelProvidersSig}`;
     const now = Date.now();
+
     let statusMap =
-      !forceRefresh && this.statusCache && this.statusCache.expiresAt > now
+      !forceRefresh &&
+      this.statusCache &&
+      this.statusCache.expiresAt > now &&
+      this.statusCache.sig === cacheSig
         ? this.statusCache.entries
         : null;
 
     if (!statusMap) {
-      statusMap = new Map();
-      const concurrency = 8;
-      let idx = 0;
-      const workers = Array.from({ length: Math.min(concurrency, allIds.length) }, async () => {
-        while (idx < allIds.length) {
-          const currentIdx = idx++;
-          const id = allIds[currentIdx]!;
-          const res = await this.checkOneProvider(id);
-          statusMap!.set(id, res);
-        }
-      });
-      await Promise.all(workers);
-      this.statusCache = {
-        expiresAt: now + 15_000,
-        entries: statusMap
-      };
-    }
+      if (!forceRefresh && this.statusInFlight && this.statusInFlight.key === cacheSig) {
+        statusMap = await this.statusInFlight.promise;
+      } else {
+        const checkPromise = (async () => {
+          const endPerf = perfStart("provider-auth", "listProviders.check");
+          const entries = new Map<string, { status: ProviderStatusInfo["status"]; authType?: string; reason?: string }>();
+          // Only spawn `pi auth check` for providers that actually have a credential signal
+          // (stored in auth.json, matching env var, or active runtime models) instead of spawning
+          // 40+ ~100MB pi binaries on every refresh.
+          const candidates: string[] = [];
+          for (const id of allIds) {
+            const custom = customMap.get(id);
+            const isCustomOnlyReady = Boolean(custom && !builtinSet.has(id) && !storedAuthIds.has(id));
+            if (isCustomOnlyReady) {
+              entries.set(id, {
+                status: custom!.hasApiKey || (modelCounts.get(id) ?? custom!.models.length) > 0 ? "ready" : "not_ready",
+                authType: custom!.hasApiKey ? "models_json" : undefined
+              });
+              continue;
+            }
+            const hasSignal =
+              storedAuthIds.has(id) ||
+              this.recentlyTouchedProviders.has(id) ||
+              hasEnvCredentialForProvider(id) ||
+              modelCounts.has(id);
+            if (!hasSignal) {
+              entries.set(id, { status: "not_ready" });
+              continue;
+            }
+            candidates.push(id);
+          }
 
-    const storedAuthIds = readStoredAuthProviderIds(this.getAgentDir());
+          if (candidates.length > 0) {
+            const concurrency = 4;
+            let idx = 0;
+            const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, async () => {
+              while (idx < candidates.length) {
+                const currentIdx = idx++;
+                const id = candidates[currentIdx]!;
+                const res = await this.checkOneProvider(id);
+                entries.set(id, res);
+              }
+            });
+            await Promise.all(workers);
+          }
+
+          this.statusCache = {
+            expiresAt: Date.now() + 60_000,
+            sig: cacheSig,
+            entries
+          };
+          endPerf(`checked=${candidates.length}/${allIds.length}`);
+          return entries;
+        })().finally(() => {
+          if (this.statusInFlight?.promise === checkPromise) {
+            this.statusInFlight = null;
+          }
+        });
+
+        this.statusInFlight = { key: cacheSig, promise: checkPromise };
+        statusMap = await checkPromise;
+      }
+    }
     const results: ProviderStatusInfo[] = allIds.map((id) => {
       const check = statusMap!.get(id) ?? { status: "unknown" as const };
       const custom = customMap.get(id);
@@ -568,6 +665,7 @@ export class ProviderAuthManager {
       });
     });
 
+    this.recentlyTouchedProviders.add(cleanId);
     this.invalidateCache();
     return { ok: true, message: `已通过 Pi auth 保存 ${PROVIDER_LABELS[cleanId] || cleanId} 凭据` };
   }
@@ -747,6 +845,7 @@ export class ProviderAuthManager {
       }
       if (code === 0) {
         state.promptMessage = undefined;
+        this.recentlyTouchedProviders.add(state.provider);
         this.invalidateCache();
         if (onCompleted) {
           void Promise.resolve(onCompleted())
@@ -831,6 +930,7 @@ export class ProviderAuthManager {
     const { stdout, stderr } = await this.execPi(["--agent-dir", agentDir, "auth", "logout", cleanId],
       { cwd: agentDir, timeout: 10_000 }
     );
+    this.recentlyTouchedProviders.delete(cleanId);
     this.invalidateCache();
     return {
       message: `${stdout}\n${stderr}`.trim() || `已登出 ${PROVIDER_LABELS[cleanId] || cleanId}`

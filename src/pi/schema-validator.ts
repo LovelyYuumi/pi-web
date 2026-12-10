@@ -30,6 +30,15 @@ export interface SchemaValidationResult {
 const VALID_KINDS = new Set<PiSchemaKind>(["settings", "mcp", "models", "keybindings", "theme"]);
 const BUNDLED_SCHEMA_VERSION = "1.8.0";
 
+const adjacentSchemaRootCache = new Map<string, { schemasDir: string; version: string } | null>();
+const resolvedSchemaCache = new Map<string, SchemaResolution>();
+
+/** Clear cached Pi schema roots and parsed schema JSON documents (for tests or after Pi upgrade). */
+export function clearPiSchemaCache(): void {
+  adjacentSchemaRootCache.clear();
+  resolvedSchemaCache.clear();
+}
+
 function repoRoot(): string {
   // Works both from src/pi/* and dist/pi/*.
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -37,6 +46,9 @@ function repoRoot(): string {
 
 function findAdjacentSchemaRoot(piBin?: string): { schemasDir: string; version: string } | null {
   if (!piBin) return null;
+  if (adjacentSchemaRootCache.has(piBin)) {
+    return adjacentSchemaRootCache.get(piBin) ?? null;
+  }
   const invocation = resolvePiInvocation(piBin, []);
   const candidates = [invocation.resolvedBinaryPath, ...(invocation.args[0] ? [invocation.args[0]] : [])];
   for (const rawTarget of candidates) {
@@ -60,13 +72,16 @@ function findAdjacentSchemaRoot(piBin?: string): { schemasDir: string; version: 
             // keep default
           }
         }
-        return { schemasDir: schemaDir, version: pkgVersion };
+        const found = { schemasDir: schemaDir, version: pkgVersion };
+        adjacentSchemaRootCache.set(piBin, found);
+        return found;
       }
       const parent = dirname(cur);
       if (parent === cur) break;
       cur = parent;
     }
   }
+  adjacentSchemaRootCache.set(piBin, null);
   return null;
 }
 
@@ -79,25 +94,33 @@ export function isSchemaKind(value: string): value is PiSchemaKind {
  * own schemas directory and falling back to Pi Studio's vendored 1.8.0 schemas.
  */
 export function resolvePiSchema(file: PiSchemaKind, piBin?: string, piVersion?: string): SchemaResolution {
+  const cacheKey = `${file}\0${piBin ?? ""}\0${piVersion ?? ""}`;
+  const cached = resolvedSchemaCache.get(cacheKey);
+  if (cached) return cached;
+
   const adjacent = findAdjacentSchemaRoot(piBin);
   if (adjacent) {
     const candidatePath = join(adjacent.schemasDir, `${file}.schema.json`);
     if (existsSync(candidatePath)) {
-      return {
+      const resolved: SchemaResolution = {
         file,
         schema: JSON.parse(readFileSync(candidatePath, "utf8")) as Record<string, unknown>,
         source: "pi-install",
         schemaVersion: piVersion || adjacent.version
       };
+      resolvedSchemaCache.set(cacheKey, resolved);
+      return resolved;
     }
   }
   const bundledPath = join(repoRoot(), "schemas", "pi-1.8.0", `${file}.schema.json`);
-  return {
+  const resolved: SchemaResolution = {
     file,
     schema: JSON.parse(readFileSync(bundledPath, "utf8")) as Record<string, unknown>,
     source: "bundled",
     schemaVersion: BUNDLED_SCHEMA_VERSION
   };
+  resolvedSchemaCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 function compareSemver(a?: string, b?: string): number {

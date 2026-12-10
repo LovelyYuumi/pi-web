@@ -1970,18 +1970,19 @@ export function WorkbenchPane({
   }, [visible, snapshot.sessionKey, activeTab.kind, activeTab.runId, subagentUpdateSeq]);
 
   const paneWasVisible = useRef(visible);
-  // Timely auto-refresh for the open file tab: poll every 2s when visible, plus immediate check on focus/visibility.
+  // Timely auto-refresh for the open file tab: poll every 3.5s only while visible and focused,
+  // plus immediate check on focus/visibility restore.
   useEffect(() => {
     const returning = visible && !paneWasVisible.current;
     paneWasVisible.current = visible;
     if (!visible || !activeFileTarget || loadingTab[activeTab.id]) return;
     const tabId = activeTab.id;
     const poll = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof document !== "undefined" && (document.visibilityState === "hidden" || !document.hasFocus())) return;
       void refreshFileTab(tabId, activeFileTarget, { silent: true, onlyIfChanged: true });
     };
     if (returning) poll();
-    const timer = window.setInterval(poll, 2000);
+    const timer = window.setInterval(poll, 3500);
     const onFocusOrVisible = () => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         void refreshFileTab(tabId, activeFileTarget, { silent: true, onlyIfChanged: true });

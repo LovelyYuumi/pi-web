@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 const SERVER_FILES = [
   "daemon",
   "platform/fs-ui",
+  "platform/pi-spawn",
   "server/http-server",
+  "server/config-routes",
+  "server/config-watcher",
+  "server/perf-log",
   "server/macos-appearance",
   "server/runtime-manager",
   "server/session-runtime",

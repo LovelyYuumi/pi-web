@@ -42,6 +42,7 @@ import { desktopDriver } from "../../extensions/desktop-runtime.mjs";
 import { computerControlsStatus, desktopDisplay, prepareBrowser, prepareDesktop, probeBrowserConnection, probeDesktopPermissions } from "../pi/computer-controls.js";
 import { WebToolsManager } from "../pi/web-tools.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
+import { perfStart } from "./perf-log.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
 import { readMacAppearance } from "./macos-appearance.js";
 import {
@@ -510,6 +511,10 @@ export class PiWebHttpServer {
       const url = new URL(req.url || "/", this.baseUrl);
       const path = url.pathname;
       const method = (req.method || "GET").toUpperCase();
+      const endPerf = path.startsWith("/api/") ? perfStart("http", `${method} ${path}`) : null;
+      if (endPerf) {
+        res.once("finish", () => endPerf(`status=${res.statusCode}`));
+      }
       if ((path.startsWith("/api/") || path.startsWith("/internal/")) && method !== "GET" && method !== "HEAD") {
         if (this.restartPending) {
           sendJson(res, 503, { error: "后台服务正在重启，请稍后重试。" });
@@ -1054,10 +1059,14 @@ export class PiWebHttpServer {
           this.options.runtimes.broadcastModelSettings(settings.enabledModels);
           let reloadStats = { reloaded: 0, deferred: 0 };
           if (cwChanged) {
-            reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+            this.options.runtimes.refreshCachedContextWindow();
+            reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange({
+              mode: "lazy",
+              invalidateModels: false
+            });
           }
           const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({
-            forceRefresh: cwChanged
+            forceRefresh: false
           });
           const scopedModels = filterModelsByEnabledPatterns(availableModels, settings.enabledModels);
           this.broadcastConfigUpdated(
@@ -1299,7 +1308,12 @@ export class PiWebHttpServer {
           sendJson(res, 409, { error: "无法保存。请检查当前 Pi 配置的冲突或写入权限。" });
           return;
         }
-        if (enabled !== undefined) await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        if (enabled !== undefined) {
+          await this.options.runtimes.refreshAfterAuthOrModelsChange({
+            mode: "lazy",
+            invalidateModels: false
+          });
+        }
       }
       sendJson(res, 200, computerControlsStatus(dir));
       return;
@@ -2399,6 +2413,7 @@ export class PiWebHttpServer {
           if (typeof key === "string") draftKeys.set(folderId, key);
         }
       }
+      this.configWatcher.setActiveProject(projectId);
       const runtime = await this.options.runtimes.openProjectDefaultSession(projectId, draftKeys);
       sendJson(res, 200, { snapshot: runtime.getSnapshot() });
       return;

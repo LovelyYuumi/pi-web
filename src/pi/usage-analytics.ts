@@ -264,21 +264,68 @@ export function normalizeUsageRange(raw: string | null | undefined): UsageAnalyt
  * Incrementally scans local Pi native JSONL sessions to build rich token, cache, cost,
  * provider/model breakdown, and Decode TPS analytics without retaining any prompt text.
  */
+const DISK_SCAN_TTL_MS = 3000;
+
 export class LocalUsageAnalyticsScanner {
   private readonly agentDirOverride?: string;
   private fileCache = new Map<string, CachedAnalyticsFile>();
+  private lastDiskScanAt = 0;
+  private lastDiskScanDir = "";
 
   constructor(agentDirOverride?: string) {
     this.agentDirOverride = agentDirOverride;
   }
 
-  query(range: UsageAnalyticsRange, now = new Date()): UsageAnalyticsPayload {
+  private refreshFileCache(sessionsDir: string, force: boolean): boolean {
+    if (!force && this.lastDiskScanDir === sessionsDir && Date.now() - this.lastDiskScanAt < DISK_SCAN_TTL_MS) {
+      return this.fileCache.size > 0 || existsSync(sessionsDir);
+    }
+    if (!existsSync(sessionsDir)) {
+      this.fileCache.clear();
+      this.lastDiskScanDir = sessionsDir;
+      this.lastDiskScanAt = Date.now();
+      return false;
+    }
+    const files: string[] = [];
+    collectJsonlFiles(sessionsDir, files);
+    const fileSet = new Set(files);
+    for (const cachedPath of this.fileCache.keys()) {
+      if (!fileSet.has(cachedPath)) {
+        this.fileCache.delete(cachedPath);
+      }
+    }
+    for (const filePath of files) {
+      let st;
+      try {
+        st = statSync(filePath);
+      } catch {
+        continue;
+      }
+      if (!st.isFile()) continue;
+      let cached = this.fileCache.get(filePath);
+      if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
+        cached = {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          events: parseSessionFile(filePath)
+        };
+        this.fileCache.set(filePath, cached);
+      }
+    }
+    this.lastDiskScanDir = sessionsDir;
+    this.lastDiskScanAt = Date.now();
+    return true;
+  }
+
+  query(range: UsageAnalyticsRange, now?: Date): UsageAnalyticsPayload {
+    const forceDiskScan = now !== undefined;
+    const effectiveNow = now ?? new Date();
     const agentDir = resolveAgentDir(this.agentDirOverride);
     const sessionsDir = join(agentDir, "sessions");
     const granularity: "hour" | "day" = range === "today" ? "hour" : "day";
 
-    const nowMs = now.getTime();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const nowMs = effectiveNow.getTime();
+    const startOfToday = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), effectiveNow.getDate()).getTime();
     let minTsMs = 0;
     if (range === "today") {
       minTsMs = startOfToday;
@@ -306,7 +353,7 @@ export class LocalUsageAnalyticsScanner {
     } else if (range === "7d" || range === "30d") {
       const days = range === "7d" ? 7 : 30;
       for (let i = days - 1; i >= 0; i -= 1) {
-        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const d = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), effectiveNow.getDate() - i);
         const key = formatDayKey(d);
         timelineMap.set(key, {
           key,
@@ -326,8 +373,7 @@ export class LocalUsageAnalyticsScanner {
       calls: 0
     }));
 
-    if (!existsSync(sessionsDir)) {
-      this.fileCache.clear();
+    if (!this.refreshFileCache(sessionsDir, forceDiskScan)) {
       return {
         range,
         granularity,
@@ -349,15 +395,6 @@ export class LocalUsageAnalyticsScanner {
         byModel: [],
         hourly
       };
-    }
-
-    const files: string[] = [];
-    collectJsonlFiles(sessionsDir, files);
-    const fileSet = new Set(files);
-    for (const cachedPath of this.fileCache.keys()) {
-      if (!fileSet.has(cachedPath)) {
-        this.fileCache.delete(cachedPath);
-      }
     }
 
     let totalTokens = 0;
@@ -413,25 +450,7 @@ export class LocalUsageAnalyticsScanner {
       }
     >();
 
-    for (const filePath of files) {
-      let st;
-      try {
-        st = statSync(filePath);
-      } catch {
-        continue;
-      }
-      if (!st.isFile()) continue;
-
-      let cached = this.fileCache.get(filePath);
-      if (!cached || cached.mtimeMs !== st.mtimeMs || cached.size !== st.size) {
-        cached = {
-          mtimeMs: st.mtimeMs,
-          size: st.size,
-          events: parseSessionFile(filePath)
-        };
-        this.fileCache.set(filePath, cached);
-      }
-
+    for (const [filePath, cached] of this.fileCache.entries()) {
       for (const ev of cached.events) {
         if (ev.tsMs < minTsMs || ev.tsMs > nowMs + 60_000) continue;
 

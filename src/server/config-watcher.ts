@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, statSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, statSync, watch, type FSWatcher } from "node:fs";
+import { lstat as lstatAsync, readdir as readdirAsync } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { ConfigScope, RegisteredProject } from "../shared/types.js";
@@ -19,7 +20,8 @@ const IGNORED_FILE_RE = /\.tmp\.|\.lock$|^\.DS_Store$|~$/i;
 const CONFIG_DIRECTORY_RE = /^(?:agents|skills|prompts|themes|\.pi|\.agents|\.claude)$/i;
 const PROJECT_ROOT_ENTRIES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", ".pi", ".agents", ".claude"];
 const COMPAT_ROOT_ENTRIES = ["skills", "agents"];
-const PROJECT_POLL_INTERVAL_MS = 500;
+const WINDOWS_PROJECT_POLL_INTERVAL_MS = 2000;
+const DEFAULT_INTERNAL_WRITE_SUPPRESS_MS = 3000;
 
 /**
  * Maps a changed filename inside an agent/project config directory to its UI/runtime resource key.
@@ -58,52 +60,86 @@ export function classifyConfigFilename(filename: string | null | undefined, fixe
   return null;
 }
 
-function watchWindowsProjectConfig(spec: WatchedDirSpec, onChange: (name: string) => void): Pick<FSWatcher, "close"> {
+function watchWindowsProjectConfig(
+  spec: WatchedDirSpec,
+  onChange: (name: string) => void,
+  intervalMs = WINDOWS_PROJECT_POLL_INTERVAL_MS
+): Pick<FSWatcher, "close"> {
   const rootEntries = spec.configRoot === "project" ? PROJECT_ROOT_ENTRIES
     : spec.configRoot === "compat" ? COMPAT_ROOT_ENTRIES : undefined;
-  const scan = () => {
+  let closed = false;
+  let timer: NodeJS.Timeout | null = null;
+  let previous: Map<string, string> | null = null;
+
+  const scanAsync = async (): Promise<Map<string, string>> => {
     const fingerprints = new Map<string, string>();
-    const walk = (dir: string, prefix: string, depth: number) => {
+    const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
+      if (closed) return;
       let entries: string[];
       try {
-        if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
-        entries = !prefix && rootEntries ? rootEntries : readdirSync(dir);
+        const dirStat = await lstatAsync(dir);
+        if (!dirStat.isDirectory()) return;
+        entries = !prefix && rootEntries ? rootEntries : await readdirAsync(dir);
       } catch {
         return;
       }
       for (const name of entries) {
+        if (closed) return;
         const relativeName = prefix + name;
         if (!classifyConfigFilename(relativeName, spec.fixedResource) && !CONFIG_DIRECTORY_RE.test(name)) continue;
         const path = join(dir, name);
         try {
-          const stat = lstatSync(path, { throwIfNoEntry: false });
-          if (!stat) continue;
+          const stat = await lstatAsync(path);
           fingerprints.set(relativeName, `${stat.ino}:${stat.size}:${stat.ctimeMs}:${stat.mtimeMs}`);
           if (spec.fixedResource === "skills" && stat.isDirectory() && depth < 5) {
-            walk(path, `${relativeName}/`, depth + 1);
+            await walk(path, `${relativeName}/`, depth + 1);
           }
         } catch {
-          // Sync again on the next poll if an entry changes while it is being read.
+          // Entry may not exist or may be changing; re-checked on next poll.
         }
       }
     };
-    walk(spec.dir, "", 0);
+    await walk(spec.dir, "", 0);
     return fingerprints;
   };
 
-  let previous = scan();
-  const timer = setInterval(() => {
-    const current = scan();
-    for (const [name, fingerprint] of current) {
-      if (previous.get(name) !== fingerprint) onChange(name);
-    }
-    for (const name of previous.keys()) {
-      if (!current.has(name)) onChange(name);
+  const scheduleNext = () => {
+    if (closed) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void tick();
+    }, intervalMs);
+    timer.unref();
+  };
+
+  const tick = async () => {
+    if (closed) return;
+    const current = await scanAsync();
+    if (closed) return;
+    if (previous) {
+      for (const [name, fingerprint] of current) {
+        if (previous.get(name) !== fingerprint) onChange(name);
+      }
+      for (const name of previous.keys()) {
+        if (!current.has(name)) onChange(name);
+      }
     }
     previous = current;
-  }, PROJECT_POLL_INTERVAL_MS);
-  timer.unref();
-  return { close: () => clearInterval(timer) };
+    scheduleNext();
+  };
+
+  // Seed baseline asynchronously so startup never blocks the Node event loop on NTFS.
+  void tick();
+
+  return {
+    close: () => {
+      closed = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    }
+  };
 }
 
 /**
@@ -119,19 +155,25 @@ export class ConfigWatcher {
   private globalMcpSignature?: string;
   private readonly agentDir: string;
   private projects: ReadonlyArray<RegisteredProject> = [];
+  private activeProjectId?: string;
   private readonly onChange: (event: ConfigWatchEvent) => void;
   private readonly debounceMs: number;
+  private readonly windowsPollIntervalMs: number;
 
   constructor(options: {
     agentDir: string;
     projects?: ReadonlyArray<RegisteredProject>;
+    activeProjectId?: string;
     debounceMs?: number;
+    windowsPollIntervalMs?: number;
     onChange: (event: ConfigWatchEvent) => void;
   }) {
     this.agentDir = resolve(options.agentDir);
     this.globalMcpSignature = this.mcpSignature();
     this.projects = options.projects ?? [];
+    this.activeProjectId = options.activeProjectId;
     this.debounceMs = options.debounceMs ?? 250;
+    this.windowsPollIntervalMs = options.windowsPollIntervalMs ?? WINDOWS_PROJECT_POLL_INTERVAL_MS;
     this.onChange = options.onChange;
     this.syncWatches();
   }
@@ -149,7 +191,21 @@ export class ConfigWatcher {
     this.syncWatches();
   }
 
-  markInternalWrite(resource: string, ttlMs = 600): void {
+  /**
+   * Focus Windows project config polling onto the currently active project
+   * so registering many projects does not multiply NTFS stat polling.
+   */
+  setActiveProject(projectId: string | undefined): void {
+    if (this.closed) return;
+    const next = projectId?.trim() || undefined;
+    if (this.activeProjectId === next) return;
+    this.activeProjectId = next;
+    if (process.platform === "win32") {
+      this.syncWatches();
+    }
+  }
+
+  markInternalWrite(resource: string, ttlMs = DEFAULT_INTERNAL_WRITE_SUPPRESS_MS): void {
     this.suppressedUntil.set(resource, Date.now() + ttlMs);
   }
 
@@ -176,7 +232,23 @@ export class ConfigWatcher {
       { dir: join(home, ".claude", "agents"), scope: "global", fixedResource: "agents" }
     ];
 
-    for (const project of this.projects) {
+    // On Windows we poll project config directories asynchronously to avoid locking workspace
+    // folders; limit polling to the active project (or most recently opened project) to keep
+    // background disk activity bounded regardless of how many projects are registered.
+    let watchedProjects = this.projects;
+    if (process.platform === "win32" && this.projects.length > 1) {
+      const focused = this.activeProjectId
+        ? this.projects.find((p) => p.projectId === this.activeProjectId)
+        : undefined;
+      if (focused) {
+        watchedProjects = [focused];
+      } else {
+        const latest = [...this.projects].sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))[0];
+        watchedProjects = latest ? [latest] : [];
+      }
+    }
+
+    for (const project of watchedProjects) {
       for (const folder of project.folders) {
         const root = resolve(folder.path);
         const piDir = join(root, ".pi");
@@ -231,7 +303,7 @@ export class ConfigWatcher {
         this.scheduleEmit(spec.scope, resource);
       };
       if (process.platform === "win32" && spec.scope === "project") {
-        this.watchers.set(key, watchWindowsProjectConfig(spec, onChange));
+        this.watchers.set(key, watchWindowsProjectConfig(spec, onChange, this.windowsPollIntervalMs));
         continue;
       }
       try {

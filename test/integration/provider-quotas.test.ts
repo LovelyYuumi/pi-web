@@ -28,6 +28,13 @@ describe("GET /api/providers/quotas integration", () => {
 
     const secretApiKey = "sk-ds-should-never-appear-in-browser-response";
     fs.writeFileSync(
+      path.join(agentDir, "auth.json"),
+      JSON.stringify({
+        "openai-codex": { type: "oauth" },
+        deepseek: { type: "api_key" }
+      })
+    );
+    fs.writeFileSync(
       path.join(agentDir, ".fake-auth.json"),
       JSON.stringify({
         "fake-anthropic": { status: "ready", authType: "oauth" },

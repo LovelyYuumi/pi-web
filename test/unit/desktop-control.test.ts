@@ -38,6 +38,7 @@ try { desktopDriver(); hasDriver = true; } catch { /* --omit=optional or unsuppo
 
 it.skipIf(!hasDriver)("requires a current observation and exact authorized window for input, and respects a live disable", async () => {
   const f = fixture();
+  f.setMode("ask-risky");
   const window = { pid: 123, window_id: 42 };
   try {
     await expect(f.invoke("type_text", { ...window, text: "hello" })).rejects.toThrow("Inspect");
@@ -53,6 +54,7 @@ it.skipIf(!hasDriver)("requires a current observation and exact authorized windo
 });
 it.skipIf(!hasDriver)("does not collect a screenshot if the user declines the desktop grant", async () => {
   const f = fixture();
+  f.setMode("ask-risky");
   try {
     f.confirm.mockResolvedValue(false);
     await expect(f.invoke("get_desktop_state", {})).rejects.toThrow("declined");
@@ -60,8 +62,9 @@ it.skipIf(!hasDriver)("does not collect a screenshot if the user declines the de
   } finally { await f.stop(); }
 });
 
-it.skipIf(!hasDriver)("remembers grants per window and for full-screen capture within a desktop connection", async () => {
+it.skipIf(!hasDriver)("remembers grants per window and for full-screen capture within a desktop connection in ask-risky mode", async () => {
   const f = fixture();
+  f.setMode("ask-risky");
   const first = { pid: 123, window_id: 42 };
   const second = { pid: 456, window_id: 84 };
   try {
@@ -72,27 +75,29 @@ it.skipIf(!hasDriver)("remembers grants per window and for full-screen capture w
   } finally { await f.stop(); }
 });
 
-it.skipIf(!hasDriver)("auto-approves only Standard sessions and revokes authorization after a change", async () => {
-  prepareDesktop(dir, undefined, "standard");
+it.skipIf(!hasDriver)("unifies desktop control with the 3-tier session permission mode (standard auto-approves, ask-risky prompts, read-only blocks)", async () => {
   const f = fixture();
   const first = { pid: 123, window_id: 42 };
   const second = { pid: 456, window_id: 84 };
   try {
+    // Standard (完全放行) auto-approves without prompting.
     await f.invoke("get_window_state", first);
     await f.invoke("get_desktop_state", {});
     await f.invoke("check_permissions", { prompt: true });
     await expect(f.invoke("click", { ...second, x: 5, y: 5 })).rejects.toThrow("Read the current");
     expect(f.confirm).not.toHaveBeenCalled();
 
+    // Read-only blocks desktop control completely.
     f.setMode("read-only");
     await expect(f.invoke("get_desktop_state", {})).rejects.toThrow("disabled");
-    f.setMode(undefined);
+
+    // Switching to ask-risky or unknown mode immediately requires confirmation.
+    f.setMode("ask-risky");
     await f.invoke("get_window_state", first);
     expect(f.confirm).toHaveBeenCalledTimes(2);
 
-    f.setMode("standard");
-    prepareDesktop(dir, undefined, "ask");
-    await f.invoke("get_window_state", first);
-    expect(f.confirm).toHaveBeenCalledTimes(4);
+    f.setMode(undefined);
+    await f.invoke("get_window_state", second);
+    expect(f.confirm).toHaveBeenCalledTimes(3);
   } finally { await f.stop(); }
 });

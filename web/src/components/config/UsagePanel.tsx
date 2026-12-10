@@ -8,6 +8,7 @@ import type {
 import { fetchUsageAnalytics } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { BarChartIcon, RefreshIcon } from "../Icons";
+import { QuotaBurnView } from "./QuotaBurnView";
 import "../../styles/usage.css";
 
 interface UsagePanelProps {
@@ -52,6 +53,7 @@ function formatCost(cost: number): string {
 }
 
 export function UsagePanel({ active = true }: UsagePanelProps) {
+  const [subView, setSubView] = useState<"tokens" | "quotas">("tokens");
   const [range, setRange] = useState<UsageAnalyticsRange>("7d");
   const [data, setData] = useState<UsageAnalyticsPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -82,11 +84,11 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
   }, []);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || subView !== "tokens") return;
     const ctrl = new AbortController();
     void load(range, ctrl.signal);
     return () => ctrl.abort();
-  }, [active, range, load]);
+  }, [active, subView, range, load]);
 
   const donutSlices = useMemo(() => {
     if (!data || data.byProvider.length === 0) return [];
@@ -193,41 +195,67 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
 
   return (
     <div class="cfg-panel-inner usage-panel">
-      {error ? (
-        <div class="cfg-banner is-danger" role="alert">
-          <span>{error}</span>
-          <button type="button" class="btn-secondary" onClick={() => void load(range)}>
-            {uiText("重试")}
-          </button>
-        </div>
-      ) : null}
-
-      {/* Top filter bar */}
-      <div class="usage-toolbar">
-        <div class="usage-segmented" role="tablist" aria-label={uiText("统计时间范围")}>
-          {RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              role="tab"
-              aria-selected={range === opt.id}
-              class={`usage-seg-btn${range === opt.id ? " is-active" : ""}`}
-              onClick={() => setRange(opt.id)}
-            >
-              {uiText(opt.label)}
-            </button>
-          ))}
-        </div>
+      {/* Dual-view switcher: Token Analytics vs Subscription Quota Burn */}
+      <div class="usage-view-tabs" role="tablist" aria-label={uiText("用量统计视图")}>
         <button
           type="button"
-          class="btn-secondary"
-          disabled={loading}
-          onClick={() => void load(range)}
+          role="tab"
+          aria-selected={subView === "tokens"}
+          class={`usage-view-tab${subView === "tokens" ? " is-active" : ""}`}
+          onClick={() => setSubView("tokens")}
         >
-          <RefreshIcon size={13} />
-          <span>{loading ? uiText("统计中…") : uiText("刷新统计")}</span>
+          {uiText("模型与 Token")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === "quotas"}
+          class={`usage-view-tab${subView === "quotas" ? " is-active" : ""}`}
+          onClick={() => setSubView("quotas")}
+        >
+          {uiText("订阅额度消耗")}
         </button>
       </div>
+
+      {subView === "quotas" ? (
+        <QuotaBurnView active={active && subView === "quotas"} />
+      ) : (
+        <>
+          {error ? (
+            <div class="cfg-banner is-danger" role="alert">
+              <span>{error}</span>
+              <button type="button" class="btn-secondary" onClick={() => void load(range)}>
+                {uiText("重试")}
+              </button>
+            </div>
+          ) : null}
+
+          {/* Top filter bar */}
+          <div class="usage-toolbar">
+            <div class="usage-segmented" role="tablist" aria-label={uiText("统计时间范围")}>
+              {RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={range === opt.id}
+                  class={`usage-seg-btn${range === opt.id ? " is-active" : ""}`}
+                  onClick={() => setRange(opt.id)}
+                >
+                  {uiText(opt.label)}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              class="btn-secondary"
+              disabled={loading}
+              onClick={() => void load(range)}
+            >
+              <RefreshIcon size={13} />
+              <span>{loading ? uiText("统计中…") : uiText("刷新统计")}</span>
+            </button>
+          </div>
 
       {!data && loading ? (
         <div class="usage-empty" role="status">
@@ -703,6 +731,8 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                 )
               : uiText("数据来自本机 Pi 原生会话记录（~/.pi/agent/sessions），按文件变更增量缓存，仅在打开本页时统计。")}
           </p>
+        </>
+      )}
         </>
       )}
     </div>

@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
+  ProviderLocalModelUsage,
   ProviderLocalUsageSummary,
   ProviderQuotaEntry,
   ProviderQuotaHeaderBadge,
@@ -10,9 +11,11 @@ import type {
   ProviderQuotasPayload,
   ProviderQuotaWindow,
   ProviderStatusInfo,
+  QuotaHistoryPayload,
   SafeModelInfo
 } from "../shared/types.js";
 import { LocalPiUsageScanner } from "./local-usage.js";
+import { QuotaHistoryStore } from "./quota-history.js";
 import {
   httpsJsonRequest,
   type HttpJsonRequestOptions
@@ -658,6 +661,7 @@ interface CacheSlot {
 export interface ProviderQuotaManagerOptions {
   piBin: string;
   agentDirOverride?: string;
+  stateDir?: string;
   codexHomeOverride?: string;
   offline?: boolean;
   providerAuth: ProviderAuthManager;
@@ -697,6 +701,40 @@ function mergeLocalUsage(
         ? a.allowanceExhausted
         : b.allowanceExhausted
       : a.allowanceExhausted ?? b.allowanceExhausted;
+  const mergedModels = new Map<string, ProviderLocalModelUsage>();
+  for (const list of [a.byModel, b.byModel]) {
+    if (!list) continue;
+    for (const item of list) {
+      const existing = mergedModels.get(item.modelId);
+      if (!existing) {
+        mergedModels.set(item.modelId, { ...item });
+      } else {
+        existing.todayTokens += item.todayTokens;
+        existing.weekTokens += item.weekTokens;
+        existing.todayTurns += item.todayTurns;
+        existing.weekTurns += item.weekTurns;
+        if (existing.monthTokens !== undefined || item.monthTokens !== undefined) {
+          existing.monthTokens = (existing.monthTokens ?? 0) + (item.monthTokens ?? 0);
+        }
+        if (existing.monthTurns !== undefined || item.monthTurns !== undefined) {
+          existing.monthTurns = (existing.monthTurns ?? 0) + (item.monthTurns ?? 0);
+        }
+        if (existing.modelName === existing.modelId && item.modelName && item.modelName !== item.modelId) {
+          existing.modelName = item.modelName;
+        }
+      }
+    }
+  }
+  const byModel =
+    mergedModels.size > 0
+      ? Array.from(mergedModels.values()).sort((x, y) => {
+          const yMax = Math.max(y.monthTokens ?? 0, y.weekTokens);
+          const xMax = Math.max(x.monthTokens ?? 0, x.weekTokens);
+          if (yMax !== xMax) return yMax - xMax;
+          if (y.todayTokens !== x.todayTokens) return y.todayTokens - x.todayTokens;
+          return y.weekTurns - x.weekTurns;
+        })
+      : undefined;
   return {
     todayTokens: a.todayTokens + b.todayTokens,
     weekTokens: a.weekTokens + b.weekTokens,
@@ -708,6 +746,7 @@ function mergeLocalUsage(
     ...(a.monthTurns !== undefined || b.monthTurns !== undefined
       ? { monthTurns: (a.monthTurns ?? 0) + (b.monthTurns ?? 0) }
       : {}),
+    ...(byModel ? { byModel } : {}),
     ...(exhaustion ? { allowanceExhausted: exhaustion } : {})
   };
 }
@@ -721,6 +760,7 @@ export class ProviderQuotaManager {
   private readonly runQoderQuota: typeof readQoderQuota;
   private readonly runMagpieQuota: typeof readMagpieQuotas;
   private readonly usageScanner: LocalPiUsageScanner;
+  private readonly quotaHistory: QuotaHistoryStore;
 
   private cache = new Map<string, CacheSlot>();
   private resetCardsCache = new Map<string, ResetCardsCacheSlot>();
@@ -736,6 +776,15 @@ export class ProviderQuotaManager {
     this.runQoderQuota = options.runQoderQuota ?? readQoderQuota;
     this.runMagpieQuota = options.runMagpieQuota ?? readMagpieQuotas;
     this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
+    this.quotaHistory = new QuotaHistoryStore(options.stateDir);
+  }
+
+  getQuotaHistory(days: 7 | 30 = 7): QuotaHistoryPayload {
+    return this.quotaHistory.query(days);
+  }
+
+  hasQuotaHistory(): boolean {
+    return this.quotaHistory.hasAnyRecords();
   }
 
   invalidateCache(): void {
@@ -1373,13 +1422,18 @@ export class ProviderQuotaManager {
 
       headerBadges.sort((a, b) => a.remainingPercent - b.remainingPercent);
 
+      const fetchedAt = Date.now();
+      if (!this.offline && live.length > 0) {
+        this.quotaHistory.recordLiveQuotas(live, fetchedAt);
+      }
+
       return {
         live,
         localOnly,
         lowestRemainingPercent,
         lowestProviderLabel,
         headerBadges,
-        fetchedAt: Date.now(),
+        fetchedAt,
         offline: this.offline
       };
     })().finally(() => {

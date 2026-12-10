@@ -707,3 +707,43 @@ it("publishes a thinking block once, appends deltas by display index, and remove
   const next = update("thinking_delta", 7, { delta: "third" }).updatedTurn!;
   expect(new Set(next.thinkingBlocks.map(block => block.index)).size).toBe(2);
 });
+
+it("preserves tool-call initiation order for parallel generated images and records wall-clock timestamps", () => {
+  let clock = 10_000;
+  const aggregator = new TurnAggregator({ nowMs: () => clock });
+  const turn = aggregator.beginOptimisticTurn("draw two");
+
+  const img1 = ".pi-studio-images/622f8d55-693a-4cc9-a9ba-35907c8244ce.png";
+  const img2 = ".pi-studio-images/306ff491-4ca4-4c44-bd7c-e9eeba29834b.png";
+
+  clock = 10_000;
+  aggregator.applyPiEvent({ type: "tool_execution_start", toolCallId: "c1", toolName: "generate_image", args: { prompt: "first" } });
+  clock = 10_050;
+  aggregator.applyPiEvent({ type: "tool_execution_start", toolCallId: "c2", toolName: "generate_image", args: { prompt: "second" } });
+
+  // Second call finishes first
+  clock = 55_050;
+  aggregator.applyPiEvent({
+    type: "tool_execution_end",
+    toolCallId: "c2",
+    toolName: "generate_image",
+    isError: false,
+    durationMs: 45_000,
+    result: { content: [{ type: "text", text: `Generated images: ${img2}` }], details: { piStudioImages: [img2] } }
+  });
+  // First call finishes later
+  clock = 60_000;
+  aggregator.applyPiEvent({
+    type: "tool_execution_end",
+    toolCallId: "c1",
+    toolName: "generate_image",
+    isError: false,
+    durationMs: 50_000,
+    result: { content: [{ type: "text", text: `Generated images: ${img1}` }], details: { piStudioImages: [img1] } }
+  });
+
+  const updated = aggregator.getTurnById(turn.id)!;
+  expect(updated.generatedImages).toEqual([img1, img2]);
+  expect(updated.toolCalls[0]).toMatchObject({ toolCallId: "c1", startedAt: 10_000, completedAt: 60_000, durationMs: 50_000 });
+  expect(updated.toolCalls[1]).toMatchObject({ toolCallId: "c2", startedAt: 10_050, completedAt: 55_050, durationMs: 45_000 });
+});

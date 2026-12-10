@@ -39,6 +39,7 @@ interface HeaderBarProps {
   onEnsureFreshQuotas: () => void;
   onRefreshQuotas: () => void;
   onOpenProviderSettings: () => void;
+  onOpenUsageAnalytics?: () => void;
   onToggleSidebar: () => void;
   onToggleWorkbench: () => void;
   onToggleTheme: () => void;
@@ -75,6 +76,7 @@ export function HeaderBar({
   onEnsureFreshQuotas,
   onRefreshQuotas,
   onOpenProviderSettings,
+  onOpenUsageAnalytics,
   onToggleSidebar,
   onToggleWorkbench,
   onToggleTheme,
@@ -232,6 +234,7 @@ export function HeaderBar({
           onEnsureFresh={onEnsureFreshQuotas}
           onRefresh={onRefreshQuotas}
           onOpenProviderSettings={onOpenProviderSettings}
+          onOpenUsageAnalytics={onOpenUsageAnalytics}
           onOpenServiceDialog={onOpenServiceDialog}
         />
 

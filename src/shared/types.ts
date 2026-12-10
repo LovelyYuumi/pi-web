@@ -407,6 +407,8 @@ export interface TurnToolCall {
   truncated: boolean;
   isError: boolean;
   durationMs?: number;
+  startedAt?: number;
+  completedAt?: number;
   position?: TurnActivityPosition;
 }
 
@@ -876,6 +878,7 @@ export type SessionPermissionMode = "read-only" | "ask-risky" | "standard";
 
 export interface SessionPermissionState {
   baseMode: SessionPermissionMode;
+  defaultMode?: SessionPermissionMode;
   effectiveReadOnly: boolean;
   locks: string[];
   forced: boolean;
@@ -911,6 +914,7 @@ export interface SessionSnapshot {
   queue: SessionQueueState;
   pendingDialogs: ExtensionDialogRequest[];
   acpSessionAutoApprove?: string[];
+  permission?: SessionPermissionState;
   extensionStatuses: Record<string, string>;
   extensionWidgets: ExtensionWidget[];
   notifications: ExtensionNotification[];
@@ -1530,6 +1534,17 @@ export interface ProviderAllowanceExhaustion {
   detectedAt: number;
 }
 
+export interface ProviderLocalModelUsage {
+  modelId: string;
+  modelName: string;
+  todayTokens: number;
+  weekTokens: number;
+  todayTurns: number;
+  weekTurns: number;
+  monthTokens?: number;
+  monthTurns?: number;
+}
+
 export interface ProviderLocalUsageSummary {
   todayTokens: number;
   weekTokens: number;
@@ -1537,6 +1552,7 @@ export interface ProviderLocalUsageSummary {
   weekTurns: number;
   monthTokens?: number;
   monthTurns?: number;
+  byModel?: ProviderLocalModelUsage[];
   allowanceExhausted?: ProviderAllowanceExhaustion;
 }
 
@@ -2244,4 +2260,47 @@ export interface ProjectAgentsInitResponse {
 export interface ProjectAgentsWriteResponse {
   targetPath: string;
   bytes: number;
+}
+
+// === Subscription Quota Burn History ===
+
+export interface QuotaHistorySample {
+  ts: number;
+  remainingPercent: number;
+  resetAt?: string;
+}
+
+export interface QuotaHistoryDailyBurn {
+  dateKey: string;
+  label: string;
+  consumedPercent: number;
+  resetCount: number;
+  sampleCount: number;
+}
+
+export interface QuotaHistoryWindowSeries {
+  windowId: string;
+  windowLabel: string;
+  currentRemainingPercent?: number;
+  resetAt?: string;
+  todayConsumedPercent: number;
+  periodConsumedPercent: number;
+  resetCount: number;
+  daily: QuotaHistoryDailyBurn[];
+  samples: QuotaHistorySample[];
+}
+
+export interface QuotaHistoryProviderSeries {
+  providerId: string;
+  label: string;
+  plan?: string;
+  defaultWindowId: string;
+  windows: QuotaHistoryWindowSeries[];
+}
+
+export interface QuotaHistoryPayload {
+  days: 7 | 30;
+  generatedAt: number;
+  providers: QuotaHistoryProviderSeries[];
+  sampleCount: number;
 }

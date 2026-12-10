@@ -81,7 +81,9 @@ export default function computerUse(pi) {
       throw new Error("A specific process and window are required.");
     }
     const target = windowTool ? args.pid + "/" + args.window_id : undefined;
-    const automatic = access.approval === "standard" && mode === "standard";
+    // Unified 3-tier permission model: "standard" (完全放行) auto-approves Computer Use;
+    // "ask-risky" (敏感确认) prompts per scope; "read-only" (只读) is blocked above.
+    const automatic = mode === "standard";
     if (busy) throw new Error("Another desktop action is running.");
     busy = true;
     let lock;

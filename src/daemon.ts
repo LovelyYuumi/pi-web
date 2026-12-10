@@ -87,6 +87,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const providerQuota = new ProviderQuotaManager({
     piBin: piInfo.path,
     agentDirOverride: options.agentDirOverride,
+    stateDir: resolvedStateDir,
     offline: options.offline,
     providerAuth,
     ...options.quotaOverrides
@@ -152,6 +153,9 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   if (options.autoEnableWebSearch && !options.offline) {
     httpServer.ensureDefaultWebSearch();
     httpServer.startMemoryScheduler();
+  }
+  if (options.writeStateFiles !== false && !options.offline) {
+    httpServer.startQuotaHistorySampler();
   }
 
   if (options.writeStateFiles !== false) {

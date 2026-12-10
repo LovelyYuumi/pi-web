@@ -16,7 +16,11 @@ import { perfStart } from "./perf-log.js";
 import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
-import { applyGlobalDefaultContextWindowToModels, readPiModelSettings } from "../pi/settings-store.js";
+import {
+  applyGlobalDefaultContextWindowToModels,
+  readDefaultPermissionMode,
+  readPiModelSettings
+} from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
 import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
@@ -288,6 +292,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   >();
   private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
+  private defaultPermissionMode: SessionPermissionMode = "standard";
 
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
@@ -325,6 +330,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
     this.options = options;
+    this.defaultPermissionMode = readDefaultPermissionMode(options.agentDir);
   }
 
   get isBusy(): boolean {
@@ -546,6 +552,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_NODE_BIN: process.execPath,
         PI_STUDIO_AGENT_DIR: resolveAgentDir(this.options.agentDir),
+        PI_STUDIO_INITIAL_PERMISSION_MODE: (this.defaultPermissionMode = readDefaultPermissionMode(this.options.agentDir)),
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch),
@@ -641,10 +648,97 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (statsRes.status === "fulfilled" && statsRes.value) {
       this.stats = statsRes.value;
     }
-    this.enabledModels = readPiModelSettings(this.options.agentDir).enabledModels;
+    const modelSettings = readPiModelSettings(this.options.agentDir);
+    this.enabledModels = modelSettings.enabledModels;
+    // Pi CLI's findInitialModel prioritizes enabledModels[0] over defaultProvider/defaultModel.
+    // For brand-new unused sessions, honor an explicit defaultProvider/defaultModel & defaultThinkingLevel.
+    if (!this.options.sessionFile && !this.aggregator.hasTurns) {
+      await this.applyConfiguredDefaultModelToRpc(rpc, modelSettings);
+    }
     this.loadedModelsSig = this.computeDiskModelsSignature();
     this.loadedConfigSig = this.computeDiskConfigSignature();
     this.pendingConfigReload = false;
+  }
+
+  private async applyConfiguredDefaultModelToRpc(
+    rpc: PiRpcProcess,
+    modelSettings: ReturnType<typeof readPiModelSettings>
+  ): Promise<boolean> {
+    let changed = false;
+    const targetProvider = modelSettings.defaultProvider?.trim();
+    const targetModelId = modelSettings.defaultModel?.trim();
+    if (targetProvider && targetModelId) {
+      const sameModel =
+        this.model?.provider?.toLowerCase() === targetProvider.toLowerCase() &&
+        this.model?.id?.toLowerCase() === targetModelId.toLowerCase();
+      const availableMatch = this.availableModels.find(
+        (m) =>
+          m.provider.toLowerCase() === targetProvider.toLowerCase() &&
+          m.id.toLowerCase() === targetModelId.toLowerCase()
+      );
+      if (!sameModel && availableMatch && (supportsPiToolGuard(availableMatch.provider) || !this.isToolGuardEnforced())) {
+        try {
+          const raw = await rpc.sendCommand<RawPiModel>({
+            type: "set_model",
+            provider: availableMatch.provider,
+            modelId: availableMatch.id
+          });
+          this.model = sanitizeModelInfo(raw) ?? availableMatch;
+          const [levelsRes, stateRes] = await Promise.all([
+            rpc.sendCommand<{ levels?: ThinkingLevel[] }>({ type: "get_available_thinking_levels" }).catch(() => null),
+            rpc.sendCommand<Record<string, unknown>>({ type: "get_state" }).catch(() => null)
+          ]);
+          if (Array.isArray(levelsRes?.levels)) {
+            this.availableThinkingLevels = levelsRes.levels;
+          }
+          if (stateRes) {
+            if (stateRes.model && typeof stateRes.model === "object") {
+              this.model = sanitizeModelInfo(stateRes.model as RawPiModel) ?? this.model;
+            }
+            if (typeof stateRes.thinkingLevel === "string") {
+              this.thinkingLevel = stateRes.thinkingLevel as ThinkingLevel;
+            }
+          }
+          changed = true;
+        } catch {
+          // Keep Pi's fallback model if the configured default is unavailable or unauthorized.
+        }
+      }
+    }
+
+    const targetThinking = modelSettings.defaultThinkingLevel;
+    if (
+      targetThinking &&
+      this.thinkingLevel !== targetThinking &&
+      (this.availableThinkingLevels.length === 0 || this.availableThinkingLevels.includes(targetThinking))
+    ) {
+      try {
+        await rpc.sendCommand({ type: "set_thinking_level", level: targetThinking });
+        this.thinkingLevel = targetThinking;
+        changed = true;
+      } catch {
+        // Ignore if current model does not accept this thinking level.
+      }
+    }
+
+    return changed;
+  }
+
+  /**
+   * Synchronizes an unused draft runtime to the latest configured defaultModel / defaultThinkingLevel
+   * without restarting the Pi subprocess.
+   */
+  async syncToConfiguredDefaultModel(): Promise<boolean> {
+    if (!this.isUnusedDraft || this.processState !== "ready" || !this.rpc) {
+      return false;
+    }
+    const modelSettings = readPiModelSettings(this.options.agentDir);
+    this.enabledModels = modelSettings.enabledModels;
+    const changed = await this.applyConfiguredDefaultModelToRpc(this.rpc, modelSettings);
+    if (changed) {
+      this.broadcastSnapshot();
+    }
+    return changed;
   }
 
   private computeDiskModelsSignature(): string {
@@ -783,6 +877,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       queue: this.getQueue(),
       pendingDialogs: Array.from(this.pendingDialogs.values()),
       acpSessionAutoApprove: [...this.acpSessionAutoApprove],
+      permission: this.getPermissionState(),
       extensionStatuses: { ...this.extensionStatuses },
       extensionWidgets: Array.from(this.extensionWidgets.values()),
       notifications: [...this.notifications],
@@ -2795,11 +2890,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   getPermissionState(): SessionPermissionState {
+    const defaultMode = this.defaultPermissionMode;
     const raw = this.extensionStatuses[PERMISSION_STATUS_KEY];
     if (!raw) {
       return {
-        baseMode: "standard",
-        effectiveReadOnly: this.isPlanModeActive(),
+        baseMode: defaultMode,
+        defaultMode,
+        effectiveReadOnly: this.isPlanModeActive() || defaultMode === "read-only",
         locks: [],
         forced: false,
         sessionRuleCount: 0
@@ -2810,7 +2907,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       const baseMode =
         parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "standard"
           ? parsed.baseMode
-          : "standard";
+          : defaultMode;
       const locks = Array.isArray(parsed.locks)
         ? parsed.locks.filter((item): item is string => typeof item === "string")
         : [];
@@ -2820,16 +2917,23 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         typeof parsed.sessionRuleCount === "number" && Number.isFinite(parsed.sessionRuleCount)
           ? parsed.sessionRuleCount
           : 0;
-      return { baseMode, effectiveReadOnly, locks, forced, sessionRuleCount };
+      return { baseMode, defaultMode, effectiveReadOnly, locks, forced, sessionRuleCount };
     } catch {
       return {
-        baseMode: "standard",
-        effectiveReadOnly: this.isPlanModeActive(),
+        baseMode: defaultMode,
+        defaultMode,
+        effectiveReadOnly: this.isPlanModeActive() || defaultMode === "read-only",
         locks: [],
         forced: false,
         sessionRuleCount: 0
       };
     }
+  }
+
+  broadcastDefaultPermissionChange(mode?: SessionPermissionMode): void {
+    this.defaultPermissionMode = mode ?? readDefaultPermissionMode(this.options.agentDir);
+    if (this.processState === "stopped" || this.processState === "reclaimed") return;
+    this.broadcastSnapshot();
   }
 
   private isToolGuardEnforced(): boolean {

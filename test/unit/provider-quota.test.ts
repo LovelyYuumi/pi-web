@@ -713,4 +713,122 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       vi.useRealTimers();
     }
   });
+
+  it("aggregates local Pi token usage per model with friendly names from reply-timing entries", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-quota-models-"));
+    tempDirs.push(dir);
+    const sessionsDir = path.join(dir, "sessions", "proj");
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    const now = new Date("2026-12-10T10:00:00.000Z");
+    const file = path.join(sessionsDir, "per-model.jsonl");
+
+    fs.writeFileSync(
+      file,
+      [
+        // Same month, >7 days ago: gemini-4-neon
+        JSON.stringify({
+          type: "message",
+          id: "m1",
+          timestamp: "2026-12-01T10:00:00.000Z",
+          message: {
+            role: "assistant",
+            provider: "google-ai-ultra",
+            model: "gemini-4-neon",
+            stopReason: "stop",
+            usage: { totalTokens: 4000 }
+          }
+        }),
+        JSON.stringify({
+          type: "custom",
+          customType: "pi-studio:reply-timing",
+          data: { version: 1, messageEntryId: "m1", model: { id: "gemini-4-neon", name: "Gemini 4 Neon" } }
+        }),
+        // Today: gemini-4-hydrogen
+        JSON.stringify({
+          type: "message",
+          id: "m2",
+          timestamp: "2026-12-10T08:00:00.000Z",
+          message: {
+            role: "assistant",
+            provider: "google-ai-ultra",
+            model: "gemini-4-hydrogen",
+            stopReason: "stop",
+            usage: { totalTokens: 1500 }
+          }
+        }),
+        JSON.stringify({
+          type: "custom",
+          customType: "pi-studio:reply-timing",
+          data: { version: 1, messageEntryId: "m2", model: { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" } }
+        }),
+        // Today: magpie qoder model with provider suffix cleaned
+        JSON.stringify({
+          type: "message",
+          id: "m3",
+          timestamp: "2026-12-10T09:00:00.000Z",
+          message: {
+            role: "assistant",
+            provider: "magpie",
+            model: "qoder/qmodel_latest",
+            stopReason: "stop",
+            usage: { totalTokens: 3200 }
+          }
+        }),
+        JSON.stringify({
+          type: "custom",
+          customType: "pi-studio:reply-timing",
+          data: { version: 1, messageEntryId: "m3", model: { id: "qoder/qmodel_latest", name: "Qwen4-Max · Qoder" } }
+        }),
+        JSON.stringify({
+          type: "message",
+          id: "m4",
+          timestamp: "2026-12-10T09:10:00.000Z",
+          message: {
+            role: "assistant",
+            provider: "magpie",
+            model: "qoder/deepseek-flash",
+            stopReason: "stop",
+            usage: { totalTokens: 800 }
+          }
+        })
+      ].join("\n") + "\n"
+    );
+
+    const scanner = new LocalPiUsageScanner(dir);
+    const scanned = scanner.scan(now);
+
+    const ultra = scanned.get("google-ai-ultra")!;
+    expect(ultra.byModel).toHaveLength(2);
+    expect(ultra.byModel![0]).toMatchObject({
+      modelId: "gemini-4-neon",
+      modelName: "Gemini 4 Neon",
+      monthTokens: 4000,
+      monthTurns: 1,
+      weekTokens: 0,
+      todayTokens: 0
+    });
+    expect(ultra.byModel![1]).toMatchObject({
+      modelId: "gemini-4-hydrogen",
+      modelName: "Gemini 4 Hydrogen",
+      monthTokens: 1500,
+      weekTokens: 1500,
+      todayTokens: 1500,
+      todayTurns: 1
+    });
+
+    const magpie = scanned.get("magpie")!;
+    expect(magpie.byModel).toHaveLength(2);
+    expect(magpie.byModel![0]).toMatchObject({
+      modelId: "qoder/qmodel_latest",
+      modelName: "Qwen4-Max",
+      todayTokens: 3200,
+      weekTokens: 3200
+    });
+    expect(magpie.byModel![1]).toMatchObject({
+      modelId: "qoder/deepseek-flash",
+      modelName: "deepseek-flash",
+      todayTokens: 800,
+      weekTokens: 800
+    });
+  });
 });

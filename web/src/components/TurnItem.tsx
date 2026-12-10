@@ -3,10 +3,10 @@ import { TurnFiles } from "./TurnFiles";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
-import { SafeMarkdown } from "../lib/markdown";
+import { SafeMarkdown, type GeneratedImageRenderContext } from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
-import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
+import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { SubagentRuns } from "./SubagentRuns";
@@ -23,6 +23,7 @@ import {
   teamCommandPrompt
 } from "@shared/prompt-invocations";
 import { redactExportSecrets } from "@shared/export-redact";
+import { extractMarkdownGeneratedImageRefs, isGeneratedImagePath } from "@shared/generated-images";
 import { PromptTag } from "./PromptTag";
 
 interface TurnItemProps {
@@ -92,43 +93,112 @@ function processDuration(turn: Turn): string | undefined {
   return remainder ? uiText("用时 {0} 分 {1} 秒", minutes, remainder) : uiText("用时 {0} 分钟", minutes);
 }
 
-function GeneratedImage({ sessionKey, path, index, onPreview, onOpenWorkbench }: {
-  sessionKey: string; path: string; index: number; onPreview?: () => void; onOpenWorkbench?: () => void;
+function cleanImageCaption(caption: string | undefined, path: string): string {
+  const trimmed = caption?.trim() ?? "";
+  if (!trimmed) return "";
+  const filename = path.split("/").at(-1) ?? "";
+  if (trimmed === path || trimmed === filename || isGeneratedImagePath(trimmed)) return "";
+  return trimmed;
+}
+
+function GeneratedImage({
+  sessionKey,
+  path,
+  index,
+  caption,
+  inline = false,
+  onPreview,
+  onOpenWorkbench
+}: {
+  sessionKey: string;
+  path: string;
+  index: number;
+  caption?: string;
+  inline?: boolean;
+  onPreview?: () => void;
+  onOpenWorkbench?: () => void;
 }) {
   const [missing, setMissing] = useState(false);
   const url = generatedImageUrl(sessionKey, path);
-  const label = uiText("生成的图片 {0}", index + 1);
-  const image = <img src={url} alt={label} loading="lazy" onError={() => setMissing(true)} />;
-  return (
-    <figure class="generated-image">
-      {missing ? <p class="wb-empty-note">{uiText("图片文件已移动或删除。")}</p>
-        : onPreview ? (
+  const filename = path.split("/").at(-1) || `image-${index + 1}.png`;
+  const cleanCaption = cleanImageCaption(caption, path);
+  const label = cleanCaption || uiText("生成的图片 {0}", index + 1);
+  const image = <img src={url} alt={label} loading="lazy" decoding="async" onError={() => setMissing(true)} />;
+
+  const media = missing ? (
+    <span class="generated-image-missing">{uiText("图片文件已移动或删除。")}</span>
+  ) : (
+    <span class="generated-image-stage">
+      {onPreview ? (
+        <button
+          type="button"
+          class="generated-image-open"
+          onClick={onPreview}
+          aria-label={uiText("放大查看生成的图片")}
+        >
+          {image}
+        </button>
+      ) : onOpenWorkbench ? (
+        <button
+          type="button"
+          class="generated-image-open"
+          onClick={onOpenWorkbench}
+          aria-label={uiText("在工作台打开生成的图片")}
+        >
+          {image}
+        </button>
+      ) : (
+        image
+      )}
+      <span class="generated-image-actions">
+        {onPreview ? (
           <button
             type="button"
-            class="generated-image-open"
+            class="generated-image-action"
             onClick={onPreview}
             aria-label={uiText("放大查看生成的图片")}
+            data-tooltip={uiText("放大查看")}
           >
-            {image}
-            <span class="img-zoom-cue" aria-hidden="true"><ExpandIcon size={13} /></span>
+            <ExpandIcon size={13} />
           </button>
-        ) : onOpenWorkbench ? (
+        ) : null}
+        <a
+          class="generated-image-action"
+          href={url}
+          download={filename}
+          aria-label={uiText("下载图片")}
+          data-tooltip={uiText("下载图片")}
+        >
+          <DownloadIcon size={13} />
+        </a>
+        {onOpenWorkbench ? (
           <button
             type="button"
-            class="generated-image-open"
+            class="generated-image-action"
             onClick={onOpenWorkbench}
-            aria-label={uiText("在工作台打开生成的图片")}
+            aria-label={uiText("在工作台预览 {0}", path)}
+            data-tooltip={uiText("在工作台查看")}
           >
-            {image}
+            <FolderIcon size={13} />
           </button>
-        ) : image}
-      <figcaption>
-        {!missing && onOpenWorkbench ? (
-          <button type="button" class="generated-image-path md-workbench-link" onClick={onOpenWorkbench}
-            aria-label={uiText("在工作台预览 {0}", path)}>{path}</button>
-        ) : <span class="generated-image-path">{path}</span>}
-        {!missing ? <a href={url} download={path.split("/").at(-1)}>{uiText("下载图片")}</a> : null}
-      </figcaption>
+        ) : null}
+      </span>
+    </span>
+  );
+
+  if (inline) {
+    return (
+      <span class="generated-image is-inline">
+        {media}
+        {cleanCaption ? <span class="generated-image-caption">{cleanCaption}</span> : null}
+      </span>
+    );
+  }
+
+  return (
+    <figure class="generated-image">
+      {media}
+      {cleanCaption ? <figcaption class="generated-image-caption">{cleanCaption}</figcaption> : null}
     </figure>
   );
 }
@@ -374,18 +444,81 @@ export const TurnItem = memo(function TurnItem({
       })),
     [turn.userMessage.images, language]
   );
+  const inlineGeneratedRefs = useMemo(
+    () => extractMarkdownGeneratedImageRefs(turn.assistantText, turn.generatedImages ?? []),
+    [turn.assistantText, turn.generatedImages]
+  );
+
+  const remainingGeneratedImages = useMemo(() => {
+    const all = turn.generatedImages ?? [];
+    if (!all.length || !inlineGeneratedRefs.length) return all;
+    const embedded = new Set(inlineGeneratedRefs.map((ref) => ref.path));
+    return all.filter((path) => !embedded.has(path));
+  }, [turn.generatedImages, inlineGeneratedRefs]);
+
+  const orderedGeneratedEntries = useMemo(() => {
+    const entries: Array<{ path: string; alt: string }> = [];
+    const seen = new Set<string>();
+    for (const ref of inlineGeneratedRefs) {
+      if (!seen.has(ref.path)) {
+        seen.add(ref.path);
+        entries.push(ref);
+      }
+    }
+    for (const path of remainingGeneratedImages) {
+      if (!seen.has(path)) {
+        seen.add(path);
+        entries.push({ path, alt: "" });
+      }
+    }
+    return entries;
+  }, [inlineGeneratedRefs, remainingGeneratedImages]);
+
   const generatedLightboxItems = useMemo<LightboxImageItem[]>(
     () =>
-      (turn.generatedImages ?? []).map((path, index) => ({
-        src: generatedImageUrl(sessionKey, path),
-        alt: uiText("生成的图片 {0}", index + 1),
-        title: path.split("/").at(-1) || uiText("生成的图片 {0}", index + 1),
-        filename: path.split("/").at(-1),
-        workspacePath: path,
-        onOpenInWorkbench: onOpenFile ? () => onOpenFile(path, "file") : undefined
-      })),
-    [turn.generatedImages, sessionKey, onOpenFile, language]
+      orderedGeneratedEntries.map(({ path, alt }, index) => {
+        const cleanAlt = cleanImageCaption(alt, path);
+        return {
+          src: generatedImageUrl(sessionKey, path),
+          alt: cleanAlt || uiText("生成的图片 {0}", index + 1),
+          title: cleanAlt || path.split("/").at(-1) || uiText("生成的图片 {0}", index + 1),
+          filename: path.split("/").at(-1),
+          workspacePath: path,
+          onOpenInWorkbench: onOpenFile ? () => onOpenFile(path, "file") : undefined
+        };
+      }),
+    [orderedGeneratedEntries, sessionKey, onOpenFile, language]
   );
+
+  const generatedImageIndexByPath = useMemo(() => {
+    const map = new Map<string, number>();
+    orderedGeneratedEntries.forEach((entry, idx) => map.set(entry.path, idx));
+    return map;
+  }, [orderedGeneratedEntries]);
+
+  const markdownGeneratedImages = useMemo<GeneratedImageRenderContext | undefined>(() => {
+    const all = turn.generatedImages;
+    if (!all || !all.length) return undefined;
+    const allowedPaths = new Set(all);
+    return {
+      allowedPaths,
+      renderImage: (path, alt, key, block) => {
+        const lightboxIdx = generatedImageIndexByPath.get(path) ?? 0;
+        return (
+          <GeneratedImage
+            key={key}
+            sessionKey={sessionKey}
+            path={path}
+            index={lightboxIdx}
+            caption={alt}
+            inline={!block}
+            onPreview={onPreviewImages ? () => onPreviewImages(generatedLightboxItems, lightboxIdx) : undefined}
+            onOpenWorkbench={onOpenFile ? () => onOpenFile(path, "file") : undefined}
+          />
+        );
+      }
+    };
+  }, [turn.generatedImages, sessionKey, generatedImageIndexByPath, generatedLightboxItems, onPreviewImages, onOpenFile]);
   const metrics = turn.metrics;
   const decodeTps = metrics?.decodeTps?.toFixed(1);
   const modelsUsed = turn.modelsUsed;
@@ -574,7 +707,7 @@ export const TurnItem = memo(function TurnItem({
       {sequence.map((part) => part.kind === "text" ? (
         <div class="turn-assistant-wrap chat-prose" key={`text-${part.offset}`}>
           <SafeMarkdown text={imageDescription !== undefined ? uiText(part.text) : part.text}
-            streaming={!settled} onOpenLink={onOpenAnswerLink} />
+            streaming={!settled} onOpenLink={onOpenAnswerLink} generatedImages={markdownGeneratedImages} />
         </div>
       ) : (
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}
@@ -595,18 +728,21 @@ export const TurnItem = memo(function TurnItem({
         </div>
       ) : null}
 
-      {turn.generatedImages?.length ? (
-        <div class="generated-images">
-          {turn.generatedImages.map((path, index) => (
-            <GeneratedImage
-              key={path}
-              sessionKey={sessionKey}
-              path={path}
-              index={index}
-              onPreview={onPreviewImages ? () => onPreviewImages(generatedLightboxItems, index) : undefined}
-              onOpenWorkbench={onOpenFile ? () => onOpenFile(path, "file") : undefined}
-            />
-          ))}
+      {remainingGeneratedImages.length ? (
+        <div class={`generated-images${remainingGeneratedImages.length === 1 ? " is-single" : ""}`}>
+          {remainingGeneratedImages.map((path) => {
+            const lightboxIdx = generatedImageIndexByPath.get(path) ?? 0;
+            return (
+              <GeneratedImage
+                key={path}
+                sessionKey={sessionKey}
+                path={path}
+                index={lightboxIdx}
+                onPreview={onPreviewImages ? () => onPreviewImages(generatedLightboxItems, lightboxIdx) : undefined}
+                onOpenWorkbench={onOpenFile ? () => onOpenFile(path, "file") : undefined}
+              />
+            );
+          })}
         </div>
       ) : null}
 

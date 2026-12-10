@@ -56,9 +56,11 @@ import { readMacAppearance } from "./macos-appearance.js";
 import {
   deleteCustomProvider,
   readCustomProvidersSafe,
+  readDefaultPermissionMode,
   readPiModelSettings,
   setModelContextWindowOverride,
   upsertCustomProvider,
+  writeDefaultPermissionMode,
   writePiModelSettings
 } from "../pi/settings-store.js";
 import { McpAuthFlowManager } from "../pi/mcp-manager.js";
@@ -217,6 +219,8 @@ export class PiWebHttpServer {
   private readonly webDistDir: string;
   private readonly providerAuth: ProviderAuthManager;
   private readonly providerQuota: ProviderQuotaManager;
+  private quotaSampleStartupTimer: ReturnType<typeof setTimeout> | null = null;
+  private quotaSampleInterval: ReturnType<typeof setInterval> | null = null;
   private readonly agents: ThirdPartyAgentManager;
   private readonly webTools: WebToolsManager;
   private readonly memories: MemoryManager;
@@ -267,6 +271,7 @@ export class PiWebHttpServer {
       new ProviderQuotaManager({
         piBin: options.piBin,
         agentDirOverride: options.runtimes.options.agentDirOverride,
+        stateDir: options.stateDir,
         offline: options.runtimes.options.offline,
         providerAuth: this.providerAuth
       });
@@ -367,6 +372,26 @@ export class PiWebHttpServer {
     this.memories.startBackgroundScheduler();
   }
 
+  startQuotaHistorySampler(): void {
+    if (this.options.offline) return;
+    if (this.quotaSampleStartupTimer || this.quotaSampleInterval) return;
+    const sampleOnce = () => {
+      void this.options.runtimes
+        .getAvailableModelsSnapshot({ forceRefresh: false })
+        .then((models) => this.providerQuota.getQuotas(models, false))
+        .catch(() => {
+          // Background quota sampling is strictly best-effort.
+        });
+    };
+    this.quotaSampleStartupTimer = setTimeout(() => {
+      this.quotaSampleStartupTimer = null;
+      sampleOnce();
+    }, 8_000);
+    this.quotaSampleStartupTimer.unref();
+    this.quotaSampleInterval = setInterval(sampleOnce, 15 * 60_000);
+    this.quotaSampleInterval.unref();
+  }
+
   async listen(): Promise<number> {
     const host = "127.0.0.1";
     const tryListen = (port: number): Promise<number> =>
@@ -413,6 +438,14 @@ export class PiWebHttpServer {
     this.agents.cancel();
     this.webTools.cancel();
     this.memories.stop();
+    if (this.quotaSampleStartupTimer) {
+      clearTimeout(this.quotaSampleStartupTimer);
+      this.quotaSampleStartupTimer = null;
+    }
+    if (this.quotaSampleInterval) {
+      clearInterval(this.quotaSampleInterval);
+      this.quotaSampleInterval = null;
+    }
     this.images.cancel();
     this.mcpAuthFlows.cancelAll();
     this.previewSessions.clear();
@@ -1053,6 +1086,33 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/settings/default-permission" && method === "GET") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      sendJson(res, 200, { defaultMode: readDefaultPermissionMode(agentDir) });
+      return;
+    }
+
+    if (path === "/api/settings/default-permission" && method === "PUT") {
+      const agentDir = this.options.runtimes.options.agentDirOverride;
+      const body = await readJsonBody(req);
+      const raw = typeof body.defaultMode === "string" ? body.defaultMode.trim() : "";
+      if (raw !== "read-only" && raw !== "ask-risky" && raw !== "standard") {
+        sendJson(res, 400, { error: "无效的默认权限模式，可选：read-only / ask-risky / standard" });
+        return;
+      }
+      try {
+        const defaultMode = await this.enqueueConfigWrite(async () => {
+          const saved = writeDefaultPermissionMode(raw, agentDir);
+          await this.options.runtimes.syncDefaultPermissionMode(saved);
+          return saved;
+        });
+        sendJson(res, 200, { defaultMode });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "保存默认权限模式失败" });
+      }
+      return;
+    }
+
     if (path === "/api/models/config" && method === "PUT") {
       const agentDir = this.options.runtimes.options.agentDirOverride;
       const body = await readJsonBody(req);
@@ -1093,12 +1153,21 @@ export class PiWebHttpServer {
       }
       try {
         const result = await this.enqueueConfigWrite(async () => {
-          const prevDefaultCw = readPiModelSettings(agentDir).defaultContextWindow;
+          const prevSettings = readPiModelSettings(agentDir);
+          const prevDefaultCw = prevSettings.defaultContextWindow;
           this.configWatcher.markInternalWrite("settings");
           const settings = writePiModelSettings(patch, agentDir);
           const cwChanged =
             patch.defaultContextWindow !== undefined && prevDefaultCw !== settings.defaultContextWindow;
+          const defaultsChanged =
+            (patch.defaultProvider !== undefined && prevSettings.defaultProvider !== settings.defaultProvider) ||
+            (patch.defaultModel !== undefined && prevSettings.defaultModel !== settings.defaultModel) ||
+            (patch.defaultThinkingLevel !== undefined &&
+              prevSettings.defaultThinkingLevel !== settings.defaultThinkingLevel);
           this.options.runtimes.broadcastModelSettings(settings.enabledModels);
+          if (defaultsChanged) {
+            await this.options.runtimes.syncUnusedDraftsToDefaultModel();
+          }
           let reloadStats = { reloaded: 0, deferred: 0 };
           if (cwChanged) {
             this.options.runtimes.refreshCachedContextWindow();
@@ -1461,6 +1530,22 @@ export class PiWebHttpServer {
       const range = normalizeUsageRange(url.searchParams.get("range"));
       const data = this.usageAnalytics.query(range);
       sendJson(res, 200, data);
+      return;
+    }
+
+    if (path === "/api/usage/quota-history" && method === "GET") {
+      const rawDays = Number.parseInt(url.searchParams.get("days") || "7", 10);
+      const days: 7 | 30 = rawDays === 30 ? 30 : 7;
+      const force = url.searchParams.get("refresh") === "1";
+      if (!this.options.offline && (force || !this.providerQuota.hasQuotaHistory())) {
+        try {
+          const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: force });
+          await this.providerQuota.getQuotas(availableModels, force);
+        } catch {
+          // Fall back to whatever history already exists locally.
+        }
+      }
+      sendJson(res, 200, this.providerQuota.getQuotaHistory(days));
       return;
     }
 

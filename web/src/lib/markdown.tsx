@@ -1,4 +1,5 @@
 import { relativeMarkdownImagePath } from "../../../src/shared/markdown-image.js";
+import { resolveGeneratedImageRef } from "../../../src/shared/generated-images.js";
 import { uiText, useLanguage, type Language } from "./i18n";
 import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
@@ -224,7 +225,12 @@ interface MarkdownImageSource {
   relPath: string;
 }
 
-type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource">;
+export interface GeneratedImageRenderContext {
+  allowedPaths: ReadonlySet<string>;
+  renderImage: (path: string, alt: string, key: string, block: boolean) => ComponentChildren;
+}
+
+type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource" | "generatedImages">;
 
 function imageAlt(alt: string, key?: string) {
   return <span key={key} class="md-img-alt">{uiText("[图片: ")}{alt || uiText("图片预览")}]</span>;
@@ -302,6 +308,12 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
       }
       case "image": {
         const img = tok as Tokens.Image;
+        if (options.generatedImages) {
+          const resolved = resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths);
+          if (resolved) {
+            return options.generatedImages.renderImage(resolved, img.text, key, false);
+          }
+        }
         if (!imageSource || !relativeMarkdownImagePath(img.href)) return imageAlt(img.text, key);
         const { projectId, folderId, relPath } = imageSource;
         const query = new URLSearchParams({ folderId, relPath, href: img.href });
@@ -367,6 +379,37 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
       }
       case "paragraph": {
         const { tokens } = tok as Tokens.Paragraph;
+        if (options.generatedImages && tokens.length > 0) {
+          const blockImages: Array<{ path: string; alt: string; idx: number }> = [];
+          let onlyGeneratedImages = true;
+          for (let j = 0; j < tokens.length; j++) {
+            const sub = tokens[j]!;
+            if (sub.type === "br") continue;
+            if (sub.type === "text" && !(sub as Tokens.Text).text.trim()) continue;
+            if (sub.type === "image") {
+              const img = sub as Tokens.Image;
+              const resolved = resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths);
+              if (resolved) {
+                blockImages.push({ path: resolved, alt: img.text, idx: j });
+                continue;
+              }
+            }
+            onlyGeneratedImages = false;
+            break;
+          }
+          if (onlyGeneratedImages && blockImages.length > 0) {
+            return (
+              <div
+                key={key}
+                class={`generated-images is-inline${blockImages.length === 1 ? " is-single" : ""}`}
+              >
+                {blockImages.map((item) =>
+                  options.generatedImages!.renderImage(item.path, item.alt, `${key}-gi-${item.idx}`, true)
+                )}
+              </div>
+            );
+          }
+        }
         const emphasisLine = tokens.length === 1 && tokens[0]?.type === "strong";
         return <p key={key} class={emphasisLine ? "md-emphasis-line" : undefined}>
           {renderBlockInline(tokens, key, options, live)}
@@ -473,6 +516,7 @@ interface MarkdownProps {
   streaming?: boolean;
   onOpenLink?: (link: AnswerLink) => void;
   imageSource?: MarkdownImageSource;
+  generatedImages?: GeneratedImageRenderContext;
 }
 
 /**
@@ -499,7 +543,7 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
   const language = useLanguage();
   const cache = useRef<RenderedStream>();
   const previous = cache.current;
-  const { text, streaming, nested, onOpenLink, imageSource } = props;
+  const { text, streaming, nested, onOpenLink, imageSource, generatedImages } = props;
   if ((!streaming && !previous) || text.length < MIN_STREAM_CACHE_LENGTH) {
     cache.current = undefined;
     return renderMarkdown(props);
@@ -507,12 +551,12 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
 
   const parsed = lexStreamingMarkdown(text, previous?.parsed);
   const reusable = previous?.language === language && previous.onOpenLink === onOpenLink &&
-    previous.imageSource === imageSource ? previous : undefined;
+    previous.imageSource === imageSource && previous.generatedImages === generatedImages ? previous : undefined;
   const reusedCount = reusable ? (reusable.parsed === parsed
     ? (streaming ? parsed.tokens.length : parsed.stableCount)
     : parsed.reusedCount) : 0;
   const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", props, reusedCount, streaming);
   const blocks = reusable ? reusable.blocks.slice(0, reusedCount).concat(tail) : tail;
-  cache.current = streaming ? { parsed, blocks, language, onOpenLink, imageSource } : undefined;
+  cache.current = streaming ? { parsed, blocks, language, onOpenLink, imageSource, generatedImages } : undefined;
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{blocks}</div>;
 }) : renderMarkdown;

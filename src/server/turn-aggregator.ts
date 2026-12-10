@@ -235,13 +235,6 @@ function imageOutputs(details: unknown): string[] {
   return details.piStudioImages.filter((item): item is string => typeof item === "string" && isGeneratedImagePath(item)).slice(0, 4);
 }
 
-function addGeneratedImages(turn: Turn, details: unknown): boolean {
-  const outputs = imageOutputs(details);
-  if (!outputs.length) return false;
-  turn.generatedImages = [...new Set([...(turn.generatedImages ?? []), ...outputs])];
-  return true;
-}
-
 function normalizeAskQuestionSummary(raw: unknown): AskQuestionSummary | undefined {
   const base = normalizeAskQuestionParams(raw);
   if (!base || !raw || typeof raw !== "object") return undefined;
@@ -346,6 +339,8 @@ export class TurnAggregator {
   private readonly usedOutputKeys = new Set<string>();
   private toolKeySequence = 0;
   private readonly startedEditTargets = new WeakMap<TurnToolCall, string>();
+  private readonly toolGeneratedImages = new WeakMap<TurnToolCall, string[]>();
+  private readonly extraGeneratedImages = new WeakMap<Turn, string[]>();
   private readonly resolveEditTarget?: (path: string) => string | undefined;
   private readonly editPreviews = new WeakMap<TurnToolCall, {
     text: string; truncated: boolean; target?: string; recordedAt?: number
@@ -705,7 +700,7 @@ export class TurnAggregator {
         }
         if (msg.display === false) continue;
         if (msg.customType === "pi-studio-image-result") {
-          if (current) addGeneratedImages(current, msg.details);
+          if (current) this.addExtraGeneratedImages(current, msg.details);
           continue;
         }
         if (msg.customType === "pi-studio-image") {
@@ -920,7 +915,11 @@ export class TurnAggregator {
       });
     }
     if (!isError && (toolName === "generate_image" || toolName.endsWith("_generate_image"))) {
-      addGeneratedImages(turn, details);
+      const outputs = imageOutputs(details);
+      if (outputs.length > 0) {
+        this.toolGeneratedImages.set(tc, outputs);
+        this.rebuildTurnGeneratedImages(turn);
+      }
     }
     if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {
       const aq = normalizeAskQuestionSummary((details as Record<string, unknown>).askQuestion);
@@ -974,6 +973,15 @@ export class TurnAggregator {
       }
     }
     if (durationMs !== undefined) tc.durationMs = durationMs;
+    if (recordedAt === undefined) {
+      const completedAt = this.nowMs();
+      tc.completedAt = completedAt;
+      if (tc.startedAt === undefined && durationMs !== undefined && Number.isFinite(durationMs)) {
+        tc.startedAt = Math.max(0, completedAt - Math.max(0, durationMs));
+      } else if (durationMs === undefined && tc.startedAt !== undefined) {
+        tc.durationMs = Math.max(0, completedAt - tc.startedAt);
+      }
+    }
     const diff = details && typeof details === "object" && "diff" in details && typeof details.diff === "string"
       ? details.diff : undefined;
     tc.fileChange = !isError && tc.filePath
@@ -1326,7 +1334,7 @@ export class TurnAggregator {
       const msg = event.message as Record<string, unknown>;
       if (msg.role === "custom" && msg.customType === "pi-studio-image-result" && msg.display !== false) {
         const turn = this.getActiveTurn();
-        return turn && addGeneratedImages(turn, msg.details) ? { updatedTurn: turn } : {};
+        return turn && this.addExtraGeneratedImages(turn, msg.details) ? { updatedTurn: turn } : {};
       }
       if (msg.role === "custom" && msg.customType === "pi-studio-image" && msg.display !== false) {
         const pending = this.isImageCommandRunning ? this.getActiveTurn() : undefined;
@@ -1456,6 +1464,9 @@ export class TurnAggregator {
       const previous = this.callsByTurn.get(turn)?.get(toolCallId);
       const call = previous?.status === "running" ? previous
         : this.addToolCall(turn, toolCallId, toolName, args, "running", this.declaredToolOffsets.get(toolCallId));
+      if (call.startedAt === undefined) {
+        call.startedAt = this.nowMs();
+      }
       if (toolName === "edit" && call.filePath) {
         const target = this.resolveEditTarget?.(call.filePath);
         if (target) this.startedEditTargets.set(call, target);
@@ -1555,6 +1566,41 @@ export class TurnAggregator {
       turn.thinkingBlocks.push(block);
     }
     recomputeStats(turn);
+  }
+
+  private addExtraGeneratedImages(turn: Turn, details: unknown): boolean {
+    const outputs = imageOutputs(details);
+    if (!outputs.length) return false;
+    const prev = this.extraGeneratedImages.get(turn) ?? [];
+    this.extraGeneratedImages.set(turn, [...new Set([...prev, ...outputs])]);
+    return this.rebuildTurnGeneratedImages(turn);
+  }
+
+  private rebuildTurnGeneratedImages(turn: Turn): boolean {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const tc of turn.toolCalls) {
+      const imgs = this.toolGeneratedImages.get(tc);
+      if (!imgs) continue;
+      for (const p of imgs) {
+        if (!seen.has(p)) {
+          seen.add(p);
+          ordered.push(p);
+        }
+      }
+    }
+    const extras = this.extraGeneratedImages.get(turn);
+    if (extras) {
+      for (const p of extras) {
+        if (!seen.has(p)) {
+          seen.add(p);
+          ordered.push(p);
+        }
+      }
+    }
+    if (!ordered.length) return false;
+    turn.generatedImages = ordered;
+    return true;
   }
 
   private imageCommandTurn(message: Record<string, unknown>, timestamp: number, pending?: Turn): Turn {

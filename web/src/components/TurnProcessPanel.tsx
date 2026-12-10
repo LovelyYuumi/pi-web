@@ -105,14 +105,49 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
 
   const toolTones: ToolTone[] = [];
   let errorCount = 0;
-  let totalDurationMs = 0;
+  let unalignedDurationMs = 0;
+  const timedIntervals: Array<[number, number]> = [];
   for (const item of items) {
     if (item.kind !== "tool") continue;
-    const { toolName, isError, durationMs } = item.block;
+    const { toolName, isError, durationMs, startedAt, completedAt } = item.block;
     toolTones.push(isError ? "error" : classifyTool(toolName));
     if (isError) errorCount++;
-    if (durationMs !== undefined && Number.isFinite(durationMs)) totalDurationMs += durationMs;
+    if (
+      startedAt !== undefined &&
+      completedAt !== undefined &&
+      Number.isFinite(startedAt) &&
+      Number.isFinite(completedAt) &&
+      completedAt >= startedAt
+    ) {
+      // Anchor interval length to reported durationMs when available so a single call matches its badge exactly,
+      // while overlapping parallel calls still merge into real wall-clock time.
+      const end =
+        durationMs !== undefined && Number.isFinite(durationMs) && durationMs >= 0
+          ? startedAt + durationMs
+          : completedAt;
+      timedIntervals.push([startedAt, Math.max(startedAt, end)]);
+    } else if (durationMs !== undefined && Number.isFinite(durationMs)) {
+      unalignedDurationMs += durationMs;
+    }
   }
+  let mergedIntervalMs = 0;
+  if (timedIntervals.length > 0) {
+    timedIntervals.sort((a, b) => a[0] - b[0]);
+    let curStart = timedIntervals[0]![0];
+    let curEnd = timedIntervals[0]![1];
+    for (let i = 1; i < timedIntervals.length; i++) {
+      const [s, e] = timedIntervals[i]!;
+      if (s <= curEnd) {
+        if (e > curEnd) curEnd = e;
+      } else {
+        mergedIntervalMs += curEnd - curStart;
+        curStart = s;
+        curEnd = e;
+      }
+    }
+    mergedIntervalMs += curEnd - curStart;
+  }
+  const totalDurationMs = mergedIntervalMs + unalignedDurationMs;
 
   const toolCount = toolTones.length;
   const activityBars = toolCount <= MAX_ACTIVITY_BARS ? toolTones :

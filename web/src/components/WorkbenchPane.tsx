@@ -650,6 +650,34 @@ export function WorkbenchPane({
   const [treeRailWidth, setTreeRailWidth] = useState<number>(() => readStoredTreeRailWidth());
   const [treeScope, setTreeScope] = useState<"all" | "changed">("all");
   const [launcherQuery, setLauncherQuery] = useState("");
+  const [tabContextMenu, setTabContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  const tabContextMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const closeMenu = () => setTabContextMenu(null);
+    const onPointerDown = (e: PointerEvent) => {
+      if (tabContextMenuRef.current && !tabContextMenuRef.current.contains(e.target as Node)) {
+        closeMenu();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        closeMenu();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", closeMenu);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", closeMenu);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [tabContextMenu]);
   const [launcherMatches, setLauncherMatches] = useState<Array<{ folderId: string; folderName: string; relPath: string; name: string }>>([]);
   const [launcherSearching, setLauncherSearching] = useState(false);
 
@@ -1857,6 +1885,70 @@ export function WorkbenchPane({
     setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
   };
 
+  const closeManyDynamicTabs = (tabIds: readonly string[], preferredKeepId?: string) => {
+    if (tabIds.length === 0) return;
+    const uniqueIds = Array.from(new Set(tabIds));
+    const dirtyIds = uniqueIds.filter((id) => isTabDirty(id));
+    const cleanIds = uniqueIds.filter((id) => !isTabDirty(id));
+    const cleanSet = new Set(cleanIds);
+
+    if (cleanIds.length > 0) {
+      for (const tabId of cleanIds) {
+        editingTabsRef.current[tabId] = false;
+        delete editDraftsRef.current[tabId];
+        delete editReturnViewRef.current[tabId];
+        delete refreshInFlightRef.current[tabId];
+        delete tabRefreshSeqRef.current[tabId];
+      }
+      setDynamicTabs((prev) => {
+        const next = prev.filter((t) => !cleanSet.has(t.id));
+        if (next.length === 0) {
+          setActiveTabId("files");
+          return [BUILTIN_TABS.files];
+        }
+        if (dirtyIds.length > 0) {
+          setActiveTabId(dirtyIds[0]!);
+        } else if (cleanSet.has(activeTabId)) {
+          const keepTarget =
+            (preferredKeepId && next.some((t) => t.id === preferredKeepId) ? preferredKeepId : undefined) ??
+            next[next.length - 1]!.id;
+          setActiveTabId(keepTarget);
+        }
+        return next;
+      });
+      const pruneMap = <T,>(prev: Record<string, T>): Record<string, T> => {
+        let changed = false;
+        for (const id of cleanIds) {
+          if (id in prev) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return prev;
+        const next = { ...prev };
+        for (const id of cleanIds) delete next[id];
+        return next;
+      };
+      setHtmlSourceMode(pruneMap);
+      setHtmlPreviewUrls(pruneMap);
+      setHtmlPreviewRev(pruneMap);
+      setHtmlPreviewErrors(pruneMap);
+      setTabExternalBlocked(pruneMap);
+      setEditingTabs(pruneMap);
+      setEditDrafts(pruneMap);
+      setSavingTabs(pruneMap);
+      setEditConflicts(pruneMap);
+      setExternalUpdatedTabs(pruneMap);
+      setRefreshingTab(pruneMap);
+      setPendingDiscard((cur) => (cur && cleanSet.has(cur.tabId) ? null : cur));
+    }
+
+    if (dirtyIds.length > 0) {
+      setActiveTabId(dirtyIds[0]!);
+      onNotify?.(uiText("有 {0} 个标签含未保存修改，已保留以便确认", dirtyIds.length), "warning");
+    }
+  };
+
   // The overview & launcher include tool reads and recorded changes, including Qoder writes.
   const touchedFiles = useMemo(() => {
     if (!project || (activeTabId !== "overview" && activeTabId !== "launcher")) return [];
@@ -2546,6 +2638,15 @@ export function WorkbenchPane({
               <div
                 key={tab.id}
                 class={`wb-dyn-tab-wrap ${isActive ? "active" : ""}`}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const menuW = 188;
+                  const menuH = 204;
+                  const x = Math.max(8, Math.min(e.clientX, window.innerWidth - menuW - 8));
+                  const y = Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8));
+                  setTabContextMenu({ tabId: tab.id, x, y });
+                }}
               >
                 <button
                   type="button"
@@ -4278,6 +4379,93 @@ export function WorkbenchPane({
           </div>
         </div>
       ) : null}
+
+      {tabContextMenu ? (() => {
+        const targetIdx = dynamicTabs.findIndex((t) => t.id === tabContextMenu.tabId);
+        if (targetIdx < 0) return null;
+        const targetTab = dynamicTabs[targetIdx]!;
+        const canCloseTarget = dynamicTabs.length > 1 || targetTab.kind !== "files";
+        const otherIds = dynamicTabs.filter((t) => t.id !== targetTab.id).map((t) => t.id);
+        const leftIds = dynamicTabs.slice(0, targetIdx).map((t) => t.id);
+        const rightIds = dynamicTabs.slice(targetIdx + 1).map((t) => t.id);
+        const allIds = dynamicTabs.map((t) => t.id);
+        const canCloseAll = dynamicTabs.length > 1 || dynamicTabs[0]?.kind !== "files";
+
+        return (
+          <div
+            ref={tabContextMenuRef}
+            class="wb-tab-context-menu"
+            role="menu"
+            aria-label={uiText("标签页操作菜单")}
+            style={{ left: `${tabContextMenu.x}px`, top: `${tabContextMenu.y}px` }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              class="wb-tab-ctx-item"
+              disabled={!canCloseTarget}
+              onClick={() => {
+                setTabContextMenu(null);
+                closeDynamicTab(targetTab.id);
+              }}
+            >
+              <span>{uiText("关闭当前标签")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="wb-tab-ctx-item"
+              disabled={otherIds.length === 0}
+              onClick={() => {
+                setTabContextMenu(null);
+                closeManyDynamicTabs(otherIds, targetTab.id);
+              }}
+            >
+              <span>{uiText("关闭其他标签")}</span>
+              {otherIds.length > 0 ? <span class="wb-tab-ctx-count mono">{otherIds.length}</span> : null}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="wb-tab-ctx-item"
+              disabled={leftIds.length === 0}
+              onClick={() => {
+                setTabContextMenu(null);
+                closeManyDynamicTabs(leftIds, targetTab.id);
+              }}
+            >
+              <span>{uiText("关闭左侧标签")}</span>
+              {leftIds.length > 0 ? <span class="wb-tab-ctx-count mono">{leftIds.length}</span> : null}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="wb-tab-ctx-item"
+              disabled={rightIds.length === 0}
+              onClick={() => {
+                setTabContextMenu(null);
+                closeManyDynamicTabs(rightIds, targetTab.id);
+              }}
+            >
+              <span>{uiText("关闭右侧标签")}</span>
+              {rightIds.length > 0 ? <span class="wb-tab-ctx-count mono">{rightIds.length}</span> : null}
+            </button>
+            <div class="wb-tab-ctx-sep" role="separator" />
+            <button
+              type="button"
+              role="menuitem"
+              class="wb-tab-ctx-item is-danger"
+              disabled={!canCloseAll}
+              onClick={() => {
+                setTabContextMenu(null);
+                closeManyDynamicTabs(allIds);
+              }}
+            >
+              <span>{uiText("关闭全部标签")}</span>
+            </button>
+          </div>
+        );
+      })() : null}
     </aside>
   );
 }

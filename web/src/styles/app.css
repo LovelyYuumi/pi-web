@@ -2208,19 +2208,54 @@ textarea.clean-input:focus-visible {
 
 .generated-images {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  align-items: start;
+  gap: 14px;
+}
+
+.generated-images.is-inline {
+  margin: 10px 0 14px;
+}
+
+.generated-images.is-single {
+  grid-template-columns: max-content;
+  max-width: min(100%, 440px);
 }
 
 .generated-image {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--border-color);
-  border-radius: 9px;
-  background: var(--bg-surface);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.generated-image > button {
+.generated-image:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 20px -10px rgba(0, 0, 0, 0.24);
+}
+
+.generated-image.is-inline,
+.generated-images.is-single .generated-image {
+  width: fit-content;
+  max-width: min(100%, 440px);
+}
+
+.generated-image.is-inline {
+  margin: 10px 0 6px;
+}
+
+.generated-image-stage {
+  position: relative;
+  display: block;
+  width: 100%;
+  background: var(--bg-subtle);
+}
+
+.generated-image-open {
   position: relative;
   display: block;
   width: 100%;
@@ -2230,40 +2265,101 @@ textarea.clean-input:focus-visible {
   cursor: zoom-in;
 }
 
-.generated-image > button:focus-visible {
+.generated-image-open:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
 .generated-image img {
   display: block;
+  width: 100%;
+  height: auto;
   max-width: 100%;
-  max-height: 500px;
+  max-height: 460px;
   margin: 0 auto;
   object-fit: contain;
 }
 
-.generated-image figcaption {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
+.generated-image.is-inline img,
+.generated-images.is-single .generated-image img {
+  width: auto;
+}
+
+.generated-image-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(18, 22, 24, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+.generated-image:hover .generated-image-actions,
+.generated-image:focus-within .generated-image-actions {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .generated-image-actions {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+.generated-image-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.generated-image-action:hover,
+.generated-image-action:focus-visible {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  outline: none;
+}
+
+.generated-image-caption {
+  display: block;
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--text-muted);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.generated-image .generated-image-path {
-  min-width: 0;
-  max-width: 100%;
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
-}
-
-button.generated-image-path {
-  color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
+.generated-image-missing {
+  display: block;
+  padding: 14px 12px;
+  font-size: 12.5px;
+  color: var(--text-muted);
 }
 
 .turn-work-duration {
@@ -4946,7 +5042,6 @@ progress.ctx-progress-ring::-moz-progress-bar {
 }
 
 .wb-reader-content a,
-.generated-image a,
 .web-tools-browser-setting a {
   color: var(--accent);
   text-underline-offset: 0.15em;
@@ -7211,6 +7306,145 @@ dialog.settings-modal[open] {
   font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.quota-local-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quota-local-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.quota-model-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-soft);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.quota-model-toggle:hover {
+  color: var(--text-ink);
+  border-color: var(--border-strong);
+  background: var(--hover-tint);
+}
+
+.quota-model-toggle.is-open {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  background: var(--accent-soft);
+}
+
+.quota-model-toggle svg {
+  transition: transform 0.14s ease;
+}
+
+.quota-model-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+.quota-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-soft);
+}
+
+.quota-model-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quota-model-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quota-model-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.quota-model-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-model-share {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-ink);
+  opacity: 0.78;
+}
+
+.quota-model-bar-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 55%, transparent);
+  overflow: hidden;
+}
+
+.quota-model-bar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.75;
+  transform-origin: left center;
+  transform: scaleX(var(--quota-scale, 0));
+  transition: transform var(--dur-short) var(--ease-out);
+}
+
+.quota-model-more-btn {
+  align-self: flex-start;
+  padding: 2px 0 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quota-model-more-btn:hover {
+  text-decoration: underline;
 }
 
 .quota-local-note {
@@ -11557,4 +11791,61 @@ body { font-weight: var(--appearance-ui-weight, 400); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Workbench Tab Right-Click Context Menu */
+.wb-tab-context-menu {
+  position: fixed;
+  z-index: 260;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-tab-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.wb-tab-ctx-item:hover:not(:disabled) {
+  background: var(--hover-tint);
+}
+
+.wb-tab-ctx-item.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.wb-tab-ctx-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.wb-tab-ctx-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wb-tab-ctx-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border-color);
 }

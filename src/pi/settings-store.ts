@@ -8,6 +8,7 @@ import type {
   PiModelSettings,
   SafeCustomProviderConfig,
   SafeModelInfo,
+  SessionPermissionMode,
   ThinkingLevel
 } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
@@ -69,6 +70,35 @@ export function getPiModelsConfigPath(agentDirOverride?: string): string {
 
 export function getPiContextWindowPolicyPath(agentDirOverride?: string): string {
   return join(resolveAgentDir(agentDirOverride), "pi-studio", "context-window.json");
+}
+
+export function getPiDefaultPermissionPath(agentDirOverride?: string): string {
+  return join(resolveAgentDir(agentDirOverride), "pi-studio", "permissions.json");
+}
+
+export function readDefaultPermissionMode(agentDirOverride?: string): SessionPermissionMode {
+  const data = readJsonObject(getPiDefaultPermissionPath(agentDirOverride));
+  const raw = typeof data.defaultMode === "string" ? data.defaultMode.trim() : "";
+  if (raw === "read-only" || raw === "ask-risky" || raw === "standard") {
+    return raw;
+  }
+  return "standard";
+}
+
+export function writeDefaultPermissionMode(
+  mode: SessionPermissionMode,
+  agentDirOverride?: string
+): SessionPermissionMode {
+  if (mode !== "read-only" && mode !== "ask-risky" && mode !== "standard") {
+    throw new Error("无效的默认权限模式，可选：read-only / ask-risky / standard");
+  }
+  const filePath = getPiDefaultPermissionPath(agentDirOverride);
+  const policyDir = join(resolveAgentDir(agentDirOverride), "pi-studio");
+  ensureDir(policyDir);
+  const current = readJsonObjectForWrite(filePath, "permissions.json");
+  current.defaultMode = mode;
+  writeAtomicSecure(filePath, JSON.stringify(current, null, 2) + "\n");
+  return mode;
 }
 
 export function readGlobalDefaultContextWindow(agentDirOverride?: string): number | undefined {

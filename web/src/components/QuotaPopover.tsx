@@ -1,12 +1,13 @@
 import { uiText, serverText } from "../lib/i18n";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
+  ProviderLocalUsageSummary,
   ProviderQuotaEntry,
   ProviderQuotaResetCards,
   ProviderQuotasPayload,
   ProviderQuotaWindow
 } from "@shared/types";
-import { ChevronRightIcon, RefreshIcon } from "./Icons";
+import { BarChartIcon, ChevronRightIcon, RefreshIcon } from "./Icons";
 
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return "0";
@@ -195,6 +196,145 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
   );
 }
 
+function LocalUsageBreakdown({
+  localUsage,
+  mode = "week",
+  prefix = "本机 Pi：",
+  compactSummary = false
+}: {
+  localUsage?: ProviderLocalUsageSummary;
+  mode?: "week" | "month";
+  prefix?: string;
+  compactSummary?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  if (!localUsage) return null;
+  const isMonth = mode === "month";
+  const hasSummary = isMonth
+    ? localUsage.weekTokens > 0 || (localUsage.monthTokens ?? 0) > 0
+    : localUsage.weekTokens > 0;
+  if (!hasSummary) return null;
+
+  const rawModels = (localUsage.byModel ?? []).filter((m) =>
+    isMonth
+      ? (m.monthTokens ?? m.weekTokens) > 0 || (m.monthTurns ?? m.weekTurns) > 0
+      : m.weekTokens > 0 || m.weekTurns > 0
+  );
+  const models = [...rawModels].sort((a, b) => {
+    const bPrimary = isMonth ? (b.monthTokens ?? b.weekTokens) : b.weekTokens;
+    const aPrimary = isMonth ? (a.monthTokens ?? a.weekTokens) : a.weekTokens;
+    if (bPrimary !== aPrimary) return bPrimary - aPrimary;
+    if (b.todayTokens !== a.todayTokens) return b.todayTokens - a.todayTokens;
+    const bTurns = isMonth ? (b.monthTurns ?? b.weekTurns) : b.weekTurns;
+    const aTurns = isMonth ? (a.monthTurns ?? a.weekTurns) : a.weekTurns;
+    return bTurns - aTurns;
+  });
+
+  const denomTokens = models.reduce(
+    (sum, m) => sum + (isMonth ? (m.monthTokens ?? m.weekTokens) : m.weekTokens),
+    0
+  );
+  const denomTurns = models.reduce(
+    (sum, m) => sum + (isMonth ? (m.monthTurns ?? m.weekTurns) : m.weekTurns),
+    0
+  );
+  const visibleModels = showAll ? models : models.slice(0, 6);
+
+  return (
+    <div class="quota-local-breakdown">
+      <div class="quota-local-meta-row">
+        <div class="quota-local-meta">
+          {compactSummary ? (
+            uiText("按模型查看用量明细")
+          ) : localUsage.weekTokens > 0 ? (
+            <>
+              {prefix ? uiText(prefix) : null}
+              {uiText("今日 ")}{formatCompactTokens(localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
+              {formatCompactTokens(localUsage.weekTokens)} tokens
+            </>
+          ) : (
+            uiText("本月按模型分布")
+          )}
+        </div>
+        {models.length > 0 ? (
+          <button
+            type="button"
+            class={`quota-model-toggle ${open ? "is-open" : ""}`}
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            <span>{uiText("按模型 ({0})", models.length)}</span>
+            <ChevronRightIcon size={11} />
+          </button>
+        ) : null}
+      </div>
+
+      {open && models.length > 0 ? (
+        <div class="quota-model-list">
+          {visibleModels.map((m) => {
+            const primaryTokens = isMonth ? (m.monthTokens ?? m.weekTokens) : m.weekTokens;
+            const primaryTurns = isMonth ? (m.monthTurns ?? m.weekTurns) : m.weekTurns;
+            const ratio =
+              denomTokens > 0
+                ? primaryTokens / denomTokens
+                : denomTurns > 0
+                  ? primaryTurns / denomTurns
+                  : 0;
+            const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+            const tooltip = isMonth
+              ? uiText("{0} · 本月 {1} tokens（{2} 次）· 今日 {3} · 近7天 {4}", m.modelId, formatCompactTokens(primaryTokens), primaryTurns, formatCompactTokens(m.todayTokens), formatCompactTokens(m.weekTokens))
+              : uiText("{0} · 今日 {1} · 近7天 {2} tokens（{3} 次）", m.modelId, formatCompactTokens(m.todayTokens), formatCompactTokens(m.weekTokens), m.weekTurns);
+            return (
+              <div key={m.modelId} class="quota-model-item" title={tooltip}>
+                <div class="quota-model-row">
+                  <span class="quota-model-name">{m.modelName}</span>
+                  <span class="quota-model-metrics mono">
+                    {isMonth ? (
+                      <>
+                        {formatCompactTokens(primaryTokens)}
+                        {uiText(" · {0}次", primaryTurns)}
+                      </>
+                    ) : m.todayTokens > 0 ? (
+                      <>
+                        {uiText("今 {0}", formatCompactTokens(m.todayTokens))}
+                        {" · "}
+                        {uiText("7天 {0}", formatCompactTokens(m.weekTokens))}
+                      </>
+                    ) : (
+                      <>
+                        {uiText("7天 {0}", formatCompactTokens(m.weekTokens))}
+                        {uiText(" · {0}次", m.weekTurns)}
+                      </>
+                    )}
+                    {models.length > 1 ? <span class="quota-model-share">{pct}%</span> : null}
+                  </span>
+                </div>
+                <div class="quota-model-bar-track" aria-hidden="true">
+                  <div
+                    class="quota-model-bar-fill"
+                    style={{ "--quota-scale": `${Math.max(0.03, Math.min(1, ratio))}` } as Record<string, string>}
+                  />
+                </div>
+              </div>
+            );
+          })}
+          {models.length > 6 ? (
+            <button
+              type="button"
+              class="quota-model-more-btn"
+              onClick={() => setShowAll((v) => !v)}
+            >
+              {showAll ? uiText("收起部分模型") : uiText("展开全部 {0} 个模型", models.length)}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * Compact inline quota rows embedded inside ready Provider cards in SettingsModal.
  */
@@ -253,17 +393,10 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
                 : uiText("本月暂无记录")}
             </span>
           </div>
-          {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
-            <div class="quota-local-meta">
-              {uiText("今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
-              {formatCompactTokens(entry.localUsage.weekTokens)} tokens
-            </div>
-          ) : null}
+          <LocalUsageBreakdown localUsage={entry.localUsage} mode="month" prefix="" />
         </>
       ) : hasUsage ? (
-        <div class="quota-local-meta">{uiText("本机 Pi 用量：今日 ")}{formatCompactTokens(entry.localUsage!.todayTokens)}{uiText(" · 近7天")}{" "}
-          {formatCompactTokens(entry.localUsage!.weekTokens)} tokens
-        </div>
+        <LocalUsageBreakdown localUsage={entry.localUsage} mode="week" prefix="本机 Pi 用量：" />
       ) : null}
 
       {(entry.status !== "ok" || isMonthlySub) && entry.note ? (
@@ -280,6 +413,7 @@ interface QuotaPopoverProps {
   onEnsureFresh: () => void;
   onRefresh: () => void;
   onOpenProviderSettings: () => void;
+  onOpenUsageAnalytics?: () => void;
   onOpenServiceDialog?: () => void;
 }
 
@@ -290,6 +424,7 @@ export function QuotaPopover({
   onEnsureFresh,
   onRefresh,
   onOpenProviderSettings,
+  onOpenUsageAnalytics,
   onOpenServiceDialog
 }: QuotaPopoverProps) {
   const [open, setOpen] = useState(false);
@@ -394,17 +529,34 @@ export function QuotaPopover({
                 {quotas?.offline ? uiText(" · 离线模式") : ""}
               </div>
             </div>
-            <button
-              type="button"
-              class="btn-ghost-sm"
-              disabled={loading}
-              onClick={onRefresh}
-              data-tooltip={uiText("强制刷新各 Provider 额度")}
-              aria-label={uiText("刷新额度")}
-            >
-              <RefreshIcon size={13} class={loading ? "spin-icon" : ""} />
-              <span>{loading ? uiText("刷新中") : uiText("刷新")}</span>
-            </button>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+              {onOpenUsageAnalytics ? (
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  onClick={() => {
+                    setOpen(false);
+                    onOpenUsageAnalytics();
+                  }}
+                  data-tooltip={uiText("打开用量统计与订阅每日消耗")}
+                >
+                  <BarChartIcon size={12} />
+                  <span>{uiText("用量统计")}</span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                class="btn-ghost-sm"
+                disabled={loading}
+                onClick={onRefresh}
+                data-tooltip={uiText("强制刷新各 Provider 额度")}
+                aria-label={uiText("刷新额度")}
+              >
+                <RefreshIcon size={13} class={loading ? "spin-icon" : ""} />
+                <span>{loading ? uiText("刷新中") : uiText("刷新")}</span>
+              </button>
+            </div>
           </div>
 
           {quotas?.offline ? (
@@ -460,11 +612,7 @@ export function QuotaPopover({
 
                         <ResetCardsRow cards={entry.resetCards} />
 
-                        {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
-                          <div class="quota-local-meta">{uiText("本机 Pi：今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
-                            {formatCompactTokens(entry.localUsage.weekTokens)} tokens
-                          </div>
-                        ) : null}
+                        <LocalUsageBreakdown localUsage={entry.localUsage} mode="week" prefix="本机 Pi：" />
                         {entry.providerId === "qoder-acp" ? (
                           <a class="quota-details-link" href="https://qoder.com/account/usage" target="_blank" rel="noreferrer">
                             {uiText("Qoder 用量明细")} <ChevronRightIcon size={12} />
@@ -514,12 +662,7 @@ export function QuotaPopover({
                           </span>
                         </div>
 
-                        {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
-                          <div class="quota-local-meta">
-                            {uiText("本机 Pi：今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
-                            {formatCompactTokens(entry.localUsage.weekTokens)} tokens
-                          </div>
-                        ) : null}
+                        <LocalUsageBreakdown localUsage={entry.localUsage} mode="month" prefix="本机 Pi：" />
 
                         {entry.note ? <div class="quota-local-note">{serverText(entry.note)}</div> : null}
                       </div>
@@ -545,6 +688,9 @@ export function QuotaPopover({
                               : uiText("7天无本地记录")}
                           </span>
                         </div>
+                        {entry.localUsage?.byModel && entry.localUsage.byModel.length > 0 ? (
+                          <LocalUsageBreakdown localUsage={entry.localUsage} mode="week" compactSummary />
+                        ) : null}
                         {entry.note ? <div class="quota-local-note">{serverText(entry.note)}</div> : null}
                       </div>
                     ))}

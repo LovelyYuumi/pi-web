@@ -281,13 +281,13 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "浏览器与桌面",
           summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
           detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
-          highlight: "随时可以在「设置 → 浏览器与 Computer Use」增减或修改审批策略。"
+          highlight: "随时可以在「设置 → 浏览器与 Computer Use」开关能力，权限统一跟随对话底部护栏。"
         },
         {
           step: 6,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
-          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端；按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭；按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
         }
       ]
@@ -396,9 +396,9 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/generate-image",
           title: "对话内直接生图",
-          summary: "快速生成界面概念图、配图或图标，自动保存到项目 .pi-studio-images 目录并直接在消息流渲染预览。",
+          summary: "快速生成界面概念图、配图或图标，自动保存到项目 .pi-studio-images 目录并在回复正文内原地直出精美画廊预览。",
           example: "/generate-image 一盏极简翡翠绿玻璃台灯，柔和建筑日光摄影质感",
-          outcome: "支持点击灯箱放大查看与文件定位，自动按优先级回退可用生图源。"
+          outcome: "图文按段落一一对应、悬浮提供放大/下载/工作台定位，底部同步展示已创建图片文件条，自动按优先级回退可用生图源。"
         },
         {
           cmd: "/handoff",
@@ -412,7 +412,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "零污染旁白快问",
           summary: "主对话进行中随时顺手问个小问题，自动携带当前只读上下文，不打断主任务也不写入主会话历史。",
           example: "/btw 刚才那个鉴权 token 的有效期是多久？",
-          outcome: "在右下角悬浮卡片内直接回复并支持追问，关闭即走，不消耗主窗口上下文。"
+          outcome: "在右侧全高悬浮抽屉内直接回复并支持多轮追问，关闭即走，不消耗主窗口上下文。"
         },
         {
           cmd: "/recap",
@@ -455,8 +455,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       desktop: {
         title: "Computer Use 桌面操控",
-        summary: "查看应用窗口与屏幕画面，使用键鼠完成跨软件操作；默认按范围确认，重要权限始终由你掌控。",
-        approvalNote: "支持「按范围确认」（记住已授权窗口）与「标准模式自动允许」两种策略。",
+        summary: "查看应用窗口与屏幕画面，使用键鼠完成跨软件操作；权限统一收口至对话底部三档护栏，系统隐私权限始终由你掌控。",
+        approvalNote: "完全放行下自动执行无弹窗；敏感确认下按窗口与整屏范围询问；只读模式下禁止桌面操作。",
         platforms: [
           { name: "macOS", note: "为 CuaDriver.app 授予辅助功能与屏幕录制权限，支持一键检查与 Finder 定位。" },
           { name: "Windows / Linux", note: "在已登录的图形桌面会话中使用，管理员窗口仍由你亲自操作。" }
@@ -487,8 +487,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         overrideNote: "单模型单独设置的窗口大小优先级高于全局默认，且非破坏性存储于 models.json。"
       },
       usageCard: {
-        title: "纯本地模型用量统计看板",
-        summary: "直接扫描本机 Pi 原生会话日志，按文件变更增量缓存，呈现 Token 趋势、缓存命中率、平均 TPS 与 24 小时活跃节奏。",
+        title: "纯本地模型用量与订阅每日消耗看板",
+        summary: "顶栏「额度与用量」弹窗内可直接展开各 Provider 的「按模型」用量拆解并一键直达用量统计；统计页拆分「模型与 Token」与「订阅额度消耗」双视图，兼顾明细吞吐与 7/30 天订阅剩余曲线。",
         previewBadge: "可视化示意",
         metrics: [
           { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
@@ -501,8 +501,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         title: "统一整洁的本机目录结构",
         summary: "Pi Studio 自身状态已整合至 ~/.pi/studio，与 Pi CLI 原生目录清晰分层，便于备份与迁移。",
         paths: [
-          { path: "~/.pi/studio/", desc: "Pi Studio 本地守护进程、托管版 Pi CLI、本地跨会话记忆（memories/）与工作台状态" },
-          { path: "~/.pi/agent/", desc: "Pi 原生会话记录（sessions/）、认证凭据、models.json 与 AGENTS.md" },
+          { path: "~/.pi/studio/", desc: "Pi Studio 本地守护进程、托管版 Pi CLI、订阅每日额度快照（quota-history.jsonl）与本地跨会话记忆（memories/）" },
+          { path: "~/.pi/agent/", desc: "Pi 原生会话记录（sessions/）、认证凭据、models.json、统一默认权限（pi-studio/permissions.json）与 AGENTS.md" },
           { path: "127.0.0.1:4721", desc: "严格仅监听本机环回地址，带 CSRF 校验与 60 秒一次性登录链接" }
         ]
       }
@@ -650,7 +650,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
-          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right, or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close), or press ⌘K / Ctrl+K for global search.",
           highlight: "The guide tucks away automatically once you send your first message."
         }
       ]
@@ -759,9 +759,9 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/generate-image",
           title: "In-chat image generation",
-          summary: "Creates illustrations, UI concepts, or assets directly into .pi-studio-images with instant inline lightbox previews.",
+          summary: "Creates illustrations, UI concepts, or assets directly into .pi-studio-images and renders clean inline gallery cards right inside the reply.",
           example: "/generate-image Minimalist jade glass desk lamp in crisp architectural daylight",
-          outcome: "Renders inline with full-resolution zoom and automatic provider fallback."
+          outcome: "Inline cards with frosted hover actions (zoom, download, open in Workbench), a bottom created-image file strip, and automatic provider fallback."
         },
         {
           cmd: "/handoff",
@@ -775,7 +775,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Zero-pollution side question",
           summary: "Ask a quick read-only question alongside an active session — even while the main turn is streaming — without touching chat history.",
           example: "/btw How long is the auth handoff token valid?",
-          outcome: "Answers in a floating corner card with follow-ups and leaves your main context clean."
+          outcome: "Answers in a full-height right-side drawer with follow-ups and leaves your main context clean."
         },
         {
           cmd: "/recap",
@@ -818,8 +818,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       desktop: {
         title: "Computer Use",
-        summary: "See application windows and drive mouse & keyboard with scoped approvals — system permissions always remain yours.",
-        approvalNote: "Choose Per-Scope Confirmation (remembers approved windows) or Standard Auto-Allow.",
+        summary: "See application windows and drive mouse & keyboard — unified under the bottom-bar 3-tier permission guard while OS privacy permissions always remain yours.",
+        approvalNote: "Full Access runs automatically with no prompts; Ask Sensitive confirms per window/screen; Read-only blocks desktop actions.",
         platforms: [
           { name: "macOS", note: "Grant Accessibility & Screen Recording to CuaDriver.app with built-in permission check and Finder reveal." },
           { name: "Windows / Linux", note: "Operates inside your signed-in desktop session; elevated admin windows stay under your control." }
@@ -850,8 +850,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         overrideNote: "Per-model overrides always take priority over the global default and are stored non-destructively in models.json."
       },
       usageCard: {
-        title: "Private Local Usage Analytics",
-        summary: "Reads your local Pi session JSONL logs with mtime/size caching to visualize token trends, cache hit rate, average TPS, and 24-hour rhythm.",
+        title: "Private Local Usage & Quota Burn Analytics",
+        summary: "Expand per-model token breakdowns right inside the top-right Quota popover or jump straight to Usage Analytics with two uncluttered views: Models & Tokens (trends, cache hit rate, measured TPS, 24h rhythm) and Subscription Quota Burn (7/30-day remaining curves, daily burn %, and Reset badges).",
         previewBadge: "Visual preview",
         metrics: [
           { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },
@@ -864,8 +864,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         title: "Consolidated local layout",
         summary: "All Pi Studio daemon and workbench files now live together under ~/.pi/studio, cleanly separated from Pi's native ~/.pi/agent.",
         paths: [
-          { path: "~/.pi/studio/", desc: "Pi Studio daemon state, managed Pi CLI binary, local cross-session memories (memories/), and studio config" },
-          { path: "~/.pi/agent/", desc: "Native Pi sessions, auth credentials, models.json, and AGENTS.md" },
+          { path: "~/.pi/studio/", desc: "Pi Studio daemon state, managed Pi CLI binary, daily subscription burn snapshots (quota-history.jsonl), and cross-session memories (memories/)" },
+          { path: "~/.pi/agent/", desc: "Native Pi sessions, auth credentials, models.json, default permission tier (pi-studio/permissions.json), and AGENTS.md" },
           { path: "127.0.0.1:4721", desc: "Strictly loopback-bound with CSRF protection and 60s single-use auth links" }
         ]
       }

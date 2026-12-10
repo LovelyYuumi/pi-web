@@ -1,7 +1,13 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { ProviderAllowanceExhaustion, ProviderLocalUsageSummary } from "../shared/types.js";
+import type {
+  ProviderAllowanceExhaustion,
+  ProviderLocalModelUsage,
+  ProviderLocalUsageSummary
+} from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
+
+const REPLY_TIMING_ENTRY = "pi-studio:reply-timing";
 
 interface CachedFileRecord {
   mtimeMs: number;
@@ -9,10 +15,35 @@ interface CachedFileRecord {
   entries: Array<{
     tsMs: number;
     provider: string;
+    modelId: string;
+    modelName?: string;
     totalTokens: number;
     isError: boolean;
     exhausted?: ProviderAllowanceExhaustion;
   }>;
+}
+
+function readableModelTitle(modelId: string, modelName?: string): string {
+  const cleanName = modelName
+    ?.trim()
+    .replace(/\s*[·(]\s*(?:Qoder(?:\s*CN)?|Codex|Claude|Copilot|Gemini|OpenAI|Anthropic)\)?\s*$/i, "")
+    .trim();
+  if (cleanName) return cleanName;
+  const slash = modelId.indexOf("/");
+  return slash > 0 ? modelId.slice(slash + 1) : modelId;
+}
+
+function sortLocalModels(models: ProviderLocalModelUsage[]): ProviderLocalModelUsage[] {
+  return models.sort((a, b) => {
+    const bMax = Math.max(b.monthTokens ?? 0, b.weekTokens);
+    const aMax = Math.max(a.monthTokens ?? 0, a.weekTokens);
+    if (bMax !== aMax) return bMax - aMax;
+    if (b.todayTokens !== a.todayTokens) return b.todayTokens - a.todayTokens;
+    const bTurns = Math.max(b.monthTurns ?? 0, b.weekTurns);
+    const aTurns = Math.max(a.monthTurns ?? 0, a.weekTurns);
+    if (bTurns !== aTurns) return bTurns - aTurns;
+    return a.modelName.localeCompare(b.modelName);
+  });
 }
 
 const GOOGLE_ULTRA_ALLOWANCE_RE =
@@ -112,7 +143,13 @@ export class LocalPiUsageScanner {
     const effectiveNow = now ?? new Date();
     if (useShortCache && this.lastResult && Date.now() - this.lastScanAt < SCAN_RESULT_TTL_MS) {
       const copy = new Map<string, ProviderLocalUsageSummary>();
-      for (const [k, v] of this.lastResult) copy.set(k, { ...v });
+      for (const [k, v] of this.lastResult) {
+        copy.set(k, {
+          ...v,
+          ...(v.byModel ? { byModel: v.byModel.map((m) => ({ ...m })) } : {}),
+          ...(v.allowanceExhausted ? { allowanceExhausted: { ...v.allowanceExhausted } } : {})
+        });
+      }
       return copy;
     }
 
@@ -145,6 +182,7 @@ export class LocalPiUsageScanner {
 
     const latestSuccessByProvider = new Map<string, number>();
     const latestExhaustionByProvider = new Map<string, ProviderAllowanceExhaustion>();
+    const modelAggByProvider = new Map<string, Map<string, ProviderLocalModelUsage>>();
 
     for (const filePath of files) {
       let st;
@@ -160,31 +198,70 @@ export class LocalPiUsageScanner {
         const parsedEntries: CachedFileRecord["entries"] = [];
         try {
           const text = readFileSync(filePath, "utf8");
+          const modelNameByEntryId = new Map<string, string>();
+          const rawAssistants: Array<{
+            entryId?: string;
+            tsMs: number;
+            provider: string;
+            modelId: string;
+            totalTokens: number;
+            isError: boolean;
+            exhausted?: ProviderAllowanceExhaustion;
+          }> = [];
           for (const line of text.split("\n")) {
-            if (!line || !line.includes('"assistant"')) continue;
+            if (!line) continue;
+            const isAssistantHint = line.includes('"assistant"');
+            const isTimingHint = line.includes(REPLY_TIMING_ENTRY);
+            if (!isAssistantHint && !isTimingHint) continue;
             let obj: Record<string, unknown>;
             try {
               obj = JSON.parse(line) as Record<string, unknown>;
             } catch {
               continue;
             }
-            if (obj.type !== "message" || !obj.message || typeof obj.message !== "object") continue;
+            if (isTimingHint && obj.type === "custom" && obj.customType === REPLY_TIMING_ENTRY) {
+              const data = obj.data && typeof obj.data === "object" ? (obj.data as Record<string, unknown>) : undefined;
+              const entryId = typeof data?.messageEntryId === "string" ? data.messageEntryId : "";
+              const modelRec =
+                data?.model && typeof data.model === "object" ? (data.model as Record<string, unknown>) : undefined;
+              const modelName = typeof modelRec?.name === "string" && modelRec.name.trim() ? modelRec.name.trim() : "";
+              if (entryId && modelName && !modelNameByEntryId.has(entryId)) {
+                modelNameByEntryId.set(entryId, modelName);
+              }
+              continue;
+            }
+            if (!isAssistantHint || obj.type !== "message" || !obj.message || typeof obj.message !== "object") continue;
             const msg = obj.message as Record<string, unknown>;
             if (msg.role !== "assistant" || typeof msg.provider !== "string" || !msg.provider) continue;
             const totalTokens = extractTotalTokens(msg.usage);
             const tsMs = parseTimestampMs(msg.timestamp) || parseTimestampMs(obj.timestamp);
             if (!tsMs) continue;
+            const modelId = typeof msg.model === "string" && msg.model.trim() ? msg.model.trim() : "unknown";
             const isError = msg.stopReason === "error";
             const exhausted =
               isError && msg.provider === "google-ai-ultra"
                 ? parseGoogleAiUltraExhaustion(msg.errorMessage, tsMs) ?? undefined
                 : undefined;
-            parsedEntries.push({
+            rawAssistants.push({
+              entryId: typeof obj.id === "string" ? obj.id : undefined,
               tsMs,
               provider: msg.provider,
+              modelId,
               totalTokens,
               isError,
               ...(exhausted ? { exhausted } : {})
+            });
+          }
+          for (const raw of rawAssistants) {
+            const modelName = raw.entryId ? modelNameByEntryId.get(raw.entryId) : undefined;
+            parsedEntries.push({
+              tsMs: raw.tsMs,
+              provider: raw.provider,
+              modelId: raw.modelId,
+              ...(modelName ? { modelName } : {}),
+              totalTokens: raw.totalTokens,
+              isError: raw.isError,
+              ...(raw.exhausted ? { exhausted: raw.exhausted } : {})
             });
           }
         } catch {
@@ -234,7 +311,50 @@ export class LocalPiUsageScanner {
           agg.todayTurns += 1;
         }
         result.set(entry.provider, agg);
+
+        let providerModels = modelAggByProvider.get(entry.provider);
+        if (!providerModels) {
+          providerModels = new Map<string, ProviderLocalModelUsage>();
+          modelAggByProvider.set(entry.provider, providerModels);
+        }
+        const mKey = entry.modelId || "unknown";
+        const fallbackTitle = readableModelTitle(mKey);
+        const resolvedTitle = readableModelTitle(mKey, entry.modelName);
+        let mAgg = providerModels.get(mKey);
+        if (!mAgg) {
+          mAgg = {
+            modelId: mKey,
+            modelName: resolvedTitle,
+            todayTokens: 0,
+            weekTokens: 0,
+            todayTurns: 0,
+            weekTurns: 0,
+            monthTokens: 0,
+            monthTurns: 0
+          };
+          providerModels.set(mKey, mAgg);
+        } else if (entry.modelName && mAgg.modelName === fallbackTitle) {
+          mAgg.modelName = resolvedTitle;
+        }
+        if (entry.tsMs >= startOfMonth) {
+          mAgg.monthTokens = (mAgg.monthTokens ?? 0) + entry.totalTokens;
+          mAgg.monthTurns = (mAgg.monthTurns ?? 0) + 1;
+        }
+        if (entry.tsMs >= sevenDaysAgo) {
+          mAgg.weekTokens += entry.totalTokens;
+          mAgg.weekTurns += 1;
+        }
+        if (entry.tsMs >= startOfToday) {
+          mAgg.todayTokens += entry.totalTokens;
+          mAgg.todayTurns += 1;
+        }
       }
+    }
+
+    for (const [provider, providerModels] of modelAggByProvider) {
+      const agg = result.get(provider);
+      if (!agg || providerModels.size === 0) continue;
+      agg.byModel = sortLocalModels(Array.from(providerModels.values()));
     }
 
     // Attach active allowance exhaustion only when no subsequent call succeeded and reset hasn't elapsed.
@@ -265,6 +385,7 @@ export class LocalPiUsageScanner {
       for (const [k, v] of result) {
         snapshot.set(k, {
           ...v,
+          ...(v.byModel ? { byModel: v.byModel.map((m) => ({ ...m })) } : {}),
           ...(v.allowanceExhausted ? { allowanceExhausted: { ...v.allowanceExhausted } } : {})
         });
       }

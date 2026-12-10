@@ -4,6 +4,46 @@
 
 ## 未发布
 
+## [0.23.0] - 2026-12-10
+
+- **对话生图内联呈现、画廊卡片视觉重塑与并行耗时修正**：
+  - 聊天 Markdown 渲染器现自动识别并原地渲染本会话生成的 `.pi-studio-images/...` 图片，彻底消除 `[图片：xxx]` 占位文本，图文严格按模型段落顺序对应，并自动从底部画廊去重避免重复展示。
+  - 多图并行调用 `generate_image` 时，底部画廊严格按工具发起顺序排列，不再因谁先画完而顺序颠倒；灯箱浏览顺序与画面完全一致。
+  - 重塑生成图卡片视觉：移除两行折行的 UUID 路径与原生下划线链接，改为圆角大图 + 悬浮毛玻璃操作胶囊（放大查看 / 下载图片 / 在工作台查看），仅在存在有意义标题时展示简洁单行说明；单图按原比例自适应宽度，杜绝左右灰边。
+  - 回复底部「已创建文件」变更条现同步展示本轮生成的图片文件（带 `PNG`/`JPG`/`WEBP` 类型徽标、`已创建` 标签与一键「查看」工作台预览，多图折叠为「已生成 N 张图片」，不干扰代码 Diff 审查与撤销）。
+  - 修正顶部「工作轨迹」并行工具耗时计算：对并行工具执行时间区间做并集计算，不再把并行耗时直接相加导致大于整轮总用时。
+- **统一三档本地权限体系（代码工具 + 命令 + Computer Use 收口）**：
+  - 将代码读写工具、Shell 命令与 **Computer Use 桌面操控** 全部收口至对话底部单一三档权限护栏：**只读 / 敏感确认 / 完全放行**（兼容底层 `read-only` / `ask-risky` / `standard` 与 `/permission` 命令）。「完全放行」下所有已启用能力直接自动执行、不再弹出 Computer Use 二次确认框；「敏感确认」下高危命令、越界写入及桌面操作按范围询问；「只读」下拦截一切写入、命令与桌面操作。
+  - 底部权限弹层新增 **「全局默认」** 标识与一键 **「设为全局默认」**（持久化至 `<agent-dir>/pi-studio/permissions.json`，自动应用到新建会话并同步未发送消息的空白草稿）。
+  - 移除「设置 → 浏览器与 Computer Use」中冗余的独立「桌面操作审批」下拉框，避免多处配置冲突。
+- **工作台标签页右键菜单**：右键点击右侧工作台任意标签页，支持一键执行 **关闭当前标签 / 关闭其他标签 / 关闭左侧标签 / 关闭右侧标签 / 关闭全部标签**（批量关闭自动保护含未保存编辑的标签页）。
+- **修复修改默认模型后新建会话仍沿用旧模型的 Bug**：
+  - 新会话启动时主动优先对齐 `settings.json` 中的显式 `defaultProvider` / `defaultModel` 与 `defaultThinkingLevel`（避免被 Pi CLI 的 `enabledModels[0]` 覆盖）。
+  - 在「设置 → 模型目录」修改默认模型或思考强度后，立即同步当前未发送过消息的空白草稿会话；点击「+ 新建会话」复用空白草稿时亦同步至最新默认配置。
+- **右上角额度弹窗直达用量统计 + 按模型用量拆解 + 订阅每日额度消耗视图**：
+  - 在顶栏右上角「Provider 额度与用量」弹窗标题栏新增 **「用量统计 ↗」** 快捷入口，一键直达「设置 → 用量统计」。
+  - 右上角「Provider 额度与用量」弹窗与「设置 → Provider 认证」的每个 Provider 卡片均支持点击 **「按模型 (N)」** 展开该 Provider 下各模型的本机 Token 消耗、调用次数与占比条（Google AI Ultra 等月度共享订阅按本月累计拆解，Magpie / Codex 等实时额度卡按今日与近 7 天拆解，默认折叠保持精简）。
+  - 「设置 → 用量统计」升级为 **「模型与 Token」｜「订阅额度消耗」** 双视图，保持页面舒展清爽；新增本机增量快照记录器 `~/.pi/studio/quota-history.jsonl`（每 15 分钟后台采样 + 每轮对话后与手动刷新自动记录，自动去重并保留 35 天，零账号凭据落盘），为 OpenAI Codex、Magpie 网关（含 Antigravity / Qoder / Codex 等）、Qoder ACP、Kimi、MiniMax、z.ai 等带百分比额度的订阅呈现 7/30 天剩余额度阶梯曲线、每日消耗百分比水平条、窗口切换下拉框、7 天迷你柱图与窗口重置/重置卡 **「回满 ×N」** 标记（默认展开前 2 个活跃订阅，其余折叠）。
+
+### English
+
+- **Inline generated image rendering, gallery card redesign & parallel tool wall-clock timing**:
+  - Chat Markdown now renders whitelisted turn-generated `.pi-studio-images/...` images directly inline instead of `[图片: ...]` fallback text, deduplicating embedded images from the bottom gallery so text and visuals stay aligned with zero duplicates.
+  - Parallel `generate_image` tool calls now preserve initiation order (rather than completion order), with unified lightbox ordering across inline and gallery images.
+  - Redesigned generated image cards with rounded aspect-preserving frames, a frosted-glass hover action pill (Zoom / Download / Open in Workbench), and clean optional captions instead of wrapped UUID paths and underlined links.
+  - Included generated images in the bottom turn file-change strip (`PNG`/`JPG`/`WEBP` badges, **Created** status pill, and direct **View** in Workbench without entering code diff/revert flows).
+  - Fixed Work Trace duration for parallel tool calls by merging overlapping wall-clock intervals instead of summing concurrent durations.
+- **Unified 3-tier local permission system (code tools + shell + Computer Use)**:
+  - Unified code tools, shell commands, and **Computer Use** desktop control under the single bottom-bar 3-tier permission shield (**Read-only / Ask Sensitive / Full Access**, preserving `read-only` / `ask-risky` / `standard` and `/permission` compatibility). **Full Access** runs all enabled tools and Computer Use automatically with zero confirmation popups; **Ask Sensitive** prompts for risky commands, out-of-root writes, and desktop scopes; **Read-only** blocks all edits, commands, and desktop control.
+  - Added a **Default** badge and one-click **Set as default** action inside the bottom-bar permission popover (persisted to `<agent-dir>/pi-studio/permissions.json`, applied to new sessions and synced to unused drafts).
+  - Removed the redundant separate desktop approval dropdown from **Settings → Browser & Computer Use**.
+- **Workbench tab right-click context menu**: Right-click any Workbench tab for **Close Tab / Close Other Tabs / Close Tabs to the Left / Close Tabs to the Right / Close All Tabs**, preserving any tabs with unsaved edits.
+- **Fixed default model not taking effect on new sessions**: New sessions now apply explicit `defaultProvider`/`defaultModel` and `defaultThinkingLevel` even when `enabledModels` is set, and updating defaults in Settings immediately syncs live unused draft sessions (and reused drafts on `+ New Session`).
+- **Quick Usage link, per-model breakdown in Quota Popover & Subscription Daily Quota Burn view**:
+  - Added a direct **Usage Analytics ↗** shortcut in the top-right **Provider Quota & Usage** popover header.
+  - Added a collapsible **By model (N)** breakdown inside each Provider card in both the top-right **Provider Quota & Usage** popover and **Settings → Provider Auth**, showing per-model local token consumption, call counts, and share bars (monthly breakdown for shared monthly subscriptions like Google AI Ultra; today / 7-day breakdown for live quota cards like Magpie and Codex).
+  - Split **Settings → Usage Analytics** into two clean views (**Models & Tokens** | **Subscription Quota Burn**) backed by a lightweight local incremental snapshot store (`~/.pi/studio/quota-history.jsonl`, 15-minute background sampling + post-turn & manual refreshes, 35-day retention, zero credentials). Renders 7/30-day remaining-% step curves, daily consumption bars, quota window switcher, 7-day sparklines, and **Reset ×N** badges for percentage-quota subscriptions (top 2 active subscriptions expanded by default).
+
 ## [0.22.0] - 2026-12-10
 
 - **IDEA 级 Git 审查与操作工作台**：工作台「变更」标签升级为 **「本会话 / 工作区 / 分支对比 / 提交日志」** 四视图并支持一键 **「全屏审查」**：

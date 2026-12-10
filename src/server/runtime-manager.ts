@@ -1226,6 +1226,7 @@ export class RuntimeManager {
     if (previous?.projectId === projectId && previous.cwd === targetFolder.folder.path && previous.isUnusedDraft) {
       await previous.ensureStarted();
       if (previous.isUnusedDraft) {
+        await previous.syncToConfiguredDefaultModel().catch(() => {});
         previous.touch();
         return previous;
       }
@@ -1602,6 +1603,39 @@ export class RuntimeManager {
     for (const rt of this.runtimes.values()) {
       if (rt.currentProcessState === "stopped" || rt.currentProcessState === "reclaimed") continue;
       rt.applyEnabledModels(enabledModels);
+    }
+  }
+
+  /** Syncs all live unused draft sessions to the latest defaultProvider/defaultModel/defaultThinkingLevel. */
+  async syncUnusedDraftsToDefaultModel(): Promise<void> {
+    const tasks: Array<Promise<boolean>> = [];
+    for (const rt of this.runtimes.values()) {
+      if (rt.isUnusedDraft && rt.currentProcessState === "ready") {
+        tasks.push(rt.syncToConfiguredDefaultModel());
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
+    }
+  }
+
+  /** Syncs unused draft sessions to the new global default permission mode and refreshes all live snapshots. */
+  async syncDefaultPermissionMode(mode: "read-only" | "ask-risky" | "standard"): Promise<void> {
+    const tasks: Array<Promise<unknown>> = [];
+    for (const rt of this.runtimes.values()) {
+      if (rt.currentProcessState === "stopped" || rt.currentProcessState === "reclaimed") continue;
+      if (rt.isUnusedDraft && rt.currentProcessState === "ready") {
+        tasks.push(
+          rt.setPermissionMode(mode)
+            .catch(() => {})
+            .finally(() => rt.broadcastDefaultPermissionChange(mode))
+        );
+      } else {
+        rt.broadcastDefaultPermissionChange(mode);
+      }
+    }
+    if (tasks.length > 0) {
+      await Promise.allSettled(tasks);
     }
   }
 

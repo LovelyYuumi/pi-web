@@ -6,6 +6,7 @@ import type {
   TurnFileChangeSummary,
   TurnRevertResponse
 } from "@shared/types";
+import { isGeneratedImagePath } from "@shared/generated-images";
 import { toolPath, workspaceFile, workspacePathKey, workspaceRelative } from "@shared/workspace-path";
 import { ApiError, revertTurnFiles } from "./api";
 import { serverText, uiText } from "./i18n";
@@ -76,6 +77,17 @@ export function fileTypeTag(filePath: string): { label: string; tone: string } {
     case "txt":
     case "log":
       return { label: "TXT", tone: "tone-code" };
+    case "png":
+      return { label: "PNG", tone: "tone-md" };
+    case "jpg":
+    case "jpeg":
+      return { label: "JPG", tone: "tone-md" };
+    case "webp":
+      return { label: "WEBP", tone: "tone-md" };
+    case "gif":
+      return { label: "GIF", tone: "tone-md" };
+    case "svg":
+      return { label: "SVG", tone: "tone-md" };
     default:
       return { label: ext ? ext.slice(0, 3).toUpperCase() : "FILE", tone: "tone-code" };
   }
@@ -128,6 +140,11 @@ export function normalizeLegacyTurnChanges(
   return [...files.values()];
 }
 
+export function isGeneratedImageChange(item: Pick<TurnFileChangeSummary, "path" | "relPath">): boolean {
+  if (item.relPath && isGeneratedImagePath(item.relPath.replace(/\\/g, "/"))) return true;
+  return isGeneratedImagePath(item.path.replace(/\\/g, "/"));
+}
+
 export function getTurnDisplayFileChanges(
   turn: Turn,
   cwd: string,
@@ -135,6 +152,51 @@ export function getTurnDisplayFileChanges(
 ): TurnFileChangeSummary[] {
   if (turn.fileChanges !== undefined) return turn.fileChanges;
   return normalizeLegacyTurnChanges(turn, cwd, folders);
+}
+
+/**
+ * Returns turn file changes together with any generated image artifacts (`.pi-studio-images/...`)
+ * for display in `TurnFiles`, deduplicated against tracked changes so images appear as created files
+ * without entering code-diff review or revert flows.
+ */
+export function getTurnDisplayFileChangesWithImages(
+  turn: Turn,
+  cwd: string,
+  folders?: ReadonlyArray<AuthorizedFolderRef>
+): TurnFileChangeSummary[] {
+  const base = getTurnDisplayFileChanges(turn, cwd, folders);
+  const generated = turn.generatedImages;
+  if (!generated || generated.length === 0) return base;
+
+  const seenKeys = new Set<string>();
+  for (const item of base) {
+    seenKeys.add(workspacePathKey(toolPath(cwd, item.path)));
+    if (item.relPath) seenKeys.add(workspacePathKey(toolPath(cwd, item.relPath)));
+  }
+
+  const extras: TurnFileChangeSummary[] = [];
+  for (const imgPath of generated) {
+    const absPath = toolPath(cwd, imgPath);
+    const key = workspacePathKey(absPath);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const wf = folders && folders.length > 0 ? workspaceFile({ folders: [...folders] }, cwd, absPath) : undefined;
+    extras.push({
+      path: imgPath,
+      ...(wf?.folder.folderId ? { folderId: wf.folder.folderId } : {}),
+      ...(wf?.relPath ? { relPath: wf.relPath } : {}),
+      kind: "created",
+      source: "write",
+      added: 0,
+      removed: 0,
+      statsUnavailable: true,
+      isBinary: true,
+      revertible: false,
+      reverted: false
+    });
+  }
+
+  return extras.length > 0 ? [...base, ...extras] : base;
 }
 
 export function summarizeChangeTotals(items: ReadonlyArray<TurnFileChangeSummary>): {

@@ -151,6 +151,7 @@ interface ComposerProps {
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
   onChangePermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
+  onSetDefaultPermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
   onChangeAcpApproval?: (provider: string, autoApprove: boolean) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
@@ -324,6 +325,7 @@ function SessionComposer({
   onChangeModel,
   onChangeThinking,
   onChangePermissionMode,
+  onSetDefaultPermissionMode,
   onChangeAcpApproval,
   onChangeContextWindow,
   onCompact,
@@ -1748,16 +1750,18 @@ function SessionComposer({
                 </div>
               ) : toolGuardSupported ? (() => {
                 const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
+                const defaultPermMode: SessionPermissionMode = permissionState?.defaultMode ?? "standard";
                 const permLocks = permissionState?.locks ?? [];
                 const permForced = Boolean(permissionState?.forced);
                 const effectiveRo = Boolean(permissionState?.effectiveReadOnly);
+                const permBaseLabel = permBase === "read-only"
+                  ? uiText("只读")
+                  : permBase === "ask-risky"
+                    ? uiText("敏感确认")
+                    : uiText("完全放行");
                 const permLabel = effectiveRo && permBase !== "read-only"
                   ? uiText("只读锁")
-                  : permBase === "read-only"
-                    ? uiText("只读")
-                    : permBase === "ask-risky"
-                      ? uiText("高危确认")
-                      : uiText("标准");
+                  : permBaseLabel;
                 const capsuleClass = effectiveRo || permBase === "read-only"
                   ? "composer-pill perm-capsule-btn is-read-only"
                   : permBase === "ask-risky"
@@ -1767,18 +1771,18 @@ function SessionComposer({
                 const modeOptions: Array<{ mode: SessionPermissionMode; title: string; desc: string }> = [
                   {
                     mode: "read-only",
-                    title: uiText("只读 (read-only)"),
-                    desc: uiText("仅允许 read/grep/find/ls 等只读工具，拦截写入与命令执行")
+                    title: uiText("只读"),
+                    desc: uiText("仅允许阅读与检索，拦截文件修改、命令执行与桌面控制")
                   },
                   {
                     mode: "ask-risky",
-                    title: uiText("高危确认 (ask-risky)"),
-                    desc: uiText("项目内常规编辑放行；高危命令、越界写入或敏感文件需 60s 内确认")
+                    title: uiText("敏感确认"),
+                    desc: uiText("项目内常规编辑直接执行；高危命令、越界写入及 Computer Use 按范围询问")
                   },
                   {
                     mode: "standard",
-                    title: uiText("标准 (standard)"),
-                    desc: uiText("允许当前模型已启用的全部工具直接执行")
+                    title: uiText("完全放行"),
+                    desc: uiText("已启用的代码工具、命令与 Computer Use 全部自动执行，无确认弹窗")
                   }
                 ];
 
@@ -1791,7 +1795,7 @@ function SessionComposer({
                       aria-expanded={permMenuOpen}
                       aria-haspopup="dialog"
                       onClick={togglePermissionMenu}
-                      data-tooltip={uiText("会话权限模式（点击切换：只读 / 高危确认 / 标准）")}
+                      data-tooltip={uiText("本地权限模式（点击切换：只读 / 敏感确认 / 完全放行）")}
                     >
                       <ShieldIcon size={13} />
                       <span>{permLabel}</span>
@@ -1801,9 +1805,9 @@ function SessionComposer({
                     </button>
 
                     {permMenuOpen ? (
-                      <div class="perm-popover" role="dialog" aria-label={uiText("会话权限模式")}>
+                      <div class="perm-popover" role="dialog" aria-label={uiText("本地权限模式")}>
                         <div class="perm-popover-head">
-                          <span>{uiText("工具权限护栏")}</span>
+                          <span>{uiText("本地权限模式")}</span>
                           {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
                             <span style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 500 }}>
                               {uiText("本会话已记住 {0} 项", permissionState!.sessionRuleCount)}
@@ -1819,6 +1823,7 @@ function SessionComposer({
 
                         {modeOptions.map((item) => {
                           const active = permBase === item.mode;
+                          const isDefault = defaultPermMode === item.mode;
                           const optionDisabled =
                             Boolean(permissionUpdating) || (permForced && item.mode !== "read-only");
                           return (
@@ -1835,13 +1840,40 @@ function SessionComposer({
                               }}
                             >
                               <span class="perm-mode-option-title">
-                                <span>{item.title}</span>
+                                <span class="perm-mode-option-head-left">
+                                  <span>{item.title}</span>
+                                  {isDefault ? (
+                                    <span class="perm-default-badge">{uiText("全局默认")}</span>
+                                  ) : null}
+                                </span>
                                 {active ? <CheckIcon size={13} /> : null}
                               </span>
                               <span class="perm-mode-option-desc">{item.desc}</span>
                             </button>
                           );
                         })}
+
+                        {!permForced && onSetDefaultPermissionMode ? (
+                          <div class="perm-popover-default-row">
+                            {permBase !== defaultPermMode ? (
+                              <>
+                                <span>{uiText("仅当前会话生效")}</span>
+                                <button
+                                  type="button"
+                                  class="perm-popover-default-btn"
+                                  disabled={Boolean(permissionUpdating)}
+                                  onClick={() => {
+                                    void onSetDefaultPermissionMode(permBase);
+                                  }}
+                                >
+                                  {uiText("将「{0}」设为全局默认", permBaseLabel)}
+                                </button>
+                              </>
+                            ) : (
+                              <span>{uiText("「{0}」已是新会话全局默认权限", permBaseLabel)}</span>
+                            )}
+                          </div>
+                        ) : null}
 
                         {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
                           <div class="perm-popover-rules-row">
@@ -1861,7 +1893,7 @@ function SessionComposer({
                         ) : null}
 
                         <div class="perm-popover-disclaimer">
-                          {uiText("基于 Pi 工具拦截与路径校验，并非操作系统级沙箱")}
+                          {uiText("代码工具、命令与 Computer Use 统一受此三档控制；系统隐私权限仍由操作系统守护")}
                         </div>
                       </div>
                     ) : null}

@@ -5,12 +5,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   applyGlobalDefaultContextWindowToModels,
   deleteCustomProvider,
+  getPiDefaultPermissionPath,
   readCustomProvidersSafe,
+  readDefaultPermissionMode,
   readGlobalDefaultContextWindow,
   readModelContextWindowOverrides,
   readPiModelSettings,
   setModelContextWindowOverride,
   upsertCustomProvider,
+  writeDefaultPermissionMode,
   writeGlobalDefaultContextWindow,
   writePiModelSettings
 } from "../../src/pi/settings-store.js";
@@ -170,5 +173,20 @@ describe("settings-store safety & modelOverrides separation", () => {
 
     // Rejects out-of-range values
     expect(() => writeGlobalDefaultContextWindow(1024, agentDir)).toThrow(/4K ~ 10M/);
+  });
+
+  it("reads and writes global default permission mode under pi-studio/permissions.json without touching settings.json", () => {
+    const agentDir = mkAgentDir();
+    expect(readDefaultPermissionMode(agentDir)).toBe("standard");
+
+    expect(writeDefaultPermissionMode("ask-risky", agentDir)).toBe("ask-risky");
+    expect(readDefaultPermissionMode(agentDir)).toBe("ask-risky");
+    expect(fs.existsSync(getPiDefaultPermissionPath(agentDir))).toBe(true);
+    expect(fs.existsSync(path.join(agentDir, "settings.json"))).toBe(false);
+
+    expect(writeDefaultPermissionMode("read-only", agentDir)).toBe("read-only");
+    expect(readDefaultPermissionMode(agentDir)).toBe("read-only");
+
+    expect(() => writeDefaultPermissionMode("invalid" as "standard", agentDir)).toThrow(/无效的默认权限模式/);
   });
 });

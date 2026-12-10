@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { ComputerControlsStatus, DesktopApprovalMode, DriverRevealResult } from "@shared/types";
+import type { ComputerControlsStatus, DriverRevealResult } from "@shared/types";
 import { apiFetch } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { ConfigBlock, PathCopyChip, ToggleSwitch } from "./SettingControls";
@@ -78,7 +78,7 @@ export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermi
     void load();
     return () => { sequence.current++; browserProbe.current?.abort(); };
   }, [load]);
-  async function change(capability: Capability, update: { enabled?: boolean; channel?: ComputerControlsStatus["browserChannel"]; approval?: DesktopApprovalMode }) {
+  async function change(capability: Capability, update: { enabled?: boolean; channel?: ComputerControlsStatus["browserChannel"] }) {
     if (saving) return;
     const version = ++sequence.current;
     setSaving(capability);
@@ -104,7 +104,6 @@ export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermi
     : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
     : "使用当前 X11 桌面。";
   const opencli = status?.browserChannel === "opencli";
-  const desktopApproval = status?.desktopApproval ?? "ask";
   const revealLabel = status?.platform === "darwin" ? "在 Finder 显示 CuaDriver.app"
     : status?.platform === "win32" ? "在资源管理器中显示驱动"
     : status?.display === "none" ? "查看驱动路径" : "在文件管理器中显示驱动";
@@ -139,17 +138,7 @@ export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermi
                   <span role="status">{uiText(testing ? (opencli ? "正在检查 Browser Bridge…" : "等待你在浏览器中允许连接…") : browserResult)}</span>
                 </div></>
               : <>{enabled && <div class="computer-approval-setting">
-                  <div class="computer-browser-choice">
-                    <label for="control-desktop-approval">{uiText("桌面操作审批")}</label>
-                    <Select id="control-desktop-approval" label={uiText("桌面操作审批")} value={desktopApproval}
-                      disabled={!!saving || conflict} options={[
-                        { value: "ask", label: uiText("按范围确认") },
-                        { value: "standard", label: uiText("标准模式自动允许") }
-                      ]} onChange={approval => void change("desktop", { approval })} />
-                  </div>
-                  <div>{uiText(desktopApproval === "standard"
-                    ? "自动允许标准会话查看窗口、截图及操作键鼠。系统权限仍由你授予。"
-                    : "同一桌面连接会记住已确认的窗口、整屏截图和前台键鼠权限。")}</div>
+                  <div>{uiText("桌面操作权限已统一跟随对话底部权限护栏：完全放行下自动执行，敏感确认下按窗口与整屏询问，只读模式下禁止操作。")}</div>
                 </div>}
                 {uiText(desktopHint)} <span>{uiText("窗口截图会交给当前模型，并可能保存在会话历史中。")}</span>
                 {enabled && status.driverInstalled && <div class="computer-permission-check">

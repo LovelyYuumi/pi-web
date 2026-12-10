@@ -2,8 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { Turn } from "../../src/shared/types.js";
 
 vi.mock("@shared/workspace-path", async () => await import("../../src/shared/workspace-path.js"));
+vi.mock("@shared/generated-images", async () => await import("../../src/shared/generated-images.js"));
 
-import { normalizeLegacyTurnChanges } from "../../web/src/lib/turn-file-ui.js";
+import {
+  fileTypeTag,
+  getTurnDisplayFileChangesWithImages,
+  isGeneratedImageChange,
+  normalizeLegacyTurnChanges
+} from "../../web/src/lib/turn-file-ui.js";
 
 describe("turn-file-ui multi-folder external detection", () => {
   const cwd = "/work/proj-a";
@@ -63,5 +69,59 @@ describe("turn-file-ui multi-folder external detection", () => {
       path: "~/.npmrc",
       external: true
     });
+  });
+
+  it("includes generated images as non-revertible created file entries without duplicating tracked files", () => {
+    const img1 = ".pi-studio-images/622f8d55-693a-4cc9-a9ba-35907c8244ce.png";
+    const img2 = ".pi-studio-images/306ff491-4ca4-4c44-bd7c-e9eeba29834b.jpg";
+    const turn: Turn = {
+      ...makeTurn(["/work/proj-a/src/index.ts"]),
+      fileChanges: [
+        {
+          path: "src/index.ts",
+          folderId: "f1",
+          relPath: "src/index.ts",
+          kind: "edited",
+          source: "edit",
+          added: 2,
+          removed: 1,
+          statsUnavailable: false,
+          revertible: true,
+          reverted: false
+        },
+        {
+          path: img1,
+          folderId: "f1",
+          relPath: img1,
+          kind: "created",
+          source: "git",
+          added: 0,
+          removed: 0,
+          statsUnavailable: true,
+          isBinary: true,
+          revertible: false,
+          reverted: false
+        }
+      ],
+      generatedImages: [img1, img2]
+    };
+
+    const items = getTurnDisplayFileChangesWithImages(turn, cwd, folders);
+    expect(items).toHaveLength(3);
+    expect(items.map((i) => i.path)).toEqual(["src/index.ts", img1, img2]);
+    expect(items[2]).toMatchObject({
+      path: img2,
+      folderId: "f1",
+      relPath: img2,
+      kind: "created",
+      isBinary: true,
+      statsUnavailable: true,
+      revertible: false
+    });
+    expect(isGeneratedImageChange(items[0]!)).toBe(false);
+    expect(isGeneratedImageChange(items[1]!)).toBe(true);
+    expect(isGeneratedImageChange(items[2]!)).toBe(true);
+    expect(fileTypeTag(img1)).toEqual({ label: "PNG", tone: "tone-md" });
+    expect(fileTypeTag(img2)).toEqual({ label: "JPG", tone: "tone-md" });
   });
 });

@@ -6,12 +6,13 @@ import {
   type AuthorizedFolderRef,
   executeTurnFileRevert,
   fileTypeTag,
-  getTurnDisplayFileChanges,
+  getTurnDisplayFileChangesWithImages,
+  isGeneratedImageChange,
   splitDisplayPath,
   summarizeChangeTotals,
   turnFileStatusBadge
 } from "../lib/turn-file-ui";
-import { ChevronRightIcon, FileCodeIcon, FileTextIcon, UndoIcon } from "./Icons";
+import { ChevronRightIcon, FileCodeIcon, FileTextIcon, ImageIcon, UndoIcon } from "./Icons";
 
 type BusyRevertState = null | { kind: "all" } | { kind: "file"; path: string };
 
@@ -41,12 +42,14 @@ export function TurnFiles({
   const [confirmAll, setConfirmAll] = useState(false);
 
   const items = useMemo<TurnFileChangeSummary[]>(
-    () => getTurnDisplayFileChanges(turn, cwd, projectFolders),
+    () => getTurnDisplayFileChangesWithImages(turn, cwd, projectFolders),
     [turn, cwd, projectFolders]
   );
 
   if (items.length === 0) return null;
 
+  const reviewableItems = items.filter((item) => !isGeneratedImageChange(item));
+  const allGeneratedImages = reviewableItems.length === 0;
   const canRevertTurn = turn.status !== "running" && turn.status !== "waiting_input";
   const revertibleItems = items.filter((item) => item.revertible && !item.reverted);
   const { totalAdded, totalRemoved, hasStats: hasAnyStats } = summarizeChangeTotals(items);
@@ -79,11 +82,16 @@ export function TurnFiles({
   };
 
   const openReview = (focusItem?: TurnFileChangeSummary) => {
-    if (onReviewTurn) {
-      onReviewTurn(turn.id, items, focusItem?.path);
+    if (focusItem && isGeneratedImageChange(focusItem)) {
+      openSource(focusItem);
       return;
     }
-    const fallback = focusItem ?? items[0];
+    const targetList = reviewableItems.length > 0 ? reviewableItems : items;
+    if (onReviewTurn) {
+      onReviewTurn(turn.id, targetList, focusItem?.path);
+      return;
+    }
+    const fallback = focusItem ?? targetList[0];
     if (fallback) onOpenTurnDiff?.(turn.id, fallback);
   };
 
@@ -92,7 +100,8 @@ export function TurnFiles({
       openReview(item);
       return;
     }
-    const targetPath = turn.fileChanges !== undefined ? item.path : toolPath(cwd, item.path);
+    const targetPath =
+      isGeneratedImageChange(item) || turn.fileChanges !== undefined ? item.path : toolPath(cwd, item.path);
     onOpenFile?.(
       targetPath,
       "file",
@@ -120,7 +129,11 @@ export function TurnFiles({
               {singleBadge ? <span class={`file-badge ${singleBadge.cls}`}>{uiText(singleBadge.label)}</span> : null}
             </>
           ) : (
-            <span class="tf-head-title">{uiText("{0} 个文件已更改", items.length)}</span>
+            <span class="tf-head-title">
+              {allGeneratedImages
+                ? uiText("已生成 {0} 张图片", items.length)
+                : uiText("{0} 个文件已更改", items.length)}
+            </span>
           )}
           {hasAnyStats ? (
             <span class="file-totals" data-tooltip={uiText("本轮变更净增删行数之和")}>
@@ -144,15 +157,27 @@ export function TurnFiles({
               <UndoIcon size={13} />
             </button>
           ) : null}
-          <button
-            type="button"
-            class="tf-review-btn"
-            onClick={() => openReview()}
-            data-tooltip={uiText("在右侧工作台审查本轮文件变更")}
-          >
-            <FileCodeIcon size={13} />
-            <span>{uiText("审查")}</span>
-          </button>
+          {allGeneratedImages ? (
+            <button
+              type="button"
+              class="tf-review-btn"
+              onClick={() => openSource(items[0]!)}
+              data-tooltip={uiText("在右侧工作台查看生成的图片")}
+            >
+              <ImageIcon size={13} />
+              <span>{uiText("查看")}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              class="tf-review-btn"
+              onClick={() => openReview()}
+              data-tooltip={uiText("在右侧工作台审查本轮文件变更")}
+            >
+              <FileCodeIcon size={13} />
+              <span>{uiText("审查")}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -201,6 +226,7 @@ export function TurnFiles({
             const showStats = !item.statsUnavailable && !item.isBinary && !item.tooLarge;
             const showSpecialBadge = item.reverted || item.kind !== "edited";
             const badge = showSpecialBadge ? turnFileStatusBadge(item.kind, item.reverted) : null;
+            const isGenImage = isGeneratedImageChange(item);
             const isBusy =
               busyRevert?.kind === "all" || (busyRevert?.kind === "file" && busyRevert.path === item.path);
 
@@ -210,7 +236,7 @@ export function TurnFiles({
                   <button
                     type="button"
                     class="tf-row-main"
-                    onClick={() => openReview(item)}
+                    onClick={() => (isGenImage ? openSource(item) : openReview(item))}
                     data-tooltip={item.path}
                   >
                     <span class={`tf-type-badge ${tag.tone}`}>{tag.label}</span>
@@ -224,7 +250,7 @@ export function TurnFiles({
                       </span>
                     ) : (
                       <span class="file-meta-note">
-                        {item.isBinary ? uiText("二进制") : item.tooLarge ? uiText("超大文件") : ""}
+                        {isGenImage ? uiText("图片") : item.isBinary ? uiText("二进制") : item.tooLarge ? uiText("超大文件") : ""}
                       </span>
                     )}
                   </button>

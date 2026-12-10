@@ -138,6 +138,7 @@ import {
   recoverSession,
   removeProjectFolder,
   reorderFollowUpMessages,
+  setDefaultPermissionMode,
   setSessionPermissionMode,
   setAcpSessionApproval,
   recallFollowUpMessage,
@@ -2551,10 +2552,18 @@ export function App() {
 
   const goalState = parseGoalStatus(snapshot?.extensionStatuses["pi-studio-goal"]);
   const planState = parsePlanStatus(snapshot?.extensionStatuses["pi-studio-plan"]);
-  const permissionState = useMemo(
-    () => parsePermissionStatus(snapshot?.extensionStatuses["pi-studio-permission"]),
-    [snapshot?.extensionStatuses["pi-studio-permission"]]
-  );
+  const permissionState = useMemo(() => {
+    if (snapshot?.permission) {
+      return {
+        ...snapshot.permission,
+        defaultMode: snapshot.permission.defaultMode ?? "standard"
+      };
+    }
+    return parsePermissionStatus(snapshot?.extensionStatuses["pi-studio-permission"]);
+  }, [snapshot?.permission, snapshot?.extensionStatuses["pi-studio-permission"]]);
+
+  const permissionModeLabel = (mode: SessionPermissionMode): string =>
+    mode === "read-only" ? uiText("只读") : mode === "ask-risky" ? uiText("敏感确认") : uiText("完全放行");
 
   const handleChangePermissionMode = useCallback(
     async (mode: SessionPermissionMode) => {
@@ -2562,13 +2571,7 @@ export function App() {
       setPermissionUpdating(true);
       try {
         const res = await setSessionPermissionMode(snapshot.sessionKey, mode);
-        const label =
-          res.permission.baseMode === "read-only"
-            ? uiText("只读")
-            : res.permission.baseMode === "ask-risky"
-              ? uiText("高危确认")
-              : uiText("标准");
-        pushToast(uiText("会话权限模式已切换为：{0}", label), "info");
+        pushToast(uiText("会话权限模式已切换为：{0}", permissionModeLabel(res.permission.baseMode)), "info");
       } catch (err) {
         pushToast(err instanceof Error ? serverText(err.message) : uiText("切换会话权限模式失败"), "error");
       } finally {
@@ -2576,6 +2579,35 @@ export function App() {
       }
     },
     [snapshot?.sessionKey, permissionUpdating, pushToast]
+  );
+
+  const handleSetDefaultPermissionMode = useCallback(
+    async (mode: SessionPermissionMode) => {
+      if (permissionUpdating) return;
+      setPermissionUpdating(true);
+      try {
+        const res = await setDefaultPermissionMode(mode);
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                permission: prev.permission
+                  ? { ...prev.permission, defaultMode: res.defaultMode }
+                  : {
+                      ...parsePermissionStatus(prev.extensionStatuses["pi-studio-permission"]),
+                      defaultMode: res.defaultMode
+                    }
+              }
+            : prev
+        );
+        pushToast(uiText("已将「{0}」设为新会话全局默认权限", permissionModeLabel(res.defaultMode)), "info");
+      } catch (err) {
+        pushToast(err instanceof Error ? serverText(err.message) : uiText("保存全局默认权限失败"), "error");
+      } finally {
+        setPermissionUpdating(false);
+      }
+    },
+    [permissionUpdating, pushToast]
   );
 
   const handleChangeAcpApproval = useCallback(async (provider: string, autoApprove: boolean) => {
@@ -2963,6 +2995,7 @@ export function App() {
           onEnsureFreshQuotas={ensureFreshQuotas}
           onRefreshQuotas={() => void refreshQuotas(true)}
           onOpenProviderSettings={() => openConfigPanel("providers")}
+          onOpenUsageAnalytics={() => openConfigPanel("usage")}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleWorkbench={toggleWorkbench}
           overviewSlot={overviewSlot}
@@ -3371,6 +3404,7 @@ export function App() {
               );
           }}
           onChangePermissionMode={handleChangePermissionMode}
+          onSetDefaultPermissionMode={handleSetDefaultPermissionMode}
           onChangeAcpApproval={handleChangeAcpApproval}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;

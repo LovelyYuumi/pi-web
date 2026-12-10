@@ -61,6 +61,7 @@ import type {
   ProviderQuotasPayload,
   ProviderStatusInfo,
   QoderPermissionMode,
+  QuotaHistoryPayload,
   RegisteredProject,
   SafeCustomProviderConfig,
   SessionContextBreakdown,
@@ -803,6 +804,15 @@ export function setSessionPermissionMode(
   });
 }
 
+export function setDefaultPermissionMode(
+  defaultMode: SessionPermissionMode
+): Promise<{ defaultMode: SessionPermissionMode }> {
+  return apiFetch("/api/settings/default-permission", {
+    method: "PUT",
+    body: JSON.stringify({ defaultMode })
+  });
+}
+
 export function setAcpSessionApproval(sessionKey: string, provider: string, autoApprove: boolean): Promise<{ ok: true }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/acp-approval`, {
     method: "POST",
@@ -1422,6 +1432,16 @@ export function fetchUsageAnalytics(
   signal?: AbortSignal
 ): Promise<UsageAnalyticsPayload> {
   return apiFetch(`/api/usage/analytics?range=${encodeURIComponent(range)}`, { signal });
+}
+
+export function fetchQuotaHistory(
+  days: 7 | 30 = 7,
+  refresh = false,
+  signal?: AbortSignal
+): Promise<QuotaHistoryPayload> {
+  const qs = new URLSearchParams({ days: String(days) });
+  if (refresh) qs.set("refresh", "1");
+  return apiFetch(`/api/usage/quota-history?${qs.toString()}`, { signal });
 }
 
 export function runMagpieActionApi(

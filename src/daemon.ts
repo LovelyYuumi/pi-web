@@ -40,6 +40,7 @@ export interface StartServerOptions {
   approveMode?: "approve" | "no-approve";
   stateDir?: string;
   writeStateFiles?: boolean;
+  autoEnableWebSearch?: boolean;
   exitOnStop?: boolean;
   webDistDir?: string;
   buildId?: string;
@@ -148,6 +149,10 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   });
 
   const port = await httpServer.listen();
+  if (options.autoEnableWebSearch && !options.offline) {
+    httpServer.ensureDefaultWebSearch();
+    httpServer.startMemoryScheduler();
+  }
 
   if (options.writeStateFiles !== false) {
     const stateDir = options.stateDir || resolveStateDir();
@@ -275,6 +280,7 @@ if (isMain) {
   const stateDir = opts.stateDir || resolveStateDir();
   opts.stateDir = stateDir;
   opts.writeStateFiles = true;
+  opts.autoEnableWebSearch = !opts.offline;
   opts.exitOnStop = true;
 
   let startedRef: StartedServer | null = null;

@@ -107,7 +107,12 @@ export class WebToolsManager {
     }
   }
 
-  start(enabled: boolean, requestedMode?: WebBrowserMode, searchOnly = false): boolean {
+  start(
+    enabled: boolean,
+    requestedMode?: WebBrowserMode,
+    searchOnly = false,
+    options?: { silent?: boolean }
+  ): boolean {
     if (this.active || requestedMode === "isolated") return false;
     const controller = new AbortController();
     this.active = controller;
@@ -116,12 +121,31 @@ export class WebToolsManager {
     this.error = undefined;
     this.deferredSessions = undefined;
     void this.configure(enabled, searchOnly, controller.signal, requestedMode).catch((error: unknown) => {
-      if (!controller.signal.aborted) this.error = error instanceof WebToolsFailure ? error.code : "save_failed";
+      if (!controller.signal.aborted && !options?.silent) {
+        this.error = error instanceof WebToolsFailure ? error.code : "save_failed";
+      }
     }).finally(() => {
       this.active = undefined;
       this.pending = undefined;
     });
     return true;
+  }
+
+  /**
+   * Auto-enables built-in public web search (`pi-studio-web`) in the background when the user
+   * has not configured or explicitly disabled it yet. Skips offline mode, unsupported Node
+   * runtimes, config conflicts, and any existing `pi-studio-web` entry (including `enabled: false`).
+   */
+  ensureDefaultSearchEnabled(): boolean {
+    if (this.active || this.options.offline || !supportsNode()) return false;
+    let entries: Record<string, unknown>;
+    try {
+      entries = this.readConfig().entries;
+    } catch {
+      return false;
+    }
+    if (Object.hasOwn(entries, "pi-studio-web")) return false;
+    return this.start(true, undefined, true, { silent: true });
   }
 
   cancel(): void {

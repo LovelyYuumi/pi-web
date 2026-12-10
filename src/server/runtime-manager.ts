@@ -1257,6 +1257,9 @@ export class RuntimeManager {
         : undefined,
       checkpointJournalDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
+        : undefined,
+      memoryDir: this.options.projectsFilePath
+        ? join(dirname(this.options.projectsFilePath), "memories")
         : undefined
     });
     this.observeRuntime(runtime);
@@ -1395,6 +1398,9 @@ export class RuntimeManager {
         : undefined,
       checkpointJournalDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
+        : undefined,
+      memoryDir: this.options.projectsFilePath
+        ? join(dirname(this.options.projectsFilePath), "memories")
         : undefined
     });
     this.observeRuntime(runtime);

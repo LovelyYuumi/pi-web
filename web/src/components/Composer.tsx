@@ -44,7 +44,7 @@ import {
 } from "../lib/prompt-history";
 import { isMacPlatform } from "../lib/shortcuts";
 import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
-import { findProjectFiles, previewTextAttachment } from "../lib/api";
+import { previewTextAttachment, searchProjectFileIndex } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
 import { ActionMenu } from "./ActionMenu";
@@ -58,6 +58,49 @@ import type { LightboxImageItem } from "../lib/image-lightbox";
 import "../styles/composer.css";
 import { prefersReducedMotion } from "../lib/appearance";
 import { convertChinesePunctuation } from "../lib/smart-punctuation";
+
+const COMMAND_PRIORITY: Record<string, number> = {
+  plan: 1,
+  review: 2,
+  btw: 3,
+  recap: 4,
+  handoff: 5,
+  init: 6,
+  goal: 7,
+  "grill-me": 8,
+  agent: 9,
+  team: 10,
+  "generate-image": 11,
+  fork: 12,
+  tree: 13,
+  export: 14,
+  permission: 15
+};
+
+type SlashMenuCategory = "all" | "command" | "skill" | "prompt";
+type CommandGroupKind = Exclude<SlashMenuCategory, "all">;
+
+function classifyCommand(cmd: { name: string; source: string }): CommandGroupKind {
+  if (cmd.source === "skill" || cmd.name.startsWith("skill:")) return "skill";
+  if (cmd.source === "prompt") return "prompt";
+  return "command";
+}
+
+function commandGroupOrder(kind: CommandGroupKind): number {
+  return kind === "command" ? 0 : kind === "skill" ? 1 : 2;
+}
+
+function commandGroupLabel(kind: CommandGroupKind): string {
+  if (kind === "command") return uiText("内置命令");
+  if (kind === "skill") return uiText("Skills 技能");
+  return uiText("提示词模板");
+}
+
+function commandSortRank(cmd: { name: string; source: string }): number {
+  const kind = classifyCommand(cmd);
+  if (kind === "command") return COMMAND_PRIORITY[cmd.name] ?? 100;
+  return 200;
+}
 
 interface ComposerProps {
   project?: RegisteredProject;
@@ -111,6 +154,7 @@ interface ComposerProps {
   onChangeAcpApproval?: (provider: string, autoApprove: boolean) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onCompact: () => Promise<void>;
+  onHandoff?: () => void;
   onOpenModelSettings: () => void;
   onOpenOnboarding?: () => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
@@ -283,6 +327,7 @@ function SessionComposer({
   onChangeAcpApproval,
   onChangeContextWindow,
   onCompact,
+  onHandoff,
   onOpenModelSettings,
   onOpenOnboarding,
   onPreviewImages,
@@ -383,29 +428,56 @@ function SessionComposer({
   const slashMatch = useMemo(() => cursorPos === null ? null : findSlashTrigger(editorText, cursorPos), [editorText, cursorPos]);
   const fileMatch = useMemo(() => {
     if (cursorPos === null) return null;
-    const match = /(?:^|\s)@([^\s@]+)$/.exec(editorText.slice(0, cursorPos));
+    const match = /(?:^|\s)@([^\s@]*)$/.exec(editorText.slice(0, cursorPos));
     if (!match) return null;
-    const token = match[1]!;
+    const token = match[1] ?? "";
     const range = /(:\d+(?:-\d+)?)$/.exec(token)?.[0] ?? "";
     const query = range ? token.slice(0, -range.length) : token;
-    return query ? { start: cursorPos - token.length - 1, end: cursorPos, query, range } : null;
+    return { start: cursorPos - token.length - 1, end: cursorPos, query, range };
   }, [editorText, cursorPos]);
-  const triggerKey = fileMatch ? "file:" + fileMatch.start + ":" + fileMatch.query + fileMatch.range :
-    slashMatch ? slashMatch.start + ":" + slashMatch.query : null;
+  const skillMatch = useMemo(() => {
+    if (cursorPos === null || fileMatch || slashMatch) return null;
+    const match = /(?:^|\s)\$([^\s$]*)$/.exec(editorText.slice(0, cursorPos));
+    if (!match) return null;
+    const query = match[1] ?? "";
+    return { start: cursorPos - query.length - 1, end: cursorPos, query };
+  }, [editorText, cursorPos, fileMatch, slashMatch]);
+  const triggerKey = fileMatch
+    ? "file:" + fileMatch.start + ":" + fileMatch.query + fileMatch.range
+    : skillMatch
+      ? "skill:" + skillMatch.start + ":" + skillMatch.query
+      : slashMatch
+        ? "slash:" + slashMatch.start + ":" + slashMatch.query
+        : null;
+  const [slashCategory, setSlashCategory] = useState<SlashMenuCategory>("all");
   const [fileOptions, setFileOptions] = useState<{ key: string; items: { name: string; description: string; source: string }[] }>();
+  useEffect(() => {
+    if (!slashMatch) setSlashCategory("all");
+  }, [slashMatch]);
   useEffect(() => {
     if (!fileMatch || !project || !triggerKey || dismissedTriggerKey === triggerKey) return;
     const controller = new AbortController();
+    const delay = fileMatch.query ? 100 : 0;
     const timer = window.setTimeout(async () => {
       try {
-        const perFolder = await Promise.all(project.folders.map(async f => {
-          const { entries } = await findProjectFiles(project.projectId, f.folderId, fileMatch.query, false, controller.signal);
-          return entries.slice(0, 12).map(e => ({ name: (f.path === cwd ? e.relPath : toolPath(f.path, e.relPath)) + fileMatch.range,
-            description: f.name, source: f.folderId }));
-        }));
-        if (!controller.signal.aborted) setFileOptions({ key: triggerKey, items: perFolder.flat().slice(0, 16) });
+        const res = await searchProjectFileIndex(project.projectId, fileMatch.query, {
+          limit: 30,
+          showHidden: false,
+          signal: controller.signal
+        });
+        const folderById = new Map(project.folders.map((f) => [f.folderId, f]));
+        const items = res.entries.map((entry) => {
+          const folder = folderById.get(entry.folderId);
+          const displayPath = folder && folder.path !== cwd ? toolPath(folder.path, entry.relPath) : entry.relPath;
+          return {
+            name: displayPath + fileMatch.range,
+            description: folder?.name || "",
+            source: entry.folderId
+          };
+        });
+        if (!controller.signal.aborted) setFileOptions({ key: triggerKey, items });
       } catch { /* Keep editing when the workspace is temporarily unavailable. */ }
-    }, 150);
+    }, delay);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [triggerKey, dismissedTriggerKey, project?.projectId, project?.folders, cwd]);
 
@@ -532,16 +604,25 @@ function SessionComposer({
     if (!base.some((c) => c.name === "tree")) {
       base.push({ name: "tree", description: uiText("打开会话分支树并切换历史叶节点"), source: "extension" });
     }
+    if (!base.some((c) => c.name === "handoff")) {
+      base.push({ name: "handoff", description: uiText("提炼当前上下文并交接到新会话"), source: "extension" });
+    }
+    if (!base.some((c) => c.name === "btw")) {
+      base.push({ name: "btw", description: uiText("零污染旁白快问（不写入主会话，运行中也可提问）"), source: "extension" });
+    }
+    if (!base.some((c) => c.name === "recap")) {
+      base.push({ name: "recap", description: uiText("只读提炼当前会话进展与下一步建议"), source: "extension" });
+    }
+    if (!base.some((c) => c.name === "init")) {
+      base.push({ name: "init", description: uiText("扫描当前项目并生成 AGENTS.md 协作指南"), source: "extension" });
+    }
     if (!base.some((c) => c.name === "permission")) {
       base.push({ name: "permission", description: uiText("切换或查看工具权限模式（read-only / ask-risky / standard）"), source: "extension" });
     }
     return base;
   }, [commands]);
-  const filteredCommands = useMemo(() => {
-    if (fileMatch) return dismissedTriggerKey !== triggerKey && fileOptions?.key === triggerKey ? fileOptions.items : [];
-    if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) {
-      return [];
-    }
+  const allMatchedSlashCommands = useMemo(() => {
+    if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) return [];
     const q = slashMatch.query.toLowerCase();
     return effectiveCommands
       .filter((c) => {
@@ -552,15 +633,80 @@ function SessionComposer({
           (c.description ? c.description.toLowerCase().includes(q) : false)
         );
       })
-      .slice(0, 12);
-  }, [effectiveCommands, slashMatch, triggerKey, dismissedTriggerKey, fileMatch, fileOptions, toolGuardSupported]);
+      .sort((a, b) => {
+        const ga = commandGroupOrder(classifyCommand(a));
+        const gb = commandGroupOrder(classifyCommand(b));
+        if (ga !== gb) return ga - gb;
+        const ra = commandSortRank(a);
+        const rb = commandSortRank(b);
+        if (ra !== rb) return ra - rb;
+        return a.name.localeCompare(b.name);
+      });
+  }, [effectiveCommands, slashMatch, triggerKey, dismissedTriggerKey, toolGuardSupported]);
+
+  const slashTabCounts = useMemo(() => {
+    const counts = { all: allMatchedSlashCommands.length, command: 0, skill: 0, prompt: 0 };
+    for (const c of allMatchedSlashCommands) {
+      counts[classifyCommand(c)]++;
+    }
+    return counts;
+  }, [allMatchedSlashCommands]);
+
+  const availableSlashTabs = useMemo(() => {
+    const tabs: Array<{ id: SlashMenuCategory; label: string; count: number }> = [
+      { id: "all", label: uiText("全部"), count: slashTabCounts.all }
+    ];
+    if (slashTabCounts.command > 0) tabs.push({ id: "command", label: uiText("命令"), count: slashTabCounts.command });
+    if (slashTabCounts.skill > 0) tabs.push({ id: "skill", label: uiText("Skills"), count: slashTabCounts.skill });
+    if (slashTabCounts.prompt > 0) tabs.push({ id: "prompt", label: uiText("模板"), count: slashTabCounts.prompt });
+    return tabs;
+  }, [slashTabCounts]);
+
+  const activeSlashCategory: SlashMenuCategory =
+    slashCategory !== "all" && slashTabCounts[slashCategory] === 0 ? "all" : slashCategory;
+
+  const filteredCommands = useMemo(() => {
+    if (fileMatch) return dismissedTriggerKey !== triggerKey && fileOptions?.key === triggerKey ? fileOptions.items : [];
+    if (skillMatch) {
+      if (triggerKey && dismissedTriggerKey === triggerKey) return [];
+      const q = skillMatch.query.toLowerCase();
+      return effectiveCommands
+        .filter((c) => classifyCommand(c) === "skill")
+        .filter((c) => {
+          if (!q) return true;
+          const shortName = c.name.startsWith("skill:") ? c.name.slice("skill:".length) : c.name;
+          return (
+            shortName.toLowerCase().includes(q) ||
+            c.name.toLowerCase().includes(q) ||
+            (c.description ? c.description.toLowerCase().includes(q) : false)
+          );
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+    if (!slashMatch || (triggerKey && dismissedTriggerKey === triggerKey)) {
+      return [];
+    }
+    if (activeSlashCategory === "all") return allMatchedSlashCommands;
+    return allMatchedSlashCommands.filter((c) => classifyCommand(c) === activeSlashCategory);
+  }, [
+    fileMatch,
+    skillMatch,
+    slashMatch,
+    triggerKey,
+    dismissedTriggerKey,
+    fileOptions,
+    effectiveCommands,
+    allMatchedSlashCommands,
+    activeSlashCategory
+  ]);
 
   useEffect(() => {
     if (selectedCmdIdx >= filteredCommands.length) {
       setSelectedCmdIdx(0);
     }
-    menuRef.current?.children[selectedCmdIdx]?.scrollIntoView({ block: "nearest" });
-  }, [filteredCommands.length, selectedCmdIdx]);
+    const target = menuRef.current?.querySelector(`[data-option-idx="${selectedCmdIdx}"]`);
+    target?.scrollIntoView({ block: "nearest" });
+  }, [filteredCommands.length, selectedCmdIdx, activeSlashCategory]);
 
   const commandNames = useMemo(() => commands.map((c) => c.name), [commands]);
   const tuiOnlyCmd = detectTuiOnlyCommand(promptMessage(prompt), commandNames);
@@ -616,6 +762,17 @@ function SessionComposer({
     if (fileMatch) {
       const reference = "@" + (/\s/.test(cmdName) ? JSON.stringify(cmdName) : cmdName) + " ";
       replaceDraftAndFocus(replacePrompt(prompt, fileMatch, reference), fileMatch.start + reference.length);
+      return;
+    }
+    if (skillMatch) {
+      const skillName = cmdName.startsWith("skill:") ? cmdName.slice("skill:".length) : cmdName;
+      if (skills.has(skillName)) {
+        const next = insertPromptTag(prompt, skillMatch, { kind: "skill", name: skillName });
+        replaceDraftAndFocus(next.prompt, next.caret);
+      } else {
+        const inserted = `/skill:${skillName} `;
+        replaceDraftAndFocus(replacePrompt(prompt, skillMatch, inserted), skillMatch.start + inserted.length);
+      }
       return;
     }
     if (!slashMatch) return;
@@ -837,8 +994,11 @@ function SessionComposer({
 
   const handleEnter = (streamingBehavior: "steer" | "followUp") => {
     const chosen = filteredCommands[selectedCmdIdx] ?? filteredCommands[0];
-    if (chosen && (fileMatch || (slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()))) selectSuggestion(chosen.name);
-    else void handleSubmit(streamingBehavior).catch(() => {});
+    if (chosen && (fileMatch || skillMatch || (slashMatch && chosen.name.toLowerCase() !== slashMatch.query.toLowerCase()))) {
+      selectSuggestion(chosen.name);
+    } else {
+      void handleSubmit(streamingBehavior).catch(() => {});
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
@@ -874,6 +1034,14 @@ function SessionComposer({
         e.preventDefault();
         e.stopPropagation();
         if (triggerKey) setDismissedTriggerKey(triggerKey);
+        return;
+      }
+      if (e.key === "Tab" && e.shiftKey && slashMatch && availableSlashTabs.length > 1) {
+        e.preventDefault();
+        const curIdx = availableSlashTabs.findIndex((t) => t.id === activeSlashCategory);
+        const nextTab = availableSlashTabs[(curIdx + 1) % availableSlashTabs.length]!;
+        setSlashCategory(nextTab.id);
+        setSelectedCmdIdx(0);
         return;
       }
       if (e.key === "Tab" && !e.shiftKey) {
@@ -950,7 +1118,7 @@ function SessionComposer({
             : isStreaming
               ? uiText("继续追问或补充任务要求…")
               : commands.length
-                ? uiText("描述任务，或输入 / 查找命令…")
+                ? uiText("描述任务，输入 / 命令 · @ 文件 · $ 技能…")
                 : uiText("描述你想完成的任务…");
   const attachmentStatus = modelMismatch
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
@@ -1110,22 +1278,103 @@ function SessionComposer({
         {goalBanner}
 
         {filteredCommands.length > 0 ? (
-          <div ref={menuRef} id={commandsId} class="command-menu" role="listbox" aria-label={uiText(fileMatch ? "项目文件引用" : "可用斜杠命令与技能")}>
-            {filteredCommands.map((cmd, idx) => (
-              <button
-                key={cmd.name}
-                type="button"
-                role="option"
-                id={`${commandsId}-${idx}`}
-                tabIndex={-1}
-                aria-selected={idx === selectedCmdIdx}
-                class={`command-option ${idx === selectedCmdIdx ? "selected" : ""}`}
-                onClick={() => selectSuggestion(cmd.name)}
-              >
-                <span class="command-option-name">{fileMatch ? "@" : "/"}{cmd.name}</span>
-                <span class="command-option-desc">{cmd.description || cmd.source}</span>
-              </button>
-            ))}
+          <div
+            ref={menuRef}
+            id={commandsId}
+            class="command-menu"
+            role="listbox"
+            aria-label={uiText(fileMatch ? "项目文件引用" : skillMatch ? "Skills 技能列表" : "可用斜杠命令与技能")}
+          >
+            <div class="command-menu-head">
+              {slashMatch && availableSlashTabs.length > 1 ? (
+                <div class="command-menu-tabs" role="tablist" aria-label={uiText("命令分类")}>
+                  {availableSlashTabs.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      tabIndex={-1}
+                      aria-selected={activeSlashCategory === t.id}
+                      class={`command-menu-tab${activeSlashCategory === t.id ? " is-active" : ""}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        setSlashCategory(t.id);
+                        setSelectedCmdIdx(0);
+                      }}
+                    >
+                      <span>{t.label}</span>
+                      <span class="command-menu-tab-count">{t.count}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span class="command-menu-title">
+                  {fileMatch
+                    ? uiText("引用项目文件（支持 @文件:行号）")
+                    : skillMatch
+                      ? uiText("Skills 技能")
+                      : uiText("可用命令")}
+                </span>
+              )}
+              <span class="command-menu-total mono">{uiText("共 {0} 项", filteredCommands.length)}</span>
+            </div>
+
+            <div class="command-menu-list">
+              {filteredCommands.map((cmd, idx) => {
+                const kind = fileMatch ? null : classifyCommand(cmd);
+                const prevKind = !fileMatch && idx > 0 ? classifyCommand(filteredCommands[idx - 1]!) : null;
+                const showGroupHeader =
+                  Boolean(slashMatch) &&
+                  activeSlashCategory === "all" &&
+                  availableSlashTabs.length > 2 &&
+                  kind !== null &&
+                  kind !== prevKind;
+                const displayName = fileMatch
+                  ? `@${cmd.name}`
+                  : skillMatch
+                    ? `$${cmd.name.startsWith("skill:") ? cmd.name.slice("skill:".length) : cmd.name}`
+                    : `/${cmd.name}`;
+                return (
+                  <div key={cmd.name}>
+                    {showGroupHeader && kind ? (
+                      <div class="command-group-label" role="presentation">
+                        {commandGroupLabel(kind)}
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      role="option"
+                      id={`${commandsId}-${idx}`}
+                      data-option-idx={idx}
+                      tabIndex={-1}
+                      aria-selected={idx === selectedCmdIdx}
+                      class={`command-option ${idx === selectedCmdIdx ? "selected" : ""}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setSelectedCmdIdx(idx)}
+                      onClick={() => selectSuggestion(cmd.name)}
+                    >
+                      <span class="command-option-left">
+                        <span class="command-option-name">{displayName}</span>
+                        {!fileMatch && !skillMatch && kind === "skill" ? (
+                          <span class="command-kind-pill">Skill</span>
+                        ) : !fileMatch && !skillMatch && kind === "prompt" ? (
+                          <span class="command-kind-pill">{uiText("模板")}</span>
+                        ) : null}
+                      </span>
+                      <span class="command-option-desc">{cmd.description || cmd.source}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div class="command-menu-foot">
+              <span>
+                {slashMatch && availableSlashTabs.length > 1
+                  ? uiText("↑↓ 选择 · Enter 确认 · Shift+Tab 切分类 · Esc 关闭")
+                  : uiText("↑↓ 选择 · Enter 确认 · Esc 关闭")}
+              </span>
+            </div>
           </div>
         ) : null}
 
@@ -1624,12 +1873,14 @@ function SessionComposer({
             <div class="composer-actions">
               {(!emptyCentered || (stats?.contextUsage?.percent ?? 0) > 0 || (stats?.contextUsage?.tokens ?? 0) > 0) ? (
                 <ContextMeter
+                  sessionKey={sessionKey}
                   stats={stats}
                   latestTurnMetrics={latestTurnMetrics}
                   contextWindowFallback={model?.contextWindow}
                   isStreaming={isStreaming}
                   isCompacting={isCompacting}
                   onCompact={onCompact}
+                  onHandoff={onHandoff}
                 />
               ) : null}
 

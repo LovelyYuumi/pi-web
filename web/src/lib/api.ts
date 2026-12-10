@@ -31,6 +31,7 @@ import type {
   GitFolderStatus,
   GitPushResult,
   GitRemoteDeliveryStatus,
+  HandoffGenerateResponse,
   HistoricalSessionMeta,
   ImageContent,
   RecalledFollowUp,
@@ -39,16 +40,25 @@ import type {
   MagpieActionKind,
   MagpieQoderSite,
   MagpieStatusInfo,
+  MemoryNoteInfo,
+  MemoryOverviewPayload,
+  MemorySettings,
   ModelConfigPayload,
   NativeDirectoryPickResult,
   PlatformCapabilities,
+  ProjectAgentsInitResponse,
+  ProjectAgentsWriteResponse,
   ProviderLoginFlowState,
   ProviderQuotasPayload,
   ProviderStatusInfo,
   QoderPermissionMode,
   RegisteredProject,
   SafeCustomProviderConfig,
+  SessionContextBreakdown,
+  SessionRecapResponse,
   SessionSnapshot,
+  SideQuestionMessage,
+  SideQuestionResponse,
   SessionLibrary,
   SessionLibraryAction,
   SessionLocation,
@@ -876,6 +886,24 @@ export function compactSession(sessionKey: string): Promise<{ snapshot: SessionS
   });
 }
 
+export function fetchSessionContextBreakdown(
+  sessionKey: string,
+  refresh = false
+): Promise<{ breakdown: SessionContextBreakdown }> {
+  const suffix = refresh ? "?refresh=1" : "";
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/context-breakdown${suffix}`);
+}
+
+export function generateSessionHandoff(
+  sessionKey: string,
+  params: { goal?: string; language?: "zh-CN" | "en" }
+): Promise<HandoffGenerateResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/handoff/generate`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
 export function recoverSession(sessionKey: string): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/recover`, {
     method: "POST",
@@ -1638,4 +1666,104 @@ export function connectTerminalWs(
       ws?.close();
     }
   };
+}
+
+export function fetchMemoriesOverview(): Promise<MemoryOverviewPayload> {
+  return apiFetch("/api/memories");
+}
+
+export function updateMemorySettings(patch: Partial<MemorySettings>): Promise<MemoryOverviewPayload> {
+  return apiFetch("/api/memories/settings", {
+    method: "PUT",
+    body: JSON.stringify(patch)
+  });
+}
+
+export function updateMemorySummary(markdown: string): Promise<MemoryOverviewPayload> {
+  return apiFetch("/api/memories/summary", {
+    method: "PUT",
+    body: JSON.stringify({ markdown })
+  });
+}
+
+export function addMemoryNoteApi(
+  note: string,
+  slug?: string
+): Promise<{ note: MemoryNoteInfo; overview: MemoryOverviewPayload }> {
+  return apiFetch("/api/memories/notes", {
+    method: "POST",
+    body: JSON.stringify({ note, ...(slug ? { slug } : {}) })
+  });
+}
+
+export function deleteMemoryNoteApi(filename: string): Promise<MemoryOverviewPayload> {
+  return apiFetch(`/api/memories/notes/${encodeURIComponent(filename)}`, {
+    method: "DELETE"
+  });
+}
+
+export function readMemoryFileApi(
+  relPath: string
+): Promise<{ relPath: string; content: string; totalLines: number; truncated: boolean }> {
+  return apiFetch(`/api/memories/file?path=${encodeURIComponent(relPath)}`);
+}
+
+export function consolidateMemoriesApi(): Promise<MemoryOverviewPayload> {
+  return apiFetch("/api/memories/consolidate", {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function resetMemoriesApi(): Promise<MemoryOverviewPayload> {
+  return apiFetch("/api/memories/reset", {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function askSessionSideQuestion(
+  sessionKey: string,
+  params: { question: string; history?: SideQuestionMessage[]; language?: "zh-CN" | "en" },
+  signal?: AbortSignal
+): Promise<SideQuestionResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/btw`, {
+    method: "POST",
+    body: JSON.stringify(params),
+    signal
+  });
+}
+
+export function generateSessionRecapApi(
+  sessionKey: string,
+  params?: { language?: "zh-CN" | "en" },
+  signal?: AbortSignal
+): Promise<SessionRecapResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/recap`, {
+    method: "POST",
+    body: JSON.stringify(params || {}),
+    signal
+  });
+}
+
+export function generateInitAgentsApi(
+  sessionKey: string,
+  params?: { guidance?: string; language?: "zh-CN" | "en" },
+  signal?: AbortSignal
+): Promise<ProjectAgentsInitResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/init-agents/generate`, {
+    method: "POST",
+    body: JSON.stringify(params || {}),
+    signal
+  });
+}
+
+export function writeInitAgentsApi(
+  sessionKey: string,
+  content: string
+): Promise<ProjectAgentsWriteResponse> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/init-agents/write`, {
+    method: "POST",
+    body: JSON.stringify({ content })
+  });
 }

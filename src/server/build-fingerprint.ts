@@ -85,6 +85,7 @@ export function computeServerBuildId(): string {
   for (const relative of [
     "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/ask-question.mjs", "extensions/code-review.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/turn-file-tracker.mjs",
     "extensions/mac-desktop-proxy.mjs", "extensions/reply-timing.mjs", "extensions/context-window-policy.mjs",
+    "extensions/context-inspect.mjs", "extensions/handoff.mjs", "extensions/memory.mjs",
     "extensions/browser-mcp.mjs", "extensions/opencli-browser.mjs", "extensions/desktop-runtime.mjs", "extensions/computer-use.mjs",
     "extensions/image-generation.js", "extensions/image-mcp.mjs", "extensions/codex-image.mjs", "extensions/magpie-image.mjs",
     "extensions/qoder/index.js", "extensions/qoder/cli.mjs", "extensions/qoder/settings.mjs",

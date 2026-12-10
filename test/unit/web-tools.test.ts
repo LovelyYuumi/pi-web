@@ -189,3 +189,31 @@ it("does not start downloads while offline", async () => {
   expect(runSetupProcess).not.toHaveBeenCalled();
   expect(existsSync(config)).toBe(false);
 });
+
+it.skipIf(!compatible)("auto-enables built-in web search by default when unconfigured and respects explicit disable", async () => {
+  seedBundle();
+  const manager = makeManager();
+
+  // First boot with no pi-studio-web entry -> auto-enables search-only cleanly.
+  expect(manager.ensureDefaultSearchEnabled()).toBe(true);
+  expect(await settle(manager)).toMatchObject({ installed: true, searchEnabled: true, enabledCount: 1 });
+  expect(JSON.parse(readFileSync(config, "utf8")).mcpServers["pi-studio-web"]).toMatchObject({ enabled: true });
+
+  // Second boot when already configured -> no-op.
+  expect(manager.ensureDefaultSearchEnabled()).toBe(false);
+
+  // User explicitly disables web search -> future boots must NOT re-enable it.
+  expect(manager.start(false, undefined, true)).toBe(true);
+  expect(await settle(manager)).toMatchObject({ searchEnabled: false, enabledCount: 0 });
+  expect(manager.ensureDefaultSearchEnabled()).toBe(false);
+});
+
+it("skips default web search auto-enable while offline or when mcp.json has conflicts", () => {
+  const offlineManager = makeManager(true);
+  expect(offlineManager.ensureDefaultSearchEnabled()).toBe(false);
+
+  writeFileSync(config, "{ malformed");
+  const conflictManager = makeManager();
+  expect(conflictManager.ensureDefaultSearchEnabled()).toBe(false);
+  expect(runSetupProcess).not.toHaveBeenCalled();
+});

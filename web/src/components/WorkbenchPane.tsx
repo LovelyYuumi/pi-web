@@ -51,6 +51,7 @@ import {
   revealProjectEntry,
   saveExternalFile,
   saveProjectFile,
+  searchProjectFileIndex,
   stageProjectGitFiles,
   stageProjectGitHunk,
   unstageProjectGitFiles,
@@ -89,6 +90,7 @@ import {
   PlusIcon,
   RefreshIcon,
   RestorePaneIcon,
+  SearchIcon,
   SidebarIcon,
   ShieldIcon,
   FolderTreeIcon,
@@ -119,7 +121,7 @@ export type WorkbenchOpenRequest =
 
 export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "terminal" | "file" | "external-file" | "diff" | "turn-diff" | "page" | "subagent";
+  kind: "overview" | "files" | "changes" | "terminal" | "launcher" | "file" | "external-file" | "diff" | "turn-diff" | "page" | "subagent";
   label: string;
   folderId?: string;
   relPath?: string;
@@ -182,14 +184,43 @@ interface WorkbenchPaneProps {
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
-const PINNED_TABS: WorkbenchTab[] = [
-  { id: "overview", kind: "overview", label: "概览" },
-  { id: "files", kind: "files", label: "文件" },
-  { id: "changes", kind: "changes", label: "变更" },
-  { id: "terminal", kind: "terminal", label: "终端" }
-];
+type BuiltinTabKind = "overview" | "files" | "changes" | "terminal" | "launcher";
+
+const BUILTIN_TABS: Record<BuiltinTabKind, WorkbenchTab> = {
+  overview: { id: "overview", kind: "overview", label: "概览" },
+  files: { id: "files", kind: "files", label: "打开文件" },
+  changes: { id: "changes", kind: "changes", label: "变更" },
+  terminal: { id: "terminal", kind: "terminal", label: "终端" },
+  launcher: { id: "launcher", kind: "launcher", label: "新标签页" }
+};
 
 const SHOW_HIDDEN_STORAGE_KEY = "pi-web-wb-show-hidden";
+const TREE_RAIL_OPEN_KEY = "pi-studio-wb-tree-open";
+const TREE_RAIL_WIDTH_KEY = "pi-studio-wb-tree-width";
+const TREE_RAIL_MIN_W = 180;
+const TREE_RAIL_MAX_W = 420;
+const TREE_RAIL_DEFAULT_W = 248;
+const WB_NARROW_THRESHOLD = 540;
+
+function readStoredTreeRailOpen(): boolean {
+  try {
+    const raw = localStorage.getItem(TREE_RAIL_OPEN_KEY);
+    if (raw === "0") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function readStoredTreeRailWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(TREE_RAIL_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= TREE_RAIL_MIN_W && raw <= TREE_RAIL_MAX_W) return Math.round(raw);
+  } catch {
+    // ignore storage errors
+  }
+  return TREE_RAIL_DEFAULT_W;
+}
 
 function readStoredShowHidden(): boolean {
   try {
@@ -586,15 +617,101 @@ export function WorkbenchPane({
     }
     return result;
   };
-  const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>(() => {
-    if (openRequest?.type === "terminal" || openRequest?.type === "changes" || openRequest?.type === "files" || openRequest?.type === "overview") {
-      return openRequest.type;
-    }
-    return "overview";
-  });
+  const initialBuiltinKind: BuiltinTabKind =
+    openRequest?.type === "terminal" ||
+    openRequest?.type === "changes" ||
+    openRequest?.type === "files" ||
+    openRequest?.type === "overview"
+      ? openRequest.type
+      : "files";
+  const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>(() => [BUILTIN_TABS[initialBuiltinKind]]);
+  const [activeTabId, setActiveTabId] = useState<string>(() => initialBuiltinKind);
+  const openBuiltinTab = useCallback((kind: BuiltinTabKind) => {
+    const tab = BUILTIN_TABS[kind];
+    setDynamicTabs((prev) => (prev.some((t) => t.id === tab.id) ? prev : [...prev, tab]));
+    setActiveTabId(tab.id);
+  }, []);
   const pendingInitialFileReqRef = useRef(openRequest?.type === "file" || openRequest?.type === "external-file");
   const terminalSlotRef = useRef<HTMLDivElement>(null);
+  const wbPaneRef = useRef<HTMLElement>(null);
+  const fileSplitRef = useRef<HTMLDivElement>(null);
+
+  // Collapsible right-side file tree rail state (persisted) + responsive narrow detection
+  const [treeRailOpen, setTreeRailOpen] = useState<boolean>(() => readStoredTreeRailOpen());
+  const [narrowTreeOpen, setNarrowTreeOpen] = useState(false);
+  const [wbNarrow, setWbNarrow] = useState(false);
+  const [treeRailWidth, setTreeRailWidth] = useState<number>(() => readStoredTreeRailWidth());
+  const [treeScope, setTreeScope] = useState<"all" | "changed">("all");
+  const [launcherQuery, setLauncherQuery] = useState("");
+  const [launcherMatches, setLauncherMatches] = useState<Array<{ folderId: string; folderName: string; relPath: string; name: string }>>([]);
+  const [launcherSearching, setLauncherSearching] = useState(false);
+
+  useEffect(() => {
+    const el = wbPaneRef.current;
+    if (!visible || !el || typeof ResizeObserver === "undefined") return;
+    const check = (w: number) => {
+      if (w <= 0) return;
+      const next = w < WB_NARROW_THRESHOLD;
+      setWbNarrow((prev) => (prev === next ? prev : next));
+    };
+    check(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        check(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!wbNarrow) setNarrowTreeOpen(false);
+  }, [wbNarrow]);
+
+  const toggleTreeRail = useCallback(() => {
+    if (wbNarrow) {
+      setNarrowTreeOpen((prev) => !prev);
+      return;
+    }
+    setTreeRailOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(TREE_RAIL_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [wbNarrow]);
+
+  const startTreeRailResize = useCallback(
+    (e: PointerEvent) => {
+      if (wbNarrow) return;
+      e.preventDefault();
+      const splitEl = fileSplitRef.current;
+      const startX = e.clientX;
+      const startW = treeRailWidth;
+      let latestW = startW;
+      const onMove = (ev: PointerEvent) => {
+        const dx = startX - ev.clientX;
+        latestW = Math.max(TREE_RAIL_MIN_W, Math.min(TREE_RAIL_MAX_W, Math.round(startW + dx)));
+        splitEl?.style.setProperty("--wb-tree-w", `${latestW}px`);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        setTreeRailWidth(latestW);
+        try {
+          localStorage.setItem(TREE_RAIL_WIDTH_KEY, String(latestW));
+        } catch {
+          // ignore storage errors
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [wbNarrow, treeRailWidth]
+  );
 
   // File tree cache keyed by `${folderId}:${relPath}`
   const [treeCache, setTreeCache] = useState<Record<string, WorkspaceTreeEntry[]>>({});
@@ -609,8 +726,10 @@ export function WorkbenchPane({
   const [fileMatches, setFileMatches] = useState<{ key: string; entries: WorkspaceTreeEntry[]; truncated: boolean; error?: string } | null>(null);
   const fileQuery = treeFilter.trim();
   const fileSearchKey = JSON.stringify([project?.projectId, project?.folders.map(f => f.folderId), showHidden, fileQuery]);
+  const isFileSplitActive = activeTabId === "files" || activeTabId.startsWith("file:") || activeTabId.startsWith("ext:");
+  const treeRailVisible = Boolean(project) && isFileSplitActive && (wbNarrow ? narrowTreeOpen : treeRailOpen);
   useEffect(() => {
-    if (!visible || activeTabId !== "files" || !fileQuery || !project) return;
+    if (!visible || !treeRailVisible || !fileQuery || !project) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -621,7 +740,44 @@ export function WorkbenchPane({
       }
     }, 160);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [visible, activeTabId, fileSearchKey, workspaceRefreshSeq]);
+  }, [visible, treeRailVisible, fileSearchKey, workspaceRefreshSeq]);
+
+  useEffect(() => {
+    if (!visible || activeTabId !== "launcher" || !project) return;
+    const q = launcherQuery.trim();
+    if (!q) {
+      setLauncherMatches([]);
+      setLauncherSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLauncherSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchProjectFileIndex(project.projectId, q, {
+          limit: 12,
+          showHidden,
+          signal: controller.signal
+        });
+        if (!controller.signal.aborted) {
+          const folderById = new Map(project.folders.map((f) => [f.folderId, f.name]));
+          setLauncherMatches(
+            res.entries.map((entry) => ({
+              folderId: entry.folderId,
+              folderName: folderById.get(entry.folderId) || "",
+              relPath: entry.relPath,
+              name: entry.name
+            }))
+          );
+        }
+      } catch {
+        if (!controller.signal.aborted) setLauncherMatches([]);
+      } finally {
+        if (!controller.signal.aborted) setLauncherSearching(false);
+      }
+    }, 120);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [visible, activeTabId, launcherQuery, project, showHidden]);
 
   // Git state
   const [gitFolders, setGitFolders] = useState<GitFolderStatus[]>([]);
@@ -930,16 +1086,16 @@ export function WorkbenchPane({
     setExpandedDirs(prev => ({ ...prev, [`${project.defaultFolderId}:`]: true }));
   }, [project?.projectId, project?.defaultFolderId]);
 
-  // Refresh loaded tree directories automatically when the Files tab is active and files mutate.
+  // Refresh loaded tree directories automatically when the file tree rail is visible and files mutate.
   const activeFilesChangeCount = sessionChanges.length;
   const lastFilesRefreshKey = useRef("");
   useEffect(() => {
-    if (!visible || !project || activeTabId !== "files") return;
+    if (!visible || !project || !treeRailVisible) return;
     const sig = `${project.projectId}:${showHidden}:${workspaceRefreshSeq}:${snapshot.isStreaming ? 1 : 0}:${activeFilesChangeCount}`;
     if (sig === lastFilesRefreshKey.current) return;
     lastFilesRefreshKey.current = sig;
     refreshLoadedTreeNodes(showHidden);
-  }, [visible, project, activeTabId, workspaceRefreshSeq, snapshot.isStreaming, activeFilesChangeCount, refreshLoadedTreeNodes, showHidden]);
+  }, [visible, project, treeRailVisible, workspaceRefreshSeq, snapshot.isStreaming, activeFilesChangeCount, refreshLoadedTreeNodes, showHidden]);
 
   useEffect(() => {
     if (!visible || !project || !latestImage || latestImage === lastTreeImage.current) return;
@@ -1279,11 +1435,20 @@ export function WorkbenchPane({
           ? { id: tabId, kind: "external-file", label, absPath: target.absPath, relPath: target.absPath, line }
           : { id: tabId, kind: "file", label, folderId: target.folderId, relPath: target.relPath, line };
 
-      setDynamicTabs((prev) =>
-        prev.some((t) => t.id === tabId)
-          ? prev.map((t) => (t.id === tabId ? { ...t, line } : t))
-          : appendDynamicTab(prev, nextTab)
-      );
+      setDynamicTabs((prev) => {
+        if (prev.some((t) => t.id === tabId)) {
+          return prev.map((t) => (t.id === tabId ? { ...t, line } : t));
+        }
+        // Replace empty "files" placeholder tab in-place so the single tab bar stays clean.
+        const placeholderIdx = prev.findIndex((t) => t.id === "files");
+        if (placeholderIdx >= 0) {
+          const copy = [...prev];
+          copy[placeholderIdx] = nextTab;
+          return copy;
+        }
+        return appendDynamicTab(prev, nextTab);
+      });
+      setNarrowTreeOpen(false);
       if (options?.edit && !(tabId in editReturnViewRef.current)) {
         editReturnViewRef.current[tabId] = { mdSource: false, htmlSource: false };
       }
@@ -1529,7 +1694,7 @@ export function WorkbenchPane({
     if (!visible || !project || handledWorkspaceRefresh.current === workspaceRefreshSeq) return;
     handledWorkspaceRefresh.current = workspaceRefreshSeq;
     void refreshGit(project.projectId);
-    for (const key of activeTabId === "files" ? [] : Object.keys(treeCache)) {
+    for (const key of treeRailVisible ? [] : Object.keys(treeCache)) {
       const colon = key.indexOf(":");
       if (colon > 0) {
         void loadTreeNode(project.projectId, key.slice(0, colon), key.slice(colon + 1));
@@ -1573,7 +1738,7 @@ export function WorkbenchPane({
     onRequestHandled(openRequest.seq);
     if ("projectId" in openRequest && openRequest.projectId !== project?.projectId) return;
     if (openRequest.type === "overview" || openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files") {
-      setActiveTabId(openRequest.type);
+      openBuiltinTab(openRequest.type);
       if (openRequest.type === "changes") {
         if (project) void refreshGit(project.projectId);
         if (sessionChanges.length > 0) setChangesScope("session");
@@ -1581,7 +1746,7 @@ export function WorkbenchPane({
       return;
     }
     if (openRequest.type === "review") {
-      setActiveTabId("changes");
+      openBuiltinTab("changes");
       setChangesScope("session");
       setReviewTurnId(openRequest.scope === "turn" ? (openRequest.turnId || null) : null);
       setSelectedReviewPath(openRequest.focusPath || "");
@@ -1629,6 +1794,10 @@ export function WorkbenchPane({
     setDynamicTabs((prev) => {
       const idx = prev.findIndex((t) => t.id === tabId);
       const next = prev.filter((t) => t.id !== tabId);
+      if (next.length === 0) {
+        setActiveTabId("files");
+        return [BUILTIN_TABS.files];
+      }
       if (activeTabId === tabId) {
         const fallback = next[Math.min(idx, next.length - 1)]?.id || "files";
         setActiveTabId(fallback);
@@ -1676,9 +1845,9 @@ export function WorkbenchPane({
     setPendingDiscard((cur) => (cur?.tabId === tabId ? null : cur));
   };
 
-  // The overview includes tool reads and recorded changes, including Qoder writes.
+  // The overview & launcher include tool reads and recorded changes, including Qoder writes.
   const touchedFiles = useMemo(() => {
-    if (!project || activeTabId !== "overview") return [];
+    if (!project || (activeTabId !== "overview" && activeTabId !== "launcher")) return [];
     const seen = new Map<string, { folderId: string; folderName: string; relPath: string; toolName: string }>();
     const remember = (path: string, toolName: string) => {
       const target = workspaceFile(project, snapshot.cwd, path);
@@ -1702,6 +1871,68 @@ export function WorkbenchPane({
     () => gitFolders.reduce((acc, g) => acc + g.changes.length, 0),
     [gitFolders]
   );
+
+  // Fast O(1) Git & session change lookup for right-side file tree badges and "仅变更" view.
+  const { gitStatusByKey, changedDirKeys, changedTreeItems } = useMemo(() => {
+    const statusMap = new Map<string, { code: string; tone: "add" | "mod" | "del" }>();
+    const dirs = new Set<string>();
+    const items: Array<{ folderId: string; folderName: string; relPath: string; name: string; code: string; tone: "add" | "mod" | "del" }> = [];
+    const folderNameById = new Map((project?.folders ?? []).map((f) => [f.folderId, f.name]));
+
+    const markAncestors = (folderId: string, relPath: string) => {
+      dirs.add(`${folderId}:`);
+      let slash = relPath.lastIndexOf("/");
+      while (slash > 0) {
+        dirs.add(`${folderId}:${relPath.slice(0, slash)}`);
+        slash = relPath.lastIndexOf("/", slash - 1);
+      }
+    };
+
+    for (const gf of gitFolders) {
+      for (const chg of gf.changes) {
+        const relPath = chg.path.replace(/^\/+/, "");
+        const key = `${gf.folderId}:${relPath}`;
+        const raw = chg.untracked ? "U" : (chg.status[1] && chg.status[1] !== " " ? chg.status[1] : chg.status[0]) || "M";
+        const tone: "add" | "mod" | "del" =
+          raw === "U" || raw === "A" || raw === "?" ? "add" : raw === "D" ? "del" : "mod";
+        const code = raw === "?" ? "U" : raw;
+        if (!statusMap.has(key)) {
+          statusMap.set(key, { code, tone });
+          markAncestors(gf.folderId, relPath);
+          items.push({
+            folderId: gf.folderId,
+            folderName: gf.folderName || folderNameById.get(gf.folderId) || "",
+            relPath,
+            name: splitDisplayPath(relPath).fileName || relPath,
+            code,
+            tone
+          });
+        }
+      }
+    }
+
+    if (project) {
+      for (const sc of sessionChanges) {
+        const target = workspaceFile(project, snapshot.cwd, sc.path);
+        if (!target?.relPath) continue;
+        const key = `${target.folder.folderId}:${target.relPath}`;
+        if (statusMap.has(key)) continue;
+        const code = sc.kind === "created" ? "A" : sc.kind === "deleted" ? "D" : "M";
+        const tone: "add" | "mod" | "del" = sc.kind === "created" ? "add" : sc.kind === "deleted" ? "del" : "mod";
+        statusMap.set(key, { code, tone });
+        markAncestors(target.folder.folderId, target.relPath);
+        items.push({
+          folderId: target.folder.folderId,
+          folderName: target.folder.name,
+          relPath: target.relPath,
+          name: splitDisplayPath(target.relPath).fileName || target.relPath,
+          code,
+          tone
+        });
+      }
+    }
+    return { gitStatusByKey: statusMap, changedDirKeys: dirs, changedTreeItems: items };
+  }, [gitFolders, sessionChanges, project, snapshot.cwd]);
 
   const toggleTreeDir = (folderId: string, relPath: string) => {
     if (!project) return;
@@ -1788,6 +2019,7 @@ export function WorkbenchPane({
 
       if (entry.kind === "dir") {
         const isDot = entry.name.startsWith(".");
+        const hasChanges = changedDirKeys.has(dirKey);
         return (
           <div key={entry.name}>
             <WorkbenchFileRow
@@ -1809,6 +2041,7 @@ export function WorkbenchPane({
                 {isDirOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
                 <FolderIcon size={13} class="wb-dir-icon" />
                 <span class="wb-tree-label">{entry.name}</span>
+                {hasChanges ? <span class="wb-tree-git-dot" aria-label={uiText("包含变更")} /> : null}
               </button>
             </WorkbenchFileRow>
             {isDirOpen ? renderTreeEntries(folderId, entry.relPath, depth + 1) : null}
@@ -1818,6 +2051,7 @@ export function WorkbenchPane({
 
       const isActiveFile = activeTabId === `file:${folderId}:${entry.relPath}`;
       const isDot = entry.name.startsWith(".");
+      const gitStatus = gitStatusByKey.get(`${folderId}:${entry.relPath}`);
       const rawMention = folderObj?.path === snapshot.cwd && entry.relPath ? entry.relPath : fullPath;
       const chatMention = "@" + (/\s/.test(rawMention) ? JSON.stringify(rawMention) : rawMention);
       return (
@@ -1835,7 +2069,7 @@ export function WorkbenchPane({
         >
           <button
             type="button"
-            class={`wb-tree-row ${isActiveFile ? "active" : ""} ${isDot ? "is-hidden-entry" : ""}`}
+            class={`wb-tree-row ${isActiveFile ? "active" : ""} ${isDot ? "is-hidden-entry" : ""} ${gitStatus ? `has-git-${gitStatus.tone}` : ""}`}
             style={indent}
             onClick={() => void openFileTab(folderId, entry.relPath)}
             data-tooltip={entry.relPath}
@@ -1843,7 +2077,9 @@ export function WorkbenchPane({
             <span class="wb-tree-spacer" />
             <FileCodeIcon size={13} class="wb-file-icon" />
             <span class="wb-tree-label">{matches ? entry.relPath : entry.name}</span>
-            {entry.size !== undefined ? (
+            {gitStatus ? (
+              <span class={`wb-tree-git-badge is-${gitStatus.tone}`}>{gitStatus.code}</span>
+            ) : entry.size !== undefined ? (
               <span class="wb-tree-size">{formatBytes(entry.size)}</span>
             ) : null}
           </button>
@@ -1866,9 +2102,9 @@ export function WorkbenchPane({
   }, [activeTabId, dynamicTabs.length]);
 
   const activeTab =
-    PINNED_TABS.find((t) => t.id === activeTabId) ||
     dynamicTabs.find((t) => t.id === activeTabId) ||
-    PINNED_TABS[0]!;
+    dynamicTabs[0] ||
+    BUILTIN_TABS.files;
 
   useEffect(() => {
     if (pendingInitialFileReqRef.current) {
@@ -2040,8 +2276,239 @@ export function WorkbenchPane({
     void ensureHtmlPreviewUrl(activeTab.id, activeFileTarget);
   }, [activeFileTarget, activeTab.id, activeFile, activeHtmlSource, activeHtmlUrl, activeHtmlError, ensureHtmlPreviewUrl]);
 
+  const totalChangesBadge = sessionChanges.length > 0 ? sessionChanges.length : totalGitChanges;
+
+  const renderTreeToggleButton = () =>
+    project ? (
+      <button
+        type="button"
+        class={`wb-tree-toggle-btn ${treeRailVisible ? "is-active" : ""}`}
+        onClick={toggleTreeRail}
+        aria-pressed={treeRailVisible}
+        aria-label={treeRailVisible ? uiText("收起文件目录") : uiText("展开文件目录")}
+        data-tooltip={treeRailVisible ? uiText("收起文件目录") : uiText("展开文件目录")}
+      >
+        <FolderTreeIcon size={14} />
+      </button>
+    ) : null;
+
+  const renderFileTreeRail = () => {
+    if (!project || !treeRailVisible) return null;
+    const filteredChanged = fileQuery
+      ? changedTreeItems.filter((item) => item.relPath.toLowerCase().includes(fileQuery.toLowerCase()))
+      : changedTreeItems;
+
+    return (
+      <>
+        {wbNarrow ? (
+          <div
+            class="wb-tree-overlay-scrim"
+            aria-hidden="true"
+            onClick={() => setNarrowTreeOpen(false)}
+          />
+        ) : (
+          <div
+            class="wb-tree-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={uiText("调整目录树宽度")}
+            onPointerDown={startTreeRailResize}
+          />
+        )}
+        <aside
+          class={`wb-tree-rail ${wbNarrow ? "is-overlay" : ""}`}
+          aria-label={uiText("工作区文件目录")}
+        >
+          <div class="wb-tree-rail-head">
+            <span class="wb-tree-rail-title">
+              <FolderIcon size={13} />
+              <span>{project.name}</span>
+            </span>
+            <div class="wb-tree-rail-actions">
+              <button
+                type="button"
+                class={`btn-ghost btn-icon-xs ${showHidden ? "is-active" : ""}`}
+                aria-pressed={showHidden}
+                onClick={toggleShowHidden}
+                aria-label={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
+                data-tooltip={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
+              >
+                {showHidden ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
+              </button>
+              <button
+                type="button"
+                class="btn-ghost btn-icon-xs"
+                onClick={() => {
+                  refreshLoadedTreeNodes(showHidden);
+                  void refreshGit(project.projectId);
+                }}
+                aria-label={uiText("刷新目录树")}
+                data-tooltip={uiText("刷新目录树")}
+              >
+                <RefreshIcon size={13} />
+              </button>
+              {wbNarrow ? (
+                <button
+                  type="button"
+                  class="btn-ghost btn-icon-xs"
+                  onClick={() => setNarrowTreeOpen(false)}
+                  aria-label={uiText("收起文件目录")}
+                >
+                  <CloseIcon size={13} />
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          <div class="wb-tree-rail-controls">
+            <div class="wb-tree-search-wrap">
+              <SearchIcon size={12} class="wb-tree-search-icon" />
+              <input
+                type="text"
+                class="wb-tree-search-input"
+                placeholder={uiText("筛选文件…")}
+                value={treeFilter}
+                onInput={(e) => setTreeFilter((e.target as HTMLInputElement).value)}
+              />
+              {treeFilter ? (
+                <button
+                  type="button"
+                  class="wb-tree-search-clear"
+                  aria-label={uiText("清空筛选")}
+                  onClick={() => setTreeFilter("")}
+                >
+                  <CloseIcon size={11} />
+                </button>
+              ) : null}
+            </div>
+
+            {changedTreeItems.length > 0 ? (
+              <div class="wb-tree-scope-tabs" role="tablist" aria-label={uiText("目录筛选范围")}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={treeScope === "all"}
+                  class={`wb-tree-scope-btn ${treeScope === "all" ? "is-active" : ""}`}
+                  onClick={() => setTreeScope("all")}
+                >
+                  {uiText("全部")}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={treeScope === "changed"}
+                  class={`wb-tree-scope-btn ${treeScope === "changed" ? "is-active" : ""}`}
+                  onClick={() => setTreeScope("changed")}
+                >
+                  <span>{uiText("仅变更")}</span>
+                  <span class="wb-tree-scope-count mono">{changedTreeItems.length}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <div class="wb-tree-scroll">
+            {treeScope === "changed" && changedTreeItems.length > 0 ? (
+              filteredChanged.length > 0 ? (
+                <div class="wb-tree-changed-list">
+                  {filteredChanged.map((item) => {
+                    const isActiveFile = activeTabId === `file:${item.folderId}:${item.relPath}`;
+                    const dirPart = splitDisplayPath(item.relPath).dirPath;
+                    return (
+                      <button
+                        key={`${item.folderId}:${item.relPath}`}
+                        type="button"
+                        class={`wb-tree-row wb-tree-changed-row ${isActiveFile ? "active" : ""} has-git-${item.tone}`}
+                        onClick={() => void openFileTab(item.folderId, item.relPath)}
+                        data-tooltip={item.relPath}
+                      >
+                        <FileCodeIcon size={13} class="wb-file-icon" />
+                        <span class="wb-tree-changed-info">
+                          <span class="wb-tree-label">{item.name}</span>
+                          {dirPart ? <span class="wb-tree-changed-dir">{dirPart}</span> : null}
+                        </span>
+                        <span class={`wb-tree-git-badge is-${item.tone}`}>{item.code}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div class="wb-empty-note">{uiText("没有匹配的变更文件")}</div>
+              )
+            ) : (
+              <>
+                {fileQuery ? (
+                  <div class="wb-empty-note" role="status">
+                    {fileMatches?.key !== fileSearchKey
+                      ? uiText("正在搜索…")
+                      : fileMatches.error ||
+                        (fileMatches.truncated
+                          ? uiText("每个目录最多显示 100 个匹配，请细化关键词。")
+                          : uiText("找到 {0} 个文件", fileMatches.entries.length))}
+                  </div>
+                ) : null}
+                {project.folders.map((folder) => {
+                  if (fileQuery) {
+                    const matches =
+                      fileMatches?.key === fileSearchKey
+                        ? fileMatches.entries.filter((e) => e.folderId === folder.folderId)
+                        : [];
+                    return matches.length ? (
+                      <div key={folder.folderId}>
+                        {project.folders.length > 1 ? (
+                          <div class="wb-search-folder-head">
+                            <FolderIcon size={13} class="wb-dir-icon" />
+                            <strong class="wb-tree-label">{folder.name}</strong>
+                          </div>
+                        ) : null}
+                        {renderTreeEntries(folder.folderId, "", 0, matches)}
+                      </div>
+                    ) : null;
+                  }
+                  const rootKey = `${folder.folderId}:`;
+                  const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;
+                  const showRootHeader = project.folders.length > 1;
+                  return (
+                    <div key={folder.folderId} class="wb-tree-root">
+                      {showRootHeader ? (
+                        <WorkbenchFileRow
+                          name={folder.name}
+                          kind="dir"
+                          absolutePath={folder.path}
+                          relPath=""
+                          onReveal={() => reveal(folder.folderId, "")}
+                          onCopyPath={copyPath}
+                          onAddToChat={onAddToChat ? () => addPathToChat(folder.folderId, "") : undefined}
+                        >
+                          <button
+                            type="button"
+                            class="wb-tree-root-btn"
+                            onClick={() => toggleTreeDir(folder.folderId, "")}
+                            aria-expanded={isRootOpen}
+                          >
+                            {isRootOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
+                            <FolderIcon size={14} class="wb-dir-icon" />
+                            <span class="wb-tree-label">{folder.name}</span>
+                            {folder.folderId === project.defaultFolderId ? (
+                              <span class="primary-badge">{uiText("主")}</span>
+                            ) : null}
+                          </button>
+                        </WorkbenchFileRow>
+                      ) : null}
+                      {!showRootHeader || isRootOpen ? renderTreeEntries(folder.folderId, "", showRootHeader ? 1 : 0) : null}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </aside>
+      </>
+    );
+  };
+
   return (
-    <aside id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
+    <aside ref={wbPaneRef} id="workspace-workbench" class="workbench-pane" aria-label={uiText("右侧工作台与预览")}>
       <div class="wb-tab-bar">
         {onToggleSidebar ? (
           <button type="button" class="wb-pane-action" onClick={onToggleSidebar}
@@ -2051,45 +2518,125 @@ export function WorkbenchPane({
             <SidebarIcon size={16} />
           </button>
         ) : null}
-        <div class="wb-tabs-scroll" role="tablist" aria-label={uiText("工作台")}>
-          {PINNED_TABS.map((tab) => {
+
+        <div ref={openStripRef} class="wb-tabs-scroll wb-unified-tabs" role="tablist" aria-label={uiText("工作台")}>
+          {dynamicTabs.map((tab) => {
             const isActive = activeTab.id === tab.id;
+            const isBuiltin = tab.kind === "overview" || tab.kind === "files" || tab.kind === "changes" || tab.kind === "terminal" || tab.kind === "launcher";
+            const { stem, ext } = isBuiltin || tab.kind === "page" ? { stem: isBuiltin ? uiText(tab.label) : tab.label, ext: "" } : splitFilenameExt(tab.label);
+            const isDirty =
+              (tab.kind === "file" || tab.kind === "external-file") &&
+              editingTabs[tab.id] &&
+              filePreviews[tab.id] &&
+              (editDrafts[tab.id] ?? filePreviews[tab.id]!.content ?? "") !== (filePreviews[tab.id]!.content ?? "");
+            const canClose = dynamicTabs.length > 1 || tab.kind !== "files";
             return (
-              <button
+              <div
                 key={tab.id}
-                type="button"
-                role="tab"
-                aria-label={uiText(tab.label)}
-                data-tooltip={uiText(tab.label)}
-                aria-selected={isActive}
-                class={`wb-tab ${isActive ? "active" : ""}`}
-                onClick={() => {
-                  setActiveTabId(tab.id);
-                  if (tab.id === "changes" && project) void refreshGit(project.projectId);
-                }}
+                class={`wb-dyn-tab-wrap ${isActive ? "active" : ""}`}
               >
-                {tab.kind === "overview" ? (
-                  <OverviewIcon size={13} />
-                ) : tab.kind === "files" ? (
-                  <FolderIcon size={13} />
-                ) : tab.kind === "changes" ? (
-                  <GitBranchIcon size={13} />
-                ) : (
-                  <TerminalIcon size={13} />
-                )}
-                <span class="wb-tab-label">{uiText(tab.label)}</span>
-                {tab.kind === "changes" && (sessionChanges.length > 0 || totalGitChanges > 0) ? (
-                  <span class="wb-tab-badge">{sessionChanges.length > 0 ? sessionChanges.length : totalGitChanges}</span>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-label={isBuiltin ? uiText(tab.label) : tab.label}
+                  aria-selected={isActive}
+                  class="wb-dyn-tab-btn"
+                  onClick={() => {
+                    setActiveTabId(tab.id);
+                    if (tab.kind === "changes" && project) void refreshGit(project.projectId);
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1 && canClose) {
+                      e.preventDefault();
+                      closeDynamicTab(tab.id);
+                    }
+                  }}
+                  data-tooltip={tab.absPath ?? tab.relPath ?? (isBuiltin ? uiText(tab.label) : tab.label)}
+                >
+                  {tab.kind === "overview" ? (
+                    <OverviewIcon size={12} />
+                  ) : tab.kind === "files" ? (
+                    <FolderIcon size={12} />
+                  ) : tab.kind === "changes" ? (
+                    <GitBranchIcon size={12} />
+                  ) : tab.kind === "terminal" ? (
+                    <TerminalIcon size={12} />
+                  ) : tab.kind === "launcher" ? (
+                    <PlusIcon size={12} />
+                  ) : tab.kind === "page" ? (
+                    <GlobeIcon size={12} />
+                  ) : tab.kind === "subagent" ? (
+                    <UsersIcon size={12} />
+                  ) : (
+                    <FileCodeIcon size={12} />
+                  )}
+                  {tab.kind === "external-file" ? (
+                    <span class="wb-external-badge">{uiText("项目外")}</span>
+                  ) : null}
+                  <span class="wb-tab-filename">
+                    <span class="wb-tab-stem">{stem}</span>
+                    {ext ? <span class="wb-tab-ext">{ext}</span> : null}
+                  </span>
+                  {tab.kind === "changes" && totalChangesBadge > 0 ? (
+                    <span class="wb-tab-badge">{totalChangesBadge}</span>
+                  ) : null}
+                  {tab.kind === "terminal" && terminalActive ? (
+                    <span class="wb-tab-live-dot" aria-label={uiText("终端运行中")} />
+                  ) : null}
+                  {isDirty ? <span class="wb-tab-dirty-dot" aria-label={uiText("有未保存修改")} /> : null}
+                </button>
+                {canClose ? (
+                  <button
+                    type="button"
+                    class="wb-tab-close"
+                    onClick={() => closeDynamicTab(tab.id)}
+                    aria-label={uiText("关闭 {0}", isBuiltin ? uiText(tab.label) : tab.label)}
+                  >
+                    <CloseIcon size={11} />
+                  </button>
                 ) : null}
-                {tab.kind === "terminal" && terminalActive ? (
-                  <span class="wb-tab-live-dot" aria-label={uiText("终端运行中")} />
-                ) : null}
-              </button>
+              </div>
             );
           })}
+          <button
+            type="button"
+            class={`wb-add-tab-btn ${activeTab.kind === "launcher" ? "is-active" : ""}`}
+            onClick={() => {
+              setLauncherQuery("");
+              openBuiltinTab("launcher");
+            }}
+            aria-label={uiText("新建标签页")}
+            data-tooltip={uiText("新建标签页（打开文件 / 变更 / 终端 / 概览）")}
+          >
+            <PlusIcon size={14} />
+          </button>
         </div>
 
         <div class="wb-pane-controls">
+          <button
+            type="button"
+            class={`wb-pane-action wb-pane-quick-btn ${activeTab.kind === "changes" ? "is-active" : ""}`}
+            onClick={() => {
+              openBuiltinTab("changes");
+              if (project) void refreshGit(project.projectId);
+            }}
+            aria-label={uiText("变更")}
+            data-tooltip={uiText("查看代码变更与 Git 差异")}
+          >
+            <GitBranchIcon size={14} />
+            {totalChangesBadge > 0 ? <span class="wb-quick-count">{totalChangesBadge}</span> : null}
+          </button>
+          <button
+            type="button"
+            class={`wb-pane-action wb-pane-quick-btn ${activeTab.kind === "terminal" ? "is-active" : ""}`}
+            onClick={() => openBuiltinTab("terminal")}
+            aria-label={uiText("终端")}
+            data-tooltip={uiText("打开交互终端")}
+          >
+            <TerminalIcon size={14} />
+            {terminalActive ? <span class="wb-tab-live-dot" aria-label={uiText("终端运行中")} /> : null}
+          </button>
+          <span class="wb-controls-sep" aria-hidden="true" />
           {canMaximize && onToggleMaximize ? (
             <button
               type="button"
@@ -2114,64 +2661,134 @@ export function WorkbenchPane({
         </div>
       </div>
 
-      {dynamicTabs.length > 0 ? (
-        <div ref={openStripRef} class="wb-open-tabs-strip" role="tablist" aria-label={uiText("已打开的预览标签")}>
-          {dynamicTabs.map((tab) => {
-            const isActive = activeTab.id === tab.id;
-            const { stem, ext } = tab.kind === "page" ? { stem: tab.label, ext: "" } : splitFilenameExt(tab.label);
-            return (
-              <div
-                key={tab.id}
-                class={`wb-dyn-tab-wrap ${isActive ? "active" : ""}`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-label={tab.label}
-                  aria-selected={isActive}
-                  class="wb-dyn-tab-btn"
-                  onClick={() => setActiveTabId(tab.id)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) {
-                      e.preventDefault();
-                      closeDynamicTab(tab.id);
-                    }
-                  }}
-                  data-tooltip={tab.absPath ?? tab.relPath ?? tab.label}
-                >
-                  {tab.kind === "page" ? <GlobeIcon size={12} /> : tab.kind === "subagent" ? <UsersIcon size={12} /> : null}
-                  {tab.kind === "external-file" ? (
-                    <span class="wb-external-badge">{uiText("项目外")}</span>
-                  ) : null}
-                  <span class="wb-tab-filename">
-                    <span class="wb-tab-stem">{stem}</span>
-                    {ext ? <span class="wb-tab-ext">{ext}</span> : null}
-                  </span>
-                  {(tab.kind === "file" || tab.kind === "external-file") &&
-                  editingTabs[tab.id] &&
-                  filePreviews[tab.id] &&
-                  (editDrafts[tab.id] ?? filePreviews[tab.id]!.content ?? "") !== (filePreviews[tab.id]!.content ?? "") ? (
-                    <span class="wb-tab-dirty-dot" aria-label={uiText("有未保存修改")} />
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  class="wb-tab-close"
-                  onClick={() => closeDynamicTab(tab.id)}
-                  aria-label={uiText("关闭 {0}", tab.label)}
-                >
-                  <CloseIcon size={11} />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
-
       <div class="wb-body">
         {dynamicTabs.map((tab) => tab.kind === "page" && tab.url ? (
           <WorkbenchPagePreview key={tab.id} url={tab.url} active={activeTabId === tab.id} />
         ) : null)}
+
+        {activeTab.kind === "launcher" ? (
+          <div class="wb-launcher">
+            <div class="wb-launcher-inner">
+              {project ? (
+                <div class="wb-launcher-search-box">
+                  <SearchIcon size={15} class="wb-launcher-search-icon" />
+                  <input
+                    type="text"
+                    class="wb-launcher-search-input"
+                    value={launcherQuery}
+                    placeholder={uiText("搜索项目文件…")}
+                    onInput={(e) => setLauncherQuery((e.target as HTMLInputElement).value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && launcherMatches[0]) {
+                        e.preventDefault();
+                        void openFileTab(launcherMatches[0].folderId, launcherMatches[0].relPath);
+                      }
+                    }}
+                  />
+                  {launcherQuery ? (
+                    <button
+                      type="button"
+                      class="wb-tree-search-clear"
+                      aria-label={uiText("清空搜索")}
+                      onClick={() => setLauncherQuery("")}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {launcherQuery.trim() ? (
+                <div class="wb-launcher-results">
+                  {launcherSearching ? (
+                    <div class="wb-empty-note">{uiText("正在搜索…")}</div>
+                  ) : launcherMatches.length > 0 ? (
+                    launcherMatches.map((m) => (
+                      <button
+                        key={`${m.folderId}:${m.relPath}`}
+                        type="button"
+                        class="wb-launcher-file-row"
+                        onClick={() => void openFileTab(m.folderId, m.relPath)}
+                      >
+                        <FileCodeIcon size={14} />
+                        <span class="wb-launcher-file-name">{m.name}</span>
+                        <span class="wb-launcher-file-path mono">{m.relPath}</span>
+                      </button>
+                    ))
+                  ) : (
+                    <div class="wb-empty-note">{uiText("没有找到匹配的文件")}</div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div class="wb-launcher-section-label">{uiText("打开")}</div>
+                  <div class="wb-launcher-grid">
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
+                      onClick={() => openBuiltinTab("files")}
+                    >
+                      <FolderIcon size={18} />
+                      <span class="wb-launcher-card-title">{uiText("文件")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
+                      onClick={() => {
+                        openBuiltinTab("changes");
+                        if (project) void refreshGit(project.projectId);
+                      }}
+                    >
+                      <span class="wb-launcher-card-icon-wrap">
+                        <GitBranchIcon size={18} />
+                        {totalChangesBadge > 0 ? <span class="wb-tab-badge">{totalChangesBadge}</span> : null}
+                      </span>
+                      <span class="wb-launcher-card-title">{uiText("变更")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
+                      onClick={() => openBuiltinTab("terminal")}
+                    >
+                      <span class="wb-launcher-card-icon-wrap">
+                        <TerminalIcon size={18} />
+                        {terminalActive ? <span class="wb-tab-live-dot" /> : null}
+                      </span>
+                      <span class="wb-launcher-card-title">{uiText("终端")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
+                      onClick={() => openBuiltinTab("overview")}
+                    >
+                      <OverviewIcon size={18} />
+                      <span class="wb-launcher-card-title">{uiText("概览")}</span>
+                    </button>
+                  </div>
+
+                  {touchedFiles.length > 0 ? (
+                    <div class="wb-launcher-recent">
+                      <div class="wb-launcher-section-label">{uiText("本会话触及的文件")}</div>
+                      <div class="wb-launcher-results">
+                        {touchedFiles.slice(0, 8).map((item) => (
+                          <button
+                            key={`${item.folderId}:${item.relPath}`}
+                            type="button"
+                            class="wb-launcher-file-row"
+                            onClick={() => void openFileTab(item.folderId, item.relPath)}
+                          >
+                            <FileCodeIcon size={14} />
+                            <span class="wb-launcher-file-path mono">{item.relPath}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </div>
+        ) : null}
         {activeTab.kind === "overview" && project ? (
           <div class="wb-overview">
             <section class="wb-section">
@@ -2205,7 +2822,7 @@ export function WorkbenchPane({
                             onClick={() => {
                               setExpandedDirs((prev) => ({ ...prev, [`${folder.folderId}:`]: true }));
                               void loadTreeNode(project.projectId, folder.folderId, "");
-                              setActiveTabId("files");
+                              openBuiltinTab("files");
                             }}
                             data-tooltip={uiText("在文件树中查看")}
                           >{uiText("浏览")}</button>
@@ -2271,80 +2888,41 @@ export function WorkbenchPane({
           )
         ) : null}
 
-        {activeTab.kind === "files" && project ? (
-          <div class="wb-files-view">
-            <div class="wb-subbar">
-              <div class="modal-field-box wb-filter-box">
-                <input
-                  type="text"
-                  class="clean-input modal-text-input"
-                placeholder={uiText("搜索项目中的文件名或路径…")}
-                  value={treeFilter}
-                  onInput={(e) => setTreeFilter((e.target as HTMLInputElement).value)}
-                />
+        {activeTab.kind === "files" ? (
+          <div class="wb-file-workspace">
+            <div class="wb-preview-bar wb-file-topbar">
+              <span class="wb-preview-path mono">{project ? `${project.name} /` : "/"}</span>
+              <div class="wb-preview-actions">
+                {renderTreeToggleButton()}
               </div>
-              <button
-                type="button"
-                class={`btn-ghost btn-icon-xs ${showHidden ? "is-active" : ""}`}
-                aria-pressed={showHidden}
-                onClick={toggleShowHidden}
-                aria-label={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
-                data-tooltip={showHidden ? uiText("隐藏以 . 开头的文件和目录") : uiText("显示以 . 开头的文件和目录")}
-              >
-                {showHidden ? <EyeIcon size={13} /> : <EyeOffIcon size={13} />}
-              </button>
-              <button
-                type="button"
-                class="btn-ghost btn-icon-xs"
-                onClick={() => refreshLoadedTreeNodes(showHidden)}
-                aria-label={uiText("刷新目录树")}
-                data-tooltip={uiText("刷新目录树")}
-              >
-                <RefreshIcon size={13} />
-              </button>
             </div>
-
-            <div class="wb-tree-scroll">
-              {fileQuery && <div class="wb-empty-note" role="status">
-                {fileMatches?.key !== fileSearchKey ? uiText("正在搜索…") : fileMatches.error || (fileMatches.truncated
-                  ? uiText("每个目录最多显示 100 个匹配，请细化关键词。") : uiText("找到 {0} 个文件", fileMatches.entries.length))}
-              </div>}
-              {project.folders.map((folder) => {
-                if (fileQuery) {
-                  const matches = fileMatches?.key === fileSearchKey ? fileMatches.entries.filter(e => e.folderId === folder.folderId) : [];
-                  return matches.length ? <div key={folder.folderId}><div class="wb-search-folder-head"><FolderIcon size={13} class="wb-dir-icon" /><strong class="wb-tree-label">{folder.name}</strong></div>{renderTreeEntries(folder.folderId, "", 1, matches)}</div> : null;
-                }
-                const rootKey = `${folder.folderId}:`;
-                const isRootOpen = expandedDirs[rootKey] ?? folder.folderId === project.defaultFolderId;
-                return (
-                  <div key={folder.folderId} class="wb-tree-root">
-                    <WorkbenchFileRow
-                      name={folder.name}
-                      kind="dir"
-                      absolutePath={folder.path}
-                      relPath=""
-                      onReveal={() => reveal(folder.folderId, "")}
-                      onCopyPath={copyPath}
-                      onAddToChat={onAddToChat ? () => addPathToChat(folder.folderId, "") : undefined}
-                    >
-                      <button
-                        type="button"
-                        class="wb-tree-root-btn"
-                        onClick={() => toggleTreeDir(folder.folderId, "")}
-                        aria-expanded={isRootOpen}
-                      >
-                        {isRootOpen ? <ChevronDownIcon size={13} /> : <ChevronRightIcon size={13} />}
-                        <FolderIcon size={14} class="wb-dir-icon" />
-                        <span class="wb-tree-label">{folder.name}</span>
-                        {folder.folderId === project.defaultFolderId ? (
-                          <span class="primary-badge">{uiText("主")}</span>
-                        ) : null}
-                      </button>
-                    </WorkbenchFileRow>
-                    {isRootOpen ? renderTreeEntries(folder.folderId, "", 1) : null}
+            <div
+              ref={fileSplitRef}
+              class={`wb-file-split ${treeRailVisible && !wbNarrow ? "has-tree" : ""}`}
+              style={{ "--wb-tree-w": `${treeRailWidth}px` } as Record<string, string>}
+            >
+              <div class="wb-file-main">
+                <div class="wb-file-empty">
+                  <div class="wb-file-empty-icon">
+                    <FolderIcon size={24} />
                   </div>
-                );
-              })}
+                  <p class="wb-file-empty-title">{uiText("打开文件")}</p>
+                  <p class="wb-file-empty-desc">
+                    {project
+                      ? treeRailVisible
+                        ? uiText("从右侧目录树中选择文件查看或编辑")
+                        : uiText("点击右上角目录图标展开文件树，或按 ⌘K 快速搜索文件")
+                      : uiText("当前会话未绑定本地项目目录")}
+                  </p>
+                  {project && !treeRailVisible ? (
+                    <button type="button" class="btn-secondary" onClick={toggleTreeRail}>
+                      <FolderTreeIcon size={14} />
+                      <span>{uiText("展开文件目录")}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+              {renderFileTreeRail()}
             </div>
           </div>
         ) : null}
@@ -2780,8 +3358,8 @@ export function WorkbenchPane({
         ) : null}
 
         {isFileKindTab && activeFileTarget ? (
-          <div class="wb-preview-view">
-            <div class="wb-preview-bar">
+          <div class="wb-file-workspace">
+            <div class="wb-preview-bar wb-file-topbar">
               {activeTab.kind === "external-file" ? (
                 <span class="wb-external-badge">{uiText("项目外")}</span>
               ) : null}
@@ -2943,7 +3521,7 @@ export function WorkbenchPane({
                       }).catch(() => { /* Clipboard access is optional. */ });
                     }}
                   >
-                    <CopyIcon size={12} /> {copiedId === activeTab.id ? uiText("已复制") : uiText(absoluteImagePath ? "复制完整路径" : "复制")}
+                    <CopyIcon size={12} /> <span class="wb-topbar-label">{copiedId === activeTab.id ? uiText("已复制") : uiText(absoluteImagePath ? "复制完整路径" : "复制")}</span>
                   </button>
                 ) : null}
                 {activeFileTarget.kind === "project" && project ? (
@@ -2953,7 +3531,7 @@ export function WorkbenchPane({
                     onClick={() => void reveal(activeFileTarget.folderId, activeFileTarget.relPath)}
                     data-tooltip={revealLabel}
                   >
-                    <FolderIcon size={12} /> {revealLabel}
+                    <FolderIcon size={12} /> <span class="wb-topbar-label">{revealLabel}</span>
                   </button>
                 ) : null}
                 {activeFileTarget.kind === "external" && activeFile?.external && activeFile.absPath ? (
@@ -2968,8 +3546,17 @@ export function WorkbenchPane({
                     ];
                   }} />
                 ) : null}
+                {project ? <span class="wb-controls-sep" aria-hidden="true" /> : null}
+                {renderTreeToggleButton()}
               </div>
             </div>
+
+            <div
+              ref={fileSplitRef}
+              class={`wb-file-split ${treeRailVisible && !wbNarrow ? "has-tree" : ""}`}
+              style={{ "--wb-tree-w": `${treeRailWidth}px` } as Record<string, string>}
+            >
+            <div class="wb-preview-view wb-file-main">
 
             {editConflicts[activeTab.id] ? (
               <div class="wb-edit-banner is-warn" role="status">
@@ -3106,6 +3693,9 @@ export function WorkbenchPane({
                 onPreviewImages={onPreviewImages}
               />
             ) : null}
+          </div>
+          {renderFileTreeRail()}
+          </div>
           </div>
         ) : null}
 

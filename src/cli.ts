@@ -700,7 +700,8 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
       offline: parsed.offline,
       approveMode: parsed.approveMode,
       stateDir,
-      writeStateFiles: true
+      writeStateFiles: true,
+      autoEnableWebSearch: !parsed.offline
     });
     const project = started.runtimes.registerProject(parsed.targetDir, parsed.implicitTargetDir);
     const handoff = started.auth.mintHandoff(project?.projectId);

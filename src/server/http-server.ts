@@ -41,6 +41,14 @@ import { normalizeQoderPermissionMode } from "../../extensions/qoder/settings.mj
 import { desktopDriver } from "../../extensions/desktop-runtime.mjs";
 import { computerControlsStatus, desktopDisplay, prepareBrowser, prepareDesktop, probeBrowserConnection, probeDesktopPermissions } from "../pi/computer-controls.js";
 import { WebToolsManager } from "../pi/web-tools.js";
+import { MemoryManager } from "../pi/memory-manager.js";
+import {
+  askSideQuestion,
+  generateProjectAgentsDraft,
+  generateSessionRecap,
+  runStatelessPiPrompt,
+  writeProjectAgentsMd
+} from "../pi/quick-actions.js";
 import { isBlockedSecretFile, TurnBusyError } from "./turn-file-store.js";
 import { perfStart } from "./perf-log.js";
 import { ImageGenerationManager } from "../pi/image-generation.js";
@@ -211,6 +219,7 @@ export class PiWebHttpServer {
   private readonly providerQuota: ProviderQuotaManager;
   private readonly agents: ThirdPartyAgentManager;
   private readonly webTools: WebToolsManager;
+  private readonly memories: MemoryManager;
   private readonly images: ImageGenerationManager;
   private readonly terminals: TerminalManager;
   private readonly mcpAuthFlows: McpAuthFlowManager;
@@ -289,6 +298,14 @@ export class PiWebHttpServer {
       prepareQoder: () => this.agents.updateInstalledQoder(),
       refreshRuntimes: () => options.runtimes.refreshAfterAuthOrModelsChange()
     });
+    this.memories = new MemoryManager({
+      stateDir: options.stateDir || join(resolveAgentDir(options.runtimes.options.agentDirOverride), ".pi-studio-state"),
+      piBin: options.piBin,
+      agentDirOverride: options.runtimes.options.agentDirOverride,
+      sessionDirOverride: options.runtimes.options.sessionDirOverride,
+      offline: options.runtimes.options.offline,
+      canRunBackground: () => !this.restartPending && this.getAllBusySummaries().length === 0
+    });
     this.terminals = options.terminals ?? new TerminalManager();
     this.images = new ImageGenerationManager(options.piBin, options.runtimes.options.agentDirOverride, options.runtimes.options.offline);
     this.mcpAuthFlows = new McpAuthFlowManager({
@@ -342,6 +359,14 @@ export class PiWebHttpServer {
     return `http://127.0.0.1:${this.boundPort}`;
   }
 
+  ensureDefaultWebSearch(): boolean {
+    return this.webTools.ensureDefaultSearchEnabled();
+  }
+
+  startMemoryScheduler(): void {
+    this.memories.startBackgroundScheduler();
+  }
+
   async listen(): Promise<number> {
     const host = "127.0.0.1";
     const tryListen = (port: number): Promise<number> =>
@@ -387,6 +412,7 @@ export class PiWebHttpServer {
     await this.automations.stop();
     this.agents.cancel();
     this.webTools.cancel();
+    this.memories.stop();
     this.images.cancel();
     this.mcpAuthFlows.cancelAll();
     this.previewSessions.clear();
@@ -1420,6 +1446,87 @@ export class PiWebHttpServer {
       const range = normalizeUsageRange(url.searchParams.get("range"));
       const data = this.usageAnalytics.query(range);
       sendJson(res, 200, data);
+      return;
+    }
+
+    if (path === "/api/memories" && method === "GET") {
+      sendJson(res, 200, this.memories.getOverview());
+      return;
+    }
+
+    if (path === "/api/memories/settings" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const patch: Record<string, unknown> = {};
+      if (typeof body.useMemories === "boolean") patch.useMemories = body.useMemories;
+      if (typeof body.generateMemories === "boolean") patch.generateMemories = body.generateMemories;
+      if (typeof body.allowToolSessions === "boolean") patch.allowToolSessions = body.allowToolSessions;
+      if (typeof body.model === "string") patch.model = body.model;
+      if (typeof body.maxSummaries === "number") patch.maxSummaries = body.maxSummaries;
+      if (typeof body.maxUnusedDays === "number") patch.maxUnusedDays = body.maxUnusedDays;
+      this.memories.updateSettings(patch);
+      sendJson(res, 200, this.memories.getOverview());
+      return;
+    }
+
+    if (path === "/api/memories/summary" && method === "PUT") {
+      const body = await readJsonBody(req);
+      const markdown = typeof body.markdown === "string" ? body.markdown : "";
+      sendJson(res, 200, this.memories.updateSummary(markdown));
+      return;
+    }
+
+    if (path === "/api/memories/notes" && method === "POST") {
+      const body = await readJsonBody(req);
+      const noteText = typeof body.note === "string" ? body.note : "";
+      const slug = typeof body.slug === "string" ? body.slug : undefined;
+      try {
+        const note = this.memories.addNote(noteText, slug);
+        sendJson(res, 201, { note, overview: this.memories.getOverview() });
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "添加记忆笔记失败" });
+      }
+      return;
+    }
+
+    if (path.startsWith("/api/memories/notes/") && method === "DELETE") {
+      const filename = decodeURIComponent(path.slice("/api/memories/notes/".length));
+      try {
+        const removed = this.memories.deleteNote(filename);
+        if (!removed) {
+          sendJson(res, 404, { error: "找不到指定的记忆笔记" });
+          return;
+        }
+        sendJson(res, 200, this.memories.getOverview());
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "删除记忆笔记失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/memories/file" && method === "GET") {
+      const relPath = url.searchParams.get("path") || "";
+      try {
+        const file = this.memories.readFile(relPath);
+        sendJson(res, 200, file);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "读取记忆文件失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/memories/consolidate" && method === "POST") {
+      try {
+        const overview = await this.memories.runPipeline({ manual: true });
+        sendJson(res, 200, overview);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "整理记忆失败" });
+      }
+      return;
+    }
+
+    if (path === "/api/memories/reset" && method === "POST") {
+      const overview = this.memories.resetAll();
+      sendJson(res, 200, overview);
       return;
     }
 
@@ -2888,6 +2995,167 @@ export class PiWebHttpServer {
         const customInstructions = typeof body.customInstructions === "string" ? body.customInstructions : undefined;
         await runtime.compact(customInstructions);
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "context-breakdown" && !subId && method === "GET") {
+        const refresh = url.searchParams.get("refresh") === "1";
+        const breakdown = await runtime.getContextBreakdown(refresh);
+        sendJson(res, 200, { breakdown });
+        return;
+      }
+
+      if (action === "handoff" && subId === "generate" && method === "POST") {
+        const body = await readJsonBody(req);
+        const goal = typeof body.goal === "string" ? body.goal : "";
+        const language = body.language === "en" ? "en" : "zh-CN";
+        try {
+          const result = await runtime.generateHandoffBrief({ goal, language });
+          sendJson(res, 200, result);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "生成交接简报失败";
+          const statusCode = /运行中|等待|streaming/i.test(msg) ? 409 : 400;
+          sendJson(res, statusCode, { error: msg });
+        }
+        return;
+      }
+
+      if (action === "btw" && !subId && method === "POST") {
+        const body = await readJsonBody(req);
+        const question = typeof body.question === "string" ? body.question : "";
+        const language = body.language === "en" ? "en" : "zh-CN";
+        const history = Array.isArray(body.history) ? body.history : [];
+        if (this.options.offline) {
+          sendJson(res, 503, { error: language === "en" ? "Offline mode: side questions require a model connection." : "当前处于离线模式，无法发起旁白快问。" });
+          return;
+        }
+        const snap = runtime.getSnapshot();
+        const modelSpec = snap.model?.provider && snap.model?.id ? `${snap.model.provider}/${snap.model.id}` : undefined;
+        const ac = new AbortController();
+        const onClose = () => { if (!res.writableEnded) ac.abort(); };
+        res.once("close", onClose);
+        try {
+          const result = await askSideQuestion({
+            question,
+            history,
+            turns: snap.turns,
+            projectName: snap.projectName,
+            cwd: snap.cwd,
+            language,
+            modelSpec,
+            signal: ac.signal,
+            complete: (opts) =>
+              runStatelessPiPrompt({
+                piBin: this.options.runtimes.options.piBin,
+                agentDir: this.options.runtimes.options.agentDirOverride,
+                ...opts
+              })
+          });
+          if (!res.writableEnded) sendJson(res, 200, result);
+        } catch (err) {
+          if (!res.writableEnded && !ac.signal.aborted) {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "旁白快问失败" });
+          }
+        } finally {
+          res.off("close", onClose);
+        }
+        return;
+      }
+
+      if (action === "recap" && !subId && method === "POST") {
+        const body = await readJsonBody(req);
+        const language = body.language === "en" ? "en" : "zh-CN";
+        const snap = runtime.getSnapshot();
+        const modelSpec = snap.model?.provider && snap.model?.id ? `${snap.model.provider}/${snap.model.id}` : undefined;
+        const ac = new AbortController();
+        const onClose = () => { if (!res.writableEnded) ac.abort(); };
+        res.once("close", onClose);
+        try {
+          const result = await generateSessionRecap({
+            turns: snap.turns,
+            projectName: snap.projectName,
+            cwd: snap.cwd,
+            language,
+            modelSpec,
+            signal: ac.signal,
+            complete: this.options.offline
+              ? undefined
+              : (opts) =>
+                  runStatelessPiPrompt({
+                    piBin: this.options.runtimes.options.piBin,
+                    agentDir: this.options.runtimes.options.agentDirOverride,
+                    ...opts
+                  })
+          });
+          if (!res.writableEnded) sendJson(res, 200, result);
+        } catch (err) {
+          if (!res.writableEnded && !ac.signal.aborted) {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "生成进展速览失败" });
+          }
+        } finally {
+          res.off("close", onClose);
+        }
+        return;
+      }
+
+      if (action === "init-agents" && subId === "generate" && method === "POST") {
+        const body = await readJsonBody(req);
+        const guidance = typeof body.guidance === "string" ? body.guidance : "";
+        const language = body.language === "en" ? "en" : "zh-CN";
+        const snap = runtime.getSnapshot();
+        if (!snap.cwd || !existsSync(snap.cwd) || !statSync(snap.cwd).isDirectory()) {
+          sendJson(res, 400, { error: "当前会话未关联有效的本地项目目录。" });
+          return;
+        }
+        const modelSpec = snap.model?.provider && snap.model?.id ? `${snap.model.provider}/${snap.model.id}` : undefined;
+        const ac = new AbortController();
+        const onClose = () => { if (!res.writableEnded) ac.abort(); };
+        res.once("close", onClose);
+        try {
+          const result = await generateProjectAgentsDraft({
+            projectRoot: snap.cwd,
+            guidance,
+            language,
+            modelSpec,
+            signal: ac.signal,
+            complete: this.options.offline
+              ? undefined
+              : (opts) =>
+                  runStatelessPiPrompt({
+                    piBin: this.options.runtimes.options.piBin,
+                    agentDir: this.options.runtimes.options.agentDirOverride,
+                    ...opts
+                  })
+          });
+          if (!res.writableEnded) sendJson(res, 200, result);
+        } catch (err) {
+          if (!res.writableEnded && !ac.signal.aborted) {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : "生成 AGENTS.md 草稿失败" });
+          }
+        } finally {
+          res.off("close", onClose);
+        }
+        return;
+      }
+
+      if (action === "init-agents" && subId === "write" && method === "POST") {
+        const body = await readJsonBody(req);
+        const content = typeof body.content === "string" ? body.content : "";
+        if (!content.trim()) {
+          sendJson(res, 400, { error: "AGENTS.md 内容不能为空。" });
+          return;
+        }
+        const snap = runtime.getSnapshot();
+        if (!snap.cwd || !existsSync(snap.cwd) || !statSync(snap.cwd).isDirectory()) {
+          sendJson(res, 400, { error: "当前会话未关联有效的本地项目目录。" });
+          return;
+        }
+        try {
+          const written = writeProjectAgentsMd(snap.cwd, content);
+          sendJson(res, 200, written);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "写入 AGENTS.md 失败" });
+        }
         return;
       }
 

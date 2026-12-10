@@ -401,6 +401,34 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           outcome: "支持点击灯箱放大查看与文件定位，自动按优先级回退可用生图源。"
         },
         {
+          cmd: "/handoff",
+          title: "提炼上下文，无缝交接到新会话",
+          summary: "长任务上下文接近上限时，将关键决策、涉及文件与下一步目标提炼为自包含简报，在全新上下文窗口无缝续跑。",
+          example: "/handoff 继续实现前端交互并补齐单元测试",
+          outcome: "弹出可编辑的交接简报，支持填入新会话输入框或一键新建并立即发送。"
+        },
+        {
+          cmd: "/btw",
+          title: "零污染旁白快问",
+          summary: "主对话进行中随时顺手问个小问题，自动携带当前只读上下文，不打断主任务也不写入主会话历史。",
+          example: "/btw 刚才那个鉴权 token 的有效期是多久？",
+          outcome: "在右下角悬浮卡片内直接回复并支持追问，关闭即走，不消耗主窗口上下文。"
+        },
+        {
+          cmd: "/recap",
+          title: "只读进展速览",
+          summary: "离开长会话后再回来，一键梳理当前目标、已完成进展、未完成项与下一步建议，不压缩也不改动原对话。",
+          example: "/recap",
+          outcome: "弹出清爽的进展速览卡片，可一键将建议的下一步填入输入框继续推进。"
+        },
+        {
+          cmd: "/init",
+          title: "一键初始化项目 AGENTS.md",
+          summary: "只读扫描当前仓库结构与构建/测试脚本，自动起草一份高信号的项目协作指南 AGENTS.md。",
+          example: "/init 强调测试命令与代码风格约束",
+          outcome: "支持预览、手动编辑与原文件对比，确认后再安全写入项目根目录。"
+        },
+        {
           cmd: "/export",
           title: "一键导出会话交接文档",
           summary: "把当前对话的决策、改动摘要与待办整理成干净的 Markdown，方便归档或团队交接。",
@@ -409,19 +437,19 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "左侧项目管理、中间流式对话与代码差异、右侧文件树 / Git 单块暂存 / 交互终端无缝联动。",
+      galleryCaption: "左侧项目管理、中间流式对话（`/` 命令、`@` 文件、`$` 技能），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、Git 单块暂存与交互终端。",
       zoomHint: "点击查看大图"
     },
     controls: {
       title: "超越对话：浏览器、桌面与生图",
       subline: "让 AI 真正动手帮你打开页面、核对界面、操作桌面软件，甚至生成视觉素材。",
       browser: {
-        title: "浏览器操控",
-        summary: "直接复用你已登录的 Chrome / Edge 标签页，自动点击、填表、读取页面内容与验证本地前端效果。",
-        channels: ["OpenCLI · Browser Bridge", "Playwright · Chrome", "Playwright · Edge"],
+        title: "联网搜索与浏览器操控",
+        summary: "内置公开网页搜索（Web Search）随服务启动默认开启；需要操作已登录网站时，可按需开启浏览器操控复用本机 Chrome / Edge 标签页。",
+        channels: ["内置 Web Search（默认开启）", "OpenCLI · Browser Bridge", "Playwright · Chrome / Edge"],
         steps: [
-          "在「设置 → 浏览器与 Computer Use」或引导第 5 步打开开关",
-          "按提示安装对应的官方浏览器扩展",
+          "公开网页搜索与正文抓取开箱即用，可在「设置 → MCP 服务」随时停用",
+          "如需操控已登录标签页，在「设置 → 浏览器与 Computer Use」或引导第 5 步开启并安装官方扩展",
           "点击「测试连接」验证通过即可在对话中直接指挥浏览器"
         ]
       },
@@ -451,8 +479,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       title: "精细掌控上下文、用量与本地数据",
       subline: "所有设置点选即自动保存并做好并发冲突防御，数据 100% 留在本机。",
       contextCard: {
-        title: "全局 + 单模型上下文窗口策略",
-        summary: "可统一设置全局默认上下文上限（影响自动压缩阈值与底栏占比），也支持在模型目录里为任意模型单独覆写。",
+        title: "全局 + 单模型上下文窗口与构成透视",
+        summary: "可统一设置全局默认上下文上限或为任意模型单独覆写；底栏上下文圆环支持悬浮透视系统提示、MCP 工具定义、对话与工具输出的 Token 占比，并一键压缩或 /handoff 交接。",
         interactiveLabel: "点选预设预览上下文策略效果",
         modelDefaultLabel: "跟随模型默认",
         compactionLabel: "自动压缩预警线",
@@ -473,7 +501,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         title: "统一整洁的本机目录结构",
         summary: "Pi Studio 自身状态已整合至 ~/.pi/studio，与 Pi CLI 原生目录清晰分层，便于备份与迁移。",
         paths: [
-          { path: "~/.pi/studio/", desc: "Pi Studio 本地守护进程、托管版 Pi CLI 与工作台状态" },
+          { path: "~/.pi/studio/", desc: "Pi Studio 本地守护进程、托管版 Pi CLI、本地跨会话记忆（memories/）与工作台状态" },
           { path: "~/.pi/agent/", desc: "Pi 原生会话记录（sessions/）、认证凭据、models.json 与 AGENTS.md" },
           { path: "127.0.0.1:4721", desc: "严格仅监听本机环回地址，带 CSRF 校验与 60 秒一次性登录链接" }
         ]
@@ -736,6 +764,34 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           outcome: "Renders inline with full-resolution zoom and automatic provider fallback."
         },
         {
+          cmd: "/handoff",
+          title: "Distill context into a fresh session",
+          summary: "When a long thread fills up, extract key decisions, touched files, and the next goal into a clean self-contained brief instead of lossy compaction.",
+          example: "/handoff Finish the frontend interactions and add unit tests",
+          outcome: "Opens an editable handoff brief that you can drop into a new draft or send right away."
+        },
+        {
+          cmd: "/btw",
+          title: "Zero-pollution side question",
+          summary: "Ask a quick read-only question alongside an active session — even while the main turn is streaming — without touching chat history.",
+          example: "/btw How long is the auth handoff token valid?",
+          outcome: "Answers in a floating corner card with follow-ups and leaves your main context clean."
+        },
+        {
+          cmd: "/recap",
+          title: "Read-only progress recap",
+          summary: "Catch up on a long thread in seconds with a structured card of goal, completed work, open items, and the next step.",
+          example: "/recap",
+          outcome: "Never compacts or alters the session; lets you drop the suggested next step straight into the composer."
+        },
+        {
+          cmd: "/init",
+          title: "Draft project AGENTS.md",
+          summary: "Scans repository structure and build/test manifests to generate a tailored, high-signal AGENTS.md guide.",
+          example: "/init Focus on test commands and formatting rules",
+          outcome: "Preview, edit, and compare against any existing AGENTS.md before writing to disk."
+        },
+        {
           cmd: "/export",
           title: "Clean Markdown handover",
           summary: "Distills decisions, file changes, and next steps from the current thread into a shareable Markdown brief.",
@@ -744,19 +800,19 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Projects on the left, streaming reasoning and diffs in the center, file tree, hunk staging, and terminal on the right.",
+      galleryCaption: "Projects on the left, streaming chat (`/` commands, `@` files, `$` skills) in the center, and a unified workbench with split preview + collapsible file tree, hunk staging, and terminal on the right.",
       zoomHint: "Click to zoom"
     },
     controls: {
       title: "Beyond chat: browser, desktop & image studio",
       subline: "Let your agent verify live pages, drive desktop apps safely, and generate visual assets.",
       browser: {
-        title: "Browser Control",
-        summary: "Reuse your signed-in Chrome or Edge profile to navigate, click, fill forms, and inspect running web apps.",
-        channels: ["OpenCLI · Browser Bridge", "Playwright · Chrome", "Playwright · Edge"],
+        title: "Web Search & Browser Control",
+        summary: "Built-in public Web Search auto-enables on startup; when you need access to signed-in sites, enable browser control to reuse your local Chrome or Edge tabs.",
+        channels: ["Built-in Web Search (default on)", "OpenCLI · Browser Bridge", "Playwright · Chrome / Edge"],
         steps: [
-          "Toggle on in Onboarding Step 5 or Settings → Browser & Computer Use",
-          "Install the matching official browser extension",
+          "Public web search and page fetching work out of the box (toggleable anytime under Settings → MCP)",
+          "For signed-in tabs, enable Browser Control in Onboarding Step 5 or Settings → Browser & Computer Use",
           "Click Test Connection once to verify live tab access"
         ]
       },
@@ -786,8 +842,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       title: "Precision context, local analytics & clean storage",
       subline: "Every setting auto-saves with conflict protection, and every byte stays on your computer.",
       contextCard: {
-        title: "Global + Per-Model Context Window",
-        summary: "Set one global default context cap (governing auto-compaction and context meter %) or override any individual model.",
+        title: "Context Window & Live Breakdown",
+        summary: "Set one global default cap or override any model; hover the context ring to inspect token share across system prompts, MCP tool schemas, chat, and tool outputs, with one-click compact or /handoff.",
         interactiveLabel: "Click a preset to preview context behavior",
         modelDefaultLabel: "Model default",
         compactionLabel: "Auto-compaction zone",
@@ -808,7 +864,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         title: "Consolidated local layout",
         summary: "All Pi Studio daemon and workbench files now live together under ~/.pi/studio, cleanly separated from Pi's native ~/.pi/agent.",
         paths: [
-          { path: "~/.pi/studio/", desc: "Pi Studio daemon state, managed Pi CLI binary, and studio config" },
+          { path: "~/.pi/studio/", desc: "Pi Studio daemon state, managed Pi CLI binary, local cross-session memories (memories/), and studio config" },
           { path: "~/.pi/agent/", desc: "Native Pi sessions, auth credentials, models.json, and AGENTS.md" },
           { path: "127.0.0.1:4721", desc: "Strictly loopback-bound with CSRF protection and 60s single-use auth links" }
         ]

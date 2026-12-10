@@ -4,6 +4,29 @@
 
 ## 未发布
 
+## [0.21.0] - 2026-12-10
+
+- **工作台全新单行标签栏与「预览 + 可折叠目录树」分栏**：合并原有双行顶栏为清爽单行统一标签栏，新增 `+` 新标签启动页（实时搜文件、一键打开文件/变更/终端/概览与本会话触及文件）；看文件时采用通栏单行工具条 + 左侧预览/编辑 + 右侧可拖拽调宽的目录树分栏（右上角一键折叠/展开、窄屏自动收起为抽屉、内置行内筛选与 Git 变更标记及「全部 / 仅变更」切换）。
+- **本地跨会话记忆系统**：新增「设置 → 记忆」面板与内置扩展 `extensions/memory.mjs`，支持后台两阶段异步提炼（单会话抽取 + SHA-256 增量全局蒸馏为 ≤ 10 KB 记忆摘要、无变更零 Token 跳过、密钥与敏感 URL 自动脱敏、按 `mtime/size` 跳过未变更会话与热缓存），提供 `memory_list`/`memory_search`/`memory_read`/`memory_add_note` 4 个记忆工具、默认防 MCP/网页间接提示词注入开关、独立整理模型选择、摘要 Markdown 阅读/编辑、手动笔记增删与一键清空（绝不动原生对话历史）。
+- **内置联网搜索（Web Search）默认自动启用**：新安装或尚未配置网页搜索的环境下，后台服务启动时自动在后台安装并启用 `pi-studio-web`（公开网页搜索与正文抓取），用户显式停用或离线模式时保持尊重不重复开启。
+- **上下文构成透视（增强 `ContextMeter`）与 `/handoff` 无缝会话交接**：底部上下文圆环弹窗新增 5 段彩色占比条与分项估算明细（系统提示与 `AGENTS.md`、工具与各 MCP Server 定义、对话消息、工具调用与输出 Top、思维链），优化悬浮交互防意外关闭；新增 `/handoff [目标]` 命令与「交接新会话」按钮，将关键决策、涉及文件与下一步目标提炼为可编辑简报并一键开启同项目新会话。
+- **`/btw` 零污染旁白快问、`/recap` 进展速览与 `/init` 项目指南生成**：
+  - `/btw [问题]`（支持 `/side` 与顶栏菜单入口）：在右侧通高悬浮抽屉发起只读旁白快问，自动携带当前会话快照，主任务运行中也可并行提问且绝不污染主会话历史。
+  - `/recap`：只读提炼当前会话的「当前目标 / 已完成 / 未完成 / 建议下一步」速览卡片（不压缩、不修改原会话），支持一键将下一步填入输入框。
+  - `/init [补充要求]`：隔离个人全局 `AGENTS.md` 干扰，只读扫描当前项目目录树与构建配置文件起草 `AGENTS.md`，提供预览 / 编辑 / 原文件对比，确认后原子写入项目根目录。
+- **输入框 `/` 分类命令面板、`$` 技能快捷唤起与 `@` 文件引用升级**：取消 `/` 弹窗 12 条硬截断，新增顶部极简分类胶囊（`全部 / 命令 / Skills / 模板`，支持 `Shift+Tab` 切换）与高频命令置顶分组；支持敲 `$` 直接唤起 Skills 列表，以及单敲 `@` 立刻展示项目文件索引（支持 `@文件:行号`）。
+- **界面细节与文案打磨**：优化「定时任务」标签栏与无记录空状态样式，并将用户消息气泡下的编辑、撤回与另开对话图标提示改为更直观的日常表达。
+
+### English
+
+- **Unified single-row Workbench tab bar & split File Explorer**: Merged the two-row header into one clean tab bar with a `+` New Tab launcher (live file search, quick cards for Files / Changes / Terminal / Overview, and session-touched files). Viewing files now pairs a full-width top toolbar with side-by-side preview/editor + a resizable, collapsible right file tree (top-right toggle button, narrow-pane drawer fallback, inline filter, Git status badges, and All / Changed switch).
+- **Local cross-session memory system**: Added **Settings → Memory** and built-in `extensions/memory.mjs` with a zero-database two-phase background pipeline (per-session extraction + SHA-256 incremental distillation to a ≤ 10 KB summary, zero-token skip when unchanged, mtime/size scan bypass, hot-path caching, and secret redaction), 4 memory tools (`memory_list`/`memory_search`/`memory_read`/`memory_add_note`), default-off external-tool guard against indirect prompt injection, consolidation model picker, Markdown summary viewer/editor, explicit notes, and one-click reset (never touches native transcripts).
+- **Default-on built-in Web Search**: Auto-enables `pi-studio-web` (public web search & fetch) in the background on startup when unconfigured on Node.js 22.19+, while respecting explicit opt-outs and `--offline`.
+- **Live Context Breakdown & `/handoff` session handoff**: Enhanced `ContextMeter` with a 5-segment breakdown bar and collapsible details (system prompt, per-MCP tool schemas, chat, top tool outputs, thinking) plus smoother hover interaction; added `/handoff [goal]` to distill decisions, touched files, and next steps into a fresh session brief.
+- **Stateless quick actions (`/btw`, `/recap`, `/init`)**: Full-height right-side `/btw` drawer for zero-pollution side questions (works even while streaming), read-only `/recap` progress cards with one-click next-step fill, and `/init` project scanner to preview, edit, and atomically write `AGENTS.md` (isolated from global persona files via `--no-context-files` and guarded against leaked tool markup).
+- **Categorized `/` command palette, `$` skills picker, and bare `@` file mentions**: Removed the 12-item truncation on `/`, added category pills (`All / Commands / Skills / Prompts`, `Shift+Tab` to cycle) with frequency ordering, added `$` shortcut for Skills, and enabled instant project file index suggestions on bare `@`.
+- **UI & copy polish**: Refined the Automations empty state and tabs, and replaced technical jargon on user-message action tooltips with plain-language labels.
+
 ## [0.20.2] - 2026-12-10
 
 - **侧栏点击项目名直接展开/收起**：优化左侧项目目录交互，点击项目名称与点击文件夹图标一致，可直接展开或收起该项目会话列表，不再意外切走当前对话（保留拖拽排序防误触与搜索态直达项目）。

@@ -18,6 +18,7 @@ import {
   SearchIcon,
   ServerIcon,
   SidebarIcon,
+  SparklesIcon,
   SunIcon
 } from "./Icons";
 import { QuotaPopover } from "./QuotaPopover";
@@ -45,6 +46,9 @@ interface HeaderBarProps {
   onOpenServiceDialog: () => void;
   onOpenCommandPalette?: () => void;
   onOpenTreeDrawer?: () => void;
+  onOpenBtw?: () => void;
+  onOpenRecap?: () => void;
+  onOpenInitAgents?: () => void;
   onExportHandoff?: () => void;
   onExportRaw?: () => Promise<void> | void;
 }
@@ -78,6 +82,9 @@ export function HeaderBar({
   onOpenServiceDialog,
   onOpenCommandPalette,
   onOpenTreeDrawer,
+  onOpenBtw,
+  onOpenRecap,
+  onOpenInitAgents,
   onExportHandoff,
   onExportRaw
 }: HeaderBarProps) {
@@ -275,6 +282,51 @@ export function HeaderBar({
                   {(snapshot.treeBranchCount ?? 1) > 1 ? (
                     <span class="ui-count">{snapshot.treeBranchCount}</span>
                   ) : null}
+                </button>
+              ) : null}
+
+              {onOpenBtw ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenBtw();
+                  }}
+                >
+                  <SparklesIcon size={14} />
+                  <span>{uiText("旁白快问 (/btw)")}</span>
+                </button>
+              ) : null}
+
+              {!isEmptySession && onOpenRecap ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenRecap();
+                  }}
+                >
+                  <FileTextIcon size={14} />
+                  <span>{uiText("进展速览 (/recap)")}</span>
+                </button>
+              ) : null}
+
+              {onOpenInitAgents ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenInitAgents();
+                  }}
+                >
+                  <FileTextIcon size={14} />
+                  <span>{uiText("初始化 AGENTS.md (/init)")}</span>
                 </button>
               ) : null}
 

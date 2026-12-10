@@ -55,6 +55,10 @@ import { CommandPalette } from "./components/CommandPalette";
 import { ScheduledTasks } from "./components/AutomationsModal";
 import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
+import { HandoffModal } from "./components/HandoffModal";
+import { SideQuestionDrawer } from "./components/SideQuestionDrawer";
+import { RecapModal } from "./components/RecapModal";
+import { InitAgentsModal } from "./components/InitAgentsModal";
 import {
   WorktreeBringBackModal,
   WorktreeCleanupModal,
@@ -469,6 +473,21 @@ export function App() {
   const [automationsRefreshSeq, setAutomationsRefreshSeq] = useState(0);
   const [activeAutomationRuns, setActiveAutomationRuns] = useState(0);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
+  const [handoffModal, setHandoffModal] = useState<{ open: boolean; goal: string; autoGenerate: boolean }>({
+    open: false,
+    goal: "",
+    autoGenerate: false
+  });
+  const [btwDrawer, setBtwDrawer] = useState<{ open: boolean; question: string; triggerSeq: number }>({
+    open: false,
+    question: "",
+    triggerSeq: 0
+  });
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [initAgentsModal, setInitAgentsModal] = useState<{ open: boolean; guidance: string }>({
+    open: false,
+    guidance: ""
+  });
   const [checkpointTurnId, setCheckpointTurnId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
@@ -1832,6 +1851,43 @@ export function App() {
       await handleForkTurn(latestForkable.userEntryId, undefined, false);
       return;
     }
+    const handoffMatch = /^\/handoff(?:\s+([\s\S]*))?$/i.exec(trimmedCmd);
+    if (handoffMatch && !params.images?.length) {
+      if (snapshot.turns.length === 0) {
+        pushToast(uiText("当前会话暂无可交接的对话内容。"), "warning");
+        return;
+      }
+      const goal = (handoffMatch[1] ?? "").trim();
+      setHandoffModal({ open: true, goal, autoGenerate: Boolean(goal) });
+      return;
+    }
+    const btwMatch = /^\/(?:btw|side)(?:\s+([\s\S]*))?$/i.exec(trimmedCmd);
+    if (btwMatch && !params.images?.length) {
+      const question = (btwMatch[1] ?? "").trim();
+      setBtwDrawer((prev) => ({
+        open: true,
+        question,
+        triggerSeq: prev.triggerSeq + 1
+      }));
+      return;
+    }
+    if (/^\/recap\s*$/i.test(trimmedCmd) && !params.images?.length) {
+      if (snapshot.turns.length === 0) {
+        pushToast(uiText("当前会话暂无可回顾的对话内容。"), "warning");
+        return;
+      }
+      setRecapOpen(true);
+      return;
+    }
+    const initMatch = /^\/init(?:\s+([\s\S]*))?$/i.exec(trimmedCmd);
+    if (initMatch && !params.images?.length) {
+      if (!snapshot.cwd) {
+        pushToast(uiText("请先打开一个本地项目后再运行 /init。"), "warning");
+        return;
+      }
+      setInitAgentsModal({ open: true, guidance: (initMatch[1] ?? "").trim() });
+      return;
+    }
     setSendScrollSeq((n) => n + 1);
     if (!welcomeGuideState.completed) {
       setWelcomeGuideState(completeWelcomeGuide());
@@ -2922,6 +2978,9 @@ export function App() {
           onOpenServiceDialog={() => openConfigPanel("service")}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenTreeDrawer={() => setTreeDrawerOpen(true)}
+          onOpenBtw={() => setBtwDrawer((prev) => ({ open: true, question: "", triggerSeq: prev.triggerSeq + 1 }))}
+          onOpenRecap={() => setRecapOpen(true)}
+          onOpenInitAgents={snapshot.cwd ? () => setInitAgentsModal({ open: true, guidance: "" }) : undefined}
           onExportHandoff={() => {
             if (!snapshot.isStreaming) {
               void handleSend({ message: "/export" });
@@ -3359,6 +3418,13 @@ export function App() {
               pushToast(err instanceof Error ? err.message : uiText("压缩上下文失败"), "error");
             }
           }}
+          onHandoff={() => {
+            if (snapshot.turns.length === 0) {
+              pushToast(uiText("当前会话暂无可交接的对话内容。"), "warning");
+              return;
+            }
+            setHandoffModal({ open: true, goal: "", autoGenerate: true });
+          }}
           onOpenModelSettings={() => openConfigPanel("models")}
           onOpenOnboarding={hasZeroModels ? () => {
             if (showModelOnboarding) {
@@ -3725,6 +3791,70 @@ export function App() {
         }}
         onForkFromEntry={(entryId) => handleForkTurn(entryId, undefined, false)}
         onError={(message) => pushToast(message, "error")}
+      />
+      <HandoffModal
+        open={handoffModal.open}
+        sessionKey={snapshot.sessionKey}
+        initialGoal={handoffModal.goal}
+        autoGenerate={handoffModal.autoGenerate}
+        onClose={() => setHandoffModal((prev) => ({ ...prev, open: false }))}
+        onCommit={async ({ prompt, title, autoSend }) => {
+          const targetProjectId = snapshot.projectId || currentProjectId;
+          const targetProject = sessionScopes.find((p) => p.projectId === targetProjectId);
+          const targetFolderId = targetProject?.folders.find((f) => f.path === snapshot.cwd)?.folderId;
+          const created = await createNewSession(targetProjectId, targetFolderId);
+          const nextSnap = created.snapshot;
+          hashSyncModeRef.current = "push";
+          showSession(nextSnap);
+          returnToConversation();
+          if (title) {
+            void renameSession(nextSnap.sessionKey, title).catch(() => {});
+          }
+          if (autoSend) {
+            setSendScrollSeq((n) => n + 1);
+            const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            await sendPrompt(nextSnap.sessionKey, { message: prompt, clientRequestId });
+            pushToast(uiText("已交接到新会话并开始执行"), "info");
+          } else {
+            setExternalDraft({
+              sessionKey: nextSnap.sessionKey,
+              text: prompt,
+              seq: ++draftSeqRef.current
+            });
+            pushToast(uiText("已创建新会话并填入交接简报"), "info");
+          }
+          await refreshSessionsList(targetProjectId);
+        }}
+      />
+      <SideQuestionDrawer
+        open={btwDrawer.open}
+        sessionKey={snapshot.sessionKey}
+        initialQuestion={btwDrawer.question}
+        triggerSeq={btwDrawer.triggerSeq}
+        onClose={() => setBtwDrawer((prev) => ({ ...prev, open: false }))}
+        onCopied={() => pushToast(uiText("已复制旁白回答"), "info")}
+      />
+      <RecapModal
+        open={recapOpen}
+        sessionKey={snapshot.sessionKey}
+        onClose={() => setRecapOpen(false)}
+        onFillNextStep={(text) => {
+          setExternalDraft({
+            sessionKey: snapshot.sessionKey,
+            text,
+            seq: ++draftSeqRef.current
+          });
+          pushToast(uiText("已将下一步建议填入输入框"), "info");
+        }}
+      />
+      <InitAgentsModal
+        open={initAgentsModal.open}
+        sessionKey={snapshot.sessionKey}
+        initialGuidance={initAgentsModal.guidance}
+        onClose={() => setInitAgentsModal((prev) => ({ ...prev, open: false }))}
+        onSaved={(targetPath) => {
+          pushToast(uiText("已写入 {0}", targetPath), "info");
+        }}
       />
       {checkpointTurnId ? (
         <CheckpointRevertModal

@@ -22,6 +22,17 @@ import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
+import {
+  CONTEXT_INSPECT_COMMAND,
+  CONTEXT_INSPECT_STATUS_KEY,
+  computeContextBreakdown
+} from "../../extensions/context-inspect.mjs";
+import {
+  HANDOFF_COMMAND,
+  HANDOFF_STATUS_KEY,
+  buildFallbackHandoffBrief,
+  deriveSuggestedTitle
+} from "../../extensions/handoff.mjs";
 import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
@@ -66,6 +77,8 @@ import {
   type SafeCommandInfo,
   type SafeModelInfo,
   type SafeSessionStats,
+  type SessionContextBreakdown,
+  type HandoffGenerateResponse,
   type SessionFileChangeSummary,
   type SessionPermissionMode,
   type SessionPermissionState,
@@ -123,6 +136,7 @@ export interface SessionRuntimeOptions {
   getProject?: () => RegisteredProject | undefined;
   getWorktreeContext?: () => SessionWorktreeContext | undefined;
   checkpointJournalDir?: string;
+  memoryDir?: string;
 }
 
 const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -142,6 +156,9 @@ const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/pro
 const turnFileTrackerExtension = fileURLToPath(new URL("../../extensions/turn-file-tracker.mjs", import.meta.url));
 const replyTimingExtension = fileURLToPath(new URL("../../extensions/reply-timing.mjs", import.meta.url));
 const contextWindowPolicyExtension = fileURLToPath(new URL("../../extensions/context-window-policy.mjs", import.meta.url));
+const contextInspectExtension = fileURLToPath(new URL("../../extensions/context-inspect.mjs", import.meta.url));
+const handoffExtension = fileURLToPath(new URL("../../extensions/handoff.mjs", import.meta.url));
+const memoryExtension = fileURLToPath(new URL("../../extensions/memory.mjs", import.meta.url));
 
 function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
   return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
@@ -251,6 +268,24 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private treeNavWaiters = new Map<
     string,
     { resolve: (res: { leafId: string | null; cancelled: boolean; error?: string }) => void; timer: NodeJS.Timeout }
+  >();
+  private latestContextBreakdown: SessionContextBreakdown | null = null;
+  private contextInspectWaiters = new Map<
+    string,
+    { resolve: (res: SessionContextBreakdown | null) => void; timer: NodeJS.Timeout }
+  >();
+  private handoffWaiters = new Map<
+    string,
+    {
+      resolve: (res: {
+        prompt?: string;
+        suggestedTitle?: string;
+        modelLabel?: string;
+        usedFallback?: boolean;
+        error?: string;
+      }) => void;
+      timer: NodeJS.Timeout;
+    }
   >();
   private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
 
@@ -496,6 +531,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         replyTimingExtension,
         "--extension",
         contextWindowPolicyExtension,
+        "--extension",
+        contextInspectExtension,
+        "--extension",
+        handoffExtension,
+        "--extension",
+        memoryExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
       ],
       extraEnv: {
@@ -507,7 +548,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_AGENT_DIR: resolveAgentDir(this.options.agentDir),
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
-        PI_STUDIO_RUN_EPOCH: String(this.processEpoch)
+        PI_STUDIO_RUN_EPOCH: String(this.processEpoch),
+        ...(this.options.memoryDir ? { PI_STUDIO_MEMORY_DIR: this.options.memoryDir } : {})
       },
       offline: this.options.offline,
       approveMode: this.options.approveMode
@@ -571,7 +613,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     if (commandsRes.status === "fulfilled" && Array.isArray(commandsRes.value?.commands)) {
       this.commands = commandsRes.value.commands
-        .filter((c) => c.name !== "cancel-image" && c.name !== TREE_NAV_COMMAND)
+        .filter(
+          (c) =>
+            c.name !== "cancel-image" &&
+            c.name !== TREE_NAV_COMMAND &&
+            c.name !== CONTEXT_INSPECT_COMMAND &&
+            c.name !== HANDOFF_COMMAND
+        )
         .map((c) => ({
           name: String(c.name || ""),
           description: typeof c.description === "string" ? c.description : undefined,
@@ -1766,6 +1814,47 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           }
           return;
         }
+        if (key === CONTEXT_INSPECT_STATUS_KEY && typeof req.statusText === "string" && req.statusText) {
+          try {
+            const parsed = JSON.parse(req.statusText) as {
+              reqId?: string;
+              breakdown?: SessionContextBreakdown;
+            };
+            if (parsed.breakdown) {
+              this.latestContextBreakdown = parsed.breakdown;
+            }
+            if (parsed.reqId && this.contextInspectWaiters.has(parsed.reqId)) {
+              const waiter = this.contextInspectWaiters.get(parsed.reqId)!;
+              clearTimeout(waiter.timer);
+              this.contextInspectWaiters.delete(parsed.reqId);
+              waiter.resolve(parsed.breakdown ?? null);
+            }
+          } catch {
+            // ignore invalid bridge status
+          }
+          return;
+        }
+        if (key === HANDOFF_STATUS_KEY && typeof req.statusText === "string" && req.statusText) {
+          try {
+            const parsed = JSON.parse(req.statusText) as {
+              reqId?: string;
+              prompt?: string;
+              suggestedTitle?: string;
+              modelLabel?: string;
+              usedFallback?: boolean;
+              error?: string;
+            };
+            if (parsed.reqId && this.handoffWaiters.has(parsed.reqId)) {
+              const waiter = this.handoffWaiters.get(parsed.reqId)!;
+              clearTimeout(waiter.timer);
+              this.handoffWaiters.delete(parsed.reqId);
+              waiter.resolve(parsed);
+            }
+          } catch {
+            // ignore invalid bridge status
+          }
+          return;
+        }
         if (typeof req.statusText === "string" && req.statusText.length > 0) {
           this.extensionStatuses[key] = req.statusText;
         } else {
@@ -1894,6 +1983,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       waiter.resolve({ leafId: null, cancelled: true, error: "Pi 子进程意外退出，分支切换已中止。" });
     }
     this.treeNavWaiters.clear();
+    for (const waiter of this.contextInspectWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(null);
+    }
+    this.contextInspectWaiters.clear();
+    for (const waiter of this.handoffWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ error: "Pi 子进程意外退出，交接生成已中止。" });
+    }
+    this.handoffWaiters.clear();
     for (const waiter of this.permissionWaiters) {
       clearTimeout(waiter.timer);
       waiter.resolve();
@@ -2891,6 +2990,189 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
+  private buildFallbackBreakdownFromTurns(): SessionContextBreakdown {
+    const turns = this.aggregator.getTurns();
+    const syntheticBranch: Array<Record<string, unknown>> = [];
+    for (const turn of turns) {
+      if (turn.userMessage?.text) {
+        syntheticBranch.push({
+          type: "message",
+          message: { role: "user", content: turn.userMessage.text }
+        });
+      }
+      const assistantParts: Array<Record<string, unknown>> = [];
+      for (const tb of turn.thinkingBlocks) {
+        if (tb.text) {
+          assistantParts.push({ type: "thinking", thinking: tb.text });
+        }
+      }
+      if (turn.assistantText) {
+        assistantParts.push({ type: "text", text: turn.assistantText });
+      }
+      for (const tc of turn.toolCalls) {
+        assistantParts.push({ type: "toolCall", name: tc.toolName, arguments: tc.argsPreview || "" });
+      }
+      if (assistantParts.length > 0) {
+        syntheticBranch.push({
+          type: "message",
+          message: { role: "assistant", content: assistantParts }
+        });
+      }
+      for (const tc of turn.toolCalls) {
+        if (tc.previewText) {
+          syntheticBranch.push({
+            type: "message",
+            message: { role: "toolResult", toolName: tc.toolName, content: tc.previewText }
+          });
+        }
+      }
+    }
+    const fallbackWindow = this.model?.contextWindow ?? this.stats?.contextUsage?.contextWindow ?? 0;
+    const usage = this.stats?.contextUsage ?? { tokens: null, contextWindow: fallbackWindow, percent: null };
+    return computeContextBreakdown({
+      branch: syntheticBranch,
+      contextUsage: usage,
+      live: false
+    });
+  }
+
+  async getContextBreakdown(forceRefresh = false): Promise<SessionContextBreakdown> {
+    this.touch();
+    if (this.latestContextBreakdown && (!forceRefresh || this.isStreaming || this.isCompacting)) {
+      const usage = this.stats?.contextUsage;
+      if (usage) {
+        return {
+          ...this.latestContextBreakdown,
+          reportedTokens: usage.tokens ?? this.latestContextBreakdown.reportedTokens,
+          contextWindow: usage.contextWindow || this.latestContextBreakdown.contextWindow,
+          percent: usage.percent ?? this.latestContextBreakdown.percent
+        };
+      }
+      return this.latestContextBreakdown;
+    }
+
+    if (this.processState === "ready" && this.rpc && !this.isStreaming && !this.isCompacting) {
+      const reqId = `ctx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const waitResult = new Promise<SessionContextBreakdown | null>((resolveWait) => {
+        const timer = setTimeout(() => {
+          this.contextInspectWaiters.delete(reqId);
+          resolveWait(null);
+        }, 3_500);
+        this.contextInspectWaiters.set(reqId, { resolve: resolveWait, timer });
+      });
+      try {
+        await this.rpc.sendCommand({
+          type: "prompt",
+          message: `/${CONTEXT_INSPECT_COMMAND} ${JSON.stringify({ reqId })}`
+        });
+        const liveResult = await waitResult;
+        if (liveResult) {
+          this.latestContextBreakdown = liveResult;
+          return liveResult;
+        }
+      } catch {
+        const pending = this.contextInspectWaiters.get(reqId);
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.contextInspectWaiters.delete(reqId);
+        }
+      }
+    }
+
+    if (this.latestContextBreakdown) {
+      return this.latestContextBreakdown;
+    }
+    return this.buildFallbackBreakdownFromTurns();
+  }
+
+  async generateHandoffBrief(opts?: {
+    goal?: string;
+    language?: "zh-CN" | "en";
+  }): Promise<HandoffGenerateResponse> {
+    this.touch();
+    if (this.isStreaming || this.isCompacting) {
+      throw new Error("当前会话正在运行中，请等待本轮完成后再执行交接。");
+    }
+    const language = opts?.language === "en" ? "en" : "zh-CN";
+    const goal = (opts?.goal ?? "").trim();
+    const turns = this.aggregator.getTurns();
+    if (turns.length === 0) {
+      throw new Error(language === "en" ? "No conversation history to hand off." : "当前会话暂无可交接的对话内容。");
+    }
+
+    await this.ensureStarted();
+    const sourceSessionTitle =
+      this.sessionName ||
+      turns[0]?.userMessage?.text?.replace(/\s+/g, " ").trim().slice(0, 60) ||
+      undefined;
+    const reqId = `handoff-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const waitResult = new Promise<{
+      prompt?: string;
+      suggestedTitle?: string;
+      modelLabel?: string;
+      usedFallback?: boolean;
+      error?: string;
+    }>((resolveWait) => {
+      const timer = setTimeout(() => {
+        this.handoffWaiters.delete(reqId);
+        resolveWait({ error: "__timeout__" });
+      }, 80_000);
+      this.handoffWaiters.set(reqId, { resolve: resolveWait, timer });
+    });
+
+    try {
+      await this.rpc!.sendCommand({
+        type: "prompt",
+        message: `/${HANDOFF_COMMAND} ${JSON.stringify({
+          reqId,
+          goal,
+          language,
+          ...(sourceSessionTitle ? { sourceSessionTitle } : {})
+        })}`
+      });
+    } catch (err) {
+      const pending = this.handoffWaiters.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.handoffWaiters.delete(reqId);
+      }
+      throw err;
+    }
+
+    const res = await waitResult;
+    if (res.error && res.error !== "__timeout__") {
+      throw new Error(res.error);
+    }
+    if (res.prompt) {
+      return {
+        prompt: res.prompt,
+        suggestedTitle:
+          res.suggestedTitle || deriveSuggestedTitle(goal, sourceSessionTitle, language),
+        ...(sourceSessionTitle ? { sourceSessionTitle } : {}),
+        ...(res.modelLabel ? { modelLabel: res.modelLabel } : {}),
+        ...(res.usedFallback ? { usedFallback: true } : {})
+      };
+    }
+
+    // Fallback: build deterministic brief from active RPC entries if extension timed out.
+    let entries: Array<Record<string, unknown>> = [];
+    try {
+      const entriesRes = await this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>> }>({
+        type: "get_entries"
+      });
+      if (Array.isArray(entriesRes?.entries)) entries = entriesRes.entries;
+    } catch {
+      // use empty entries fallback
+    }
+    return {
+      prompt: buildFallbackHandoffBrief(entries, goal, language),
+      suggestedTitle: deriveSuggestedTitle(goal, sourceSessionTitle, language),
+      ...(sourceSessionTitle ? { sourceSessionTitle } : {}),
+      usedFallback: true
+    };
+  }
+
   applyEnabledModels(enabledModels: string[]): void {
     this.enabledModels = [...enabledModels];
     this.emitWs({
@@ -3586,6 +3868,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       waiter.resolve({ leafId: null, cancelled: true, error: "会话已关闭" });
     }
     this.treeNavWaiters.clear();
+    for (const waiter of this.contextInspectWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(null);
+    }
+    this.contextInspectWaiters.clear();
+    for (const waiter of this.handoffWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.resolve({ error: "会话已关闭" });
+    }
+    this.handoffWaiters.clear();
     for (const waiter of this.permissionWaiters) {
       clearTimeout(waiter.timer);
       waiter.resolve();

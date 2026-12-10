@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.20.2",
+  "version": "0.21.0",
   "description": "Pi Studio — A local browser workbench for Pi CLI. Continue Pi sessions, organize projects, and inspect files and Git diffs alongside your chats.",
   "keywords": [
     "pi",
@@ -46,6 +46,9 @@
     "extensions/turn-file-tracker.mjs",
     "extensions/reply-timing.mjs",
     "extensions/context-window-policy.mjs",
+    "extensions/context-inspect.mjs",
+    "extensions/handoff.mjs",
+    "extensions/memory.mjs",
     "extensions/mac-desktop-proxy.mjs",
     "extensions/browser-mcp.mjs",
     "extensions/opencli-browser.mjs",

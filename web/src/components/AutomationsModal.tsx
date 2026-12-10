@@ -387,9 +387,9 @@ export function ScheduledTasks({
           </button>
         </div>
         <nav class="auto-tabs" aria-label={uiText("定时任务")}>
-          <button type="button" aria-pressed={tab === "schedules"} class={`cmdp-tab${tab === "schedules" ? " is-active" : ""}`}
+          <button type="button" aria-pressed={tab === "schedules"} class={`auto-tab${tab === "schedules" ? " is-active" : ""}`}
             onClick={() => onNavigate("schedules")}>{uiText("任务 ({0})", overview?.automations.length ?? 0)}</button>
-          <button type="button" aria-pressed={tab === "runs"} class={`cmdp-tab${tab === "runs" ? " is-active" : ""}`}
+          <button type="button" aria-pressed={tab === "runs"} class={`auto-tab${tab === "runs" ? " is-active" : ""}`}
             onClick={() => onNavigate("runs")}>{uiText("运行记录 ({0})", overview?.runs.length ?? 0)}</button>
           {overview && overview.activeRunCount > 0 ? <span class="auto-status-pill is-running">
             {uiText("运行中 {0}", overview.activeRunCount)}</span> : null}
@@ -571,31 +571,44 @@ export function ScheduledTasks({
               </div>
             )}
           </div>
+        ) : !overview || overview.runs.length === 0 ? (
+          <section class="auto-runs-empty">
+            <div class="auto-empty-mark"><ClockIcon size={22} /></div>
+            <h2>{uiText("暂无运行记录")}</h2>
+            <p>{uiText("定时任务按计划触发或手动运行后，每次执行结果都会保存在这里。")}</p>
+            <div class="auto-runs-empty-actions">
+              {overview && overview.automations.length > 0 ? (
+                <button type="button" class="ui-btn ui-btn-secondary" onClick={() => onNavigate("schedules")}>
+                  {uiText("查看任务列表")}
+                </button>
+              ) : (
+                <button type="button" class="ui-btn ui-btn-primary" disabled={busy} onClick={() => openForm()}>
+                  <PlusIcon size={14} />{uiText("新建任务")}
+                </button>
+              )}
+            </div>
+          </section>
         ) : (
           <div class="auto-runs-layout">
             <div class="auto-runs-sidebar">
-              {!overview || overview.runs.length === 0 ? (
-                <div class="wb-empty-note">{uiText("暂无运行记录。")}</div>
-              ) : (
-                overview.runs.map((run) => (
-                  <button
-                    key={run.runId}
-                    type="button"
-                    aria-current={selectedRun?.runId === run.runId ? "true" : undefined}
-                    class={`auto-run-row${selectedRun?.runId === run.runId ? " is-active" : ""}`}
-                    onClick={() => onNavigate("runs", run.runId)}
-                  >
-                    <div class="auto-run-row-top">
-                      <span class="auto-run-name">{run.automationName}</span>
-                      <span class={`auto-status-pill is-${run.status}`}>{statusLabel(run.status)}</span>
-                    </div>
-                    <div class="auto-run-row-meta">
-                      <span>{formatTime(run.startedAt)}</span>
-                      <span>{run.trigger === "manual" ? uiText("手动") : uiText("定时")}</span>
-                    </div>
-                  </button>
-                ))
-              )}
+              {overview.runs.map((run) => (
+                <button
+                  key={run.runId}
+                  type="button"
+                  aria-current={selectedRun?.runId === run.runId ? "true" : undefined}
+                  class={`auto-run-row${selectedRun?.runId === run.runId ? " is-active" : ""}`}
+                  onClick={() => onNavigate("runs", run.runId)}
+                >
+                  <div class="auto-run-row-top">
+                    <span class="auto-run-name">{run.automationName}</span>
+                    <span class={`auto-status-pill is-${run.status}`}>{statusLabel(run.status)}</span>
+                  </div>
+                  <div class="auto-run-row-meta">
+                    <span>{formatTime(run.startedAt)}</span>
+                    <span>{run.trigger === "manual" ? uiText("手动") : uiText("定时")}</span>
+                  </div>
+                </button>
+              ))}
             </div>
 
             <div class="auto-run-detail">
@@ -634,13 +647,13 @@ export function ScheduledTasks({
                       <SafeMarkdown text={selectedRun.reportMarkdown} />
                     </div>
                   ) : selectedRun.status === "running" ? (
-                    <div class="wb-empty-note">{uiText("任务正在后台运行，可以稍后回来查看结果。")}</div>
+                    <div class="auto-run-detail-empty">{uiText("任务正在后台运行，可以稍后回来查看结果。")}</div>
                   ) : (
-                    <div class="wb-empty-note">{uiText("本次运行没有结果。")}</div>
+                    <div class="auto-run-detail-empty">{uiText("本次运行没有结果。")}</div>
                   )}
                 </>
               ) : (
-                <div class="wb-empty-note">{uiText("选择一条运行记录查看结果。")}</div>
+                <div class="auto-run-detail-empty">{uiText("选择一条运行记录查看结果。")}</div>
               )}
             </div>
           </div>

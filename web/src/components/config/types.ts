@@ -3,6 +3,7 @@ import type { ConfigScope } from "@shared/types";
 export type ConfigPanelId =
   | "computer-use"
   | "appearance"
+  | "memory"
   | "service"
   | "images"
   | "models"
@@ -37,6 +38,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
     case "computer-use":
       return tab;
     case "appearance":
+    case "memory":
     case "models":
     case "images":
     case "providers":
@@ -86,6 +88,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     subtitle: "语言、配色主题、明暗模式与阅读字体",
     keywords: "appearance theme palette font language contrast motion density profile width 主题 字体 语言 外观 对比 动效 密度 方案 宽度",
     scopeMode: "browser"
+  },
+  {
+    id: "memory",
+    group: "studio",
+    label: "记忆",
+    subtitle: "跨会话记住你的偏好与项目背景，全部保存在本机",
+    keywords: "memory memories personalization preference notes summary 记忆 偏好 笔记 摘要 个性化",
+    scopeMode: "pi-global"
   },
   {
     id: "computer-use",

@@ -10,7 +10,15 @@ export const PERMISSION_COMMAND = "permission";
 export const PERMISSION_MODES = ["read-only", "ask-risky", "standard"];
 
 export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls"];
-export const READ_ONLY_META_TOOLS = ["ask_question", "plan_ready", "run_subagent", "run_subagents"];
+export const READ_ONLY_META_TOOLS = [
+  "ask_question",
+  "plan_ready",
+  "run_subagent",
+  "run_subagents",
+  "memory_list",
+  "memory_search",
+  "memory_read"
+];
 
 const READ_ONLY_ALLOWED_SET = new Set([...READ_ONLY_CORE_TOOLS, ...READ_ONLY_META_TOOLS]);
 const EXPLICIT_ACP_PROVIDERS = new Set(["qoder-acp", "antigravity-acp", "gemini-acp"]);

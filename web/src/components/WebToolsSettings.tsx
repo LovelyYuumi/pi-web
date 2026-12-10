@@ -77,9 +77,9 @@ export function WebToolsSettings() {
   };
 
   const statusLabel = status?.pending ? PENDING[status.pending]
-    : enabled ? "已启用公开网页搜索与抓取。"
+    : enabled ? "已默认启用公开网页搜索与抓取，可随时停用。"
     : status?.installed ? "已安装，当前已停用。"
-    : status ? "尚未安装" : "正在读取网页工具状态…";
+    : status ? "尚未启用" : "正在读取网页工具状态…";
   const error = requestError || (status?.error && uiText(ERRORS[status.error]));
 
   return (

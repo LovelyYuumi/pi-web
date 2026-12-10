@@ -2,6 +2,7 @@ import { useId, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../../lib/i18n";
 import {
   BarChartIcon,
+  BookOpenIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
   CloseIcon,
@@ -37,6 +38,8 @@ function panelIcon(id: ConfigPanelId) {
   switch (id) {
     case "appearance":
       return <PaletteIcon size={14} />;
+    case "memory":
+      return <BookOpenIcon size={14} />;
     case "computer-use":
       return <MonitorIcon size={14} />;
     case "service":

@@ -460,8 +460,8 @@ export const TurnItem = memo(function TurnItem({
                     setEditDraftText(turn.userMessage.text);
                     setEditingPrompt((prev) => !prev);
                   }}
-                  aria-label={uiText("编辑并重发")}
-                  data-tooltip={uiText("从此处分叉编辑并重发")}
+                  aria-label={uiText("修改并重新提问")}
+                  data-tooltip={uiText("修改并重新提问")}
                 >
                   <PencilIcon size={12} />
                 </button>
@@ -472,8 +472,8 @@ export const TurnItem = memo(function TurnItem({
                   class="turn-time-trigger"
                   disabled={sessionBusy || forkBusy}
                   onClick={() => onCheckpointRevertTurn(turn.id)}
-                  aria-label={uiText("原子回退至此轮之前")}
-                  data-tooltip={uiText("原子联合回退至此轮之前（同步回滚文件与对话叶节点）")}
+                  aria-label={uiText("撤回到这一步之前")}
+                  data-tooltip={uiText("撤回到这一步之前（同时还原代码和对话）")}
                 >
                   <UndoIcon size={12} />
                 </button>
@@ -489,8 +489,8 @@ export const TurnItem = memo(function TurnItem({
                       .catch(() => {})
                       .finally(() => setForkBusy(false));
                   }}
-                  aria-label={uiText("从此处分叉")}
-                  data-tooltip={uiText("从此轮新建分叉会话 (/fork)")}
+                  aria-label={uiText("从这里另开新对话")}
+                  data-tooltip={uiText("从这里另开新对话（保留原对话）")}
                 >
                   <GitBranchIcon size={12} />
                 </button>

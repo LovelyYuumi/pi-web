@@ -265,6 +265,94 @@ export interface SafeSessionStats {
   };
 }
 
+export interface ContextBreakdownSegment {
+  id: "system" | "tools" | "conversation" | "tool_outputs" | "thinking";
+  tokens: number;
+  count?: number;
+}
+
+export interface ContextBreakdownDetailItem {
+  name: string;
+  kind: "mcp" | "builtin" | "system" | "tool_output";
+  tokens: number;
+  count: number;
+}
+
+export interface SessionContextBreakdown {
+  reportedTokens: number | null;
+  contextWindow: number;
+  percent: number | null;
+  estimatedTotalTokens: number;
+  segments: ContextBreakdownSegment[];
+  systemParts: ContextBreakdownDetailItem[];
+  toolGroups: ContextBreakdownDetailItem[];
+  topToolOutputs: ContextBreakdownDetailItem[];
+  activeToolCount: number;
+  mcpServerCount: number;
+  compacted: boolean;
+  live: boolean;
+  updatedAt: number;
+}
+
+export interface HandoffGenerateResponse {
+  prompt: string;
+  suggestedTitle: string;
+  sourceSessionTitle?: string;
+  modelLabel?: string;
+  usedFallback?: boolean;
+}
+
+export interface MemorySettings {
+  useMemories: boolean;
+  generateMemories: boolean;
+  allowToolSessions: boolean;
+  /** Optional "provider/modelId" dedicated to background extraction & consolidation; empty uses default model. */
+  model?: string;
+  maxSummaries: number;
+  maxUnusedDays: number;
+}
+
+export interface MemoryNoteInfo {
+  filename: string;
+  relPath: string;
+  createdAt: number;
+  sizeBytes: number;
+  preview: string;
+}
+
+export interface MemoryRolloutSummaryInfo {
+  sessionId: string;
+  projectName: string;
+  slug: string;
+  summaryFile?: string;
+  generatedAt: number;
+  usageCount: number;
+  lastUsedAt?: number;
+  status: "succeeded" | "empty" | "skipped_tools" | "failed";
+  preview?: string;
+}
+
+export interface MemoryOverviewPayload {
+  settings: MemorySettings;
+  summaryMarkdown: string;
+  summaryUpdatedAt?: number;
+  summaryBytes: number;
+  summaryMaxBytes: number;
+  notes: MemoryNoteInfo[];
+  summaries: MemoryRolloutSummaryInfo[];
+  stats: {
+    totalTracked: number;
+    succeededCount: number;
+    skippedToolsCount: number;
+    failedCount: number;
+  };
+  running: boolean;
+  offline: boolean;
+  lastPhase1At?: number;
+  lastPhase2At?: number;
+  lastError?: string;
+}
+
 export type TurnStatus = "running" | "waiting_input" | "completed" | "interrupted" | "error";
 
 export interface TurnActivityPosition {
@@ -2014,4 +2102,40 @@ export interface AutomationsOverviewPayload {
   automations: AutomationDefinition[];
   runs: AutomationRunRecord[];
   activeRunCount: number;
+}
+
+export interface SideQuestionMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface SideQuestionResponse {
+  answer: string;
+  modelLabel?: string;
+}
+
+export interface SessionRecapResponse {
+  goal: string;
+  completed: string[];
+  openItems: string[];
+  nextStep: string;
+  turnCount: number;
+  modelLabel?: string;
+  usedFallback?: boolean;
+}
+
+export interface ProjectAgentsInitResponse {
+  projectName: string;
+  targetPath: string;
+  exists: boolean;
+  existingContent: string;
+  draft: string;
+  detectedFiles: string[];
+  modelLabel?: string;
+  usedFallback?: boolean;
+}
+
+export interface ProjectAgentsWriteResponse {
+  targetPath: string;
+  bytes: number;
 }

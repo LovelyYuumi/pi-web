@@ -14,6 +14,7 @@ import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
 import { ComputerControlsPanel } from "./ComputerControlsPanel";
 import { McpPanel } from "./McpPanel";
+import { MemoryPanel } from "./MemoryPanel";
 import { CustomEndpointsPanel, ModelsPanel, ProvidersPanel } from "./ModelAuthPanels";
 import { PackagesPanel } from "./PackagesPanel";
 import { PromptsPanel } from "./PromptsPanel";
@@ -355,6 +356,14 @@ export function ConfigWorkspace({
             ) : null}
 
             {activePanel === "usage" ? <UsagePanel active /> : null}
+
+            {activePanel === "memory" ? (
+              <MemoryPanel
+                active
+                availableModels={availableModels}
+                onNotify={notifyInSettings}
+              />
+            ) : null}
 
             {activePanel === "core" ? (
               <CoreSettingsPanel

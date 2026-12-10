@@ -207,7 +207,7 @@ export function ModelOnboardingStage({
         setAgents(res.agents);
         const readyAgent = res.agents.find((a) => a.setup?.phase === "ready" && a.models.length > 0);
         if (readyAgent) {
-          void triggerModelsReady(readyAgent.id === "antigravity" ? "Google Antigravity" : "Qoder");
+          void triggerModelsReady("Qoder");
           return;
         }
       } catch {
@@ -226,7 +226,7 @@ export function ModelOnboardingStage({
   const providerMap = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
   const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
-  const antigravityAgent = agentMap.get("antigravity");
+  const googleUltraProvider = providerMap.get("google-ai-ultra");
   const qoderAgent = agentMap.get("qoder");
 
   const handleMagpiePrimary = async () => {
@@ -270,7 +270,7 @@ export function ModelOnboardingStage({
       setAgents(res.agents);
       const updated = res.agents.find((a) => a.id === id);
       if (updated?.setup?.phase === "ready" && updated.models.length > 0) {
-        await triggerModelsReady(id === "antigravity" ? "Google Antigravity" : "Qoder");
+        await triggerModelsReady("Qoder");
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : uiText("接入第三方 Agent 失败"));
@@ -387,7 +387,7 @@ export function ModelOnboardingStage({
       {ptyUnavailable ? (
         <div class="onboard-notice" role="status">
           <span>
-            {uiText("当前环境未检测到交互终端后端（PTY），网页 OAuth 与内置 Key 登录暂不可用；你仍可直接接入 Google Antigravity、Qoder，或在下方添加自定义 OpenAI 兼容接口。")}
+            {uiText("当前环境未检测到交互终端后端（PTY），网页 OAuth 与内置 Key 登录暂不可用；你仍可直接接入 Qoder，或在下方添加自定义 OpenAI 兼容接口。")}
           </span>
         </div>
       ) : null}
@@ -427,34 +427,28 @@ export function ModelOnboardingStage({
           </div>
         </article>
 
-        {/* Card 2: Google Antigravity */}
-        <article class={`onboard-card${activeAgentId === "antigravity" ? " is-active" : ""}`}>
+        {/* Card 2: Google AI Ultra (Native Pi OAuth) */}
+        <article class={`onboard-card${loginFlow?.provider === "google-ai-ultra" ? " is-active" : ""}`}>
           <div class="onboard-card-top">
             <span class="onboard-card-icon" aria-hidden="true"><SparklesIcon size={15} /></span>
             <div class="onboard-card-meta">
               <div class="onboard-card-name-row">
-                <h2 class="onboard-card-name">Google Antigravity</h2>
-                {antigravityAgent?.setup?.phase === "ready" && antigravityAgent.models.length > 0 ? (
+                <h2 class="onboard-card-name">Google AI Ultra</h2>
+                {googleUltraProvider?.status === "ready" ? (
                   <span class="onboard-badge is-ready"><CheckIcon size={10} />{uiText("已连接")}</span>
-                ) : antigravityAgent?.extensionInstalled ? (
-                  <span class="onboard-badge is-detected">{uiText("组件已安装")}</span>
                 ) : null}
               </div>
-              <p class="onboard-card-desc">{uiText("用 Google 账号直接使用 Gemini 等可用额度模型")}</p>
+              <p class="onboard-card-desc">{uiText("官方原生登录 Google AI Ultra 订阅，直接使用 Gemini 4 等模型月度额度")}</p>
             </div>
           </div>
           <div class="onboard-card-foot">
             <button
               type="button"
               class="onboard-btn-secondary onboard-connect-btn"
-              disabled={agentRequesting || isAgentBusy(antigravityAgent)}
-              onClick={() => void connectThirdParty("antigravity")}
+              disabled={startingProvider !== null || ptyUnavailable}
+              onClick={() => void startOAuth("google-ai-ultra")}
             >
-              {isAgentBusy(antigravityAgent)
-                ? uiText("接入中…")
-                : antigravityAgent?.extensionInstalled && antigravityAgent?.cliInstalled !== false
-                  ? uiText("登录账号")
-                  : uiText("一键接入")}
+              {startingProvider === "google-ai-ultra" ? uiText("启动中…") : uiText("登录账号")}
             </button>
           </div>
         </article>
@@ -676,7 +670,7 @@ export function ModelOnboardingStage({
           aria-live="polite"
         >
           <div class="onboard-flow-head">
-            <strong>{activeAgentId === "antigravity" ? "Google Antigravity" : "Qoder"}</strong>
+            <strong>Qoder</strong>
             {activeAgentBusy ? (
               <button type="button" class="btn-ghost-sm" onClick={() => void cancelThirdParty(activeAgentId)}>
                 {uiText("取消")}

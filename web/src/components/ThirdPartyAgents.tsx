@@ -6,7 +6,7 @@ import type {
 } from "@shared/types";
 import { updateAcpPermissions } from "../lib/api";
 import { uiText } from "../lib/i18n";
-import { CheckIcon, ShieldIcon, SparklesIcon, TerminalIcon } from "./Icons";
+import { CheckIcon, ShieldIcon, TerminalIcon } from "./Icons";
 import { Select } from "./Select";
 import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, useAgentConnections } from "./AgentConnections";
 
@@ -89,7 +89,7 @@ export function ThirdPartyAgents({ onModelsReady, onOpenModels, active = true }:
           <span class="agent-setup-icon"><ShieldIcon size={18} /></span>
           <div class="agent-setup-identity">
             <h3 id="acp-universal-permissions" tabIndex={-1}>{uiText("通用 ACP 工具权限策略")}</h3>
-            <p>{uiText("统一适用于 Google Antigravity、Qoder 及后续新增的所有 ACP Agent；未单独覆写的 Agent 默认沿用此处策略。")}</p>
+            <p>{uiText("统一适用于 Qoder 及后续新增的所有 ACP Agent；未单独覆写的 Agent 默认沿用此处策略。")}</p>
           </div>
         </div>
         <div class="agent-setup-setting">
@@ -152,10 +152,10 @@ export function ThirdPartyAgents({ onModelsReady, onOpenModels, active = true }:
         return (
           <section class="settings-card agent-setup-card" key={agent.id} aria-labelledby={`agent-setup-${agent.id}`}>
             <div class="agent-setup-head">
-              <span class="agent-setup-icon">{agent.id === "antigravity" ? <SparklesIcon size={18} /> : <TerminalIcon size={18} />}</span>
+              <span class="agent-setup-icon"><TerminalIcon size={18} /></span>
               <div class="agent-setup-identity">
                 <h3 id={`agent-setup-${agent.id}`}>{name}</h3>
-                <p>{uiText(agent.id === "antigravity" ? "通过 Google 官方 ACP 使用账号可用的 Gemini 模型。" : "使用官方 Qoder CLI 和国际版账号 Credits。")}</p>
+                <p>{uiText("使用官方 Qoder CLI 和国际版账号 Credits。")}</p>
               </div>
             </div>
             <p class={`agent-setup-status${ready ? " is-ready" : ""}${agent.setup?.phase === "failed" ? " is-error" : ""}`} role="status">

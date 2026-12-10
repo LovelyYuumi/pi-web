@@ -5,7 +5,7 @@ import { fetchThirdPartyAgents, updateThirdPartyAgent } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import { RefreshIcon } from "./Icons";
 
-export const agentNames = { antigravity: "Google Antigravity", qoder: "Qoder 国际版" } as const;
+export const agentNames = { qoder: "Qoder 国际版" } as const;
 export function agentProviderId(agent: ThirdPartyAgentStatus): string {
   return agent.providerId ?? managedAcpProviders[agent.id];
 }

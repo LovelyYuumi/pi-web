@@ -11,7 +11,13 @@ import { readPackageVersion, runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
 import { setupLocalComputerControls } from "./pi/computer-controls.js";
-import { ensurePiBinary, getManagedPiBinaryPath, MANAGED_PI_VERSION } from "./pi/install.js";
+import {
+  ensurePiBinary,
+  exposeManagedPiOnPath,
+  getManagedPiBinaryPath,
+  isManagedPiBinaryPath,
+  MANAGED_PI_VERSION
+} from "./pi/install.js";
 import { openBrowserUrl } from "./platform/open-url.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
@@ -787,11 +793,15 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
   return 0;
 }
 
-function preparePi(stateDir: string, { piBin, offline, preferManaged }: ParsedCli) {
-  return ensurePiBinary(stateDir, {
+async function preparePi(stateDir: string, { piBin, offline, preferManaged }: ParsedCli) {
+  const info = await ensurePiBinary(stateDir, {
     piBin, offline, preferManaged,
     onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`)
   });
+  if (isManagedPiBinaryPath(info.path, stateDir)) {
+    exposeManagedPiOnPath(info.path, stateDir);
+  }
+  return info;
 }
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
@@ -852,10 +862,27 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return report.ok ? 0 : 1;
   }
   if (parsed.command === "setup") {
-    const pi = await preparePi(stateDir, parsed);
+    const pi = await ensurePiBinary(stateDir, {
+      piBin: parsed.piBin,
+      offline: parsed.offline,
+      preferManaged: parsed.preferManaged,
+      onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`)
+    });
+    const linkRes = isManagedPiBinaryPath(pi.path, stateDir)
+      ? exposeManagedPiOnPath(pi.path, stateDir)
+      : null;
     const controls = await setupLocalComputerControls(parsed.agentDirOverride);
     process.stdout.write(`浏览器操控：${controls.browserConflict ? "存在配置冲突" : controls.browserEnabled ? controls.browserChannel === "opencli" ? "OpenCLI 已启用，在常用浏览器中启用 Browser Bridge 即可连接" : "Playwright 已启用，连接时在所选浏览器中允许" : "已停用"}。Computer Use：${!controls.driverInstalled ? "缺少可选平台驱动，请用 npm install --include=optional 重新安装发行包" : controls.desktopEnabled ? "已启用，首次使用需授权" : "已停用"}。\n`);
     process.stdout.write(`Pi CLI v${pi.version} 已就绪（${pi.path}）。\n`);
+    if (linkRes?.status === "linked" || linkRes?.status === "updated") {
+      process.stdout.write(
+        linkRes.onPath
+          ? `已配置终端命令：可直接运行 \`pi\`（${linkRes.linkPath}）。\n`
+          : `已写入终端命令（${linkRes.linkPath}）；将 ${linkRes.binDir} 加入 PATH 后即可直接运行 \`pi\`。\n`
+      );
+    } else if (linkRes?.status === "unchanged" && linkRes.linkPath && linkRes.onPath) {
+      process.stdout.write(`终端命令 \`pi\` 已就绪（${linkRes.linkPath}）。\n`);
+    }
     if (pi.warning) {
       process.stdout.write(
         `${c.warn(`提示：${pi.warning}`)}\n` +

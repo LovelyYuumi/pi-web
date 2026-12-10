@@ -37,6 +37,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   openai: "OpenAI",
   "openai-codex": "OpenAI Codex",
   anthropic: "Anthropic",
+  "google-ai-ultra": "Google AI Ultra",
   google: "Google Gemini",
   "antigravity-acp": "Antigravity ACP",
   "qoder-acp": "Qoder ACP",

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Faithful Pi 1.8.0 RPC fake subprocess for deterministic automated testing.
+ * Faithful Pi 1.9.0 RPC fake subprocess for deterministic automated testing.
  * Implements strict LF-only JSONL framing, Pi v3 session persistence (deferred until
- * first user message, matching Pi 1.8.0), streaming deltas, tool execution events,
+ * first user message, matching Pi 1.9.0), streaming deltas, tool execution events,
  * extension UI dialogs, queue modes, /fast handled disposition, retries, and crash triggers.
  */
 import { execSync } from "node:child_process";
@@ -15,7 +15,7 @@ import { captureGitPreSnapshot, captureToolPreSnapshot } from "../../extensions/
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  process.stdout.write("1.8.0\n");
+  process.stdout.write("1.9.0\n");
   process.exit(0);
 }
 
@@ -43,29 +43,6 @@ function readFakeAuth() {
 function writeFakeAuth(map) {
   fs.mkdirSync(agentDir, { recursive: true });
   fs.writeFileSync(fakeAuthPath, JSON.stringify(map, null, 2), "utf8");
-}
-
-if (args.includes("install") && args.includes("npm:pi-antigravity-acp-provider@0.1.23")) {
-  const installDir = path.join(agentDir, "npm", "node_modules", "pi-antigravity-acp-provider");
-  fs.mkdirSync(installDir, { recursive: true });
-  fs.writeFileSync(path.join(installDir, "package.json"), "{}");
-  process.exit(0);
-}
-
-if (args.includes("--extension") && process.env.PI_STUDIO_SETUP_PROVIDER === "antigravity-acp") {
-  const recorded = readFakeAuth();
-  if (process.env.PI_STUDIO_SETUP_ACTION === "login") {
-    recorded["antigravity-acp"] = { status: "ready", authType: "oauth" };
-    writeFakeAuth(recorded);
-  }
-  const result = recorded["antigravity-acp"]?.status === "ready"
-    ? { status: "ready", models: [
-        { id: "gemini-fixture", name: "Mock Gemini", apiKey: "fixture-local-secret" },
-        { id: "claude-fixture", name: "Mock Claude" }
-      ] }
-    : { status: "sign_in_required" };
-  fs.writeSync(3, JSON.stringify({ type: "pi_studio_agent_setup", ...result, headers: { secret: "fixture-local-secret" } }) + "\n");
-  process.exit(0);
 }
 
 const authIdx = args.indexOf("auth");
@@ -120,7 +97,7 @@ if (authIdx !== -1) {
   if (sub === "login") {
     const prov = args[authIdx + 2] || "";
     if (prov === "__probe_providers__") {
-      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, openai-codex, antigravity-acp, anthropic, google, deepseek, openrouter, radius, google-vertex, huggingface, kimi-coding, xai, meta\n`);
+      process.stderr.write(`Unknown provider "${prov}".\nProviders: fake-anthropic, fake-openai, openai, openai-codex, google-ai-ultra, anthropic, google, deepseek, openrouter, radius, google-vertex, huggingface, kimi-coding, xai, meta\n`);
       process.exit(1);
     }
     if (args.includes("--api-key")) {
@@ -198,20 +175,6 @@ const models = [
     cost: { input: 0.5, output: 1.5, cacheRead: 0, cacheWrite: 0 }
   }
 ];
-
-if (readFakeAuth()["antigravity-acp"]?.exposeModels === true) {
-  models.push({
-    id: "gemini-4-hydrogen",
-    name: "Gemini 4 Hydrogen",
-    api: "google-antigravity-acp",
-    provider: "antigravity-acp",
-    reasoning: true,
-    input: ["text", "image"],
-    contextWindow: 500000,
-    maxTokens: 65536,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-  });
-}
 
 try {
   const modelsJsonPath = path.join(agentDir, "models.json");
@@ -1061,23 +1024,6 @@ async function handleCommand(cmd) {
     case "prompt": {
       const msg = String(cmd.message || "");
       if (msg.includes("[REJECT_PROMPT]")) return fail("fixture rejected the prompt");
-      if (msg === "/antigravity-acp quota") {
-        const fakeQuotaText =
-          process.env.FAKE_ANTIGRAVITY_QUOTA_TEXT ||
-          [
-            "Antigravity quota:",
-            "  Gemini Models: weekly 72% (resets 2026-12-08T09:08:00.000Z), 5h 49% (resets 2026-12-02T11:37:00.000Z)",
-            "  Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%"
-          ].join("\n");
-        out({
-          type: "extension_ui_request",
-          id: crypto.randomUUID(),
-          method: "notify",
-          message: fakeQuotaText,
-          notifyType: "info"
-        });
-        return ok({ disposition: "handled" });
-      }
       if (msg === "/fast" || msg.startsWith("/fast ")) {
         fastMode = !fastMode;
         out({

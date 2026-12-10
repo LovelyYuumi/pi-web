@@ -45,7 +45,7 @@ export interface StartServerOptions {
   getCurrentBuildId?: () => string;
   updateOverrides?: Pick<StudioUpdateOptions, "check" | "install">;
   quotaOverrides?: Partial<
-    Pick<ProviderQuotaManagerOptions, "httpRequest" | "runAntigravityQuota" | "codexHomeOverride">
+    Pick<ProviderQuotaManagerOptions, "httpRequest" | "codexHomeOverride">
   >;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
 }

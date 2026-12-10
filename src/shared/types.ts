@@ -49,6 +49,8 @@ export interface SafeModelInfo {
   id: string;
   name: string;
   provider: string;
+  label?: string;
+  rank?: number;
   reasoning: boolean;
   thinkingLevels?: ThinkingLevel[];
   supportsPiToolGuard?: boolean;
@@ -159,6 +161,8 @@ export interface RawPiModel {
   name?: string;
   provider: string;
   api?: string;
+  label?: string;
+  rank?: number;
   reasoning?: boolean;
   thinkingLevelMap?: Record<string, string | null>;
   input?: Array<string>;
@@ -180,10 +184,20 @@ export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeMod
     if (model.input.includes("image")) inputs.push("image");
   }
   if (inputs.length === 0) inputs.push("text");
+  const cleanLabel =
+    typeof model.label === "string" && model.label.trim()
+      ? model.label.trim().slice(0, 120)
+      : undefined;
+  const cleanRank =
+    typeof model.rank === "number" && Number.isFinite(model.rank)
+      ? model.rank
+      : undefined;
   return {
     id: String(model.id),
     name: String(model.name || model.id),
     provider: String(model.provider),
+    ...(cleanLabel ? { label: cleanLabel } : {}),
+    ...(cleanRank !== undefined ? { rank: cleanRank } : {}),
     supportsPiToolGuard: supportsPiToolGuard(String(model.provider), model.api),
     reasoning: Boolean(model.reasoning),
     ...(model.reasoning ? {
@@ -204,6 +218,14 @@ export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeMod
         }
       : undefined
   };
+}
+
+/** Sort models within a provider using Pi 1.9+ `rank` (ascending, unranked last), then by display name. */
+export function compareModelsByRank(a: Pick<SafeModelInfo, "name" | "id" | "rank">, b: Pick<SafeModelInfo, "name" | "id" | "rank">): number {
+  const ra = typeof a.rank === "number" && Number.isFinite(a.rank) ? a.rank : Number.POSITIVE_INFINITY;
+  const rb = typeof b.rank === "number" && Number.isFinite(b.rank) ? b.rank : Number.POSITIVE_INFINITY;
+  if (ra !== rb) return ra - rb;
+  return (a.name || a.id).localeCompare(b.name || b.id);
 }
 
 export interface SafeCommandInfo {

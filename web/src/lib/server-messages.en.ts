@@ -288,5 +288,6 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "已卸载 Magpie 并清理 Pi Studio 中的相关配置。": "Uninstalled Magpie and cleaned up Pi Studio configuration.",
   "未检测到已安装的 Magpie，请先点击一键下载安装。": "Magpie is not installed yet. Click Download & install Magpie first.",
   "已尝试启动 Magpie，请稍候点击重新检测。": "Starting Magpie — click Re-check in a moment.",
-  "已打开 Magpie 应用。": "Opened Magpie."
+  "已打开 Magpie 应用。": "Opened Magpie.",
+  "Google Gemini 使用 API Key；Google AI Ultra 订阅请选择 Google AI Ultra（google-ai-ultra）账号登录。": "Google Gemini uses an API key. For a Google AI Ultra subscription, sign in with Google AI Ultra (google-ai-ultra)."
 };

@@ -21,6 +21,7 @@ const execFileAsync = promisify(execFile);
 const FALLBACK_BUILTIN_PROVIDERS = [
   "openai",
   "anthropic",
+  "google-ai-ultra",
   "google",
   "deepseek",
   "openrouter",
@@ -65,6 +66,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   openai: "OpenAI",
   "openai-codex": "OpenAI Codex",
   anthropic: "Anthropic (Claude)",
+  "google-ai-ultra": "Google AI Ultra",
   google: "Google Gemini",
   "google-vertex": "Google Vertex AI",
   deepseek: "DeepSeek",
@@ -85,7 +87,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   "qwen-token-plan-cn": "Qwen Token Plan Team (CN)",
   "qwen-token-plan-individual": "Qwen Token Plan Individual",
   "qwen-token-plan-individual-cn": "Qwen Token Plan Individual (CN)",
-  "antigravity-acp": "Google Antigravity (ACP)",
   "qoder-acp": "Qoder",
   zai: "ZAI Coding Plan",
   "zai-coding-cn": "ZAI Coding Plan (CN)",
@@ -109,6 +110,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 const OAUTH_CAPABLE_PROVIDERS = new Set([
   "openai",
   "openai-codex",
+  "google-ai-ultra",
   "anthropic",
   "github-copilot",
   "radius",
@@ -119,18 +121,19 @@ const OAUTH_CAPABLE_PROVIDERS = new Set([
 ]);
 
 // Pi selects a different login method for these providers with --no-browser.
-const BROWSER_FIRST_PROVIDERS = new Set(["openai-codex", "anthropic", "radius"]);
-const ACCOUNT_ONLY_PROVIDERS = new Set(["openai-codex"]);
+const BROWSER_FIRST_PROVIDERS = new Set(["openai-codex", "google-ai-ultra", "anthropic", "radius"]);
+const ACCOUNT_ONLY_PROVIDERS = new Set(["openai-codex", "google-ai-ultra"]);
 
 const POPULAR_PRIORITY = new Map(
   [
+    "openai-codex",
+    "google-ai-ultra",
     "openai",
     "anthropic",
     "google",
     "deepseek",
     "openrouter",
     "github-copilot",
-    "openai-codex",
     "radius",
     "qwen-token-plan-individual-cn",
     "qwen-token-plan-individual",
@@ -535,7 +538,7 @@ export class ProviderAuthManager {
       const modelCount = modelCounts.get(id) ?? (custom ? custom.models.length : 0);
 
       // Custom providers in models.json, env-backed providers, and extension-registered providers
-      // (e.g. antigravity-acp, which may appear in Pi CLI probe output while `pi auth check` says
+      // (e.g. qoder-acp, which may appear in Pi CLI probe output while `pi auth check` says
       // `not_ready`) expose active models in get_available_models.
       const isRuntimeAvailable = !custom && modelCount > 0;
       const effectiveStatus: ProviderStatusInfo["status"] =
@@ -680,7 +683,7 @@ export class ProviderAuthManager {
     opts: { autoOpenBrowser?: boolean } = {}
   ): ProviderLoginFlowState {
     const cleanId = assertProviderId(providerId);
-    if (cleanId === "google") throw new Error("Google Gemini 使用 API Key。请在 Provider 认证页连接 Google Antigravity (ACP) 账号。");
+    if (cleanId === "google") throw new Error("Google Gemini 使用 API Key；Google AI Ultra 订阅请选择 Google AI Ultra（google-ai-ultra）账号登录。");
     if (managedAcpProviderIds.has(cleanId)) throw new Error("请在 Provider 认证页通过 ACP 连接账号。");
     if (!OAUTH_CAPABLE_PROVIDERS.has(cleanId)) throw new Error("此 Provider 不支持账号登录。");
     this.cancelAll();

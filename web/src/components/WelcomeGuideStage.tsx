@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
+import { compareModelsByRank } from "@shared/types";
 import type {
   ComputerControlsStatus,
   DriverRevealResult,
@@ -32,7 +33,6 @@ import type {
   WelcomeGuideStepId,
   WelcomeWizardStep
 } from "../lib/welcome-guide";
-import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, useAgentConnections } from "./AgentConnections";
 import {
   BookOpenIcon,
   CheckIcon,
@@ -43,7 +43,6 @@ import {
   GlobeIcon,
   KeyIcon,
   MonitorIcon,
-  PlugIcon,
   RefreshIcon,
   SearchIcon,
   SparklesIcon,
@@ -214,11 +213,6 @@ export function WelcomeGuideStage({
     }
   }, []);
 
-  const acpConnection = useAgentConnections(() => {
-    onMarkStep("models");
-    void refreshEverything();
-  }, step === 2 && method === "acp");
-
   const loadComputerControls = useCallback(async () => {
     try {
       const next = await apiFetch<ComputerControlsStatus>("/api/computer-controls");
@@ -356,7 +350,7 @@ export function WelcomeGuideStage({
     if (step === 2) {
       if (method === "magpie") {
         void loadMagpie();
-      } else if (method === "oauth" || method === "apikey" || method === "acp") {
+      } else if (method === "oauth" || method === "apikey") {
         void loadProvidersList(false);
       }
     } else if (step === 3 || step === 4) {
@@ -661,11 +655,18 @@ export function WelcomeGuideStage({
 
   const filteredStep3Models = useMemo(() => {
     const q = modelSearch.trim().toLowerCase();
-    return effectiveModels.filter((m) => {
-      if (modelProviderFilter !== "all" && m.provider !== modelProviderFilter) return false;
-      if (!q) return true;
-      return m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.provider.toLowerCase().includes(q);
-    });
+    return effectiveModels
+      .filter((m) => {
+        if (modelProviderFilter !== "all" && m.provider !== modelProviderFilter) return false;
+        if (!q) return true;
+        return (
+          m.name.toLowerCase().includes(q) ||
+          m.id.toLowerCase().includes(q) ||
+          m.provider.toLowerCase().includes(q) ||
+          (m.label ? m.label.toLowerCase().includes(q) : false)
+        );
+      })
+      .sort(compareModelsByRank);
   }, [effectiveModels, modelSearch, modelProviderFilter]);
 
   const toggleFavoriteModel = (m: SafeModelInfo) => {
@@ -689,10 +690,19 @@ export function WelcomeGuideStage({
     });
   };
 
-  const oauthProviders = useMemo(
-    () => providers.filter((p) => p.supportsOAuth && p.id !== "antigravity-acp" && p.id !== "qoder-acp").slice(0, 6),
-    [providers]
-  );
+  const oauthProviders = useMemo(() => {
+    const priority = new Map([
+      ["google-ai-ultra", 0],
+      ["openai-codex", 1],
+      ["anthropic", 2],
+      ["openai", 3],
+      ["github-copilot", 4]
+    ]);
+    return providers
+      .filter((p) => p.supportsOAuth && p.id !== "qoder-acp")
+      .sort((a, b) => (priority.get(a.id) ?? 99) - (priority.get(b.id) ?? 99))
+      .slice(0, 6);
+  }, [providers]);
 
   const keyPreset = QUICK_API_KEY_PRESETS.find((p) => p.id === selectedKeyProvider) ?? QUICK_API_KEY_PRESETS[0]!;
 
@@ -800,36 +810,24 @@ export function WelcomeGuideStage({
               <button
                 type="button"
                 class="wg-choice-card"
+                onClick={() => onChangeStep(2, "oauth")}
+              >
+                <span class="wg-choice-icon"><KeyIcon size={16} /></span>
+                <span class="wg-choice-text">
+                  <strong>{uiText("订阅账号一键登录")}</strong>
+                  <span>{uiText("Google AI Ultra、OpenAI Codex、Claude、Copilot 等原生授权")}</span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                class="wg-choice-card"
                 onClick={() => onChangeStep(2, "magpie")}
               >
                 <span class="wg-choice-icon"><SparklesIcon size={16} /></span>
                 <span class="wg-choice-text">
                   <strong>{uiText("Qoder 订阅直连")}</strong>
-                  <span>{uiText("自动安装 Magpie 并一键登录")}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="wg-choice-card"
-                onClick={() => onChangeStep(2, "acp")}
-              >
-                <span class="wg-choice-icon"><PlugIcon size={16} /></span>
-                <span class="wg-choice-text">
-                  <strong>Google Antigravity</strong>
-                  <span>{uiText("Google 账号安全授权 Gemini")}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="wg-choice-card"
-                onClick={() => onChangeStep(2, "oauth")}
-              >
-                <span class="wg-choice-icon"><KeyIcon size={16} /></span>
-                <span class="wg-choice-text">
-                  <strong>{uiText("账号一键登录")}</strong>
-                  <span>{uiText("OpenAI、Claude、Copilot 等")}</span>
+                  <span>{uiText("自动安装 Magpie 网关并一键登录 Qoder")}</span>
                 </span>
               </button>
 
@@ -841,7 +839,7 @@ export function WelcomeGuideStage({
                 <span class="wg-choice-icon"><KeyIcon size={16} /></span>
                 <span class="wg-choice-text">
                   <strong>API Key</strong>
-                  <span>{uiText("DeepSeek、OpenAI、Gemini 等")}</span>
+                  <span>{uiText("DeepSeek、OpenAI、Google Gemini、智谱 GLM 等")}</span>
                 </span>
               </button>
             </div>
@@ -1091,53 +1089,11 @@ export function WelcomeGuideStage({
                   )}
                 </div>
               </>
-            ) : method === "acp" ? (
-              <>
-                <div class="wg-hero">
-                  <h1 class="wg-title">Google Antigravity</h1>
-                  <p class="wg-sub">{uiText("点击下方按钮自动安装插件并完成 Google 账号授权。")}</p>
-                </div>
-                <div class="wg-focus-box">
-                  {acpConnection.agents.length === 0 ? (
-                    <div class="wg-center-note">{uiText("检测中…")}</div>
-                  ) : (
-                    <div class="wg-acp-stack">
-                      {acpConnection.agents
-                        .filter((a) => a.id === "antigravity")
-                        .map((agent) => {
-                          const id = agentProviderId(agent);
-                          const provider = providers.find((p) => p.id === id);
-                          const installed = agent.extensionInstalled && agent.cliInstalled !== false;
-                          const ready =
-                            installed &&
-                            (agent.setup
-                              ? agent.setup.phase === "ready" && agent.models.length > 0
-                              : provider?.status === "ready" && provider.modelCount > 0);
-                          const modelCount = agent.models.length || provider?.modelCount || 0;
-                          return (
-                            <div key={agent.id} class="wg-single-action">
-                              <span class="wg-center-note">
-                                {ready ? uiText("✓ 已连接 · {0} 个 Gemini 模型", modelCount) : uiText(agentStatusText(agent))}
-                              </span>
-                              <AgentConnectionActions
-                                agent={agent}
-                                connection={acpConnection}
-                                ready={ready}
-                                onOpenModels={() => onChangeStep(3)}
-                                className="wg-btn-row"
-                              />
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
-                </div>
-              </>
             ) : method === "oauth" ? (
               <>
                 <div class="wg-hero">
-                  <h1 class="wg-title">{uiText("账号一键登录")}</h1>
-                  <p class="wg-sub">{uiText("点选你的账号，在浏览器完成授权即可。")}</p>
+                  <h1 class="wg-title">{uiText("订阅账号一键登录")}</h1>
+                  <p class="wg-sub">{uiText("点选你的账号（如 Google AI Ultra 或 OpenAI Codex），在浏览器完成官方授权即可。")}</p>
                 </div>
                 <div class="wg-focus-box">
                   {loginFlow ? (
@@ -1412,7 +1368,9 @@ export function WelcomeGuideStage({
                           <input type="checkbox" checked={checked} onChange={() => toggleFavoriteModel(m)} />
                           <span class="wg-model-tile-text">
                             <span class="wg-model-tile-name" title={m.name}>{m.name}</span>
-                            <span class="wg-model-tile-prov">{m.provider}</span>
+                            <span class="wg-model-tile-prov">
+                              {m.label ? `${m.provider} · ${m.label}` : m.provider}
+                            </span>
                           </span>
                         </label>
                         <button

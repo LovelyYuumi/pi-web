@@ -173,7 +173,7 @@ export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermi
       </ConfigBlock>;
     })}
     <ConfigBlock icon={ShieldIcon} title={uiText("ACP 工具审批")}
-      description={uiText("Qoder、Antigravity 的工具审批可独立设置。为已接入的 ACP 工具选择「全部自动放行」。")}
+      description={uiText("Qoder 等 ACP Agent 的工具审批可独立设置，或选择「全部自动放行」。")}
       actions={<button type="button" class="btn-secondary" onClick={onOpenAcpPermissions}>
         {uiText("打开 ACP 权限设置")}
       </button>} />

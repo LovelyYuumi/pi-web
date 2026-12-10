@@ -39,7 +39,6 @@ describe("GET /api/providers/quotas integration", () => {
       JSON.stringify({
         "fake-anthropic": { status: "ready", authType: "oauth" },
         "fake-openai": { status: "ready", authType: "api_key" },
-        "antigravity-acp": { status: "not_ready", exposeModels: true },
         "openai-codex": { status: "ready", authType: "oauth", accountId: "acct-codex-999" },
         deepseek: { status: "ready", authType: "api_key", apiKey: secretApiKey }
       })
@@ -128,21 +127,13 @@ describe("GET /api/providers/quotas integration", () => {
     expect(codex.plan).toBe("pro");
     expect(codex.minRemainingPercent).toBe(30);
     expect(codex.windows).toHaveLength(2);
-
-    const antigravity = payload.live.find((e) => e.providerId === "antigravity-acp")!;
-    expect(antigravity.status).toBe("ok");
-    expect(antigravity.minRemainingPercent).toBe(49);
-    expect(antigravity.primaryRemainingPercent).toBe(72);
-    expect(antigravity.primaryWindowLabel).toBe("Gemini · 周额度");
-    expect(antigravity.windows).toHaveLength(4);
-    expect(payload.headerBadges?.slice(0, 2).map((b) => b.remainingPercent)).toEqual([30, 72]);
+    expect(payload.headerBadges?.slice(0, 1).map((b) => b.remainingPercent)).toEqual([30]);
 
     const ds = payload.live.find((e) => e.providerId === "deepseek")!;
     expect(ds.balanceText).toBe("余额 ¥42.50");
 
     expect(payload.live.map((e) => e.providerId)).toEqual([
       "openai-codex",
-      "antigravity-acp",
       "deepseek"
     ]);
 

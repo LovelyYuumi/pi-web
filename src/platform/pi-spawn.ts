@@ -33,6 +33,27 @@ export function clearPiSpawnCache(): void {
   invocationCache.clear();
 }
 
+/** Marker embedded in Windows shims created by Pi Studio's managed Pi linker. */
+export const MANAGED_PI_SHIM_MARKER = "pi-studio-managed-pi";
+
+/**
+ * Parse a Pi Studio managed Windows `.cmd` shim and return the target `.exe` binary it launches.
+ * Lets Pi Studio spawn the managed `pi.exe` directly with `shell: false` instead of `cmd.exe`.
+ */
+export function parseManagedExeCmdShim(cmdFilePath: string, content?: string): string | null {
+  let text = content;
+  if (text === undefined) {
+    try {
+      text = readFileSync(cmdFilePath, "utf8");
+    } catch {
+      return null;
+    }
+  }
+  if (!text.includes(MANAGED_PI_SHIM_MARKER)) return null;
+  const match = /^"([^"\r\n]+?\.exe)"\s+%\*\s*$/im.exec(text);
+  return match ? match[1]! : null;
+}
+
 /**
  * Parse an npm-generated `.cmd` shim and return the JavaScript entry it launches.
  * Handles the usual `"%dp0%\node_modules\pkg\bin\cli.js"` / `"%~dp0\..."` forms.
@@ -169,16 +190,22 @@ export function resolvePiInvocation(
 
     const targetExt = path.extname(target).toLowerCase();
     if (targetExt === ".cmd" || targetExt === ".bat") {
-      const entry = parseShim(target);
-      if (entry && exists(entry)) {
-        file = execPath;
-        prefixArgs = [entry];
-        resolvedBinaryPath = target;
+      const managedExe = !deps.parseShim ? parseManagedExeCmdShim(target) : null;
+      if (managedExe && exists(managedExe)) {
+        file = managedExe;
+        resolvedBinaryPath = managedExe;
       } else {
-        const comspec = deps.comspec ?? process.env.COMSPEC ?? "cmd.exe";
-        file = comspec;
-        prefixArgs = ["/d", "/s", "/c", target];
-        resolvedBinaryPath = target;
+        const entry = parseShim(target);
+        if (entry && exists(entry)) {
+          file = execPath;
+          prefixArgs = [entry];
+          resolvedBinaryPath = target;
+        } else {
+          const comspec = deps.comspec ?? process.env.COMSPEC ?? "cmd.exe";
+          file = comspec;
+          prefixArgs = ["/d", "/s", "/c", target];
+          resolvedBinaryPath = target;
+        }
       }
     } else {
       file = target;

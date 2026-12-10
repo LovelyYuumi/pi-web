@@ -124,7 +124,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "models",
     label: "Provider 认证",
     subtitle: "管理 ACP 与 OAuth 账号、API Key 和实时额度",
-    keywords: "auth oauth acp antigravity qoder google gemini api key login logout quota 认证 登录 额度",
+    keywords: "auth oauth acp google-ai-ultra qoder google gemini api key login logout quota 认证 登录 额度",
     scopeMode: "pi-global"
   },
   {
@@ -172,7 +172,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "ecosystem",
     label: "包与扩展",
     subtitle: "安装/更新 Pi 包、开关 builtin:*、筛选资源并配置第三方 Agent",
-    keywords: "packages npm git builtin codemode tool-search third-party agents Qoder Antigravity ACP 第三方 Agent 扩展 包",
+    keywords: "packages npm git builtin codemode tool-search third-party agents Qoder ACP 第三方 Agent 扩展 包",
     scopeMode: "dual-scope"
   },
   {

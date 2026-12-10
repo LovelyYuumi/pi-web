@@ -45,33 +45,24 @@ async function serverFor(offline: boolean) {
   return { server, cookie, request, list };
 }
 
-it("installs the known Antigravity package and publishes only the safe model projection", async () => {
+it("enforces auth and CSRF on /api/agents and exposes managed Qoder ACP status", async () => {
   const { server, cookie, request, list } = await serverFor(false);
   expect((await fetch(`${server.url}/api/agents`)).status).toBe(401);
-  const rejected = await fetch(`${server.url}/api/agents/antigravity/connect`, {
+  const rejected = await fetch(`${server.url}/api/agents/qoder/connect`, {
     method: "POST",
     headers: { Origin: server.url, Cookie: cookie }
   });
   expect(rejected.status).toBe(403);
   expect((await request("/external/connect", "POST")).status).toBe(404);
+  expect((await request("/antigravity/connect", "POST")).status).toBe(404);
   expect(await list()).toEqual([
-    expect.objectContaining({ id: "antigravity", providerId: "antigravity-acp", extensionInstalled: false, models: [] }),
     expect.objectContaining({ id: "qoder", providerId: "qoder-acp", extensionInstalled: false, models: [] })
   ]);
-  expect((await request("/antigravity/connect", "POST")).status).toBe(202);
-  expect((await request("/qoder/check", "POST")).status).toBe(409);
-  await vi.waitFor(async () => {
-    expect((await list())[0]).toMatchObject({
-      extensionInstalled: true,
-      setup: { phase: "ready" },
-      models: [{ id: "gemini-fixture", name: "Mock Gemini" }]
-    });
-  }, { timeout: 5_000 });
 });
 
 it("refuses a setup that would install components or sign in from offline mode", async () => {
   const { request, list } = await serverFor(true);
-  expect((await request("/antigravity/connect", "POST")).status).toBe(202);
+  expect((await request("/qoder/connect", "POST")).status).toBe(202);
   await vi.waitFor(async () => {
     expect((await list())[0]).toMatchObject({
       extensionInstalled: false,
@@ -84,7 +75,6 @@ it("reads and updates universal ACP permission policy and per-provider overrides
   const { server, cookie, list } = await serverFor(false);
   const initialAgents = await list();
   expect(initialAgents.find((a) => a.id === "qoder")?.permissionMode).toBe("default");
-  expect(initialAgents.find((a) => a.id === "antigravity")?.effectiveAcpPermissionMode).toBe("ask");
 
   const missingCsrf = await fetch(`${server.url}/api/agents/acp-permissions`, {
     method: "PUT",
@@ -115,7 +105,7 @@ it("reads and updates universal ACP permission policy and per-provider overrides
   });
   expect(badMode.status).toBe(400);
 
-  // Set universal default -> cascades to both Qoder and Antigravity
+  // Set universal default -> cascades to Qoder ACP
   const universalOk = await fetch(`${server.url}/api/agents/acp-permissions`, {
     method: "PUT",
     headers: authHeaders,
@@ -128,7 +118,6 @@ it("reads and updates universal ACP permission policy and per-provider overrides
   };
   expect(universalBody.acpPermissions.defaultMode).toBe("allow_all");
   expect(universalBody.agents.find((a) => a.id === "qoder")?.permissionMode).toBe("bypass_permissions");
-  expect(universalBody.agents.find((a) => a.id === "antigravity")?.effectiveAcpPermissionMode).toBe("allow_all");
 
   // Override an arbitrary future ACP agent & reset back to inherit
   const futureOk = await fetch(`${server.url}/api/agents/acp-permissions`, {

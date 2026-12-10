@@ -1,32 +1,44 @@
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
+  accessSync,
+  constants as fsConstants,
   createReadStream,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
   rmSync,
-  statSync
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync
 } from "node:fs";
 import https from "node:https";
-import { join } from "node:path";
+import os from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { clearPiSpawnCache, MANAGED_PI_SHIM_MARKER, resolveCommandOnPath } from "../platform/pi-spawn.js";
 import { renameAtomicWithRetry, withStartupLock } from "../server/state-files.js";
 import { PiBinaryNotFoundError, resolvePiBinary, type PiBinaryInfo } from "./discovery.js";
 import { createHttpsProxyAgent, resolveOutboundProxyUrl, resolveProxyEnvForChild } from "./net-proxy.js";
-import { runSetupProcess } from "./setup-process.js";
+import { npmCommand, runSetupProcess } from "./setup-process.js";
 
-// Official Pi GitHub Release assets (v1.8.0, SHA256SUMS). Pin the archive as well as the version.
-// For each stable Pi release, update VERSION and verify every digest against the official SHA256SUMS.
-export const MANAGED_PI_VERSION = "1.8.0";
+// Official Pi GitHub Release assets (v1.9.0, SHA256SUMS). Pin the archive as well as the version.
+// Sync with `npm run sync:pi-baseline -- <version>` and verify every digest against official SHA256SUMS.
+export const MANAGED_PI_VERSION = "1.9.0";
 const VERSION = MANAGED_PI_VERSION;
 export const MANAGED_PI_SHA256: Record<string, string> = {
-  "darwin-arm64": "d5e34f47eea56ec0aad6ef1a3bebb7256dc33392cae5b642f51a35a8443604c4",
-  "darwin-x64": "54f3bfabcac202c0787aa80e5948798e4d35afeed8e492dab8e11e1cad21eccb",
-  "linux-arm64": "028f26cc2d025091b994193660d5dc08ad50a71b4ec14928661ae3c9ab6e2f9e",
-  "linux-x64": "acb943e33e71fe6f4db786f869724d3f43fa20dccac5d6b6b7e0d7461831a2f0",
-  "windows-arm64": "d7360bf2c005df7c263385b7de5673f3cdc0cf3ec82aa4f19715f3ab8631f44c",
-  "windows-x64": "0281e77aa0f6f0c7d7dbdc06dd1506595641fc33668bade8ab5e319d686ed879"
+  "darwin-arm64": "44f7e12c56ab2e444014dfc1ac5356be074f035d581da2b308514216aa2d38b9",
+  "darwin-x64": "e19cb8c6e05d7278af059d715027355962b886bea9d56b5f828a77d8df7a04b5",
+  "linux-arm64": "e3608e828dacdfaf0e02f5fece102ce71a11659027f2c8c902818684de1e27ad",
+  "linux-x64": "fd0226bf0c1d11de33d7915d61fabc06f06c0549e9a5f2d4d936636a0293e842",
+  "windows-arm64": "39c51be9ae742426c2d454192d16bb6cb7d89c1fe82367e80ffd33fc57f1209c",
+  "windows-x64": "932913987c410707e6c9f6aed63492d5ef12415ff1a07507f4d8bb913d500d2e"
 };
 const SHA256 = MANAGED_PI_SHA256;
 
@@ -189,8 +201,8 @@ export async function ensurePiBinary(
 
   try {
     const resolved = resolvePiBinary(options.piBin);
-    // If the PATH Pi binary is older than the baseline (e.g., 1.7.0) and a managed 1.8.0
-    // binary has already been installed by the user, prefer the managed 1.8.0 binary automatically.
+    // If the PATH Pi binary is older than the baseline and a managed baseline
+    // binary has already been installed by the user, prefer the managed binary automatically.
     if (!hasExplicit && resolved.warning) {
       const managedPath = getManagedPiBinaryPath(stateDir);
       if (existsSync(managedPath)) {
@@ -200,6 +212,13 @@ export async function ensurePiBinary(
         } catch {
           // Fall back to resolved PATH binary if managed binary fails verification
         }
+      } else if (!options.offline && canInstallManagedPi() && isManagedPiLinkOrShim(resolved.path, stateDir, process.platform)) {
+        // The `pi` on PATH is an older Pi Studio managed symlink/shim; upgrade it to the new baseline.
+        try {
+          return await installManagedPiBinary(stateDir, options);
+        } catch {
+          // Fall back to the existing managed binary if download fails
+        }
       }
     }
     return resolved;
@@ -208,4 +227,343 @@ export async function ensurePiBinary(
   }
 
   return installManagedPiBinary(stateDir, options);
+}
+
+export interface ExposeManagedPiResult {
+  status: "linked" | "updated" | "unchanged" | "skipped_existing" | "skipped_not_managed" | "no_writable_dir" | "error";
+  linkPath?: string;
+  binDir?: string;
+  existingPath?: string;
+  onPath?: boolean;
+  error?: string;
+}
+
+export interface ExposeManagedPiOptions {
+  platform?: NodeJS.Platform;
+  /** Override PATH entries (primarily for unit tests). */
+  pathEntries?: string[];
+  /** Override candidate target bin directory (primarily for unit tests). */
+  binDirOverride?: string;
+  /** Override existing `pi` binary resolution on PATH (primarily for unit tests). */
+  existingPiPath?: string | null;
+  /** Override `piw` binary resolution on PATH (primarily for unit tests). */
+  piwPath?: string | null;
+  /** Override `npm prefix -g` resolution (primarily for unit tests). */
+  npmPrefix?: string | null;
+}
+
+function normalizeDirForCompare(dirPath: string, platform: NodeJS.Platform): string {
+  const resolved = resolve(dirPath).replace(/\\/g, "/").replace(/\/+$/, "");
+  return platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isInsideToolsPiDir(candidatePath: string, stateDir: string, platform: NodeJS.Platform): boolean {
+  const norm = normalizeDirForCompare(candidatePath, platform);
+  const roots = new Set<string>([
+    normalizeDirForCompare(join(stateDir, "tools", "pi"), platform),
+    normalizeDirForCompare(join(os.homedir(), ".pi", "studio", "tools", "pi"), platform),
+    normalizeDirForCompare(join(os.homedir(), ".pi-web", "tools", "pi"), platform)
+  ]);
+  for (const root of roots) {
+    if (norm === root || norm.startsWith(`${root}/`)) return true;
+  }
+  return false;
+}
+
+/** Returns true when `binaryPath` resolves inside `<stateDir>/tools/pi/`. */
+export function isManagedPiBinaryPath(
+  binaryPath: string,
+  stateDir: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (!binaryPath.trim()) return false;
+  return isInsideToolsPiDir(binaryPath, stateDir, platform);
+}
+
+function isManagedPiLinkOrShim(linkPath: string, stateDir: string, platform: NodeJS.Platform): boolean {
+  try {
+    const stat = lstatSync(linkPath);
+    if (stat.isSymbolicLink()) {
+      const rawTarget = readlinkSync(linkPath);
+      const resolvedTarget = resolve(dirname(linkPath), rawTarget);
+      return isInsideToolsPiDir(resolvedTarget, stateDir, platform);
+    }
+    if (stat.isFile() && stat.size <= 4096) {
+      const text = readFileSync(linkPath, "utf8");
+      return text.includes(MANAGED_PI_SHIM_MARKER);
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+function isWritableDir(dirPath: string): boolean {
+  try {
+    if (!statSync(dirPath).isDirectory()) return false;
+    accessSync(dirPath, fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readNpmGlobalPrefix(): string | null {
+  try {
+    const npmCmd = npmCommand(["prefix", "-g"]);
+    const res = spawnSync(npmCmd.file, npmCmd.args, {
+      encoding: "utf8",
+      shell: false,
+      timeout: 3000,
+      windowsHide: true
+    });
+    if (res.status === 0) {
+      const out = (res.stdout || "").trim();
+      if (out) return out;
+    }
+  } catch {
+    // Ignore when npm is unavailable
+  }
+  return null;
+}
+
+function toPosixShellPath(winPath: string): string {
+  const normalized = winPath.replace(/\\/g, "/");
+  const driveMatch = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+  if (driveMatch) {
+    return `/${driveMatch[1]!.toLowerCase()}/${driveMatch[2]!}`;
+  }
+  return normalized;
+}
+
+function writeAtomicTextFile(destPath: string, content: string, mode?: number): void {
+  const tmpPath = join(dirname(destPath), `.pi-studio-shim-${process.pid}-${randomBytes(4).toString("hex")}`);
+  try {
+    writeFileSync(tmpPath, content, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
+    renameAtomicWithRetry(tmpPath, destPath, { maxAttempts: 6, baseDelayMs: 40 });
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+    throw err;
+  }
+}
+
+/**
+ * Expose Pi Studio's managed Pi CLI binary as the `pi` command in the user's terminal
+ * (e.g. alongside `piw` in the global npm bin directory).
+ *
+ * Safety invariants:
+ * - Only operates when `managedPiPath` is inside Pi Studio's managed `tools/pi/` directory.
+ * - Never overwrites or shadows a user-installed `pi` binary (Homebrew, global npm, custom).
+ * - Updates existing Pi Studio managed symlinks/shims in place across Pi version upgrades.
+ * - Never throws; failures are returned cleanly so setup/startup never breaks.
+ */
+export function exposeManagedPiOnPath(
+  managedPiPath: string,
+  stateDir: string,
+  options: ExposeManagedPiOptions = {}
+): ExposeManagedPiResult {
+  const platform = options.platform ?? process.platform;
+  const resolvedManaged = resolve(managedPiPath);
+
+  if (!isManagedPiBinaryPath(resolvedManaged, stateDir, platform)) {
+    return { status: "skipped_not_managed" };
+  }
+  if (!existsSync(resolvedManaged)) {
+    return { status: "error", error: "托管 Pi 可执行文件不存在" };
+  }
+
+  const pathDelimiter = platform === "win32" ? ";" : ":";
+  const pathEntries =
+    options.pathEntries ??
+    (process.env.PATH ?? "")
+      .split(pathDelimiter)
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  const pathSet = new Set(pathEntries.map((d) => normalizeDirForCompare(d, platform)));
+  const isDirOnPath = (dir: string) => pathSet.has(normalizeDirForCompare(dir, platform));
+
+  // 1. Check whether `pi` already exists on PATH.
+  let existingPi =
+    options.existingPiPath !== undefined
+      ? options.existingPiPath
+      : options.binDirOverride
+        ? null
+        : resolveCommandOnPath("pi", platform);
+  if (existingPi && !existsSync(existingPi) && !isManagedPiLinkOrShim(existingPi, stateDir, platform)) {
+    existingPi = null;
+  }
+
+  let targetBinDir: string | null = null;
+  if (existingPi) {
+    if (!isManagedPiLinkOrShim(existingPi, stateDir, platform)) {
+      return {
+        status: "skipped_existing",
+        existingPath: existingPi,
+        onPath: true
+      };
+    }
+    const existingDir = dirname(existingPi);
+    if (isWritableDir(existingDir)) {
+      targetBinDir = existingDir;
+    }
+  }
+
+  // 2. Choose target writable bin directory (preferring the directory where `piw` lives).
+  if (!targetBinDir) {
+    const candidates: string[] = [];
+    if (options.binDirOverride) {
+      candidates.push(options.binDirOverride);
+    } else {
+      const piwBin =
+        options.piwPath !== undefined
+          ? options.piwPath
+          : resolveCommandOnPath("piw", platform) ?? resolveCommandOnPath("pi-web", platform);
+      if (piwBin) candidates.push(dirname(piwBin));
+
+      const npmPrefix = options.npmPrefix !== undefined ? options.npmPrefix : readNpmGlobalPrefix();
+      if (npmPrefix) {
+        candidates.push(platform === "win32" ? npmPrefix : join(npmPrefix, "bin"));
+      }
+
+      if (platform !== "win32") {
+        const localBin = join(os.homedir(), ".local", "bin");
+        if (isDirOnPath(localBin)) {
+          candidates.push(localBin);
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    const uniqueCandidates = candidates.filter((dir) => {
+      const key = normalizeDirForCompare(dir, platform);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+    // Prefer a writable candidate that is already on PATH; fall back to any writable candidate.
+    targetBinDir =
+      uniqueCandidates.find((dir) => isDirOnPath(dir) && isWritableDir(dir)) ??
+      uniqueCandidates.find((dir) => isWritableDir(dir)) ??
+      null;
+  }
+
+  if (!targetBinDir) {
+    return { status: "no_writable_dir" };
+  }
+
+  const onPath = isDirOnPath(targetBinDir);
+
+  try {
+    if (platform !== "win32") {
+      const linkPath = join(targetBinDir, "pi");
+      let existedManaged = false;
+      try {
+        lstatSync(linkPath);
+        if (!isManagedPiLinkOrShim(linkPath, stateDir, platform)) {
+          return {
+            status: "skipped_existing",
+            existingPath: linkPath,
+            binDir: targetBinDir,
+            onPath
+          };
+        }
+        existedManaged = true;
+        const currentTarget = resolve(dirname(linkPath), readlinkSync(linkPath));
+        if (normalizeDirForCompare(currentTarget, platform) === normalizeDirForCompare(resolvedManaged, platform)) {
+          return { status: "unchanged", linkPath, binDir: targetBinDir, onPath };
+        }
+      } catch {
+        // Does not exist yet
+      }
+
+      const tmpLink = join(targetBinDir, `.pi-studio-link-${process.pid}-${randomBytes(4).toString("hex")}`);
+      try {
+        symlinkSync(resolvedManaged, tmpLink);
+        renameSync(tmpLink, linkPath);
+      } catch (err) {
+        try {
+          unlinkSync(tmpLink);
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+
+      clearPiSpawnCache();
+      return {
+        status: existedManaged ? "updated" : "linked",
+        linkPath,
+        binDir: targetBinDir,
+        onPath
+      };
+    }
+
+    // Windows: create standard npm-compatible .cmd / .ps1 / POSIX shims (no admin privileges required).
+    const cmdPath = join(targetBinDir, "pi.cmd");
+    const ps1Path = join(targetBinDir, "pi.ps1");
+    const shPath = join(targetBinDir, "pi");
+    const exePath = join(targetBinDir, "pi.exe");
+
+    // Never overwrite any non-managed existing `pi` file in targetBinDir.
+    if (existsSync(exePath)) {
+      return { status: "skipped_existing", existingPath: exePath, binDir: targetBinDir, onPath };
+    }
+    let existedManaged = false;
+    for (const candidate of [cmdPath, ps1Path, shPath]) {
+      try {
+        lstatSync(candidate);
+        if (!isManagedPiLinkOrShim(candidate, stateDir, platform)) {
+          return { status: "skipped_existing", existingPath: candidate, binDir: targetBinDir, onPath };
+        }
+        existedManaged = true;
+      } catch {
+        // Does not exist yet
+      }
+    }
+
+    const cmdContent = `@ECHO off\r\nREM ${MANAGED_PI_SHIM_MARKER}\r\n"${resolvedManaged}" %*\r\n`;
+    const ps1Target = resolvedManaged.replace(/'/g, "''");
+    const ps1Content = `#!/usr/bin/env pwsh\r\n# ${MANAGED_PI_SHIM_MARKER}\r\n& '${ps1Target}' @args\r\nexit $LASTEXITCODE\r\n`;
+    const posixTarget = toPosixShellPath(resolvedManaged).replace(/'/g, "'\\''");
+    const shContent = `#!/bin/sh\n# ${MANAGED_PI_SHIM_MARKER}\nexec '${posixTarget}' "$@"\n`;
+
+    let alreadySame = existedManaged;
+    if (alreadySame) {
+      try {
+        alreadySame =
+          readFileSync(cmdPath, "utf8") === cmdContent &&
+          readFileSync(ps1Path, "utf8") === ps1Content &&
+          readFileSync(shPath, "utf8") === shContent;
+      } catch {
+        alreadySame = false;
+      }
+    }
+    if (alreadySame) {
+      return { status: "unchanged", linkPath: cmdPath, binDir: targetBinDir, onPath };
+    }
+
+    writeAtomicTextFile(cmdPath, cmdContent);
+    writeAtomicTextFile(ps1Path, ps1Content);
+    writeAtomicTextFile(shPath, shContent, 0o755);
+
+    clearPiSpawnCache();
+    return {
+      status: existedManaged ? "updated" : "linked",
+      linkPath: cmdPath,
+      binDir: targetBinDir,
+      onPath
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      binDir: targetBinDir,
+      onPath,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  }
 }

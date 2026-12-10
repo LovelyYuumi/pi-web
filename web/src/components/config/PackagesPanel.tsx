@@ -264,7 +264,7 @@ export function PackagesPanel({
 
       <ConfigGroup icon={SlidersIcon}
         title={uiText("内置能力包开关")}
-        description={uiText("对应 Pi 1.8.0 extensions 数组中的 -builtin:* / +builtin:* 禁用与恢复规则。")}
+        description={uiText("对应 Pi extensions 数组中的 -builtin:* / +builtin:* 禁用与恢复规则。")}
         badge={<code class="cfg-key-chip">builtin:*</code>}
       >
         {(data?.builtins || []).map((b) => (
@@ -411,7 +411,7 @@ export function PackagesPanel({
 
       <ConfigBlock icon={UsersIcon}
         title={uiText("第三方 Agent 登录与扩展预设")}
-        description={uiText("内置管理 Antigravity 与 Qoder CLI 扩展，快速接通 Gemini / Claude / GPT / Qwen 账号。")}
+        description={uiText("内置管理 Qoder CLI 等 ACP 扩展，按需接通 Qoder 国际版与 ImageGen 能力。")}
         actions={
           <button type="button" class="btn-secondary" onClick={() => setShowThirdParty((v) => !v)}>
             {showThirdParty ? uiText("收起预设") : uiText("展开配置第三方 Agent")}
@@ -421,7 +421,7 @@ export function PackagesPanel({
         {showThirdParty ? (
           <ThirdPartyAgents active={active} onOpenModels={onOpenModels} onModelsReady={onConfigSynced} />
         ) : (
-          <div class="wb-empty-note">{uiText("需要接入 Google Antigravity 或 Qoder CLI 时，点击右上角展开配置向导。")}</div>
+          <div class="wb-empty-note">{uiText("需要接入 Qoder CLI 或调整 ACP 工具权限时，点击右上角展开配置向导。")}</div>
         )}
       </ConfigBlock>
 

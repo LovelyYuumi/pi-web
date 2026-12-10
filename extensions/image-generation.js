@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { availableCodexImage, CODEX_IMAGE, CODEX_IMAGE_ERRORS, generateCodexImage } from "./codex-image.mjs";
 import { startImageMcp } from "./image-mcp.mjs";
-import { ANTIGRAVITY_PROVIDER } from "./antigravity-policy.mjs";
 import { availableMagpieImageModels, generateMagpieImage, isMagpieImageModelId, MAGPIE_IMAGE_ERRORS } from "./magpie-image.mjs";
 import { availableQoderImage, generateQoderImage, QODER_IMAGE, QODER_IMAGE_ERRORS } from "./qoder/image.mjs";
 
@@ -51,7 +50,7 @@ function readPreference() {
 async function nativeModels(registry, signal) {
   if (typeof registry.getAvailableOfType !== "function") return [];
   const models = await registry.getAvailableOfType("image", undefined, { signal, allowRefresh: false });
-  return models.filter(model => model.provider !== ANTIGRAVITY_PROVIDER)
+  return [...models]
     .sort((a, b) => Number(key(b) === DEFAULT_NATIVE_MODEL) - Number(key(a) === DEFAULT_NATIVE_MODEL)
     || key(a).localeCompare(key(b), "en"));
 }

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
@@ -13,12 +12,9 @@ import type {
   ProviderStatusInfo,
   SafeModelInfo
 } from "../shared/types.js";
-import { resolvePiInvocation } from "../platform/pi-spawn.js";
-import { killPidTree } from "../platform/process.js";
 import { LocalPiUsageScanner } from "./local-usage.js";
 import {
   httpsJsonRequest,
-  resolveProxyEnvForChild,
   type HttpJsonRequestOptions
 } from "./net-proxy.js";
 import type { ProviderAuthManager } from "./provider-auth.js";
@@ -73,56 +69,6 @@ function windowDurationLabel(minutes?: number): string {
     return `${h}小时额度`;
   }
   return `${minutes}分钟额度`;
-}
-
-/**
- * Parses official `/antigravity-acp quota` output lines, e.g.:
- * Antigravity quota:
- *   Gemini Models: weekly 72% (resets 2026-12-08T09:08:00.000Z), 5h 49% (resets 2026-12-02T11:37:00.000Z)
- *   Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%
- */
-export function parseAntigravityQuotaText(text: string): ProviderQuotaWindow[] {
-  const windows: ProviderQuotaWindow[] = [];
-  const lines = text.split("\n");
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed || trimmed.startsWith("Antigravity quota")) continue;
-    const colonIdx = trimmed.indexOf(":");
-    if (colonIdx === -1) continue;
-    const rawGroup = trimmed.slice(0, colonIdx).trim();
-    const rest = trimmed.slice(colonIdx + 1).trim();
-    if (!rest || /no percentage limits reported/i.test(rest)) continue;
-
-    let shortGroup = rawGroup;
-    if (/gemini/i.test(rawGroup) && /argon/i.test(rawGroup)) shortGroup = "Gemini Argon";
-    else if (/gemini/i.test(rawGroup)) shortGroup = "Gemini";
-    else if (/claude|gpt/i.test(rawGroup)) shortGroup = "Claude & GPT";
-
-    const parts = rest.split(",").map((p) => p.trim()).filter(Boolean);
-    for (const part of parts) {
-      const m = /^([a-zA-Z0-9_-]+)\s+(\d{1,3})%(?:\s*\(resets\s+([^)]+)\))?/i.exec(part);
-      if (!m) continue;
-      const winKey = m[1]!.toLowerCase();
-      const remPct = clampPercent(Number(m[2]));
-      const resetRaw = m[3]?.trim();
-      const resetAt = resetRaw ? epochToIso(resetRaw) || resetRaw : undefined;
-      const isWeekly = winKey === "weekly" || winKey === "week" || winKey === "7d";
-      const is5h = winKey === "5h" || winKey === "5-hour";
-      const winLabel = isWeekly ? "周额度" : is5h ? "5小时" : winKey;
-      const windowMinutes = isWeekly ? 10080 : is5h ? 300 : undefined;
-
-      windows.push({
-        id: `antigravity-${shortGroup.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${winKey}`,
-        label: `${shortGroup} · ${winLabel}`,
-        group: rawGroup,
-        remainingPercent: remPct,
-        usedPercent: clampPercent(100 - remPct),
-        resetAt,
-        windowMinutes
-      });
-    }
-  }
-  return windows;
 }
 
 function parseCodexCredits(rec: Record<string, unknown>): string | undefined {
@@ -248,29 +194,11 @@ export function selectPrimaryQuotaWindow(
       (cur.remainingPercent ?? Infinity) < (best.remainingPercent ?? Infinity) ? cur : best
     );
 
-  if (providerId === "antigravity-acp") {
-    const geminiWeekly = valid.find(
-      (w) =>
-        w.id === "antigravity-gemini-weekly" ||
-        w.id === "antigravity-gemini-week" ||
-        /^gemini\s*·\s*周/i.test(w.label)
-    );
-    if (geminiWeekly) return geminiWeekly;
-
-    const gemini5h = valid.find(
-      (w) => w.id === "antigravity-gemini-5h" || /^gemini\s*·\s*5小时/i.test(w.label)
-    );
-    if (gemini5h) return gemini5h;
-
-    const anyGemini = valid.filter((w) => /^gemini/i.test(w.label));
-    if (anyGemini.length > 0) return pickLowest(anyGemini);
-  }
-
   return pickLowest(valid);
 }
 
 function shortHeaderLabel(entry: ProviderQuotaEntry): string {
-  if (entry.providerId === "antigravity-acp") return "Antigravity";
+  if (entry.providerId === "google-ai-ultra") return "Google AI Ultra";
   if (entry.providerId === "openai-codex") return "Codex";
   if (entry.providerId === "openai") {
     return entry.label.toLowerCase().includes("codex") ? "Codex" : "OpenAI";
@@ -723,13 +651,11 @@ export interface ProviderQuotaManagerOptions {
   offline?: boolean;
   providerAuth: ProviderAuthManager;
   httpRequest?: (url: string, opts?: HttpJsonRequestOptions) => Promise<{ status: number; data: unknown; rawText: string }>;
-  runAntigravityQuota?: () => Promise<string>;
   runQoderQuota?: typeof readQoderQuota;
   runMagpieQuota?: typeof readMagpieQuotas;
 }
 
 const LIVE_CAPABLE_PROVIDERS = new Set([
-  "antigravity-acp",
   QODER_PROVIDER,
   MAGPIE_PROVIDER_ID,
   "openai-codex",
@@ -763,13 +689,11 @@ function mergeLocalUsage(
 }
 
 export class ProviderQuotaManager {
-  private readonly piBin: string;
   private readonly agentDirOverride?: string;
   private readonly codexHome: string;
   private readonly offline: boolean;
   private readonly providerAuth: ProviderAuthManager;
   private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
-  private readonly customAntigravityRunner?: () => Promise<string>;
   private readonly runQoderQuota: typeof readQoderQuota;
   private readonly runMagpieQuota: typeof readMagpieQuotas;
   private readonly usageScanner: LocalPiUsageScanner;
@@ -780,13 +704,11 @@ export class ProviderQuotaManager {
   private snapshotInFlight: Promise<ProviderQuotasPayload> | null = null;
 
   constructor(options: ProviderQuotaManagerOptions) {
-    this.piBin = options.piBin;
     this.agentDirOverride = options.agentDirOverride;
     this.codexHome = resolveCodexHome(options.codexHomeOverride);
     this.offline = Boolean(options.offline);
     this.providerAuth = options.providerAuth;
     this.httpRequest = options.httpRequest ?? httpsJsonRequest;
-    this.customAntigravityRunner = options.runAntigravityQuota;
     this.runQoderQuota = options.runQoderQuota ?? readQoderQuota;
     this.runMagpieQuota = options.runMagpieQuota ?? readMagpieQuotas;
     this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
@@ -795,81 +717,6 @@ export class ProviderQuotaManager {
   invalidateCache(): void {
     this.cache.clear();
     this.resetCardsCache.clear();
-  }
-
-  private async runAntigravityQuotaCommand(): Promise<string> {
-    if (this.customAntigravityRunner) {
-      return this.customAntigravityRunner();
-    }
-    const proxyEnv = await resolveProxyEnvForChild("https://oauth2.googleapis.com/");
-    const args = ["--mode", "rpc", "--no-session", "--no-mcp", "--no-skills", "--no-prompt-templates"];
-    if (this.agentDirOverride) {
-      args.push("--agent-dir", this.agentDirOverride);
-    }
-
-    return new Promise((resolveText, rejectText) => {
-      const invocation = resolvePiInvocation(this.piBin, args);
-      const child = spawn(invocation.file, invocation.args, {
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-        env: { ...process.env, ...proxyEnv }
-      });
-
-      let buf = "";
-      let capturedNotify = "";
-      let settled = false;
-
-      const finish = (err?: Error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          if (process.platform === "win32") killPidTree(child.pid);
-          else child.kill("SIGTERM");
-        } catch {
-          // ignore
-        }
-        if (err) rejectText(err);
-        else resolveText(capturedNotify);
-      };
-
-      const timer = setTimeout(() => {
-        finish(new Error("Antigravity 额度查询超时"));
-      }, 20_000);
-
-      child.stdout?.on("data", (chunk) => {
-        buf += String(chunk);
-        for (let idx = buf.indexOf("\n"); idx !== -1; idx = buf.indexOf("\n")) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          if (!line) continue;
-          try {
-            const obj = JSON.parse(line) as Record<string, unknown>;
-            if (obj.type === "extension_ui_request" && obj.method === "notify" && typeof obj.message === "string") {
-              if (obj.message.includes("Antigravity quota")) {
-                capturedNotify = obj.message;
-              }
-            } else if (obj.type === "response" && obj.id === "q1") {
-              if (capturedNotify) finish();
-              else finish(new Error("Antigravity 扩展未返回额度数据"));
-              return;
-            }
-          } catch {
-            // ignore non-json line
-          }
-        }
-      });
-
-      child.once("error", (err) => finish(err instanceof Error ? err : new Error(String(err))));
-      child.once("exit", (code) => {
-        if (!settled) {
-          if (capturedNotify) finish();
-          else finish(new Error(`Antigravity 查询进程提前退出 (code=${code ?? "null"})`));
-        }
-      });
-
-      child.stdin?.write(`${JSON.stringify({ id: "q1", type: "prompt", message: "/antigravity-acp quota" })}\n`);
-    });
   }
 
   private tryLocalCodexFallback(reason?: string): Partial<ProviderQuotaEntry> | null {
@@ -1102,17 +949,7 @@ export class ProviderQuotaManager {
     try {
       let partial: Partial<ProviderQuotaEntry> | null = null;
 
-      if (provider.id === "antigravity-acp") {
-        const text = await this.runAntigravityQuotaCommand();
-        if (text.includes("unavailable")) {
-          throw new Error(text.split("\n")[0] || "Antigravity 额度不可用");
-        }
-        const windows = parseAntigravityQuotaText(text);
-        if (windows.length === 0) {
-          throw new Error("未能解析 Antigravity 额度输出");
-        }
-        partial = { category: "live", status: "ok", windows };
-      } else if (provider.id === QODER_PROVIDER) {
+      if (provider.id === QODER_PROVIDER) {
         const quota = await this.runQoderQuota(this.agentDirOverride);
         if (!quota) throw new Error("暂无法读取 Qoder Credits");
         partial = { ...quota, status: "ok" };

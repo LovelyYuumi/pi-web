@@ -20,8 +20,8 @@ export class PiBinaryNotFoundError extends Error {}
 
 const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
 /** Reference Pi release Pi Studio is developed and tested against. Keep in sync with the managed installer. */
-export const REFERENCE_PI_VERSION = "1.8.0";
-const REFERENCE_PI_MINOR = 8;
+export const REFERENCE_PI_VERSION = "1.9.0";
+const REFERENCE_PI_MINOR = 9;
 
 export const PROJECT_AGENT_ROLE_DIRS = {
   project: ".pi/agents",
@@ -134,7 +134,7 @@ export function resolvePiBinary(explicitPath?: string): PiBinaryInfo {
 
   const warning =
     parsed.major === 1 && parsed.minor < REFERENCE_PI_MINOR
-      ? `检测到 Pi ${parsed.version}（参考版本为 ${REFERENCE_PI_VERSION}），部分新功能（如 MCP 无状态协议、mcp.json Schema）可能不可用，建议升级 Pi。`
+      ? `检测到 Pi ${parsed.version}（参考版本为 ${REFERENCE_PI_VERSION}），部分新功能（如 Google AI Ultra 原生登录、模型标签排序与新版 Schema）可能不可用，建议升级 Pi。`
       : undefined;
 
   return {

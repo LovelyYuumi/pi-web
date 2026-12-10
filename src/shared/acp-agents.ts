@@ -1,5 +1,4 @@
 export const managedAcpProviders = {
-  antigravity: "antigravity-acp",
   qoder: "qoder-acp"
 } as const;
 

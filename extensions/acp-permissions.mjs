@@ -147,20 +147,8 @@ export function toQoderCliMode(mode) {
   }
 }
 
-export function toAntigravityMode(mode) {
-  switch (normalizeAcpPermissionMode(mode) ?? DEFAULT_ACP_PERMISSION_MODE) {
-    case "auto_edit":
-    case "auto":
-      return "auto_edit";
-    case "allow_all":
-      return "yolo";
-    default:
-      return "default";
-  }
-}
-
 /**
- * Recognizes Qoder's host-owned confirmation and the ACP option kinds surfaced by Antigravity.
+ * Recognizes Qoder's host-owned confirmation and structured ACP option kinds.
  * Unstructured extension choices stay interactive.
  */
 export function classifyAcpPermissionDialog(dialog, providerId) {

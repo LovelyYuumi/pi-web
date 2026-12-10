@@ -2,7 +2,7 @@ import { thinkingLevelText, uiText } from "../lib/i18n";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
-import type { SafeModelInfo, ThinkingLevel } from "@shared/types";
+import { compareModelsByRank, type SafeModelInfo, type ThinkingLevel } from "@shared/types";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -210,7 +210,8 @@ export function ModelControlPicker({
       return (
         m.name.toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
-        m.provider.toLowerCase().includes(q)
+        m.provider.toLowerCase().includes(q) ||
+        Boolean(m.label && m.label.toLowerCase().includes(q))
       );
     });
     const map = new Map<string, SafeModelInfo[]>();
@@ -218,6 +219,9 @@ export function ModelControlPicker({
       const list = map.get(m.provider) || [];
       list.push(m);
       map.set(m.provider, list);
+    }
+    for (const list of map.values()) {
+      list.sort(compareModelsByRank);
     }
     return Array.from(map.entries());
   }, [availableModels, scopedModels, hasActiveScope, showAll, query]);
@@ -307,6 +311,7 @@ export function ModelControlPicker({
                       <span class="picker-option-title">{m.name}</span>
                       <span class="picker-option-meta">
                         {isScoped && (showAll || query.trim()) ? <span class="mini-tag is-accent">{uiText("常用")}</span> : null}
+                        {m.label ? <span class="mini-tag">{m.label}</span> : null}
                         {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
                         {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
                         {m.contextWindow ? <span>{formatContextWindow(m.contextWindow)}</span> : null}

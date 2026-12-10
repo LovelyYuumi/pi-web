@@ -13,7 +13,6 @@ import {
   normalizeMinimaxQuota,
   normalizeOpenRouterQuota,
   normalizeZaiQuota,
-  parseAntigravityQuotaText,
   ProviderQuotaManager,
   readLocalCodexAuthContext,
   readLocalCodexSessionRateLimits,
@@ -97,33 +96,6 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     });
     expect(normalizeQoderQuota({ session: { total_credits: 0.22 } })).toBeNull();
     expect(normalizeQoderQuota({ userQuota: { total: 1000, unit: "tokens" } })).toBeNull();
-  });
-
-  it("parses Antigravity ACP quota text into grouped percentage windows", () => {
-    const raw = [
-      "Antigravity quota:",
-      "  Gemini Models: weekly 72% (resets 2026-12-08T09:08:00.000Z), 5h 49% (resets 2026-12-02T11:37:00.000Z)",
-      "  Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%"
-    ].join("\n");
-
-    const windows = parseAntigravityQuotaText(raw);
-    expect(windows).toHaveLength(4);
-    expect(windows[0]).toMatchObject({
-      label: "Gemini · 周额度",
-      remainingPercent: 72,
-      usedPercent: 28,
-      resetAt: "2026-12-08T09:08:00.000Z",
-      windowMinutes: 10080
-    });
-    expect(windows[1]).toMatchObject({
-      label: "Gemini · 5小时",
-      remainingPercent: 49,
-      usedPercent: 51,
-      windowMinutes: 300
-    });
-    expect(windows[2]!.label).toBe("Claude & GPT · 周额度");
-    expect(windows[2]!.remainingPercent).toBe(50);
-    expect(windows[3]!.remainingPercent).toBe(100);
   });
 
   it("normalizes Codex, Kimi, MiniMax, z.ai, OpenRouter, and DeepSeek responses accurately", () => {
@@ -251,17 +223,17 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-qcache-"));
     tempDirs.push(dir);
 
-    let agyCalls = 0;
+    let kimiCalls = 0;
     let shouldFail = false;
 
     const fakeAuth = {
       listProviders: async () => [
         {
-          id: "antigravity-acp",
-          label: "Google Antigravity (ACP)",
+          id: "kimi-coding",
+          label: "Kimi for Coding",
           source: "builtin",
           status: "ready",
-          authType: "extension",
+          authType: "api_key",
           modelCount: 3,
           supportsOAuth: false
         },
@@ -274,7 +246,8 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
           modelCount: 5,
           supportsOAuth: false
         }
-      ]
+      ],
+      resolveProviderApiKey: async (id: string) => (id === "kimi-coding" ? "sk-kimi-test" : null)
     } as unknown as ProviderAuthManager;
 
     const mgr = new ProviderQuotaManager({
@@ -282,28 +255,38 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       agentDirOverride: dir,
       codexHomeOverride: path.join(dir, "empty-codex"),
       providerAuth: fakeAuth,
-      runAntigravityQuota: async () => {
-        agyCalls++;
+      httpRequest: async () => {
+        kimiCalls++;
         if (shouldFail) throw new Error("network down");
-        return "Antigravity quota:\n  Gemini Models: weekly 72%, 5h 49%";
+        return {
+          status: 200,
+          rawText: "{}",
+          data: {
+            user: { membership: { level: "pro" } },
+            usages: {
+              limit_5h: { usedRatio: 0.51, resetTime: 1800000000 },
+              limit_7d: { limit: 1000, remaining: 720, resetTime: 1800400000 }
+            }
+          }
+        };
       }
     });
 
     const p1 = await mgr.getQuotas([]);
-    expect(agyCalls).toBe(1);
+    expect(kimiCalls).toBe(1);
     expect(p1.live).toHaveLength(1);
     expect(p1.live[0]!.minRemainingPercent).toBe(49);
     expect(p1.localOnly).toHaveLength(1);
 
     // Within 2-min TTL -> cached
     const p2 = await mgr.getQuotas([]);
-    expect(agyCalls).toBe(1);
+    expect(kimiCalls).toBe(1);
     expect(p2.live[0]!.stale).toBe(false);
 
     // Forced refresh failure -> returns stale cached data and enters backoff
     shouldFail = true;
     const p3 = await mgr.getQuotas([], true);
-    expect(agyCalls).toBe(2);
+    expect(kimiCalls).toBe(2);
     expect(p3.live[0]!.stale).toBe(true);
     expect(p3.live[0]!.minRemainingPercent).toBe(49);
 
@@ -314,7 +297,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       codexHomeOverride: path.join(dir, "empty-codex"),
       offline: true,
       providerAuth: fakeAuth,
-      runAntigravityQuota: async () => {
+      httpRequest: async () => {
         throw new Error("must not call in offline mode");
       }
     });
@@ -405,7 +388,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     });
   });
 
-  it("normalizes Codex reset cards, prioritizes Gemini weekly for Antigravity, and unifies Pi openai OAuth with Codex CLI", async () => {
+  it("normalizes Codex reset cards, selects primary windows, and unifies Pi openai OAuth with Codex CLI", async () => {
     const now = Date.parse("2026-12-02T12:00:00.000Z");
     const cards = normalizeCodexResetCards(
       {
@@ -424,16 +407,16 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       expiresAt: ["2026-12-12T06:00:00.000Z", "2026-12-20T00:00:00.000Z"]
     });
 
-    const agWindows = parseAntigravityQuotaText(
-      [
-        "Antigravity quota:",
-        "  Gemini Models: weekly 70% (resets 2026-12-08T09:08:00.000Z), 5h 92%",
-        "  Claude and GPT models: weekly 50% (resets 2026-12-05T10:46:00.000Z), 5h 100%"
-      ].join("\n")
-    );
-    const agPrimary = selectPrimaryQuotaWindow("antigravity-acp", agWindows);
-    expect(agPrimary?.label).toBe("Gemini · 周额度");
-    expect(agPrimary?.remainingPercent).toBe(70);
+    const kimiParsed = normalizeKimiQuota({
+      user: { membership: { level: "pro" } },
+      usages: {
+        limit_5h: { usedRatio: 0.3, resetTime: 1800000000 },
+        limit_7d: { limit: 1000, remaining: 920, resetTime: 1800400000 }
+      }
+    });
+    const kimiPrimary = selectPrimaryQuotaWindow("kimi-coding", kimiParsed!.windows);
+    expect(kimiPrimary?.label).toBe("5小时额度");
+    expect(kimiPrimary?.remainingPercent).toBe(70);
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-openai-unify-"));
     tempDirs.push(dir);
@@ -453,11 +436,11 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     const fakeAuth = {
       listProviders: async () => [
         {
-          id: "antigravity-acp",
-          label: "Google Antigravity (ACP)",
+          id: "kimi-coding",
+          label: "Kimi for Coding",
           source: "builtin",
           status: "ready",
-          authType: "extension",
+          authType: "api_key",
           modelCount: 3,
           supportsOAuth: false
         },
@@ -471,6 +454,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
           supportsOAuth: true
         }
       ],
+      resolveProviderApiKey: async (id: string) => (id === "kimi-coding" ? "sk-kimi-tok" : null),
       resolveProviderBearerToken: async (id: string) => (id === "openai" ? "pi-openai-tok" : null)
     } as unknown as ProviderAuthManager;
 
@@ -479,13 +463,20 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       agentDirOverride: agentDir,
       codexHomeOverride: codexHome,
       providerAuth: fakeAuth,
-      runAntigravityQuota: async () =>
-        [
-          "Antigravity quota:",
-          "  Gemini Models: weekly 70%, 5h 92%",
-          "  Claude and GPT models: weekly 50%, 5h 100%"
-        ].join("\n"),
       httpRequest: async (url, opts) => {
+        if (url.includes("api.kimi.com")) {
+          return {
+            status: 200,
+            rawText: "{}",
+            data: {
+              user: { membership: { level: "pro" } },
+              usages: {
+                limit_5h: { usedRatio: 0.3, resetTime: 1800000000 },
+                limit_7d: { limit: 1000, remaining: 920, resetTime: 1800400000 }
+              }
+            }
+          };
+        }
         if (url.includes("wham/usage")) {
           if (opts?.headers?.Authorization === "Bearer pi-openai-tok") {
             return { status: 401, rawText: "{}", data: { status: 401 } };
@@ -522,12 +513,12 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     expect(payload.localOnly).toHaveLength(0);
     expect(payload.live).toHaveLength(2);
     expect(payload.lowestRemainingPercent).toBe(70);
-    expect(payload.lowestProviderLabel).toBe("Google Antigravity (ACP)");
+    expect(payload.lowestProviderLabel).toBe("Kimi for Coding");
     expect(payload.headerBadges).toEqual([
       {
-        providerId: "antigravity-acp",
-        label: "Antigravity",
-        windowLabel: "Gemini · 周额度",
+        providerId: "kimi-coding",
+        label: "Kimi for Coding",
+        windowLabel: "5小时额度",
         remainingPercent: 70
       },
       {

@@ -4,6 +4,22 @@
 
 ## 未发布
 
+## [0.20.0] - 2026-12-10
+
+- **升级至 Pi CLI `1.9.0` 基线**：托管 Pi 安装包、全部 6 平台 SHA-256 校验和及内置 Schema 同步至官方 `v1.9.0`（保留对旧版 Pi `1.x` 的向后兼容）；安装托管 Pi 时自动在 `piw` 所在的 `PATH` 目录提供终端 `pi` 命令（macOS/Linux 软链，Windows `pi.cmd`/`pi.ps1`/`pi`；绝不覆盖用户自行安装的全局 `pi`，并在基线升级时自动更新）；将内嵌 Schema 目录重构为版本无关的 `schemas/baseline/`，并新增 `npm run sync:pi-baseline` 自动化同步脚本，降低后续跟进 Pi 新版本的维护成本。
+- **原生接入 Google AI Ultra 订阅（`google-ai-ultra`）并移除旧版 Antigravity ACP 适配**：
+  - 在首次引导「订阅账号一键登录」与「设置 → Provider 认证」置顶支持 Pi `1.9.0` 原生 `google-ai-ultra` 浏览器 OAuth 登录（免第三方扩展，与 `openai-codex` 并列），首次引导第 1 步精简为「订阅账号一键登录 / Qoder 订阅直连 / API Key」三条清晰路径。
+  - 移除已过时的 `antigravity-acp` 托管适配、`extensions/antigravity-policy.mjs` 与 `/antigravity-acp quota` 轮询逻辑（保留历史会话用量统计名称、通用 `*-acp` 工具安全守卫及 Antigravity IDE 外部编辑器启动器；保留原有 Qoder CLI ACP 可选接入）。旧用户可直接改用原生 `google-ai-ultra` 登录，如需清理旧扩展可自行运行 `pi remove npm:pi-antigravity-acp-provider`。
+- **支持 Pi `1.9.0` 模型 `label` 与 `rank` 元数据**：模型下拉菜单、模型目录与首次引导均支持展示和检索模型 `label`，并按 `rank` 升序排列同供应商模型（未设 `rank` 的模型排在后面，兼容 Pi `1.8.0`）。
+
+### English
+
+- **Upgraded Pi CLI baseline to `1.9.0`**: Updated the managed Pi installer, all 6 platform SHA-256 checksums, and bundled schemas to official `v1.9.0` (while keeping backward compatibility with older Pi `1.x`); automatically exposes the managed Pi binary as the terminal `pi` command alongside `piw` when no user-installed `pi` exists on `PATH` (POSIX symlink / Windows `.cmd` + `.ps1` + shell shims, never overwriting user installs and auto-updating across upgrades); moved bundled schemas to versionless `schemas/baseline/` and added `npm run sync:pi-baseline` to reduce future upstream version sync overhead.
+- **Native Google AI Ultra sign-in (`google-ai-ultra`) and removal of legacy Antigravity ACP**:
+  - Pinned Pi `1.9.0` native `google-ai-ultra` browser OAuth alongside `openai-codex` under Subscription Account Sign-In and Provider Auth, simplifying Onboarding Step 1 to 3 focused paths (Subscription Account Sign-In, Qoder Direct via Magpie, API Key).
+  - Removed the obsolete `antigravity-acp` managed adapter, `extensions/antigravity-policy.mjs`, and `/antigravity-acp quota` probing (preserving historical usage display labels, generic `*-acp` safety guards, external Antigravity IDE editor launch, and optional Qoder CLI ACP). Existing users can switch to native `google-ai-ultra` and optionally run `pi remove npm:pi-antigravity-acp-provider` to uninstall the legacy extension.
+- **Pi `1.9.0` model `label` and `rank` support**: Model pickers, Model Catalog, and Onboarding now display/search model `label` badges and sort models within each provider by ascending `rank` (unranked models last, backward-compatible with Pi `1.8.0`).
+
 ## [0.19.1] - 2026-12-10
 
 - **全平台与 Windows 性能专项优化**：

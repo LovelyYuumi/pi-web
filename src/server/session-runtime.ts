@@ -100,7 +100,6 @@ import {
 } from "./turn-file-store.js";
 import { FileConflictError, ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
-import { ANTIGRAVITY_POLICY_STATUS, ANTIGRAVITY_PROVIDER, allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import {
   classifyAcpPermissionDialog,
   isAcpProviderId,
@@ -130,7 +129,6 @@ const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 const KNOWN_FIRE_AND_FORGET_METHODS = new Set(["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"]);
 const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
-const antigravityPolicyExtension = fileURLToPath(new URL("../../extensions/antigravity-policy.mjs", import.meta.url));
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
 const codeReviewExtension = fileURLToPath(new URL("../../extensions/code-review.mjs", import.meta.url));
 const goalModeExtension = fileURLToPath(new URL("../../extensions/goal-mode.mjs", import.meta.url));
@@ -178,9 +176,6 @@ function treeTargetWithReplyTiming(id: string, entries: Array<Record<string, unk
   }
   return id;
 }
-const ANTIGRAVITY_MODEL_ERROR = "Pi Studio 仅通过 Antigravity ACP 使用 Gemini 模型。请选择可用的 Gemini 模型。";
-const ANTIGRAVITY_PERMISSION_ERROR = "无法确认 Antigravity 的普通审批模式。请更新 Antigravity ACP 扩展后重试。";
-
 interface PromptRequest {
   message: string;
   images?: ImageContent[];
@@ -235,7 +230,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private isStreaming = false;
   private isCompacting = false;
   private isRetrying = false;
-  private antigravityPolicyReady = false;
   private nativeQueue: SessionQueueState = { steering: [], followUp: [] };
   // Keep unsent Web follow-ups here so an individual message can be promoted with its attachments.
   private followUps = new Map<string, PromptRequest & { failed?: boolean }>();
@@ -457,7 +451,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isCompacting = false;
     this.isRetrying = false;
     this.nativeQueue = { steering: [], followUp: [] };
-    this.antigravityPolicyReady = false;
     delete this.extensionStatuses["pi-studio-image"];
     this.clearAllDialogs();
 
@@ -503,7 +496,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         replyTimingExtension,
         "--extension",
         contextWindowPolicyExtension,
-        ...(!this.options.offline ? ["--extension", imageGenerationExtension, "--extension", antigravityPolicyExtension] : [])
+        ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
       ],
       extraEnv: {
         PI_STUDIO_ASK_QUESTION: "1",
@@ -569,7 +562,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     if (modelsRes.status === "fulfilled" && Array.isArray(modelsRes.value?.models)) {
       const sanitized = modelsRes.value.models
-        .filter(allowsStudioModel)
         .map((m) => sanitizeModelInfo(m))
         .filter((m): m is SafeModelInfo => Boolean(m));
       this.availableModels = applyGlobalDefaultContextWindowToModels(sanitized, this.options.agentDir);
@@ -1678,13 +1670,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         };
       }
 
-      if (dialog.method === "confirm" || dialog.method === "select") {
+      if (dialog.method === "confirm") {
         const activeProvider = this.model?.provider?.trim().toLowerCase();
-        const fromAntigravityPermissionTool = dialog.method === "select" &&
-          (activeProvider === "antigravity-acp" || activeProvider === "gemini-acp") &&
-          this.aggregator.getActiveTurn()?.toolCalls.some(call =>
-            call.toolName === "antigravity_acp_permission" && call.status === "running");
-        if (activeProvider && isAcpProviderId(activeProvider) && (dialog.method === "confirm" || fromAntigravityPermissionTool)) {
+        if (activeProvider && isAcpProviderId(activeProvider)) {
           const classified = classifyAcpPermissionDialog(dialog, activeProvider);
           if (classified) {
             const blocked = this.isAcpApprovalBlocked();
@@ -1760,10 +1748,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         );
       } else if (method === "setStatus") {
         const key = String(req.statusKey || "ext");
-        if (key === ANTIGRAVITY_POLICY_STATUS) {
-          this.antigravityPolicyReady = req.statusText === "ready";
-          return;
-        }
         if (key === TREE_NAV_STATUS_KEY && typeof req.statusText === "string" && req.statusText) {
           try {
             const parsed = JSON.parse(req.statusText) as { reqId?: string; leafId?: string | null; cancelled?: boolean; error?: string };
@@ -2056,9 +2040,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     if (imageCommand && params.images?.length) throw new Error("直接生图命令只接收文字描述。");
     if (imageCommand && this.isBusy) throw new Error("请等当前任务结束后再生成图片。");
-    if (/^\/(?:antigravity-acp|gemini-acp)\s+(?:setup|qualify|permissions)(?=\s|$)/.test(msg.trim())) {
-      throw new Error("Pi Studio 的 Antigravity 会话使用普通审批模式。");
-    }
     if (planStartCommand && !supportsPiToolGuard(this.model?.provider)) {
       throw new Error(
         `当前模型供应商「${this.model?.provider}」使用独立工具通道，不支持 Pi 只读规划守卫；请切换原生 Pi 模型后再启用 /plan。`
@@ -2089,7 +2070,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (goalStartCommand && this.isPlanModeActive()) {
       throw new Error("当前处于只读规划模式，请先批准方案转入 /goal 或退出规划后再启动目标模式。");
     }
-    const state = !imageCommand ? await this.assertActiveModelPolicy(rpc) : undefined;
+    const state =
+      !imageCommand && steerRun !== undefined
+        ? await rpc.sendCommand<{ isStreaming?: boolean }>({ type: "get_state" })
+        : undefined;
     if (this.aborting) throw new Error("正在停止当前任务，请稍后重试。");
     if (steerRun !== undefined && (steerRun !== this.runEpoch || !this.isStreaming || state?.isStreaming === false)) {
       throw new SteeringWindowClosed();
@@ -2638,7 +2622,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.mutatingRpcCount++;
     try {
       await this.ensureStarted();
-      this.assertModelPolicy({ provider, id: modelId });
       const currentProvider = this.model?.provider?.trim().toLowerCase();
       const nextProvider = provider.trim().toLowerCase();
       // ACP permission dialogs are attributed to the current provider. Keep that provider
@@ -2882,7 +2865,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async compact(customInstructions?: string): Promise<void> {
     this.touch();
     await this.ensureStarted();
-    await this.assertActiveModelPolicy(this.rpc!);
     this.isCompacting = true;
     this.emitStatusPatch();
     try {
@@ -2907,17 +2889,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isCompacting = false;
       this.broadcastSnapshot();
     }
-  }
-
-  private assertModelPolicy(model: RawPiModel): void {
-    if (!allowsStudioModel(model)) throw new Error(ANTIGRAVITY_MODEL_ERROR);
-    if (model.provider === ANTIGRAVITY_PROVIDER && !this.antigravityPolicyReady) throw new Error(ANTIGRAVITY_PERMISSION_ERROR);
-  }
-
-  private async assertActiveModelPolicy(rpc: PiRpcProcess): Promise<{ model?: RawPiModel; isStreaming?: boolean } | undefined> {
-    const state = await rpc.sendCommand<{ model?: RawPiModel; isStreaming?: boolean }>({ type: "get_state" });
-    if (state?.model) this.assertModelPolicy(state.model);
-    return state;
   }
 
   applyEnabledModels(enabledModels: string[]): void {

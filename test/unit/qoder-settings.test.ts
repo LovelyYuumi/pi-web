@@ -9,7 +9,6 @@ import {
   normalizeAcpPermissionMode,
   readAcpPermissions,
   resolveAcpPermissionMode,
-  toAntigravityMode,
   toQoderCliMode,
   writeAcpPermissions
 } from "../../extensions/acp-permissions.mjs";
@@ -55,11 +54,6 @@ describe("universal ACP & Qoder permission settings", () => {
     expect(toQoderCliMode("auto_edit")).toBe("accept_edits");
     expect(toQoderCliMode("auto")).toBe("auto");
     expect(toQoderCliMode("allow_all")).toBe("bypass_permissions");
-
-    expect(toAntigravityMode("ask")).toBe("default");
-    expect(toAntigravityMode("auto_edit")).toBe("auto_edit");
-    expect(toAntigravityMode("auto")).toBe("auto_edit");
-    expect(toAntigravityMode("allow_all")).toBe("yolo");
   });
 
   it("persists global default, per-provider overrides, inherit resets, and legacy qoder-settings fallback", () => {

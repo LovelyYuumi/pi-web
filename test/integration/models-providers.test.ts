@@ -164,19 +164,23 @@ describe("Models config sync, Provider auth CLI bridge & Custom endpoints hot-re
       expect(provList.providers.find(p => p.id === id)?.supportsOAuth).toBe(true);
     }
     expect(provList.providers.find(p => p.id === "openai-codex")).toMatchObject({ supportsOAuth: true, supportsApiKey: false });
-    for (const id of ["google", "antigravity-acp", "qoder-acp"]) {
-      const response = await fetch(`${server.url}/api/providers/${id}/login`, { method: "POST", headers, body: "{}" });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toMatchObject({ error: expect.stringContaining("ACP") });
-    }
+    expect(provList.providers.find(p => p.id === "google-ai-ultra")).toMatchObject({ supportsOAuth: true, supportsApiKey: false });
+    const googleLoginRes = await fetch(`${server.url}/api/providers/google/login`, { method: "POST", headers, body: "{}" });
+    expect(googleLoginRes.status).toBe(400);
+    expect(await googleLoginRes.json()).toMatchObject({ error: expect.stringContaining("google-ai-ultra") });
+    const qoderLoginRes = await fetch(`${server.url}/api/providers/qoder-acp/login`, { method: "POST", headers, body: "{}" });
+    expect(qoderLoginRes.status).toBe(400);
+    expect(await qoderLoginRes.json()).toMatchObject({ error: expect.stringContaining("ACP") });
     for (const id of ["google-vertex", "huggingface"]) {
       const response = await fetch(`${server.url}/api/providers/${id}/login`, { method: "POST", headers, body: "{}" });
       expect(response.status).toBe(400);
     }
-    const codexKey = await fetch(`${server.url}/api/providers/openai-codex/api-key`, {
-      method: "POST", headers, body: JSON.stringify({ apiKey: "fixture-key" })
-    });
-    expect(codexKey.status).toBe(400);
+    for (const id of ["openai-codex", "google-ai-ultra"]) {
+      const keyRes = await fetch(`${server.url}/api/providers/${id}/api-key`, {
+        method: "POST", headers, body: JSON.stringify({ apiKey: "fixture-key" })
+      });
+      expect(keyRes.status).toBe(400);
+    }
 
     const secretKey = "sk-deepseek-super-secret-xyz";
     const keyLoginRes = await fetch(`${server.url}/api/providers/deepseek/api-key`, {

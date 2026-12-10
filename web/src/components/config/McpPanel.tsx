@@ -384,7 +384,7 @@ export function McpPanel({
 
       <ConfigBlock icon={PlugIcon}
         title={uiText("MCP 服务列表 (mcp.json)")}
-        description={uiText("兼容 Pi 1.8.0 stdio（command 与 args 分离）与 Streamable HTTP；支持单服务隔离测试连接。")}
+        description={uiText("兼容 Pi stdio（command 与 args 分离）与 Streamable HTTP；支持单服务隔离测试连接。")}
         badge={<span class="cfg-nav-badge">{data?.servers.length ?? 0}</span>}
         actions={
           <div class="ui-btn-group" ref={moreWrapRef} style={{ position: "relative" }}>

@@ -28,7 +28,7 @@ export interface SchemaValidationResult {
 }
 
 const VALID_KINDS = new Set<PiSchemaKind>(["settings", "mcp", "models", "keybindings", "theme"]);
-const BUNDLED_SCHEMA_VERSION = "1.8.0";
+const BUNDLED_SCHEMA_VERSION = "1.9.0";
 
 const adjacentSchemaRootCache = new Map<string, { schemasDir: string; version: string } | null>();
 const resolvedSchemaCache = new Map<string, SchemaResolution>();
@@ -91,7 +91,7 @@ export function isSchemaKind(value: string): value is PiSchemaKind {
 
 /**
  * Load the authoritative Pi JSON schema, preferring the connected Pi package's
- * own schemas directory and falling back to Pi Studio's vendored 1.8.0 schemas.
+ * own schemas directory and falling back to Pi Studio's vendored baseline schemas.
  */
 export function resolvePiSchema(file: PiSchemaKind, piBin?: string, piVersion?: string): SchemaResolution {
   const cacheKey = `${file}\0${piBin ?? ""}\0${piVersion ?? ""}`;
@@ -112,7 +112,7 @@ export function resolvePiSchema(file: PiSchemaKind, piBin?: string, piVersion?: 
       return resolved;
     }
   }
-  const bundledPath = join(repoRoot(), "schemas", "pi-1.8.0", `${file}.schema.json`);
+  const bundledPath = join(repoRoot(), "schemas", "baseline", `${file}.schema.json`);
   const resolved: SchemaResolution = {
     file,
     schema: JSON.parse(readFileSync(bundledPath, "utf8")) as Record<string, unknown>,

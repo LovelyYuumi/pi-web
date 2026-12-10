@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { managedAcpProviderIds } from "@shared/acp-agents";
 import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
-import type {
-  CustomProviderModelInput,
-  ModelConfigPayload,
-  ProviderLoginFlowState,
-  ProviderQuotaEntry,
-  ProviderQuotasPayload,
-  ProviderStatusInfo,
-  SafeCustomProviderConfig,
-  SafeModelInfo,
-  ThinkingLevel
+import {
+  compareModelsByRank,
+  type CustomProviderModelInput,
+  type ModelConfigPayload,
+  type ProviderLoginFlowState,
+  type ProviderQuotaEntry,
+  type ProviderQuotasPayload,
+  type ProviderStatusInfo,
+  type SafeCustomProviderConfig,
+  type SafeModelInfo,
+  type ThinkingLevel
 } from "@shared/types";
 import {
   cancelProviderLoginFlow,
@@ -184,12 +185,21 @@ export function ModelsPanel({
     const groups = new Map<string, SafeModelInfo[]>();
     for (const m of availableModels) {
       if (providerFilter !== "all" && m.provider !== providerFilter) continue;
-      if (q && !m.name.toLowerCase().includes(q) && !m.id.toLowerCase().includes(q) && !m.provider.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !m.name.toLowerCase().includes(q) &&
+        !m.id.toLowerCase().includes(q) &&
+        !m.provider.toLowerCase().includes(q) &&
+        !(m.label && m.label.toLowerCase().includes(q))
+      ) {
         continue;
       }
       const arr = groups.get(m.provider) || [];
       arr.push(m);
       groups.set(m.provider, arr);
+    }
+    for (const arr of groups.values()) {
+      arr.sort(compareModelsByRank);
     }
     return Array.from(groups.entries());
   }, [availableModels, modelSearch, providerFilter]);
@@ -795,6 +805,7 @@ export function ModelsPanel({
                                     ) : null}
                                   </div>
                                   <div class="picker-option-meta">
+                                    {m.label ? <span class="mini-tag">{m.label}</span> : null}
                                     {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
                                     {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
                                     <button
@@ -1010,7 +1021,7 @@ export function ProvidersPanel({
   const connection = useAgentConnections(onAgentReady, active);
   const search = providerSearch.trim().toLowerCase();
   const matchingAgents = connection.agents.filter(agent =>
-    [agentProviderId(agent), uiText(agentNames[agent.id]), agent.id === "antigravity" ? "Google Gemini" : ""]
+    [agentProviderId(agent), uiText(agentNames[agent.id])]
       .some(name => name.toLowerCase().includes(search))
   );
 
@@ -1319,8 +1330,7 @@ function formatProviderReason(reason?: string): string | undefined {
                   <span id={`provider-acp-${agent.id}`}>{uiText(agentNames[agent.id])}</span>
                   <code class="cfg-key-chip">{id}</code>
                 </div>
-                <div class="cfg-list-row-sub">{uiText(agent.id === "antigravity"
-                  ? "使用 Google Antigravity 账号授权 Gemini 模型。" : "使用官方 Qoder CLI 和国际版账号 Credits。")}</div>
+                <div class="cfg-list-row-sub">{uiText("使用官方 Qoder CLI 和国际版账号 Credits。")}</div>
                 <span class="cfg-field-hint" role="status">{ready ? uiText("已连接 · {0} 个可用模型", modelCount) : uiText(agentStatusText(agent))}</span>
                 <InlineProviderQuota entry={quotaByProvider.get(id)} />
               </div>
@@ -1517,11 +1527,13 @@ function formatProviderReason(reason?: string): string | undefined {
                 const showReason =
                   p.status === "invalid"
                     ? formatProviderReason(p.reason)
-                    : p.id === "google"
-                      ? uiText("使用 Gemini API Key 接入。Google 账号授权请使用上方的 Antigravity。")
-                      : p.reason && p.reason !== "credentials_not_configured" && p.reason !== "missing_api_key"
-                        ? formatProviderReason(p.reason)
-                        : undefined;
+                    : p.id === "google-ai-ultra"
+                      ? uiText("官方 Google AI Ultra 订阅一键浏览器授权（Gemini 4 等共享月度额度，7 天后需重登）。")
+                      : p.id === "google"
+                        ? uiText("使用 Gemini API Key 接入；Google AI Ultra 订阅请选择 Google AI Ultra 账号登录。")
+                        : p.reason && p.reason !== "credentials_not_configured" && p.reason !== "missing_api_key"
+                          ? formatProviderReason(p.reason)
+                          : undefined;
                 return (
                   <div key={p.id} class={`cfg-provider-card is-compact${isEditing ? " is-editing" : ""}`}>
                     <div class="cfg-provider-compact-row">

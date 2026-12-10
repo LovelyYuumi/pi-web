@@ -1,7 +1,7 @@
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { writeSync } from "node:fs";
 
-const PROVIDERS = new Set(["antigravity-acp", "qoder-acp"]);
+const PROVIDERS = new Set(["qoder-acp"]);
 
 // Loaded explicitly by a temporary Pi RPC process. The normal Pi auth subcommand
 // skips extensions, so use the same registered provider and credential store as /login.

@@ -967,7 +967,7 @@ export function MagpieGatewayCard({
         {infoMsg ? <p class="magpie-inline-info" role="status">{infoMsg}</p> : null}
 
         <p class="magpie-footnote">
-          {uiText("提示：Qoder 直连依赖 Magpie 社区插件；Google Antigravity 建议继续使用 ACP 方式接入以降低账号风险。")}
+          {uiText("提示：Qoder 直连依赖 Magpie 社区插件；Google AI Ultra 订阅请直接在下方使用 Pi 原生一键账号登录。")}
         </p>
       </div>
     </div>

@@ -120,15 +120,7 @@ function splitQuotaWindows(entry: ProviderQuotaEntry): {
   primary: ProviderQuotaWindow[];
   secondary: ProviderQuotaWindow[];
 } {
-  if (entry.providerId !== "antigravity-acp") {
-    return { primary: entry.windows, secondary: [] };
-  }
-  const primary = entry.windows.filter((w) => !/claude|gpt/i.test(w.label));
-  const secondary = entry.windows.filter((w) => /claude|gpt/i.test(w.label));
-  if (primary.length === 0) {
-    return { primary: entry.windows, secondary: [] };
-  }
-  return { primary, secondary };
+  return { primary: entry.windows, secondary: [] };
 }
 
 function formatSubWindowsSummary(windows: ProviderQuotaWindow[]): string {

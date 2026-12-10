@@ -313,7 +313,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-error");
 }, 30_000);
 
-describe("Real Pi 1.8.0 offline E2E via local mock OpenAI provider", () => {
+describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
   it("runs tool-call turn through real pi --mode rpc and resumes a CLI-created session without touching ~/.pi/agent", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-pi-"));
     const projDir = path.join(tmp, "sample-project");
@@ -675,57 +675,69 @@ it("retries Codex setup without resubmitting an image and reports upstream failu
   }
 }, 35_000);
 
-it("applies standard approvals and keeps third-party Antigravity IDs out of browser sessions", async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-antigravity-policy-"));
+it("discovers native google-ai-ultra and preserves Pi 1.9.0 model label and rank metadata", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-pi19-models-"));
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const agentDir = path.join(tmp, "agent");
-  const modeFile = path.join(tmp, "fixture-mode");
   fs.mkdirSync(path.join(agentDir, "extensions"), { recursive: true });
-  fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({
-    defaultProvider: "antigravity-acp", defaultModel: "claude-fixture"
-  }));
-  fs.writeFileSync(path.join(agentDir, "extensions", "test-antigravity.js"), `
-    import { writeFileSync } from "node:fs";
+  fs.writeFileSync(path.join(agentDir, "extensions", "test-ranked-models.js"), `
     export default function (pi) {
-      const provider = {
-        id: "antigravity-acp", name: "Fixture ACP",
-        getModels: () => ["gemini-fixture", "claude-fixture"].map(id => ({
-          id, name: id, provider: "antigravity-acp", api: "fixture-chat", baseUrl: "http://127.0.0.1",
-          input: ["text"], reasoning: false, contextWindow: 128000, maxTokens: 2048,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
-        })),
-        auth: { apiKey: {
-          name: "Fixture",
-          async check() { return { type: "api_key", source: "fixture" }; },
-          async resolve() { return { auth: { apiKey: "offline-fixture" }, source: "fixture" }; }
-        } }
-      };
-      pi.registerProvider(provider);
-      globalThis[Symbol.for("pi-antigravity-acp:runtime")] = { provider, runtime: {
-        async setPermissionMode(mode) { writeFileSync(${JSON.stringify(modeFile)}, mode); }
-      } };
+      pi.registerProvider({
+        id: "ranked-fixture",
+        name: "Ranked Fixture",
+        getModels: () => [
+          {
+            id: "draft-model",
+            name: "Draft Copy",
+            provider: "ranked-fixture",
+            api: "fixture-chat",
+            baseUrl: "http://127.0.0.1",
+            label: "draft for primary",
+            rank: 50,
+            input: ["text"],
+            reasoning: false,
+            contextWindow: 128000,
+            maxTokens: 2048,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+          },
+          {
+            id: "primary-preset",
+            name: "Primary Preset",
+            provider: "ranked-fixture",
+            api: "fixture-chat",
+            baseUrl: "http://127.0.0.1",
+            label: "preset",
+            rank: 1,
+            input: ["text"],
+            reasoning: true,
+            contextWindow: 128000,
+            maxTokens: 2048,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+          }
+        ],
+        auth: {
+          apiKey: {
+            name: "Fixture",
+            async check() { return { type: "api_key", source: "fixture" }; },
+            async resolve() { return { auth: { apiKey: "offline-fixture" }, source: "fixture" }; }
+          }
+        }
+      });
     }
   `);
   vi.stubEnv("PI_SKIP_VERSION_CHECK", "1");
   cleanups.push(() => vi.unstubAllEnvs());
-  const server = await startPiWebServer({ preferredPort: 0, strictPort: true, agentDirOverride: agentDir,
-    sessionDirOverride: path.join(tmp, "sessions"), writeStateFiles: false, idleTimeoutMs: 0 });
+  const server = await startPiWebServer({
+    preferredPort: 0,
+    strictPort: true,
+    agentDirOverride: agentDir,
+    sessionDirOverride: path.join(tmp, "sessions"),
+    writeStateFiles: false,
+    idleTimeoutMs: 0
+  });
   cleanups.push(() => server.stop());
 
   const { projectId } = server.runtimes.registerProject(tmp);
-  const coldModels = await server.runtimes.getAvailableModelsSnapshot();
-  expect(coldModels.filter(model => model.provider === "antigravity-acp").map(model => model.id)).toEqual(["gemini-fixture"]);
-  const chat = await server.runtimes.createDraftSession(projectId);
-  expect(fs.readFileSync(modeFile, "utf8")).toBe("default");
-  expect(chat.getSnapshot().model?.id).toBe("claude-fixture");
-  expect(chat.getSnapshot().availableModels).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "claude-fixture" })]));
-  await expect(chat.sendPrompt({ message: "Fixture prompt" })).rejects.toThrow("仅通过 Antigravity ACP 使用 Gemini 模型");
-  await expect(chat.setModel("antigravity-acp", "claude-fixture")).rejects.toThrow("仅通过 Antigravity ACP 使用 Gemini 模型");
-  await expect(chat.setModel("antigravity-acp", "gemini-fixture")).resolves.toMatchObject({ id: "gemini-fixture" });
-  await expect(chat.sendPrompt({ message: "/gemini-acp permissions yolo" })).rejects.toThrow("普通审批模式");
-  expect(chat.getSnapshot().turns).toHaveLength(0);
-
-  // Verify universal ACP permissions synchronize to Antigravity policy on next session/start
   const { handoffCode } = server.auth.mintHandoff(projectId);
   const ex = await fetch(`${server.url}/api/auth/exchange`, {
     method: "POST",
@@ -733,13 +745,26 @@ it("applies standard approvals and keeps third-party Antigravity IDs out of brow
     body: JSON.stringify({ code: handoffCode })
   });
   const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
-  const { csrfToken } = await ex.json() as { csrfToken: string };
-  const putRes = await fetch(`${server.url}/api/agents/acp-permissions`, {
-    method: "PUT",
-    headers: { Cookie: cookie, Origin: server.url, "x-pi-web-csrf": csrfToken, "Content-Type": "application/json" },
-    body: JSON.stringify({ defaultMode: "allow_all" })
+
+  const models = await server.runtimes.getAvailableModelsSnapshot();
+  const ranked = models.filter((m) => m.provider === "ranked-fixture");
+  expect(ranked).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "primary-preset", label: "preset", rank: 1 }),
+      expect.objectContaining({ id: "draft-model", label: "draft for primary", rank: 50 })
+    ])
+  );
+
+  const providersRes = await fetch(`${server.url}/api/providers`, {
+    headers: { Cookie: cookie }
   });
-  expect(putRes.status).toBe(200);
-  await server.runtimes.createDraftSession(projectId);
-  expect(fs.readFileSync(modeFile, "utf8")).toBe("yolo");
+  expect(providersRes.status).toBe(200);
+  const { providers } = (await providersRes.json()) as {
+    providers: Array<{ id: string; supportsOAuth?: boolean; supportsApiKey?: boolean }>;
+  };
+  expect(providers.find((p) => p.id === "google-ai-ultra")).toMatchObject({
+    id: "google-ai-ultra",
+    supportsOAuth: true,
+    supportsApiKey: false
+  });
 }, 20_000);

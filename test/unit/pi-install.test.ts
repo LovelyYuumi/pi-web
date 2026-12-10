@@ -2,7 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canInstallManagedPi, ensurePiBinary, getManagedPiBinaryPath } from "../../src/pi/install.js";
+import {
+  canInstallManagedPi,
+  ensurePiBinary,
+  exposeManagedPiOnPath,
+  getManagedPiBinaryPath,
+  isManagedPiBinaryPath
+} from "../../src/pi/install.js";
+import { MANAGED_PI_SHIM_MARKER, parseManagedExeCmdShim } from "../../src/platform/pi-spawn.js";
 
 const cleanups: string[] = [];
 
@@ -38,7 +45,7 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     expect(canInstallManagedPi()).toBe(supported);
   });
 
-  it("prefers an already-installed managed 1.8.0 Pi binary over an outdated 1.7.0 binary on PATH", async () => {
+  it("prefers an already-installed managed 1.9.0 Pi binary over an outdated 1.7.0 binary on PATH", async () => {
     if (process.platform === "win32") {
       // On Windows getManagedPiBinaryPath produces pi.exe; simulate explicit fallback logic cleanly on POSIX script hosts.
       return;
@@ -57,14 +64,14 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     // Without a managed install yet, resolves 1.7.0 with an upgrade warning.
     const initial = await ensurePiBinary(stateDir, { offline: true });
     expect(initial.version).toBe("1.7.0");
-    expect(initial.warning).toContain("1.8.0");
+    expect(initial.warning).toContain("1.9.0");
 
-    // Once managed 1.8.0 exists at getManagedPiBinaryPath(stateDir), ensurePiBinary automatically upgrades to it.
+    // Once managed 1.9.0 exists at getManagedPiBinaryPath(stateDir), ensurePiBinary automatically upgrades to it.
     const managedPath = getManagedPiBinaryPath(stateDir);
-    writeExecutableScript(managedPath, "1.8.0");
+    writeExecutableScript(managedPath, "1.9.0");
 
     const upgraded = await ensurePiBinary(stateDir, { offline: true });
-    expect(upgraded.version).toBe("1.8.0");
+    expect(upgraded.version).toBe("1.9.0");
     expect(upgraded.path).toBe(managedPath);
     expect(upgraded.warning).toBeUndefined();
 
@@ -72,5 +79,117 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     const explicit = await ensurePiBinary(stateDir, { piBin: pathPi, offline: true });
     expect(explicit.version).toBe("1.7.0");
     expect(explicit.path).toBe(pathPi);
+  });
+
+  it("links managed Pi onto PATH on POSIX, updates managed links across versions, and never overwrites user-installed pi", () => {
+    if (process.platform === "win32") return;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-link-posix-"));
+    cleanups.push(tmp);
+    const binDir = path.join(tmp, "bin");
+    const stateDir = path.join(tmp, "state");
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const v18 = path.join(stateDir, "tools", "pi", "1.8.0-darwin-arm64", "pi");
+    const v19 = path.join(stateDir, "tools", "pi", "1.9.0-darwin-arm64", "pi");
+    writeExecutableScript(v18, "1.8.0");
+    writeExecutableScript(v19, "1.9.0");
+
+    expect(isManagedPiBinaryPath(v19, stateDir, "darwin")).toBe(true);
+    expect(isManagedPiBinaryPath(path.join(binDir, "pi"), stateDir, "darwin")).toBe(false);
+
+    // 1. Fresh install creates symlink in writable PATH dir
+    const first = exposeManagedPiOnPath(v18, stateDir, {
+      platform: "darwin",
+      binDirOverride: binDir,
+      pathEntries: [binDir],
+      existingPiPath: null
+    });
+    expect(first).toMatchObject({ status: "linked", linkPath: path.join(binDir, "pi"), onPath: true });
+    expect(fs.readlinkSync(path.join(binDir, "pi"))).toBe(v18);
+
+    // 2. Re-running with same version is a no-op
+    const same = exposeManagedPiOnPath(v18, stateDir, {
+      platform: "darwin",
+      binDirOverride: binDir,
+      pathEntries: [binDir],
+      existingPiPath: path.join(binDir, "pi")
+    });
+    expect(same.status).toBe("unchanged");
+
+    // 3. Upgrading to 1.9.0 updates our managed symlink atomically
+    const updated = exposeManagedPiOnPath(v19, stateDir, {
+      platform: "darwin",
+      binDirOverride: binDir,
+      pathEntries: [binDir],
+      existingPiPath: path.join(binDir, "pi")
+    });
+    expect(updated.status).toBe("updated");
+    expect(fs.readlinkSync(path.join(binDir, "pi"))).toBe(v19);
+
+    // 4. Never overwrites a user-installed `pi` binary
+    const userBinDir = path.join(tmp, "user-bin");
+    fs.mkdirSync(userBinDir, { recursive: true });
+    const userPi = path.join(userBinDir, "pi");
+    writeExecutableScript(userPi, "1.9.0");
+
+    const skipped = exposeManagedPiOnPath(v19, stateDir, {
+      platform: "darwin",
+      binDirOverride: userBinDir,
+      pathEntries: [userBinDir],
+      existingPiPath: userPi
+    });
+    expect(skipped).toMatchObject({ status: "skipped_existing", existingPath: userPi });
+    expect(fs.lstatSync(userPi).isSymbolicLink()).toBe(false);
+  });
+
+  it("writes and updates Windows .cmd/.ps1/sh shims with ownership markers and refuses to overwrite user shims", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-link-win-"));
+    cleanups.push(tmp);
+    const binDir = path.join(tmp, "npm");
+    const stateDir = path.join(tmp, "state");
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const v18 = path.join(stateDir, "tools", "pi", "1.8.0-windows-x64", "pi.exe");
+    const v19 = path.join(stateDir, "tools", "pi", "1.9.0-windows-x64", "pi.exe");
+    fs.mkdirSync(path.dirname(v18), { recursive: true });
+    fs.mkdirSync(path.dirname(v19), { recursive: true });
+    fs.writeFileSync(v18, "fake-exe-18");
+    fs.writeFileSync(v19, "fake-exe-19");
+
+    const linked = exposeManagedPiOnPath(v18, stateDir, {
+      platform: "win32",
+      binDirOverride: binDir,
+      pathEntries: [binDir],
+      existingPiPath: null
+    });
+    expect(linked).toMatchObject({ status: "linked", linkPath: path.join(binDir, "pi.cmd"), onPath: true });
+    const cmdText = fs.readFileSync(path.join(binDir, "pi.cmd"), "utf8");
+    expect(cmdText).toContain(MANAGED_PI_SHIM_MARKER);
+    expect(parseManagedExeCmdShim(path.join(binDir, "pi.cmd"), cmdText)).toBe(v18);
+    expect(fs.readFileSync(path.join(binDir, "pi.ps1"), "utf8")).toContain(MANAGED_PI_SHIM_MARKER);
+    expect(fs.readFileSync(path.join(binDir, "pi"), "utf8")).toContain(MANAGED_PI_SHIM_MARKER);
+
+    // Updating our managed shims to 1.9.0 succeeds
+    const updated = exposeManagedPiOnPath(v19, stateDir, {
+      platform: "win32",
+      binDirOverride: binDir,
+      pathEntries: [binDir],
+      existingPiPath: path.join(binDir, "pi.cmd")
+    });
+    expect(updated.status).toBe("updated");
+    expect(parseManagedExeCmdShim(path.join(binDir, "pi.cmd"))).toBe(v19);
+
+    // Non-managed user pi.cmd is never overwritten
+    const userDir = path.join(tmp, "user-npm");
+    fs.mkdirSync(userDir, { recursive: true });
+    const userCmd = path.join(userDir, "pi.cmd");
+    fs.writeFileSync(userCmd, "@ECHO off\r\nnode \"%~dp0\\pi.js\" %*\r\n", "utf8");
+    const skipped = exposeManagedPiOnPath(v19, stateDir, {
+      platform: "win32",
+      binDirOverride: userDir,
+      pathEntries: [userDir],
+      existingPiPath: null
+    });
+    expect(skipped).toMatchObject({ status: "skipped_existing", existingPath: userCmd });
   });
 });

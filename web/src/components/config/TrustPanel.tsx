@@ -137,7 +137,7 @@ export function TrustPanel({
 
       <ConfigGroup icon={ShieldIcon}
         title={uiText("全局默认信任策略")}
-        description={uiText("Pi 1.8.0 默认对未记录项目的 .pi/settings.json、.pi/mcp.json、extensions、skills 与 SYSTEM.md 实施安全门禁。")}
+        description={uiText("Pi 默认对未记录项目的 .pi/settings.json、.pi/mcp.json、extensions、skills 与 SYSTEM.md 实施安全门禁。")}
       >
         <SettingRow
           label={uiText("未记录项目的默认策略")}

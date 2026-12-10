@@ -13,7 +13,6 @@ export function writeAcpPermissions(
   update: { defaultMode?: AcpPermissionMode; providerId?: string; mode?: AcpPermissionMode | "inherit" | null }
 ): AcpPermissionsSettings;
 export function toQoderCliMode(mode: unknown): "default" | "accept_edits" | "auto" | "bypass_permissions";
-export function toAntigravityMode(mode: unknown): "default" | "auto_edit" | "yolo";
 
 export interface ClassifiedAcpPermissionDialog {
   isPermission: true;

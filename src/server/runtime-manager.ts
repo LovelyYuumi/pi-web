@@ -35,7 +35,6 @@ import {
   type WsServerMessage
 } from "../shared/types.js";
 import { extractDisplayedUserText, extractImagesContent } from "./turn-aggregator.js";
-import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import { hashProjectId } from "./auth.js";
 import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
@@ -1768,7 +1767,7 @@ export class RuntimeManager {
         await rpc.start();
         const res = await rpc.sendCommand<{ models?: RawPiModel[] }>({ type: "get_available_models" }, 8000);
         const models = Array.isArray(res?.models)
-          ? res.models.filter(allowsStudioModel).map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
+          ? res.models.map((m) => sanitizeModelInfo(m)).filter((m): m is SafeModelInfo => Boolean(m))
           : [];
         const withContext = applyGlobalDefaultContextWindowToModels(models, this.options.agentDirOverride);
         this.modelsSnapshotCache = {

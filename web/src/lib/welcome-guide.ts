@@ -2,7 +2,7 @@ export const WELCOME_GUIDE_STORAGE_KEY = "pi-studio:welcome-guide:v1";
 
 export type WelcomeGuideStepId = "models" | "workbench" | "prompt";
 export type WelcomeWizardStep = 1 | 2 | 3 | 4 | 5 | 6;
-export type WelcomeConnectMethod = "magpie" | "acp" | "oauth" | "apikey";
+export type WelcomeConnectMethod = "magpie" | "oauth" | "apikey";
 
 export interface WelcomeGuideState {
   completed: boolean;
@@ -36,7 +36,7 @@ export function readWelcomeGuideState(
       rawStep === 2 || rawStep === 3 || rawStep === 4 || rawStep === 5 || rawStep === 6 ? rawStep : 1;
     const rawMethod = parsed.connectMethod;
     const connectMethod: WelcomeConnectMethod | undefined =
-      rawMethod === "magpie" || rawMethod === "acp" || rawMethod === "oauth" || rawMethod === "apikey"
+      rawMethod === "magpie" || rawMethod === "oauth" || rawMethod === "apikey"
         ? rawMethod
         : undefined;
     return {

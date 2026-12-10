@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "Pi Studio — A local browser workbench for Pi CLI. Continue Pi sessions, organize projects, and inspect files and Git diffs alongside your chats.",
   "keywords": [
     "pi",
@@ -30,10 +30,9 @@
   },
   "files": [
     "dist",
-    "schemas/pi-1.8.0/*.schema.json",
+    "schemas/baseline/*.schema.json",
     "extensions/acp-permissions.mjs",
     "extensions/agent-setup.js",
-    "extensions/antigravity-policy.mjs",
     "extensions/ask-question.mjs",
     "extensions/code-review.mjs",
     "extensions/goal-mode.mjs",
@@ -81,7 +80,8 @@
     "build": "npm run build:server && npm run build:web",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit",
     "test": "vitest run",
-    "dev:web": "vite"
+    "dev:web": "vite",
+    "sync:pi-baseline": "node scripts/sync-pi-baseline.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

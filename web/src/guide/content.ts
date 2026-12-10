@@ -251,8 +251,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           step: 1,
           title: "选接入方式",
-          summary: "从 4 张清晰入口卡片里挑一个最顺手的来源。",
-          detail: "支持 Qoder 订阅直连（Magpie）、Google Antigravity、OpenAI/Claude 等账号一键 OAuth，或直接粘贴 API Key。",
+          summary: "从 3 条清晰入口里挑一个最顺手的来源。",
+          detail: "支持 Google AI Ultra / OpenAI Codex / Claude / Copilot 原生账号一键登录、Qoder 订阅直连（Magpie），或直接粘贴 API Key。",
           highlight: "如果本机已经存在可用凭据，也可以直接跳过接入进入下一步。"
         },
         {
@@ -311,16 +311,16 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         },
         {
           id: "acp",
-          name: "Google Antigravity（ACP）",
-          badge: "安全授权",
-          headline: "通过官方渠道安全使用 Gemini 模型",
-          summary: "为降低账号风控风险，Google Antigravity 坚持走官方 ACP 桥接接入；支持一键安装、账号授权与完整卸载清理。",
+          name: "Google AI Ultra（原生）",
+          badge: "官方直连",
+          headline: "Pi 原生一键登录 Google AI Ultra 订阅",
+          summary: "基于 Pi 1.9.0 官方 Google OAuth + PKCE/DPoP 原生授权，无需第三方 ACP 扩展即可直连 Gemini 4 Hydrogen / Neon / Carbon 与 Gemini 3.5 Flash-Lite 月度额度。",
           points: [
-            "一键自动拉起安装与 Google 账号授权流程",
-            "卸载时自动清理关联扩展与残留模型条目",
-            "支持独立配置 ACP 工具审批策略，掌控每一次执行"
+            "一键浏览器授权并支持回调链接手动粘贴兜底（7 天到期提醒重登）",
+            "原生直连完整支持 Pi 工具链、权限守卫、真实 TPS 与上下文统计",
+            "如需按量计费 Gemini API，可在同页直接填入 GEMINI_API_KEY"
           ],
-          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证 → ACP 账号登录」"
+          actionHint: "路径：首次引导「订阅账号一键登录」，或「设置 → Provider 认证 → Google AI Ultra」"
         },
         {
           id: "oauth",
@@ -586,8 +586,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           step: 1,
           title: "Pick a source",
-          summary: "Choose from 4 clean entry cards based on your account.",
-          detail: "Connect Qoder directly via Magpie, Google Antigravity via ACP, 1-click OAuth for OpenAI/Claude/Copilot, or paste an API Key.",
+          summary: "Choose from 3 clean entry paths based on your account.",
+          detail: "Sign in natively with Google AI Ultra / OpenAI Codex / Claude / Copilot, connect Qoder directly via Magpie, or paste an API Key.",
           highlight: "Already have credentials on this machine? Skip straight ahead to picking models."
         },
         {
@@ -646,16 +646,16 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         },
         {
           id: "acp",
-          name: "Google Antigravity (ACP)",
-          badge: "Safe Auth",
-          headline: "Official Google sign-in for Gemini models",
-          summary: "Connects via the official ACP adapter to keep Google accounts safe, complete with one-click install and clean uninstall that prunes stale models.",
+          name: "Google AI Ultra (Native)",
+          badge: "Official OAuth",
+          headline: "Native Google AI Ultra sign-in via Pi 1.9.0",
+          summary: "Uses Pi 1.9.0's official Google Desktop OAuth (PKCE + DPoP) to access Gemini 4 Hydrogen / Neon / Carbon and Gemini 3.5 Flash-Lite directly on your monthly allowance—no ACP wrapper required.",
           points: [
-            "Guided one-click adapter install and Google account authorization",
-            "Uninstalling automatically cleans up residual model entries",
-            "Dedicated ACP tool approval controls for every tool action"
+            "One-click browser authorization with manual callback fallback (7-day renewal)",
+            "Direct native API keeps Pi tool guards, real TPS, and context metrics intact",
+            "Use a standard Gemini API key anytime in the same Provider Auth tab"
           ],
-          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth → ACP Account Sign-In"
+          actionHint: "Where: Onboarding → Subscription Account Sign-In, or Settings → Provider Auth → Google AI Ultra"
         },
         {
           id: "oauth",

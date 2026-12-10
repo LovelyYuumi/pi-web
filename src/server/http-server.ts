@@ -25,7 +25,7 @@ import {
 } from "../shared/secret-file-guard.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
-import { canInstallManagedPi, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
+import { canInstallManagedPi, exposeManagedPiOnPath, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
 import { LocalUsageAnalyticsScanner, normalizeUsageRange } from "../pi/usage-analytics.js";
 import {
@@ -978,6 +978,7 @@ export class PiWebHttpServer {
       }
 
       const installed = await installManagedPiBinary(stateDir, { offline: this.options.offline });
+      exposeManagedPiOnPath(installed.path, stateDir);
       if (wantsRestart && this.options.onRequestRestart) {
         const projectId = typeof body.projectId === "string" && body.projectId ? body.projectId : undefined;
         const handoffCode = this.reserveRestart(res, projectId, installed.path, force);

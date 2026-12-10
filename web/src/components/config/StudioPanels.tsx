@@ -96,7 +96,7 @@ export function ServicePanel({
       {serviceStatus?.piWarning ? (
         <div class="cfg-banner is-warn" role="status">
           <div class="cfg-banner-content">
-            <strong>{uiText("Pi CLI 版本低于参考基线 v{0}", serviceStatus.piReferenceVersion || "1.8.0")}</strong>
+            <strong>{uiText("Pi CLI 版本低于参考基线 v{0}", serviceStatus.piReferenceVersion || "1.9.0")}</strong>
             <span>{serverText(serviceStatus.piWarning)}</span>
             <span class="cfg-banner-hint">
               {uiText("若全局 npm 镜像尚未同步新版本，可执行")}
@@ -127,8 +127,8 @@ export function ServicePanel({
                 {installingManagedPi
                   ? uiText("正在下载并切换…")
                   : serviceStatus.piManagedInstalled
-                    ? uiText("切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.8.0")
-                    : uiText("安装并切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.8.0")}
+                    ? uiText("切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.9.0")
+                    : uiText("安装并切换到托管版 Pi v{0}", serviceStatus.piReferenceVersion || "1.9.0")}
               </button>
             </div>
           ) : null}

@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { allowsStudioModel } from "../../extensions/antigravity-policy.mjs";
 import {
   normalizeAcpPermissionMode,
   readAcpPermissions,
@@ -28,8 +27,6 @@ import { resolveAgentDir } from "./discovery.js";
 import { pruneProviderFromModelSettings } from "./settings-store.js";
 import { npmCommand, runSetupProcess } from "./setup-process.js";
 
-const ANTIGRAVITY_PACKAGE = "pi-antigravity-acp-provider";
-const ANTIGRAVITY_SOURCE = `npm:${ANTIGRAVITY_PACKAGE}@0.1.23`;
 const QODER_CORE_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", "index.js"] as const;
 const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs", "session-env.mjs"] as const;
 const QODER_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
@@ -125,52 +122,6 @@ function stripAuthProviderEntry(agentDir: string, providerId: string): void {
   }
 }
 
-function findMatchingAntigravityPackages(agentDir: string): string[] {
-  const settingsPath = join(agentDir, "settings.json");
-  if (!existsSync(settingsPath)) return [];
-  try {
-    const parsed = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    const pkgs = parsed.packages;
-    if (!Array.isArray(pkgs)) return [];
-    const matches: string[] = [];
-    for (const item of pkgs) {
-      const src = typeof item === "string"
-        ? item.trim()
-        : item && typeof item === "object" && typeof (item as Record<string, unknown>).source === "string"
-          ? ((item as Record<string, unknown>).source as string).trim()
-          : "";
-      if (src && src.includes(ANTIGRAVITY_PACKAGE)) {
-        matches.push(src);
-      }
-    }
-    return matches;
-  } catch {
-    return [];
-  }
-}
-
-function stripAntigravityPackagesFromSettings(agentDir: string): void {
-  const settingsPath = join(agentDir, "settings.json");
-  if (!existsSync(settingsPath)) return;
-  try {
-    const parsed = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || !Array.isArray(parsed.packages)) return;
-    const nextPackages = parsed.packages.filter((item) => {
-      const src = typeof item === "string"
-        ? item.trim()
-        : item && typeof item === "object" && typeof (item as Record<string, unknown>).source === "string"
-          ? ((item as Record<string, unknown>).source as string).trim()
-          : "";
-      return !src.includes(ANTIGRAVITY_PACKAGE);
-    });
-    if (nextPackages.length === parsed.packages.length) return;
-    parsed.packages = nextPackages;
-    writeAtomicSecure(settingsPath, JSON.stringify(parsed, null, 2) + "\n");
-  } catch {
-    // Best-effort cleanup if settings.json is unreadable.
-  }
-}
-
 export class ThirdPartyAgentManager {
   private readonly agentDir: string;
   private readonly qoderExtensionDir: string;
@@ -184,10 +135,8 @@ export class ThirdPartyAgentManager {
     this.qoderExtensionDir = join(this.agentDir, "extensions", "pi-studio-qoder");
   }
 
-  private hasExtension(id: ThirdPartyAgentId): boolean {
-    if (id === "qoder") return QODER_CORE_FILES.every((file) => existsSync(join(this.qoderExtensionDir, file)));
-    return existsSync(join(this.agentDir, "npm", "node_modules", ANTIGRAVITY_PACKAGE, "package.json"))
-      || existsSync(join(this.agentDir, "git", "github.com", "zacbemis", ANTIGRAVITY_PACKAGE, "package.json"));
+  private hasExtension(_id: ThirdPartyAgentId): boolean {
+    return QODER_CORE_FILES.every((file) => existsSync(join(this.qoderExtensionDir, file)));
   }
 
   needsQoderExtensionUpdate(): boolean {
@@ -211,9 +160,7 @@ export class ThirdPartyAgentManager {
     void this.runPiSetup("qoder", "check", signal)
       .then(async (outcome) => {
         if (controller.signal.aborted || outcome.status !== "ready") return;
-        const models = outcome.models.filter(({ id: modelId }) =>
-          allowsStudioModel({ provider: QODER_PROVIDER, id: modelId })
-        );
+        const models = outcome.models;
         if (models.length === 0) return;
         this.models.set("qoder", models);
         await this.options.onReady();
@@ -309,8 +256,7 @@ export class ThirdPartyAgentManager {
   /**
    * Uninstalls a managed ACP integration cleanly:
    * - Clears its Pi auth record (`auth.json`)
-   * - For Qoder: removes Pi Studio's Qoder extension and managed CLI (never touches user's global PATH CLI)
-   * - For Antigravity: removes `pi-antigravity-acp-provider` via `pi remove` plus any residual files/settings entries
+   * - Removes Pi Studio's Qoder extension and managed CLI (never touches user's global PATH CLI)
    */
   async uninstall(id: ThirdPartyAgentId): Promise<ThirdPartyAgentStatus[]> {
     if (this.active) {
@@ -320,9 +266,7 @@ export class ThirdPartyAgentManager {
         throw new Error("已有一个 Agent 接入流程在运行，请等待完成后再卸载。");
       }
     }
-    if (id === "qoder") {
-      this.silentRefresh?.abort();
-    }
+    this.silentRefresh?.abort();
 
     const providerId = managedAcpProviders[id];
     const controller = new AbortController();
@@ -339,30 +283,9 @@ export class ThirdPartyAgentManager {
     }
     stripAuthProviderEntry(this.agentDir, providerId);
 
-    // 2. Remove extension and Pi Studio-managed runtime artifacts.
-    if (id === "qoder") {
-      rmSync(this.qoderExtensionDir, { recursive: true, force: true });
-      rmSync(qoderInstallDir(this.agentDir), { recursive: true, force: true });
-    } else {
-      const packageSpecs = new Set<string>([
-        ...findMatchingAntigravityPackages(this.agentDir),
-        ANTIGRAVITY_SOURCE,
-        `npm:${ANTIGRAVITY_PACKAGE}`
-      ]);
-      if (this.options.piBin) {
-        for (const spec of packageSpecs) {
-          await runSetupProcess(
-            this.options.piBin,
-            ["--agent-dir", this.agentDir, "remove", spec],
-            this.agentDir,
-            signal
-          ).catch(() => false);
-        }
-      }
-      stripAntigravityPackagesFromSettings(this.agentDir);
-      rmSync(join(this.agentDir, "npm", "node_modules", ANTIGRAVITY_PACKAGE), { recursive: true, force: true });
-      rmSync(join(this.agentDir, "git", "github.com", "zacbemis", ANTIGRAVITY_PACKAGE), { recursive: true, force: true });
-    }
+    // 2. Remove Pi Studio's Qoder extension and managed CLI runtime artifacts.
+    rmSync(this.qoderExtensionDir, { recursive: true, force: true });
+    rmSync(qoderInstallDir(this.agentDir), { recursive: true, force: true });
 
     // 3. Prune stale enabledModels / defaultModel entries pointing to the uninstalled ACP provider.
     pruneProviderFromModelSettings(providerId, undefined, this.agentDir);
@@ -372,14 +295,7 @@ export class ThirdPartyAgentManager {
     return this.list();
   }
 
-  private async install(id: ThirdPartyAgentId, signal: AbortSignal): Promise<void> {
-    if (id === "antigravity") {
-      if (!this.hasExtension(id)) {
-        await runInstaller(this.options.piBin, ["--agent-dir", this.agentDir, "install", ANTIGRAVITY_SOURCE], this.agentDir, signal);
-      }
-      return;
-    }
-
+  private async install(_id: ThirdPartyAgentId, signal: AbortSignal): Promise<void> {
     if (!findQoder(this.agentDir)) {
       await installQoderCli(this.agentDir, signal);
     }
@@ -456,7 +372,7 @@ export class ThirdPartyAgentManager {
     state.phase = "checking";
     signal.throwIfAborted();
     if (outcome.status !== "ready") throw new SetupFailure("check_failed");
-    const models = outcome.models.filter(({ id: modelId }) => allowsStudioModel({ provider: managedAcpProviders[id], id: modelId }));
+    const models = outcome.models;
     if (models.length === 0) throw new SetupFailure("no_models");
     await this.options.onReady();
     signal.throwIfAborted();

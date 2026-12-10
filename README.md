@@ -6,11 +6,11 @@
 
 ![概念插图：Pi 终端与带项目列表、对话和文件预览的浏览器工作台。](docs/images/pi-studio-workbench.jpg)
 
-Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
+Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
 ## 安装与启动
 
-需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.8.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，安装经过 SHA-256 校验的官方 Pi 发布包。较旧的 Pi 1.x 不一定支持所有工作台功能。
+需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.9.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
 
 ### macOS / Linux
 
@@ -83,7 +83,7 @@ piw
 ![集成概念插图：浏览器工作台连接 Pi，Pi 再按需使用网页、图片和第三方工具。](docs/images/pi-studio-integration.jpg)
 
 - **模型与账号**：沿用现有 Pi 配置，或在工作台里设置 Provider 和自定义端点。额度面板只展示当前账号及 Provider 能提供的数据；部分来源展示的是本机用量，而不是订阅剩余额度。
-- **Qoder 与 Antigravity**：Qoder 推荐通过「设置 → Provider 认证 → Magpie 本地网关」（或首次引导第 1 步）按需一键安装官方 Magpie（静默托盘运行）直连 API，获得真实 TPS 与完整上下文；也可在「ACP 账号登录」接入官方 Qoder CLI。Google Antigravity 通过官方 ACP 扩展安全连接，和直接配置 Gemini API Key 是两条路径，支持一键安装与完整卸载。输入框旁的盾牌可针对当前会话调整 Pi Studio 识别的 ACP 工具确认，不会修改已保存的 Provider 策略。[接入明细](PI-INTEGRATION.md#随包提供的-pi-扩展和按需接入) · [Antigravity 使用条款](https://antigravity.google/terms/)
+- **订阅账号与 Qoder 直连**：支持在首次引导或「设置 → Provider 认证」通过官方 Pi 原生 OAuth 一键登录 **Google AI Ultra**（Pi 1.9.0+ 原生支持，免第三方扩展）、**OpenAI Codex**、Claude、GitHub Copilot 等订阅；Qoder 推荐通过「Magpie 本地网关」按需一键安装官方 Magpie（静默托盘运行）直连 API，获得真实 TPS 与完整上下文，也可在「ACP 账号登录」按需接入官方 Qoder CLI。输入框旁的盾牌可针对当前会话调整 Pi Studio 识别的 ACP 工具确认，不会修改已保存的 Provider 策略。[接入明细](PI-INTEGRATION.md#随包提供的-pi-扩展和按需接入)
 - **公开网页与浏览器操作**：工作台可以读取受支持的公开网页。让 Agent 操作已登录的网站则是另一项能力，需要授权浏览器连接：OpenCLI 需要 Node.js 20.18.1+、Chrome 和 Browser Bridge；也可选择 Playwright · Chrome 或 Edge，按提示授权扩展。公开网页搜索与抓取的 MCP 服务另行安装（Node.js 22.19+）。
 - **桌面 Computer Use**：依赖当前平台可用的桌面驱动、交互桌面和系统权限。macOS 需要辅助功能与屏幕录制授权，Windows 需要已解锁的桌面，Linux 的支持随图形会话而异。截图可能交给所选模型并写进会话。
 - **图片生成**：自动模式优先使用可用的 Pi 生图模型，其次使用已登录且支持生图的本机 Codex CLI，以及本机 Magpie 网关暴露的生图模型；也可在安装 Qoder CLI（1.1.74+）后手动选择 Qoder · ImageGen。用输入框生图按钮或 `/generate-image` 指定生图，文件保存到会话工作目录的 `.pi-studio-images/`。

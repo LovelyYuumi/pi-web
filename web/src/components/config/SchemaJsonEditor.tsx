@@ -161,7 +161,7 @@ export function SchemaJsonEditor({
             {payload
               ? uiText(
                   "Schema 来源：{0} (v{1}){2}",
-                  payload.schemaSource === "pi-install" ? uiText("已安装的 Pi CLI") : uiText("内置 1.8.0 基线"),
+                  payload.schemaSource === "pi-install" ? uiText("已安装的 Pi CLI") : uiText("内置基线"),
                   payload.schemaVersion,
                   payload.connectedPiVersion ? uiText(" · 当前 Pi v{0}", payload.connectedPiVersion) : ""
                 )

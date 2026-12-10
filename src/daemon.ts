@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerShutdownSignals } from "./platform/process.js";
 import { resolvePiBinary } from "./pi/discovery.js";
+import { isPiStudioManagedPath, resolveDaemonPiBinary } from "./pi/install.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
 import {
   ProviderQuotaManager,
@@ -63,16 +64,17 @@ export interface StartedServer {
 }
 
 export async function startPiWebServer(options: StartServerOptions = {}): Promise<StartedServer> {
-  const piInfo = resolvePiBinary(options.piBin);
+  const resolvedStateDir =
+    options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
+  const standaloneStateDir = resolvedStateDir ?? options.stateDir;
+  const piInfo = standaloneStateDir && !options.piBin
+    ? resolveDaemonPiBinary(standaloneStateDir)
+    : resolvePiBinary(options.piBin);
   const instanceId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const buildId = options.buildId || computeServerBuildId();
   const idleTimeoutMs = options.idleTimeoutMs ?? 15 * 60 * 1000;
   const preferredPort = options.preferredPort ?? 4721;
-
-  const resolvedStateDir =
-    options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
-  const standaloneStateDir = resolvedStateDir ?? options.stateDir;
 
   if (options.writeStateFiles !== false || options.agentDirOverride) await setupLocalComputerControls(options.agentDirOverride);
 
@@ -226,6 +228,48 @@ const isMain = (() => {
   }
 })();
 
+/**
+ * Rebuild daemon argv for a graceful restart.
+ * Drops any previous `--pi-bin` that pointed to a Pi Studio managed Pi binary/link so the
+ * newly restarted daemon automatically picks up an upgraded managed Pi baseline, while
+ * preserving explicit user-supplied `--pi-bin` paths.
+ */
+export function buildRestartDaemonArgs(
+  rawArgs: string[],
+  stateDir: string,
+  overridePiBin?: string,
+  isManagedPath: (p: string, dir: string) => boolean = (p, dir) => isPiStudioManagedPath(p, dir)
+): string[] {
+  const nextArgs: string[] = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    const arg = rawArgs[i]!;
+    if (arg === "--restart-port") {
+      i++;
+      continue;
+    }
+    if (arg === "--pi-bin") {
+      const val = rawArgs[i + 1];
+      i++;
+      if (!overridePiBin && val && !isManagedPath(val, stateDir)) {
+        nextArgs.push("--pi-bin", val);
+      }
+      continue;
+    }
+    if (arg.startsWith("--pi-bin=")) {
+      const val = arg.slice("--pi-bin=".length);
+      if (!overridePiBin && val && !isManagedPath(val, stateDir)) {
+        nextArgs.push(arg);
+      }
+      continue;
+    }
+    nextArgs.push(arg);
+  }
+  if (overridePiBin) {
+    nextArgs.push("--pi-bin", overridePiBin);
+  }
+  return nextArgs;
+}
+
 if (isMain) {
   const opts = parseDaemonArgs(process.argv.slice(2));
   const stateDir = opts.stateDir || resolveStateDir();
@@ -248,24 +292,7 @@ if (isMain) {
         const daemonScript = getDaemonScriptPath();
         const logPath = getDaemonLogPath(stateDir);
         const logFd = openSync(logPath, "a", 0o600);
-        const rawArgs = process.argv.slice(2);
-        const nextArgs: string[] = [];
-        for (let i = 0; i < rawArgs.length; i++) {
-          const arg = rawArgs[i]!;
-          if (arg === "--restart-port") {
-            i++;
-            continue;
-          }
-          if (overridePiBin && arg === "--pi-bin") {
-            i++;
-            continue;
-          }
-          if (overridePiBin && arg.startsWith("--pi-bin=")) continue;
-          nextArgs.push(arg);
-        }
-        if (overridePiBin) {
-          nextArgs.push("--pi-bin", overridePiBin);
-        }
+        const nextArgs = buildRestartDaemonArgs(process.argv.slice(2), stateDir, overridePiBin);
         // The handoff is redeemed at this exact origin, including any fallback port.
         const childArgs = [daemonScript, ...nextArgs, "--restart-port", String(current.port)];
 

@@ -19,6 +19,7 @@ import type {
   AgentSetupAction,
   AgentSetupError,
   AgentSetupState,
+  LegacyAntigravityStatus,
   QoderPermissionMode,
   ThirdPartyAgentId,
   ThirdPartyAgentStatus
@@ -31,6 +32,53 @@ const QODER_CORE_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", "index.js"] as c
 const QODER_WEB_FILES = ["web-tools.mjs", "filtered-web-mcp.mjs", "session-env.mjs"] as const;
 const QODER_FILES = ["cli.mjs", "settings.mjs", "acp.mjs", ...QODER_WEB_FILES, "index.js"] as const;
 const AGENTS = Object.keys(managedAcpProviders) as ThirdPartyAgentId[];
+const LEGACY_ANTIGRAVITY_PROVIDER = "antigravity-acp" as const;
+const LEGACY_ANTIGRAVITY_PACKAGE_NAME = "pi-antigravity-acp-provider";
+
+function packageEntryMatchesLegacyAntigravity(entry: unknown): boolean {
+  const src =
+    typeof entry === "string"
+      ? entry
+      : entry && typeof entry === "object" && typeof (entry as { source?: unknown }).source === "string"
+        ? String((entry as { source: string }).source)
+        : "";
+  return /(?:^|[/:@])pi-antigravity-acp-provider(?:@|$|\/)/i.test(src.trim());
+}
+
+function readJsonRecordSafe(filePath: string): Record<string, unknown> | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function stripLegacyAntigravityPackageEntries(agentDir: string): string[] {
+  const settingsPath = join(agentDir, "settings.json");
+  const record = readJsonRecordSafe(settingsPath);
+  if (!record || !Array.isArray(record.packages)) return [];
+  const removedSpecs: string[] = [];
+  const kept = record.packages.filter((entry) => {
+    if (!packageEntryMatchesLegacyAntigravity(entry)) return true;
+    const src =
+      typeof entry === "string"
+        ? entry
+        : entry && typeof entry === "object" && typeof (entry as { source?: unknown }).source === "string"
+          ? String((entry as { source: string }).source)
+          : "";
+    if (src.trim()) removedSpecs.push(src.trim());
+    return false;
+  });
+  if (removedSpecs.length > 0) {
+    record.packages = kept;
+    writeAtomicSecure(settingsPath, JSON.stringify(record, null, 2) + "\n");
+  }
+  return removedSpecs;
+}
 
 function qoderExtensionSource(file: typeof QODER_FILES[number]): string {
   return readFileSync(new URL(`../../extensions/qoder/${file}`, import.meta.url), "utf8");
@@ -293,6 +341,93 @@ export class ThirdPartyAgentManager {
     this.models.delete(id);
     this.setup.delete(id);
     return this.list();
+  }
+
+  /**
+   * Detects leftover legacy `pi-antigravity-acp-provider` artifacts from pre-1.9.0 Pi Studio installs.
+   * Returns `null` when nothing is present so new users never see deprecated UI.
+   */
+  getLegacyAntigravityStatus(): LegacyAntigravityStatus | null {
+    const pkgDir = join(this.agentDir, "npm", "node_modules", LEGACY_ANTIGRAVITY_PACKAGE_NAME);
+    const settings = readJsonRecordSafe(join(this.agentDir, "settings.json"));
+    const auth = readJsonRecordSafe(join(this.agentDir, "auth.json"));
+    const packageInSettings =
+      Array.isArray(settings?.packages) && settings.packages.some(packageEntryMatchesLegacyAntigravity);
+    const packageInstalled = existsSync(pkgDir) || packageInSettings;
+    const hasAuth = Boolean(auth && LEGACY_ANTIGRAVITY_PROVIDER in auth);
+    const hasStaleDefault =
+      typeof settings?.defaultProvider === "string" &&
+      settings.defaultProvider.trim().toLowerCase() === LEGACY_ANTIGRAVITY_PROVIDER;
+    const hasStaleEnabled =
+      Array.isArray(settings?.enabledModels) &&
+      settings.enabledModels.some(
+        (m) => typeof m === "string" && m.trim().toLowerCase().startsWith(`${LEGACY_ANTIGRAVITY_PROVIDER}/`)
+      );
+    const hasStaleSettings = hasStaleDefault || hasStaleEnabled;
+    if (!packageInstalled && !hasAuth && !hasStaleSettings) return null;
+    return {
+      providerId: LEGACY_ANTIGRAVITY_PROVIDER,
+      packageInstalled,
+      hasAuth,
+      hasStaleSettings
+    };
+  }
+
+  /**
+   * One-click cleanup for users upgrading from pre-1.9.0 Pi Studio who installed
+   * `pi-antigravity-acp-provider` through Pi Studio.
+   */
+  async uninstallLegacyAntigravity(): Promise<void> {
+    if (this.active) {
+      throw new Error("已有一个 Agent 接入流程在运行，请等待完成后再卸载。");
+    }
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
+
+    // 1. Logout & clean auth.json entry.
+    if (this.options.piBin) {
+      await runSetupProcess(
+        this.options.piBin,
+        ["--agent-dir", this.agentDir, "auth", "logout", LEGACY_ANTIGRAVITY_PROVIDER],
+        this.agentDir,
+        signal
+      ).catch(() => false);
+    }
+    stripAuthProviderEntry(this.agentDir, LEGACY_ANTIGRAVITY_PROVIDER);
+
+    // 2. Ask Pi to remove any configured package spec, then clean remaining settings.json entries & node_modules dir.
+    const settingsBefore = readJsonRecordSafe(join(this.agentDir, "settings.json"));
+    const configuredSpecs = Array.isArray(settingsBefore?.packages)
+      ? settingsBefore.packages
+          .filter(packageEntryMatchesLegacyAntigravity)
+          .map((e) =>
+            typeof e === "string"
+              ? e.trim()
+              : e && typeof e === "object" && typeof (e as { source?: unknown }).source === "string"
+                ? String((e as { source: string }).source).trim()
+                : ""
+          )
+          .filter(Boolean)
+      : [];
+    const specsToRemove = Array.from(new Set([...configuredSpecs, `npm:${LEGACY_ANTIGRAVITY_PACKAGE_NAME}`]));
+    if (this.options.piBin) {
+      for (const spec of specsToRemove) {
+        await runSetupProcess(
+          this.options.piBin,
+          ["--agent-dir", this.agentDir, "remove", spec],
+          this.agentDir,
+          signal
+        ).catch(() => false);
+      }
+    }
+    stripLegacyAntigravityPackageEntries(this.agentDir);
+    rmSync(join(this.agentDir, "npm", "node_modules", LEGACY_ANTIGRAVITY_PACKAGE_NAME), {
+      recursive: true,
+      force: true
+    });
+
+    // 3. Prune stale enabledModels / defaultProvider entries.
+    pruneProviderFromModelSettings(LEGACY_ANTIGRAVITY_PROVIDER, undefined, this.agentDir);
   }
 
   private async install(_id: ThirdPartyAgentId, signal: AbortSignal): Promise<void> {

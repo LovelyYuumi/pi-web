@@ -4,6 +4,20 @@
 
 ## 未发布
 
+## [0.20.1] - 2026-12-10
+
+- **更新 Pi Studio 时自动同步升级托管版 Pi CLI**：执行 `piw update` 或在工作台点击一键更新后，自动运行新版 `piw setup` 与守护进程重启，同步将托管版 Pi CLI 与终端 `pi` 链接升级至最新基线（始终保留用户自行安装的全局 `pi` 或显式 `--pi-bin`）。
+- **老用户遗留 Antigravity ACP 一键卸载迁移**：若检测到升级前通过 Pi Studio 安装的旧版 `pi-antigravity-acp-provider` 扩展、凭据或残留模型配置，在「设置 → Provider 认证」与「包与扩展 → 第三方 Agent」自动展示退役清理卡片，支持一键卸载扩展与残留配置，并可一键切换至原生 Google AI Ultra 登录（新用户或清理后自动隐藏）。
+- **模型目录支持分组与全局一键全选/清空**：在「设置 → 模型目录」顶栏新增「全选 / 全选当前」与「清空已选」，并在每个供应商分组标题栏右侧提供独立的「全选 / 清空」按钮（折叠态下也能直接操作并自动防抖保存）。
+- **Google AI Ultra 月度本机用量卡片与 `429` 重置倒计时**：在顶栏额度弹窗与「设置 → Provider 认证」独立展示 Google AI Ultra 月度卡片，精确统计本机本月累计 Token/轮次及今日/近 7 天用量，并在会话触发 Google 月度限额（`429`）时自动解析并展示官方重置倒计时（后续恢复可用后自动清除）。
+
+### English
+
+- **Auto-upgrade managed Pi CLI during Pi Studio updates**: `piw update` and Web UI one-click updates now automatically invoke the newly installed `piw setup` and drop stale managed `--pi-bin` args on daemon restart, keeping both the managed Pi binary and terminal `pi` command up to date (while preserving user-installed global `pi` or explicit `--pi-bin`).
+- **One-click legacy Antigravity ACP cleanup for upgrading users**: When leftover `pi-antigravity-acp-provider` packages, auth entries, or stale model refs exist from pre-1.9.0 installs, Settings → Provider Auth and Packages → Third-Party Agents surface a compact retired-adapter cleanup card with one-click uninstall and a shortcut to native Google AI Ultra sign-in (completely hidden for new users and after cleanup).
+- **Model Catalog batch select-all & clear**: Added toolbar Select all / Select shown and Clear selected actions plus per-provider group Select all / Clear buttons (usable even while collapsed, with automatic debounced save).
+- **Google AI Ultra monthly local usage card & `429` reset countdown**: Surfaces a dedicated Google AI Ultra card in the Quota Popover and Provider Auth showing accurate calendar-month local tokens/turns (plus today/7d), and automatically parses Google's `429` allowance reset countdown from Pi session logs when hit (clearing once calls succeed again).
+
 ## [0.20.0] - 2026-12-10
 
 - **升级至 Pi CLI `1.9.0` 基线**：托管 Pi 安装包、全部 6 平台 SHA-256 校验和及内置 Schema 同步至官方 `v1.9.0`（保留对旧版 Pi `1.x` 的向后兼容）；安装托管 Pi 时自动在 `piw` 所在的 `PATH` 目录提供终端 `pi` 命令（macOS/Linux 软链，Windows `pi.cmd`/`pi.ps1`/`pi`；绝不覆盖用户自行安装的全局 `pi`，并在基线升级时自动更新）；将内嵌 Schema 目录重构为版本无关的 `schemas/baseline/`，并新增 `npm run sync:pi-baseline` 自动化同步脚本，降低后续跟进 Pi 新版本的维护成本。

@@ -191,12 +191,18 @@ function ResetCardsRow({ cards }: { cards?: ProviderQuotaResetCards }) {
 export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
   if (!entry) return null;
 
+  const isMonthlySub = entry.providerId === "google-ai-ultra";
   const hasWindows = entry.windows.length > 0;
-  const hasUsage = Boolean(entry.localUsage && entry.localUsage.weekTokens > 0);
+  const hasUsage = Boolean(
+    entry.localUsage &&
+      (entry.localUsage.weekTokens > 0 || (isMonthlySub && (entry.localUsage.monthTokens ?? 0) > 0))
+  );
   const hasCards = Boolean(entry.resetCards && entry.resetCards.count > 0);
-  if (!hasWindows && !entry.balanceText && !hasUsage && !hasCards && !entry.note) return null;
+  if (!hasWindows && !entry.balanceText && !hasUsage && !hasCards && !entry.note && !isMonthlySub) return null;
 
   const { primary, secondary } = splitQuotaWindows(entry);
+  const monthTokens = entry.localUsage?.monthTokens ?? entry.localUsage?.weekTokens ?? 0;
+  const monthTurns = entry.localUsage?.monthTurns ?? entry.localUsage?.weekTurns ?? 0;
 
   return (
     <div class="provider-inline-quota">
@@ -227,13 +233,30 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
 
       <ResetCardsRow cards={entry.resetCards} />
 
-      {hasUsage ? (
+      {isMonthlySub ? (
+        <>
+          <div class="provider-inline-quota-row">
+            <span class="quota-win-label">{uiText("本月本机累计")}</span>
+            <span class="quota-win-pct mono">
+              {monthTokens > 0 || monthTurns > 0
+                ? uiText("{0} tokens · {1} 次", formatCompactTokens(monthTokens), monthTurns)
+                : uiText("本月暂无记录")}
+            </span>
+          </div>
+          {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
+            <div class="quota-local-meta">
+              {uiText("今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
+              {formatCompactTokens(entry.localUsage.weekTokens)} tokens
+            </div>
+          ) : null}
+        </>
+      ) : hasUsage ? (
         <div class="quota-local-meta">{uiText("本机 Pi 用量：今日 ")}{formatCompactTokens(entry.localUsage!.todayTokens)}{uiText(" · 近7天")}{" "}
           {formatCompactTokens(entry.localUsage!.weekTokens)} tokens
         </div>
       ) : null}
 
-      {entry.status !== "ok" && entry.note ? (
+      {(entry.status !== "ok" || isMonthlySub) && entry.note ? (
         <div class="quota-local-note">{serverText(entry.note)}</div>
       ) : null}
     </div>
@@ -316,6 +339,8 @@ export function QuotaPopover({
         : uiText("查看已登录 Provider 额度与本机用量");
 
   const hasAnyProvider = Boolean(quotas && (quotas.live.length > 0 || quotas.localOnly.length > 0));
+  const featuredLocal = quotas ? quotas.localOnly.filter((e) => e.providerId === "google-ai-ultra") : [];
+  const otherLocal = quotas ? quotas.localOnly.filter((e) => e.providerId !== "google-ai-ultra") : [];
 
   const statusDotClass =
     connectionState === "disconnected"
@@ -441,14 +466,66 @@ export function QuotaPopover({
                 </div>
               ) : null}
 
-              {quotas!.localOnly.length > 0 ? (
-                <details class="quota-local-details" open={quotas!.live.length === 0}>
+              {featuredLocal.length > 0 ? (
+                <div class="quota-group">
+                  <div class="quota-group-label">{uiText("订阅月度本机用量 (")}{featuredLocal.length})</div>
+                  {featuredLocal.map((entry) => {
+                    const monthTokens = entry.localUsage?.monthTokens ?? entry.localUsage?.weekTokens ?? 0;
+                    const monthTurns = entry.localUsage?.monthTurns ?? entry.localUsage?.weekTurns ?? 0;
+                    const exhausted = Boolean(entry.localUsage?.allowanceExhausted);
+                    return (
+                      <div key={entry.providerId} class="quota-card">
+                        <div class="quota-card-head">
+                          <div class="quota-card-title-wrap">
+                            <span class="quota-card-name">{entry.label}</span>
+                            {entry.plan ? <span class="mini-tag is-accent">{entry.plan}</span> : null}
+                            {exhausted ? (
+                              <span class="quota-win-pct is-danger">{uiText("已达月度上限")}</span>
+                            ) : (
+                              <span class="mini-tag">{uiText("月度共享额度")}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {entry.windows.length > 0 ? (
+                          <div class="quota-win-list">
+                            {entry.windows.map((w) => (
+                              <QuotaWindowItem key={w.id} w={w} />
+                            ))}
+                          </div>
+                        ) : null}
+
+                        <div class="quota-win-row">
+                          <span class="quota-win-label">{uiText("本月本机累计")}</span>
+                          <span class="quota-win-pct mono">
+                            {monthTokens > 0 || monthTurns > 0
+                              ? uiText("{0} tokens · {1} 次", formatCompactTokens(monthTokens), monthTurns)
+                              : uiText("本月暂无记录")}
+                          </span>
+                        </div>
+
+                        {entry.localUsage && entry.localUsage.weekTokens > 0 ? (
+                          <div class="quota-local-meta">
+                            {uiText("本机 Pi：今日 ")}{formatCompactTokens(entry.localUsage.todayTokens)}{uiText(" · 近7天")}{" "}
+                            {formatCompactTokens(entry.localUsage.weekTokens)} tokens
+                          </div>
+                        ) : null}
+
+                        {entry.note ? <div class="quota-local-note">{serverText(entry.note)}</div> : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {otherLocal.length > 0 ? (
+                <details class="quota-local-details" open={quotas!.live.length === 0 && featuredLocal.length === 0}>
                   <summary class="quota-local-summary">
-                    <span>{uiText("无公开额度接口的已登录项 (")}{quotas!.localOnly.length})</span>
+                    <span>{uiText("无公开额度接口的已登录项 (")}{otherLocal.length})</span>
                     <span class="quota-local-chevron" aria-hidden="true">›</span>
                   </summary>
                   <div class="quota-local-list">
-                    {quotas!.localOnly.map((entry) => (
+                    {otherLocal.map((entry) => (
                       <div key={entry.providerId} class="quota-local-card">
                         <div class="quota-local-head">
                           <span class="quota-local-name">{entry.label}</span>

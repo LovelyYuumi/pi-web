@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, openSync, realpathSync, statSync } from "node:fs";
 import http from "node:http";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 import { formatDoctorReport, runDoctorChecks } from "./cli/doctor.js";
 import { c, cliUsage, renderBanner, renderCard, renderHelp, validateCommandFlag, type CliCommand } from "./cli/format.js";
-import { readPackageVersion, runUpdateCommand } from "./cli/update.js";
+import { getPackageRoot, readPackageVersion, runUpdateCommand } from "./cli/update.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
 import { setupLocalComputerControls } from "./pi/computer-controls.js";
@@ -16,6 +16,7 @@ import {
   exposeManagedPiOnPath,
   getManagedPiBinaryPath,
   isManagedPiBinaryPath,
+  isPiStudioManagedPath,
   MANAGED_PI_VERSION
 } from "./pi/install.js";
 import { openBrowserUrl } from "./platform/open-url.js";
@@ -584,7 +585,10 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
       merged.piBin = (await preparePi(stateDir, { ...merged, piBin: undefined, preferManaged: true })).path;
     } else if (!cur || parsed.piBin) {
       merged.piBin = (await preparePi(stateDir, merged)).path;
-    } else if (isPiVersionBelowReference(cur.info.piVersion) && existsSync(getManagedPiBinaryPath(stateDir))) {
+    } else if (
+      isPiVersionBelowReference(cur.info.piVersion) &&
+      (existsSync(getManagedPiBinaryPath(stateDir)) || isPiStudioManagedPath(cur.info.piBin, stateDir))
+    ) {
       merged.piBin = (await preparePi(stateDir, { ...merged, piBin: undefined })).path;
     }
     if (cur) {
@@ -740,6 +744,13 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
           if (stopped.ok) {
             autoRestarted = true;
             const merged = mergeParsedWithDaemonInfo(parsed, existing.info);
+            if (
+              !parsed.piBin &&
+              isPiVersionBelowReference(existing.info.piVersion) &&
+              (existsSync(getManagedPiBinaryPath(stateDir)) || isPiStudioManagedPath(existing.info.piBin, stateDir))
+            ) {
+              merged.piBin = piInfo.path;
+            }
             removeDaemonFiles(undefined, stateDir);
             return spawnDetachedDaemon(merged, stateDir);
           }
@@ -816,6 +827,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   if (parsed.command === "update") {
+    const prevVersion = version;
+    const prevBuildId = computeServerBuildId();
     const code = await runUpdateCommand({
       currentVersion: version,
       checkOnly: parsed.checkOnly,
@@ -823,6 +836,20 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       confirmPrompt: promptConfirm
     });
     if (code === 0 && !parsed.checkOnly) {
+      const updated = readPackageVersion() !== prevVersion || computeServerBuildId() !== prevBuildId;
+      const newCliEntry = join(getPackageRoot(), "dist", "cli.js");
+      if (updated && existsSync(newCliEntry)) {
+        // Invoke the newly installed `piw setup` so managed Pi CLI upgrades to the new baseline
+        // and the terminal `pi` symlink/shim stays synchronized automatically.
+        const setupArgs = [newCliEntry, "setup"];
+        if (parsed.agentDirOverride) setupArgs.push("--agent-dir", parsed.agentDirOverride);
+        if (parsed.offline) setupArgs.push("--offline");
+        if (parsed.preferManaged) setupArgs.push("--managed");
+        const setupRes = spawnSync(process.execPath, setupArgs, { stdio: "inherit" });
+        if (setupRes.status !== 0) {
+          process.stderr.write(`${c.warn("提示：Pi CLI 自动同步未完成，可稍后运行 `piw setup` 重试。")}\n`);
+        }
+      }
       const stateDir = resolveStateDir();
       const live = await probeLiveDaemon(stateDir);
       if (live) {
@@ -837,7 +864,17 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           ).catch(() => null);
           const busy = statusRes?.data?.busySessions || [];
           if (busy.length === 0) {
-            await handleRestart({ ...parsed, force: false }, stateDir);
+            if (updated && existsSync(newCliEntry)) {
+              const restartArgs = [newCliEntry, "restart"];
+              if (parsed.agentDirOverride) restartArgs.push("--agent-dir", parsed.agentDirOverride);
+              if (parsed.offline) restartArgs.push("--offline");
+              const restartRes = spawnSync(process.execPath, restartArgs, { stdio: "inherit" });
+              if (restartRes.status !== 0) {
+                await handleRestart({ ...parsed, force: false }, stateDir);
+              }
+            } else {
+              await handleRestart({ ...parsed, force: false }, stateDir);
+            }
           } else {
             process.stdout.write(
               `${c.warn(`提示：当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`piw restart\`。`)}\n`

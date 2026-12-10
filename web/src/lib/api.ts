@@ -35,6 +35,7 @@ import type {
   ImageContent,
   RecalledFollowUp,
   ImageGenerationSettings,
+  LegacyAntigravityStatus,
   MagpieActionKind,
   MagpieQoderSite,
   MagpieStatusInfo,
@@ -1056,7 +1057,11 @@ export function updateModelContextWindow(params: {
 
 export function fetchThirdPartyAgents(
   signal?: AbortSignal
-): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
+): Promise<{
+  agents: ThirdPartyAgentStatus[];
+  acpPermissions?: AcpPermissionsSettings;
+  legacyAntigravity?: LegacyAntigravityStatus | null;
+}> {
   return apiFetch("/api/agents", { signal });
 }
 
@@ -1064,8 +1069,22 @@ export function updateThirdPartyAgent(
   agent: ThirdPartyAgentId,
   action: AgentSetupAction | "cancel" | "uninstall",
   signal?: AbortSignal
-): Promise<{ agents: ThirdPartyAgentStatus[]; acpPermissions?: AcpPermissionsSettings }> {
+): Promise<{
+  agents: ThirdPartyAgentStatus[];
+  acpPermissions?: AcpPermissionsSettings;
+  legacyAntigravity?: LegacyAntigravityStatus | null;
+}> {
   return apiFetch(`/api/agents/${agent}/${action}`, { method: "POST", signal });
+}
+
+export function uninstallLegacyAntigravityApi(
+  signal?: AbortSignal
+): Promise<{
+  agents: ThirdPartyAgentStatus[];
+  acpPermissions?: AcpPermissionsSettings;
+  legacyAntigravity?: LegacyAntigravityStatus | null;
+}> {
+  return apiFetch("/api/agents/antigravity/uninstall", { method: "POST", signal });
 }
 
 export function updateAcpPermissions(

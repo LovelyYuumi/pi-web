@@ -2,12 +2,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildRestartDaemonArgs } from "../../src/daemon.js";
 import {
   canInstallManagedPi,
   ensurePiBinary,
   exposeManagedPiOnPath,
   getManagedPiBinaryPath,
-  isManagedPiBinaryPath
+  isManagedPiBinaryPath,
+  isPiStudioManagedPath,
+  resolveDaemonPiBinary
 } from "../../src/pi/install.js";
 import { MANAGED_PI_SHIM_MARKER, parseManagedExeCmdShim } from "../../src/platform/pi-spawn.js";
 
@@ -191,5 +194,42 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
       existingPiPath: null
     });
     expect(skipped).toMatchObject({ status: "skipped_existing", existingPath: userCmd });
+  });
+
+  it("drops stale managed --pi-bin on daemon restart while preserving explicit custom --pi-bin", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-restart-args-"));
+    cleanups.push(tmp);
+    const stateDir = path.join(tmp, "state");
+    const managedOld = path.join(stateDir, "tools", "pi", "1.8.0-darwin-arm64", "pi");
+    const customBin = path.join(tmp, "custom-pi");
+
+    expect(isPiStudioManagedPath(managedOld, stateDir)).toBe(true);
+    expect(isPiStudioManagedPath(customBin, stateDir)).toBe(false);
+
+    // Managed --pi-bin is dropped so the upgraded daemon resolves its new baseline automatically
+    expect(
+      buildRestartDaemonArgs(["--port", "4721", "--pi-bin", managedOld, "--restart-port", "4721"], stateDir)
+    ).toEqual(["--port", "4721"]);
+
+    // Explicit user --pi-bin is preserved verbatim
+    expect(
+      buildRestartDaemonArgs(["--port", "4721", "--pi-bin", customBin, "--restart-port", "4721"], stateDir)
+    ).toEqual(["--port", "4721", "--pi-bin", customBin]);
+
+    // Explicit override always wins
+    expect(
+      buildRestartDaemonArgs(["--port", "4721", "--pi-bin", customBin], stateDir, "/new/pi")
+    ).toEqual(["--port", "4721", "--pi-bin", "/new/pi"]);
+
+    if (process.platform !== "win32") {
+      const managedCurrent = getManagedPiBinaryPath(stateDir);
+      fs.mkdirSync(path.dirname(managedCurrent), { recursive: true });
+      fs.writeFileSync(managedCurrent, "#!/bin/sh\necho 1.9.0\n", { mode: 0o755 });
+      vi.stubEnv("PATH", path.join(tmp, "empty-path"));
+      vi.stubEnv("PI_WEB_PI_BIN", "");
+      const resolved = resolveDaemonPiBinary(stateDir);
+      expect(resolved.path).toBe(managedCurrent);
+      expect(resolved.version).toBe("1.9.0");
+    }
   });
 });

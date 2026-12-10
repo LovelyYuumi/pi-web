@@ -280,7 +280,11 @@ export function isManagedPiBinaryPath(
   return isInsideToolsPiDir(binaryPath, stateDir, platform);
 }
 
-function isManagedPiLinkOrShim(linkPath: string, stateDir: string, platform: NodeJS.Platform): boolean {
+export function isManagedPiLinkOrShim(
+  linkPath: string,
+  stateDir: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
   try {
     const stat = lstatSync(linkPath);
     if (stat.isSymbolicLink()) {
@@ -296,6 +300,44 @@ function isManagedPiLinkOrShim(linkPath: string, stateDir: string, platform: Nod
     return false;
   }
   return false;
+}
+
+/** Returns true when `piPath` is either inside `<stateDir>/tools/pi/` or a Pi Studio managed PATH link/shim. */
+export function isPiStudioManagedPath(
+  piPath: string | undefined,
+  stateDir: string,
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (!piPath?.trim()) return false;
+  return isManagedPiBinaryPath(piPath, stateDir, platform) || isManagedPiLinkOrShim(piPath, stateDir, platform);
+}
+
+/**
+ * Resolve Pi binary for daemon startup: respects an explicit `--pi-bin`, prefers a newer
+ * installed managed baseline binary over an outdated PATH binary, and falls back to the
+ * managed binary if `pi` is absent from PATH.
+ */
+export function resolveDaemonPiBinary(stateDir: string, explicitPiBin?: string): PiBinaryInfo {
+  const hasExplicit = Boolean(explicitPiBin?.trim() || process.env.PI_WEB_PI_BIN?.trim());
+  if (hasExplicit) return resolvePiBinary(explicitPiBin);
+  const managedPath = getManagedPiBinaryPath(stateDir);
+  try {
+    const resolved = resolvePiBinary();
+    if (resolved.warning && existsSync(managedPath)) {
+      try {
+        const managed = resolvePiBinary(managedPath);
+        if (!managed.warning) return managed;
+      } catch {
+        // Fall back to resolved PATH binary
+      }
+    }
+    return resolved;
+  } catch (err) {
+    if (err instanceof PiBinaryNotFoundError && existsSync(managedPath)) {
+      return resolvePiBinary(managedPath);
+    }
+    throw err;
+  }
 }
 
 function isWritableDir(dirPath: string): boolean {

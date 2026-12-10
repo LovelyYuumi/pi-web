@@ -49,7 +49,7 @@ import {
   StarIcon,
   TrashIcon
 } from "../Icons";
-import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, useAgentConnections } from "../AgentConnections";
+import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, LegacyAntigravityActions, useAgentConnections } from "../AgentConnections";
 import { MagpieGatewayCard } from "../MagpieGatewayCard";
 import { InlineProviderQuota } from "../QuotaPopover";
 import { Select } from "../Select";
@@ -327,6 +327,41 @@ export function ModelsPanel({
       setDraftEnabled((prev) => [...prev, key]);
     }
   };
+
+  const setModelsBatchEnabled = (targets: SafeModelInfo[], enable: boolean) => {
+    if (targets.length === 0) return;
+    if (enable) {
+      const additions: string[] = [];
+      const seen = new Set(scopedKeySet);
+      for (const m of targets) {
+        const key = modelKey(m);
+        const lower = key.toLowerCase();
+        if (!seen.has(lower)) {
+          seen.add(lower);
+          additions.push(key);
+        }
+      }
+      if (additions.length === 0) return;
+      setDraftEnabled((prev) => [...prev, ...additions]);
+    } else {
+      const removeSet = new Set(targets.map((m) => modelKey(m).toLowerCase()));
+      setDraftEnabled(
+        draftScopedModels
+          .filter((item) => !removeSet.has(modelKey(item).toLowerCase()))
+          .map((item) => modelKey(item))
+      );
+    }
+  };
+
+  const visibleCatalogModels = useMemo(
+    () => filteredCatalog.flatMap(([, items]) => items),
+    [filteredCatalog]
+  );
+
+  const selectedVisibleCount = useMemo(
+    () => visibleCatalogModels.reduce((acc, m) => acc + (scopedKeySet.has(modelKey(m).toLowerCase()) ? 1 : 0), 0),
+    [visibleCatalogModels, scopedKeySet]
+  );
 
   const applyGlobalCustomContextWindow = () => {
     const n = Number(globalCtxCustomK.trim());
@@ -686,6 +721,34 @@ export function ModelsPanel({
               }}
             />
           </div>
+          {visibleCatalogModels.length > 0 && selectedVisibleCount < visibleCatalogModels.length ? (
+            <button
+              type="button"
+              class="btn-secondary"
+              onClick={() => setModelsBatchEnabled(visibleCatalogModels, true)}
+              data-tooltip={
+                filteringCatalog
+                  ? uiText("将当前筛选出的 {0} 个模型全部加入常用清单", visibleCatalogModels.length)
+                  : uiText("将全部 {0} 个可用模型加入常用清单", visibleCatalogModels.length)
+              }
+            >
+              <span>
+                {filteringCatalog
+                  ? uiText("全选当前 ({0})", visibleCatalogModels.length)
+                  : uiText("全选 ({0})", visibleCatalogModels.length)}
+              </span>
+            </button>
+          ) : null}
+          {draftEnabled.length > 0 ? (
+            <button
+              type="button"
+              class="btn-ghost-sm"
+              onClick={() => setDraftEnabled([])}
+              data-tooltip={uiText("清空全部已选模型，恢复显示所有可用模型")}
+            >
+              <span>{uiText("清空已选 ({0})", draftScopedModels.length)}</span>
+            </button>
+          ) : null}
           {filteredCatalog.length > 1 ? (
             <button type="button" class="btn-secondary" onClick={toggleAllGroups}>
               <span>{allGroupsExpanded ? uiText("全部收起") : uiText("展开全部")}</span>
@@ -743,32 +806,58 @@ export function ModelsPanel({
               );
               return (
                 <div key={prov} class="settings-group-block">
-                  <h3 class="settings-model-group-title">
-                    <button
-                      type="button"
-                      class="settings-model-group-toggle"
-                      aria-expanded={expanded}
-                      aria-controls={groupId}
-                      onClick={() => {
-                        const update = filteringCatalog ? setCollapsedFilteredGroups : setExpandedModelGroups;
-                        update((cur) => {
-                          const next = new Set(cur);
-                          if (next.has(prov)) next.delete(prov);
-                          else next.add(prov);
-                          return next;
-                        });
-                      }}
-                    >
-                      <span id={`${groupId}-name`} class="settings-model-group-name">
-                        <span>{prov}</span>
-                        {selectedInGroup > 0 ? (
-                          <span class="settings-model-group-selected">{uiText("已选 {0}", selectedInGroup)}</span>
-                        ) : null}
-                      </span>
-                      <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
-                      {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
-                    </button>
-                  </h3>
+                  <div class={`settings-model-group-head${expanded ? " is-expanded" : ""}`}>
+                    <h3 class="settings-model-group-title">
+                      <button
+                        type="button"
+                        class="settings-model-group-toggle"
+                        aria-expanded={expanded}
+                        aria-controls={groupId}
+                        onClick={() => {
+                          const update = filteringCatalog ? setCollapsedFilteredGroups : setExpandedModelGroups;
+                          update((cur) => {
+                            const next = new Set(cur);
+                            if (next.has(prov)) next.delete(prov);
+                            else next.add(prov);
+                            return next;
+                          });
+                        }}
+                      >
+                        <span id={`${groupId}-name`} class="settings-model-group-name">
+                          <span>{prov}</span>
+                          {selectedInGroup > 0 ? (
+                            <span class="settings-model-group-selected">{uiText("已选 {0}", selectedInGroup)}</span>
+                          ) : null}
+                        </span>
+                        <span class="settings-model-group-count mono">{uiText("{0} 个模型", items.length)}</span>
+                        {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
+                      </button>
+                    </h3>
+                    <div class="settings-model-group-actions">
+                      {selectedInGroup < items.length ? (
+                        <button
+                          type="button"
+                          class="btn-ghost-sm settings-model-group-action"
+                          onClick={() => setModelsBatchEnabled(items, true)}
+                          aria-label={uiText("全选 {0} 分组下的全部模型", prov)}
+                          data-tooltip={uiText("全选 {0} 下的 {1} 个模型", prov, items.length)}
+                        >
+                          {uiText("全选")}
+                        </button>
+                      ) : null}
+                      {selectedInGroup > 0 ? (
+                        <button
+                          type="button"
+                          class="btn-ghost-sm settings-model-group-action"
+                          onClick={() => setModelsBatchEnabled(items, false)}
+                          aria-label={uiText("清空 {0} 分组下已选模型", prov)}
+                          data-tooltip={uiText("清空 {0} 中已选的 {1} 个模型", prov, selectedInGroup)}
+                        >
+                          {uiText("清空")}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                   <div
                     id={groupId}
                     class="settings-model-grid"
@@ -1315,8 +1404,8 @@ function formatProviderReason(reason?: string): string | undefined {
         );
       })()}
 
-      {matchingAgents.length > 0 && <ConfigBlock icon={PlugIcon} title={uiText("ACP 账号登录")}>
-        <div class={`cfg-provider-grid${matchingAgents.length === 1 ? " is-single" : ""}`}>
+      {(matchingAgents.length > 0 || Boolean(connection.legacyAntigravity)) && <ConfigBlock icon={PlugIcon} title={uiText("ACP 账号登录")}>
+        <div class={`cfg-provider-grid${matchingAgents.length + (connection.legacyAntigravity ? 1 : 0) === 1 ? " is-single" : ""}`}>
           {matchingAgents.map(agent => {
             const id = agentProviderId(agent);
             const provider = providers.find(p => p.id === id);
@@ -1339,6 +1428,27 @@ function formatProviderReason(reason?: string): string | undefined {
               </div>
             </div>;
           })}
+          {connection.legacyAntigravity ? (
+            <div class="cfg-provider-card" role="group" aria-labelledby="provider-acp-legacy-antigravity" key="legacy-antigravity">
+              <div class="cfg-provider-card-body">
+                <div class="cfg-list-row-title">
+                  <span id="provider-acp-legacy-antigravity">{uiText("Google Antigravity (ACP)")}</span>
+                  <code class="cfg-key-chip">antigravity-acp</code>
+                  <span class="cfg-origin-pill">{uiText("已退役")}</span>
+                </div>
+                <div class="cfg-list-row-sub">
+                  {uiText("Pi 1.9.0+ 已原生支持 Google AI Ultra 登录，旧版 Antigravity ACP 扩展已不再需要。可一键卸载并清理残留配置。")}
+                </div>
+              </div>
+              <div class="cfg-provider-card-foot">
+                <LegacyAntigravityActions
+                  connection={connection}
+                  onSwitchToUltra={() => void handleStartAccountLogin("google-ai-ultra")}
+                  className="cfg-row-actions"
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
       </ConfigBlock>}
 

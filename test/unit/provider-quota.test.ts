@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LocalPiUsageScanner } from "../../src/pi/local-usage.js";
+import { LocalPiUsageScanner, parseGoogleAiUltraExhaustion } from "../../src/pi/local-usage.js";
 import { parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
 import {
   isCodexCustomProvider,
@@ -533,5 +533,119 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     expect(unified.plan).toBe("prolite");
     expect(unified.primaryRemainingPercent).toBe(90);
     expect(unified.resetCards?.count).toBe(1);
+  });
+
+  it("tracks calendar-month usage and parses/clears Google AI Ultra 429 allowance exhaustion", async () => {
+    const baseMs = Date.parse("2026-12-10T04:00:00.000Z");
+    expect(
+      parseGoogleAiUltraExhaustion(
+        "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Resets in 12d 4h. Learn more: https://ai.dev/connect",
+        baseMs
+      )
+    ).toEqual({
+      detectedAt: baseMs,
+      resetAt: new Date(baseMs + (12 * 1440 + 4 * 60) * 60_000).toISOString()
+    });
+    expect(
+      parseGoogleAiUltraExhaustion(
+        "429 Monthly Google AI Ultra allowance reached (resets in 5h 18m). Use a Gemini API key until then.",
+        baseMs
+      )
+    ).toEqual({
+      detectedAt: baseMs,
+      resetAt: new Date(baseMs + (5 * 60 + 18) * 60_000).toISOString()
+    });
+    expect(
+      parseGoogleAiUltraExhaustion("ECONNRESET: The socket connection was closed unexpectedly", baseMs)
+    ).toBeNull();
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-ultra-usage-"));
+    tempDirs.push(dir);
+    const sessDir = path.join(dir, "sessions", "proj-u");
+    fs.mkdirSync(sessDir, { recursive: true });
+    const file = path.join(sessDir, "u1.jsonl");
+
+    const now = new Date("2026-12-10T10:00:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    try {
+      const earlierMonthTs = "2026-12-01T10:00:00.000Z"; // >7 days ago, same month
+      const todayTs = "2026-12-10T08:00:00.000Z";
+      const exhaustedTs = "2026-12-10T09:00:00.000Z";
+
+      fs.writeFileSync(
+        file,
+        [
+          JSON.stringify({ type: "message", timestamp: earlierMonthTs, message: { role: "assistant", provider: "google-ai-ultra", usage: { totalTokens: 4000 } } }),
+          JSON.stringify({ type: "message", timestamp: todayTs, message: { role: "assistant", provider: "google-ai-ultra", usage: { totalTokens: 1500 } } }),
+          JSON.stringify({
+            type: "message",
+            timestamp: exhaustedTs,
+            message: {
+              role: "assistant",
+              provider: "google-ai-ultra",
+              stopReason: "error",
+              errorMessage: "429 Monthly Google AI Ultra allowance reached (resets in 2d 3h).",
+              usage: { totalTokens: 0 }
+            }
+          })
+        ].join("\n") + "\n"
+      );
+
+      const scanner = new LocalPiUsageScanner(dir);
+      const first = scanner.scan(now).get("google-ai-ultra")!;
+      expect(first.todayTokens).toBe(1500);
+      expect(first.todayTurns).toBe(1);
+      expect(first.weekTokens).toBe(1500);
+      expect(first.weekTurns).toBe(1);
+      expect(first.monthTokens).toBe(5500);
+      expect(first.monthTurns).toBe(2);
+      expect(first.allowanceExhausted?.resetAt).toBe(
+        new Date(Date.parse(exhaustedTs) + (2 * 1440 + 3 * 60) * 60_000).toISOString()
+      );
+
+      const fakeAuth = {
+        listProviders: async () => [
+          {
+            id: "google-ai-ultra",
+            label: "Google AI Ultra",
+            source: "builtin",
+            status: "ready",
+            authType: "oauth",
+            modelCount: 4,
+            supportsOAuth: true
+          }
+        ]
+      } as unknown as ProviderAuthManager;
+      const mgr = new ProviderQuotaManager({
+        piBin: "pi",
+        agentDirOverride: dir,
+        codexHomeOverride: path.join(dir, "empty-codex"),
+        providerAuth: fakeAuth
+      });
+      const payload = await mgr.getQuotas([]);
+      expect(payload.localOnly).toHaveLength(1);
+      const ultra = payload.localOnly[0]!;
+      expect(ultra.providerId).toBe("google-ai-ultra");
+      expect(ultra.plan).toBe("AI Ultra");
+      expect(ultra.localUsage?.monthTokens).toBe(5500);
+      expect(ultra.windows).toHaveLength(1);
+      expect(ultra.windows[0]).toMatchObject({ label: "月度共享额度", remainingPercent: 0 });
+
+      // A later successful response clears allowanceExhausted automatically
+      fs.appendFileSync(
+        file,
+        JSON.stringify({
+          type: "message",
+          timestamp: "2026-12-10T09:30:00.000Z",
+          message: { role: "assistant", provider: "google-ai-ultra", stopReason: "stop", usage: { totalTokens: 500 } }
+        }) + "\n"
+      );
+      const recovered = scanner.scan(now).get("google-ai-ultra")!;
+      expect(recovered.monthTokens).toBe(6000);
+      expect(recovered.allowanceExhausted).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

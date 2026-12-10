@@ -1130,7 +1130,8 @@ export class PiWebHttpServer {
     if (path === "/api/agents" && method === "GET") {
       sendJson(res, 200, {
         agents: this.agents.list(),
-        acpPermissions: this.agents.getAcpPermissions()
+        acpPermissions: this.agents.getAcpPermissions(),
+        legacyAntigravity: this.agents.getLegacyAntigravityStatus()
       });
       return;
     }
@@ -1192,6 +1193,28 @@ export class PiWebHttpServer {
         });
       } catch (error) {
         sendJson(res, 500, { error: error instanceof Error ? error.message : "保存 Qoder 权限设置失败。" });
+      }
+      return;
+    }
+
+    if (path === "/api/agents/antigravity/uninstall" && method === "POST") {
+      try {
+        this.configWatcher.markInternalWrite("auth");
+        this.configWatcher.markInternalWrite("settings");
+        await this.agents.uninstallLegacyAntigravity();
+        this.getProviderAuth().invalidateCache();
+        this.providerQuota.invalidateCache();
+        this.images.invalidateCache();
+        const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
+        this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
+        sendJson(res, 200, {
+          agents: this.agents.list(),
+          acpPermissions: this.agents.getAcpPermissions(),
+          legacyAntigravity: this.agents.getLegacyAntigravityStatus(),
+          ...reloadStats
+        });
+      } catch (error) {
+        sendJson(res, 409, { error: error instanceof Error ? error.message : "卸载旧版 Antigravity 扩展失败。" });
       }
       return;
     }

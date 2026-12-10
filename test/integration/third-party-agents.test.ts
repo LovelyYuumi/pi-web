@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,11 +16,12 @@ afterEach(async () => {
 async function serverFor(offline: boolean) {
   const dir = mkdtempSync(join(tmpdir(), "pi-web-agent-test-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const agentDir = join(dir, "agent");
   const server = await startPiWebServer({
     preferredPort: 0,
     strictPort: true,
     piBin: fakePi,
-    agentDirOverride: join(dir, "agent"),
+    agentDirOverride: agentDir,
     offline,
     writeStateFiles: false,
     idleTimeoutMs: 0
@@ -42,7 +43,7 @@ async function serverFor(offline: boolean) {
     expect(raw).not.toContain("fixture-local-secret");
     return (JSON.parse(raw) as { agents: ThirdPartyAgentStatus[] }).agents;
   };
-  return { server, cookie, request, list };
+  return { server, agentDir, cookie, request, list };
 }
 
 it("enforces auth and CSRF on /api/agents and exposes managed Qoder ACP status", async () => {
@@ -55,9 +56,29 @@ it("enforces auth and CSRF on /api/agents and exposes managed Qoder ACP status",
   expect(rejected.status).toBe(403);
   expect((await request("/external/connect", "POST")).status).toBe(404);
   expect((await request("/antigravity/connect", "POST")).status).toBe(404);
-  expect(await list()).toEqual([
+  const initialPayload = await (await request()).json() as {
+    agents: ThirdPartyAgentStatus[];
+    legacyAntigravity: unknown;
+  };
+  expect(initialPayload.legacyAntigravity).toBeNull();
+  expect(initialPayload.agents).toEqual([
     expect.objectContaining({ id: "qoder", providerId: "qoder-acp", extensionInstalled: false, models: [] })
   ]);
+});
+
+it("exposes legacy Antigravity status when leftover artifacts exist and supports one-click uninstall", async () => {
+  const { agentDir, request } = await serverFor(false);
+  const pkgDir = join(agentDir, "npm", "node_modules", "pi-antigravity-acp-provider");
+  mkdirSync(pkgDir, { recursive: true });
+  writeFileSync(join(pkgDir, "package.json"), "{}", "utf8");
+
+  const before = await (await request()).json() as { legacyAntigravity: { packageInstalled: boolean } | null };
+  expect(before.legacyAntigravity?.packageInstalled).toBe(true);
+
+  const res = await request("/antigravity/uninstall", "POST");
+  expect(res.status).toBe(200);
+  const body = await res.json() as { legacyAntigravity: unknown };
+  expect(body.legacyAntigravity).toBeNull();
 });
 
 it("refuses a setup that would install components or sign in from offline mode", async () => {

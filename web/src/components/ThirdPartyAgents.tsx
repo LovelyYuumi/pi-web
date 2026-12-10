@@ -8,7 +8,14 @@ import { updateAcpPermissions } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import { CheckIcon, ShieldIcon, TerminalIcon } from "./Icons";
 import { Select } from "./Select";
-import { AgentConnectionActions, agentNames, agentProviderId, agentStatusText, useAgentConnections } from "./AgentConnections";
+import {
+  AgentConnectionActions,
+  agentNames,
+  agentProviderId,
+  agentStatusText,
+  LegacyAntigravityActions,
+  useAgentConnections
+} from "./AgentConnections";
 
 const ACP_MODE_OPTIONS: ReadonlyArray<{ value: AcpPermissionMode; label: string; hint: string }> = [
   {
@@ -195,6 +202,18 @@ export function ThirdPartyAgents({ onModelsReady, onOpenModels, active = true }:
           </section>
         );
       })}
+      {connection.legacyAntigravity ? (
+        <section class="settings-card agent-setup-card" aria-labelledby="agent-setup-legacy-antigravity">
+          <div class="agent-setup-head">
+            <span class="agent-setup-icon"><ShieldIcon size={18} /></span>
+            <div class="agent-setup-identity">
+              <h3 id="agent-setup-legacy-antigravity">{uiText("Google Antigravity (ACP · 已退役)")}</h3>
+              <p>{uiText("Pi 1.9.0+ 已原生支持 Google AI Ultra 登录，旧版 Antigravity ACP 扩展已不再需要。可一键卸载并清理残留配置。")}</p>
+            </div>
+          </div>
+          <LegacyAntigravityActions connection={connection} />
+        </section>
+      ) : null}
     </div>
   );
 }

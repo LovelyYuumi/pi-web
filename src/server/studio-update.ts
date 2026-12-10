@@ -30,7 +30,14 @@ async function installGlobalRelease(url: string): Promise<boolean> {
     return false;
   }
   const npm = npmCommand(["install", ...globalArgs, url, "--no-audit", "--no-fund"]);
-  return runSetupProcess(npm.file, npm.args, cwd, AbortSignal.timeout(5 * 60_000));
+  const installed = await runSetupProcess(npm.file, npm.args, cwd, AbortSignal.timeout(5 * 60_000));
+  if (!installed) return false;
+
+  // Run the newly installed Pi Studio's `setup` so managed Pi CLI & terminal `pi` command
+  // automatically upgrade alongside Pi Studio (best-effort; never fails the Studio update).
+  const newCliEntry = join(rootDir, "dist", "cli.js");
+  await runSetupProcess(process.execPath, [newCliEntry, "setup"], cwd, AbortSignal.timeout(210_000)).catch(() => false);
+  return true;
 }
 
 export interface StudioUpdateOptions {

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { managedAcpProviders } from "@shared/acp-agents";
-import type { AcpPermissionsSettings, AgentSetupAction, AgentSetupError, ThirdPartyAgentId, ThirdPartyAgentStatus } from "@shared/types";
-import { fetchThirdPartyAgents, updateThirdPartyAgent } from "../lib/api";
+import type {
+  AcpPermissionsSettings,
+  AgentSetupAction,
+  AgentSetupError,
+  LegacyAntigravityStatus,
+  ThirdPartyAgentId,
+  ThirdPartyAgentStatus
+} from "@shared/types";
+import { fetchThirdPartyAgents, uninstallLegacyAntigravityApi, updateThirdPartyAgent } from "../lib/api";
 import { uiText } from "../lib/i18n";
 import { RefreshIcon } from "./Icons";
 
@@ -42,7 +49,9 @@ export function agentStatusText(agent: ThirdPartyAgentStatus): string {
 export function useAgentConnections(onModelsReady: () => void, active = true) {
   const [agents, setAgents] = useState<ThirdPartyAgentStatus[]>([]);
   const [acpPermissions, setAcpPermissions] = useState<AcpPermissionsSettings>({ defaultMode: "ask", providers: {} });
+  const [legacyAntigravity, setLegacyAntigravity] = useState<LegacyAntigravityStatus | null>(null);
   const [requesting, setRequesting] = useState(false);
+  const [uninstallingLegacy, setUninstallingLegacy] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const readyAgents = useRef(new Set<ThirdPartyAgentId>());
@@ -59,6 +68,7 @@ export function useAgentConnections(onModelsReady: () => void, active = true) {
       if (controller.signal.aborted) return false;
       setAgents(payload.agents);
       if (payload.acpPermissions) setAcpPermissions(payload.acpPermissions);
+      if (payload.legacyAntigravity !== undefined) setLegacyAntigravity(payload.legacyAntigravity);
       setError("");
       return true;
     } catch (error) {
@@ -111,7 +121,105 @@ export function useAgentConnections(onModelsReady: () => void, active = true) {
     }
   };
 
-  return { agents, setAgents, acpPermissions, setAcpPermissions, requesting, uninstallingId, error, setError, running, load, run };
+  const uninstallLegacyAntigravity = async () => {
+    setRequesting(true);
+    setUninstallingLegacy(true);
+    try {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      const payload = await uninstallLegacyAntigravityApi(controller.signal);
+      if (!controller.signal.aborted) {
+        setAgents(payload.agents);
+        if (payload.acpPermissions) setAcpPermissions(payload.acpPermissions);
+        setLegacyAntigravity(payload.legacyAntigravity ?? null);
+        setError("");
+        onModelsReady();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : uiText("卸载旧版 Antigravity 扩展失败"));
+    } finally {
+      setRequesting(false);
+      setUninstallingLegacy(false);
+    }
+  };
+
+  return {
+    agents,
+    setAgents,
+    acpPermissions,
+    setAcpPermissions,
+    legacyAntigravity,
+    uninstallingLegacy,
+    uninstallLegacyAntigravity,
+    requesting,
+    uninstallingId,
+    error,
+    setError,
+    running,
+    load,
+    run
+  };
+}
+
+export function LegacyAntigravityActions({
+  connection,
+  onSwitchToUltra,
+  className = "agent-setup-actions"
+}: {
+  connection: ReturnType<typeof useAgentConnections>;
+  onSwitchToUltra?: () => void;
+  className?: string;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <div class={className}>
+      {confirming ? (
+        <>
+          <button
+            type="button"
+            class="btn-danger"
+            disabled={connection.requesting || connection.running}
+            onClick={() => {
+              setConfirming(false);
+              void connection.uninstallLegacyAntigravity();
+            }}
+          >
+            {connection.uninstallingLegacy ? uiText("卸载中…") : uiText("确认卸载")}
+          </button>
+          <button
+            type="button"
+            class="btn-secondary"
+            disabled={connection.requesting}
+            onClick={() => setConfirming(false)}
+          >
+            {uiText("取消")}
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            class="btn-danger"
+            disabled={connection.requesting || connection.running}
+            onClick={() => setConfirming(true)}
+          >
+            {connection.uninstallingLegacy ? uiText("卸载中…") : uiText("一键卸载旧版扩展")}
+          </button>
+          {onSwitchToUltra ? (
+            <button
+              type="button"
+              class="btn-secondary"
+              disabled={connection.requesting}
+              onClick={onSwitchToUltra}
+            >
+              {uiText("改用 Google AI Ultra 登录")}
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
 }
 
 export function AgentConnectionActions({ agent, connection, ready, onOpenModels, className = "agent-setup-actions" }: {

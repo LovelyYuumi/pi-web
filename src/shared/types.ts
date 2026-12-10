@@ -96,6 +96,13 @@ export interface ThirdPartyAgentStatus {
   setup?: AgentSetupState;
 }
 
+export interface LegacyAntigravityStatus {
+  providerId: "antigravity-acp";
+  packageInstalled: boolean;
+  hasAuth: boolean;
+  hasStaleSettings: boolean;
+}
+
 export type WebToolsError = "offline" | "node_unsupported" | "pi_unsupported" | "config_conflict"
   | "install_failed" | "check_failed" | "save_failed";
 
@@ -1324,11 +1331,19 @@ export interface ProviderQuotaHeaderBadge {
   remainingPercent: number;
 }
 
+export interface ProviderAllowanceExhaustion {
+  resetAt?: string;
+  detectedAt: number;
+}
+
 export interface ProviderLocalUsageSummary {
   todayTokens: number;
   weekTokens: number;
   todayTurns: number;
   weekTurns: number;
+  monthTokens?: number;
+  monthTurns?: number;
+  allowanceExhausted?: ProviderAllowanceExhaustion;
 }
 
 export type UsageAnalyticsRange = "today" | "7d" | "30d" | "all";

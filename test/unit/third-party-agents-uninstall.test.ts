@@ -76,4 +76,60 @@ describe("ThirdPartyAgentManager.uninstall", () => {
     expect(settings.defaultProvider).toBeUndefined();
     expect(settings.defaultModel).toBeUndefined();
   });
+
+  it("detects and cleanly uninstalls legacy Antigravity ACP artifacts while staying hidden on fresh profiles", async () => {
+    const agentDir = makeAgentDir();
+    const mgr = new ThirdPartyAgentManager({
+      piBin: "",
+      agentDirOverride: agentDir,
+      offline: true,
+      onReady: async () => {}
+    });
+
+    // Clean profile -> null (hidden from new users)
+    expect(mgr.getLegacyAntigravityStatus()).toBeNull();
+
+    // Seed legacy Antigravity package, auth, and stale settings
+    const pkgDir = join(agentDir, "npm", "node_modules", "pi-antigravity-acp-provider");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "pi-antigravity-acp-provider" }), "utf8");
+    writeFileSync(
+      join(agentDir, "auth.json"),
+      JSON.stringify({
+        "antigravity-acp": { type: "oauth", access: "legacy-token" },
+        "google-ai-ultra": { type: "oauth", access: "keep-me" }
+      }),
+      "utf8"
+    );
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({
+        packages: ["npm:pi-antigravity-acp-provider@0.1.23", "npm:some-other-pkg"],
+        defaultProvider: "antigravity-acp",
+        defaultModel: "gemini-4-hydrogen",
+        enabledModels: ["antigravity-acp/gemini-4-hydrogen", "google-ai-ultra/gemini-4-hydrogen"]
+      }),
+      "utf8"
+    );
+
+    expect(mgr.getLegacyAntigravityStatus()).toEqual({
+      providerId: "antigravity-acp",
+      packageInstalled: true,
+      hasAuth: true,
+      hasStaleSettings: true
+    });
+
+    await mgr.uninstallLegacyAntigravity();
+
+    expect(mgr.getLegacyAntigravityStatus()).toBeNull();
+    expect(existsSync(pkgDir)).toBe(false);
+    const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
+    expect(auth["antigravity-acp"]).toBeUndefined();
+    expect(auth["google-ai-ultra"]).toEqual({ type: "oauth", access: "keep-me" });
+    const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+    expect(settings.packages).toEqual(["npm:some-other-pkg"]);
+    expect(settings.enabledModels).toEqual(["google-ai-ultra/gemini-4-hydrogen"]);
+    expect(settings.defaultProvider).toBeUndefined();
+    expect(settings.defaultModel).toBeUndefined();
+  });
 });

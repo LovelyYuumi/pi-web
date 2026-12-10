@@ -680,11 +680,24 @@ function mergeLocalUsage(
 ): ProviderLocalUsageSummary | undefined {
   if (!a) return b;
   if (!b) return a;
+  const exhaustion =
+    a.allowanceExhausted && b.allowanceExhausted
+      ? a.allowanceExhausted.detectedAt >= b.allowanceExhausted.detectedAt
+        ? a.allowanceExhausted
+        : b.allowanceExhausted
+      : a.allowanceExhausted ?? b.allowanceExhausted;
   return {
     todayTokens: a.todayTokens + b.todayTokens,
     weekTokens: a.weekTokens + b.weekTokens,
     todayTurns: a.todayTurns + b.todayTurns,
-    weekTurns: a.weekTurns + b.weekTurns
+    weekTurns: a.weekTurns + b.weekTurns,
+    ...(a.monthTokens !== undefined || b.monthTokens !== undefined
+      ? { monthTokens: (a.monthTokens ?? 0) + (b.monthTokens ?? 0) }
+      : {}),
+    ...(a.monthTurns !== undefined || b.monthTurns !== undefined
+      ? { monthTurns: (a.monthTurns ?? 0) + (b.monthTurns ?? 0) }
+      : {}),
+    ...(exhaustion ? { allowanceExhausted: exhaustion } : {})
   };
 }
 
@@ -1134,6 +1147,35 @@ export class ProviderQuotaManager {
     forceRefresh: boolean
   ): Promise<ProviderQuotaEntry> {
     if (!LIVE_CAPABLE_PROVIDERS.has(provider.id)) {
+      if (provider.id === "google-ai-ultra") {
+        const exhausted = localUsage?.allowanceExhausted;
+        const windows: ProviderQuotaWindow[] = exhausted
+          ? [
+              {
+                id: "google-ai-ultra-monthly",
+                label: "月度共享额度",
+                remainingPercent: 0,
+                usedPercent: 100,
+                ...(exhausted.resetAt ? { resetAt: exhausted.resetAt } : {}),
+                detail: "已达本月上限"
+              }
+            ]
+          : [];
+        return {
+          providerId: provider.id,
+          label: provider.label,
+          authType: provider.authType,
+          category: "local_only",
+          status: exhausted ? "ok" : "unsupported",
+          plan: "AI Ultra",
+          windows,
+          ...(exhausted ? { minRemainingPercent: 0, primaryRemainingPercent: 0, primaryWindowLabel: "月度共享额度" } : {}),
+          localUsage,
+          note: exhausted
+            ? "已触达 Google AI Ultra 月度第三方应用额度上限，重置前可临时改用 Gemini API Key"
+            : "Google AI Ultra 暂未开放剩余百分比查询接口，当前精确统计本机本月 Pi 用量（触达上限时自动显示重置倒计时）"
+        };
+      }
       return {
         providerId: provider.id,
         label: provider.label,

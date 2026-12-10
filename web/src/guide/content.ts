@@ -314,11 +314,11 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           name: "Google AI Ultra（原生）",
           badge: "官方直连",
           headline: "Pi 原生一键登录 Google AI Ultra 订阅",
-          summary: "基于 Pi 1.9.0 官方 Google OAuth + PKCE/DPoP 原生授权，无需第三方 ACP 扩展即可直连 Gemini 4 Hydrogen / Neon / Carbon 与 Gemini 3.5 Flash-Lite 月度额度。",
+          summary: "基于 Pi 1.9.0 官方 Google OAuth + PKCE/DPoP 原生授权，直连 Gemini 4 Hydrogen / Neon / Carbon 与 Gemini 3.5 Flash-Lite 独立月度第三方应用配额池（不影响 Antigravity IDE 额度）。",
           points: [
             "一键浏览器授权并支持回调链接手动粘贴兜底（7 天到期提醒重登）",
-            "原生直连完整支持 Pi 工具链、权限守卫、真实 TPS 与上下文统计",
-            "如需按量计费 Gemini API，可在同页直接填入 GEMINI_API_KEY"
+            "顶栏额度弹窗独立展示本月累计 Token/轮次，触达月度上限时自动显示官方重置倒计时",
+            "原生直连完整支持 Pi 工具链、权限守卫、真实 TPS 与上下文统计；用满后可随时切回 GEMINI_API_KEY"
           ],
           actionHint: "路径：首次引导「订阅账号一键登录」，或「设置 → Provider 认证 → Google AI Ultra」"
         },
@@ -649,11 +649,11 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           name: "Google AI Ultra (Native)",
           badge: "Official OAuth",
           headline: "Native Google AI Ultra sign-in via Pi 1.9.0",
-          summary: "Uses Pi 1.9.0's official Google Desktop OAuth (PKCE + DPoP) to access Gemini 4 Hydrogen / Neon / Carbon and Gemini 3.5 Flash-Lite directly on your monthly allowance—no ACP wrapper required.",
+          summary: "Uses Pi 1.9.0's official Google Desktop OAuth (PKCE + DPoP) to access Gemini 4 Hydrogen / Neon / Carbon and Gemini 3.5 Flash-Lite on Google's dedicated monthly third-party allowance (separate from Antigravity IDE limits).",
           points: [
             "One-click browser authorization with manual callback fallback (7-day renewal)",
-            "Direct native API keeps Pi tool guards, real TPS, and context metrics intact",
-            "Use a standard Gemini API key anytime in the same Provider Auth tab"
+            "Tracks local calendar-month tokens & turns in the Quota Popover and surfaces Google's reset countdown if a monthly 429 limit is hit",
+            "Direct native API keeps Pi tool guards, real TPS, and context metrics intact; switch to a Gemini API key anytime"
           ],
           actionHint: "Where: Onboarding → Subscription Account Sign-In, or Settings → Provider Auth → Google AI Ultra"
         },

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { ProviderLocalUsageSummary } from "../shared/types.js";
+import type { ProviderAllowanceExhaustion, ProviderLocalUsageSummary } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
 
 interface CachedFileRecord {
@@ -10,7 +10,45 @@ interface CachedFileRecord {
     tsMs: number;
     provider: string;
     totalTokens: number;
+    isError: boolean;
+    exhausted?: ProviderAllowanceExhaustion;
   }>;
+}
+
+const GOOGLE_ULTRA_ALLOWANCE_RE =
+  /monthly google ai ultra allowance reached|reached (?:your monthly|today's) .*?(?:allowance|limit)|rate limit exceeded(?: for model \S+)? (?:\([^)]*per (?:month|day)\))/i;
+
+const RESETS_IN_RE = /resets in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i;
+
+/**
+ * Parse Google AI Ultra 429 monthly/daily allowance exhaustion errors logged by Pi 1.9+
+ * (`packages/ai/src/api/google-interactions-errors.ts`) and extract the reset timestamp if reported.
+ */
+export function parseGoogleAiUltraExhaustion(
+  errorMessage: unknown,
+  tsMs: number
+): ProviderAllowanceExhaustion | null {
+  if (typeof errorMessage !== "string" || !errorMessage.trim() || !Number.isFinite(tsMs) || tsMs <= 0) {
+    return null;
+  }
+  if (!GOOGLE_ULTRA_ALLOWANCE_RE.test(errorMessage)) {
+    return null;
+  }
+  let resetAt: string | undefined;
+  const durMatch = RESETS_IN_RE.exec(errorMessage);
+  if (durMatch) {
+    const days = durMatch[1] ? Number(durMatch[1]) : 0;
+    const hours = durMatch[2] ? Number(durMatch[2]) : 0;
+    const mins = durMatch[3] ? Number(durMatch[3]) : 0;
+    const totalMinutes = days * 1440 + hours * 60 + mins;
+    if (Number.isFinite(totalMinutes) && totalMinutes > 0) {
+      resetAt = new Date(tsMs + totalMinutes * 60_000).toISOString();
+    }
+  }
+  return {
+    detectedAt: tsMs,
+    ...(resetAt ? { resetAt } : {})
+  };
 }
 
 function collectJsonlFiles(dir: string, out: string[]): void {
@@ -101,7 +139,12 @@ export class LocalPiUsageScanner {
 
     const nowMs = effectiveNow.getTime();
     const startOfToday = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), effectiveNow.getDate()).getTime();
+    const startOfMonth = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), 1).getTime();
     const sevenDaysAgo = nowMs - 7 * 24 * 60 * 60 * 1000;
+    const minWindowMs = Math.min(sevenDaysAgo, startOfMonth);
+
+    const latestSuccessByProvider = new Map<string, number>();
+    const latestExhaustionByProvider = new Map<string, ProviderAllowanceExhaustion>();
 
     for (const filePath of files) {
       let st;
@@ -131,10 +174,17 @@ export class LocalPiUsageScanner {
             const totalTokens = extractTotalTokens(msg.usage);
             const tsMs = parseTimestampMs(msg.timestamp) || parseTimestampMs(obj.timestamp);
             if (!tsMs) continue;
+            const isError = msg.stopReason === "error";
+            const exhausted =
+              isError && msg.provider === "google-ai-ultra"
+                ? parseGoogleAiUltraExhaustion(msg.errorMessage, tsMs) ?? undefined
+                : undefined;
             parsedEntries.push({
               tsMs,
               provider: msg.provider,
-              totalTokens
+              totalTokens,
+              isError,
+              ...(exhausted ? { exhausted } : {})
             });
           }
         } catch {
@@ -149,15 +199,36 @@ export class LocalPiUsageScanner {
       }
 
       for (const entry of cached.entries) {
-        if (entry.tsMs < sevenDaysAgo || entry.tsMs > nowMs + 60_000) continue;
+        if (entry.tsMs > nowMs + 60_000) continue;
+        if (!entry.isError) {
+          const prevOk = latestSuccessByProvider.get(entry.provider) ?? 0;
+          if (entry.tsMs > prevOk) latestSuccessByProvider.set(entry.provider, entry.tsMs);
+        } else if (entry.exhausted) {
+          const prevEx = latestExhaustionByProvider.get(entry.provider);
+          if (!prevEx || entry.exhausted.detectedAt > prevEx.detectedAt) {
+            latestExhaustionByProvider.set(entry.provider, entry.exhausted);
+          }
+        }
+
+        if (entry.tsMs < minWindowMs) continue;
+        if (entry.isError && entry.totalTokens <= 0) continue;
+
         const agg = result.get(entry.provider) ?? {
           todayTokens: 0,
           weekTokens: 0,
           todayTurns: 0,
-          weekTurns: 0
+          weekTurns: 0,
+          monthTokens: 0,
+          monthTurns: 0
         };
-        agg.weekTokens += entry.totalTokens;
-        agg.weekTurns += 1;
+        if (entry.tsMs >= startOfMonth) {
+          agg.monthTokens = (agg.monthTokens ?? 0) + entry.totalTokens;
+          agg.monthTurns = (agg.monthTurns ?? 0) + 1;
+        }
+        if (entry.tsMs >= sevenDaysAgo) {
+          agg.weekTokens += entry.totalTokens;
+          agg.weekTurns += 1;
+        }
         if (entry.tsMs >= startOfToday) {
           agg.todayTokens += entry.totalTokens;
           agg.todayTurns += 1;
@@ -166,10 +237,37 @@ export class LocalPiUsageScanner {
       }
     }
 
+    // Attach active allowance exhaustion only when no subsequent call succeeded and reset hasn't elapsed.
+    for (const [provider, exhausted] of latestExhaustionByProvider) {
+      const latestOk = latestSuccessByProvider.get(provider) ?? 0;
+      if (latestOk > exhausted.detectedAt) continue;
+      if (exhausted.resetAt) {
+        const resetMs = Date.parse(exhausted.resetAt);
+        if (Number.isFinite(resetMs) && resetMs <= nowMs) continue;
+      } else if (exhausted.detectedAt < startOfMonth) {
+        continue;
+      }
+      const agg = result.get(provider) ?? {
+        todayTokens: 0,
+        weekTokens: 0,
+        todayTurns: 0,
+        weekTurns: 0,
+        monthTokens: 0,
+        monthTurns: 0
+      };
+      agg.allowanceExhausted = exhausted;
+      result.set(provider, agg);
+    }
+
     if (useShortCache) {
       this.lastScanAt = Date.now();
       const snapshot = new Map<string, ProviderLocalUsageSummary>();
-      for (const [k, v] of result) snapshot.set(k, { ...v });
+      for (const [k, v] of result) {
+        snapshot.set(k, {
+          ...v,
+          ...(v.allowanceExhausted ? { allowanceExhausted: { ...v.allowanceExhausted } } : {})
+        });
+      }
       this.lastResult = snapshot;
     }
     return result;

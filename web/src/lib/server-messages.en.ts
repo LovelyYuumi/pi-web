@@ -289,5 +289,10 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "未检测到已安装的 Magpie，请先点击一键下载安装。": "Magpie is not installed yet. Click Download & install Magpie first.",
   "已尝试启动 Magpie，请稍候点击重新检测。": "Starting Magpie — click Re-check in a moment.",
   "已打开 Magpie 应用。": "Opened Magpie.",
-  "Google Gemini 使用 API Key；Google AI Ultra 订阅请选择 Google AI Ultra（google-ai-ultra）账号登录。": "Google Gemini uses an API key. For a Google AI Ultra subscription, sign in with Google AI Ultra (google-ai-ultra)."
+  "Google Gemini 使用 API Key；Google AI Ultra 订阅请选择 Google AI Ultra（google-ai-ultra）账号登录。": "Google Gemini uses an API key. For a Google AI Ultra subscription, sign in with Google AI Ultra (google-ai-ultra).",
+  "卸载旧版 Antigravity 扩展失败。": "Failed to uninstall legacy Antigravity extension.",
+  "Google AI Ultra 暂未开放剩余百分比查询接口，当前精确统计本机本月 Pi 用量（触达上限时自动显示重置倒计时）": "Google AI Ultra does not expose a remaining-quota endpoint yet; tracking local monthly Pi usage (shows reset countdown if limit is reached).",
+  "已触达 Google AI Ultra 月度第三方应用额度上限，重置前可临时改用 Gemini API Key": "Monthly Google AI Ultra third-party allowance reached; switch to a Gemini API key until reset.",
+  "月度共享额度": "Monthly shared allowance",
+  "已达本月上限": "Monthly limit reached"
 };

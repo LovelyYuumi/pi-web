@@ -69,7 +69,7 @@ Use `piw` day to day. `pi-web` is the repository and package name and remains a 
 | Workflow | What the workbench does |
 | --- | --- |
 | **Continue or branch a chat** | Search, pin, archive, and copy sessions. Revisit the native session tree or fork from a past message to edit and resend it. A project can group multiple local folders; you can also start a chat without a project. |
-| **Inspect code changes** | Use the unified single-row workbench with side-by-side file preview/editing and a collapsible, resizable right file tree (inline filter, Git status badges, All / Changed toggle, plus a `+` launcher tab). Review and stage Git diffs by file or hunk; AI can draft commit messages while you initiate commits, pushes, and GitHub PRs (`gh` required for PRs). |
+| **Inspect code changes** | Use the unified single-row workbench with side-by-side file preview/editing and a collapsible, resizable right file tree (inline filter, Git status badges, All / Changed toggle, plus a `+` launcher tab). The **Changes** tab delivers an IDEA-grade Git workstation across **Session / Working Tree / Branch Diff / Git Log** with one-click **Full Screen Split Review** (compacted diff tree, Reviewed checkboxes, pure-SVG commit graph, Shift-click commit-range diff, Fetch/Pull/Merge/Rebase, AI conflict assist & IntelliJ IDEA launch), plus file/hunk staging, AI commit messages, pushes, and GitHub PRs (`gh` required). |
 | **Work on changes in parallel** | Create a Git worktree session from the root of a repository with at least one commit. It uses a separate checkout and branch, not an operating-system sandbox. Checkpoint rollback checks what can be reverted before attempting to undo tracked file changes and move the session branch. |
 | **Plan, review & quick commands** | Use `/plan` for read-only planning, `/review` to review changes, `/btw` for zero-pollution side questions (works even while streaming), `/recap` for a read-only progress card, `/init` to draft `AGENTS.md`, or open an interactive shell. Hand an idle Web session over to the built-in Pi TUI and return to the same session. Native Pi tool policies and third-party ACP approvals are separate. |
 | **Compare speed & local usage** | Response details show TPS, time to first token, token usage, and model settings; **Settings → Usage Analytics** charts local token trends, cache hit rate, average TPS, and top models straight from Pi JSONL logs with zero cloud reporting. |
@@ -120,7 +120,7 @@ npm run build
 npm test
 ```
 
-The full suite requires Pi on `PATH`. The real-Pi end-to-end tests target **1.8.0** against a local mock provider. Without Pi, run the test suite shared by CI and releases: `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. CI also covers Node 20 and 22 across macOS, Linux, and Windows, plus selected browser and desktop checks. It does not test every provider or desktop environment.
+The full suite requires Pi on `PATH`. The real-Pi end-to-end tests target **1.9.0** against a local mock provider. Without Pi, run the test suite shared by CI and releases: `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. CI also covers Node 20 and 22 across macOS, Linux, and Windows, plus selected browser and desktop checks. It does not test every provider or desktop environment.
 
 [Architecture](ARCHITECTURE.md) · [Pi integration and extensions](PI-INTEGRATION.md) · [Changelog](CHANGELOG.md) · [Project origin and verification](docs/PROJECT-ORIGIN.md)
 

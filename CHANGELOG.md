@@ -4,6 +4,24 @@
 
 ## 未发布
 
+## [0.22.0] - 2026-12-10
+
+- **IDEA 级 Git 审查与操作工作台**：工作台「变更」标签升级为 **「本会话 / 工作区 / 分支对比 / 提交日志」** 四视图并支持一键 **「全屏审查」**：
+  - **分支对比（Show Diff）**：支持任意本地/远端分支（默认智能选中 `origin/main` / `origin/master`）与当前工作区或另一分支互相对比；左侧采用单子节点自动折叠的紧凑目录树、增删统计与按文件持久化 **已审阅 ✓** 进度勾选；右侧默认 **双栏对比（Split）**、词级高亮、语法着色与行级 AI 批注（可直接回流对话让 AI 修复），按需单文件懒加载。
+  - **可视化提交日志（Git Log）**：内建轻量纯 SVG 分支轨道图、分支/标签徽章、按分支筛选与防抖搜索、分页加载，支持单条提交审查及 **Shift+点击连续多提交累计范围 Diff**，并可一键切入全屏分支对比。
+  - **增强型 Git 命令栏与冲突处理**：分支弹层支持本地 + 远端分支分组筛选、新建、切换/检出远端分支、对比差异、合并（Merge）、变基（Rebase）及未合并保护删除；顶栏新增 `Fetch`、`Pull`（Merge / Rebase / FF-only）与领先/落后提交计数（`↑/↓`）；命中冲突时展示醒目冲突横幅，提供 **「让 AI 协助解决冲突」「一键中止合并/变基」** 及本机已装 **IntelliJ IDEA 一键打开项目目录**。
+  - **限宽可拖拽分栏与性能调优**：分支对比目录树与提交日志双侧栏均支持限宽拖拽调宽（双击恢复默认、窗口缩放自动回缩防越界、直接更新 CSS 变量实现 0 重渲染 60fps 拖拽），前端新增 24 条单文件 Diff LRU 缓存与 `memo` 隔离；后端采用单次 `git for-each-ref` 基准探测、并行引用校验、只读命令 `--no-optional-locks` 与有界 `Buffer` 换行计数，在 Windows 与中低配置电脑上同样流畅无卡顿。
+- **全仓统一品牌化 `Select` 下拉与界面打磨**：增强 `Select` 组件支持分组标题与紧凑工具栏样式，全仓替换所有 7 处残留原生 `<select>`；修复工作台顶部统一标签栏垂直对齐与间距；Diff 查看器开箱默认双栏对比（窄视口自动回落单栏）。
+
+### English
+
+- **IntelliJ IDEA-grade Git Review & Operations Workstation**: Upgraded the Workbench **Changes** tab into four crisp views (**Session / Working Tree / Branch Diff / Git Log**) with one-click **Full Screen Review**:
+  - **Branch Diff (`Show Diff`)**: Compare any local or remote ref (auto-defaulting to `origin/main` or `origin/master`) against the Current Working Tree or another ref, pairing a compacted hierarchical changed-file tree with per-file **Reviewed ✓** progress checkboxes (persisted in `sessionStorage`), prev/next file stepping, lazy single-file diff fetching, default side-by-side **Split** view + intra-line highlighting, and inline AI review comments.
+  - **Visual Git Log**: Paginated commit history with a lightweight pure-SVG branch lane DAG graph, branch/tag pills, branch filter & search, single-commit inspection, and **Shift+click multi-commit range diff**.
+  - **Enhanced Git Command Bar & Conflict Recovery**: Local + remote branch popover (Switch / Checkout remote / Show Diff / Merge / Rebase / protected Delete / New Branch), `Fetch --prune`, `Pull` (`Merge` / `Rebase` / `FF-only`), live ahead/behind (`↑/↓`) indicators, and a Conflict Alert Banner with **Ask AI to Resolve Conflicts**, **Abort**, and **Open in IntelliJ IDEA** when IDEA is detected locally.
+  - **Bounded resizable splitters & low-spec performance**: Draggable bounded splitters (with double-click reset and zero-re-render rAF CSS-variable dragging), 24-entry client Diff LRU caches, component memoization, single-spawn `for-each-ref` base resolution, parallel ref checks, `--no-optional-locks` on read queries, and capped zero-allocation buffer line counting for snappy Windows and low-spec performance.
+- **Branded `Select` unification & UI polish**: Extended `Select` with option groups and compact toolbar sizing, replaced all remaining native `<select>` elements across the web app, fixed vertical alignment and spacing in the unified Workbench tab bar, and defaulted `DiffViewer` to side-by-side Split mode (auto-falling back to Unified on narrow panes).
+
 ## [0.21.0] - 2026-12-10
 
 - **工作台全新单行标签栏与「预览 + 可折叠目录树」分栏**：合并原有双行顶栏为清爽单行统一标签栏，新增 `+` 新标签启动页（实时搜文件、一键打开文件/变更/终端/概览与本会话触及文件）；看文件时采用通栏单行工具条 + 左侧预览/编辑 + 右侧可拖拽调宽的目录树分栏（右上角一键折叠/展开、窄屏自动收起为抽屉、内置行内筛选与 Git 变更标记及「全部 / 仅变更」切换）。

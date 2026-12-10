@@ -287,7 +287,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
-          detail: "右上角可随时展开文件树、Git 差异、单块暂存与交互终端；按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端；按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
         }
       ]
@@ -437,7 +437,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "左侧项目管理、中间流式对话（`/` 命令、`@` 文件、`$` 技能），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、Git 单块暂存与交互终端。",
+      galleryCaption: "左侧项目管理、中间流式对话（`/` 命令、`@` 文件、`$` 技能），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、IDEA 级分支对比与可视化 Git 提交日志（含行级 AI 批注、Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端。",
       zoomHint: "点击查看大图"
     },
     controls: {
@@ -650,7 +650,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
-          detail: "Open the file tree, Git diffs, hunk staging, and interactive terminal top-right, or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right, or press ⌘K / Ctrl+K for global search.",
           highlight: "The guide tucks away automatically once you send your first message."
         }
       ]
@@ -800,7 +800,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Projects on the left, streaming chat (`/` commands, `@` files, `$` skills) in the center, and a unified workbench with split preview + collapsible file tree, hunk staging, and terminal on the right.",
+      galleryCaption: "Projects on the left, streaming chat (`/` commands, `@` files, `$` skills) in the center, and a unified workbench with split preview + collapsible file tree, IDEA-grade Branch Diff & visual Git Log (with inline AI review comments, Fetch/Pull/Merge/Rebase, and full-screen review), and terminal on the right.",
       zoomHint: "Click to zoom"
     },
     controls: {

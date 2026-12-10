@@ -987,7 +987,7 @@ export function sessionUiStateId(projectId: string, filePath?: string, sessionId
   return null;
 }
 
-export type ExternalEditorId = "antigravity" | "cursor" | "vscode" | "zed";
+export type ExternalEditorId = "antigravity" | "cursor" | "vscode" | "zed" | "idea";
 
 export interface SessionTreeNodeView {
   id: string;
@@ -1198,6 +1198,11 @@ export interface GitFolderStatus {
   detached?: boolean;
   hasHead?: boolean;
   stagedCount?: number;
+  ahead?: number;
+  behind?: number;
+  upstream?: string;
+  inProgressOp?: "merge" | "rebase" | "cherry-pick";
+  conflictFiles?: string[];
   indexFingerprint?: string;
   changes: GitChangedFile[];
 }
@@ -1205,6 +1210,8 @@ export interface GitFolderStatus {
 export interface GitBranchInfo {
   name: string;
   current: boolean;
+  kind?: "local" | "remote";
+  remote?: string;
   upstream?: string;
   track?: string;
 }
@@ -1216,6 +1223,105 @@ export interface GitBranchesResponse {
   hasHead: boolean;
   repoRootAuthorized: boolean;
   branches: GitBranchInfo[];
+}
+
+export type GitPullMode = "merge" | "rebase" | "ff-only";
+
+export interface GitFetchResult {
+  ok: true;
+  folderId: string;
+  summary: string;
+  pruned: boolean;
+}
+
+export interface GitSyncActionResult {
+  ok: boolean;
+  folderId: string;
+  action: "pull" | "merge" | "rebase" | "abort";
+  summary: string;
+  conflicted?: boolean;
+  conflictFiles?: string[];
+}
+
+export interface GitDeleteBranchResult {
+  ok: true;
+  folderId: string;
+  branch: string;
+  forced: boolean;
+}
+
+export interface GitCompareFileEntry {
+  path: string;
+  oldPath?: string;
+  status: "A" | "M" | "D" | "R" | "C" | "T" | "U";
+  added: number | null;
+  removed: number | null;
+  isBinary: boolean;
+  untracked?: boolean;
+}
+
+export interface GitCompareFilesResponse {
+  folderId: string;
+  baseRef: string;
+  targetRef: string;
+  defaultBaseRef?: string;
+  totalAdded: number;
+  totalRemoved: number;
+  files: GitCompareFileEntry[];
+}
+
+export interface GitCompareDiffResponse {
+  folderId: string;
+  baseRef: string;
+  targetRef: string;
+  relPath: string;
+  diff: string;
+  truncated: boolean;
+  isBinary: boolean;
+  isUntracked?: boolean;
+}
+
+export interface GitLogRefPill {
+  name: string;
+  kind: "head" | "local" | "remote" | "tag";
+}
+
+export interface GitLogCommit {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  authorName: string;
+  authorEmail: string;
+  date: string;
+  subject: string;
+  body?: string;
+  refs: GitLogRefPill[];
+}
+
+export interface GitLogResponse {
+  folderId: string;
+  ref: string;
+  commits: GitLogCommit[];
+  hasMore: boolean;
+}
+
+export interface GitCommitFilesResponse {
+  folderId: string;
+  fromHash?: string;
+  toHash: string;
+  totalAdded: number;
+  totalRemoved: number;
+  files: GitCompareFileEntry[];
+}
+
+export interface GitCommitDiffResponse {
+  folderId: string;
+  fromHash?: string;
+  toHash: string;
+  relPath: string;
+  diff: string;
+  truncated: boolean;
+  isBinary: boolean;
 }
 
 export interface GitDiscardFileItem {

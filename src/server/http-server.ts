@@ -69,7 +69,7 @@ import { handleWorktreeRoute } from "./worktree-routes.js";
 import { ConfigWatcher, type ConfigWatchEvent } from "./config-watcher.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
 import { StudioUpdate, type StudioUpdateOptions } from "./studio-update.js";
-import { isExternalEditorId, openFileInEditor, resolveEditorBinary } from "../platform/editor-ui.js";
+import { isExternalEditorId, openDirectoryInEditor, openFileInEditor, resolveEditorBinary } from "../platform/editor-ui.js";
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
@@ -837,7 +837,22 @@ export class PiWebHttpServer {
         ? (resolveEditorBinary(requestedEditor) ? requestedEditor : undefined)
         : getPlatformCapabilities(this.options.piVersion).availableEditors?.[0]?.id;
       if (!targetEditor) {
-        sendJson(res, 400, { error: "未检测到受支持的本地编辑器（VS Code / Cursor / Zed / Antigravity）。" });
+        sendJson(res, 400, { error: "未检测到受支持的本地编辑器（VS Code / Cursor / Zed / Antigravity / IntelliJ IDEA）。" });
+        return;
+      }
+
+      if (body.folderOnly === true && typeof body.projectId === "string" && typeof body.folderId === "string") {
+        const folder = this.options.runtimes.getProjectFolder(body.projectId, body.folderId)?.folder;
+        if (!folder) {
+          sendJson(res, 404, { error: "未找到指定的项目或目录" });
+          return;
+        }
+        try {
+          await openDirectoryInEditor(targetEditor, folder.path);
+          sendJson(res, 200, { ok: true, editorId: targetEditor });
+        } catch (err) {
+          sendJson(res, 502, { error: err instanceof Error ? err.message : "无法在外部编辑器中打开项目目录。" });
+        }
         return;
       }
 

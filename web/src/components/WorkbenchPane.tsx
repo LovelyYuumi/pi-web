@@ -45,6 +45,7 @@ import {
   fetchSessionFileDiff,
   fetchSubagentDetail,
   fetchTurnFileDiff,
+  openFileInExternalEditor,
   pollExternalFile,
   pollProjectFile,
   revealExternalFile,
@@ -57,16 +58,19 @@ import {
   unstageProjectGitFiles,
   unstageProjectGitHunk
 } from "../lib/api";
-import { revealMenuLabel, useFileManagerKind } from "../lib/platform";
+import { revealMenuLabel, useAvailableEditors, useFileManagerKind } from "../lib/platform";
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { ActionMenu } from "./ActionMenu";
+import { Select } from "./Select";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
+import { GitBranchCompareView } from "./git/GitBranchCompareView";
 import { GitControlBar } from "./git/GitControlBar";
 import { GitCommitModal } from "./git/GitCommitModal";
 import { GitDeliveryModal } from "./git/GitDeliveryModal";
+import { GitLogView } from "./git/GitLogView";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -584,6 +588,9 @@ export function WorkbenchPane({
     }
     for (const group of sources.values()) {
       const { path, source } = group[0]!;
+      if (source.startsWith("compare:") || source.startsWith("commit:")) {
+        continue;
+      }
       const target = project && workspaceFile(project, snapshot.cwd, path);
       const hint = target ? { folderId: target.folder.folderId, relPath: target.relPath } : undefined;
       try {
@@ -838,9 +845,14 @@ export function WorkbenchPane({
     () => deriveSessionFileChanges(snapshot, project?.folders),
     [snapshot, project?.folders]
   );
-  const [changesScope, setChangesScope] = useState<"session" | "git">(() =>
+  const [changesScope, setChangesScope] = useState<"session" | "git" | "compare" | "log">(() =>
     sessionChanges.length > 0 ? "session" : "git"
   );
+  const availableEditors = useAvailableEditors();
+  const hasIdea = useMemo(() => availableEditors.some((ed) => ed.id === "idea"), [availableEditors]);
+  const [gitWorkstationFolderId, setGitWorkstationFolderId] = useState<string>("");
+  const [compareRequest, setCompareRequest] = useState<{ baseRef: string; targetRef: string; seq: number } | null>(null);
+  const [gitSubViewRevision, setGitSubViewRevision] = useState(0);
   const [reviewTurnId, setReviewTurnId] = useState<string | null>(null);
   const [reviewFilesOpen, setReviewFilesOpen] = useState(false);
   const [reviewFileFilter, setReviewFileFilter] = useState("");
@@ -2927,7 +2939,53 @@ export function WorkbenchPane({
           </div>
         ) : null}
 
-        {activeTab.kind === "changes" && project ? (
+        {activeTab.kind === "changes" && project ? (() => {
+          const gitRepoFolders = gitFolders.filter((gf) => gf.isGitRepo);
+          const activeGitFolder =
+            gitRepoFolders.find((gf) => gf.folderId === gitWorkstationFolderId) ?? gitRepoFolders[0] ?? null;
+          const handleOpenFolderInIdea = (target: GitFolderStatus) => {
+            void openFileInExternalEditor({
+              editorId: "idea",
+              projectId: project.projectId,
+              folderId: target.folderId,
+              folderOnly: true
+            })
+              .then(() => {
+                onNotify?.(uiText("已在 IntelliJ IDEA 中打开 {0}", target.folderName), "info");
+              })
+              .catch((err) => {
+                onError(err instanceof Error ? serverText(err.message) : uiText("无法在 IntelliJ IDEA 中打开目录"));
+              });
+          };
+          const handleCompareBranch = (target: GitFolderStatus, baseRef: string) => {
+            setGitWorkstationFolderId(target.folderId);
+            setCompareRequest({ baseRef, targetRef: "WORKTREE", seq: Date.now() });
+            setChangesScope("compare");
+          };
+          const handleAskAiResolveConflicts = (target: GitFolderStatus) => {
+            if (!onAddToChat) return;
+            const opName =
+              target.inProgressOp === "rebase"
+                ? "git rebase"
+                : target.inProgressOp === "cherry-pick"
+                  ? "git cherry-pick"
+                  : "git merge";
+            const fileList = (target.conflictFiles ?? []).map((f) => `- \`${f}\``).join("\n");
+            const msg = [
+              uiText("当前仓库 `{0}`（分支 `{1}`）在执行 `{2}` 时遇到冲突。", target.folderName, target.branch, opName),
+              fileList ? `${uiText("冲突文件列表：")}\n${fileList}` : "",
+              uiText("请先检查这些文件中的冲突标记（`<<<<<<<` / `=======` / `>>>>>>>`），结合上下文分析双方修改意图，给出解决建议并在我确认后完成修复。")
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+            onAddToChat(msg);
+          };
+          const handleWorkstationFoldersUpdated = (nextFolders: GitFolderStatus[]) => {
+            setGitFolders(nextFolders);
+            setGitSubViewRevision((n) => n + 1);
+          };
+
+          return (
           <div class="wb-changes-view">
             <div class="wb-subbar wb-changes-subbar">
               <div class="wb-scope-seg" role="tablist" aria-label={uiText("变更视图范围")}>
@@ -2951,12 +3009,46 @@ export function WorkbenchPane({
                     void refreshGit(project.projectId);
                   }}
                 >
-                  <span>{uiText("Git 工作区")}</span>
+                  <span>{uiText("工作区")}</span>
                   <span class="wb-scope-count mono">{totalGitChanges}</span>
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={changesScope === "compare"}
+                  class={`wb-scope-btn ${changesScope === "compare" ? "is-active" : ""}`}
+                  onClick={() => {
+                    setChangesScope("compare");
+                    if (gitFolders.length === 0) void refreshGit(project.projectId);
+                  }}
+                >
+                  <span>{uiText("分支对比")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={changesScope === "log"}
+                  class={`wb-scope-btn ${changesScope === "log" ? "is-active" : ""}`}
+                  onClick={() => {
+                    setChangesScope("log");
+                    if (gitFolders.length === 0) void refreshGit(project.projectId);
+                  }}
+                >
+                  <span>{uiText("提交日志")}</span>
+                </button>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                {onRunReview && (changesScope === "git" ? totalGitChanges > 0 : reviewList.length > 0) ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                {(changesScope === "compare" || changesScope === "log") && gitRepoFolders.length > 1 && activeGitFolder ? (
+                  <Select
+                    id="wb-git-folder-picker"
+                    label={uiText("选择 Git 仓库")}
+                    value={activeGitFolder.folderId}
+                    options={gitRepoFolders.map((gf) => ({ value: gf.folderId, label: gf.folderName }))}
+                    onChange={setGitWorkstationFolderId}
+                    className="studio-select-sm studio-select-mono git-folder-picker"
+                  />
+                ) : null}
+                {onRunReview && (changesScope === "git" ? totalGitChanges > 0 : changesScope === "session" ? reviewList.length > 0 : false) ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -2973,16 +3065,31 @@ export function WorkbenchPane({
                     <ShieldIcon size={12} /> {uiText("AI 审查")}
                   </button>
                 ) : null}
+                {canMaximize && onToggleMaximize && (changesScope === "compare" || changesScope === "log") ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={onToggleMaximize}
+                    data-tooltip={maximized ? uiText("退出全屏审查") : uiText("全屏沉浸审查（最大化工作台）")}
+                  >
+                    {maximized ? <RestorePaneIcon size={12} /> : <MaximizePaneIcon size={12} />}
+                    <span>{maximized ? uiText("退出全屏") : uiText("全屏审查")}</span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   class="btn-ghost btn-icon-xs"
-                  disabled={changesScope === "git" ? gitLoading : reviewLoading}
+                  disabled={changesScope === "session" ? reviewLoading : gitLoading}
                   onClick={() => {
-                    if (changesScope === "git") void refreshGit(project.projectId);
-                    else if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                    if (changesScope === "session") {
+                      if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                    } else {
+                      void refreshGit(project.projectId);
+                      setGitSubViewRevision((n) => n + 1);
+                    }
                   }}
-                  aria-label={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
-                  data-tooltip={changesScope === "git" ? uiText("刷新 Git 状态") : uiText("刷新当前 Diff")}
+                  aria-label={changesScope === "session" ? uiText("刷新当前 Diff") : uiText("刷新 Git 状态")}
+                  data-tooltip={changesScope === "session" ? uiText("刷新当前 Diff") : uiText("刷新 Git 状态")}
                 >
                   <RefreshIcon size={13} />
                 </button>
@@ -3230,6 +3337,86 @@ export function WorkbenchPane({
                   ) : null}
                 </div>
               )
+            ) : changesScope === "compare" ? (
+              <div class="git-workstation-shell">
+                {gitLoading && !activeGitFolder ? (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在检查 Git 仓库…")}</div>
+                ) : !activeGitFolder ? (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("当前项目目录下未检测到 Git 仓库。")}</div>
+                ) : (
+                  <>
+                    <GitControlBar
+                      projectId={project.projectId}
+                      folder={activeGitFolder}
+                      busy={gitOpBusy}
+                      showStageActions={false}
+                      hasIdea={hasIdea}
+                      onBusyChange={setGitOpBusy}
+                      onFoldersUpdated={handleWorkstationFoldersUpdated}
+                      onOpenCommitModal={(target) => setCommitFolderId(target.folderId)}
+                      onOpenDeliveryModal={(target) => setDeliveryFolderId(target.folderId)}
+                      onCompareBranch={handleCompareBranch}
+                      onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+                      onOpenInIdea={handleOpenFolderInIdea}
+                      onAskAiResolveConflicts={onAddToChat ? handleAskAiResolveConflicts : undefined}
+                      onNotify={onNotify}
+                      onError={onError}
+                    />
+                    <GitBranchCompareView
+                      projectId={project.projectId}
+                      folder={activeGitFolder}
+                      initialBaseRef={compareRequest?.baseRef ?? null}
+                      initialTargetRef={compareRequest?.targetRef ?? null}
+                      revision={gitSubViewRevision}
+                      review={review}
+                      verifyComments={verifyComments}
+                      onAddToChat={onAddToChat}
+                      onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+                    />
+                  </>
+                )}
+              </div>
+            ) : changesScope === "log" ? (
+              <div class="git-workstation-shell">
+                {gitLoading && !activeGitFolder ? (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在检查 Git 仓库…")}</div>
+                ) : !activeGitFolder ? (
+                  <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("当前项目目录下未检测到 Git 仓库。")}</div>
+                ) : (
+                  <>
+                    <GitControlBar
+                      projectId={project.projectId}
+                      folder={activeGitFolder}
+                      busy={gitOpBusy}
+                      showStageActions={false}
+                      hasIdea={hasIdea}
+                      onBusyChange={setGitOpBusy}
+                      onFoldersUpdated={handleWorkstationFoldersUpdated}
+                      onOpenCommitModal={(target) => setCommitFolderId(target.folderId)}
+                      onOpenDeliveryModal={(target) => setDeliveryFolderId(target.folderId)}
+                      onCompareBranch={handleCompareBranch}
+                      onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+                      onOpenInIdea={handleOpenFolderInIdea}
+                      onAskAiResolveConflicts={onAddToChat ? handleAskAiResolveConflicts : undefined}
+                      onNotify={onNotify}
+                      onError={onError}
+                    />
+                    <GitLogView
+                      projectId={project.projectId}
+                      folder={activeGitFolder}
+                      revision={gitSubViewRevision}
+                      review={review}
+                      verifyComments={verifyComments}
+                      onAddToChat={onAddToChat}
+                      onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+                      onOpenCompareRange={(baseRef, targetRef) => {
+                        setCompareRequest({ baseRef, targetRef, seq: Date.now() });
+                        setChangesScope("compare");
+                      }}
+                    />
+                  </>
+                )}
+              </div>
             ) : (
               <div class="wb-tree-scroll">
                 {gitLoading && gitFolders.length === 0 ? (
@@ -3245,10 +3432,15 @@ export function WorkbenchPane({
                           projectId={project.projectId}
                           folder={gf}
                           busy={gitOpBusy}
+                          hasIdea={hasIdea}
                           onBusyChange={setGitOpBusy}
-                          onFoldersUpdated={setGitFolders}
+                          onFoldersUpdated={handleWorkstationFoldersUpdated}
                           onOpenCommitModal={(target) => setCommitFolderId(target.folderId)}
                           onOpenDeliveryModal={(target) => setDeliveryFolderId(target.folderId)}
+                          onCompareBranch={handleCompareBranch}
+                          onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+                          onOpenInIdea={handleOpenFolderInIdea}
+                          onAskAiResolveConflicts={onAddToChat ? handleAskAiResolveConflicts : undefined}
                           onNotify={onNotify}
                           onError={onError}
                         />
@@ -3355,7 +3547,8 @@ export function WorkbenchPane({
               </div>
             )}
           </div>
-        ) : null}
+          );
+        })() : null}
 
         {isFileKindTab && activeFileTarget ? (
           <div class="wb-file-workspace">

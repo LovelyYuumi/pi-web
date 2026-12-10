@@ -4,6 +4,7 @@ import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { serverText, uiText, useLanguage } from "../../lib/i18n";
 import { ActionMenu } from "../ActionMenu";
+import { Select } from "../Select";
 import { DiffComments, layerDisplayLabel, type DiffCommentsState, type ReviewComment } from "../DiffComments";
 import { computeIntralineDiff, type InlineDiffSegment } from "./diff-intraline";
 import {
@@ -32,9 +33,9 @@ export type DiffViewMode = "unified" | "split";
 
 function readStoredDiffViewMode(): DiffViewMode {
   try {
-    return localStorage.getItem(DIFF_VIEW_STORAGE_KEY) === "split" ? "split" : "unified";
+    return localStorage.getItem(DIFF_VIEW_STORAGE_KEY) === "unified" ? "unified" : "split";
   } catch {
-    return "unified";
+    return "split";
   }
 }
 
@@ -215,7 +216,7 @@ export const DiffViewer = memo(function DiffViewer({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const update = () => setNarrowPane(el.clientWidth > 0 && el.clientWidth < 768);
+    const update = () => setNarrowPane(el.clientWidth > 0 && el.clientWidth < 600);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -419,15 +420,24 @@ export const DiffViewer = memo(function DiffViewer({
             ) : null}
             {changeCount > 1 ? (
               <div class="wb-diff-toolbar-actions">
-                <select class="wb-diff-control" aria-label={uiText("跳转到变更块")} value={jumpTarget}
-                  onChange={event => setJumpTarget(event.currentTarget.value)}>
-                  <option value="">{uiText("跳转到变更块")}</option>
-                  {Array.from({ length: changeCount }, (_, idx) => (
-                    <option key={idx + 1} value={idx + 1}>{uiText("第 {0} 块", idx + 1)}</option>
-                  ))}
-                </select>
-                <button type="button" class="wb-diff-control" disabled={!jumpTarget || Number(jumpTarget) > changeCount}
-                  onClick={() => jumpToChange(Number(jumpTarget))}>{uiText("跳转")}</button>
+                <Select
+                  id={`${viewerId}-jump`}
+                  label={uiText("跳转到变更块")}
+                  value={jumpTarget}
+                  options={[
+                    { value: "", label: uiText("跳转到变更块") },
+                    ...Array.from({ length: changeCount }, (_, idx) => ({
+                      value: String(idx + 1),
+                      label: uiText("第 {0} 块", idx + 1)
+                    }))
+                  ]}
+                  onChange={(val) => {
+                    setJumpTarget(val);
+                    if (val) jumpToChange(Number(val));
+                  }}
+                  className="studio-select-sm"
+                  align="end"
+                />
               </div>
             ) : null}
             <ActionMenu label={uiText("差异操作")} triggerClass="btn-ghost btn-icon-xs"

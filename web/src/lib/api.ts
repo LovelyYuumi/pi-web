@@ -23,14 +23,23 @@ import type {
   FsBrowseResponse,
   GitAiCommitMessageResult,
   GitBranchesResponse,
+  GitCommitDiffResponse,
+  GitCommitFilesResponse,
   GitCommitResult,
+  GitCompareDiffResponse,
+  GitCompareFilesResponse,
   GitCreatePrRequest,
   GitCreatePrResult,
+  GitDeleteBranchResult,
   GitDiscardFileItem,
+  GitFetchResult,
   GitFileDiffResponse,
   GitFolderStatus,
+  GitLogResponse,
+  GitPullMode,
   GitPushResult,
   GitRemoteDeliveryStatus,
+  GitSyncActionResult,
   HandoffGenerateResponse,
   HistoricalSessionMeta,
   ImageContent,
@@ -481,6 +490,126 @@ export function checkoutProjectGitBranch(
     method: "POST",
     body: JSON.stringify(payload)
   });
+}
+
+export function deleteProjectGitBranch(
+  projectId: string,
+  payload: { folderId?: string; branch: string; force?: boolean }
+): Promise<GitDeleteBranchResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/branch-delete`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function fetchProjectGitRemote(
+  projectId: string,
+  folderId?: string
+): Promise<GitFetchResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/fetch`, {
+    method: "POST",
+    body: JSON.stringify({ folderId })
+  });
+}
+
+export function pullProjectGitBranch(
+  projectId: string,
+  payload: { folderId?: string; mode?: GitPullMode }
+): Promise<GitSyncActionResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pull`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function mergeProjectGitBranch(
+  projectId: string,
+  payload: { folderId?: string; sourceRef: string }
+): Promise<GitSyncActionResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/merge`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function rebaseProjectGitBranch(
+  projectId: string,
+  payload: { folderId?: string; ontoRef: string }
+): Promise<GitSyncActionResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/rebase`, {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function abortProjectGitOp(
+  projectId: string,
+  folderId?: string
+): Promise<GitSyncActionResult & { folders: GitFolderStatus[] }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/abort`, {
+    method: "POST",
+    body: JSON.stringify({ folderId })
+  });
+}
+
+export function compareProjectGitRefs(
+  projectId: string,
+  params: { folderId?: string; base?: string; target?: string },
+  signal?: AbortSignal
+): Promise<GitCompareFilesResponse> {
+  const qs = new URLSearchParams();
+  if (params.folderId) qs.set("folderId", params.folderId);
+  if (params.base) qs.set("base", params.base);
+  if (params.target) qs.set("target", params.target);
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/compare?${qs.toString()}`, { signal });
+}
+
+export function fetchProjectGitCompareDiff(
+  projectId: string,
+  params: { folderId?: string; base: string; target?: string; path: string },
+  signal?: AbortSignal
+): Promise<GitCompareDiffResponse> {
+  const qs = new URLSearchParams({ base: params.base, path: params.path });
+  if (params.folderId) qs.set("folderId", params.folderId);
+  if (params.target) qs.set("target", params.target);
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/compare-diff?${qs.toString()}`, { signal });
+}
+
+export function fetchProjectGitLog(
+  projectId: string,
+  params: { folderId?: string; ref?: string; all?: boolean; q?: string; limit?: number; skip?: number },
+  signal?: AbortSignal
+): Promise<GitLogResponse> {
+  const qs = new URLSearchParams();
+  if (params.folderId) qs.set("folderId", params.folderId);
+  if (params.ref) qs.set("ref", params.ref);
+  if (params.all) qs.set("all", "1");
+  if (params.q) qs.set("q", params.q);
+  if (typeof params.limit === "number") qs.set("limit", String(params.limit));
+  if (typeof params.skip === "number") qs.set("skip", String(params.skip));
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/log?${qs.toString()}`, { signal });
+}
+
+export function fetchProjectGitCommitFiles(
+  projectId: string,
+  params: { folderId?: string; from?: string; to: string },
+  signal?: AbortSignal
+): Promise<GitCommitFilesResponse> {
+  const qs = new URLSearchParams({ to: params.to });
+  if (params.folderId) qs.set("folderId", params.folderId);
+  if (params.from) qs.set("from", params.from);
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/commit-files?${qs.toString()}`, { signal });
+}
+
+export function fetchProjectGitCommitDiff(
+  projectId: string,
+  params: { folderId?: string; from?: string; to: string; path: string },
+  signal?: AbortSignal
+): Promise<GitCommitDiffResponse> {
+  const qs = new URLSearchParams({ to: params.to, path: params.path });
+  if (params.folderId) qs.set("folderId", params.folderId);
+  if (params.from) qs.set("from", params.from);
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/commit-diff?${qs.toString()}`, { signal });
 }
 
 export function stageProjectGitFiles(
@@ -1000,6 +1129,7 @@ export function openFileInExternalEditor(params: {
   folderId?: string;
   relPath?: string;
   absPath?: string;
+  folderOnly?: boolean;
   line?: number;
   column?: number;
 }): Promise<{ ok: true; editorId: ExternalEditorId }> {

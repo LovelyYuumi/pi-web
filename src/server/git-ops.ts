@@ -81,7 +81,7 @@ export async function runWithGitRepoIndexLock<T>(repoPath: string, task: () => P
   return runWithGitLock(`index:${gitDirReal}`, task);
 }
 
-interface RepoContext {
+export interface RepoContext {
   repoRoot: string;
   toplevelName: string;
   repoRootAuthorized: boolean;
@@ -150,7 +150,7 @@ async function readHeadHash(repoRoot: string): Promise<string | null> {
   }
 }
 
-async function runWithRefsAndIndexLock<T>(ctx: RepoContext, task: () => Promise<T>): Promise<T> {
+export async function runWithRefsAndIndexLock<T>(ctx: RepoContext, task: () => Promise<T>): Promise<T> {
   return runWithGitLock(`refs:${ctx.gitCommonDirReal}`, () =>
     runWithGitLock(`index:${ctx.gitDirReal}`, task)
   );
@@ -237,7 +237,7 @@ function normalizeGitRelPaths(repoRoot: string, rawPaths: string[]): string[] {
   return out;
 }
 
-function formatGitCommandError(err: unknown, fallback: string): string {
+export function formatGitCommandError(err: unknown, fallback: string): string {
   if (err && typeof err === "object") {
     const maybe = err as { stderr?: unknown; stdout?: unknown; message?: unknown };
     const stderr = typeof maybe.stderr === "string" ? maybe.stderr.trim() : "";
@@ -272,27 +272,54 @@ export async function getGitBranchesAndState(folderId: string, folderPath: strin
     }
   }
 
-  const refRes = await execFileAsync(
-    "git",
-    [
-      "for-each-ref",
-      "--sort=-HEAD",
-      "--format=%(HEAD)%09%(refname:short)%09%(upstream:short)%09%(upstream:track,nobracket)",
-      "refs/heads"
-    ],
-    { cwd: workCwd, timeout: 5000, maxBuffer: 1024 * 1024 }
-  );
+  const [localRes, remoteRes] = await Promise.all([
+    execFileAsync(
+      "git",
+      [
+        "for-each-ref",
+        "--sort=-HEAD",
+        "--sort=-committerdate",
+        "--format=%(HEAD)%09%(refname:short)%09%(upstream:short)%09%(upstream:track,nobracket)",
+        "refs/heads"
+      ],
+      { cwd: workCwd, timeout: 5000, maxBuffer: 1024 * 1024 }
+    ),
+    execFileAsync(
+      "git",
+      [
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname:short)%09%(symref)",
+        "refs/remotes"
+      ],
+      { cwd: workCwd, timeout: 5000, maxBuffer: 1024 * 1024 }
+    ).catch(() => ({ stdout: "" }))
+  ]);
 
   const branches: GitBranchInfo[] = [];
-  for (const rawLine of refRes.stdout.split(/\r?\n/)) {
+  for (const rawLine of localRes.stdout.split(/\r?\n/)) {
     if (!rawLine) continue;
     const [headMark = "", name = "", upstream = "", track = ""] = rawLine.split("\t");
     if (!name) continue;
     branches.push({
       name,
       current: headMark.trim() === "*",
+      kind: "local",
       ...(upstream ? { upstream } : {}),
       ...(track ? { track } : {})
+    });
+  }
+  for (const rawLine of remoteRes.stdout.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    const [name = "", symref = ""] = rawLine.split("\t");
+    if (!name || symref.trim() || !name.includes("/") || name.endsWith("/HEAD")) continue;
+    const slashIdx = name.indexOf("/");
+    const remote = slashIdx > 0 ? name.slice(0, slashIdx) : undefined;
+    branches.push({
+      name,
+      current: false,
+      kind: "remote",
+      ...(remote ? { remote } : {})
     });
   }
 
@@ -362,17 +389,58 @@ export async function checkoutOrCreateBranch(
     } catch {
       localBranchExists = false;
     }
-    if (!localBranchExists) {
-      throw new Error(`找不到本地分支：${branch}`);
+    if (localBranchExists) {
+      try {
+        await execFileAsync("git", ["checkout", branch, "--"], {
+          cwd: ctx.repoRoot,
+          timeout: 15000
+        });
+      } catch (err) {
+        throw new Error(formatGitCommandError(err, `切换到分支 ${branch} 失败`));
+      }
+      return;
     }
 
+    // Support checking out a remote-tracking branch (e.g. origin/feat) like IntelliJ IDEA.
+    let remoteBranchExists = false;
     try {
-      await execFileAsync("git", ["checkout", branch, "--"], {
+      await execFileAsync("git", ["show-ref", "--verify", "--quiet", `refs/remotes/${branch}`], {
         cwd: ctx.repoRoot,
-        timeout: 15000
+        timeout: 4000
       });
+      remoteBranchExists = true;
+    } catch {
+      remoteBranchExists = false;
+    }
+    if (!remoteBranchExists) {
+      throw new Error(`找不到本地分支：${branch}`);
+    }
+    const slashIdx = branch.indexOf("/");
+    const localShort = slashIdx > 0 ? branch.slice(slashIdx + 1) : branch;
+    let shortExists = false;
+    try {
+      await execFileAsync("git", ["show-ref", "--verify", "--quiet", `refs/heads/${localShort}`], {
+        cwd: ctx.repoRoot,
+        timeout: 4000
+      });
+      shortExists = true;
+    } catch {
+      shortExists = false;
+    }
+    try {
+      if (shortExists) {
+        await execFileAsync("git", ["checkout", localShort, "--"], {
+          cwd: ctx.repoRoot,
+          timeout: 15000
+        });
+      } else {
+        await execFileAsync("git", ["checkout", "--track", `refs/remotes/${branch}`], {
+          cwd: ctx.repoRoot,
+          timeout: 15000
+        });
+      }
     } catch (err) {
-      throw new Error(formatGitCommandError(err, `切换到分支 ${branch} 失败`));
+      throw new Error(formatGitCommandError(err, `检出远端分支 ${branch} 失败`));
     }
   });
 

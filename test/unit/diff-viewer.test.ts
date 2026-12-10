@@ -183,7 +183,20 @@ it("presents numbered change blocks while preserving raw text, annotation anchor
     expect(Array.from(dialog.querySelectorAll("pre"), pre => pre.textContent)).toEqual([unstaged, staged]);
     act(() => dialog.dispatchEvent(new window.Event("close")));
     expect(dialog.querySelector("pre")).toBeNull();
-    expect(root.querySelectorAll("select option")).toHaveLength(4);
+    click(".wb-diff-toolbar [role=combobox]");
+    expect(document.querySelectorAll("[role=listbox] [role=option]")).toHaveLength(4);
+    click(".wb-diff-toolbar [role=combobox]");
+
+    // Default mode is Split (side-by-side).
+    expect(root.querySelectorAll(".wb-diff-split-viewer")).toHaveLength(3);
+    expect(root.querySelectorAll(".wb-diff-split-row.is-reference-line .wb-diff-split-cell")).toHaveLength(2);
+    expect(root.querySelector(".wb-diff-split-cell.diff-del .wb-diff-split-code")?.textContent).toBe("  old code");
+    expect(root.querySelector(".wb-diff-split-cell.diff-add .wb-diff-split-code")?.textContent).toBe("  new code");
+    act(() => root.querySelectorAll<HTMLButtonElement>(".wb-hunk-action-btn")[2]!.click());
+    expect(onHunkAction).toHaveBeenLastCalledWith("git-staged", "staged-v", "staged-0");
+
+    // Switch to Unified mode and verify wrap toggle, inline comment selection, hunk action, and context expansion.
+    click(".wb-diff-mode-btn[aria-pressed='false']");
     expect(root.querySelectorAll(".wb-diff-viewer.is-wrap")).toHaveLength(3);
     expect(root.querySelector(".is-reference-line .wb-line-code")?.textContent).toBe("  old code");
     expect(changes[1]?.querySelector(".diff-add .wb-line-code")?.textContent).toBe("\tindented");
@@ -198,14 +211,6 @@ it("presents numbered change blocks while preserving raw text, annotation anchor
     await act(async () => root.querySelector<HTMLButtonElement>(".wb-diff-context-expander button")!.click());
     expect(onLoadContextSlice).toHaveBeenCalledWith(5, 24);
     expect(changes[1]?.querySelector(".diff-ctx .wb-line-code")?.textContent).toBe("\tcontext");
-
-    click(".wb-diff-mode-btn[aria-pressed='false']");
-    expect(root.querySelectorAll(".wb-diff-split-viewer")).toHaveLength(3);
-    expect(root.querySelectorAll(".wb-diff-split-row.is-reference-line .wb-diff-split-cell")).toHaveLength(2);
-    expect(root.querySelector(".wb-diff-split-cell.diff-del .wb-diff-split-code")?.textContent).toBe("  old code");
-    expect(root.querySelector(".wb-diff-split-cell.diff-add .wb-diff-split-code")?.textContent).toBe("  new code");
-    act(() => root.querySelectorAll<HTMLButtonElement>(".wb-hunk-action-btn")[2]!.click());
-    expect(onHunkAction).toHaveBeenLastCalledWith("git-staged", "staged-v", "staged-0");
   } finally {
     act(() => render(null, root));
     vi.unstubAllGlobals();

@@ -18,6 +18,7 @@ describe("external editor allowlist", () => {
     expect(isExternalEditorId("cursor")).toBe(true);
     expect(isExternalEditorId("vscode")).toBe(true);
     expect(isExternalEditorId("zed")).toBe(true);
+    expect(isExternalEditorId("idea")).toBe(true);
 
     expect(isExternalEditorId("vim")).toBe(false);
     expect(isExternalEditorId("/bin/sh")).toBe(false);
@@ -34,6 +35,8 @@ describe("external editor allowlist", () => {
 
     expect(buildEditorArgs("zed", "/tmp/demo/app.ts")).toEqual(["/tmp/demo/app.ts"]);
     expect(buildEditorArgs("zed", "/tmp/demo/app.ts", 19, 4)).toEqual(["/tmp/demo/app.ts:19:4"]);
+    expect(buildEditorArgs("idea", "/tmp/demo/app.ts")).toEqual(["/tmp/demo/app.ts"]);
+    expect(buildEditorArgs("idea", "/tmp/demo/app.ts", 28, 3)).toEqual(["--line", "28", "/tmp/demo/app.ts"]);
     expect(buildEditorArgs("vscode", "/tmp/demo/app.ts", 0, -2)).toEqual(["/tmp/demo/app.ts"]);
   });
 

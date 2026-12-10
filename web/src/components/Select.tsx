@@ -1,20 +1,21 @@
-import type { ComponentChildren } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { createPortal } from "preact/compat";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CheckIcon, ChevronDownIcon } from "./Icons";
 import "../styles/select.css";
 
-interface Option<Value extends string> {
+export interface SelectOption<Value extends string = string> {
   value: Value;
   label: string;
   lang?: string;
+  group?: string;
 }
 
 interface SelectProps<Value extends string> {
   id: string;
   label: string;
   value: Value;
-  options: readonly Option<Value>[];
+  options: readonly SelectOption<Value>[];
   onChange: (value: Value) => void;
   className?: string;
   disabled?: boolean;
@@ -107,14 +108,14 @@ export function Select<Value extends string>({ id, label, value, options, onChan
       window.removeEventListener("resize", schedulePlacement);
       dialog?.removeEventListener("close", close);
       observer?.disconnect();
-      cancelAnimationFrame(frame);
+      if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
     };
   }, [open, align]);
 
   useLayoutEffect(() => {
     if (!open || !menu.current) return;
     const list = menu.current;
-    const item = list.children[active] as HTMLElement | undefined;
+    const item = list.querySelector<HTMLElement>(`[data-opt-idx="${active}"]`);
     if (!item) return;
     const top = item.offsetTop;
     if (top < list.scrollTop) list.scrollTop = top;
@@ -170,13 +171,25 @@ export function Select<Value extends string>({ id, label, value, options, onChan
   const listbox = open ? (
     <ul ref={menu} id={listId} role="listbox" aria-label={label} class="studio-select-menu"
       popover={supportsPopover ? "manual" : undefined}>
-      {options.map((option, i) => (
-        <li id={listId + "-" + i} key={option.value} role="option" lang={option.lang}
-          aria-selected={option.value === value} data-active={active === i || undefined}
-          onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}>
-          <span>{option.label}</span>{option.value === value && <CheckIcon size={14} />}
-        </li>
-      ))}
+      {options.map((option, i) => {
+        const prevGroup = i > 0 ? options[i - 1]?.group : undefined;
+        const showGroupHeader = Boolean(option.group && option.group !== prevGroup);
+        return (
+          <Fragment key={option.value}>
+            {showGroupHeader ? (
+              <li role="presentation" class="studio-select-group">
+                {option.group}
+              </li>
+            ) : null}
+            <li id={listId + "-" + i} role="option" lang={option.lang}
+              data-opt-idx={i}
+              aria-selected={option.value === value} data-active={active === i || undefined}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}>
+              <span>{option.label}</span>{option.value === value && <CheckIcon size={14} />}
+            </li>
+          </Fragment>
+        );
+      })}
     </ul>
   ) : null;
 

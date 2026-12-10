@@ -7,6 +7,7 @@ import {
 } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import { ExternalLinkIcon } from "../Icons";
+import { Select } from "../Select";
 
 interface GitDeliveryModalProps {
   projectId: string;
@@ -156,18 +157,16 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
                   <div class="git-delivery-sec-head">
                     <strong>{uiText("1. 推送分支到远端（非强制）")}</strong>
                     {status.remotes.length > 1 ? (
-                      <select
-                        class="git-delivery-select"
+                      <Select
+                        id="git-delivery-remote"
+                        label={uiText("推送远端")}
                         value={selectedRemote}
                         disabled={busy}
-                        onChange={(e) => setSelectedRemote((e.target as HTMLSelectElement).value)}
-                      >
-                        {status.remotes.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
-                          </option>
-                        ))}
-                      </select>
+                        options={status.remotes.map((r) => ({ value: r, label: r }))}
+                        onChange={setSelectedRemote}
+                        className="studio-select-sm studio-select-mono"
+                        align="end"
+                      />
                     ) : null}
                   </div>
                   {status.remotes.length === 0 ? (

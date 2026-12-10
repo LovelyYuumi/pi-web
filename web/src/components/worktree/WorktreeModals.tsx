@@ -20,6 +20,7 @@ import {
   type WorktreeListItem
 } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
+import { Select } from "../Select";
 
 export function WorktreeCreateModal({
   project,
@@ -84,21 +85,18 @@ export function WorktreeCreateModal({
         </div>
 
         {project.folders.length > 1 ? (
-          <label class="wt-modal-field">
+          <div class="wt-modal-field">
             <span>{uiText("源 Git 仓库目录")}</span>
-            <select
-              class="wt-modal-input"
+            <Select
+              id="wt-create-folder"
+              label={uiText("源 Git 仓库目录")}
               value={folderId}
               disabled={creating}
-              onChange={(e) => setFolderId((e.target as HTMLSelectElement).value)}
-            >
-              {project.folders.map((f) => (
-                <option key={f.folderId} value={f.folderId}>
-                  {f.name} ({f.path})
-                </option>
-              ))}
-            </select>
-          </label>
+              options={project.folders.map((f) => ({ value: f.folderId, label: `${f.name} (${f.path})` }))}
+              onChange={setFolderId}
+              className="wt-modal-select"
+            />
+          </div>
         ) : null}
 
         <label class="wt-modal-field">

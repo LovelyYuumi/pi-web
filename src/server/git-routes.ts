@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { GitDiscardFileItem } from "../shared/types.js";
+import type { GitDiscardFileItem, GitPullMode } from "../shared/types.js";
 import {
   createGitPullRequest,
   generateAiCommitMessage,
@@ -15,6 +15,19 @@ import {
   stageGitFiles,
   unstageGitFiles
 } from "./git-ops.js";
+import {
+  abortGitInProgressOp,
+  compareGitRefs,
+  deleteGitBranch,
+  fetchGitRemote,
+  getCompareFileDiff,
+  getGitCommitFileDiff,
+  getGitCommitFiles,
+  getGitLog,
+  mergeGitBranch,
+  pullGitBranch,
+  rebaseGitBranch
+} from "./git-workstation.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { FileConflictError, ForbiddenPathError, getProjectGitStatus } from "./workspace-inspector.js";
 import { parseWorktreeFolderId } from "./worktree-manager.js";
@@ -47,7 +60,7 @@ export async function handleGitRoute(
   path: string,
   method: string
 ): Promise<boolean> {
-  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|stage|unstage|discard|commit|stage-hunk|unstage-hunk|ai-commit-message|remote-status|push|pr)$/.exec(path);
+  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|branch-delete|stage|unstage|discard|commit|stage-hunk|unstage-hunk|ai-commit-message|remote-status|push|pr|fetch|pull|merge|rebase|abort|compare|compare-diff|log|commit-files|commit-diff)$/.exec(path);
   if (!match) return false;
 
   const projectId = match[1]!;
@@ -86,6 +99,83 @@ export async function handleGitRoute(
       ctx.sendJson(res, 200, payload);
     } catch (err) {
       sendGitRouteError(ctx.sendJson, res, err, "读取远端与 PR 状态失败");
+    }
+    return true;
+  }
+
+  if (
+    method === "GET" &&
+    (action === "compare" || action === "compare-diff" || action === "log" || action === "commit-files" || action === "commit-diff")
+  ) {
+    const folderId = url.searchParams.get("folderId") || undefined;
+    const folderRec = ctx.runtimes.getProjectFolder(projectId, folderId);
+    if (!folderRec) {
+      ctx.sendJson(res, 404, { error: "未找到指定的项目目录" });
+      return true;
+    }
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) abortController.abort();
+    };
+    res.once("close", onClose);
+    try {
+      if (action === "compare") {
+        const payload = await compareGitRefs(folderRec.folder.folderId, folderRec.folder.path, {
+          baseRef: url.searchParams.get("base") || undefined,
+          targetRef: url.searchParams.get("target") || undefined,
+          signal: abortController.signal
+        });
+        if (!res.writableEnded) ctx.sendJson(res, 200, payload);
+      } else if (action === "compare-diff") {
+        const baseRef = url.searchParams.get("base") || "";
+        const targetRef = url.searchParams.get("target") || undefined;
+        const relPath = url.searchParams.get("path") || "";
+        const payload = await getCompareFileDiff(folderRec.folder.folderId, folderRec.folder.path, {
+          baseRef,
+          targetRef,
+          relPath,
+          signal: abortController.signal
+        });
+        if (!res.writableEnded) ctx.sendJson(res, 200, payload);
+      } else if (action === "log") {
+        const limitParam = Number.parseInt(url.searchParams.get("limit") || "80", 10);
+        const skipParam = Number.parseInt(url.searchParams.get("skip") || "0", 10);
+        const payload = await getGitLog(folderRec.folder.folderId, folderRec.folder.path, {
+          ref: url.searchParams.get("ref") || undefined,
+          all: url.searchParams.get("all") === "1" || url.searchParams.get("all") === "true",
+          query: url.searchParams.get("q") || undefined,
+          limit: Number.isFinite(limitParam) ? limitParam : 80,
+          skip: Number.isFinite(skipParam) ? skipParam : 0,
+          signal: abortController.signal
+        });
+        if (!res.writableEnded) ctx.sendJson(res, 200, payload);
+      } else if (action === "commit-files") {
+        const fromHash = url.searchParams.get("from") || undefined;
+        const toHash = url.searchParams.get("to") || "";
+        const payload = await getGitCommitFiles(folderRec.folder.folderId, folderRec.folder.path, {
+          fromHash,
+          toHash,
+          signal: abortController.signal
+        });
+        if (!res.writableEnded) ctx.sendJson(res, 200, payload);
+      } else if (action === "commit-diff") {
+        const fromHash = url.searchParams.get("from") || undefined;
+        const toHash = url.searchParams.get("to") || "";
+        const relPath = url.searchParams.get("path") || "";
+        const payload = await getGitCommitFileDiff(folderRec.folder.folderId, folderRec.folder.path, {
+          fromHash,
+          toHash,
+          relPath,
+          signal: abortController.signal
+        });
+        if (!res.writableEnded) ctx.sendJson(res, 200, payload);
+      }
+    } catch (err) {
+      if (!res.writableEnded && !abortController.signal.aborted) {
+        sendGitRouteError(ctx.sendJson, res, err, "读取 Git 对比或提交历史失败");
+      }
+    } finally {
+      res.off("close", onClose);
     }
     return true;
   }
@@ -227,6 +317,60 @@ export async function handleGitRoute(
       });
       const status = await getGitRemoteDeliveryStatus(resolvedFolderId, resolvedFolderPath);
       ctx.sendJson(res, 200, { ...result, remoteStatus: status });
+      return true;
+    }
+
+    if (action === "fetch") {
+      const result = await fetchGitRemote(resolvedFolderId, resolvedFolderPath);
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "pull") {
+      const modeRaw = typeof body.mode === "string" ? body.mode : "merge";
+      const mode: GitPullMode = modeRaw === "rebase" || modeRaw === "ff-only" ? modeRaw : "merge";
+      const result = await pullGitBranch(resolvedFolderId, resolvedFolderPath, { mode });
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "merge") {
+      const sourceRef = typeof body.sourceRef === "string" ? body.sourceRef : "";
+      const result = await mergeGitBranch(resolvedFolderId, resolvedFolderPath, { sourceRef });
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "rebase") {
+      const ontoRef = typeof body.ontoRef === "string" ? body.ontoRef : "";
+      const result = await rebaseGitBranch(resolvedFolderId, resolvedFolderPath, { ontoRef });
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "abort") {
+      const result = await abortGitInProgressOp(resolvedFolderId, resolvedFolderPath);
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "branch-delete") {
+      const branch = typeof body.branch === "string" ? body.branch : "";
+      const force = Boolean(body.force);
+      const result = await deleteGitBranch(resolvedFolderId, resolvedFolderPath, { branch, force });
+      const folders = await getProjectGitStatus(statusFolders);
+      ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
+      ctx.sendJson(res, 200, { ...result, folders });
       return true;
     }
   } catch (err) {

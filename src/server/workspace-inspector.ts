@@ -803,12 +803,56 @@ export async function getProjectGitStatus(folders: ProjectFolder[]): Promise<Git
   return Promise.all(folders.map((f) => inspectFolderGitStatus(f)));
 }
 
+const UNMERGED_STATUS_CODES = new Set(["UU", "AA", "DD", "AU", "UA", "DU", "UD"]);
+
+function parsePorcelainBranchHeader(header: string): {
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+} {
+  const body = header.slice(3).trim();
+  const trackIdx = body.indexOf("...");
+  if (trackIdx === -1) return {};
+  const rest = body.slice(trackIdx + 3);
+  const bracketIdx = rest.indexOf(" [");
+  const upstream = (bracketIdx === -1 ? rest : rest.slice(0, bracketIdx)).trim();
+  let ahead: number | undefined;
+  let behind: number | undefined;
+  if (bracketIdx !== -1) {
+    const bracket = rest.slice(bracketIdx + 2, rest.endsWith("]") ? -1 : undefined);
+    const aheadMatch = /\bahead\s+(\d+)\b/.exec(bracket);
+    const behindMatch = /\bbehind\s+(\d+)\b/.exec(bracket);
+    if (aheadMatch) ahead = Number(aheadMatch[1]);
+    if (behindMatch) behind = Number(behindMatch[1]);
+  }
+  return {
+    ...(upstream ? { upstream } : {}),
+    ...(ahead !== undefined ? { ahead } : {}),
+    ...(behind !== undefined ? { behind } : {})
+  };
+}
+
+function detectGitInProgressOp(gitDirAbs: string): "merge" | "rebase" | "cherry-pick" | undefined {
+  if (!gitDirAbs) return undefined;
+  if (existsSync(resolve(gitDirAbs, "rebase-merge")) || existsSync(resolve(gitDirAbs, "rebase-apply"))) {
+    return "rebase";
+  }
+  if (existsSync(resolve(gitDirAbs, "MERGE_HEAD"))) {
+    return "merge";
+  }
+  if (existsSync(resolve(gitDirAbs, "CHERRY_PICK_HEAD"))) {
+    return "cherry-pick";
+  }
+  return undefined;
+}
+
 async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderStatus> {
   let toplevelRaw = "";
   let folderReal = "";
   let toplevelReal = "";
+  let gitDirAbs = "";
   try {
-    const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel"], {
+    const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir"], {
       cwd: folder.path,
       timeout: 4000
     });
@@ -826,6 +870,9 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
     toplevelRaw = lines[1].trim();
     folderReal = canonicalRealpath(folder.path);
     toplevelReal = canonicalRealpath(toplevelRaw);
+    if (lines[2]?.trim()) {
+      gitDirAbs = resolve(folder.path, lines[2].trim());
+    }
   } catch {
     return {
       folderId: folder.folderId,
@@ -881,8 +928,8 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   }
 
   const statusArgs = repoRootAuthorized
-    ? ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall"]
-    : ["--no-optional-locks", "status", "--porcelain=v1", "-z", "-uall", "--", "."];
+    ? ["--no-optional-locks", "status", "--porcelain=v1", "--branch", "-z", "-uall"]
+    : ["--no-optional-locks", "status", "--porcelain=v1", "--branch", "-z", "-uall", "--", "."];
 
   const [statusRes, indexFingerprint] = await Promise.all([
     execFileAsync("git", statusArgs, {
@@ -896,10 +943,16 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   ]);
 
   const changes: GitChangedFile[] = [];
+  const conflictFiles: string[] = [];
+  let branchMeta: { upstream?: string; ahead?: number; behind?: number } = {};
   const tokens = statusRes.stdout.split("\0").filter(Boolean);
   let stagedCount = 0;
   for (let i = 0; i < tokens.length; i++) {
     const entry = tokens[i]!;
+    if (i === 0 && entry.startsWith("## ")) {
+      branchMeta = parsePorcelainBranchHeader(entry);
+      continue;
+    }
     if (entry.length < 4) continue;
     const x = entry[0]!;
     const y = entry[1]!;
@@ -908,7 +961,11 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
       // Next NUL-delimited field is the original path when using -z
       i++;
     }
-    const status = `${x}${y}`.trim() || "?";
+    const xy = `${x}${y}`;
+    if (UNMERGED_STATUS_CODES.has(xy)) {
+      conflictFiles.push(filePath);
+    }
+    const status = xy.trim() || "?";
     const untracked = x === "?" && y === "?";
     const staged = x !== " " && x !== "?";
     const unstaged = (y !== " " && y !== "?") || untracked;
@@ -944,6 +1001,8 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
     });
   }
 
+  const inProgressOp = detectGitInProgressOp(gitDirAbs);
+
   return {
     folderId: folder.folderId,
     folderName: folder.name,
@@ -955,6 +1014,11 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
     detached,
     hasHead: headHash !== null,
     stagedCount,
+    ...(branchMeta.upstream ? { upstream: branchMeta.upstream } : {}),
+    ...(branchMeta.ahead !== undefined ? { ahead: branchMeta.ahead } : {}),
+    ...(branchMeta.behind !== undefined ? { behind: branchMeta.behind } : {}),
+    ...(inProgressOp ? { inProgressOp } : {}),
+    ...(conflictFiles.length > 0 ? { conflictFiles } : {}),
     ...(indexFingerprint ? { indexFingerprint } : {}),
     changes
   };

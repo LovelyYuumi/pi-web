@@ -43,11 +43,21 @@ const EDITOR_ALLOWLIST: readonly EditorDescriptor[] = [
     // only detect the explicit IDE app launcher when present.
     bins: [],
     darwinApps: ["/Applications/Antigravity.app/Contents/Resources/app/bin/agy"]
+  },
+  {
+    id: "idea",
+    label: "IntelliJ IDEA",
+    bins: ["idea", "idea64"],
+    darwinApps: [
+      "/Applications/IntelliJ IDEA.app/Contents/MacOS/idea",
+      "/Applications/IntelliJ IDEA Ultimate.app/Contents/MacOS/idea",
+      "/Applications/IntelliJ IDEA CE.app/Contents/MacOS/idea"
+    ]
   }
 ];
 
 export function isExternalEditorId(value: unknown): value is ExternalEditorId {
-  return value === "antigravity" || value === "cursor" || value === "vscode" || value === "zed";
+  return value === "antigravity" || value === "cursor" || value === "vscode" || value === "zed" || value === "idea";
 }
 
 function findExecutableOnPath(bin: string, platform: NodeJS.Platform): string | null {
@@ -122,6 +132,9 @@ export function buildEditorArgs(
 
   if (id === "zed") {
     return [target];
+  }
+  if (id === "idea") {
+    return safeLine ? ["--line", String(safeLine), absPath] : [absPath];
   }
   return safeLine ? ["--goto", target] : [absPath];
 }
@@ -228,7 +241,33 @@ export async function openFileInEditor(
   }
   const args = buildEditorArgs(id, absPath, line, column);
   const invocation = resolveEditorInvocation(id, bin, args, platform);
+  await launchDetachedEditor(invocation);
+}
 
+/**
+ * Opens an already-validated authorized project directory inside an allowlisted editor (e.g. IntelliJ IDEA).
+ */
+export async function openDirectoryInEditor(
+  id: ExternalEditorId,
+  absDirPath: string,
+  platform: NodeJS.Platform = process.platform
+): Promise<void> {
+  if (!isExternalEditorId(id)) {
+    throw new Error(`不支持的外部编辑器标识：${String(id)}`);
+  }
+  const st = lstatSync(absDirPath);
+  if (st.isSymbolicLink() || !statSync(absDirPath).isDirectory()) {
+    throw new Error("仅支持在外部编辑器中打开普通目录");
+  }
+  const bin = resolveEditorBinary(id, platform);
+  if (!bin) {
+    throw new Error(`未检测到已安装的 ${id} 命令行入口`);
+  }
+  const invocation = resolveEditorInvocation(id, bin, [absDirPath], platform);
+  await launchDetachedEditor(invocation);
+}
+
+async function launchDetachedEditor(invocation: EditorLaunchInvocation): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const child = spawn(invocation.file, invocation.args, {
       detached: true,

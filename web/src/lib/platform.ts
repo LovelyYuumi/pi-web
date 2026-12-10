@@ -77,7 +77,7 @@ export function useAvailableEditors(): AvailableEditorInfo[] {
 export function readPreferredEditorId(): ExternalEditorId | undefined {
   try {
     const raw = localStorage.getItem(PREFERRED_EDITOR_STORAGE_KEY);
-    if (raw === "antigravity" || raw === "cursor" || raw === "vscode" || raw === "zed") {
+    if (raw === "antigravity" || raw === "cursor" || raw === "vscode" || raw === "zed" || raw === "idea") {
       return raw;
     }
   } catch {

@@ -4,6 +4,39 @@
 
 ## 未发布
 
+## [0.24.1] - 2026-12-11
+
+- **按会话隔离工作台状态（展开状态、标签页与预览视图独立记忆）**：
+  - 新增 [`session-workbench-state.ts`](web/src/lib/session-workbench-state.ts)（内存 32 会话 LRU + 浏览器 `sessionStorage` 轻量元数据持久化），为每个会话独立保存右侧工作台的展开/收起、最大化状态、全部已打开标签页（文件、Diff、变更、终端、概览、网页、子 Agent）、当前激活标签、Markdown/HTML 预览与源码模式、变更子标签页及目录筛选范围；新草稿首次落盘生成 `sessionId` 时自动平滑迁移状态。
+  - 在不同会话间来回切换或收起后重新展开工作台时，原会话的工作台展开状态与已打开的文件预览标签均完整还原并自动拉取最新磁盘内容，切换会话前若存在未保存的文件编辑仍受确认弹窗保护。
+- **修复多会话并发修改共享/关联目录时的跨会话文件变更串扰与撤销安全护栏**：
+  - 当项目包含其他项目的关联目录，或多个会话并发运行时，若当前会话仅执行了本目录的 `bash`/`powershell` 检查，不再把另一活跃会话在关联仓库或同仓库中修改的文件误算进当前会话的「本轮已更改文件」：采用双层隔离护栏（Layer 1：按离散写入时间戳与进程代次核对，排除同时段内被兄弟会话显式 `write`/`edit`/ACP 认领的文件；Layer 2：当关联副仓库正由另一活跃会话作为主目录操作且本轮完整 `bash`/`powershell` 命令未提及该目录时，跳过对该副仓库的被动 `git status` 归属），同时保留当前会话显式编辑或定向操作关联目录的正常追踪。
+  - **并发同文件撤销防覆盖保护**：若两个活跃会话同时直接编辑同一个文件，结算时不再用磁盘上兄弟会话的内容覆写当前会话的 `after` 快照，并将冲突条目标记为只读（`revertible: false`），彻底消除撤销会话 A 意外覆盖会话 B 修改的风险。
+- **前端渲染、静态资产传输与本机用量性能专项优化**：
+  - **代码高亮与流式 Markdown 增量渲染**：[markdown-highlight.tsx](web/src/lib/markdown-highlight.tsx) 新增按条数（96 条）与字符预算（512 KiB）双重限界的纯 HAST LRU 缓存（绝不缓存含 `_dom` 引用的 Preact VNode，避免离屏 DOM 内存泄漏）；[markdown.tsx](web/src/lib/markdown.tsx) 将增量流式块缓存阈值由 `4096` 降至 `512` 字符，并对正在流式增长的代码块按 `260ms` 节流高亮（结束后立即完整高亮），缓解长代码块流式输出时的重复词法分析开销。
+  - **黑曜棱镜画布与 GPU 合成减负**：[PrismBackdrop.tsx](web/src/components/prism/PrismBackdrop.tsx) 改为离屏 `baseCanvas` 单次预绘静态矩阵 + 空间网格窗口仅重绘鼠标聚光灯内约 45 个字符 + 局部光晕 + 预计算调色板零每帧字符串分配 + 1× 环境像素比 + 无飘雪静止态自动休眠（窗口缩放时同步居中聚光灯并按需唤醒动画），配合收敛常驻毛玻璃模糊半径（`18–22px → 10–12px`）与 `.turn-card` `contain: layout style`，显著降低集显/低配设备负载。
+  - **核心组件记忆化与首屏分包（含失败可恢复 UI）**：为 `Sidebar`、`HeaderBar`、`TurnList`、`MdCodeBlockInteractive` 增加 `memo`；将 `WorkbenchPane`、`TerminalPanel`、`ScheduledTasks`、`CommandPalette` 拆分为按需异步 Chunk（空闲预加载），主入口 `index.js` 由 `632 KB` 降至 `405 KB`（`-36%`，消除 Vite >500 KB 告警），并为懒加载失败（例如后台刚更新清理旧 Chunk）提供明确的「重试 / 刷新页面 / 返回」恢复入口。
+  - **静态资源内存 LRU + gzip 预压缩与本机用量缓存**：[http-server.ts](src/server/http-server.ts) 增加 64 条 / 16 MiB 静态资源 LRU 缓存与一次性 `gzip` 预压缩（仅对内容哈希 `/assets/*-[hash].*` 跳过磁盘 `stat`，按 RFC 解析 `Accept-Encoding` 质量值 `q=0` 并在可压缩资源的两种表示均返回 `Vary: Accept-Encoding`，`index.js + index.css` 传输体积由 `988 KB` 降至 `187 KB`，压缩率 **5.3x**）；[usage-analytics.ts](src/pi/usage-analytics.ts) 改为 `indexOf` 零数组拆行扫描并增加带 15 秒 TTL 的聚合结果缓存。
+- **修复浮层遮挡触发按钮、终端叠加设置页与右键菜单残留问题**：
+  - `FloatingPopover` 改用未抬高底线的真实上下可用空间选边，向上弹出按 `bottom` 锚定触发按钮上方 8px、向下弹出按 `top` 锚定下方 8px，去除入场 `scale(0.95)` 偏移并在窄视口同步钳制最小/最大宽高，解决模型选择器与上下文圆环弹窗遮挡触发按钮、无法再次点击关闭及短/窄视口裁切问题；悬停浮层不再抢占输入框焦点。
+  - 修复打开工作台终端时跳转「用量统计 / 订阅消耗曲线」或进入设置/定时任务/归档页后终端浮层压在设置页上的问题（切回对话保留原 PTY）；修复工作台隐藏或收起后标签右键菜单残留在页面的问题；工作台展开或非对话页自动隐藏「隐藏飘雪」浮标，窄屏切非对话页同步隐藏工作台遮罩层。
+
+### English
+
+- **Per-session isolated Workbench state**:
+  - Added [`session-workbench-state.ts`](web/src/lib/session-workbench-state.ts) (32-session bounded LRU + lightweight `sessionStorage` metadata persistence) to isolate each session's workbench open/maximized state, open tabs, active tab, Markdown/HTML preview vs. source modes, Changes sub-tab, and tree filter scope, with seamless draft-to-`sessionId` migration and automatic active-tab preview rehydration on switch-back.
+- **Cross-session file attribution & concurrent same-file revert protection**:
+  - Added 2-layer cross-session attribution guards in `RuntimeManager` + `TurnFileStore` so concurrent sessions editing linked secondary repos or sibling files in the same repo are no longer passively attributed to an unrelated settling session's `bash`/`powershell` snapshot.
+  - When two concurrent sessions directly edit the same file, preserved each session's own `after` snapshot and marked conflicted entries read-only (`revertible: false`) so reverting Session A can never silently overwrite Session B's edits.
+- **Performance optimizations & review hardening**:
+  - Added a pure-HAST LRU cache (96 entries / 512 KiB budget, never retaining Preact VNodes/`_dom` refs) in `markdown-highlight.tsx` and lowered streaming block memoization threshold (`4096 → 512` chars) with `260ms` throttled live code-fence highlighting.
+  - Rebuilt `PrismBackdrop` with an offscreen `baseCanvas`, spatial-window spotlight (~45 cells), 1× ambient DPR, idle sleep when stationary, and instant spotlight re-centering on resize.
+  - Memoized `Sidebar`/`HeaderBar`/`TurnList`/`MdCodeBlockInteractive` and code-split `WorkbenchPane`/`TerminalPanel`/`ScheduledTasks`/`CommandPalette` (main `index.js`: `632 KB → 405 KB`, `-36%`) with recoverable retry/reload states on chunk load failure.
+  - Added 64-entry / 16 MiB true-LRU static asset caching with pre-computed `gzip` (`Accept-Encoding` q-value parsing, `Vary: Accept-Encoding` on both representations, stat checks for non-hashed paths; `index.js + index.css` wire size `988 KB → 187 KB`) and zero-split JSONL scanning + 15s TTL memoization in `usage-analytics.ts`.
+- **UI bug fixes**:
+  - Anchored `FloatingPopover` cleanly away from its trigger using real unfloored viewport space so the Model Picker and Context Ring popovers never cover their triggers or clip on short/narrow viewports; hover popovers no longer steal composer focus.
+  - Hid `TerminalPanel` and workbench scrims/tab context menus when switching to Settings, Usage Analytics, Scheduled Tasks, or Archive (preserving live PTY sessions on return), and kept open workbench tabs intact across collapse/reopen.
+
 ## [0.24.0] - 2026-12-10
 
 - **旗舰特效主题「黑曜棱镜 · Obsidian Prism」、三层主题架构与全新品牌视觉**：

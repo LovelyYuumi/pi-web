@@ -3792,5 +3792,11 @@ export const english: Readonly<Record<string, string>> = {
   "正在重连…": "Reconnecting…",
   "立即重连": "Reconnect now",
   "本地 Pi Studio 服务正在重启，恢复连接后将自动刷新当前页面…": "Pi Studio local service is restarting. This page will reload automatically once reconnected…",
-  "打开项目或恢复会话失败，请检查项目目录后重试。": "Failed to open project or restore session. Check the project folder and try again."
+  "打开项目或恢复会话失败，请检查项目目录后重试。": "Failed to open project or restore session. Check the project folder and try again.",
+  "加载工作台失败，请重试或刷新页面。": "Failed to load workbench. Retry or refresh the page.",
+  "加载终端面板失败，请刷新页面后重试。": "Failed to load terminal panel. Refresh the page and try again.",
+  "加载定时任务页面失败，请重试或刷新页面。": "Failed to load Scheduled Tasks. Retry or refresh the page.",
+  "加载命令面板失败，请刷新页面后重试。": "Failed to load Command Palette. Refresh the page and try again.",
+  "工作台模块加载失败（可能因本地服务已更新）。": "Workbench module failed to load (local service may have been updated).",
+  "定时任务模块加载失败（可能因本地服务已更新）。": "Scheduled Tasks module failed to load (local service may have been updated)."
 };

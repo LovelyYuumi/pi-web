@@ -642,4 +642,235 @@ describe("turn-file-tracker extension & TurnFileStore", () => {
     expect(rekeyed.has("rebuilt-unrelated")).toBe(false);
     expect(rekeyed.get("rebuilt-zero")).toEqual([]);
   });
+
+  it("prevents cross-session file attribution across linked secondary repos and same-repo parallel sessions", async () => {
+    const parentDir = makeTmpDir("pi-web-cross-sess-");
+    const repoA = path.join(parentDir, "pi-web");
+    const repoB = path.join(parentDir, "tokpulse");
+    const snapDirA = path.join(parentDir, "snap-a");
+    const snapDirB = path.join(parentDir, "snap-b");
+    const snapDirInFlight = path.join(parentDir, "snap-inflight");
+    fs.mkdirSync(repoA, { recursive: true });
+    fs.mkdirSync(repoB, { recursive: true });
+    fs.mkdirSync(snapDirA, { recursive: true });
+    fs.mkdirSync(snapDirB, { recursive: true });
+    fs.mkdirSync(snapDirInFlight, { recursive: true });
+
+    const initAndCommit = (dir: string, message: string) => {
+      execFileSync("git", ["init"], { cwd: dir });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+      execFileSync("git", ["config", "user.name", "Tester"], { cwd: dir });
+      execFileSync("git", ["add", "."], { cwd: dir });
+      execFileSync("git", ["commit", "-m", message], { cwd: dir });
+    };
+
+    fs.writeFileSync(path.join(repoA, "a.ts"), "export const a = 1;\n", "utf8");
+    fs.writeFileSync(path.join(repoA, "sibling.ts"), "export const s = 1;\n", "utf8");
+    fs.writeFileSync(path.join(repoA, "inflight.ts"), "export const f = 1;\n", "utf8");
+    fs.writeFileSync(path.join(repoB, "PopoverApp.tsx"), "export const p = 1;\n", "utf8");
+    initAndCommit(repoA, "init a");
+    initAndCommit(repoB, "init b");
+
+    const projectA = makeProject(repoA, [repoB]);
+    const storeA = new TurnFileStore({ cwd: repoA, getProject: () => projectA });
+    const storeB = new TurnFileStore({ cwd: repoB, getProject: () => makeProject(repoB) });
+    const storeSameRepoSibling = new TurnFileStore({ cwd: repoA, getProject: () => makeProject(repoA) });
+
+    const now = Date.now();
+    // Session A runs a bash command in repoA -> captures git-pre across both authorized roots (repoA + linked repoB).
+    captureGitPreSnapshot({
+      snapDir: snapDirA,
+      authorizedRoots: [repoA, repoB],
+      runEpoch: 1
+    });
+
+    // Session A explicitly writes 1 file inside repoA.
+    captureToolPreSnapshot({
+      snapDir: snapDirA,
+      toolCallId: "call-a1",
+      toolName: "edit",
+      rawPath: "a.ts",
+      cwd: repoA,
+      authorizedRoots: [repoA, repoB],
+      runEpoch: 1
+    });
+    fs.writeFileSync(path.join(repoA, "a.ts"), "export const a = 2;\n", "utf8");
+    storeA.recordToolMutation({
+      turnId: "turn-a",
+      startedAt: now,
+      snapDir: snapDirA,
+      runEpoch: 1,
+      toolCallId: "call-a1",
+      toolName: "edit",
+      filePath: "a.ts"
+    });
+
+    // Concurrently, Session B edits PopoverApp.tsx inside repoB (even via bash, no direct claim needed for Layer 2).
+    fs.writeFileSync(path.join(repoB, "PopoverApp.tsx"), "export const p = 2;\n", "utf8");
+
+    // Concurrently, a sibling session in repoA explicitly edits sibling.ts (Layer 1 recorded direct claim)
+    // AND has an in-flight edit on inflight.ts whose tool_execution_end hasn't arrived yet.
+    captureToolPreSnapshot({
+      snapDir: snapDirB,
+      toolCallId: "call-sib1",
+      toolName: "edit",
+      rawPath: "sibling.ts",
+      cwd: repoA,
+      authorizedRoots: [repoA],
+      runEpoch: 1
+    });
+    fs.writeFileSync(path.join(repoA, "sibling.ts"), "export const s = 2;\n", "utf8");
+    storeSameRepoSibling.recordToolMutation({
+      turnId: "turn-sib",
+      startedAt: now,
+      snapDir: snapDirB,
+      runEpoch: 1,
+      toolCallId: "call-sib1",
+      toolName: "edit",
+      filePath: "sibling.ts"
+    });
+
+    captureToolPreSnapshot({
+      snapDir: snapDirInFlight,
+      toolCallId: "call-inflight",
+      toolName: "edit",
+      rawPath: "inflight.ts",
+      cwd: repoA,
+      authorizedRoots: [repoA],
+      runEpoch: 1
+    });
+    fs.writeFileSync(path.join(repoA, "inflight.ts"), "export const f = 2;\n", "utf8");
+
+    const claimed = storeSameRepoSibling.getDirectMutatedCanonicalKeys(
+      now - 500,
+      Date.now() + 500,
+      snapDirInFlight
+    );
+    const summariesA = await storeA.finalizeTurnFromSnapDir({
+      turnId: "turn-a",
+      startedAt: now,
+      snapDir: snapDirA,
+      runEpoch: 1,
+      externalOverlap: {
+        claimedFileKeys: claimed,
+        activePrimaryRoots: [repoB, repoA],
+        bashCommands: ["git status --short"]
+      }
+    });
+
+    // Session A must ONLY report its own `a.ts` — neither repoB's `PopoverApp.tsx`, sibling's `sibling.ts`, nor `inflight.ts`!
+    const paths = (summariesA ?? []).map((s) => path.basename(s.path));
+    expect(paths).toEqual(["a.ts"]);
+
+    // Sanity check: when Session A's bash command explicitly references `tokpulse`, repoB changes ARE captured.
+    const snapDirA2 = path.join(parentDir, "snap-a2");
+    fs.mkdirSync(snapDirA2, { recursive: true });
+    captureGitPreSnapshot({
+      snapDir: snapDirA2,
+      authorizedRoots: [repoA, repoB],
+      runEpoch: 2
+    });
+    fs.writeFileSync(path.join(repoB, "PopoverApp.tsx"), "export const p = 3;\n", "utf8");
+    const summariesMentioned = await storeA.finalizeTurnFromSnapDir({
+      turnId: "turn-a2",
+      startedAt: Date.now(),
+      snapDir: snapDirA2,
+      runEpoch: 2,
+      externalOverlap: {
+        claimedFileKeys: new Set(),
+        activePrimaryRoots: [repoB],
+        bashCommands: ["cd ../tokpulse && echo ok"]
+      }
+    });
+    expect((summariesMentioned ?? []).map((s) => path.basename(s.path))).toContain("PopoverApp.tsx");
+    expect(storeB.getDirectMutatedCanonicalKeys(0, Date.now()).size).toBe(0);
+  });
+
+  it("blocks revert clobbering when two concurrent sessions directly edit the same file", async () => {
+    const repo = makeTmpDir("pi-web-same-file-p1-");
+    const snapDirA = makeTmpDir("pi-web-same-file-snap-a-");
+    const snapDirB = makeTmpDir("pi-web-same-file-snap-b-");
+    const sharedFile = path.join(repo, "shared.ts");
+    fs.writeFileSync(sharedFile, "export const v = 0;\n", "utf8");
+    execFileSync("git", ["init"], { cwd: repo });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+    execFileSync("git", ["config", "user.name", "Tester"], { cwd: repo });
+    execFileSync("git", ["add", "."], { cwd: repo });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repo });
+
+    const project = makeProject(repo);
+    const storeA = new TurnFileStore({ cwd: repo, getProject: () => project });
+    const storeB = new TurnFileStore({ cwd: repo, getProject: () => project });
+    const now = Date.now();
+
+    // Session A runs bash (captures git-pre) and edits shared.ts -> v = 1
+    captureGitPreSnapshot({ snapDir: snapDirA, authorizedRoots: [repo], runEpoch: 1 });
+    captureToolPreSnapshot({
+      snapDir: snapDirA,
+      toolCallId: "a-edit",
+      toolName: "edit",
+      rawPath: "shared.ts",
+      cwd: repo,
+      authorizedRoots: [repo],
+      runEpoch: 1
+    });
+    fs.writeFileSync(sharedFile, "export const v = 1;\n", "utf8");
+    storeA.recordToolMutation({
+      turnId: "turn-a",
+      startedAt: now,
+      snapDir: snapDirA,
+      runEpoch: 1,
+      toolCallId: "a-edit",
+      toolName: "edit",
+      filePath: "shared.ts"
+    });
+
+    // Concurrently, Session B edits the SAME shared.ts -> v = 2
+    captureToolPreSnapshot({
+      snapDir: snapDirB,
+      toolCallId: "b-edit",
+      toolName: "edit",
+      rawPath: "shared.ts",
+      cwd: repo,
+      authorizedRoots: [repo],
+      runEpoch: 1
+    });
+    fs.writeFileSync(sharedFile, "export const v = 2;\n", "utf8");
+    storeB.recordToolMutation({
+      turnId: "turn-b",
+      startedAt: now,
+      snapDir: snapDirB,
+      runEpoch: 1,
+      toolCallId: "b-edit",
+      toolName: "edit",
+      filePath: "shared.ts"
+    });
+
+    // Session A settles while Session B holds a direct claim on shared.ts
+    const claimedByB = storeB.getDirectMutatedCanonicalKeys(now - 500, Date.now() + 500, snapDirB, 1);
+    const summariesA = await storeA.finalizeTurnFromSnapDir({
+      turnId: "turn-a",
+      startedAt: now,
+      snapDir: snapDirA,
+      runEpoch: 1,
+      externalOverlap: {
+        claimedFileKeys: claimedByB,
+        activePrimaryRoots: [repo],
+        bashCommands: ["git status"]
+      }
+    });
+
+    expect(summariesA).toHaveLength(1);
+    expect(summariesA![0]).toMatchObject({ path: "shared.ts", revertible: false });
+
+    // Reverting Session A must NOT overwrite Session B's `v = 2` content on disk!
+    const revertRes = storeA.revertTurnFiles("turn-a");
+    expect(revertRes.revertedPaths).toEqual([]);
+    expect(fs.readFileSync(sharedFile, "utf8")).toBe("export const v = 2;\n");
+
+    // Session A's own diff still shows A's edit (0 -> 1), NOT Session B's edit (0 -> 2).
+    const diffA = await storeA.getTurnFileDiff("turn-a", "shared.ts");
+    expect(diffA?.diff).toContain("+export const v = 1;");
+    expect(diffA?.diff).not.toContain("+export const v = 2;");
+  });
 });

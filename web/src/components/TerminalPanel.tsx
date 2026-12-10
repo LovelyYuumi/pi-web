@@ -36,6 +36,8 @@ interface TerminalPanelProps {
   sessionView: SessionViewStore;
   project?: RegisteredProject;
   snapshot: SessionSnapshot;
+  /** Whether the host chat workspace is currently visible (hides terminal on Settings/Usage/Automations/Archive while keeping PTY alive). */
+  hostVisible?: boolean;
   workbenchOpen: boolean;
   workbenchTerminalActive: boolean;
   slotRect: { left: number; top: number; width: number; height: number } | null;
@@ -203,6 +205,7 @@ function SessionTerminal({
   sessionView,
   project,
   snapshot,
+  hostVisible = true,
   workbenchOpen,
   workbenchTerminalActive,
   slotRect,
@@ -250,8 +253,9 @@ function SessionTerminal({
   const ptyAutoAttemptedRef = useRef<string>("");
 
   const isVisible =
-    (dockMode === "pinned" && workbenchOpen && workbenchTerminalActive && Boolean(slotRect)) ||
-    (dockMode === "unpinned" && !minimized);
+    hostVisible &&
+    ((dockMode === "pinned" && workbenchOpen && workbenchTerminalActive && Boolean(slotRect)) ||
+      (dockMode === "unpinned" && !minimized));
 
   // Save float rect changes
   useEffect(() => {
@@ -617,7 +621,7 @@ function SessionTerminal({
 
   return (
     <>
-      {dockMode === "unpinned" && minimized ? (
+      {hostVisible && dockMode === "unpinned" && minimized ? (
         <button
           type="button"
           class="terminal-mini-pill"

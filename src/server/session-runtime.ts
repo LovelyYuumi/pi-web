@@ -140,6 +140,10 @@ export interface SessionRuntimeOptions {
   trustNotice?: ProjectTrustNotice;
   getProject?: () => RegisteredProject | undefined;
   getWorktreeContext?: () => SessionWorktreeContext | undefined;
+  getExternalTurnOverlap?: (windowStartMs: number, windowEndMs: number) => {
+    claimedFileKeys: Set<string>;
+    activePrimaryRoots: string[];
+  };
   checkpointJournalDir?: string;
   memoryDir?: string;
 }
@@ -235,6 +239,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private readonly subagents: SubagentManager;
   private snapDir: string | undefined;
   private pendingFileFinalize: Promise<void> | null = null;
+  private turnShellCommands = new Map<string, string[]>();
   private processState: SessionProcessState = "starting";
   private processError: string | undefined;
 
@@ -1492,6 +1497,30 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const res = this.aggregator.applyPiEvent(event, this.model);
+    if ((type === "tool_execution_start" || type === "tool_execution_end") && res.updatedTurn) {
+      const toolName = typeof event.toolName === "string" ? event.toolName.toLowerCase() : "";
+      if (toolName === "bash" || toolName === "powershell") {
+        const argsObj = event.args && typeof event.args === "object" ? (event.args as Record<string, unknown>) : undefined;
+        const cmd =
+          typeof argsObj?.command === "string"
+            ? argsObj.command
+            : typeof argsObj?.script === "string"
+              ? argsObj.script
+              : "";
+        const trimmed = cmd.trim().slice(0, 1024);
+        if (trimmed) {
+          const list = this.turnShellCommands.get(res.updatedTurn.id) ?? [];
+          if (!list.includes(trimmed) && list.length < 64) {
+            list.push(trimmed);
+            this.turnShellCommands.set(res.updatedTurn.id, list);
+            if (this.turnShellCommands.size > 32) {
+              const oldest = this.turnShellCommands.keys().next().value;
+              if (oldest) this.turnShellCommands.delete(oldest);
+            }
+          }
+        }
+      }
+    }
     if (type === "tool_execution_end" && !event.isError && res.updatedTurn) {
       const toolName = typeof event.toolName === "string" ? event.toolName : "";
       if (toolName === "write" || toolName === "edit") {
@@ -1642,6 +1671,26 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
+  hasActivityOverlapping(windowStartMs: number, windowEndMs: number): boolean {
+    if (this.disposed) return false;
+    const padStart = windowStartMs - 2_000;
+    const padEnd = windowEndMs + 2_000;
+    const turns = this.aggregator.getTurns();
+    for (let i = turns.length - 1; i >= 0; i--) {
+      const t = turns[i]!;
+      const tStart = t.userMessage.timestamp;
+      const tEnd = t.completedAt ?? (this.isStreaming ? Math.max(Date.now(), tStart) : tStart);
+      if (tEnd >= padStart && tStart <= padEnd) return true;
+      if (tEnd < padStart) break;
+    }
+    return false;
+  }
+
+  getDirectClaimedFileKeys(windowStartMs: number, windowEndMs: number): Set<string> {
+    if (this.disposed) return new Set();
+    return this.turnFiles.getDirectMutatedCanonicalKeys(windowStartMs, windowEndMs, this.snapDir, this.processEpoch);
+  }
+
   private trackTurnFileFinalize(
     turnId: string,
     startedAt: number,
@@ -1656,17 +1705,33 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           toolCallIds: turnSnapshot.toolCalls.map((c) => c.toolCallId)
         }
       : undefined;
+    const capturedShell = this.turnShellCommands.get(turnId) ?? [];
+    this.turnShellCommands.delete(turnId);
+    const previewShell = turnSnapshot
+      ? turnSnapshot.toolCalls
+          .filter((c) => c.toolName === "bash" || c.toolName === "powershell")
+          .map((c) => [c.argsPreview, c.filePath].filter(Boolean).join(" "))
+          .filter(Boolean)
+      : [];
+    const bashCommands = Array.from(new Set([...capturedShell, ...previewShell]));
     const prev = this.pendingFileFinalize ?? Promise.resolve();
     const job = prev
       .catch(() => {})
       .then(async () => {
+        const windowEnd = Number.isFinite(cutoffMs) && cutoffMs > 0 ? cutoffMs : Date.now();
+        const overlap = this.options.getExternalTurnOverlap?.(startedAt, windowEnd);
         const summaries = await this.turnFiles.finalizeTurnFromSnapDir({
           turnId,
           startedAt,
           snapDir: this.snapDir,
           cutoffMs,
           runEpoch: epoch,
-          turnMeta
+          turnMeta,
+          externalOverlap: overlap
+            ? { ...overlap, bashCommands }
+            : bashCommands.length > 0
+              ? { bashCommands }
+              : undefined
         });
         if (!summaries || this.disposed) return;
         const latestTurn = this.aggregator.getTurnById(turnId);

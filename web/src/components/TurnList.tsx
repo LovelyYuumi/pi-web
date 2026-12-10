@@ -71,7 +71,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
   });
 }
 
-export function TurnList({
+export const TurnList = memo(function TurnList({
   searchJump,
   sessionKey,
   scrollToBottomSeq = 0,
@@ -544,4 +544,4 @@ export function TurnList({
       ) : null}
     </div>
   );
-}
+});

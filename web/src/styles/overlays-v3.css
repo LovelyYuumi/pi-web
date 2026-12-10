@@ -134,13 +134,20 @@ dialog.session-library-dialog {
 /* Unified Top-Layer Floating Popover (escapes backdrop-filter & overflow traps) */
 .floating-popover-layer {
   position: fixed;
-  right: auto;
-  bottom: auto;
+  inset: auto;
   margin: 0;
   transform: none;
   z-index: 1200;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.floating-popover-layer[data-side="up"] {
+  transform-origin: bottom center;
+}
+
+.floating-popover-layer[data-side="down"] {
+  transform-origin: top center;
 }
 
 .floating-popover-layer.picker-popover {

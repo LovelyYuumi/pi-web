@@ -1,3 +1,4 @@
+import { memo } from "preact/compat";
 import { uiText, currentLanguage, type Language } from "../lib/i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
@@ -117,7 +118,7 @@ const sessionStatusLabels = {
   waiting_input: "等待输入"
 } as const;
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   drawer,
   open,
   projects,
@@ -935,4 +936,4 @@ export function Sidebar({
       {navigation}
     </dialog>
   );
-}
+});

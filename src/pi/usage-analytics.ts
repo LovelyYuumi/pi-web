@@ -177,8 +177,17 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
     usage: ReturnType<typeof parseUsageFields>;
   }> = [];
 
-  for (const line of text.split("\n")) {
-    if (!line) continue;
+  // Zero-split line scan avoids allocating huge string arrays on multi-MB JSONL files.
+  let pos = 0;
+  const len = text.length;
+  while (pos < len) {
+    let nl = text.indexOf("\n", pos);
+    if (nl === -1) nl = len;
+    const lineLen = nl - pos;
+    const lineStart = pos;
+    pos = nl + 1;
+    if (lineLen < 20) continue;
+    const line = text.slice(lineStart, lineStart + lineLen);
     const isAssistantHint = line.includes('"assistant"');
     const isTimingHint = line.includes(REPLY_TIMING_ENTRY);
     if (!isAssistantHint && !isTimingHint) continue;
@@ -265,13 +274,16 @@ export function normalizeUsageRange(raw: string | null | undefined): UsageAnalyt
  * Incrementally scans local Pi native JSONL sessions to build rich token, cache, cost,
  * provider/model breakdown, and Decode TPS analytics without retaining any prompt text.
  */
-const DISK_SCAN_TTL_MS = 3000;
+const DISK_SCAN_TTL_MS = 10_000;
+const QUERY_CACHE_TTL_MS = 15_000;
 
 export class LocalUsageAnalyticsScanner {
   private readonly agentDirOverride?: string;
   private fileCache = new Map<string, CachedAnalyticsFile>();
   private lastDiskScanAt = 0;
   private lastDiskScanDir = "";
+  private cacheVersion = 0;
+  private queryCache = new Map<string, { payload: UsageAnalyticsPayload; cachedAt: number }>();
 
   constructor(agentDirOverride?: string) {
     this.agentDirOverride = agentDirOverride;
@@ -282,7 +294,11 @@ export class LocalUsageAnalyticsScanner {
       return this.fileCache.size > 0 || existsSync(sessionsDir);
     }
     if (!existsSync(sessionsDir)) {
-      this.fileCache.clear();
+      if (this.fileCache.size > 0) {
+        this.fileCache.clear();
+        this.cacheVersion += 1;
+        this.queryCache.clear();
+      }
       this.lastDiskScanDir = sessionsDir;
       this.lastDiskScanAt = Date.now();
       return false;
@@ -290,9 +306,11 @@ export class LocalUsageAnalyticsScanner {
     const files: string[] = [];
     collectJsonlFiles(sessionsDir, files);
     const fileSet = new Set(files);
+    let mutated = this.lastDiskScanDir !== sessionsDir;
     for (const cachedPath of this.fileCache.keys()) {
       if (!fileSet.has(cachedPath)) {
         this.fileCache.delete(cachedPath);
+        mutated = true;
       }
     }
     for (const filePath of files) {
@@ -311,7 +329,12 @@ export class LocalUsageAnalyticsScanner {
           events: parseSessionFile(filePath)
         };
         this.fileCache.set(filePath, cached);
+        mutated = true;
       }
+    }
+    if (mutated) {
+      this.cacheVersion += 1;
+      this.queryCache.clear();
     }
     this.lastDiskScanDir = sessionsDir;
     this.lastDiskScanAt = Date.now();
@@ -324,6 +347,17 @@ export class LocalUsageAnalyticsScanner {
     const agentDir = resolveAgentDir(this.agentDirOverride);
     const sessionsDir = join(agentDir, "sessions");
     const granularity: "hour" | "day" = range === "today" ? "hour" : "day";
+
+    const hasDir = this.refreshFileCache(sessionsDir, forceDiskScan);
+    const dayKey = formatDayKey(effectiveNow);
+    const memoKey = !forceDiskScan ? `${sessionsDir}\0${range}\0${dayKey}\0${this.cacheVersion}` : "";
+    if (memoKey) {
+      const hit = this.queryCache.get(memoKey);
+      if (hit && Date.now() - hit.cachedAt < QUERY_CACHE_TTL_MS) {
+        return hit.payload;
+      }
+      if (hit) this.queryCache.delete(memoKey);
+    }
 
     const nowMs = effectiveNow.getTime();
     const startOfToday = new Date(effectiveNow.getFullYear(), effectiveNow.getMonth(), effectiveNow.getDate()).getTime();
@@ -374,7 +408,7 @@ export class LocalUsageAnalyticsScanner {
       calls: 0
     }));
 
-    if (!this.refreshFileCache(sessionsDir, forceDiskScan)) {
+    if (!hasDir) {
       return {
         range,
         granularity,
@@ -635,7 +669,7 @@ export class LocalUsageAnalyticsScanner {
       });
 
     const totalCacheBase = inputTokens + cacheReadTokens + cacheWriteTokens;
-    return {
+    const payload: UsageAnalyticsPayload = {
       range,
       granularity,
       generatedAt: nowMs,
@@ -661,5 +695,13 @@ export class LocalUsageAnalyticsScanner {
       byModel,
       hourly
     };
+    if (memoKey) {
+      if (this.queryCache.size >= 16) {
+        const oldest = this.queryCache.keys().next().value;
+        if (oldest !== undefined) this.queryCache.delete(oldest);
+      }
+      this.queryCache.set(memoKey, { payload, cachedAt: Date.now() });
+    }
+    return payload;
   }
 }

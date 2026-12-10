@@ -52,8 +52,6 @@ import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
-import { CommandPalette } from "./components/CommandPalette";
-import { ScheduledTasks } from "./components/AutomationsModal";
 import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
 import { HandoffModal } from "./components/HandoffModal";
@@ -81,15 +79,20 @@ import { Sidebar } from "./components/Sidebar";
 import { StudioVersion } from "./components/StudioVersion";
 import { ImageLightbox } from "./components/ImageLightbox";
 import type { ImageLightboxState, LightboxImageItem } from "./lib/image-lightbox";
-import {
-  TerminalPanel,
-  type TerminalDockMode,
-  type TerminalSubMode
+import type {
+  TerminalDockMode,
+  TerminalSubMode
 } from "./components/TerminalPanel";
 import { TurnList } from "./components/TurnList";
 import { PrismBackdrop } from "./components/prism/PrismBackdrop";
 import { PrismEmptyDashboard } from "./components/prism/PrismEmptyDashboard";
-import { WorkbenchPane, type WorkbenchOpenRequest } from "./components/WorkbenchPane";
+import type { WorkbenchOpenRequest } from "./components/WorkbenchPane";
+import {
+  getSessionWorkbenchPane,
+  migrateSessionWorkbenchState,
+  resolveSessionWorkbenchKey,
+  saveSessionWorkbenchPane
+} from "./lib/session-workbench-state";
 import type { AnswerLink } from "./lib/answer-links";
 import {
   APPEARANCE_STORAGE_KEYS,
@@ -361,7 +364,18 @@ export function App() {
   } = useWorkspaceLayout();
   const [workbenchWidth, setWorkbenchWidth] = useState<number>(() => readStoredWorkbenchWidth());
   const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
+  const [workbenchEverOpened, setWorkbenchEverOpened] = useState<boolean>(() => workbenchOpen);
+  useEffect(() => {
+    if (workbenchOpen) setWorkbenchEverOpened(true);
+  }, [workbenchOpen]);
   const [wbOpenReq, setWbOpenReq] = useState<WorkbenchOpenRequest | null>(null);
+  const activeSessionWbKey = snapshot ? resolveSessionWorkbenchKey(snapshot) : "";
+  const prevWbSessionKeyRef = useRef("");
+  const prevWbStorageKeyRef = useRef("");
+  const skipNextWbPersistKeyRef = useRef("");
+  const [lazyRetrySeq, setLazyRetrySeq] = useState(0);
+  const [workbenchLoadError, setWorkbenchLoadError] = useState(false);
+  const [automationsLoadError, setAutomationsLoadError] = useState(false);
 
   const [projectModal, setProjectModal] = useState<{ open: boolean; mode: "create" | "manage"; projectId?: string }>({
     open: false,
@@ -373,6 +387,10 @@ export function App() {
   const configReturnFocusRef = useRef<HTMLElement | null>(null);
   const configWasOpenRef = useRef(workspaceView === "config");
   const [configModule, setConfigModule] = useState<typeof import("./components/config/ConfigWorkspace")>();
+  const [workbenchModule, setWorkbenchModule] = useState<typeof import("./components/WorkbenchPane")>();
+  const [terminalModule, setTerminalModule] = useState<typeof import("./components/TerminalPanel")>();
+  const [automationsModule, setAutomationsModule] = useState<typeof import("./components/AutomationsModal")>();
+  const [commandPaletteModule, setCommandPaletteModule] = useState<typeof import("./components/CommandPalette")>();
   const [configPanel, setConfigPanel] = useState<ConfigPanelId>(() => initialRoute.panel ?? "appearance");
   const [configScope, setConfigScope] = useState<ConfigScope>(() => initialRoute.scope ?? "global");
   const [configEditorMode, setConfigEditorMode] = useState<"form" | "json">(() => initialRoute.editorMode ?? "form");
@@ -757,6 +775,103 @@ export function App() {
     return () => { active = false; };
   }, [workspaceView, configModule, pushToast]);
 
+  // Code-split heavy secondary views out of the initial chat bundle; load immediately on open
+  // and warm-prefetch WorkbenchPane during idle time after first chat paint.
+  useEffect(() => {
+    if (!workbenchEverOpened || workbenchModule) return;
+    let active = true;
+    setWorkbenchLoadError(false);
+    void import("./components/WorkbenchPane")
+      .then((m) => {
+        if (active) {
+          setWorkbenchLoadError(false);
+          setWorkbenchModule(m);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setWorkbenchLoadError(true);
+          pushToast(uiText("加载工作台失败，请重试或刷新页面。"), "error");
+        }
+      });
+    return () => { active = false; };
+  }, [workbenchEverOpened, workbenchModule, lazyRetrySeq, pushToast]);
+
+  useEffect(() => {
+    const needTerminal = workbenchEverOpened || terminalDockMode === "unpinned" || Boolean(snapshot?.tuiTerminalId);
+    if (!needTerminal || terminalModule) return;
+    let active = true;
+    void import("./components/TerminalPanel")
+      .then((m) => { if (active) setTerminalModule(m); })
+      .catch(() => {
+        if (active && (terminalDockMode === "unpinned" || Boolean(snapshot?.tuiTerminalId))) {
+          pushToast(uiText("加载终端面板失败，请刷新页面后重试。"), "error");
+        }
+      });
+    return () => { active = false; };
+  }, [workbenchEverOpened, terminalDockMode, snapshot?.tuiTerminalId, terminalModule, lazyRetrySeq, pushToast]);
+
+  useEffect(() => {
+    if (!automationsOpen || automationsModule) return;
+    let active = true;
+    setAutomationsLoadError(false);
+    void import("./components/AutomationsModal")
+      .then((m) => {
+        if (active) {
+          setAutomationsLoadError(false);
+          setAutomationsModule(m);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAutomationsLoadError(true);
+          pushToast(uiText("加载定时任务页面失败，请重试或刷新页面。"), "error");
+        }
+      });
+    return () => { active = false; };
+  }, [automationsOpen, automationsModule, lazyRetrySeq, pushToast]);
+
+  useEffect(() => {
+    if (!commandPaletteOpen || commandPaletteModule) return;
+    let active = true;
+    void import("./components/CommandPalette")
+      .then((m) => { if (active) setCommandPaletteModule(m); })
+      .catch(() => {
+        if (active) {
+          setCommandPaletteOpen(false);
+          pushToast(uiText("加载命令面板失败，请刷新页面后重试。"), "error");
+        }
+      });
+    return () => { active = false; };
+  }, [commandPaletteOpen, commandPaletteModule, lazyRetrySeq, pushToast]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || workbenchModule) return;
+    let cancelled = false;
+    const warm = () => {
+      if (cancelled) return;
+      void import("./components/WorkbenchPane").then((m) => {
+        if (!cancelled) setWorkbenchModule((cur) => cur ?? m);
+      }).catch(() => {});
+    };
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof idleApi.requestIdleCallback === "function") {
+      const id = idleApi.requestIdleCallback(warm, { timeout: 2500 });
+      return () => {
+        cancelled = true;
+        idleApi.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(warm, 1200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [authState, workbenchModule]);
+
   useEffect(() => {
     const timers = toastTimersRef.current;
     return () => {
@@ -884,6 +999,64 @@ export function App() {
 
   const resolvedTheme = resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme);
 
+  // Isolate workbench open/maximized state per session; migrate when a draft gains its persisted sessionId.
+  useLayoutEffect(() => {
+    if (!snapshot || !activeSessionWbKey) return;
+    const prevSessionKey = prevWbSessionKeyRef.current;
+    const prevStorageKey = prevWbStorageKeyRef.current;
+
+    if (prevSessionKey === snapshot.sessionKey) {
+      if (prevStorageKey && prevStorageKey !== activeSessionWbKey) {
+        migrateSessionWorkbenchState(prevStorageKey, activeSessionWbKey);
+        prevWbStorageKeyRef.current = activeSessionWbKey;
+      }
+      return;
+    }
+
+    prevWbSessionKeyRef.current = snapshot.sessionKey;
+    prevWbStorageKeyRef.current = activeSessionWbKey;
+    workbenchDirtyRef.current = false;
+
+    if (prevSessionKey) {
+      setWbOpenReq(null);
+      const savedPane = getSessionWorkbenchPane(activeSessionWbKey);
+      const nextOpen = savedPane ? savedPane.open : false;
+      const nextMax = savedPane ? savedPane.open && savedPane.maximized && !phoneLayout : false;
+      if (nextOpen !== workbenchOpen || nextMax !== workbenchMaximized) {
+        skipNextWbPersistKeyRef.current = activeSessionWbKey;
+        setWorkbenchOpen(nextOpen);
+        setWorkbenchMaximized(nextMax);
+      }
+      return;
+    }
+
+    // First session on initial page load: restore saved pane state unless a URL `#wb=...` deep-link overrides it.
+    if (!pendingInitialWbRef.current) {
+      const savedPane = getSessionWorkbenchPane(activeSessionWbKey);
+      if (savedPane) {
+        const nextOpen = savedPane.open;
+        const nextMax = savedPane.open && savedPane.maximized && !phoneLayout;
+        if (nextOpen !== workbenchOpen || nextMax !== workbenchMaximized) {
+          skipNextWbPersistKeyRef.current = activeSessionWbKey;
+          setWorkbenchOpen(nextOpen);
+          setWorkbenchMaximized(nextMax);
+        }
+      }
+    }
+  }, [snapshot?.sessionKey, activeSessionWbKey, phoneLayout, setWorkbenchOpen]);
+
+  useEffect(() => {
+    if (!activeSessionWbKey) return;
+    if (skipNextWbPersistKeyRef.current === activeSessionWbKey) {
+      skipNextWbPersistKeyRef.current = "";
+      return;
+    }
+    saveSessionWorkbenchPane(activeSessionWbKey, {
+      open: workbenchOpen,
+      maximized: workbenchMaximized
+    });
+  }, [activeSessionWbKey, workbenchOpen, workbenchMaximized]);
+
   useEffect(() => {
     if (!workbenchOpen || phoneLayout || workspaceView !== "chat") {
       setWorkbenchMaximized(false);
@@ -994,7 +1167,7 @@ export function App() {
       } else if (action === "toggle_fullscreen") {
         if (!e.repeat) void toggleFullscreen();
       } else if (action === "toggle_workbench") {
-        if (!workbenchOpen || confirmDiscardWorkbenchEdits()) setWorkbenchOpen(!workbenchOpen);
+        setWorkbenchOpen(!workbenchOpen);
       } else if (action === "maximize_workbench") {
         toggleWorkbenchMaximize();
       } else if (action === "toggle_terminal") {
@@ -1039,7 +1212,6 @@ export function App() {
   }, []);
 
   const toggleWorkbench = () => {
-    if (workbenchOpen && !confirmDiscardWorkbenchEdits()) return;
     setWorkbenchOpen(!workbenchOpen);
   };
 
@@ -1816,7 +1988,7 @@ export function App() {
     hit?: SessionTextMatch,
     beforeShow?: (next: SessionSnapshot) => void
   ) => {
-    if (projectId !== currentProjectId && !confirmDiscardWorkbenchEdits()) return;
+    if (!confirmDiscardWorkbenchEdits()) return;
     const seq = ++navigationSeqRef.current;
     try {
       const { snapshot: next } = await open();
@@ -1854,7 +2026,6 @@ export function App() {
   const handleNewSession = async (projectId = currentProjectId, folderId?: string, moveInput?: (target: SessionSnapshot) => void) => {
     const project = sessionScopes.find((p) => p.projectId === projectId);
     if (!project) return;
-    setWorkbenchMaximized(false);
     const cwd = folderId ? project.folders.find((f) => f.folderId === folderId)?.path : project.cwd;
     const previous = unfinishedByFolder.current.get(JSON.stringify([projectId, cwd]));
     await navigateToSession(projectId, () => createNewSession(projectId, folderId, previous), uiText("新建会话失败"),
@@ -3071,9 +3242,24 @@ export function App() {
   }
 
   if (!snapshot && projects.length === 0) {
-    if (automationsOpen) return <ScheduledTasks open projects={projects} currentProjectId=""
-      refreshSeq={automationsRefreshSeq} tab={automationTab} runId={automationRunId} onNavigate={navigateAutomationTab}
-      onClose={returnToConversation} onNotify={pushToast} />;
+    if (automationsOpen) {
+      return automationsModule ? (
+        <automationsModule.ScheduledTasks open projects={projects} currentProjectId=""
+          refreshSeq={automationsRefreshSeq} tab={automationTab} runId={automationRunId} onNavigate={navigateAutomationTab}
+          onClose={returnToConversation} onNotify={pushToast} />
+      ) : automationsLoadError ? (
+        <div class="config-ws-host wb-empty-note" role="alert">
+          <p>{uiText("定时任务模块加载失败（可能因本地服务已更新）。")}</p>
+          <div style={{ display: "flex", gap: "8px", justifyContent: "center", marginTop: "10px" }}>
+            <button type="button" class="btn-primary btn-xs" onClick={() => setLazyRetrySeq((n) => n + 1)}>{uiText("重试")}</button>
+            <button type="button" class="btn-secondary btn-xs" onClick={() => window.location.reload()}>{uiText("刷新页面")}</button>
+            <button type="button" class="btn-secondary btn-xs" onClick={returnToConversation}>{uiText("返回")}</button>
+          </div>
+        </div>
+      ) : (
+        <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div>
+      );
+    }
     return (
       <main class="auth-gate">
         <section class="auth-card">
@@ -3165,6 +3351,7 @@ export function App() {
         <PrismBackdrop
           showMatrix={activeTheme.fx.prismMatrix}
           showSnow={activeTheme.fx.prismSnow}
+          showSnowToggle={workspaceView === "chat" && !automationsOpen && !workbenchOpen}
           onToggleSnow={togglePrismSnow}
         />
       ) : null}
@@ -3823,7 +4010,7 @@ export function App() {
         );
       })()}
 
-      {workbenchOpen ? (
+      {workbenchEverOpened ? (
         <>
           <div
             class="workbench-drawer-scrim"
@@ -3837,8 +4024,9 @@ export function App() {
             aria-label={uiText("调整工作台宽度")}
             onPointerDown={startResizeWorkbench}
           />
-          <WorkbenchPane key={`${snapshot.projectId}:${snapshot.worktree?.worktreeId ?? "main"}`}
-            visible={workspaceView === "chat" && !automationsOpen}
+          {workbenchModule ? (
+            <workbenchModule.WorkbenchPane key={snapshot.sessionKey}
+              visible={workbenchOpen && workspaceView === "chat" && !automationsOpen}
             project={effectiveWorkbenchProject}
             snapshot={snapshot}
             onError={(message) => pushToast(message, "error")}
@@ -3886,37 +4074,54 @@ export function App() {
             onToggleMaximize={toggleWorkbenchMaximize}
             onClosePane={toggleWorkbench}
             onDirtyStateChange={handleWorkbenchDirtyChange}
-            onActiveTabChange={handleWorkbenchTabChange}
-            onPreviewImages={openImageLightbox}
-          />
+              onActiveTabChange={handleWorkbenchTabChange}
+              onPreviewImages={openImageLightbox}
+            />
+          ) : workbenchLoadError ? (
+            <aside id="workspace-workbench" class="workbench-pane wb-empty-note" role="alert">
+              <p>{uiText("工作台模块加载失败（可能因本地服务已更新）。")}</p>
+              <div style={{ display: "flex", gap: "8px", justifyContent: "center", marginTop: "10px" }}>
+                <button type="button" class="btn-primary btn-xs" onClick={() => setLazyRetrySeq((n) => n + 1)}>{uiText("重试")}</button>
+                <button type="button" class="btn-secondary btn-xs" onClick={() => window.location.reload()}>{uiText("刷新页面")}</button>
+                <button type="button" class="btn-secondary btn-xs" onClick={toggleWorkbench}>{uiText("收起")}</button>
+              </div>
+            </aside>
+          ) : (
+            <aside id="workspace-workbench" class="workbench-pane wb-empty-note" role="status">
+              {uiText("加载中…")}
+            </aside>
+          )}
         </>
       ) : null}
 
-      <TerminalPanel
-        sessionView={sessionView}
-        appearance={appearance}
-        project={effectiveWorkbenchProject}
-        snapshot={snapshot}
-        workbenchOpen={workbenchOpen}
-        workbenchTerminalActive={wbTerminalActive}
-        slotRect={terminalSlotRect}
-        dockMode={terminalDockMode}
-        minimized={terminalMinimized}
-        subMode={terminalSubMode}
-        resolvedTheme={resolvedTheme}
-        onChangeDockMode={changeTerminalDock}
-        onSetMinimized={setTerminalMinimized}
-        onChangeSubMode={setTerminalSubMode}
-        onOpenPinnedTab={openTerminalPinned}
-        onSendPrompt={(text) => handleSend({ message: text })}
-        onAbortSession={async () => {
-          await handleAbort();
-        }}
-        onTuiTakeover={handleTuiTakeover}
-        onTuiReturn={handleTuiReturn}
-        onActivePtyChange={setTerminalPtyRunning}
-        onNotify={pushToast}
-      />
+      {terminalModule ? (
+        <terminalModule.TerminalPanel
+          sessionView={sessionView}
+          appearance={appearance}
+          project={effectiveWorkbenchProject}
+          snapshot={snapshot}
+          hostVisible={workspaceView === "chat" && !automationsOpen}
+          workbenchOpen={workbenchOpen}
+          workbenchTerminalActive={wbTerminalActive}
+          slotRect={terminalSlotRect}
+          dockMode={terminalDockMode}
+          minimized={terminalMinimized}
+          subMode={terminalSubMode}
+          resolvedTheme={resolvedTheme}
+          onChangeDockMode={changeTerminalDock}
+          onSetMinimized={setTerminalMinimized}
+          onChangeSubMode={setTerminalSubMode}
+          onOpenPinnedTab={openTerminalPinned}
+          onSendPrompt={(text) => handleSend({ message: text })}
+          onAbortSession={async () => {
+            await handleAbort();
+          }}
+          onTuiTakeover={handleTuiTakeover}
+          onTuiReturn={handleTuiReturn}
+          onActivePtyChange={setTerminalPtyRunning}
+          onNotify={pushToast}
+        />
+      ) : null}
 
       <div class="sr-only" aria-live="polite">
         {liveAnnouncement}
@@ -4041,19 +4246,37 @@ export function App() {
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-      <ScheduledTasks
-        open={automationsOpen}
-        projects={projects}
-        currentProjectId={currentProjectId}
-        refreshSeq={automationsRefreshSeq}
-        tab={automationTab}
-        runId={automationRunId}
-        onNavigate={navigateAutomationTab}
-        onClose={returnToConversation}
-        onNotify={pushToast}
-      />
-      <CommandPalette
-        open={commandPaletteOpen}
+      {automationsModule ? (
+        <automationsModule.ScheduledTasks
+          open={automationsOpen}
+          projects={projects}
+          currentProjectId={currentProjectId}
+          refreshSeq={automationsRefreshSeq}
+          tab={automationTab}
+          runId={automationRunId}
+          onNavigate={navigateAutomationTab}
+          onClose={returnToConversation}
+          onNotify={pushToast}
+        />
+      ) : automationsOpen ? (
+        <div class="config-ws-host wb-empty-note" role={automationsLoadError ? "alert" : "status"}>
+          {automationsLoadError ? (
+            <>
+              <p>{uiText("定时任务模块加载失败（可能因本地服务已更新）。")}</p>
+              <div style={{ display: "flex", gap: "8px", justifyContent: "center", marginTop: "10px" }}>
+                <button type="button" class="btn-primary btn-xs" onClick={() => setLazyRetrySeq((n) => n + 1)}>{uiText("重试")}</button>
+                <button type="button" class="btn-secondary btn-xs" onClick={() => window.location.reload()}>{uiText("刷新页面")}</button>
+                <button type="button" class="btn-secondary btn-xs" onClick={returnToConversation}>{uiText("返回对话")}</button>
+              </div>
+            </>
+          ) : (
+            uiText("加载中…")
+          )}
+        </div>
+      ) : null}
+      {commandPaletteModule ? (
+        <commandPaletteModule.CommandPalette
+          open={commandPaletteOpen}
         projects={projects}
         standalone={standalone}
         currentProjectId={currentProjectId}
@@ -4145,6 +4368,7 @@ export function App() {
           setFocusSearchSeq((n) => n + 1);
         }}
       />
+      ) : null}
       <SessionTreeDrawer
         open={treeDrawerOpen}
         sessionKey={snapshot.sessionKey}

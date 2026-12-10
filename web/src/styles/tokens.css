@@ -720,9 +720,9 @@
     #07080D;
   --surface-chrome: rgba(11, 13, 22, 0.72);
   --surface-header: rgba(11, 13, 22, 0.72);
-  --surface-chrome-blur: blur(18px) saturate(135%);
-  --surface-popover: rgba(15, 18, 30, 0.88);
-  --surface-popover-blur: blur(20px) saturate(145%);
+  --surface-chrome-blur: blur(10px) saturate(125%);
+  --surface-popover: rgba(15, 18, 30, 0.91);
+  --surface-popover-blur: blur(12px) saturate(130%);
   --surface-popover-border: rgba(167, 139, 250, 0.26);
   --surface-popover-shadow:
     0 22px 60px -12px rgba(2, 3, 10, 0.88),
@@ -751,7 +751,7 @@
   --meter-fill: linear-gradient(90deg, #7c3aed, #c084fc, #38bdf8);
   --status-ok-glow: 0 0 8px rgba(56, 189, 248, 0.7);
   --composer-bg: rgba(14, 17, 29, 0.84);
-  --composer-blur: blur(22px) saturate(150%);
+  --composer-blur: blur(12px) saturate(130%);
   --composer-border: rgba(167, 139, 250, 0.28);
   --composer-focus-border: rgba(196, 181, 253, 0.45);
   --composer-shadow:

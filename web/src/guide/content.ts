@@ -287,7 +287,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
-          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭；左下角可一键切换 4 套双模色板与「黑曜棱镜」特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 4 套双模色板与「黑曜棱镜」特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
         }
       ]
@@ -650,7 +650,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
-          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close); switch between 4 dual-mode editorial palettes and the Obsidian Prism FX theme bottom-left, or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 4 dual-mode editorial palettes and the Obsidian Prism FX theme bottom-left, or press ⌘K / Ctrl+K for global search.",
           highlight: "The guide tucks away automatically once you send your first message."
         }
       ]

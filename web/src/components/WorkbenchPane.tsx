@@ -62,6 +62,12 @@ import { revealMenuLabel, useAvailableEditors, useFileManagerKind } from "../lib
 import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
+import {
+  getSessionWorkbenchTabs,
+  migrateSessionWorkbenchState,
+  resolveSessionWorkbenchKey,
+  saveSessionWorkbenchTabs
+} from "../lib/session-workbench-state";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { ActionMenu } from "./ActionMenu";
 import { Select } from "./Select";
@@ -624,6 +630,18 @@ export function WorkbenchPane({
     }
     return result;
   };
+  const sessionWbKey = resolveSessionWorkbenchKey(snapshot);
+  const prevSessionWbKeyRef = useRef(sessionWbKey);
+  if (prevSessionWbKeyRef.current !== sessionWbKey) {
+    migrateSessionWorkbenchState(prevSessionWbKeyRef.current, sessionWbKey);
+    prevSessionWbKeyRef.current = sessionWbKey;
+  }
+  const initialSavedRef = useRef<ReturnType<typeof getSessionWorkbenchTabs> | null>(null);
+  if (initialSavedRef.current === null) {
+    initialSavedRef.current = getSessionWorkbenchTabs(sessionWbKey);
+  }
+  const initialSaved = initialSavedRef.current;
+
   const initialBuiltinKind: BuiltinTabKind =
     openRequest?.type === "terminal" ||
     openRequest?.type === "changes" ||
@@ -631,14 +649,24 @@ export function WorkbenchPane({
     openRequest?.type === "overview"
       ? openRequest.type
       : "files";
-  const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>(() => [BUILTIN_TABS[initialBuiltinKind]]);
-  const [activeTabId, setActiveTabId] = useState<string>(() => initialBuiltinKind);
+  const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>(() =>
+    initialSaved?.tabs.length ? initialSaved.tabs : [BUILTIN_TABS[initialBuiltinKind]]
+  );
+  const [activeTabId, setActiveTabId] = useState<string>(() => {
+    if (initialSaved?.tabs.length) {
+      return initialSaved.tabs.some((t) => t.id === initialSaved.activeTabId)
+        ? initialSaved.activeTabId
+        : initialSaved.tabs[0]!.id;
+    }
+    return initialBuiltinKind;
+  });
   const openBuiltinTab = useCallback((kind: BuiltinTabKind) => {
     const tab = BUILTIN_TABS[kind];
     setDynamicTabs((prev) => (prev.some((t) => t.id === tab.id) ? prev : [...prev, tab]));
     setActiveTabId(tab.id);
   }, []);
   const pendingInitialFileReqRef = useRef(openRequest?.type === "file" || openRequest?.type === "external-file");
+  const rehydratedTabsRef = useRef<Set<string>>(new Set());
   const terminalSlotRef = useRef<HTMLDivElement>(null);
   const wbPaneRef = useRef<HTMLElement>(null);
   const fileSplitRef = useRef<HTMLDivElement>(null);
@@ -648,13 +676,17 @@ export function WorkbenchPane({
   const [narrowTreeOpen, setNarrowTreeOpen] = useState(false);
   const [wbNarrow, setWbNarrow] = useState(false);
   const [treeRailWidth, setTreeRailWidth] = useState<number>(() => readStoredTreeRailWidth());
-  const [treeScope, setTreeScope] = useState<"all" | "changed">("all");
+  const [treeScope, setTreeScope] = useState<"all" | "changed">(() => initialSaved?.treeScope ?? "all");
   const [launcherQuery, setLauncherQuery] = useState("");
   const [tabContextMenu, setTabContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const tabContextMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!tabContextMenu) return;
+    if (!visible) setTabContextMenu(null);
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible || !tabContextMenu) return;
     const closeMenu = () => setTabContextMenu(null);
     const onPointerDown = (e: PointerEvent) => {
       if (tabContextMenuRef.current && !tabContextMenuRef.current.contains(e.target as Node)) {
@@ -677,7 +709,7 @@ export function WorkbenchPane({
       window.removeEventListener("blur", closeMenu);
       window.removeEventListener("resize", closeMenu);
     };
-  }, [tabContextMenu]);
+  }, [visible, tabContextMenu]);
   const [launcherMatches, setLauncherMatches] = useState<Array<{ folderId: string; folderName: string; relPath: string; name: string }>>([]);
   const [launcherSearching, setLauncherSearching] = useState(false);
 
@@ -837,8 +869,8 @@ export function WorkbenchPane({
   const [loadingTab, setLoadingTab] = useState<Record<string, boolean>>({});
   const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
   const [tabExternalBlocked, setTabExternalBlocked] = useState<Record<string, boolean>>({});
-  const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>({});
-  const [htmlSourceMode, setHtmlSourceMode] = useState<Record<string, boolean>>({});
+  const [mdSourceMode, setMdSourceMode] = useState<Record<string, boolean>>(() => initialSaved?.mdSourceMode ?? {});
+  const [htmlSourceMode, setHtmlSourceMode] = useState<Record<string, boolean>>(() => initialSaved?.htmlSourceMode ?? {});
   const [htmlPreviewUrls, setHtmlPreviewUrls] = useState<Record<string, string>>({});
   const [htmlPreviewRev, setHtmlPreviewRev] = useState<Record<string, number>>({});
   const [htmlPreviewErrors, setHtmlPreviewErrors] = useState<Record<string, string>>({});
@@ -874,14 +906,14 @@ export function WorkbenchPane({
     [snapshot, project?.folders]
   );
   const [changesScope, setChangesScope] = useState<"session" | "git" | "compare" | "log">(() =>
-    sessionChanges.length > 0 ? "session" : "git"
+    initialSaved?.changesScope ?? (sessionChanges.length > 0 ? "session" : "git")
   );
   const availableEditors = useAvailableEditors();
   const hasIdea = useMemo(() => availableEditors.some((ed) => ed.id === "idea"), [availableEditors]);
   const [gitWorkstationFolderId, setGitWorkstationFolderId] = useState<string>("");
   const [compareRequest, setCompareRequest] = useState<{ baseRef: string; targetRef: string; seq: number } | null>(null);
   const [gitSubViewRevision, setGitSubViewRevision] = useState(0);
-  const [reviewTurnId, setReviewTurnId] = useState<string | null>(null);
+  const [reviewTurnId, setReviewTurnId] = useState<string | null>(() => initialSaved?.reviewTurnId ?? null);
   const [reviewFilesOpen, setReviewFilesOpen] = useState(false);
   const [reviewFileFilter, setReviewFileFilter] = useState("");
   const reviewFilesId = useId();
@@ -899,7 +931,7 @@ export function WorkbenchPane({
     setReviewFilesOpen(false);
     reviewFilesTrigger.current?.focus({ preventScroll: true });
   };
-  const [selectedReviewPath, setSelectedReviewPath] = useState<string>("");
+  const [selectedReviewPath, setSelectedReviewPath] = useState<string>(() => initialSaved?.selectedReviewPath ?? "");
   const [reviewDiffEntry, setReviewDiffEntry] = useState<{ key: string; diff: TurnFileDiffResponse } | null>(null);
   const [reviewExternalPreview, setReviewExternalPreview] = useState<{ key: string; path: string; preview: WorkspaceFilePreview } | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
@@ -1464,7 +1496,7 @@ export function WorkbenchPane({
   );
 
   const openFileTabByTarget = useCallback(
-    async (target: FileTabTarget, line?: number, options?: { edit?: boolean }) => {
+    async (target: FileTabTarget, line?: number, options?: { edit?: boolean; preserveViewMode?: boolean }) => {
       const capturedProjectId = target.kind === "project" ? target.projectId : project?.projectId;
       const tabId = target.kind === "external" ? `ext:${target.absPath}` : `file:${target.folderId}:${target.relPath}`;
       const pathForName = target.kind === "external" ? target.absPath : target.relPath;
@@ -1492,8 +1524,10 @@ export function WorkbenchPane({
       if (options?.edit && !(tabId in editReturnViewRef.current)) {
         editReturnViewRef.current[tabId] = { mdSource: false, htmlSource: false };
       }
-      if ((line || options?.edit) && /\.mdx?$/i.test(pathForName)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
-      if ((line || options?.edit) && /\.html?$/i.test(pathForName)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      if (!options?.preserveViewMode) {
+        if ((line || options?.edit) && /\.mdx?$/i.test(pathForName)) setMdSourceMode((prev) => ({ ...prev, [tabId]: true }));
+        if ((line || options?.edit) && /\.html?$/i.test(pathForName)) setHtmlSourceMode((prev) => ({ ...prev, [tabId]: true }));
+      }
       setActiveTabId(tabId);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
@@ -1542,7 +1576,7 @@ export function WorkbenchPane({
   );
 
   const openFileTab = useCallback(
-    async (folderId: string, relPath: string, line?: number, options?: { edit?: boolean }) => {
+    async (folderId: string, relPath: string, line?: number, options?: { edit?: boolean; preserveViewMode?: boolean }) => {
       if (!project) return;
       await openFileTabByTarget({ kind: "project", projectId: project.projectId, folderId, relPath }, line, options);
     },
@@ -1550,7 +1584,7 @@ export function WorkbenchPane({
   );
 
   const openExternalFileTab = useCallback(
-    async (absPath: string, line?: number, options?: { edit?: boolean }) => {
+    async (absPath: string, line?: number, options?: { edit?: boolean; preserveViewMode?: boolean }) => {
       await openFileTabByTarget({ kind: "external", absPath }, line, options);
     },
     [openFileTabByTarget]
@@ -1819,6 +1853,68 @@ export function WorkbenchPane({
       });
     }
   }, [openRequest?.seq]);
+
+  // Persist per-session workbench tabs & view mode so switching sessions and coming back
+  // restores the exact tabs, active preview, and review sub-tab.
+  useEffect(() => {
+    saveSessionWorkbenchTabs(sessionWbKey, {
+      tabs: dynamicTabs,
+      activeTabId,
+      mdSourceMode,
+      htmlSourceMode,
+      changesScope,
+      reviewTurnId,
+      selectedReviewPath,
+      treeScope
+    });
+  }, [
+    sessionWbKey,
+    dynamicTabs,
+    activeTabId,
+    mdSourceMode,
+    htmlSourceMode,
+    changesScope,
+    reviewTurnId,
+    selectedReviewPath,
+    treeScope
+  ]);
+
+  // Auto-rehydrate the active tab's preview payload when returning to a session with restored tabs.
+  useEffect(() => {
+    if (!visible) return;
+    const tab = dynamicTabs.find((t) => t.id === activeTabId);
+    if (!tab) return;
+    if (rehydratedTabsRef.current.has(tab.id)) return;
+    if (loadingTab[tab.id] || tabErrors[tab.id]) return;
+    if (tab.kind === "file" && project && tab.folderId && tab.relPath && !filePreviews[tab.id]) {
+      rehydratedTabsRef.current.add(tab.id);
+      void openFileTab(tab.folderId, tab.relPath, tab.line, { preserveViewMode: true });
+    } else if (tab.kind === "external-file" && tab.absPath && !filePreviews[tab.id]) {
+      rehydratedTabsRef.current.add(tab.id);
+      void openExternalFileTab(tab.absPath, tab.line, { preserveViewMode: true });
+    } else if (tab.kind === "diff" && project && tab.folderId && tab.relPath && !diffPreviews[tab.id]) {
+      rehydratedTabsRef.current.add(tab.id);
+      void openDiffTab(tab.folderId, tab.relPath, tab.line);
+    } else if (tab.kind === "turn-diff" && tab.turnDiff && !turnDiffPreviews[tab.id] && !tabExternalBlocked[tab.id]) {
+      rehydratedTabsRef.current.add(tab.id);
+      void openTurnDiffTab(tab.turnDiff);
+    }
+  }, [
+    visible,
+    activeTabId,
+    dynamicTabs,
+    project,
+    filePreviews,
+    diffPreviews,
+    turnDiffPreviews,
+    loadingTab,
+    tabErrors,
+    tabExternalBlocked,
+    openFileTab,
+    openExternalFileTab,
+    openDiffTab,
+    openTurnDiffTab
+  ]);
 
   const closeDynamicTab = (tabId: string, skipDirtyConfirm = false) => {
     if (!skipDirtyConfirm && isTabDirty(tabId)) {
@@ -2211,6 +2307,7 @@ export function WorkbenchPane({
     BUILTIN_TABS.files;
 
   useEffect(() => {
+    if (!visible) return;
     if (pendingInitialFileReqRef.current) {
       if (activeTab.kind !== "file" && activeTab.kind !== "external-file") return;
       pendingInitialFileReqRef.current = false;
@@ -2221,12 +2318,12 @@ export function WorkbenchPane({
       relPath: activeTab.relPath,
       absPath: activeTab.absPath
     });
-  }, [activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, onActiveTabChange]);
+  }, [visible, activeTab.kind, activeTab.folderId, activeTab.relPath, activeTab.absPath, onActiveTabChange]);
 
   useEffect(() => {
     const isTerm = activeTab.kind === "terminal";
     onTerminalTabActiveChange(isTerm);
-    if (!isTerm || terminalDockMode !== "pinned") {
+    if (!visible || !isTerm || terminalDockMode !== "pinned") {
       onTerminalSlotRectChange(null);
       return;
     }
@@ -2242,14 +2339,16 @@ export function WorkbenchPane({
       }
     };
     measure();
+    const raf = requestAnimationFrame(measure);
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     if (ro && terminalSlotRef.current) ro.observe(terminalSlotRef.current);
     window.addEventListener("resize", measure);
     return () => {
+      cancelAnimationFrame(raf);
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
+  }, [visible, activeTab.kind, terminalDockMode, onTerminalTabActiveChange, onTerminalSlotRectChange]);
 
   const isFileKindTab = activeTab.kind === "file" || activeTab.kind === "external-file";
   const activeFileTarget = getTabFileTarget(activeTab, project?.projectId);
@@ -4391,7 +4490,7 @@ export function WorkbenchPane({
         const allIds = dynamicTabs.map((t) => t.id);
         const canCloseAll = dynamicTabs.length > 1 || dynamicTabs[0]?.kind !== "files";
 
-        return typeof document !== "undefined" ? createPortal(
+        return visible && typeof document !== "undefined" ? createPortal(
           <div
             ref={tabContextMenuRef}
             class="wb-tab-context-menu"

@@ -17,6 +17,8 @@ export interface FloatingPopoverProps {
   ariaLabel?: string;
   /** Keep managing outside-pointerdown & Escape dismissal inside FloatingPopover (default true). */
   manageDismiss?: boolean;
+  /** Move keyboard focus inside the popover when opened (default true; set false for hover-opened popovers). */
+  autoFocus?: boolean;
   /** Optional extra element ref that counts as "inside" when checking outside clicks. */
   insideRef?: RefObject<HTMLElement>;
   /** Expose the rendered panel DOM node to caller (e.g., for focus management). */
@@ -43,6 +45,7 @@ export function FloatingPopover({
   role = "dialog",
   ariaLabel,
   manageDismiss = true,
+  autoFocus = true,
   insideRef,
   panelRef: externalPanelRef,
   onMouseEnter,
@@ -75,41 +78,48 @@ export function FloatingPopover({
       const vh = vv?.height ?? document.documentElement.clientHeight;
       const vTop = vv?.offsetTop ?? 0;
       const vLeft = vv?.offsetLeft ?? 0;
+      const layoutH = document.documentElement.clientHeight || window.innerHeight;
 
-      const availableAbove = Math.max(80, Math.floor(box.top - vTop - gap - edge));
-      const availableBelow = Math.max(80, Math.floor(vTop + vh - box.bottom - gap - edge));
+      const rawAbove = Math.max(0, Math.floor(box.top - vTop - gap - edge));
+      const rawBelow = Math.max(0, Math.floor(vTop + vh - box.bottom - gap - edge));
 
-      // Clear previous maxHeight/maxWidth briefly to measure natural dimensions accurately
+      // Measure un-transformed layout dimensions so entrance animations never skew anchoring.
       panel.style.maxHeight = "";
-      panel.style.maxWidth = `${Math.max(200, Math.floor(vw - edge * 2))}px`;
-      const rect = panel.getBoundingClientRect();
-      const naturalHeight = Math.max(rect.height, panel.scrollHeight);
+      panel.style.maxWidth = `${Math.max(0, Math.floor(vw - edge * 2))}px`;
+      const naturalHeight = Math.max(panel.offsetHeight, panel.scrollHeight);
 
+      // Pick the side using real unfloored space so short viewports never mis-flip.
       let side: "up" | "down" = preferredSide;
-      if (preferredSide === "down" && naturalHeight > availableBelow && availableAbove > availableBelow) {
+      if (preferredSide === "down" && naturalHeight > rawBelow && rawAbove > rawBelow) {
         side = "up";
-      } else if (preferredSide === "up" && naturalHeight > availableAbove && availableBelow > availableAbove) {
+      } else if (preferredSide === "up" && naturalHeight > rawAbove && rawBelow > rawAbove) {
         side = "down";
       }
 
-      const maxH = side === "up" ? availableAbove : availableBelow;
+      const maxH = Math.max(40, side === "up" ? rawAbove : rawBelow);
       if (naturalHeight > maxH) {
         panel.style.maxHeight = `${maxH}px`;
       }
 
-      const finalRect = panel.getBoundingClientRect();
-      const top =
-        side === "up"
-          ? Math.max(vTop + edge, box.top - gap - finalRect.height)
-          : Math.min(vTop + vh - edge - finalRect.height, box.bottom + gap);
+      // Pin bottom strictly above anchor for side="up" (and top strictly below for side="down")
+      // so async content growth (e.g. context breakdown or expanded sections) expands away from
+      // the trigger and can never cover or block clicking the trigger button.
+      if (side === "up") {
+        panel.style.top = "auto";
+        panel.style.bottom = `${Math.max(edge, Math.round(layoutH - (box.top - gap)))}px`;
+      } else {
+        panel.style.bottom = "auto";
+        panel.style.top = `${Math.max(vTop + edge, Math.round(box.bottom + gap))}px`;
+      }
 
-      const desiredLeft = align === "end" ? box.right - finalRect.width : box.left;
+      const panelWidth = panel.offsetWidth || panel.getBoundingClientRect().width;
+      const desiredLeft = align === "end" ? box.right - panelWidth : box.left;
       const minLeft = vLeft + edge;
-      const maxLeft = Math.max(minLeft, vLeft + vw - finalRect.width - edge);
+      const maxLeft = Math.max(minLeft, vLeft + vw - panelWidth - edge);
       const left = Math.max(minLeft, Math.min(desiredLeft, maxLeft));
 
       panel.style.left = `${Math.round(left)}px`;
-      panel.style.top = `${Math.round(top)}px`;
+      panel.style.right = "auto";
       panel.dataset.side = side;
     };
 
@@ -117,7 +127,7 @@ export function FloatingPopover({
 
     // Move keyboard focus into interactive popovers when opened so Tab walks popover controls
     // rather than skipping past the portaled panel back into the underlying document.
-    const focusRaf = manageDismiss
+    const focusRaf = manageDismiss && autoFocus
       ? requestAnimationFrame(() => {
           if (!panel.contains(document.activeElement)) {
             const firstFocusable = panel.querySelector<HTMLElement>(
@@ -199,7 +209,7 @@ export function FloatingPopover({
         }
       }
     };
-  }, [open, anchorRef, panelRef, preferredSide, align, gap, edge, manageDismiss, insideRef]);
+  }, [open, anchorRef, panelRef, preferredSide, align, gap, edge, manageDismiss, autoFocus, insideRef]);
 
   if (!open || typeof document === "undefined") return null;
 

@@ -1,3 +1,4 @@
+import { memo } from "preact/compat";
 import type { ComponentChildren } from "preact";
 import { serverText, uiText } from "../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
@@ -59,7 +60,7 @@ interface HeaderBarProps {
  *   4. Overflow menu (`⋯`): command palette, session tree, export, local service
  *   5. Divider + Workbench icon toggle
  */
-export function HeaderBar({
+export const HeaderBar = memo(function HeaderBar({
   project,
   snapshot,
   fallbackSessionTitle,
@@ -452,4 +453,4 @@ export function HeaderBar({
       </div>
     </header>
   );
-}
+});

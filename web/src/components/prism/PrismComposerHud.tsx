@@ -104,6 +104,7 @@ export function PrismComposerHud({
             onClose={() => setOpenCard(null)}
             preferredSide="up"
             align="end"
+            autoFocus={false}
             className="prism-hud-popover"
             role="dialog"
             ariaLabel={uiText("Token 与生成速率")}
@@ -180,6 +181,7 @@ export function PrismComposerHud({
             onClose={() => setOpenCard(null)}
             preferredSide="up"
             align="end"
+            autoFocus={false}
             className="prism-hud-popover"
             role="dialog"
             ariaLabel={uiText("本会话缓存命中")}
@@ -248,6 +250,7 @@ export function PrismComposerHud({
             onClose={() => setOpenCard(null)}
             preferredSide="up"
             align="end"
+            autoFocus={false}
             className="prism-hud-popover"
             role="dialog"
             ariaLabel={uiText("实时订阅配额")}

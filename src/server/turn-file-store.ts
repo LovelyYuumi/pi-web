@@ -80,6 +80,8 @@ interface StoredFileEntry {
   before: MaterializedSnapshot | null;
   after: MaterializedSnapshot | null;
   firstCapturedAt: number;
+  lastCapturedAt: number;
+  capturedTimestamps: number[];
   fallbackDiff?: string;
   fallbackDiffTruncated?: boolean;
   reviewOnly?: boolean;
@@ -597,6 +599,8 @@ export class TurnFileStore {
       before: params.before,
       after: params.after,
       firstCapturedAt: params.firstCapturedAt,
+      lastCapturedAt: params.firstCapturedAt,
+      capturedTimestamps: [params.firstCapturedAt],
       fallbackDiff: params.fallbackDiff,
       added: 0,
       removed: 0,
@@ -847,6 +851,12 @@ export class TurnFileStore {
     const existing = record.files.get(target.canonicalKey);
     if (existing) {
       existing.after = mutation.after;
+      existing.lastCapturedAt = Math.max(existing.lastCapturedAt, mutation.capturedAt);
+      if (existing.capturedTimestamps.length < 64) {
+        existing.capturedTimestamps.push(mutation.capturedAt);
+      } else {
+        existing.capturedTimestamps[existing.capturedTimestamps.length - 1] = mutation.capturedAt;
+      }
       existing.reverted = false;
       existing.evicted = false;
       if (mutation.reviewOnly) existing.reviewOnly = true;
@@ -1014,6 +1024,81 @@ export class TurnFileStore {
   }
 
   /**
+   * Returns canonical keys of files directly mutated by explicit write/edit/ACP tools
+   * (excluding passive `shell` git-status sweeps) whose discrete mutation timestamps overlap
+   * `[windowStartMs, windowEndMs]`.
+   */
+  getDirectMutatedCanonicalKeys(
+    windowStartMs: number,
+    windowEndMs: number,
+    snapDir?: string,
+    runEpoch?: number
+  ): Set<string> {
+    const out = new Set<string>();
+    const padStart = windowStartMs - 2_000;
+    const padEnd = windowEndMs + 2_000;
+    for (const rec of this.turns.values()) {
+      for (const entry of rec.files.values()) {
+        if (entry.source === "shell") continue;
+        if (entry.capturedTimestamps.some((ts) => ts >= padStart && ts <= padEnd)) {
+          out.add(entry.canonicalKey);
+        }
+      }
+    }
+    if (snapDir) {
+      let names: string[];
+      try {
+        names = readdirSync(snapDir);
+      } catch {
+        names = [];
+      }
+      for (const name of names) {
+        const isCall = name.startsWith("call-") && name.endsWith(".json");
+        const isAcp = name.startsWith("acp-file-") && name.endsWith(".json");
+        if (!isCall && !isAcp) continue;
+        try {
+          const parsed = JSON.parse(readFileSync(join(snapDir, name), "utf8")) as {
+            absPath?: unknown;
+            capturedAt?: unknown;
+            completedAt?: unknown;
+            runEpoch?: unknown;
+            snapshot?: CapturedFileSnapshot;
+          };
+          if (typeof parsed.absPath !== "string" || !parsed.absPath) continue;
+          if (
+            runEpoch !== undefined &&
+            typeof parsed.runEpoch === "number" &&
+            parsed.runEpoch !== runEpoch
+          ) {
+            continue;
+          }
+          const ts =
+            typeof parsed.completedAt === "number"
+              ? parsed.completedAt
+              : typeof parsed.capturedAt === "number"
+                ? parsed.capturedAt
+                : Date.now();
+          if (ts < padStart || ts > padEnd) continue;
+          const target = this.confineAuthorizedPath(parsed.absPath);
+          if (!target) continue;
+          // For pre-mutation `call-*.json` snapshots, only treat as a claim when the file on disk
+          // actually diverged from the pre-snapshot (avoids aborted/failed calls claiming files).
+          if (isCall && parsed.snapshot) {
+            const currentDisk = this.readDiskSnapshot(target.absPath);
+            if (currentDisk && snapshotsEqual(decodeCapturedSnapshot(parsed.snapshot), currentDisk)) {
+              continue;
+            }
+          }
+          out.add(target.canonicalKey);
+        } catch {
+          // Ignore partially written or unrelated snapshot files.
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
    * Reconciles reported ACP edits and lazy Git snapshots after the agent settles.
    * Turns without shell snapshots do no Git work.
    */
@@ -1024,6 +1109,11 @@ export class TurnFileStore {
     cutoffMs?: number;
     runEpoch?: number;
     turnMeta?: { userText?: string; toolCallIds?: string[] };
+    externalOverlap?: {
+      claimedFileKeys?: ReadonlySet<string>;
+      activePrimaryRoots?: ReadonlyArray<string>;
+      bashCommands?: ReadonlyArray<string>;
+    };
   }): Promise<TurnFileChangeSummary[] | null> {
     const gitPres = this.consumeGitPreRecords(params.snapDir, params.cutoffMs, params.runEpoch);
     const acpChanges = this.consumeAcpFileChanges(params.snapDir, params.startedAt, params.cutoffMs, params.runEpoch);
@@ -1088,7 +1178,39 @@ export class TurnFileStore {
       mutated = true;
     }
 
+    const primaryCwd = this.canonicalizeFolder(this.cwd);
+    const externalClaimedKeys = params.externalOverlap?.claimedFileKeys;
+    const activeExternalPrimaryRoots = (params.externalOverlap?.activePrimaryRoots ?? []).map((r) =>
+      this.canonicalizeFolder(r)
+    );
+    const bashCommandsLower = (params.externalOverlap?.bashCommands ?? [])
+      .filter((cmd): cmd is string => typeof cmd === "string" && cmd.length > 0)
+      .map((cmd) => cmd.toLowerCase());
+
     for (const { repoRoot, headCommit: preHeadCommit, capturedAt: gitPreCapturedAt, dirtyMap } of repoPreInfo.values()) {
+      // Layer 2 guard: if this repo is a secondary linked folder (not this session's own primary cwd repo)
+      // AND another concurrent session owns a primary cwd inside this repo AND none of this turn's bash
+      // commands even referenced this repo/folder name, skip passive git-status attribution to prevent
+      // cross-session file leakage (explicit write/edit tool calls are already tracked directly).
+      const isPrimaryRepo = pathsEqual(primaryCwd, repoRoot) || isPathInsideDir(repoRoot, primaryCwd);
+      if (!isPrimaryRepo && activeExternalPrimaryRoots.length > 0) {
+        const ownedByActiveSibling = activeExternalPrimaryRoots.some(
+          (otherRoot) => pathsEqual(otherRoot, repoRoot) || isPathInsideDir(repoRoot, otherRoot)
+        );
+        if (ownedByActiveSibling) {
+          const repoRootLower = repoRoot.toLowerCase();
+          const repoBaseLower = basename(repoRoot).toLowerCase();
+          const mentionedInBash = bashCommandsLower.some(
+            (cmd) =>
+              cmd.includes(repoRootLower) ||
+              (repoBaseLower.length > 0 && cmd.includes(repoBaseLower))
+          );
+          if (!mentionedInBash) {
+            continue;
+          }
+        }
+      }
+
       const statusRes = await execFileText(
         "git",
         ["status", "--porcelain=v1", "-z", "-uall"],
@@ -1212,9 +1334,21 @@ export class TurnFileStore {
 
         const existing = record.files.get(target.canonicalKey);
         if (existing) {
+          // P1 guard: if another concurrent session directly mutated this exact file during the
+          // overlapping turn window, never overwrite this session's `after` snapshot with the
+          // sibling's disk content (which would let revert silently clobber sibling edits).
+          if (externalClaimedKeys?.has(target.canonicalKey)) {
+            if (!existing.reviewOnly) {
+              existing.reviewOnly = true;
+              this.recomputeEntry(existing);
+              mutated = true;
+            }
+            return;
+          }
           let touchedExisting = false;
           if (!snapshotsEqual(existing.after, current)) {
             existing.after = current;
+            existing.lastCapturedAt = Date.now();
             existing.reverted = false;
             existing.evicted = false;
             touchedExisting = true;
@@ -1235,6 +1369,12 @@ export class TurnFileStore {
               record.files.delete(target.canonicalKey);
             }
           }
+          return;
+        }
+
+        // Layer 1 guard: do not passively attribute a file that another concurrent session directly
+        // modified via explicit write/edit/ACP tools during the overlapping turn window.
+        if (externalClaimedKeys?.has(target.canonicalKey)) {
           return;
         }
 
@@ -1288,6 +1428,14 @@ export class TurnFileStore {
 
         const existing = record.files.get(key);
         if (existing) {
+          if (externalClaimedKeys?.has(key)) {
+            if (!existing.reviewOnly) {
+              existing.reviewOnly = true;
+              this.recomputeEntry(existing);
+              mutated = true;
+            }
+            continue;
+          }
           if (!snapshotsEqual(existing.after, current) || gitPreCapturedAt <= existing.firstCapturedAt) {
             existing.after = current;
             if (gitPreCapturedAt <= existing.firstCapturedAt) {
@@ -1306,6 +1454,7 @@ export class TurnFileStore {
         }
 
         if (snapshotsEqual(decodedPre, current)) continue;
+        if (externalClaimedKeys?.has(key)) continue;
         const entry = this.createStoredEntry({
           target,
           source: "shell",

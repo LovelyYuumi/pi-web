@@ -734,7 +734,7 @@ dialog.studio-update {
     display: none;
   }
 
-  .app-shell:not(.workbench-maximized) .workbench-drawer-scrim {
+  .app-shell.workbench-open:not(.workbench-maximized) .workbench-drawer-scrim {
     display: block;
     position: fixed;
     inset: 0;

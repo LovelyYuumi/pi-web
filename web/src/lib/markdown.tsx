@@ -87,7 +87,17 @@ function MarkdownScroller({ table = false, children }: { table?: boolean; childr
   </div>;
 }
 
-function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string }) {
+const STREAM_HIGHLIGHT_INTERVAL_MS = 260;
+
+const MdCodeBlockInteractive = memo(function MdCodeBlockInteractive({
+  lang,
+  code,
+  streaming = false
+}: {
+  lang?: string;
+  code: string;
+  streaming?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const [softWrap, setSoftWrap] = useState(false);
   const [previewMd, setPreviewMd] = useState(false);
@@ -95,6 +105,9 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
   const { displayLang, canonicalLang } = codeLanguage(lang);
   const eligible = canHighlight(code, canonicalLang);
   const [ready, setReady] = useState(Boolean(highlighter));
+  const [throttledCode, setThrottledCode] = useState(code);
+  const lastHighlightAtRef = useRef(0);
+
   useEffect(() => {
     if (!eligible || ready) return;
     let mounted = true;
@@ -104,10 +117,46 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
     }).catch(() => { /* The plain source and code actions stay usable offline. */ });
     return () => { mounted = false; };
   }, [eligible, ready]);
-  const content = useMemo(
-    () => ready && eligible && highlighter ? highlighter.highlightCode(code, canonicalLang) : code,
-    [code, canonicalLang, eligible, ready]
-  );
+
+  // Throttle syntax highlighting on actively growing code fences so 200-line streaming blocks
+  // don't re-run full lowlight parsing on every single token delta (O(N^2) -> O(N)).
+  useEffect(() => {
+    if (!streaming || !eligible || code.length <= 200) {
+      lastHighlightAtRef.current = Date.now();
+      setThrottledCode(code);
+      return;
+    }
+    const now = Date.now();
+    const elapsed = now - lastHighlightAtRef.current;
+    if (elapsed >= STREAM_HIGHLIGHT_INTERVAL_MS) {
+      lastHighlightAtRef.current = now;
+      setThrottledCode(code);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      lastHighlightAtRef.current = Date.now();
+      setThrottledCode(code);
+    }, STREAM_HIGHLIGHT_INTERVAL_MS - elapsed);
+    return () => window.clearTimeout(timer);
+  }, [code, streaming, eligible]);
+
+  const content = useMemo(() => {
+    if (!ready || !eligible || !highlighter) return code;
+    if (!streaming || throttledCode === code) {
+      return highlighter.highlightCode(code, canonicalLang);
+    }
+    // Render already-highlighted prefix + live unhighlighted tail so new tokens appear immediately
+    // with zero frame lag while waiting for the next throttled highlight pass.
+    if (code.startsWith(throttledCode) && throttledCode.length > 0) {
+      return (
+        <>
+          {highlighter.highlightCode(throttledCode, canonicalLang)}
+          {code.slice(throttledCode.length)}
+        </>
+      );
+    }
+    return code;
+  }, [code, throttledCode, canonicalLang, eligible, ready, streaming]);
   const isMarkdownFence = canonicalLang === "markdown";
 
   const copyCode = async () => {
@@ -173,9 +222,9 @@ function MdCodeBlockInteractive({ lang, code }: { lang?: string; code: string })
       )}
     </div>
   );
-}
+});
 
-function MdCodeBlock({ lang, code }: { lang?: string; code: string }) {
+function MdCodeBlock({ lang, code, streaming = false }: { lang?: string; code: string; streaming?: boolean }) {
   if (!IS_BROWSER) {
     const { displayLang, canonicalLang } = codeLanguage(lang);
     const content = highlighter && canHighlight(code, canonicalLang) ? highlighter.highlightCode(code, canonicalLang) : code;
@@ -192,7 +241,7 @@ function MdCodeBlock({ lang, code }: { lang?: string; code: string }) {
       </div>
     );
   }
-  return <MdCodeBlockInteractive lang={lang} code={code} />;
+  return <MdCodeBlockInteractive lang={lang} code={code} streaming={streaming} />;
 }
 
 export function isSafeHref(rawHref: string | undefined | null): string | null {
@@ -417,7 +466,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
       }
       case "code": {
         const c = tok as Tokens.Code;
-        return <MdCodeBlock key={key} lang={c.lang} code={c.text} />;
+        return <MdCodeBlock key={key} lang={c.lang} code={c.text} streaming={live} />;
       }
       case "blockquote": {
         const bq = tok as Tokens.Blockquote;
@@ -537,7 +586,7 @@ interface RenderedStream extends MarkdownRenderOptions {
   language: Language;
 }
 
-const MIN_STREAM_CACHE_LENGTH = 4096;
+const MIN_STREAM_CACHE_LENGTH = 512;
 
 export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: MarkdownProps) {
   const language = useLanguage();

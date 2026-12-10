@@ -2,6 +2,7 @@ import { searchSessionText } from "../pi/session-search.js";
 import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +252,11 @@ export class PiWebHttpServer {
   private readonly startupBuildId: string;
   private readonly studioUpdate: StudioUpdate;
   private readonly usageAnalytics: LocalUsageAnalyticsScanner;
+  private readonly staticAssetCache = new Map<
+    string,
+    { mtimeMs: number; size: number; raw: Buffer; gzip?: Buffer }
+  >();
+  private staticAssetCacheBytes = 0;
   private configWriteQueue: Promise<unknown> = Promise.resolve();
 
   private enqueueConfigWrite<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -607,7 +613,7 @@ export class PiWebHttpServer {
         return;
       }
 
-      this.serveStatic(res, path, method);
+      this.serveStatic(req, res, path, method);
     } catch (err) {
       if (err instanceof ForbiddenPathError) {
         sendJson(res, 403, { error: err.message });
@@ -3646,7 +3652,7 @@ export class PiWebHttpServer {
     sendJson(res, 404, { error: "API route not found" });
   }
 
-  private serveStatic(res: ServerResponse, reqPath: string, method: string): void {
+  private serveStatic(req: IncomingMessage, res: ServerResponse, reqPath: string, method: string): void {
     if (method !== "GET" && method !== "HEAD") {
       sendJson(res, 405, { error: "Method not allowed" });
       return;
@@ -3661,43 +3667,143 @@ export class PiWebHttpServer {
       return;
     }
 
-    if (!existsSync(filePath) || !statSync(filePath).isFile()) {
-      // SPA fallback to index.html for unknown non-asset paths
-      if (!extname(safeNorm)) {
-        filePath = resolve(this.webDistDir, "index.html");
-      } else {
-        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-        res.end("Not Found");
+    const isHashedAsset = /^\/assets\/.+-[A-Za-z0-9_-]{6,}\.[a-z0-9]+$/i.test(reqPath);
+    let cached = isHashedAsset ? this.staticAssetCache.get(filePath) : undefined;
+    if (cached) {
+      // Refresh LRU order on cache hit.
+      this.staticAssetCache.delete(filePath);
+      this.staticAssetCache.set(filePath, cached);
+    }
+    if (!cached) {
+      let st;
+      try {
+        st = statSync(filePath);
+      } catch {
+        st = null;
+      }
+      if (!st || !st.isFile()) {
+        // SPA fallback to index.html for unknown non-asset paths
+        if (!extname(safeNorm)) {
+          filePath = resolve(this.webDistDir, "index.html");
+          try {
+            st = statSync(filePath);
+          } catch {
+            st = null;
+          }
+        } else {
+          // Purge any stale cache entry if the asset was removed from disk.
+          const stale = this.staticAssetCache.get(filePath);
+          if (stale) {
+            this.staticAssetCacheBytes -= stale.raw.byteLength + (stale.gzip?.byteLength ?? 0);
+            this.staticAssetCache.delete(filePath);
+          }
+          res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Not Found");
+          return;
+        }
+      }
+
+      if (!st || !st.isFile()) {
+        res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Pi Studio frontend build missing. Run `npm run build`.");
         return;
       }
-    }
 
-    if (!existsSync(filePath)) {
-      res.writeHead(503, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Pi Studio frontend build missing. Run `npm run build`.");
-      return;
+      const prev = this.staticAssetCache.get(filePath);
+      if (prev && prev.mtimeMs === st.mtimeMs && prev.size === st.size) {
+        this.staticAssetCache.delete(filePath);
+        this.staticAssetCache.set(filePath, prev);
+        cached = prev;
+      } else {
+        const raw = readFileSync(filePath);
+        const extForGz = extname(filePath).toLowerCase();
+        const compressible =
+          raw.byteLength >= 1024 &&
+          (extForGz === ".js" ||
+            extForGz === ".css" ||
+            extForGz === ".html" ||
+            extForGz === ".svg" ||
+            extForGz === ".json" ||
+            extForGz === ".txt" ||
+            extForGz === ".map");
+        const gzip = compressible ? gzipSync(raw, { level: 6 }) : undefined;
+        cached = { mtimeMs: st.mtimeMs, size: st.size, raw, gzip };
+        const entryBytes = raw.byteLength + (gzip?.byteLength ?? 0);
+        if (entryBytes <= 4 * 1024 * 1024) {
+          if (prev) {
+            this.staticAssetCacheBytes -= prev.raw.byteLength + (prev.gzip?.byteLength ?? 0);
+            this.staticAssetCache.delete(filePath);
+          }
+          while (
+            this.staticAssetCache.size >= 64 ||
+            this.staticAssetCacheBytes + entryBytes > 16 * 1024 * 1024
+          ) {
+            const oldestKey = this.staticAssetCache.keys().next().value;
+            if (!oldestKey) break;
+            const oldest = this.staticAssetCache.get(oldestKey)!;
+            this.staticAssetCacheBytes -= oldest.raw.byteLength + (oldest.gzip?.byteLength ?? 0);
+            this.staticAssetCache.delete(oldestKey);
+          }
+          this.staticAssetCache.set(filePath, cached);
+          this.staticAssetCacheBytes += entryBytes;
+        }
+      }
     }
 
     const ext = extname(filePath).toLowerCase();
     const mime = MIME_TYPES[ext] || "application/octet-stream";
     const isHtml = ext === ".html";
-    const content = readFileSync(filePath);
+    const acceptEncoding = String(req.headers["accept-encoding"] || "");
+    const acceptsGzip = (() => {
+      if (!acceptEncoding) return false;
+      let explicitGzipQ: number | null = null;
+      let wildcardQ: number | null = null;
+      for (const rawPart of acceptEncoding.split(",")) {
+        const part = rawPart.trim().toLowerCase();
+        if (!part) continue;
+        const [codingRaw, ...params] = part.split(";");
+        const coding = (codingRaw || "").trim();
+        let q = 1;
+        for (const p of params) {
+          const m = /^\s*q\s*=\s*([0-9.]+)\s*$/.exec(p);
+          if (m) {
+            const parsed = Number(m[1]);
+            q = Number.isFinite(parsed) ? parsed : 0;
+          }
+        }
+        if (coding === "gzip" || coding === "x-gzip") explicitGzipQ = q;
+        else if (coding === "*") wildcardQ = q;
+      }
+      if (explicitGzipQ !== null) return explicitGzipQ > 0;
+      return wildcardQ !== null && wildcardQ > 0;
+    })();
+    const useGzip = Boolean(cached.gzip && acceptsGzip);
+    const body = useGzip ? cached.gzip! : cached.raw;
 
-    res.writeHead(200, {
+    const headers: Record<string, string | number> = {
       "Content-Type": mime,
+      "Content-Length": body.byteLength,
       "Content-Security-Policy": this.getCspHeader(),
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
       "Cache-Control": isHtml
         ? "no-store"
-        : reqPath.startsWith("/assets/")
+        : isHashedAsset
           ? "public, max-age=31536000, immutable"
           : "no-cache"
-    });
+    };
+    if (cached.gzip) {
+      headers["Vary"] = "Accept-Encoding";
+    }
+    if (useGzip) {
+      headers["Content-Encoding"] = "gzip";
+    }
+
+    res.writeHead(200, headers);
     if (method === "HEAD") {
       res.end();
     } else {
-      res.end(content);
+      res.end(body);
     }
   }
 

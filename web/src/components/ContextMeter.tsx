@@ -222,6 +222,7 @@ export function ContextMeter({
         onClose={() => setDisplay("closed")}
         preferredSide="up"
         align="end"
+        autoFocus={display === "pinned"}
         className="ctx-popover"
         role="region"
         ariaLabel={uiText("上下文窗口详情")}

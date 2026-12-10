@@ -1256,6 +1256,8 @@ export class RuntimeManager {
             return latest ? this.buildWorktreeContext(latest) : undefined;
           }
         : undefined,
+      getExternalTurnOverlap: (windowStartMs, windowEndMs) =>
+        this.collectExternalTurnOverlap(sessionKey, windowStartMs, windowEndMs),
       checkpointJournalDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
         : undefined,
@@ -1397,6 +1399,8 @@ export class RuntimeManager {
             return latest ? this.buildWorktreeContext(latest) : undefined;
           }
         : undefined,
+      getExternalTurnOverlap: (windowStartMs, windowEndMs) =>
+        this.collectExternalTurnOverlap(sessionKey, windowStartMs, windowEndMs),
       checkpointJournalDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "checkpoint-journal")
         : undefined,
@@ -1409,6 +1413,24 @@ export class RuntimeManager {
     this.sessionFileIndex.set(fileKey, sessionKey);
     await runtime.ensureStarted();
     return runtime;
+  }
+
+  private collectExternalTurnOverlap(
+    excludeSessionKey: string,
+    windowStartMs: number,
+    windowEndMs: number
+  ): { claimedFileKeys: Set<string>; activePrimaryRoots: string[] } {
+    const claimedFileKeys = new Set<string>();
+    const activePrimaryRoots: string[] = [];
+    for (const other of this.runtimes.values()) {
+      if (other.sessionKey === excludeSessionKey) continue;
+      if (!other.hasActivityOverlapping(windowStartMs, windowEndMs)) continue;
+      activePrimaryRoots.push(other.cwd);
+      for (const key of other.getDirectClaimedFileKeys(windowStartMs, windowEndMs)) {
+        claimedFileKeys.add(key);
+      }
+    }
+    return { claimedFileKeys, activePrimaryRoots };
   }
 
   private getWorktreeRuntimeState(wt: WorktreeRecord): {

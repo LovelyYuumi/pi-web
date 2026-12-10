@@ -948,7 +948,7 @@ export type WsServerMessage =
       activeStatus: "idle" | "running" | "waiting_input" }
   | { type: "task_finished"; sessionKey: string; sessionId: string; projectId: string; projectName: string;
       finishedAt: number; outcome: "completed" | "error" | "interrupted" }
-  | { type: "service_stopping"; reason: string }
+  | { type: "service_stopping"; reason: string; restarting?: boolean }
   | { type: "subagent_update"; sessionKey: string; turnId?: string; run: SubagentRunSummary }
   | {
       type: "config_updated";

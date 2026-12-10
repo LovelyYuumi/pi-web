@@ -14,6 +14,7 @@ import type {
   ExtensionDialogResponsePayload,
   ExtensionWidget,
   ImageContent,
+  ProviderQuotasPayload,
   RecalledFollowUp,
   RegisteredProject,
   SafeCommandInfo,
@@ -47,6 +48,8 @@ import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEd
 import { previewTextAttachment, searchProjectFileIndex } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
+import { FloatingPopover } from "./FloatingPopover";
+import { PrismComposerHud } from "./prism/PrismComposerHud";
 import { ActionMenu } from "./ActionMenu";
 import { Select } from "./Select";
 import { ModelControlPicker } from "./Dropdown";
@@ -163,6 +166,10 @@ interface ComposerProps {
   goalBanner?: ComponentChildren;
   sessionUserPrompts?: readonly string[];
   emptyCentered?: boolean;
+  showPrismHud?: boolean;
+  useNebulaSlider?: boolean;
+  quotas?: ProviderQuotasPayload | null;
+  onOpenUsageAnalytics?: () => void;
 }
 
 export function Composer(props: ComposerProps) {
@@ -337,7 +344,11 @@ function SessionComposer({
   goalBanner,
   scopePicker,
   sessionUserPrompts = [],
-  emptyCentered = false
+  emptyCentered = false,
+  showPrismHud = false,
+  useNebulaSlider = false,
+  quotas,
+  onOpenUsageAnalytics
 }: ComposerProps & {
   drafts: ComposerDrafts;
   skills: ReadonlySet<string>;
@@ -502,6 +513,7 @@ function SessionComposer({
   const permMenuOpen = openPermMenuKey === permMenuKey;
   const togglePermissionMenu = () => setOpenPermMenuKey(permMenuOpen ? undefined : permMenuKey);
   const permWrapRef = useRef<HTMLDivElement>(null);
+  const permPopoverRef = useRef<HTMLDivElement>(null);
   const textFileInputRef = useRef<HTMLInputElement>(null);
   const [pendingTextPreview, setPendingTextPreview] = useState<TextAttachmentPreviewResponse | null>(null);
   const [dragOverBox, setDragOverBox] = useState(false);
@@ -552,50 +564,19 @@ function SessionComposer({
     setAddMenuOpen(false);
   }, [sessionKey, disabled, provider]);
 
-  useEffect(() => {
-    if (!addMenuOpen) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (addMenuWrapRef.current && !addMenuWrapRef.current.contains(e.target as Node)) {
-        setAddMenuOpen(false);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAddMenuOpen(false);
-    };
-    document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onEsc);
-    };
-  }, [addMenuOpen]);
-
   const closePermissionMenu = () => {
     setOpenPermMenuKey(undefined);
     permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-capsule-btn")?.focus();
   };
 
   useEffect(() => {
-    if (!permMenuOpen) return;
-    if (acpProvider) {
-      const target = permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option.is-active:not(:disabled)") ??
-        permWrapRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option:not(:disabled)");
+    if (!permMenuOpen || !acpProvider) return;
+    const raf = requestAnimationFrame(() => {
+      const target = permPopoverRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option.is-active:not(:disabled)") ??
+        permPopoverRef.current?.querySelector<HTMLButtonElement>(".perm-mode-option:not(:disabled)");
       target?.focus();
-    }
-    const onDocDown = (e: MouseEvent) => {
-      if (permWrapRef.current && !permWrapRef.current.contains(e.target as Node)) {
-        setOpenPermMenuKey(undefined);
-      }
-    };
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closePermissionMenu();
-    };
-    document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onEsc);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onEsc);
-    };
+    });
+    return () => cancelAnimationFrame(raf);
   }, [permMenuOpen, acpProvider]);
 
   const effectiveCommands = useMemo(() => {
@@ -1381,7 +1362,7 @@ function SessionComposer({
         ) : null}
 
         <div
-          class={`composer-box${dragOverBox ? " is-drag-over" : ""}`}
+          class={`composer-box${dragOverBox ? " is-drag-over" : ""}${isStreaming ? " is-streaming" : ""}`}
           onDragOver={(e) => {
             if (disabled) return;
             e.preventDefault();
@@ -1590,8 +1571,16 @@ function SessionComposer({
                   <PlusIcon size={15} />
                 </button>
 
-                {addMenuOpen ? (
-                  <div class="composer-add-menu" role="menu" aria-label={uiText("添加附件或工具")}>
+                <FloatingPopover
+                  open={addMenuOpen}
+                  anchorRef={addMenuWrapRef}
+                  onClose={() => setAddMenuOpen(false)}
+                  preferredSide="up"
+                  align="start"
+                  className="composer-add-menu"
+                  role="menu"
+                  ariaLabel={uiText("添加附件或工具")}
+                >
                     {supportsImages ? (
                       <button
                         type="button"
@@ -1663,8 +1652,7 @@ function SessionComposer({
                         {draft.image ? <CheckIcon size={13} /> : null}
                       </button>
                     ) : null}
-                  </div>
-                ) : null}
+                </FloatingPopover>
               </div>
 
               {availableModels.length === 0 &&
@@ -1688,6 +1676,7 @@ function SessionComposer({
                   isStreaming={isStreaming}
                   disabled={disabled}
                   updatingContextWindow={updatingContextWindow}
+                  prismMode={useNebulaSlider}
                   direction={emptyCentered ? "down" : "up"}
                   onSelectModel={onChangeModel}
                   onSelectThinking={onChangeThinking}
@@ -1710,8 +1699,17 @@ function SessionComposer({
                     <ShieldIcon size={13} />
                     <span>{uiText(acpAutoApprove ? "自动确认" : "ACP 审批")}</span>
                   </button>
-                  {permMenuOpen ? (
-                    <div class="perm-popover" role="dialog" aria-label={uiText("ACP 会话审批")}>
+                  <FloatingPopover
+                    open={permMenuOpen}
+                    anchorRef={permWrapRef}
+                    panelRef={permPopoverRef}
+                    onClose={closePermissionMenu}
+                    preferredSide="up"
+                    align="start"
+                    className="perm-popover"
+                    role="dialog"
+                    ariaLabel={uiText("ACP 会话审批")}
+                  >
                       <div class="perm-popover-head">{uiText("{0} · ACP 会话审批", acpProvider)}</div>
                       {!acpApprovalConnected ? (
                         <div class="perm-lock-note">{uiText("重新连接后可切换 ACP 审批。")}</div>
@@ -1745,8 +1743,7 @@ function SessionComposer({
                         );
                       })}
                       <div class="perm-popover-disclaimer">{uiText("仅影响当前会话和当前 Provider，不修改全局设置，也不提供只读保护。")}</div>
-                    </div>
-                  ) : null}
+                  </FloatingPopover>
                 </div>
               ) : toolGuardSupported ? (() => {
                 const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
@@ -1804,8 +1801,17 @@ function SessionComposer({
                       ) : null}
                     </button>
 
-                    {permMenuOpen ? (
-                      <div class="perm-popover" role="dialog" aria-label={uiText("本地权限模式")}>
+                    <FloatingPopover
+                      open={permMenuOpen}
+                      anchorRef={permWrapRef}
+                      panelRef={permPopoverRef}
+                      onClose={closePermissionMenu}
+                      preferredSide="up"
+                      align="start"
+                      className="perm-popover"
+                      role="dialog"
+                      ariaLabel={uiText("本地权限模式")}
+                    >
                         <div class="perm-popover-head">
                           <span>{uiText("本地权限模式")}</span>
                           {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
@@ -1895,14 +1901,21 @@ function SessionComposer({
                         <div class="perm-popover-disclaimer">
                           {uiText("代码工具、命令与 Computer Use 统一受此三档控制；系统隐私权限仍由操作系统守护")}
                         </div>
-                      </div>
-                    ) : null}
+                    </FloatingPopover>
                   </div>
                 );
               })() : null}
             </div>
 
             <div class="composer-actions">
+              {showPrismHud ? (
+                <PrismComposerHud
+                  latestTurnMetrics={latestTurnMetrics}
+                  stats={stats}
+                  quotas={quotas}
+                  onOpenUsageAnalytics={onOpenUsageAnalytics}
+                />
+              ) : null}
               {(!emptyCentered || (stats?.contextUsage?.percent ?? 0) > 0 || (stats?.contextUsage?.tokens ?? 0) > 0) ? (
                 <ContextMeter
                   sessionKey={sessionKey}

@@ -27,6 +27,7 @@ import type {
 } from "@shared/types";
 import { LanguageSelect } from "./components/LanguageSelect";
 import { AuthGate } from "./components/AuthGate";
+import { BrandMark } from "./components/BrandMark";
 import { Composer } from "./components/Composer";
 import { ModelOnboardingStage } from "./components/ModelOnboardingStage";
 import { WelcomeGuideStage } from "./components/WelcomeGuideStage";
@@ -86,16 +87,25 @@ import {
   type TerminalSubMode
 } from "./components/TerminalPanel";
 import { TurnList } from "./components/TurnList";
+import { PrismBackdrop } from "./components/prism/PrismBackdrop";
+import { PrismEmptyDashboard } from "./components/prism/PrismEmptyDashboard";
 import { WorkbenchPane, type WorkbenchOpenRequest } from "./components/WorkbenchPane";
 import type { AnswerLink } from "./lib/answer-links";
 import {
   APPEARANCE_STORAGE_KEYS,
   type AppearancePrefs,
+  type ColorSchemePref,
+  type PaletteId,
+  type ThemeFxOptionKey,
   DEFAULT_APPEARANCE,
   applyAppearanceToDocument,
-  computeQuickThemeToggle,
   readStoredAppearance,
+  resolveActiveTheme,
   resolveColorScheme,
+  selectColorSchemePrefs,
+  selectPalettePrefs,
+  toggleQuickThemePrefs,
+  toggleThemeFxOptionPrefs,
   writeStoredAppearance
 } from "./lib/appearance";
 import { applyAppearanceProfile, isAppearanceProfileApplied, sameAppearance } from "./lib/appearance-profiles";
@@ -441,6 +451,9 @@ export function App() {
     setWorkspaceView("archive");
   }, [closeDrawer]);
   const [serviceStopped, setServiceStopped] = useState(false);
+  const [serviceReconnectMode, setServiceReconnectMode] = useState<"idle" | "restarting" | "probing">("idle");
+  const [reconnectingManual, setReconnectingManual] = useState(false);
+  const [reconnectNotice, setReconnectNotice] = useState("");
   const [staleService, setStaleService] = useState<{ detected: boolean; canRestart: boolean }>({
     detected: false,
     canRestart: false
@@ -565,6 +578,10 @@ export function App() {
   const navigationSeqRef = useRef(0);
   const unfinishedByFolder = useRef(new Map<string, string>());
   const restartingRef = useRef(false);
+  const bootBuildIdRef = useRef<string | null>(null);
+  const bootInstanceIdRef = useRef<string | null>(null);
+  const isStreamingRef = useRef(false);
+  const serviceReconnectingRef = useRef(false);
   const quotasLoadingRef = useRef(false);
   const prevStreamingRef = useRef(false);
 
@@ -910,14 +927,44 @@ export function App() {
     phoneWorkbenchShown.current = shown;
   }, [phoneLayout, workbenchOpen]);
 
+  const activeTheme = resolveActiveTheme(appearance, resolvedTheme);
+
   const toggleQuickTheme = useCallback(() => {
     setAppearance((prev) => {
-      const nextTheme = computeQuickThemeToggle(prev.theme, browserDark, macAppearance?.scheme);
-      const next: AppearancePrefs = { ...prev, theme: nextTheme };
+      const next = toggleQuickThemePrefs(prev, browserDark, macAppearance?.scheme);
       writeStoredAppearance(next);
       return next;
     });
   }, [browserDark, macAppearance?.scheme]);
+
+  const handleSelectPalette = useCallback((palette: PaletteId) => {
+    setAppearance((prev) => {
+      const currentResolved = resolveColorScheme(prev.theme, browserDark, macAppearance?.scheme);
+      const next = selectPalettePrefs(prev, currentResolved, palette);
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, [browserDark, macAppearance?.scheme]);
+
+  const handleSelectColorScheme = useCallback((theme: ColorSchemePref) => {
+    setAppearance((prev) => {
+      const next = selectColorSchemePrefs(prev, theme, browserDark, macAppearance?.scheme);
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, [browserDark, macAppearance?.scheme]);
+
+  const handleTogglePrismOption = useCallback((key: ThemeFxOptionKey, value: boolean) => {
+    setAppearance((prev) => {
+      const next = toggleThemeFxOptionPrefs(prev, key, value);
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, []);
+
+  const togglePrismSnow = useCallback(() => {
+    handleTogglePrismOption("prismSnow", !activeTheme.fx.prismSnow);
+  }, [handleTogglePrismOption, activeTheme.fx.prismSnow]);
 
   // Global keyboard shortcuts (Cmd+B sidebar, Opt+Cmd+B / Cmd+\ workbench, Cmd+J / Ctrl+` terminal, Cmd+K search, Opt+Cmd+N new, Cmd+, settings, Opt+Cmd+T theme, Cmd+/ shortcuts)
   useLayoutEffect(() => {
@@ -1195,6 +1242,14 @@ export function App() {
           const ex = await exchangeAuthCode(authCode);
           if (cancelled) return;
           setAuthState("authenticated");
+          void checkAuthSession()
+            .then((st) => {
+              if (!cancelled) {
+                if (st.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = st.buildId;
+                if (st.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = st.instanceId;
+              }
+            })
+            .catch(() => {});
           if (route.view === "config") {
             void fetchModelConfig(false)
               .then((cfg) => {
@@ -1206,8 +1261,10 @@ export function App() {
           return;
         } catch (err) {
           if (cancelled) return;
-          const existing = await checkAuthSession().catch(() => ({ authenticated: false }));
+          const existing = await checkAuthSession().catch(() => ({ authenticated: false, buildId: undefined, instanceId: undefined }));
           if (existing.authenticated) {
+            if (existing.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = existing.buildId;
+            if (existing.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = existing.instanceId;
             setAuthState("authenticated");
             if (route.view === "config") {
               void fetchModelConfig(false)
@@ -1230,28 +1287,59 @@ export function App() {
         syncLocationRoute(route, "replace");
       }
 
-      try {
-        const status = await checkAuthSession();
-        if (cancelled) return;
-        setStaleService({
-          detected: Boolean(status.staleBuild),
-          canRestart: Boolean(status.canRestart)
-        });
-        if (status.authenticated) {
-          setAuthState("authenticated");
-          if (route.view === "config") {
-            void fetchModelConfig(false)
-              .then((cfg) => {
-                if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
-              })
-              .catch(() => {});
+      // If the user reloads while the daemon is mid-restart, retry auth probe briefly before showing a stopped screen.
+      // Keep workspace loading outside the auth-retry catch so a missing project folder never loops reloads.
+      const bootDeadline = Date.now() + 6_000;
+      let bootStatus: Awaited<ReturnType<typeof checkAuthSession>> | null = null;
+      while (!cancelled) {
+        try {
+          const status = await checkAuthSession(AbortSignal.timeout(2_000));
+          if (cancelled) return;
+          if (status.stopping && Date.now() < bootDeadline) {
+            await new Promise((resolve) => window.setTimeout(resolve, 450));
+            continue;
           }
-          await loadWorkspace(targetProjId, targetSessionId);
-        } else {
-          setAuthState("unauthenticated");
+          bootStatus = status;
+          break;
+        } catch {
+          if (cancelled) return;
+          if (Date.now() >= bootDeadline) {
+            setAuthState("authenticated");
+            setServiceStopped(true);
+            return;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 450));
         }
-      } catch {
-        if (!cancelled) setAuthState("unauthenticated");
+      }
+      if (cancelled || !bootStatus) return;
+
+      if (bootStatus.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = bootStatus.buildId;
+      if (bootStatus.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = bootStatus.instanceId;
+      setStaleService({
+        detected: Boolean(bootStatus.staleBuild),
+        canRestart: Boolean(bootStatus.canRestart)
+      });
+      if (!bootStatus.authenticated) {
+        setAuthState("unauthenticated");
+        return;
+      }
+      setAuthState("authenticated");
+      if (route.view === "config") {
+        void fetchModelConfig(false)
+          .then((cfg) => {
+            if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
+          })
+          .catch(() => {});
+      }
+      try {
+        await loadWorkspace(targetProjId, targetSessionId);
+      } catch (err) {
+        if (!cancelled) {
+          pushToast(
+            err instanceof Error ? serverText(err.message) : uiText("打开项目或恢复会话失败，请检查项目目录后重试。"),
+            "error"
+          );
+        }
       }
     };
     void bootstrap();
@@ -1261,19 +1349,23 @@ export function App() {
   }, [loadWorkspace]);
 
   useEffect(() => {
+    serviceReconnectingRef.current = serviceReconnectMode !== "idle";
+  }, [serviceReconnectMode]);
+
+  useEffect(() => {
     setApiErrorListeners({
       onRouteNotFound: () => {
         setStaleService((prev) => ({ detected: true, canRestart: prev.canRestart }));
       },
       onUnauthorized: () => {
-        if (restartingRef.current || serviceStopped) return;
+        if (restartingRef.current || serviceReconnectingRef.current || serviceStopped) return;
         void checkAuthSession()
           .then((st) => {
             setStaleService({
               detected: Boolean(st.staleBuild),
               canRestart: Boolean(st.canRestart)
             });
-            if (!st.authenticated && !restartingRef.current) {
+            if (!st.authenticated && !restartingRef.current && !serviceReconnectingRef.current) {
               setAuthError(uiText("本地后台服务已重启或会话已失效，请在终端运行 piw 或输入新配对码重新连接。"));
               setAuthState("unauthenticated");
             }
@@ -1285,11 +1377,21 @@ export function App() {
   }, [serviceStopped]);
 
   useEffect(() => {
-    if (authState !== "authenticated" || serviceStopped) return;
+    if (authState !== "authenticated" || serviceStopped || serviceReconnectMode !== "idle") return;
     const onFocus = () => {
-      if (restartingRef.current) return;
-      void checkAuthSession()
+      if (restartingRef.current || serviceReconnectingRef.current) return;
+      void checkAuthSession(AbortSignal.timeout(2_000))
         .then((st) => {
+          if (
+            st.authenticated &&
+            st.buildId &&
+            bootBuildIdRef.current &&
+            st.buildId !== bootBuildIdRef.current &&
+            !isStreamingRef.current
+          ) {
+            window.location.reload();
+            return;
+          }
           setStaleService({
             detected: Boolean(st.staleBuild),
             canRestart: Boolean(st.canRestart)
@@ -1299,7 +1401,99 @@ export function App() {
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [authState, serviceStopped]);
+  }, [authState, serviceStopped, serviceReconnectMode]);
+
+  // Automatic reconnect & reload when the daemon restarts (CLI `piw restart`, rebuild, or another tab).
+  useEffect(() => {
+    if (serviceReconnectMode === "idle") return;
+    let cancelled = false;
+    const startedAt = Date.now();
+    const graceMs = serviceReconnectMode === "restarting" ? 25_000 : 5_000;
+    const deadline = startedAt + graceMs;
+    const oldInstanceId = bootInstanceIdRef.current;
+
+    const run = async () => {
+      // Brief pause so we don't hit the old daemon while it is still tearing down its socket.
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      while (!cancelled && Date.now() < deadline) {
+        try {
+          const st = await checkAuthSession(AbortSignal.timeout(2_000));
+          if (cancelled) return;
+          // Ignore responses from the old daemon while it is still draining Pi RPCs (up to 3s+).
+          const isOldOrStopping =
+            Boolean(st.stopping) ||
+            (Boolean(oldInstanceId) && Boolean(st.instanceId) && st.instanceId === oldInstanceId);
+          if (isOldOrStopping) {
+            await new Promise((resolve) => window.setTimeout(resolve, 600));
+            continue;
+          }
+          if (st.authenticated) {
+            window.location.reload();
+            return;
+          }
+          // Confirmed response from a new non-stopping daemon that does not recognize our cookie.
+          setServiceReconnectMode("idle");
+          setAuthError(uiText("本地后台服务已重启，请重新配对以继续访问。"));
+          setAuthState("unauthenticated");
+          return;
+        } catch {
+          // Daemon not accepting connections yet; keep polling until deadline.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 600));
+      }
+      if (!cancelled) {
+        setServiceReconnectMode("idle");
+        setServiceStopped(true);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [serviceReconnectMode]);
+
+  // Even on the stopped screen, gently watch for the daemon to come back and auto-reload this tab.
+  useEffect(() => {
+    if (!serviceStopped) return;
+    let cancelled = false;
+    let probing = false;
+
+    const probe = async () => {
+      if (cancelled || probing) return;
+      probing = true;
+      try {
+        const st = await checkAuthSession(AbortSignal.timeout(2_000));
+        if (cancelled || st.stopping) return;
+        if (st.authenticated) {
+          window.location.reload();
+          return;
+        }
+        setServiceStopped(false);
+        setAuthState("unauthenticated");
+      } catch {
+        // Still stopped; wait for next probe.
+      } finally {
+        probing = false;
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void probe();
+      }
+    }, 3_000);
+    const onWake = () => {
+      if (document.visibilityState === "visible") void probe();
+    };
+    window.addEventListener("focus", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [serviceStopped]);
 
   useEffect(() => {
     if (authState !== "authenticated" || serviceStopped) return;
@@ -1314,6 +1508,7 @@ export function App() {
 
   useEffect(() => {
     const isNowStreaming = Boolean(snapshot?.isStreaming);
+    isStreamingRef.current = isNowStreaming;
     if (prevStreamingRef.current && !isNowStreaming && authState === "authenticated") {
       void refreshQuotas(false);
     }
@@ -1418,16 +1613,51 @@ export function App() {
         setConnectionState(st);
         if (st === "connected" && reconnecting) {
           reconnecting = false;
+          void checkAuthSession(AbortSignal.timeout(2_000))
+            .then((authStatus) => {
+              if (
+                authStatus.authenticated &&
+                authStatus.buildId &&
+                bootBuildIdRef.current &&
+                authStatus.buildId !== bootBuildIdRef.current &&
+                !isStreamingRef.current
+              ) {
+                window.location.reload();
+                return;
+              }
+              setStaleService({
+                detected: Boolean(authStatus.staleBuild),
+                canRestart: Boolean(authStatus.canRestart)
+              });
+            })
+            .catch(() => {});
           void refreshAllProjectsAndSessions();
           if (viewedArchiveProjectRef.current) setArchiveRefreshSeq((n) => n + 1);
         } else if (st === "disconnected") {
           reconnecting = true;
-          if (restartingRef.current || checkingSession || wsSessionKey === "__global__") return;
+          if (restartingRef.current || serviceReconnectingRef.current || checkingSession || wsSessionKey === "__global__") return;
           checkingSession = true;
           // The socket cannot reconnect if another tab removed the viewed chat.
           const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]);
-          void fetchSessionSnapshot(wsSessionKey, signal).catch((error: unknown) => {
-            if (!restartingRef.current && !connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
+          void fetchSessionSnapshot(wsSessionKey, signal).catch(async (error: unknown) => {
+            if (!restartingRef.current && !serviceReconnectingRef.current && !connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
+              // If the daemon restarted while this tab missed `service_stopping`, runtime keys reset
+              // while the saved JSONL session still exists — reload instead of replacing it with a draft.
+              const authStatus = await checkAuthSession(AbortSignal.timeout(2_000)).catch(() => null);
+              if (
+                authStatus &&
+                (authStatus.stopping ||
+                  (authStatus.instanceId &&
+                    bootInstanceIdRef.current &&
+                    authStatus.instanceId !== bootInstanceIdRef.current))
+              ) {
+                if (authStatus.stopping) {
+                  setServiceReconnectMode("restarting");
+                } else if (authStatus.authenticated) {
+                  window.location.reload();
+                }
+                return;
+              }
               disconnect();
               leaveRemovedSession(wsSessionKey, currentProjectId);
             }
@@ -1441,8 +1671,11 @@ export function App() {
         if (msg.type === "service_stopping") {
           setConnectionState("disconnected");
           if (restartingRef.current) return;
-          setServiceStopped(true);
-          pushToast(msg.reason, "warning");
+          // Give daemon restarts (CLI `piw restart`, rebuild, or restart from another tab) a grace
+          // window to auto-reconnect and reload before showing the stopped card.
+          setServiceReconnectMode((prev) =>
+            prev === "restarting" ? "restarting" : msg.restarting ? "restarting" : "probing"
+          );
           return;
         }
         if (msg.type === "session_closed") {
@@ -2719,12 +2952,46 @@ export function App() {
   }
 
   if (serviceStopped) {
+    const handleManualReconnect = async () => {
+      if (reconnectingManual) return;
+      setReconnectingManual(true);
+      setReconnectNotice("");
+      try {
+        const st = await checkAuthSession(AbortSignal.timeout(2_500));
+        if (st.authenticated) {
+          window.location.reload();
+          return;
+        }
+        setServiceStopped(false);
+        setAuthState("unauthenticated");
+      } catch {
+        setReconnectNotice(uiText("暂未检测到本地 Pi Studio 服务，请在终端运行 piw。"));
+      } finally {
+        setReconnectingManual(false);
+      }
+    };
     return (
       <main class="auth-gate">
         <section class="auth-card">
           <h1>{uiText("Pi Studio 本地服务已停止")}</h1>
-          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>{uiText("已保存的会话历史仍在 Pi 原生目录中保留。需要继续工作时，请在任意项目目录重新运行 ")}<code>piw</code>。
+          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>
+            {uiText("已保存的会话历史仍在 Pi 原生目录中保留。在任意项目目录重新运行 ")}<code>piw</code>{uiText(" 后，当前页面会自动重连并恢复会话。")}
           </p>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "6px" }}>
+            <button
+              type="button"
+              class="btn-primary"
+              disabled={reconnectingManual}
+              onClick={() => void handleManualReconnect()}
+            >
+              {reconnectingManual ? uiText("正在重连…") : uiText("立即重连")}
+            </button>
+          </div>
+          {reconnectNotice ? (
+            <p role="status" style={{ margin: "4px 0 0", color: "var(--warn)", fontSize: "13px" }}>
+              {reconnectNotice}
+            </p>
+          ) : null}
         </section>
       </main>
     );
@@ -2810,7 +3077,7 @@ export function App() {
     return (
       <main class="auth-gate">
         <section class="auth-card">
-          <div class="brand-title auth-brand"><img class="brand-mark" src="/favicon.svg" alt="" />Pi Studio</div>
+          <div class="brand-title auth-brand"><BrandMark size={26} />Pi Studio</div>
           <LanguageSelect />
           <h1>{uiText("打开第一个项目")}</h1>
           <p>{uiText("选择一个本地目录，Pi 会在该目录中读取文件、运行命令并与你对话。")}</p>
@@ -2894,6 +3161,13 @@ export function App() {
 
   return (
     <div ref={shellRef} class={shellClasses} style={{ "--wb-width": `${workbenchWidth}px` }}>
+      {activeTheme.capabilities.backdrop ? (
+        <PrismBackdrop
+          showMatrix={activeTheme.fx.prismMatrix}
+          showSnow={activeTheme.fx.prismSnow}
+          onToggleSnow={togglePrismSnow}
+        />
+      ) : null}
       <Sidebar
         drawer={sidebarIsDrawer}
         open={sidebarOpen}
@@ -2927,6 +3201,11 @@ export function App() {
         onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
         pageFullscreen={pageFullscreen}
         onToggleFullscreen={toggleFullscreen}
+        appearance={appearance}
+        resolvedTheme={resolvedTheme}
+        onSelectPalette={handleSelectPalette}
+        onSelectColorScheme={handleSelectColorScheme}
+        onTogglePrismOption={handleTogglePrismOption}
         versionControl={<StudioVersion onUpdateAvailable={notifyStudioUpdate} onInstall={handleInstallStudioUpdate} />}
         onOpenAutomations={openScheduledTasks}
         automationsOpen={automationsOpen}
@@ -3025,7 +3304,6 @@ export function App() {
           connectionState={connectionState}
           sidebarCollapsed={!sidebarOpen}
           workbenchOpen={workbenchOpen}
-          resolvedTheme={resolvedTheme}
           quotas={quotas}
           quotasLoading={quotasLoading}
           onEnsureFreshQuotas={ensureFreshQuotas}
@@ -3035,7 +3313,6 @@ export function App() {
           onToggleSidebar={() => setSidebarOpen((open) => !open)}
           onToggleWorkbench={toggleWorkbench}
           overviewSlot={overviewSlot}
-          onToggleTheme={toggleQuickTheme}
           onRenameSession={async (name) => {
             try {
               await renameSession(snapshot.sessionKey, name);
@@ -3066,7 +3343,21 @@ export function App() {
           }}
         />
 
-        {staleService.detected ? (
+        {serviceReconnectMode !== "idle" ? (
+          <div class="top-notice warn" role="status">
+            <span class="top-notice-content">
+              <AlertIcon />
+              <span>{uiText("本地 Pi Studio 服务正在重启，恢复连接后将自动刷新当前页面…")}</span>
+            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+              <button
+                type="button"
+                class="btn-secondary"
+                onClick={() => window.location.reload()}
+              >{uiText("刷新页面")}</button>
+            </div>
+          </div>
+        ) : staleService.detected ? (
           <div class="top-notice warn" role="status">
             <span class="top-notice-content">
               <AlertIcon />
@@ -3256,7 +3547,21 @@ export function App() {
               onOpenFullProviders={() => openConfigPanel("providers")}
               onNotify={pushToast}
             />
-          ) : undefined}
+          ) : activeTheme.capabilities.emptyDashboard && activeTheme.fx.prismDashboard ? (() => {
+            const [heroBefore = "", heroAfter = ""] = uiText("在 {0} 中，想做点什么？", "\u0000").split("\u0000");
+            return (
+              <section class="empty-hero" aria-labelledby="workspace-title">
+                <h1 id="workspace-title" class="empty-hero-title">
+                  {heroBefore}
+                  <span class="empty-hero-project" data-tooltip={snapshot.cwd}>
+                    {snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
+                  </span>
+                  {heroAfter}
+                </h1>
+                <PrismEmptyDashboard onOpenUsageAnalytics={() => openConfigPanel("usage")} />
+              </section>
+            );
+          })() : undefined}
           cancellingSubagentId={cancellingSubagentId}
           onOpenFile={openFileInWorkbench}
           onOpenTurnDiff={openTurnDiffInWorkbench}
@@ -3316,6 +3621,10 @@ export function App() {
           pendingDialogs={snapshot.pendingDialogs}
           externalDraftInjection={externalDraft}
           sessionUserPrompts={sessionUserPrompts}
+          showPrismHud={activeTheme.capabilities.composerHud}
+          useNebulaSlider={activeTheme.capabilities.nebulaSlider}
+          quotas={quotas}
+          onOpenUsageAnalytics={() => openConfigPanel("usage")}
           planBanner={
             planState?.active ? (
               <PlanBanner

@@ -130,3 +130,32 @@ dialog.session-library-dialog {
   border: 1px solid var(--line);
   box-shadow: var(--elev-1);
 }
+
+/* Unified Top-Layer Floating Popover (escapes backdrop-filter & overflow traps) */
+.floating-popover-layer {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  margin: 0;
+  transform: none;
+  z-index: 1200;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.floating-popover-layer.picker-popover {
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.floating-popover-layer.quota-popover {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.floating-popover-layer.ctx-popover::after {
+  display: none;
+}

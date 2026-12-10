@@ -16,6 +16,7 @@ import "./styles/shell.css";
 import "./styles/conversation.css";
 import "./styles/workbench.css";
 import "./styles/overlays-v3.css";
+import "./styles/obsidian-prism.css";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { App } from "./App";
 

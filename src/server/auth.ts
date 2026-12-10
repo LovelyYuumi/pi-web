@@ -1,10 +1,31 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { writeAtomicSecure } from "./state-files.js";
 
 export interface BrowserSession {
   sessionId: string;
   csrfToken: string;
   createdAt: number;
   lastSeenAt: number;
+}
+
+interface PersistedBrowserSession {
+  sessionIdHash: string;
+  csrfToken: string;
+  createdAt: number;
+  lastSeenAt: number;
+}
+
+function hashSessionId(sessionId: string): string {
+  return createHash("sha256").update(sessionId, "utf8").digest("hex");
+}
+
+export interface AuthManagerOptions {
+  controlToken?: string;
+  /** Optional mode-0600 file path to preserve authenticated loopback browser sessions across daemon restarts. */
+  sessionsFilePath?: string;
+  /** Idle TTL for persisted browser sessions (default: 7 days). */
+  sessionTtlMs?: number;
 }
 
 interface PendingHandoff {
@@ -15,6 +36,9 @@ interface PendingHandoff {
 }
 
 const HANDOFF_TTL_MS = 60_000;
+const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TOUCH_PERSIST_INTERVAL_MS = 5 * 60 * 1000;
+const MAX_PERSISTED_SESSIONS = 32;
 const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 function safeEqualText(a: string, b: string): boolean {
@@ -37,16 +61,27 @@ function generatePairingCode(): string {
  * Local authentication manager:
  * - High-entropy `controlToken` for CLI <-> daemon `/internal/*` calls
  * - Single-use 60s `handoffCode` + human-readable `pairingCode`
- * - In-memory `HttpOnly; SameSite=Strict` browser sessions + per-session CSRF token
+ * - `HttpOnly; SameSite=Strict` browser sessions + per-session CSRF token,
+ *   optionally persisted in mode-0600 state dir so daemon restarts keep open tabs connected
  */
 export class AuthManager {
   readonly controlToken: string;
+  private readonly sessionsFilePath?: string;
+  private readonly sessionTtlMs: number;
   private handoffs = new Map<string, PendingHandoff>();
   private pairingIndex = new Map<string, string>();
-  private sessions = new Map<string, BrowserSession>();
+  private sessions = new Map<string, PersistedBrowserSession>();
+  private lastPersistedTouchAt = new Map<string, number>();
 
-  constructor(controlToken?: string) {
-    this.controlToken = controlToken || randomBytes(32).toString("hex");
+  constructor(controlTokenOrOptions?: string | AuthManagerOptions) {
+    const opts: AuthManagerOptions =
+      typeof controlTokenOrOptions === "string"
+        ? { controlToken: controlTokenOrOptions }
+        : controlTokenOrOptions ?? {};
+    this.controlToken = opts.controlToken || randomBytes(32).toString("hex");
+    this.sessionsFilePath = opts.sessionsFilePath;
+    this.sessionTtlMs = Math.max(60_000, opts.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS);
+    this.loadPersistedSessions();
   }
 
   verifyControlToken(candidate: string | undefined): boolean {
@@ -111,24 +146,51 @@ export class AuthManager {
     this.pairingIndex.delete(match.pairingCode);
 
     const sessionId = randomBytes(24).toString("base64url");
+    const sessionIdHash = hashSessionId(sessionId);
     const csrfToken = randomBytes(24).toString("base64url");
     const now = Date.now();
+    const persisted: PersistedBrowserSession = {
+      sessionIdHash,
+      csrfToken,
+      createdAt: now,
+      lastSeenAt: now
+    };
+    this.sessions.set(sessionIdHash, persisted);
+    this.lastPersistedTouchAt.set(sessionIdHash, now);
+    this.pruneAndPersistSessions(now);
     const session: BrowserSession = {
       sessionId,
       csrfToken,
       createdAt: now,
       lastSeenAt: now
     };
-    this.sessions.set(sessionId, session);
     return { session, projectId: match.projectId };
   }
 
   getBrowserSession(sessionId: string | undefined): BrowserSession | null {
     if (!sessionId) return null;
-    const found = this.sessions.get(sessionId);
+    const sessionIdHash = hashSessionId(sessionId);
+    const found = this.sessions.get(sessionIdHash);
     if (!found) return null;
-    found.lastSeenAt = Date.now();
-    return found;
+    const now = Date.now();
+    if (now - found.lastSeenAt > this.sessionTtlMs) {
+      this.sessions.delete(sessionIdHash);
+      this.lastPersistedTouchAt.delete(sessionIdHash);
+      this.pruneAndPersistSessions(now);
+      return null;
+    }
+    found.lastSeenAt = now;
+    const lastSaved = this.lastPersistedTouchAt.get(sessionIdHash) ?? 0;
+    if (this.sessionsFilePath && now - lastSaved >= SESSION_TOUCH_PERSIST_INTERVAL_MS) {
+      this.lastPersistedTouchAt.set(sessionIdHash, now);
+      this.pruneAndPersistSessions(now);
+    }
+    return {
+      sessionId,
+      csrfToken: found.csrfToken,
+      createdAt: found.createdAt,
+      lastSeenAt: found.lastSeenAt
+    };
   }
 
   verifyCsrf(session: BrowserSession, headerToken: string | undefined): boolean {
@@ -136,10 +198,114 @@ export class AuthManager {
     return safeEqualText(headerToken, session.csrfToken);
   }
 
-  revokeAllSessions(): void {
+  flushPersistedSessions(): void {
+    if (!this.sessionsFilePath || this.sessions.size === 0) return;
+    const now = Date.now();
+    let dirty = false;
+    for (const [hash, rec] of this.sessions.entries()) {
+      const saved = this.lastPersistedTouchAt.get(hash) ?? 0;
+      if (rec.lastSeenAt > saved) {
+        dirty = true;
+        this.lastPersistedTouchAt.set(hash, rec.lastSeenAt);
+      }
+    }
+    if (dirty) {
+      this.pruneAndPersistSessions(now);
+    }
+  }
+
+  revokeAllSessions(options?: { keepPersisted?: boolean }): void {
     this.sessions.clear();
+    this.lastPersistedTouchAt.clear();
     this.handoffs.clear();
     this.pairingIndex.clear();
+    if (!options?.keepPersisted && this.sessionsFilePath) {
+      rmSync(this.sessionsFilePath, { force: true });
+    }
+  }
+
+  private readPersistedSessionsFromDisk(now = Date.now()): {
+    records: PersistedBrowserSession[];
+    droppedExpired: boolean;
+  } {
+    const records: PersistedBrowserSession[] = [];
+    let droppedExpired = false;
+    if (!this.sessionsFilePath || !existsSync(this.sessionsFilePath)) {
+      return { records, droppedExpired };
+    }
+    try {
+      const raw = readFileSync(this.sessionsFilePath, "utf8");
+      const parsed = JSON.parse(raw) as { sessions?: unknown };
+      if (!parsed || !Array.isArray(parsed.sessions)) return { records, droppedExpired };
+      for (const item of parsed.sessions) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as Partial<PersistedBrowserSession>;
+        if (
+          typeof rec.sessionIdHash !== "string" ||
+          !/^[0-9a-f]{64}$/i.test(rec.sessionIdHash) ||
+          typeof rec.csrfToken !== "string" ||
+          rec.csrfToken.length < 16 ||
+          typeof rec.createdAt !== "number" ||
+          typeof rec.lastSeenAt !== "number"
+        ) {
+          continue;
+        }
+        if (now - rec.lastSeenAt > this.sessionTtlMs) {
+          droppedExpired = true;
+          continue;
+        }
+        records.push({
+          sessionIdHash: rec.sessionIdHash.toLowerCase(),
+          csrfToken: rec.csrfToken,
+          createdAt: rec.createdAt,
+          lastSeenAt: rec.lastSeenAt
+        });
+      }
+    } catch {
+      // Ignore unreadable or corrupted session store; user can re-pair via piw.
+    }
+    return { records, droppedExpired };
+  }
+
+  private loadPersistedSessions(): void {
+    const now = Date.now();
+    const { records, droppedExpired } = this.readPersistedSessionsFromDisk(now);
+    for (const rec of records) {
+      this.sessions.set(rec.sessionIdHash, rec);
+      this.lastPersistedTouchAt.set(rec.sessionIdHash, rec.lastSeenAt);
+    }
+    if (droppedExpired || this.sessions.size > MAX_PERSISTED_SESSIONS) {
+      this.pruneAndPersistSessions(now);
+    }
+  }
+
+  private pruneAndPersistSessions(now = Date.now()): void {
+    for (const [hash, rec] of this.sessions.entries()) {
+      if (now - rec.lastSeenAt > this.sessionTtlMs) {
+        this.sessions.delete(hash);
+        this.lastPersistedTouchAt.delete(hash);
+      }
+    }
+    if (this.sessions.size > MAX_PERSISTED_SESSIONS) {
+      const sorted = Array.from(this.sessions.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+      const keep = new Set(sorted.slice(0, MAX_PERSISTED_SESSIONS).map((s) => s.sessionIdHash));
+      for (const hash of Array.from(this.sessions.keys())) {
+        if (!keep.has(hash)) {
+          this.sessions.delete(hash);
+          this.lastPersistedTouchAt.delete(hash);
+        }
+      }
+    }
+    if (!this.sessionsFilePath) return;
+    try {
+      const payload = {
+        version: 1,
+        sessions: Array.from(this.sessions.values())
+      };
+      writeAtomicSecure(this.sessionsFilePath, JSON.stringify(payload, null, 2) + "\n", { mode: 0o600 });
+    } catch {
+      // Best-effort persistence; in-memory sessions still work.
+    }
   }
 
   private pruneExpiredHandoffs(): void {

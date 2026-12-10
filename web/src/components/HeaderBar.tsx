@@ -11,17 +11,16 @@ import {
   FileTextIcon,
   FolderIcon,
   GitBranchIcon,
-  MoonIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
   SearchIcon,
   ServerIcon,
   SidebarIcon,
-  SparklesIcon,
-  SunIcon
+  SparklesIcon
 } from "./Icons";
 import { QuotaPopover } from "./QuotaPopover";
+import { FloatingPopover } from "./FloatingPopover";
 
 export type { ColorSchemePref };
 
@@ -32,7 +31,6 @@ interface HeaderBarProps {
   connectionState: "connecting" | "connected" | "disconnected";
   sidebarCollapsed: boolean;
   workbenchOpen: boolean;
-  resolvedTheme: "light" | "dark";
   quotas: ProviderQuotasPayload | null;
   quotasLoading: boolean;
   overviewSlot?: ComponentChildren;
@@ -42,7 +40,6 @@ interface HeaderBarProps {
   onOpenUsageAnalytics?: () => void;
   onToggleSidebar: () => void;
   onToggleWorkbench: () => void;
-  onToggleTheme: () => void;
   onRenameSession: (name: string) => Promise<void>;
   onOpenServiceDialog: () => void;
   onOpenCommandPalette?: () => void;
@@ -59,7 +56,7 @@ interface HeaderBarProps {
  *   1. Conditional sidebar toggle (visible when sidebar is collapsed or viewport <= 1100px)
  *   2. Breadcrumb: folder icon + project / session title (+ compact status dot when active/error)
  *   3. Status + Quota meter button (opens Quota & Service popover)
- *   4. Overflow menu (`⋯`): command palette, session tree, export, theme toggle, local service
+ *   4. Overflow menu (`⋯`): command palette, session tree, export, local service
  *   5. Divider + Workbench icon toggle
  */
 export function HeaderBar({
@@ -69,7 +66,6 @@ export function HeaderBar({
   connectionState,
   sidebarCollapsed,
   workbenchOpen,
-  resolvedTheme,
   quotas,
   quotasLoading,
   overviewSlot,
@@ -79,7 +75,6 @@ export function HeaderBar({
   onOpenUsageAnalytics,
   onToggleSidebar,
   onToggleWorkbench,
-  onToggleTheme,
   onRenameSession,
   onOpenServiceDialog,
   onOpenCommandPalette,
@@ -97,6 +92,7 @@ export function HeaderBar({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const cancelEditRef = useRef(false);
   const moreWrapRef = useRef<HTMLDivElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const closeMoreMenu = useCallback(() => setMoreMenuOpen(false), []);
 
@@ -127,7 +123,7 @@ export function HeaderBar({
     }
   }, [editingName]);
 
-  useMenuNavigation(moreMenuOpen, closeMoreMenu, moreWrapRef, moreTriggerRef);
+  useMenuNavigation(moreMenuOpen, closeMoreMenu, moreMenuRef, moreTriggerRef);
 
   const commitName = async (value: string) => {
     const cancelled = cancelEditRef.current;
@@ -171,7 +167,6 @@ export function HeaderBar({
 
   const sidebarKeyHint = formatShortcutHint("toggle_sidebar");
   const workbenchKeyHint = formatShortcutHint("toggle_workbench");
-  const themeKeyHint = formatShortcutHint("toggle_theme");
   const paletteKeyHint = formatShortcutHint("command_palette");
   const displaySessionTitle = snapshot.sessionName || fallbackSessionTitle || uiText("新会话");
   const sessionTitleTooltip = snapshot.sessionId
@@ -293,8 +288,18 @@ export function HeaderBar({
             <MoreHorizontalIcon size={16} />
           </button>
 
-          {moreMenuOpen ? (
-            <div class="header-more-menu" role="menu" aria-label={uiText("会话与工具菜单")}>
+          <FloatingPopover
+            open={moreMenuOpen}
+            anchorRef={moreTriggerRef}
+            panelRef={moreMenuRef}
+            onClose={closeMoreMenu}
+            preferredSide="down"
+            align="end"
+            className="header-more-menu"
+            role="menu"
+            ariaLabel={uiText("会话与工具菜单")}
+            manageDismiss={false}
+          >
               {onOpenCommandPalette ? (
                 <button
                   type="button"
@@ -417,28 +422,13 @@ export function HeaderBar({
                 class="header-menu-item"
                 onClick={() => {
                   setMoreMenuOpen(false);
-                  onToggleTheme();
-                }}
-              >
-                {resolvedTheme === "dark" ? <SunIcon size={14} /> : <MoonIcon size={14} />}
-                <span>{resolvedTheme === "dark" ? uiText("切换到浅色模式") : uiText("切换到深色模式")}</span>
-                <kbd class="ui-kbd">{themeKeyHint}</kbd>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                class="header-menu-item"
-                onClick={() => {
-                  setMoreMenuOpen(false);
                   onOpenServiceDialog();
                 }}
               >
                 <ServerIcon size={14} />
                 <span>{uiText("本地服务与更新")}</span>
               </button>
-            </div>
-          ) : null}
+          </FloatingPopover>
         </div>
 
         {overviewSlot}

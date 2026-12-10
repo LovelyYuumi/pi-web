@@ -14,7 +14,7 @@ import {
 import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
-import { flushSync, memo } from "preact/compat";
+import { createPortal, flushSync, memo } from "preact/compat";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { subagentStatusLabel } from "./SubagentRuns";
 import type {
@@ -4391,7 +4391,7 @@ export function WorkbenchPane({
         const allIds = dynamicTabs.map((t) => t.id);
         const canCloseAll = dynamicTabs.length > 1 || dynamicTabs[0]?.kind !== "files";
 
-        return (
+        return typeof document !== "undefined" ? createPortal(
           <div
             ref={tabContextMenuRef}
             class="wb-tab-context-menu"
@@ -4463,8 +4463,9 @@ export function WorkbenchPane({
             >
               <span>{uiText("关闭全部标签")}</span>
             </button>
-          </div>
-        );
+          </div>,
+          document.body
+        ) : null;
       })() : null}
     </aside>
   );

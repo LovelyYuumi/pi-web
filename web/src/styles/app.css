@@ -2466,12 +2466,13 @@ textarea.clean-input:focus-visible {
 .turn-markdown strong,
 .turn-markdown b {
   font-weight: var(--weight-semibold);
-  color: var(--text-ink);
+  color: var(--prose-strong);
 }
 
 .turn-markdown :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 1.2em 0.4em;
   font-weight: var(--weight-semibold);
+  color: var(--prose-heading);
   line-height: 1.4;
   letter-spacing: normal;
   text-wrap: balance;
@@ -2525,7 +2526,7 @@ textarea.clean-input:focus-visible {
 .turn-markdown li :is(ul, ol) { margin-block: var(--space-1); }
 
 .turn-markdown li::marker {
-  color: var(--text-muted);
+  color: var(--prose-marker);
 }
 
 .turn-markdown li > .md-li-body > :first-child {
@@ -2560,10 +2561,13 @@ textarea.clean-input:focus-visible {
 
 .turn-markdown .md-inline-code {
   font-family: var(--font-mono);
-  font-size: var(--custom-code-size, 0.9em);
+  font-size: var(--custom-code-size, 0.88em);
   font-weight: var(--weight-regular);
-  color: color-mix(in oklab, var(--text-ink) 75%, var(--accent) 25%);
-  padding-inline: 0.14em;
+  color: var(--prose-code-ink);
+  background: var(--prose-code-bg);
+  border: 1px solid var(--prose-code-border);
+  border-radius: 5px;
+  padding: 0.06em 0.34em;
 }
 
 .turn-markdown :is(th, td) .md-inline-code {
@@ -3494,7 +3498,7 @@ textarea.clean-input:focus-visible {
 }
 
 .picker-popover-unified {
-  width: min(372px, calc(100dvw - 24px));
+  width: min(388px, calc(100dvw - 24px));
 }
 
 .picker-popover-compact {
@@ -3534,29 +3538,20 @@ textarea.clean-input:focus-visible {
   gap: 6px;
 }
 
-.picker-inline-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  padding: 0 2px;
+.picker-thinking-section {
+  padding: 2px 6px 0;
 }
 
-.picker-inline-row .picker-config-label {
-  flex-shrink: 0;
+.picker-seg-row.is-thinking {
+  justify-content: flex-start;
+  gap: 4px;
 }
 
-.picker-seg-row.is-inline {
-  flex: 1 1 auto;
+.picker-seg-row.is-thinking .picker-seg-btn {
+  flex: 1 0 auto;
   min-width: 0;
-  justify-content: flex-end;
-}
-
-.picker-seg-row.is-inline .picker-seg-btn {
-  flex: 0 1 auto;
-  min-width: 38px;
-  padding: 3px 9px;
+  padding: 4px 6px;
+  font-size: 11.5px;
 }
 
 .picker-expand-row {
@@ -3619,8 +3614,8 @@ textarea.clean-input:focus-visible {
 
 .picker-seg-btn {
   flex: 1 0 auto;
-  min-width: 40px;
-  padding: 4px 8px;
+  min-width: 0;
+  padding: 4px 6px;
   border-radius: 7px;
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
@@ -3628,6 +3623,7 @@ textarea.clean-input:focus-visible {
   font-size: 12px;
   font-weight: 500;
   text-align: center;
+  white-space: nowrap;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -6419,7 +6415,8 @@ dialog.modal-dialog::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   padding: 6px 6px 2px;
   margin-top: 2px;
   border-top: 1px solid var(--border-color);
@@ -6428,6 +6425,7 @@ dialog.modal-dialog::backdrop {
 .picker-footer-count {
   font-size: 12px;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .picker-footer-btn {
@@ -6441,6 +6439,7 @@ dialog.modal-dialog::backdrop {
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .picker-footer-btn:hover {
@@ -7094,7 +7093,7 @@ dialog.settings-modal[open] {
   position: absolute;
   right: 0;
   top: calc(100% + 8px);
-  width: min(368px, calc(100dvw - 28px));
+  width: min(404px, calc(100dvw - 28px));
   padding: 13px;
   border-radius: 14px;
   border: 1px solid var(--border-strong);
@@ -7273,7 +7272,7 @@ dialog.settings-modal[open] {
   width: 100%;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--meter-fill);
   transform-origin: left center;
   transform: scaleX(var(--quota-scale, 0));
   transition: transform var(--dur-short) var(--ease-out), background-color var(--dur-short) ease;
@@ -7735,7 +7734,7 @@ dialog.settings-modal[open] {
 .oauth-auto-open-hint {
   flex-basis: 100%;
   font-size: 12px;
-  color: var(--text-muted, #6b7280);
+  color: var(--ink-2);
 }
 
 .oauth-input-form {

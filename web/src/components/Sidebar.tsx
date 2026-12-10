@@ -24,6 +24,9 @@ import { parseSessionDisplayTitle } from "../lib/sidebar-visuals";
 import { Select } from "./Select";
 import { ActionMenu } from "./ActionMenu";
 import { SessionActionMenu, type SessionRowAction } from "./SessionActionMenu";
+import { BrandMark } from "./BrandMark";
+import { ThemeQuickPopover } from "./ThemeQuickPopover";
+import type { AppearancePrefs, ColorSchemePref, PaletteId, ThemeFxOptionKey } from "../lib/appearance";
 import {
   BookOpenIcon,
   ClockIcon,
@@ -78,6 +81,11 @@ interface SidebarProps {
   onOpenSettings: (trigger: HTMLButtonElement) => void;
   pageFullscreen: boolean;
   onToggleFullscreen: () => void;
+  appearance: AppearancePrefs;
+  resolvedTheme: "light" | "dark";
+  onSelectPalette: (palette: PaletteId) => void;
+  onSelectColorScheme: (theme: ColorSchemePref) => void;
+  onTogglePrismOption: (key: ThemeFxOptionKey, value: boolean) => void;
   versionControl: ComponentChildren;
   onOpenAutomations?: () => void;
   automationsOpen?: boolean;
@@ -136,6 +144,11 @@ export function Sidebar({
   onOpenSettings,
   pageFullscreen,
   onToggleFullscreen,
+  appearance,
+  resolvedTheme,
+  onSelectPalette,
+  onSelectColorScheme,
+  onTogglePrismOption,
   versionControl,
   onOpenAutomations,
   automationsOpen,
@@ -436,11 +449,7 @@ export function Sidebar({
       <div class="sidebar-top">
         <div class="brand-row">
           <div class="brand-title">
-            <span class="brand-mark brand-mark-themed" aria-hidden="true">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M2.5 4.25h11M5.75 4.25v6.85c0 .9-.35 1.65-1.15 2.15M10.25 4.25v6.65c0 1.25.55 1.85 1.55 1.85.45 0 .85-.12 1.15-.32" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-            </span>
+            <BrandMark size={24} />
             <span class="brand-wordmark">Pi Studio</span>
           </div>
           {!drawer && onToggleSidebar ? (
@@ -863,6 +872,14 @@ export function Sidebar({
         </button>
 
         {versionControl}
+
+        <ThemeQuickPopover
+          appearance={appearance}
+          resolvedTheme={resolvedTheme}
+          onSelectPalette={onSelectPalette}
+          onSelectColorScheme={onSelectColorScheme}
+          onTogglePrismOption={onTogglePrismOption}
+        />
 
         <button
           type="button"

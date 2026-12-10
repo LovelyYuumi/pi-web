@@ -1,9 +1,10 @@
 import type { ComponentChildren, ComponentProps } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
-  type AppearanceDetails, type AppearancePrefs, type AppearanceStyle, type MonoFontId, type ThemeColors, type UiFontId,
+  type AppearanceDetails, type AppearancePrefs, type AppearanceStyle, type MonoFontId, type ThemeColors, type ThemeFxOptionKey, type UiFontId,
   changeAppearanceStyle, contrastRatio, DEFAULT_APPEARANCE, FONT_SIZE_PRESETS, MONO_FONT_PRESETS, PALETTES, parseAppearance,
-  resolveAppearanceStyle, resolveColorScheme, resolveCustomColors, serializeAppearance, TERMINAL_THEMES, UI_FONT_PRESETS
+  resolveActiveTheme, resolveAppearanceStyle, resolveColorScheme, resolveCustomColors, selectColorSchemePrefs, selectPalettePrefs,
+  serializeAppearance, TERMINAL_THEMES, toggleThemeFxOptionPrefs, UI_FONT_PRESETS
 } from "../../lib/appearance";
 import type { MacAppearance } from "../../lib/use-mac-appearance";
 import {
@@ -183,6 +184,9 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
     : undefined;
   const scheme = details.separate ? editingScheme ?? resolved : resolved;
   const style = resolveAppearanceStyle(appearance, scheme);
+  const activeTheme = resolveActiveTheme(appearance, scheme);
+  const effectivePalette = activeTheme.palette;
+  const previewScheme: "light" | "dark" = activeTheme.effectiveScheme;
   const builtinProfiles = BUILTIN_PROFILES.map(profile => ({
     profile, applied: isAppearanceProfileApplied(appearance, scheme, profile)
   }));
@@ -213,11 +217,11 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
     };
     setStock({ background: color("--canvas", DEFAULT_SWATCH.background),
       foreground: color("--ink", DEFAULT_SWATCH.foreground), accent: color("--accent", DEFAULT_SWATCH.accent) });
-  }, [scheme, style.palette, appearance, browserDark]);
+  }, [previewScheme, effectivePalette, appearance, browserDark]);
 
   const selectedColors = { ...stock, ...style.colors };
   const highContrast = details.contrast === "high";
-  const hasCustomColors = Boolean(highContrast || Object.values(style.colors ?? {}).some(Boolean));
+  const hasCustomColors = activeTheme.capabilities.customColors && Boolean(highContrast || Object.values(style.colors ?? {}).some(Boolean));
   const display = resolveCustomColors(selectedColors.background, selectedColors.foreground, selectedColors.accent, highContrast);
   const contrast = Math.min(contrastRatio(display.ink, display.background), contrastRatio(display.ink, display.surface));
   const adjusted = hasCustomColors && (display.ink !== selectedColors.foreground || display.accent !== selectedColors.accent || display.background !== selectedColors.background);
@@ -317,6 +321,10 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
       "--ink": display.ink, "--ink-2": display.muted, "--accent": display.accent, "--line": display.border } : {})
   };
 
+  const toggleFxOption = (key: ThemeFxOptionKey, value: boolean) => {
+    onChangeAppearance(toggleThemeFxOptionPrefs(appearance, key, value));
+  };
+
   return <div class="cfg-panel-inner appearance-settings">
     <ConfigBlock icon={MonitorIcon} title={uiText("实时排版与配色预览")}
       badge={<AppearanceHelp topic="实时排版与配色预览" />}>
@@ -326,8 +334,8 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
           <ToggleSwitch ariaLabel={uiText("窄屏预览")} checked={narrow} onChange={setNarrow} />
         </span>
       </div>
-      <span hidden ref={swatchRef} data-swatch={style.palette} data-swatch-theme={scheme} />
-      <div class="cfg-showcase appearance-reading-preview" data-swatch={style.palette} data-swatch-theme={scheme}
+      <span hidden ref={swatchRef} data-swatch={effectivePalette} data-swatch-theme={previewScheme} />
+      <div class="cfg-showcase appearance-reading-preview" data-swatch={effectivePalette} data-swatch-theme={previewScheme}
         data-custom-colors={hasCustomColors ? "" : undefined}
         data-narrow={narrow || undefined} data-surface={surface} data-chat-width={details.width ?? "standard"}
         data-document-width={details.previewWidth ?? "fit"} data-markers={details.diff}
@@ -353,33 +361,98 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
 
     <ConfigGroup icon={PaletteIcon} title={uiText("主题与配色")}>
       <AppearanceRow label="明暗模式"
-        description={schemeDescription}
+        description={activeTheme.themeDef.darkOnlyHint ? uiText(activeTheme.themeDef.darkOnlyHint) : schemeDescription}
         control={<Segmented legend="明暗模式" options={schemes}
-        value={appearance.theme} onChange={theme => onChangeAppearance({ theme })} />} />
+        value={activeTheme.themeDef.darkOnly && appearance.theme === "light" ? "dark" : appearance.theme}
+        onChange={theme => onChangeAppearance(selectColorSchemePrefs(appearance, theme, browserDark, macAppearance?.scheme))} />} />
       <AppearanceRow label="分别设置浅色和深色模式" description={uiText("切换明暗模式时同时应用该模式保存的配色与字体。")}
         control={<ToggleSwitch ariaLabel={uiText("分别设置浅色和深色模式")} checked={Boolean(details.separate)} onChange={switchScheme} />} />
       {details.separate ? <AppearanceRow label="正在编辑的模式" control={
         <Segmented legend="正在编辑的模式" options={[["light", "浅色"], ["dark", "深色"]]}
           value={scheme} onChange={setEditingScheme} />} /> : null}
       <div class="cfg-setting-label-line appearance-palette-label">
-        <span class="cfg-setting-label">{uiText("色彩主题")}</span>
+        <span class="cfg-setting-label">{uiText("基础色板")}</span>
         <AppearanceHelp topic="色彩主题" />
       </div>
       <fieldset class="palette-grid appearance-palette-group">
-        <legend class="sr-only">{uiText("色彩主题")}</legend>
-        {PALETTES.map(preset => <label class="palette-choice" data-swatch={preset.id} data-swatch-theme={scheme} key={preset.id}>
-          <input type="radio" name="studio-palette" checked={style.palette === preset.id}
-            onChange={() => patchStyle({ palette: preset.id, colors: undefined })} />
-          <span class="palette-sample" aria-hidden="true"><span class="sample-rail" /><span class="sample-lines"><i /><i /><i /></span></span>
-          <span class="palette-caption">{uiText(preset.label)}{style.palette === preset.id ? <CheckIcon size={14} /> : null}</span>
-        </label>)}
+        <legend class="sr-only">{uiText("基础色板")}</legend>
+        {PALETTES.filter(preset => preset.tier === "standard").map(preset => (
+          <label class="palette-choice" data-swatch={preset.id} data-swatch-theme={scheme} key={preset.id}>
+            <input type="radio" name="studio-palette" checked={effectivePalette === preset.id}
+              onChange={() => onChangeAppearance(selectPalettePrefs(appearance, scheme, preset.id))} />
+            <span class="palette-sample" aria-hidden="true">
+              <span class="sample-rail" />
+              <span class="sample-lines"><i /><i /><i /></span>
+            </span>
+            <span class="palette-caption">
+              {uiText(preset.label)}
+              {effectivePalette === preset.id ? <CheckIcon size={14} /> : null}
+            </span>
+          </label>
+        ))}
       </fieldset>
-      <SettingsDisclosure label="自定义颜色" inset>
-        {COLOR_FIELDS.map(([name, label]) => <ColorSetting key={name} {...{ name, label }} value={selectedColors[name]}
-          isCustom={Boolean(style.colors?.[name])} onChange={value => setColor(name, value)} />)}
-        <p class="appearance-hint">{uiText("文字对比度 {0}:1", contrast.toFixed(1))}
-          {adjusted ? ` · ${uiText("已自动提高文字或强调色的可读性")}` : ""}</p>
-      </SettingsDisclosure>
+
+      <div class="cfg-setting-label-line appearance-palette-label">
+        <span class="cfg-setting-label">{uiText("特效主题")}</span>
+      </div>
+      <fieldset class="palette-special-list appearance-palette-group">
+        <legend class="sr-only">{uiText("特效主题")}</legend>
+        {PALETTES.filter(preset => preset.tier === "special").map(preset => (
+          <label
+            class={`palette-special-choice${effectivePalette === preset.id ? " is-active" : ""}`}
+            data-swatch={preset.id}
+            data-swatch-theme={preset.darkOnly ? "dark" : scheme}
+            key={preset.id}
+          >
+            <input
+              type="radio"
+              name="studio-palette"
+              checked={effectivePalette === preset.id}
+              onChange={() => onChangeAppearance(selectPalettePrefs(appearance, scheme, preset.id))}
+            />
+            <span class="palette-special-preview" aria-hidden="true">
+              <span class="sample-rail" />
+              <span class="sample-lines"><i /><i /><i /></span>
+            </span>
+            <span class="palette-special-meta">
+              <span class="palette-special-title-row">
+                <strong class="palette-special-name">{uiText(preset.label)}</strong>
+                {preset.badge ? <span class="palette-fx-tag">{uiText(preset.badge)}</span> : null}
+              </span>
+              <span class="palette-special-desc">
+                {uiText("深空光学玻璃质感、六档星云能量推理滑块、追光字符矩阵、底栏 HUD 与空态热力卡。")}
+              </span>
+            </span>
+            <span class="palette-special-check" aria-hidden="true">
+              {effectivePalette === preset.id ? <CheckIcon size={15} /> : null}
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {activeTheme.themeDef.fxOptions?.length ? (
+        <div class="prism-hero-subtoggles">
+          {activeTheme.themeDef.fxOptions.map((opt) => (
+            <div class="prism-subtoggle-item" key={opt.key}>
+              <div class="prism-subtoggle-meta">
+                <strong>{uiText(opt.label)}</strong>
+                <span>{uiText(opt.description)}</span>
+              </div>
+              <ToggleSwitch
+                ariaLabel={uiText(opt.label)}
+                checked={activeTheme.fx[opt.key]}
+                onChange={(value) => toggleFxOption(opt.key, value)}
+              />
+            </div>
+          ))}
+        </div>
+      ) : activeTheme.capabilities.customColors ? (
+        <SettingsDisclosure label="自定义颜色" inset>
+          {COLOR_FIELDS.map(([name, label]) => <ColorSetting key={name} {...{ name, label }} value={selectedColors[name]}
+            isCustom={Boolean(style.colors?.[name])} onChange={value => setColor(name, value)} />)}
+          <p class="appearance-hint">{uiText("文字对比度 {0}:1", contrast.toFixed(1))}
+            {adjusted ? ` · ${uiText("已自动提高文字或强调色的可读性")}` : ""}</p>
+        </SettingsDisclosure>
+      ) : null}
     </ConfigGroup>
 
     <ConfigGroup icon={BookOpenIcon} title={uiText("字体与排版")}>

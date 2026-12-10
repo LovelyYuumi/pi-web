@@ -181,9 +181,11 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
   return data as T;
 }
 
-export async function checkAuthSession(): Promise<{
+export async function checkAuthSession(signal?: AbortSignal): Promise<{
   authenticated: boolean;
   csrfToken?: string;
+  instanceId?: string;
+  stopping?: boolean;
   buildId?: string;
   staleBuild?: boolean;
   canRestart?: boolean;
@@ -191,10 +193,12 @@ export async function checkAuthSession(): Promise<{
   const res = await apiFetch<{
     authenticated: boolean;
     csrfToken?: string;
+    instanceId?: string;
+    stopping?: boolean;
     buildId?: string;
     staleBuild?: boolean;
     canRestart?: boolean;
-  }>("/api/auth/session");
+  }>("/api/auth/session", signal ? { signal } : undefined);
   if (res.csrfToken) setCsrfToken(res.csrfToken);
   return res;
 }

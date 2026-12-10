@@ -4,10 +4,40 @@
 
 ## 未发布
 
+## [0.24.0] - 2026-12-10
+
+- **旗舰特效主题「黑曜棱镜 · Obsidian Prism」、三层主题架构与全新品牌视觉**：
+  - **一等深色专属特效主题与三层可扩展主题架构**：建立声明式主题注册表（`THEME_REGISTRY`）、一/二层语义 CSS Token 与自动化契约护栏单测；将「黑曜棱镜」提升至与 4 套基础双模色板（青瓷 / 蓝晒 / 琥珀 / 鸢尾）同级的一等特效主题（深色专属，切浅色自动还原已记忆的基础色板，独立明暗槽位互不覆盖，重复点击不清空自定义色），默认标准主题保持零额外渲染开销，高对比度模式在黑曜棱镜下同步提供高可读实色方案。
+  - **六档动态「星云能量核心」推理强度滑块**：模型与思考弹层升级为 0–5 六档分级能量谱（休眠 → 微光星蓝 → 靛蓝流光 → 紫霞星尘 → 极光高能 → 超新星过载），随档位递增流速、粒子拖尾密度、核心双层反向旋转轨道环与切档径向能量冲击波，支持拖动预览防回拉丢档，并实时响应系统与设置页「减少动态效果」立即启停 Canvas 循环。
+  - **鼠标追光字符矩阵、飘雪彩蛋、底栏发光 HUD 与空态 30 天热力卡**：单层轻量 `<canvas>` 追光字符矩阵与可选飘雪粒子（切后台自动暂停、缩放自动补画静态帧）；底栏实时悬浮呈现发光 `⚡ TPS`、`缓存命中率`、`订阅主额度` 详情卡；空态提供按区间严格隔离、带加载与重试反馈的可折叠本机 7 天 / 30 天 / 全部用量概览与 30 天热力矩阵。
+  - **全新「切面棱镜星芒」主题联动品牌图标与动态 Favicon**：重绘四折面宝石棱镜 + 中心星芒图腾，同步应用于浏览器标签页 Favicon（含首屏 `theme-init.js` 零闪白同步）、侧栏左上角、登录门禁与使用指南，切换 5 套主题即时联动变色；使用指南挂载不再覆写工作台明暗跟随偏好。
+  - **5 套主题编辑室文字层次配色**：为全部 5 套主题的浅色/深色独立调校正文（`--prose-body`）、标题（`--prose-heading`）、加粗重点（`--prose-strong`）、行内代码胶囊（`--prose-code-*`）、列表符号与引用块语义色阶，告别深色纯白/浅色纯黑的单调观感，同时守住高可读 WCAG 对比度。
+  - **左下角统一主题切换器 + 设置页分层展示 + 全站 Top-Layer 浮层防遮挡**：将全部基础色板、特效主题、浅/深/跟随模式与特效子开关统一收口至侧栏左下角快捷弹窗，移除右上角 `⋯` 冗余主题项，设置页拆分为「基础色板（4 列）+ 特效主题（独立横卡）」；新增统一 `FloatingPopover`（Top-Layer Popover API + 模态抽屉 `<dialog>` 子树感知防 `inert` + 初始焦点接管与 `Esc` 消费 + 视口宽高钳制与内部滚动防抖），彻底修复权限弹窗、额度弹窗、`⋯` 菜单、模型选择器、上下文圆环、底栏 HUD 与 Git 分支/拉取弹窗在毛玻璃或窄屏下的遮挡与裁切问题。
+- **后台更新重启免重新配对 + 自动无感重连刷新**：
+  - 本机已认证的 `HttpOnly; SameSite=Strict` 浏览器会话以 **SHA-256 摘要**、`0600` 权限安全持久化于本机状态目录 `browser-sessions.json`（7 天空闲自动淘汰，文件预览/读写保护层永久封锁 `browser-sessions.json`、`control.token` 及其临时文件；运行 `piw stop --revoke` 可显式清空全部已保存会话）。
+  - 自 `v0.24.0` 起，同一本机监听地址/端口下执行 `piw restart`、更新构建或在另一标签页重启服务后，所有已打开标签页均自动识别新旧实例切换、保持原工作区显示重连提示并在新实例就绪后自动刷新恢复，无需重新运行 `piw` 开新页（首次从更早版本升级、更换端口或凭据过期/吊销时仍需运行 `piw` 重新配对）；即使服务曾完全停止，停机页也支持轻探活与「立即重连」。
+  - 加固停机准入状态机与单实例护栏：`/internal/shutdown` 与 `/api/service/stop` 同步封锁新写入/定时任务并共享同一停机 Promise，`piw --foreground` 阻止与后台实例共用同一状态目录。
 - **首次对话自动生成简洁会话标题 + 点击重命名保留原标题**：
   - 点击顶栏左上角会话标题进行重命名时，输入框自动带入当前显示的会话标题（光标置于末尾，直接在原有标题上修改而非清空重写），按 `Esc` 取消还原，未改内容不触发多余写入。
-  - 参考 Codex 线程命名机制，在全新未命名会话**首次回合完成后仅执行一次**后台轻量无工具请求（`--no-session --no-tools --no-mcp --thinking off`，输入严格裁剪以极低消耗完成），自动提炼简洁单行会话标题并实时同步至顶栏与侧栏；若用户期间已手动重命名则自动取消，绝不覆盖手动标题，后续轮次不再重复触发。
-- **网页全屏防 `Esc` 误退出**：进入网页全屏（`⌥⌘↵` / `Ctrl+Alt+Enter`）后自动启用 W3C Keyboard Lock（`navigator.keyboard.lock(["Escape"])`，支持 Chrome / Edge 等 Chromium 浏览器），单按 `Esc` 仅用于关闭弹窗/菜单或取消编辑、不再误退出全屏；通过定制快捷键 **`⌥⌘↵`（Windows/Linux 为 `Ctrl+Alt+Enter`）** 或侧栏按钮正常退出，长按 `Esc` 保留为浏览器兜底退出。
+  - 在全新未命名会话**首次回合完成后仅执行一次**后台轻量无工具请求（`--no-session --no-tools --no-mcp --thinking off`，输入严格裁剪以极低消耗完成），自动提炼简洁单行会话标题并实时同步至顶栏与侧栏；若用户期间已手动重命名则自动取消，绝不覆盖手动标题，后续轮次不再重复触发。
+- **网页全屏防 `Esc` 误退出与英文界面布局精修**：
+  - 进入网页全屏（`⌥⌘↵` / `Ctrl+Alt+Enter`）后自动启用 W3C Keyboard Lock（`navigator.keyboard.lock(["Escape"])`，支持 Chromium 浏览器），单按 `Esc` 仅用于关闭弹窗/菜单或取消编辑、不再误退出全屏；通过定制快捷键 **`⌥⌘↵`（Windows/Linux 为 `Ctrl+Alt+Enter`）** 或侧栏按钮正常退出，长按 `Esc` 保留为浏览器兜底退出。
+  - 修复英文模式下模型选择器 `Thinking level` 换行右对齐、侧栏底栏版本号与图标重叠、右上角 `Quota …` 加载态、黑曜空态欢迎语与全仓 8 处缺失英文词条。
+
+### English
+
+- **Obsidian Prism Special Theme, 3-Layer Theme Architecture & Redesigned Brand Identity**:
+  - **First-class dark-only FX theme & scalable 3-layer theme architecture**: Introduced a declarative `THEME_REGISTRY`, Layer-1/2 surface & typography semantic tokens, and automated contract guard tests. Elevated **Obsidian Prism** (`prism`) alongside the 4 dual-mode standard palettes (Jade, Blueprint, Amber, Iris) with zero overhead on standard themes, proper separate light/dark slot isolation, and high-contrast support.
+  - **6-tier kinetic Nebula reasoning effort slider**: Scales spectral gradient, stream velocity, particle trails, dual counter-rotating orbital rings, and radial shockwave bursts from Dormant (0) to Supernova Overdrive (5), tracks drag previews cleanly so rapid drag-back never drops the final selection, and reacts live to OS/in-app reduced-motion toggles.
+  - **Cursor-lit code matrix, optional snowfall, luminous HUD pills & empty-state 30-day heatmap**: Lightweight single-canvas backdrop, live composer HUD pills for measured TPS, cache hit %, and primary subscription quota, and a range-scoped collapsible 7d/30d/All local usage heatmap card.
+  - **Faceted Studio Prism brand mark & theme-reactive browser Favicon**: Sculpted 4-facet prism + center spark emblem synchronized across browser tab favicons (with zero-flash startup in `theme-init.js`), sidebar, auth gate, and user guide (which now respects stored system/macOS preferences without clobbering them on mount).
+  - **Editorial typography hierarchy across all 5 palettes**: Distinct per-theme light/dark semantic tokens for prose, headings, bold text, inline code pills, list markers, and blockquotes with WCAG contrast.
+  - **Unified bottom-left Theme Switcher, grouped Settings showcase & Top-Layer FloatingPopover**: Consolidated theme/mode/FX controls into the bottom-left switcher, separated Settings into a 4-column **Standard Palettes** grid + **Special Themes** showcase, and migrated all popovers to Top-Layer `FloatingPopover` (dialog-aware, keyboard focus/Esc-safe, viewport-clamped, scroll-jitter-free).
+- **Seamless auto-reconnect & hashed session persistence across daemon restarts**:
+  - Persists SHA-256 digests of loopback `HttpOnly; SameSite=Strict` browser sessions in mode `0600` (`browser-sessions.json`, 7-day idle TTL; blocked across all file preview/read/write guards alongside `control.token`; explicitly revocable via `piw stop --revoke`).
+  - Starting after upgrading to `v0.24.0`, running `piw restart`, rebuilding, or restarting from another tab on the same loopback port keeps all open tabs authenticated and auto-reloads onto the new build once the replacement instance is ready (first upgrade from older versions, port changes, or revoked/expired sessions still re-pair via `piw`). Hardened shutdown admission and `--foreground` single-instance checks.
+- **First-turn automatic session titles & non-destructive inline rename**: Clicking the header title preserves the existing title for in-place editing; brand-new unnamed sessions run a single lightweight background title pass after the first completed turn without ever overwriting manual renames.
+- **Esc-locked webpage fullscreen & English UI polish**: Engages W3C Keyboard Lock (`navigator.keyboard.lock(["Escape"])`) on Chromium browsers so single-pressing `Esc` dismisses popovers instead of exiting fullscreen; fixed English layout issues across the `Thinking level` picker, sidebar footer, header quota pill, Obsidian empty hero, and missing translations.
 
 ## [0.23.0] - 2026-12-10
 

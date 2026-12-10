@@ -287,7 +287,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
-          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭；按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭；左下角可一键切换 4 套双模色板与「黑曜棱镜」特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
         }
       ]
@@ -437,7 +437,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "左侧项目管理、中间流式对话（`/` 命令、`@` 文件、`$` 技能），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、IDEA 级分支对比与可视化 Git 提交日志（含行级 AI 批注、Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端。",
+      galleryCaption: "左侧项目管理（首次对话后自动生成简洁标题、左下角统一主题切换器支持 4 套编辑室双模色板与「黑曜棱镜」光学特效主题及动态 Favicon）、中间流式对话（`/` 命令、`@` 文件、`$` 技能、星云推理强度滑块），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、IDEA 级分支对比与可视化 Git 提交日志及交互终端。",
       zoomHint: "点击查看大图"
     },
     controls: {
@@ -650,7 +650,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
-          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close), or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close); switch between 4 dual-mode editorial palettes and the Obsidian Prism FX theme bottom-left, or press ⌘K / Ctrl+K for global search.",
           highlight: "The guide tucks away automatically once you send your first message."
         }
       ]
@@ -800,7 +800,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Projects on the left, streaming chat (`/` commands, `@` files, `$` skills) in the center, and a unified workbench with split preview + collapsible file tree, IDEA-grade Branch Diff & visual Git Log (with inline AI review comments, Fetch/Pull/Merge/Rebase, and full-screen review), and terminal on the right.",
+      galleryCaption: "Projects on the left (with automatic first-turn session titles and the bottom-left Theme Switcher for 4 editorial palettes, Obsidian Prism optical FX, and theme-reactive Favicon), streaming chat (`/` commands, `@` files, `$` skills, Nebula reasoning slider) in the center, and a unified workbench with split preview, IDEA-grade Branch Diff & visual Git Log, and terminal on the right.",
       zoomHint: "Click to zoom"
     },
     controls: {

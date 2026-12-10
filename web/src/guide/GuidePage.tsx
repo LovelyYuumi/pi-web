@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { selectLanguage, uiText, useLanguage, type Language } from "../lib/i18n";
+import {
+  applyAppearanceToDocument,
+  readStoredAppearance,
+  resolveActiveTheme,
+  resolveColorScheme,
+  selectColorSchemePrefs,
+  writeStoredAppearance
+} from "../lib/appearance";
 import { SHORTCUT_ITEMS, type ShortcutItem } from "../lib/shortcuts";
 import {
   GUIDE_CONTENT,
   type ConnectTabId,
   type GuideSectionId
 } from "./content";
+import { BrandMark } from "../components/BrandMark";
 import {
   ContextWindowSandbox,
   HeroKineticStage,
@@ -41,16 +50,16 @@ interface SpotlightItem {
   commandText?: string;
 }
 
-function detectInitialScheme(): "light" | "dark" {
-  try {
-    const saved = localStorage.getItem("pi-web-color-scheme");
-    if (saved === "light" || saved === "dark") return saved;
-    if (document.documentElement.dataset.theme === "dark") return "dark";
-    if (document.documentElement.dataset.theme === "light") return "light";
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  } catch {
-    return "light";
-  }
+function readBrowserDark(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+}
+
+function readGuideAppearance() {
+  const prefs = readStoredAppearance();
+  const browserDark = readBrowserDark();
+  const resolved = resolveColorScheme(prefs.theme, browserDark);
+  const active = resolveActiveTheme(prefs, resolved);
+  return { prefs, browserDark, resolved, active };
 }
 
 function detectMacPlatform(): boolean {
@@ -60,7 +69,11 @@ function detectMacPlatform(): boolean {
 
 export function GuidePage() {
   const lang = useLanguage();
-  const [scheme, setScheme] = useState<"light" | "dark">(() => detectInitialScheme());
+  const [appearance, setAppearance] = useState(() => readGuideAppearance().prefs);
+  const browserDark = readBrowserDark();
+  const resolvedScheme = resolveColorScheme(appearance.theme, browserDark);
+  const activeTheme = resolveActiveTheme(appearance, resolvedScheme);
+  const scheme = activeTheme.effectiveScheme;
   const [activeSection, setActiveSection] = useState<GuideSectionId>("quickstart");
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
@@ -92,17 +105,22 @@ export function GuidePage() {
     document.documentElement.lang = lang;
   }, [copy.pageTitle, lang]);
 
-  // Sync theme attribute & localStorage
+  // Apply theme to document without clobbering stored system/macOS preference on mount.
   useEffect(() => {
-    document.documentElement.dataset.theme = scheme;
-    const meta = document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.setAttribute("content", scheme);
-    try {
-      localStorage.setItem("pi-web-color-scheme", scheme);
-    } catch {
-      // Ignore restricted storage
-    }
-  }, [scheme]);
+    const resolved = resolveColorScheme(appearance.theme, readBrowserDark());
+    applyAppearanceToDocument(appearance, resolved);
+  }, [appearance]);
+
+  const handleToggleScheme = useCallback(() => {
+    setAppearance((prev) => {
+      const dark = readBrowserDark();
+      const currentEffective = resolveActiveTheme(prev, resolveColorScheme(prev.theme, dark)).effectiveScheme;
+      const nextScheme = currentEffective === "dark" ? "light" : "dark";
+      const next = { ...prev, ...selectColorSchemePrefs(prev, nextScheme, dark) };
+      writeStoredAppearance(next);
+      return next;
+    });
+  }, []);
 
   // Scroll progress bar & sticky chrome depth
   useEffect(() => {
@@ -310,7 +328,7 @@ export function GuidePage() {
       <header class={`gd-topbar${scrolled ? " is-scrolled" : ""}`}>
         <div class="gd-topbar-inner">
           <a href="#top" class="gd-brand" onClick={(e) => { e.preventDefault(); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-            <span class="gd-brand-mark" aria-hidden="true">π</span>
+            <BrandMark size={26} />
             <span class="gd-brand-name">Pi Studio</span>
           </a>
 
@@ -347,7 +365,7 @@ export function GuidePage() {
               class="gd-icon-btn"
               aria-label={scheme === "dark" ? copy.topbar.themeLight : copy.topbar.themeDark}
               title={scheme === "dark" ? copy.topbar.themeLight : copy.topbar.themeDark}
-              onClick={() => setScheme((s) => (s === "dark" ? "light" : "dark"))}
+              onClick={handleToggleScheme}
             >
               {scheme === "dark" ? <SunIcon size={15} /> : <MoonIcon size={15} />}
             </button>
@@ -884,7 +902,7 @@ export function GuidePage() {
       <footer class="gd-footer">
         <div class="gd-container gd-footer-inner">
           <div class="gd-footer-brand">
-            <span class="gd-brand-mark" aria-hidden="true">π</span>
+            <BrandMark size={24} />
             <span>{copy.footer.tagline}</span>
           </div>
           <div class="gd-footer-links">

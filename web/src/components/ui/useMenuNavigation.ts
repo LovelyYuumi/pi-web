@@ -30,9 +30,12 @@ export function useMenuNavigation(
     });
 
     const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        onClose();
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (wrapRef.current?.contains(target) || triggerRef.current?.contains(target)) {
+        return;
       }
+      onClose();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {

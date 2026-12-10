@@ -14,6 +14,7 @@ const HIGH_WATER_BYTES = 1024 * 1024; // 1 MB per browser socket
 interface ClientConn {
   ws: WebSocket;
   sessionKey: string;
+  sessionId: string;
   needsResync: boolean;
   thinkingDeltas: boolean;
 }
@@ -93,7 +94,13 @@ export class PiWebWsServer {
     }
 
     this.wss.handleUpgrade(req, socket, head, (ws) => {
-      const conn: ClientConn = { ws, sessionKey, needsResync: false, thinkingDeltas: url.searchParams.get("thinkingDelta") === "1" };
+      const conn: ClientConn = {
+        ws,
+        sessionKey,
+        sessionId: session.sessionId,
+        needsResync: false,
+        thinkingDeltas: url.searchParams.get("thinkingDelta") === "1"
+      };
       this.clients.add(conn);
 
       if (runtime) {
@@ -114,6 +121,10 @@ export class PiWebWsServer {
       }
 
       ws.on("message", (data) => {
+        if (!this.auth.getBrowserSession(conn.sessionId)) {
+          ws.close(4401, "Session expired or revoked");
+          return;
+        }
         try {
           const parsed = JSON.parse(data.toString("utf8")) as Record<string, unknown>;
           if (parsed.type === "ping") {

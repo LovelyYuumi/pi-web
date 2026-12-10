@@ -65,6 +65,10 @@ export function getProjectsStorePath(stateDir = resolveStateDir()): string {
   return join(stateDir, "projects.json");
 }
 
+export function getBrowserSessionsPath(stateDir = resolveStateDir()): string {
+  return join(stateDir, "browser-sessions.json");
+}
+
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }

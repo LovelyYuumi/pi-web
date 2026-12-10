@@ -1,4 +1,5 @@
 import { uiText } from "../lib/i18n";
+import { BrandMark } from "./BrandMark";
 import { LanguageSelect } from "./LanguageSelect";
 import { checkAuthSession } from "../lib/api";
 import { useEffect, useState } from "preact/hooks";
@@ -51,7 +52,7 @@ export function AuthGate({ initialError, onExchange }: AuthGateProps) {
   return (
     <main class="auth-gate">
       <section class="auth-card" aria-labelledby="auth-heading">
-        <div class="brand-title auth-brand"><img class="brand-mark" src="/favicon.svg" alt="" />Pi Studio</div>
+        <div class="brand-title auth-brand"><BrandMark size={26} />Pi Studio</div>
         <h1 id="auth-heading">{uiText("连接本机工作台")}</h1>
         <p>{uiText("在项目目录运行下面的命令，工作台会在默认浏览器中自动连接。")}</p>
         <div class="auth-launch"><code>piw</code><button type="button" class="btn-secondary" onClick={async () => {

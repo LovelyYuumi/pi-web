@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useMemo, useRef, useState } from "preact/hooks";
 import type { GitBranchInfo, GitFolderStatus, GitPullMode } from "@shared/types";
 import { serverText, uiText } from "../../lib/i18n";
 import {
@@ -14,6 +14,7 @@ import {
   unstageProjectGitFiles
 } from "../../lib/api";
 import { CheckIcon, GitBranchIcon, RefreshIcon, SparklesIcon, WarningIcon } from "../Icons";
+import { FloatingPopover } from "../FloatingPopover";
 
 interface GitControlBarProps {
   projectId: string;
@@ -75,34 +76,11 @@ export function GitControlBar({
   const conflictFiles = folder.conflictFiles ?? [];
   const hasConflictState = Boolean(folder.inProgressOp) || conflictFiles.length > 0;
 
-  useEffect(() => {
-    if (!branchMenuOpen && !pullMenuOpen) return;
-    const handleDocClick = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (branchMenuOpen && branchWrapRef.current && !branchWrapRef.current.contains(target)) {
-        setBranchMenuOpen(false);
-        setExpandedBranch(null);
-        setPendingForceDelete(null);
-      }
-      if (pullMenuOpen && pullWrapRef.current && !pullWrapRef.current.contains(target)) {
-        setPullMenuOpen(false);
-      }
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setBranchMenuOpen(false);
-        setPullMenuOpen(false);
-        setExpandedBranch(null);
-        setPendingForceDelete(null);
-      }
-    };
-    document.addEventListener("mousedown", handleDocClick);
-    document.addEventListener("keydown", handleEsc);
-    return () => {
-      document.removeEventListener("mousedown", handleDocClick);
-      document.removeEventListener("keydown", handleEsc);
-    };
-  }, [branchMenuOpen, pullMenuOpen]);
+  const closeBranchMenu = () => {
+    setBranchMenuOpen(false);
+    setExpandedBranch(null);
+    setPendingForceDelete(null);
+  };
 
   const reloadBranches = async () => {
     setLoadingBranches(true);
@@ -440,8 +418,16 @@ export function GitControlBar({
                 ) : null}
                 <span aria-hidden="true">▾</span>
               </button>
-              {branchMenuOpen ? (
-                <div class="wb-branch-popover wb-branch-popover-rich" role="dialog" aria-label={uiText("Git 分支管理")}>
+              <FloatingPopover
+                open={branchMenuOpen}
+                anchorRef={branchWrapRef}
+                onClose={closeBranchMenu}
+                preferredSide="down"
+                align="start"
+                className="wb-branch-popover wb-branch-popover-rich"
+                role="dialog"
+                ariaLabel={uiText("Git 分支管理")}
+              >
                   <input
                     type="text"
                     class="wb-branch-search"
@@ -495,8 +481,7 @@ export function GitControlBar({
                       </button>
                     </form>
                   ) : null}
-                </div>
-              ) : null}
+              </FloatingPopover>
             </div>
           ) : (
             <span class="wb-empty-tag">{uiText("非 Git 仓库")}</span>
@@ -531,8 +516,16 @@ export function GitControlBar({
                 {(folder.behind ?? 0) > 0 ? <span class="mono">↓{folder.behind}</span> : null}
                 <span aria-hidden="true">▾</span>
               </button>
-              {pullMenuOpen ? (
-                <div class="wb-pull-popover" role="menu">
+              <FloatingPopover
+                open={pullMenuOpen}
+                anchorRef={pullWrapRef}
+                onClose={() => setPullMenuOpen(false)}
+                preferredSide="down"
+                align="end"
+                className="wb-pull-popover"
+                role="menu"
+                ariaLabel={uiText("拉取更新")}
+              >
                   <button type="button" role="menuitem" class="wb-pull-item" onClick={() => void handlePull("merge")}>
                     <strong>Pull (Merge)</strong>
                     <span>{uiText("拉取并合并远端提交")}</span>
@@ -545,8 +538,7 @@ export function GitControlBar({
                     <strong>Pull --ff-only</strong>
                     <span>{uiText("仅在可快进时更新，绝不产生合并提交")}</span>
                   </button>
-                </div>
-              ) : null}
+              </FloatingPopover>
             </div>
 
             {showStageActions && unstagedPaths.length > 0 ? (

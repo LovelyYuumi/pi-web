@@ -148,19 +148,7 @@
   font-size: var(--custom-prose-size, var(--chat-prose-size));
   line-height: var(--custom-prose-leading, var(--chat-prose-leading));
   max-inline-size: var(--answer-measure, 44rem);
-  color: var(--text-ink);
-  color: color-mix(in srgb, var(--text-ink), var(--canvas) var(--chat-prose-wash, 0%));
-}
-
-/* Soften stock light palettes while honoring custom and high-contrast colors. */
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme], [data-custom-colors]) .turn-assistant-wrap {
-    --chat-prose-wash: 10%;
-  }
-}
-
-:root[data-theme="light"]:not([data-custom-colors]) .turn-assistant-wrap {
-  --chat-prose-wash: 10%;
+  color: var(--prose-body);
 }
 
 .chat-prose > .turn-answer strong:not(:is(h1, h2, h3, h4, h5, h6, th) *) {
@@ -195,7 +183,8 @@
   padding: 0.45em 0.75em;
   border-inline-start: 2px solid var(--accent);
   border-radius: 0;
-  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  color: var(--prose-quote-ink);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
 .chat-prose > .turn-answer :where(blockquote blockquote, li blockquote) {
@@ -628,13 +617,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-/* Downward popover placement when composer is vertically centered in empty hero */
-.composer-dock.is-centered .perm-popover,
-.composer-dock.is-centered .composer-add-menu {
-  top: calc(100% + 8px);
-  bottom: auto;
-}
-
+/* Picker direction class retained for inline fallbacks; FloatingPopover auto-flips dynamically */
 .picker-popover.dir-down {
   top: calc(100% + 8px);
   bottom: auto;

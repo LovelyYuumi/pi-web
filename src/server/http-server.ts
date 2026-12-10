@@ -164,7 +164,7 @@ export interface HttpServerOptions {
   providerQuota?: ProviderQuotaManager;
   terminals?: TerminalManager;
   webDistDir?: string;
-  onRequestStop: () => Promise<void>;
+  onRequestStop: (opts?: { restarting?: boolean; revokeSessions?: boolean }) => Promise<void>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
 }
 
@@ -232,6 +232,15 @@ export class PiWebHttpServer {
   private readonly automations: AutomationScheduler;
   private pendingMutations = 0;
   private restartPending = false;
+  private shuttingDown = false;
+
+  private isStopping(): boolean {
+    return this.restartPending || this.shuttingDown;
+  }
+
+  markStopping(): void {
+    this.shuttingDown = true;
+  }
   private readonly unsubscribeProjectFolders: () => void;
   private configRevision = 0;
   private readonly previewSessions = new Map<
@@ -309,7 +318,7 @@ export class PiWebHttpServer {
       agentDirOverride: options.runtimes.options.agentDirOverride,
       sessionDirOverride: options.runtimes.options.sessionDirOverride,
       offline: options.runtimes.options.offline,
-      canRunBackground: () => !this.restartPending && this.getAllBusySummaries().length === 0
+      canRunBackground: () => !this.isStopping() && this.getAllBusySummaries().length === 0
     });
     this.terminals = options.terminals ?? new TerminalManager();
     this.images = new ImageGenerationManager(options.piBin, options.runtimes.options.agentDirOverride, options.runtimes.options.offline);
@@ -334,7 +343,7 @@ export class PiWebHttpServer {
     this.automations = new AutomationScheduler({
       filePath: options.stateDir ? join(options.stateDir, "automations.json") : undefined,
       runtimes: options.runtimes,
-      canStartRun: () => !this.restartPending,
+      canStartRun: () => !this.isStopping(),
       onChanged: () => {
         this.wsServer.broadcast({ type: "automations_updated" });
       }
@@ -504,7 +513,7 @@ export class PiWebHttpServer {
 
   private reserveRestart(res: ServerResponse, projectId?: string, piBin?: string, force = false): string | undefined {
     const restart = this.options.onRequestRestart;
-    if (!restart || this.restartPending ||
+    if (!restart || this.isStopping() ||
       (!force && (this.pendingMutations > 1 || this.getAllBusySummaries().length))) return undefined;
     // Prevent work admission between the final idle check and flushing the handoff.
     this.restartPending = true;
@@ -575,7 +584,7 @@ export class PiWebHttpServer {
         res.once("finish", () => endPerf(`status=${res.statusCode}`));
       }
       if ((path.startsWith("/api/") || path.startsWith("/internal/")) && method !== "GET" && method !== "HEAD") {
-        if (this.restartPending) {
+        if (this.isStopping()) {
           sendJson(res, 503, { error: "后台服务正在重启，请稍后重试。" });
           return;
         }
@@ -674,6 +683,8 @@ export class PiWebHttpServer {
         return;
       }
       const force = Boolean(body.force);
+      const restarting = Boolean(body.restarting);
+      const revokeSessions = Boolean(body.revokeSessions);
       const busy = this.getAllBusySummaries();
       if (busy.length > 0 && !force) {
         sendJson(res, 409, {
@@ -682,9 +693,10 @@ export class PiWebHttpServer {
         });
         return;
       }
-      sendJson(res, 200, { stopping: true, busySessions: busy });
+      this.shuttingDown = true;
+      sendJson(res, 200, { stopping: true, restarting, revokeSessions, busySessions: busy });
       setImmediate(() => {
-        void this.options.onRequestStop();
+        void this.options.onRequestStop({ restarting, revokeSessions });
       });
       return;
     }
@@ -759,6 +771,8 @@ export class PiWebHttpServer {
       const session = this.options.auth.getBrowserSession(cookies.pi_web_sid);
       const build = this.checkBuildStatus();
       const buildMeta = {
+        instanceId: this.options.instanceId,
+        stopping: this.isStopping(),
         buildId: build.buildId,
         staleBuild: build.staleBuild,
         canRestart: Boolean(this.options.onRequestRestart)
@@ -985,6 +999,7 @@ export class PiWebHttpServer {
         });
         return;
       }
+      this.shuttingDown = true;
       sendJson(res, 200, { stopping: true });
       setImmediate(() => {
         void this.options.onRequestStop();

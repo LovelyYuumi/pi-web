@@ -19,6 +19,7 @@ import type { StudioUpdateOptions } from "./server/studio-update.js";
 import { RuntimeManager } from "./server/runtime-manager.js";
 import { TerminalManager } from "./server/terminal-manager.js";
 import {
+  getBrowserSessionsPath,
   getDaemonLogPath,
   getProjectsStorePath,
   removeDaemonFiles,
@@ -61,7 +62,7 @@ export interface StartedServer {
   auth: AuthManager;
   runtimes: RuntimeManager;
   httpServer: PiWebHttpServer;
-  stop: () => Promise<void>;
+  stop: (opts?: { restarting?: boolean; revokeSessions?: boolean }) => Promise<void>;
 }
 
 export async function startPiWebServer(options: StartServerOptions = {}): Promise<StartedServer> {
@@ -79,7 +80,9 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
 
   if (options.writeStateFiles !== false || options.agentDirOverride) await setupLocalComputerControls(options.agentDirOverride);
 
-  const auth = new AuthManager();
+  const auth = new AuthManager({
+    sessionsFilePath: resolvedStateDir ? getBrowserSessionsPath(resolvedStateDir) : undefined
+  });
   const providerAuth = new ProviderAuthManager({
     piBin: piInfo.path,
     agentDirOverride: options.agentDirOverride
@@ -104,20 +107,35 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     standaloneWorkspaceDir: standaloneStateDir ? join(standaloneStateDir, "standalone-workspace") : undefined
   });
 
-  let stopped = false;
+  let stopPromise: Promise<void> | null = null;
   let httpServer: PiWebHttpServer;
 
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    providerAuth.cancelAll();
-    auth.revokeAllSessions();
-    terminals.disposeAll();
-    if (options.writeStateFiles !== false) {
-      removeDaemonFiles(instanceId, options.stateDir);
+  const stop = (stopOptions?: { restarting?: boolean; revokeSessions?: boolean }): Promise<void> => {
+    if (stopPromise) {
+      if (stopOptions?.revokeSessions) {
+        auth.revokeAllSessions();
+      }
+      return stopPromise;
     }
-    await runtimes.shutdownAll();
-    await httpServer.close();
+    stopPromise = (async () => {
+      httpServer.markStopping();
+      providerAuth.cancelAll();
+      if (stopOptions?.revokeSessions) {
+        auth.revokeAllSessions();
+      } else {
+        auth.flushPersistedSessions();
+      }
+      terminals.disposeAll();
+      if (options.writeStateFiles !== false) {
+        removeDaemonFiles(instanceId, options.stateDir);
+      }
+      await runtimes.shutdownAll({ restarting: Boolean(stopOptions?.restarting) });
+      await httpServer.close();
+      if (!stopOptions?.revokeSessions) {
+        auth.revokeAllSessions({ keepPersisted: true });
+      }
+    })();
+    return stopPromise;
   };
 
   httpServer = new PiWebHttpServer({
@@ -139,8 +157,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     providerQuota,
     terminals,
     webDistDir: options.webDistDir,
-    onRequestStop: async () => {
-      await stop();
+    onRequestStop: async (stopOptions) => {
+      await stop(stopOptions);
       if (options.exitOnStop || process.send) {
         // Give HTTP response a tick to flush before exiting daemon process
         setTimeout(() => process.exit(0), 60).unref();
@@ -298,7 +316,7 @@ if (isMain) {
     try {
       await withStartupLock(stateDir, async () => {
         stopping = true;
-        await current.stop();
+        await current.stop({ restarting: true });
         const daemonScript = getDaemonScriptPath();
         const logPath = getDaemonLogPath(stateDir);
         const logFd = openSync(logPath, "a", 0o600);

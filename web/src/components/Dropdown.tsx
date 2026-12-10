@@ -1,6 +1,6 @@
 import { thinkingLevelText, uiText } from "../lib/i18n";
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
 import { compareModelsByRank, type SafeModelInfo, type ThinkingLevel } from "@shared/types";
 import {
@@ -9,6 +9,8 @@ import {
   SearchIcon,
   SlidersIcon
 } from "./Icons";
+import { FloatingPopover } from "./FloatingPopover";
+import { NebulaThinkingSlider } from "./prism/NebulaThinkingSlider";
 
 interface PopoverFrameProps {
   open: boolean;
@@ -30,80 +32,22 @@ export function PopoverFrame({
   children
 }: PopoverFrameProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [placement, setPlacement] = useState({ direction, maxHeight: 0 });
-
-  useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (!open || !panel) return;
-    const list = panel.querySelector<HTMLElement>(".picker-list");
-    const viewport = window.visualViewport;
-    const measure = () => {
-      // On narrow composers the menu is anchored to the composer instead of the button.
-      const anchor = panel.offsetParent?.getBoundingClientRect();
-      if (!anchor) return;
-      const viewportTop = viewport?.offsetTop ?? 0;
-      const viewportHeight = viewport?.height ?? document.documentElement.clientHeight;
-      const above = Math.floor(anchor.top - viewportTop - 16);
-      const below = Math.floor(viewportTop + viewportHeight - anchor.bottom - 14);
-      const listHeight = list ? Math.min(list.scrollHeight, parseFloat(getComputedStyle(list).maxHeight)) : 0;
-      const desired = panel.scrollHeight + 2 + Math.max(0, listHeight - (list?.clientHeight ?? 0));
-      const preferred = direction === "up" ? above : below;
-      const alternative = direction === "up" ? below : above;
-      const flip = preferred < desired && alternative > preferred;
-      const side = flip ? (direction === "up" ? "down" : "up") : direction;
-      const maxHeight = Math.max(1, side === "up" ? above : below);
-      setPlacement(current => current.direction === side && current.maxHeight === maxHeight
-        ? current : { direction: side, maxHeight });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(panel);
-    if (panel.offsetParent) observer.observe(panel.offsetParent);
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    viewport?.addEventListener("resize", measure);
-    viewport?.addEventListener("scroll", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-      viewport?.removeEventListener("resize", measure);
-      viewport?.removeEventListener("scroll", measure);
-    };
-  }, [open, direction]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        onClose();
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open, onClose]);
 
   return (
     <div ref={wrapRef} class="picker-wrap">
       {trigger}
-      {open ? (
-        <div ref={panelRef} class={`picker-popover align-${align} dir-${placement.direction} ${widthClass}`}
-          style={placement.maxHeight ? { maxHeight: placement.maxHeight } : undefined}
-          role="group" aria-label={uiText("模型、思考强度与上下文窗口设置")}>
-          {children}
-        </div>
-      ) : null}
+      <FloatingPopover
+        open={open}
+        anchorRef={wrapRef}
+        onClose={onClose}
+        preferredSide={direction}
+        align={align}
+        className={`picker-popover ${widthClass}`}
+        role="group"
+        ariaLabel={uiText("模型、思考强度与上下文窗口设置")}
+      >
+        {children}
+      </FloatingPopover>
     </div>
   );
 }
@@ -133,6 +77,7 @@ export function ModelControlPicker({
   isStreaming = false,
   disabled,
   updatingContextWindow = false,
+  prismMode = false,
   direction = "up",
   onSelectModel,
   onSelectThinking,
@@ -147,6 +92,7 @@ export function ModelControlPicker({
   isStreaming?: boolean;
   disabled: boolean;
   updatingContextWindow?: boolean;
+  prismMode?: boolean;
   direction?: "up" | "down";
   onSelectModel: (provider: string, modelId: string) => void;
   onSelectThinking: (level: ThinkingLevel) => void;
@@ -329,25 +275,34 @@ export function ModelControlPicker({
       {model ? (
         <div class="picker-config-tray">
           {showThinking ? (
-            <div class="picker-inline-row">
-              <span class="picker-config-label">{uiText("思考强度")}</span>
-              <div class="picker-seg-row is-inline" role="group" aria-label={uiText("思考强度")}>
-                {availableThinkingLevels.map((lvl) => {
-                  const isActive = lvl === thinkingLevel;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      class={`picker-seg-btn ${isActive ? "is-active" : ""}`}
-                      aria-pressed={isActive}
-                      onClick={() => onSelectThinking(lvl)}
-                    >
-                      {thinkingLevelText(lvl)}
-                    </button>
-                  );
-                })}
+            prismMode ? (
+              <NebulaThinkingSlider
+                levels={availableThinkingLevels}
+                value={thinkingLevel}
+                disabled={disabled}
+                onChange={onSelectThinking}
+              />
+            ) : (
+              <div class="picker-config-section picker-thinking-section">
+                <span class="picker-config-label">{uiText("思考强度")}</span>
+                <div class="picker-seg-row is-thinking" role="group" aria-label={uiText("思考强度")}>
+                  {availableThinkingLevels.map((lvl) => {
+                    const isActive = lvl === thinkingLevel;
+                    return (
+                      <button
+                        key={lvl}
+                        type="button"
+                        class={`picker-seg-btn ${isActive ? "is-active" : ""}`}
+                        aria-pressed={isActive}
+                        onClick={() => onSelectThinking(lvl)}
+                      >
+                        {thinkingLevelText(lvl)}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )
           ) : null}
 
           <div class="picker-config-section">

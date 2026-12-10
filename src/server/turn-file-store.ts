@@ -152,7 +152,14 @@ export class TurnBusyError extends Error {
 
 export function isBlockedSecretFile(absPath: string): boolean {
   const name = basename(absPath).toLowerCase();
-  return name === "auth.json" || name === "mcp-auth.json";
+  return (
+    name === "auth.json" ||
+    name === "mcp-auth.json" ||
+    name === "browser-sessions.json" ||
+    name.startsWith("browser-sessions.json.tmp.") ||
+    name === "control.token" ||
+    name.startsWith("control.token.tmp.")
+  );
 }
 
 function redactDotenvText(text: string): string {

@@ -1,19 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
   <defs>
     <linearGradient id="bg" x1="3" y1="2" x2="29" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#188076" />
-      <stop offset="100%" stop-color="#0D4F49" />
+      <stop offset="0%" stop-color="#158074" />
+      <stop offset="100%" stop-color="#0A4640" />
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28" />
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04" />
+    <linearGradient id="rim" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.3" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.06" />
     </linearGradient>
   </defs>
-  <rect x="1" y="1" width="30" height="30" rx="7.5" fill="url(#bg)" />
-  <rect x="1.5" y="1.5" width="29" height="29" rx="7" stroke="url(#rim)" stroke-width="1" />
-  <path
-    d="M8.5 11.4c0-.77.63-1.4 1.4-1.4h12.2a1.4 1.4 0 1 1 0 2.8h-1.85v6.45c0 .9.34 1.3.92 1.3.42 0 .82-.16 1.15-.36a1.1 1.1 0 0 1 1.16 1.88c-.75.47-1.64.75-2.66.75-2.1 0-3.27-1.36-3.27-3.48V12.8h-4.15v5.15c0 2.1-.62 3.74-1.76 4.7a1.3 1.3 0 0 1-1.7-1.97c.54-.46.76-1.4.76-2.73V12.8H9.9a1.4 1.4 0 0 1-1.4-1.4Z"
-    fill="#F8FAFC"
-  />
-  <circle cx="24.5" cy="7.5" r="2.2" fill="#6EE7D8" />
+  <rect x="1" y="1" width="30" height="30" rx="8.5" fill="url(#bg)" />
+  <rect x="1.5" y="1.5" width="29" height="29" rx="8" stroke="url(#rim)" stroke-width="1" />
+  <polygon points="16,5 6.2,16 16,16" fill="#CCFBF1" fill-opacity="0.96" />
+  <polygon points="16,5 25.8,16 16,16" fill="#4CC3B4" fill-opacity="0.92" />
+  <polygon points="6.2,16 16,27 16,16" fill="#4CC3B4" fill-opacity="0.72" />
+  <polygon points="25.8,16 16,27 16,16" fill="#0D5B52" fill-opacity="0.92" />
+  <path d="M16 5V27M6.2 16H25.8" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="0.75" />
+  <path d="M16 10.4C16.38 13.78 18.22 15.62 21.6 16C18.22 16.38 16.38 18.22 16 21.6C15.62 18.22 13.78 16.38 10.4 16C13.78 15.62 15.62 13.78 16 10.4Z" fill="#FFFFFF" />
+  <circle cx="24.2" cy="7.8" r="1.75" fill="#6EE7D8" />
 </svg>

@@ -1846,15 +1846,17 @@ export class RuntimeManager {
     return reclaimed;
   }
 
-  async shutdownAll(): Promise<void> {
+  async shutdownAll(options?: { restarting?: boolean }): Promise<void> {
     this.sessionLibraryWatcher.close();
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = null;
     }
+    const restarting = Boolean(options?.restarting);
     this.emitBroadcast({
       type: "service_stopping",
-      reason: "本地 Pi Studio 服务正在停止"
+      reason: restarting ? "本地 Pi Studio 服务正在重启" : "本地 Pi Studio 服务正在停止",
+      ...(restarting ? { restarting: true } : {})
     });
     await Promise.allSettled(
       Array.from(this.runtimes.values()).map((rt) => rt.shutdown("stopped"))

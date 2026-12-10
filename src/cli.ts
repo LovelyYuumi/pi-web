@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, openSync, realpathSync, statSync } from "node:fs";
+import { existsSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
 import readline from "node:readline";
@@ -22,6 +22,7 @@ import {
 import { openBrowserUrl } from "./platform/open-url.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
+  getBrowserSessionsPath,
   getDaemonLogPath,
   readControlToken,
   readDaemonInfo,
@@ -44,6 +45,7 @@ interface ParsedCli {
   idleTimeoutSpecified: boolean;
   foreground: boolean;
   force: boolean;
+  revokeSessions: boolean;
   checkOnly: boolean;
   yes: boolean;
   json: boolean;
@@ -65,6 +67,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
   let idleTimeoutSpecified = false;
   let foreground = false;
   let force = false;
+  let revokeSessions = false;
   let checkOnly = false;
   let yes = false;
   let json = false;
@@ -124,6 +127,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
       network = true;
     } else if (a === "--offline") {
       offline = true;
+    } else if (a === "--revoke") {
+      revokeSessions = true;
     } else if (a === "--managed") {
       preferManaged = true;
     } else if (a === "--approve") {
@@ -173,6 +178,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
     idleTimeoutSpecified,
     foreground,
     force,
+    revokeSessions,
     checkOnly,
     yes,
     json,
@@ -286,14 +292,19 @@ function mergeParsedWithDaemonInfo(parsed: ParsedCli, prev: DaemonInfo): ParsedC
 async function stopDaemonAndWait(
   live: LiveDaemonHandle,
   stateDir: string,
-  force: boolean
+  force: boolean,
+  options?: { restarting?: boolean; revokeSessions?: boolean }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const stopRes = await internalRequest<{ stopping?: boolean; error?: string }>(
     live.info.port,
     live.token,
     "POST",
     "/internal/shutdown",
-    { force }
+    {
+      force,
+      ...(options?.restarting ? { restarting: true } : {}),
+      ...(options?.revokeSessions ? { revokeSessions: true } : {})
+    }
   );
   if (stopRes.status !== 200) {
     return {
@@ -504,11 +515,16 @@ async function handleStatus(stateDir: string, json: boolean): Promise<number> {
   return 0;
 }
 
-async function handleStop(stateDir: string, force: boolean): Promise<number> {
+async function handleStop(stateDir: string, force: boolean, revokeSessions = false): Promise<number> {
   const live = await probeLiveDaemon(stateDir);
   if (!live) {
     removeDaemonFiles(undefined, stateDir);
-    process.stdout.write(`${c.muted("Pi Studio 本地服务当前未运行（已清理残留状态文件）。")}\n`);
+    if (revokeSessions) {
+      rmSync(getBrowserSessionsPath(stateDir), { force: true });
+    }
+    process.stdout.write(
+      `${c.muted(`Pi Studio 本地服务当前未运行（已清理残留状态文件${revokeSessions ? "并吊销已保存浏览器会话" : ""}）。`)}\n`
+    );
     return 0;
   }
 
@@ -538,12 +554,16 @@ async function handleStop(stateDir: string, force: boolean): Promise<number> {
     effectiveForce = true;
   }
 
-  const stopRes = await stopDaemonAndWait(live, stateDir, effectiveForce);
+  const stopRes = await stopDaemonAndWait(live, stateDir, effectiveForce, {
+    revokeSessions
+  });
   if (!stopRes.ok) {
     process.stderr.write(`${c.err(`停止服务失败：${stopRes.error}`)}\n`);
     return 1;
   }
-  process.stdout.write(`${c.ok("✓")} Pi Studio 本地服务已停止。\n`);
+  process.stdout.write(
+    `${c.ok("✓")} Pi Studio 本地服务已停止${revokeSessions ? "，并已吊销所有已保存浏览器会话" : ""}。\n`
+  );
   return 0;
 }
 
@@ -592,7 +612,7 @@ async function handleRestart(parsed: ParsedCli, stateDir: string): Promise<numbe
       merged.piBin = (await preparePi(stateDir, { ...merged, piBin: undefined })).path;
     }
     if (cur) {
-      const stopRes = await stopDaemonAndWait(cur, stateDir, effectiveForce);
+      const stopRes = await stopDaemonAndWait(cur, stateDir, effectiveForce, { restarting: true });
       if (!stopRes.ok) {
         throw new Error(`停止旧后台服务失败：${stopRes.error}`);
       }
@@ -690,6 +710,14 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
   }
 
   if (parsed.foreground) {
+    const existing = await withStartupLock(stateDir, () => probeLiveDaemon(stateDir));
+    if (existing) {
+      process.stderr.write(
+        `${c.err(`错误：状态目录 ${stateDir} 已有运行中的 Pi Studio 服务（PID ${existing.info.pid}，http://127.0.0.1:${existing.info.port}）。`)}\n` +
+          `请先运行 ${c.brand("piw stop")}，或通过 ${c.brand("PI_WEB_STATE_DIR")} 指定独立状态目录后再使用 --foreground。\n`
+      );
+      return 1;
+    }
     const started = await startPiWebServer({
       preferredPort: parsed.port ?? 4721,
       strictPort: parsed.port !== undefined,
@@ -741,7 +769,7 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
         ).catch(() => null);
         const busy: ActiveSessionSummary[] = statusRes?.data?.busySessions || [];
         if (busy.length === 0) {
-          const stopped = await stopDaemonAndWait(existing, stateDir, false);
+          const stopped = await stopDaemonAndWait(existing, stateDir, false, { restarting: true });
           if (stopped.ok) {
             autoRestarted = true;
             const merged = mergeParsedWithDaemonInfo(parsed, existing.info);
@@ -937,7 +965,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return handleRestart(parsed, stateDir);
   }
   if (parsed.command === "stop") {
-    return handleStop(stateDir, parsed.force);
+    return handleStop(stateDir, parsed.force, parsed.revokeSessions);
   }
   return handleOpen(parsed, stateDir);
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { SafeSessionStats, SessionContextBreakdown, TurnMetrics } from "@shared/types";
 import { fetchSessionContextBreakdown } from "../lib/api";
 import { CompressIcon, GitBranchIcon, RefreshIcon } from "./Icons";
+import { FloatingPopover } from "./FloatingPopover";
 
 interface ContextMeterProps {
   sessionKey: string;
@@ -109,28 +110,13 @@ export function ContextMeter({
     }
   }, [clampedPercent, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setDisplay("closed");
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setDisplay("closed");
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
   const cancelHoverClose = () => window.clearTimeout(hoverTimerRef.current);
+  const scheduleHoverClose = () => {
+    cancelHoverClose();
+    hoverTimerRef.current = window.setTimeout(() => {
+      setDisplay((current) => (current === "hover" ? "closed" : current));
+    }, 220);
+  };
   useEffect(() => cancelHoverClose, []);
 
   const handleCompactClick = async () => {
@@ -198,10 +184,7 @@ export function ContextMeter({
       }}
       onPointerLeave={(event) => {
         if (event.pointerType === "touch") return;
-        cancelHoverClose();
-        hoverTimerRef.current = window.setTimeout(() => {
-          setDisplay((current) => current === "hover" ? "closed" : current);
-        }, 220);
+        scheduleHoverClose();
       }}>
       <button
         type="button"
@@ -233,16 +216,18 @@ export function ContextMeter({
         </span>
       </button>
 
-      {open ? (
-        <div
-          class="ctx-popover"
-          role="region"
-          aria-label={uiText("上下文窗口详情")}
-          onPointerEnter={(event) => {
-            if (event.pointerType === "touch") return;
-            cancelHoverClose();
-          }}
-        >
+      <FloatingPopover
+        open={open}
+        anchorRef={wrapRef}
+        onClose={() => setDisplay("closed")}
+        preferredSide="up"
+        align="end"
+        className="ctx-popover"
+        role="region"
+        ariaLabel={uiText("上下文窗口详情")}
+        onMouseEnter={cancelHoverClose}
+        onMouseLeave={scheduleHoverClose}
+      >
           <div class="ctx-pop-head">
             <span class="ctx-pop-title">{uiText("上下文窗口")}</span>
             <span class="ctx-pop-head-right">
@@ -443,8 +428,7 @@ export function ContextMeter({
               </button>
             ) : null}
           </div>
-        </div>
-      ) : null}
+      </FloatingPopover>
     </div>
   );
 }

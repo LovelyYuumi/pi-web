@@ -471,4 +471,83 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     expect(openBusyOut.stdout).toContain("暂保留旧后台服务");
     expect(readDaemonInfo(stateDir)!.pid).toBe(busyInfo.pid);
   });
+
+  it("keeps existing browser session cookies valid across `piw restart` and tags WS shutdown as restarting", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cookie-restart-"));
+    const stateDir = path.join(tmp, "state");
+    const agentDir = path.join(tmp, "agent");
+    const proj = path.join(tmp, "proj");
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(proj, { recursive: true });
+
+    const env = {
+      ...process.env,
+      PI_WEB_STATE_DIR: stateDir,
+      PI_CODING_AGENT_DIR: agentDir,
+      PI_WEB_PI_BIN: FAKE_PI
+    };
+    cleanups.push(async () => {
+      await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env }).catch(() => {});
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    await execFileAsync(process.execPath, [DIST_CLI, proj, "--no-open", "--port", "0"], { env });
+    const firstInfo = readDaemonInfo(stateDir)!;
+    const firstToken = readControlToken(stateDir)!;
+    const baseUrl = `http://127.0.0.1:${firstInfo.port}`;
+
+    const openRes = await fetch(`${baseUrl}/internal/open-project`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-pi-web-control": firstToken },
+      body: JSON.stringify({ cwd: proj })
+    });
+    const { handoffCode } = (await openRes.json()) as { handoffCode: string };
+    const ex = await fetch(`${baseUrl}/api/auth/exchange`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: baseUrl },
+      body: JSON.stringify({ code: handoffCode })
+    });
+    const cookie = ex.headers.get("set-cookie")!.split(";")[0]!;
+
+    // Connect a global WS client to observe the `service_stopping` broadcast during `piw restart`.
+    const ws = new WebSocket(`ws://127.0.0.1:${firstInfo.port}/ws?sessionKey=__global__`, {
+      headers: { Origin: baseUrl, Cookie: cookie }
+    });
+    cleanups.push(() => ws.close());
+    await new Promise<void>((r) => ws.once("open", () => r()));
+
+    let stoppingMsg: { type: string; restarting?: boolean } | null = null;
+    ws.on("message", (raw) => {
+      const parsed = JSON.parse(String(raw)) as { type: string; restarting?: boolean };
+      if (parsed.type === "service_stopping") stoppingMsg = parsed;
+    });
+
+    // Run CLI `piw restart` while the tab is open.
+    await execFileAsync(process.execPath, [DIST_CLI, "restart"], { env });
+    const secondInfo = readDaemonInfo(stateDir)!;
+    expect(secondInfo.pid).not.toBe(firstInfo.pid);
+    expect(secondInfo.port).toBe(firstInfo.port);
+    expect(stoppingMsg).toMatchObject({ type: "service_stopping", restarting: true });
+
+    // The exact same browser cookie remains valid against the original loopback origin — no re-pairing needed.
+    const sessionCheck = await fetch(`${baseUrl}/api/auth/session`, {
+      headers: { Cookie: cookie }
+    });
+    expect(sessionCheck.status).toBe(200);
+    const sessionJson = (await sessionCheck.json()) as {
+      authenticated: boolean;
+      csrfToken?: string;
+      instanceId?: string;
+      stopping?: boolean;
+    };
+    expect(sessionJson.authenticated).toBe(true);
+    expect(sessionJson.csrfToken).toBeTruthy();
+    expect(sessionJson.instanceId).toBe(secondInfo.instanceId);
+    expect(sessionJson.stopping).toBe(false);
+
+    // Explicit `piw stop --revoke` removes persisted browser sessions so old cookies are rejected on next start.
+    await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force", "--revoke"], { env });
+    expect(fs.existsSync(path.join(stateDir, "browser-sessions.json"))).toBe(false);
+  });
 });

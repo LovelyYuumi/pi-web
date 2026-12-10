@@ -8,6 +8,7 @@ import type {
   ProviderQuotaWindow
 } from "@shared/types";
 import { BarChartIcon, ChevronRightIcon, RefreshIcon } from "./Icons";
+import { FloatingPopover } from "./FloatingPopover";
 
 export function formatCompactTokens(tokens: number): string {
   if (!Number.isFinite(tokens) || tokens <= 0) return "0";
@@ -433,23 +434,6 @@ export function QuotaPopover({
   useEffect(() => {
     if (!open) return;
     onEnsureFresh();
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setOpen(false);
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
   }, [open, onEnsureFresh]);
 
   const badges = quotas?.headerBadges?.slice(0, 2) ?? [];
@@ -511,7 +495,11 @@ export function QuotaPopover({
       >
         <span class={statusDotClass} aria-hidden="true" />
         <span class="header-quota-title">{uiText("额度")}</span>
-        <span class="header-quota-val num">{pillBadgeText}</span>
+        {loading && !quotas ? (
+          <RefreshIcon size={11} class="spin-icon header-quota-val" aria-hidden="true" />
+        ) : (
+          <span class="header-quota-val num">{pillBadgeText}</span>
+        )}
         {meterPct !== null ? (
           <span class={`header-quota-meter ${pillTone}`} aria-hidden="true">
             <i style={{ width: `${meterPct}%` }} />
@@ -519,8 +507,16 @@ export function QuotaPopover({
         ) : null}
       </button>
 
-      {open ? (
-        <div class="quota-popover" role="region" aria-label={uiText("Provider 订阅额度详情")}>
+      <FloatingPopover
+        open={open}
+        anchorRef={wrapRef}
+        onClose={() => setOpen(false)}
+        preferredSide="down"
+        align="end"
+        className="quota-popover"
+        role="region"
+        ariaLabel={uiText("Provider 订阅额度详情")}
+      >
           <div class="quota-pop-head">
             <div>
               <div class="quota-pop-title">{uiText("Provider 额度与用量")}</div>
@@ -720,8 +716,7 @@ export function QuotaPopover({
               >{uiText("本地服务状态")}</button>
             ) : null}
           </div>
-        </div>
-      ) : null}
+      </FloatingPopover>
     </div>
   );
 }

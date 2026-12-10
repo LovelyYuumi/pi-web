@@ -11,11 +11,13 @@ import {
   changeAppearanceStyle,
   computeQuickThemeToggle,
   contrastRatio,
+  isDarkOnlyPalette,
   parseAppearance,
   readStoredAppearance,
   resolveAppearanceStyle,
   resolveColorScheme,
   resolveCustomColors,
+  resolvePrismConfig,
   serializeAppearance,
   writeStoredAppearance
 } from "../../web/src/lib/appearance.js";
@@ -219,5 +221,55 @@ describe("appearance helpers", () => {
       [FONT_SIZE_STORAGE_KEY]: "giant"
     });
     expect(readStoredAppearance(corrupted)).toEqual(DEFAULT_APPEARANCE);
+  });
+
+  it("treats Obsidian Prism as a first-class dark-only palette and keeps default theme zero-overhead", () => {
+    expect(isDarkOnlyPalette("prism")).toBe(true);
+    expect(isDarkOnlyPalette("jade")).toBe(false);
+    expect(resolvePrismConfig(DEFAULT_APPEARANCE)).toEqual({
+      enabled: false,
+      matrix: true,
+      snow: false,
+      dashboard: true
+    });
+
+    const prismPrefs = {
+      ...DEFAULT_APPEARANCE,
+      theme: "dark" as const,
+      palette: "prism" as const,
+      details: {
+        lastStandardPalette: "blueprint" as const,
+        prismMatrix: true,
+        prismSnow: true,
+        prismDashboard: false
+      }
+    };
+    const store = createMemoryStorage();
+    writeStoredAppearance(prismPrefs, store);
+    expect(store.map.get(PALETTE_STORAGE_KEY)).toBe("prism");
+    expect(readStoredAppearance(store)).toEqual(prismPrefs);
+
+    const serialized = serializeAppearance(prismPrefs);
+    const parsed = parseAppearance(serialized);
+    expect(parsed).toEqual(prismPrefs);
+    expect(resolvePrismConfig(parsed!, "dark")).toEqual({
+      enabled: true,
+      matrix: true,
+      snow: true,
+      dashboard: false
+    });
+
+    // Separate light/dark styles: prism only activates on the scheme configured with palette === "prism"
+    const separatePrism = changeAppearanceStyle(
+      { ...DEFAULT_APPEARANCE, details: { separate: true } },
+      "dark",
+      { palette: "prism" }
+    );
+    expect(resolvePrismConfig(separatePrism, "light").enabled).toBe(false);
+    expect(resolvePrismConfig(separatePrism, "dark").enabled).toBe(true);
+
+    // Legacy details.prism flag still resolves as enabled for seamless migration
+    const legacyPrism = { ...DEFAULT_APPEARANCE, details: { prism: true } };
+    expect(resolvePrismConfig(legacyPrism, "light").enabled).toBe(true);
   });
 });

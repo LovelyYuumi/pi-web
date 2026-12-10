@@ -1,0 +1,1208 @@
+/* ==========================================================================
+   Obsidian Prism (黑曜棱镜) — Opt-in Optical Glass & Kinetic Effects Theme
+   Strictly scoped to html[data-visual-mode="prism"] so default themes incur
+   zero visual or runtime overhead.
+   ========================================================================== */
+
+:root[data-visual-mode="prism"],
+html[data-visual-mode="prism"] {
+  --prism-violet: #8b5cf6;
+  --prism-magenta: #e879f9;
+  --prism-cyan: #38bdf8;
+  --prism-indigo: #6366f1;
+  --prism-gold: #fbbf24;
+  --prism-emerald: #34d399;
+
+  --bg-app: #07080d;
+  --bg-sidebar: rgba(11, 13, 22, 0.76);
+  --bg-soft: rgba(139, 92, 246, 0.09);
+  --hover-tint: rgba(167, 139, 250, 0.11);
+  --active-tint: rgba(167, 139, 250, 0.18);
+
+  --shadow-popover:
+    0 22px 60px -12px rgba(2, 3, 10, 0.85),
+    0 0 0 1px rgba(167, 139, 250, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* ==========================================================================
+   Shared Layer-2 Surface & Effect Consumers (active for ANY special visualMode)
+   ========================================================================== */
+
+/* Ambient backdrop behind the workspace (driven by --ambient-bg token) */
+html[data-visual-mode] body {
+  background: var(--ambient-bg);
+  background-attachment: fixed;
+}
+
+html[data-visual-mode] .quota-dot.is-ok,
+html[data-visual-mode] .ui-dot-ok {
+  background: var(--success);
+  box-shadow: var(--status-ok-glow);
+}
+
+/* Interactive Canvas Backdrop (matrix spotlight + optional snowfall) */
+.prism-backdrop-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 0;
+}
+
+html[data-visual-mode] .workspace,
+html[data-visual-mode] .app-shell,
+html[data-visual-mode] .main-pane {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+html[data-visual-mode] .wb-pane {
+  background: var(--surface-chrome);
+  backdrop-filter: var(--surface-chrome-blur);
+  -webkit-backdrop-filter: var(--surface-chrome-blur);
+}
+
+/* Frosted popovers, menus, dialogs & cards (driven by Layer-2 surface-popover tokens) */
+html[data-visual-mode] .picker-menu,
+html[data-visual-mode] .picker-popover,
+html[data-visual-mode] .composer-add-menu,
+html[data-visual-mode] .perm-popover,
+html[data-visual-mode] .quota-popover,
+html[data-visual-mode] .ctx-popover,
+html[data-visual-mode] .cmd-palette,
+html[data-visual-mode] .header-more-menu,
+html[data-visual-mode] .wb-tab-context-menu,
+html[data-visual-mode] .wb-branch-popover,
+html[data-visual-mode] .wb-pull-popover,
+html[data-visual-mode] .git-branch-popover,
+html[data-visual-mode] .select-popover,
+html[data-visual-mode] .turn-files,
+html[data-visual-mode] .cfg-card,
+html[data-visual-mode] .quota-card,
+html[data-visual-mode] .btw-drawer {
+  background: var(--surface-popover);
+  backdrop-filter: var(--surface-popover-blur);
+  -webkit-backdrop-filter: var(--surface-popover-blur);
+  border-color: var(--surface-popover-border);
+  box-shadow: var(--surface-popover-shadow);
+}
+
+html[data-visual-mode] .composer-box {
+  position: relative;
+  background: var(--composer-bg);
+  backdrop-filter: var(--composer-blur);
+  -webkit-backdrop-filter: var(--composer-blur);
+  border: 1px solid var(--composer-border);
+  box-shadow: var(--composer-shadow);
+  transition: border-color 0.22s ease, box-shadow 0.26s ease;
+}
+
+html[data-visual-mode] .composer-box:focus-within {
+  border-color: var(--composer-focus-border);
+  box-shadow: var(--composer-focus-shadow);
+}
+
+html[data-visual-mode] .composer-circle-btn.is-send {
+  background: var(--send-btn-bg);
+  color: var(--send-btn-ink);
+  box-shadow: var(--send-btn-shadow);
+}
+
+html[data-visual-mode] .empty-stage-scope-tag,
+html[data-visual-mode] .empty-hero-project {
+  background: var(--hero-pill-bg);
+  border: 1px solid var(--hero-pill-border);
+  color: var(--hero-pill-ink);
+  -webkit-text-fill-color: var(--hero-pill-ink);
+  box-shadow: var(--hero-pill-shadow);
+}
+
+/* ==========================================================================
+   Obsidian Prism Specific Accents & Kinetic Animations
+   ========================================================================== */
+
+html[data-visual-mode="prism"] .header-bar {
+  border-bottom-color: rgba(167, 139, 250, 0.15);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+/* Luminous active sidebar items, user bubbles & pills (driven by Layer-2 tokens) */
+html[data-visual-mode] .session-item.is-active,
+html[data-visual-mode] .nav-item.is-active {
+  background: var(--active-row-bg);
+  border-color: var(--active-row-border);
+  box-shadow: var(--active-row-shadow);
+}
+
+html[data-visual-mode="prism"] .session-item:hover:not(.is-active) {
+  background: rgba(139, 92, 246, 0.1);
+}
+
+html[data-visual-mode] .user-bubble {
+  background: var(--user-bubble-bg);
+  border: 1px solid var(--user-bubble-border);
+  box-shadow: var(--user-bubble-shadow);
+}
+
+html[data-visual-mode="prism"] .turn-markdown pre,
+html[data-visual-mode="prism"] .md-code-block {
+  background: rgba(10, 12, 21, 0.86);
+  border-color: rgba(167, 139, 250, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Composer Prism Luminous Border + Streaming Energy Sweep */
+@keyframes prismBorderShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes prismNebulaDrift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes prismStarTwinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+
+@keyframes prismPulseGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.3), 0 12px 36px -10px rgba(139, 92, 246, 0.4); }
+  50% { box-shadow: 0 0 0 1px rgba(232, 121, 249, 0.48), 0 14px 44px -8px rgba(56, 189, 248, 0.46); }
+}
+
+html[data-visual-mode="prism"] .composer-box::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    115deg,
+    rgba(99, 102, 241, 0.45),
+    rgba(168, 85, 247, 0.65),
+    rgba(232, 121, 249, 0.6),
+    rgba(56, 189, 248, 0.55),
+    rgba(99, 102, 241, 0.45)
+  );
+  background-size: 260% 260%;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.42;
+  pointer-events: none;
+  animation: prismBorderShift 9s ease infinite;
+  transition: opacity 0.22s ease;
+}
+
+html[data-visual-mode="prism"] .composer-box:focus-within::before {
+  opacity: 0.9;
+  animation-duration: 5.5s;
+}
+
+html[data-visual-mode="prism"] .composer-box.is-streaming::before {
+  opacity: 1;
+  animation-duration: 2.8s;
+}
+
+html[data-visual-mode="prism"] .composer-box.is-streaming {
+  animation: prismPulseGlow 2.8s ease-in-out infinite;
+}
+
+html[data-visual-mode="prism"] .composer-circle-btn.is-send:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+  box-shadow: 0 0 24px 0 rgba(232, 121, 249, 0.78);
+}
+
+html[data-visual-mode] .composer-pill {
+  background: var(--composer-pill-bg);
+  border-color: var(--composer-pill-border);
+}
+
+html[data-visual-mode="prism"] .composer-pill:hover:not(:disabled) {
+  background: rgba(139, 92, 246, 0.2);
+  border-color: rgba(196, 181, 253, 0.44);
+  box-shadow: 0 0 14px -4px rgba(167, 139, 250, 0.55);
+}
+
+html[data-visual-mode="prism"] .empty-stage-title,
+html[data-visual-mode="prism"] .empty-hero-title {
+  background: linear-gradient(110deg, #f8fafc 20%, #d8b4fe 58%, #7dd3fc 95%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="prism"] .turn-markdown :is(h1, h2) {
+  background: linear-gradient(100deg, #ffffff 12%, #e9d5ff 64%, #7dd3fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ==========================================================================
+   Nebula Energy Bar — Tiered Kinetic Reasoning Effort Slider (Tier 0 -> 5)
+   ========================================================================== */
+
+@keyframes nebulaShimmerSweep {
+  0% { transform: translateX(-115%) skewX(-24deg); opacity: 0.25; }
+  45% { opacity: 0.95; }
+  100% { transform: translateX(220%) skewX(-24deg); opacity: 0.2; }
+}
+
+@keyframes nebulaArcWave {
+  0% { background-position: 0% 50%; opacity: 0.55; }
+  50% { background-position: 100% 50%; opacity: 0.95; }
+  100% { background-position: 200% 50%; opacity: 0.55; }
+}
+
+@keyframes nebulaOrbitSpin {
+  0% { transform: translate(-50%, -50%) rotate(0deg); }
+  100% { transform: translate(-50%, -50%) rotate(360deg); }
+}
+
+@keyframes nebulaCoreBreath {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); }
+  50% { transform: translate(-50%, -50%) scale(1.1); }
+}
+
+@keyframes nebulaOverdrivePulse {
+  0%, 100% {
+    box-shadow:
+      0 0 18px -4px rgba(192, 132, 252, 0.72),
+      0 0 32px -8px rgba(56, 189, 248, 0.65),
+      inset 0 2px 8px rgba(0, 0, 0, 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 26px -2px rgba(232, 121, 249, 0.92),
+      0 0 42px -6px rgba(253, 224, 71, 0.62),
+      inset 0 2px 8px rgba(0, 0, 0, 0.55);
+  }
+}
+
+.nebula-slider-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 11px;
+  margin-top: 4px;
+  border-radius: 10px;
+  background: rgba(11, 13, 24, 0.82);
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  transition: border-color 0.22s ease, box-shadow 0.24s ease, background-color 0.22s ease;
+}
+
+.nebula-slider-box[data-tier="3"] {
+  border-color: rgba(192, 132, 252, 0.34);
+  box-shadow: 0 0 22px -12px rgba(168, 85, 247, 0.5);
+}
+
+.nebula-slider-box[data-tier="4"] {
+  border-color: rgba(232, 121, 249, 0.48);
+  background:
+    radial-gradient(85% 95% at 80% 0%, rgba(192, 38, 211, 0.14), transparent 70%),
+    rgba(11, 13, 25, 0.88);
+  box-shadow:
+    0 0 28px -10px rgba(217, 70, 239, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.nebula-slider-box[data-tier="5"] {
+  border-color: rgba(125, 211, 252, 0.62);
+  background:
+    radial-gradient(95% 110% at 88% 0%, rgba(56, 189, 248, 0.18), transparent 65%),
+    radial-gradient(80% 95% at 20% 100%, rgba(232, 121, 249, 0.18), transparent 68%),
+    rgba(12, 13, 28, 0.92);
+  box-shadow:
+    0 0 34px -8px rgba(168, 85, 247, 0.72),
+    0 0 24px -10px rgba(56, 189, 248, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.nebula-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nebula-slider-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #cbd5f5;
+  letter-spacing: 0.01em;
+}
+
+.nebula-slider-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e0e7ff;
+  background: rgba(99, 102, 241, 0.2);
+  border: 1px solid rgba(165, 180, 252, 0.34);
+  transition: background 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, color 0.22s ease;
+}
+
+.nebula-badge-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+  animation: prismStarTwinkle 1.4s ease-in-out infinite;
+}
+
+.nebula-slider-badge.is-off {
+  color: #94a3b8;
+  background: rgba(100, 116, 139, 0.16);
+  border-color: rgba(148, 163, 184, 0.26);
+  box-shadow: none;
+}
+
+.nebula-slider-badge[data-tier="1"] {
+  color: #bfdbfe;
+  background: rgba(59, 130, 246, 0.18);
+  border-color: rgba(147, 197, 253, 0.34);
+}
+
+.nebula-slider-badge[data-tier="2"] {
+  color: #bae6fd;
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(125, 211, 252, 0.42);
+  box-shadow: 0 0 12px -4px rgba(99, 102, 241, 0.65);
+}
+
+.nebula-slider-badge[data-tier="3"] {
+  color: #f5d0fe;
+  background: rgba(168, 85, 247, 0.26);
+  border-color: rgba(216, 180, 254, 0.46);
+  box-shadow: 0 0 16px -4px rgba(192, 132, 252, 0.72);
+}
+
+.nebula-slider-badge[data-tier="4"] {
+  color: #ffffff;
+  background: linear-gradient(95deg, rgba(124, 58, 237, 0.45), rgba(217, 70, 239, 0.45), rgba(56, 189, 248, 0.4));
+  border-color: rgba(240, 171, 252, 0.65);
+  box-shadow: 0 0 18px -2px rgba(217, 70, 239, 0.75);
+}
+
+.nebula-slider-badge[data-tier="5"] {
+  color: #ffffff;
+  background: linear-gradient(95deg, #7c3aed, #d946ef 48%, #38bdf8 86%, #fde68a 100%);
+  background-size: 200% 100%;
+  animation: prismNebulaDrift 2.2s linear infinite;
+  border-color: rgba(254, 240, 138, 0.75);
+  box-shadow:
+    0 0 18px -1px rgba(232, 121, 249, 0.85),
+    0 0 26px -4px rgba(56, 189, 248, 0.78);
+  text-shadow: 0 1px 4px rgba(10, 6, 28, 0.65);
+}
+
+.nebula-slider-track {
+  position: relative;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(7, 9, 18, 0.96);
+  border: 1px solid rgba(167, 139, 250, 0.24);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  overflow: visible;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.75);
+  transition: border-color 0.22s ease, box-shadow 0.24s ease;
+}
+
+.nebula-slider-track[data-tier="3"] {
+  border-color: rgba(192, 132, 252, 0.42);
+  box-shadow:
+    0 0 16px -6px rgba(168, 85, 247, 0.6),
+    inset 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+
+.nebula-slider-track[data-tier="4"] {
+  border-color: rgba(232, 121, 249, 0.58);
+  box-shadow:
+    0 0 22px -4px rgba(217, 70, 239, 0.72),
+    0 0 30px -10px rgba(56, 189, 248, 0.55),
+    inset 0 2px 8px rgba(0, 0, 0, 0.68);
+}
+
+.nebula-slider-track[data-tier="5"] {
+  border-color: rgba(186, 230, 253, 0.82);
+  animation: nebulaOverdrivePulse 1.8s ease-in-out infinite;
+}
+
+.nebula-slider-track:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+}
+
+.nebula-slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--nebula-pct, 50%);
+  border-radius: 999px;
+  overflow: hidden;
+  background: linear-gradient(90deg, #1e3a8a 0%, #4f46e5 55%, #818cf8 100%);
+  background-size: 240% 100%;
+  animation: prismNebulaDrift 5.6s linear infinite;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, box-shadow 0.22s ease;
+}
+
+.nebula-slider-fill.is-off {
+  opacity: 0.2;
+  animation: none;
+  box-shadow: none;
+}
+
+.nebula-slider-fill[data-tier="1"] {
+  background: linear-gradient(90deg, #172554 0%, #2563eb 52%, #6366f1 100%);
+  background-size: 220% 100%;
+  animation-duration: 6s;
+  box-shadow: 0 0 12px -4px rgba(96, 165, 250, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.nebula-slider-fill[data-tier="2"] {
+  background: linear-gradient(90deg, #1e1b4b 0%, #4f46e5 38%, #7c3aed 72%, #38bdf8 100%);
+  background-size: 240% 100%;
+  animation-duration: 4.5s;
+  box-shadow: 0 0 16px -3px rgba(129, 140, 248, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.nebula-slider-fill[data-tier="3"] {
+  background: linear-gradient(90deg, #312e81 0%, #7c3aed 35%, #c026d3 72%, #38bdf8 100%);
+  background-size: 260% 100%;
+  animation-duration: 3.1s;
+  box-shadow: 0 0 20px -2px rgba(192, 132, 252, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+
+.nebula-slider-fill[data-tier="4"] {
+  background: linear-gradient(90deg, #4c1d95 0%, #9333ea 26%, #e879f9 58%, #38bdf8 86%, #a5f3fc 100%);
+  background-size: 280% 100%;
+  animation-duration: 2.0s;
+  box-shadow:
+    0 0 24px -1px rgba(232, 121, 249, 0.85),
+    0 0 32px -6px rgba(56, 189, 248, 0.75),
+    inset 0 1px 1px rgba(255, 255, 255, 0.48);
+}
+
+.nebula-slider-fill[data-tier="5"] {
+  background: linear-gradient(90deg, #5b21b6 0%, #a855f7 22%, #ec4899 46%, #38bdf8 72%, #fde68a 90%, #ffffff 100%);
+  background-size: 300% 100%;
+  animation-duration: 1.3s;
+  box-shadow:
+    0 0 28px 0 rgba(232, 121, 249, 0.92),
+    0 0 40px -4px rgba(56, 189, 248, 0.85),
+    inset 0 1px 2px rgba(255, 255, 255, 0.68);
+}
+
+.nebula-slider-shimmer {
+  position: absolute;
+  inset: -4px auto -4px 0;
+  width: 34%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  pointer-events: none;
+  animation: nebulaShimmerSweep 3.4s ease-in-out infinite;
+}
+
+.nebula-slider-fill[data-tier="1"] .nebula-slider-shimmer {
+  opacity: 0.28;
+  animation-duration: 4.8s;
+}
+
+.nebula-slider-fill[data-tier="2"] .nebula-slider-shimmer {
+  opacity: 0.45;
+  animation-duration: 3.4s;
+}
+
+.nebula-slider-fill[data-tier="3"] .nebula-slider-shimmer {
+  opacity: 0.62;
+  animation-duration: 2.3s;
+}
+
+.nebula-slider-fill[data-tier="4"] .nebula-slider-shimmer {
+  width: 42%;
+  opacity: 0.82;
+  animation-duration: 1.55s;
+}
+
+.nebula-slider-fill[data-tier="5"] .nebula-slider-shimmer {
+  width: 48%;
+  background: linear-gradient(90deg, transparent, rgba(254, 249, 195, 0.72), rgba(255, 255, 255, 0.85), transparent);
+  animation-duration: 1.05s;
+}
+
+.nebula-slider-arc {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    -55deg,
+    transparent 0 10px,
+    rgba(255, 255, 255, 0.16) 10px 13px,
+    transparent 13px 24px
+  );
+  background-size: 200% 100%;
+  mix-blend-mode: screen;
+  animation: nebulaArcWave 1.6s linear infinite;
+}
+
+.nebula-slider-fill[data-tier="5"] .nebula-slider-arc {
+  background: repeating-linear-gradient(
+    -55deg,
+    transparent 0 8px,
+    rgba(254, 240, 138, 0.34) 8px 11px,
+    rgba(125, 211, 252, 0.28) 11px 14px,
+    transparent 14px 22px
+  );
+  background-size: 200% 100%;
+  animation-duration: 0.9s;
+}
+
+.nebula-slider-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.nebula-slider-stops {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 13px;
+  pointer-events: none;
+}
+
+.nebula-stop-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(226, 232, 255, 0.28);
+  transition: background-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.nebula-stop-dot.is-reached {
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.65);
+}
+
+.nebula-slider-thumb {
+  position: absolute;
+  top: 50%;
+  left: clamp(14px, var(--nebula-pct, 50%), calc(100% - 14px));
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #dbeafe 55%, #6366f1 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 0 10px rgba(147, 197, 253, 0.8),
+    0 0 18px rgba(99, 102, 241, 0.6);
+  transition: left 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.14s ease, box-shadow 0.2s ease, width 0.18s ease, height 0.18s ease;
+  pointer-events: none;
+}
+
+.nebula-slider-thumb[data-tier="0"] {
+  width: 15px;
+  height: 15px;
+  background: radial-gradient(circle at 35% 35%, #cbd5e1 0%, #64748b 100%);
+  border-color: rgba(203, 213, 225, 0.55);
+  box-shadow: none;
+}
+
+.nebula-slider-thumb[data-tier="3"] {
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #f5d0fe 55%, #a855f7 100%);
+  box-shadow:
+    0 0 12px rgba(245, 208, 254, 0.95),
+    0 0 24px rgba(168, 85, 247, 0.85);
+}
+
+.nebula-slider-thumb[data-tier="4"] {
+  width: 20px;
+  height: 20px;
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #f0abfc 48%, #38bdf8 100%);
+  box-shadow:
+    0 0 14px rgba(255, 255, 255, 0.98),
+    0 0 28px rgba(217, 70, 239, 0.92),
+    0 0 40px rgba(56, 189, 248, 0.72);
+  animation: nebulaCoreBreath 1.7s ease-in-out infinite;
+}
+
+.nebula-slider-thumb[data-tier="5"] {
+  width: 22px;
+  height: 22px;
+  background: radial-gradient(circle at 38% 36%, #ffffff 0%, #fef9c3 45%, #38bdf8 78%, #d946ef 100%);
+  border-color: #ffffff;
+  box-shadow:
+    0 0 16px #ffffff,
+    0 0 28px rgba(253, 224, 71, 0.95),
+    0 0 42px rgba(232, 121, 249, 0.92),
+    0 0 54px rgba(56, 189, 248, 0.8);
+  animation: nebulaCoreBreath 1.15s ease-in-out infinite;
+}
+
+.nebula-thumb-orbit {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-top-color: rgba(240, 171, 252, 0.95);
+  border-right-color: rgba(56, 189, 248, 0.85);
+  animation: nebulaOrbitSpin 1.9s linear infinite;
+}
+
+.nebula-thumb-orbit.is-outer {
+  width: 35px;
+  height: 35px;
+  border-width: 1.25px;
+  border-top-color: rgba(254, 240, 138, 0.9);
+  border-left-color: rgba(232, 121, 249, 0.8);
+  border-right-color: transparent;
+  animation-duration: 1.25s;
+  animation-direction: reverse;
+}
+
+.nebula-slider-track:hover .nebula-slider-thumb,
+.nebula-slider-track.is-dragging .nebula-slider-thumb {
+  transform: translate(-50%, -50%) scale(1.16);
+}
+
+.nebula-slider-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.nebula-slider-step-btn {
+  border: 0;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: #7c86ab;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease, text-shadow 0.16s ease;
+}
+
+.nebula-slider-step-btn:hover {
+  color: #e2e8ff;
+  background: rgba(167, 139, 250, 0.14);
+}
+
+.nebula-slider-step-btn.is-active {
+  color: #f5d0fe;
+  font-weight: 600;
+  text-shadow: 0 0 10px rgba(216, 180, 254, 0.65);
+}
+
+.nebula-slider-box[data-tier="5"] .nebula-slider-step-btn.is-active {
+  color: #fef08a;
+  text-shadow: 0 0 12px rgba(253, 224, 71, 0.85);
+}
+
+/* ==========================================================================
+   Prism Composer Bottom-Bar Live HUD Telemetry Pills
+   ========================================================================== */
+
+.prism-hud-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.prism-hud-pill-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.prism-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  background: rgba(18, 21, 36, 0.76);
+  color: #cbd5f5;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.prism-hud-pill:hover {
+  background: rgba(29, 34, 58, 0.9);
+  border-color: rgba(196, 181, 253, 0.45);
+}
+
+.prism-hud-pill.is-tps {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.28);
+  text-shadow: 0 0 10px rgba(251, 191, 36, 0.4);
+}
+
+.prism-hud-pill.is-tps:hover {
+  box-shadow: 0 0 14px -3px rgba(251, 191, 36, 0.5);
+}
+
+.prism-hud-pill.is-cache {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.28);
+  text-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+
+.prism-hud-pill.is-cache:hover {
+  box-shadow: 0 0 14px -3px rgba(56, 189, 248, 0.5);
+}
+
+.prism-hud-pill.is-quota {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.prism-hud-pill.is-quota.is-warn {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.34);
+}
+
+.prism-hud-pill.is-quota.is-danger {
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.38);
+}
+
+.prism-hud-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  z-index: 95;
+  width: min(272px, calc(100vw - 24px));
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(13, 16, 28, 0.94);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  box-shadow:
+    0 20px 50px -12px rgba(2, 3, 12, 0.9),
+    0 0 28px -10px rgba(139, 92, 246, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prism-hud-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f1f4ff;
+}
+
+.prism-hud-pop-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prism-hud-pop-big {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.prism-hud-pop-big.is-cyan {
+  color: #7dd3fc;
+}
+
+.prism-hud-pop-big.is-emerald {
+  color: #6ee7b7;
+}
+
+.prism-hud-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.prism-hud-pop-cell {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(139, 92, 246, 0.08);
+  border: 1px solid rgba(167, 139, 250, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prism-hud-pop-cell span {
+  font-size: 10.5px;
+  color: #8b95bb;
+}
+
+.prism-hud-pop-cell strong {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: #f1f4ff;
+}
+
+.prism-hud-pop-foot-btn {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(167, 139, 250, 0.28);
+  background: rgba(139, 92, 246, 0.16);
+  color: #e9d5ff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.prism-hud-pop-foot-btn:hover {
+  background: rgba(139, 92, 246, 0.28);
+  border-color: rgba(196, 181, 253, 0.5);
+}
+
+/* ==========================================================================
+   Prism Empty-State Local Usage & 30-Day Heatmap Card
+   ========================================================================== */
+
+.prism-dash-wrap {
+  width: 100%;
+  max-width: 680px;
+  margin: 18px auto 6px;
+}
+
+.prism-dash-card {
+  border-radius: 14px;
+  padding: 13px 15px 12px;
+  background: rgba(13, 16, 28, 0.76);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  box-shadow:
+    0 18px 44px -18px rgba(2, 3, 12, 0.85),
+    0 0 32px -16px rgba(139, 92, 246, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.prism-dash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.prism-dash-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e9d5ff;
+}
+
+.prism-dash-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.prism-dash-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(8, 10, 19, 0.72);
+  border: 1px solid rgba(167, 139, 250, 0.18);
+}
+
+.prism-dash-seg button {
+  border: 0;
+  background: transparent;
+  color: #8b95bb;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.prism-dash-seg button.is-active {
+  color: #f5d0fe;
+  background: rgba(139, 92, 246, 0.34);
+  font-weight: 600;
+}
+
+.prism-dash-collapse-btn {
+  border: 1px solid rgba(167, 139, 250, 0.2);
+  background: rgba(20, 24, 42, 0.6);
+  color: #9ba5c9;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.prism-dash-collapse-btn:hover {
+  color: #f1f4ff;
+  border-color: rgba(196, 181, 253, 0.42);
+}
+
+.prism-dash-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.prism-dash-kpi {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(20, 23, 40, 0.65);
+  border: 1px solid rgba(167, 139, 250, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.prism-dash-kpi-label {
+  font-size: 11px;
+  color: #8b95bb;
+}
+
+.prism-dash-kpi-value {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: #f1f4ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prism-dash-kpi-value.is-accent {
+  color: #d8b4fe;
+}
+
+.prism-dash-heatmap {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(7, 9, 17, 0.72);
+  border: 1px solid rgba(167, 139, 250, 0.12);
+}
+
+.prism-heat-cell {
+  aspect-ratio: 1;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.1);
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+.prism-heat-cell:hover {
+  transform: scale(1.22);
+}
+
+.prism-heat-cell.lvl-1 {
+  background: rgba(139, 92, 246, 0.3);
+}
+
+.prism-heat-cell.lvl-2 {
+  background: rgba(168, 85, 247, 0.52);
+}
+
+.prism-heat-cell.lvl-3 {
+  background: rgba(192, 132, 252, 0.76);
+  box-shadow: 0 0 8px rgba(192, 132, 252, 0.45);
+}
+
+.prism-heat-cell.lvl-4 {
+  background: linear-gradient(135deg, #e879f9, #38bdf8);
+  box-shadow: 0 0 10px rgba(232, 121, 249, 0.65);
+}
+
+.prism-dash-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: #8b95bb;
+}
+
+.prism-dash-link {
+  border: 0;
+  background: transparent;
+  color: #c4b5fd;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.prism-dash-link:hover {
+  text-decoration: underline;
+}
+
+/* Floating quick snow toggle chip when snow is enabled */
+.prism-snow-chip {
+  position: fixed;
+  right: 16px;
+  bottom: 14px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(196, 181, 253, 0.28);
+  background: rgba(14, 17, 30, 0.78);
+  backdrop-filter: blur(14px);
+  color: #cbd5f5;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.prism-snow-chip:hover {
+  border-color: rgba(232, 121, 249, 0.5);
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   Settings Appearance Sub-Toggles for Obsidian Prism
+   ========================================================================== */
+
+.prism-hero-subtoggles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 0 var(--space-3);
+  padding-top: 12px;
+  border-top: 1px solid rgba(167, 139, 250, 0.2);
+}
+
+.prism-subtoggle-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 18, 32, 0.72);
+  border: 1px solid rgba(167, 139, 250, 0.18);
+  min-width: 0;
+}
+
+.prism-subtoggle-item > .cfg-switch-control {
+  flex-shrink: 0;
+}
+
+.prism-subtoggle-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prism-subtoggle-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: #eef2ff;
+}
+
+.prism-subtoggle-meta span {
+  font-size: 11px;
+  color: #8b95bb;
+}
+
+/* Sidebar quick Prism toggle highlight */
+.sidebar-prism-btn.is-active {
+  color: #d8b4fe;
+  background: rgba(139, 92, 246, 0.22);
+  box-shadow: 0 0 14px -4px rgba(168, 85, 247, 0.7);
+}
+
+@media (max-width: 720px) {
+  .prism-dash-kpis,
+  .prism-hero-subtoggles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prism-hud-bar {
+    gap: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-visual-mode="prism"] .composer-box::before,
+  html[data-visual-mode="prism"] .composer-box.is-streaming,
+  .nebula-slider-fill,
+  .nebula-slider-shimmer,
+  .nebula-slider-arc,
+  .nebula-slider-track,
+  .nebula-slider-thumb,
+  .nebula-thumb-orbit,
+  .nebula-slider-badge,
+  .nebula-badge-pulse {
+    animation: none !important;
+  }
+}
+
+html[data-motion="reduce"] .composer-box::before,
+html[data-motion="reduce"] .composer-box.is-streaming,
+html[data-motion="reduce"] .nebula-slider-fill,
+html[data-motion="reduce"] .nebula-slider-shimmer,
+html[data-motion="reduce"] .nebula-slider-arc,
+html[data-motion="reduce"] .nebula-slider-track,
+html[data-motion="reduce"] .nebula-slider-thumb,
+html[data-motion="reduce"] .nebula-thumb-orbit,
+html[data-motion="reduce"] .nebula-slider-badge,
+html[data-motion="reduce"] .nebula-badge-pulse {
+  animation: none !important;
+}

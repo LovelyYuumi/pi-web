@@ -477,6 +477,7 @@ export const english: Readonly<Record<string, string>> = {
   "上下文窗口详情": "Context window details",
   "上下文窗口": "Context window",
   "已用 ": "Used ",
+  "已用 {0}%": "{0}% used",
   " tokens（剩余 ": " tokens (remaining ",
   "展示当前会话的上下文占用与 Token 消耗；压缩会摘要早期历史以释放窗口。": "View context usage and token consumption. Compaction summarizes older messages to free space.",
   " 输入 / 输出 Tokens": " Input / output tokens",

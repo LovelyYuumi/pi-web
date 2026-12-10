@@ -96,6 +96,8 @@ function QuotaProgressFill({ remaining }: { remaining: number }) {
 
 function QuotaWindowItem({ w }: { w: ProviderQuotaWindow }) {
   const resetText = formatResetCountdown(w.resetAt);
+  const showDetailRow = w.remainingPercent !== undefined && Boolean(w.detail);
+  const showUsedRatio = showDetailRow && Boolean(w.detail?.startsWith("已用 ")) && w.usedPercent !== undefined;
   return (
     <div class="quota-win-item">
       <div class="quota-win-row">
@@ -112,6 +114,14 @@ function QuotaWindowItem({ w }: { w: ProviderQuotaWindow }) {
         </span>
       </div>
       {w.remainingPercent !== undefined ? <QuotaProgressFill remaining={w.remainingPercent} /> : null}
+      {showDetailRow ? (
+        <div class="quota-win-detail-row">
+          <span class="quota-win-detail mono">{serverText(w.detail!)}</span>
+          {showUsedRatio ? (
+            <span class="quota-win-detail mono">{uiText("已用 {0}%", w.usedPercent!)}</span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

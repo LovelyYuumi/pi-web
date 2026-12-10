@@ -22,7 +22,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 function amount(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return undefined;
+}
+
+function clampPercent(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
 }
 
 const formatCredits = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
@@ -37,7 +46,7 @@ export function normalizeQoderQuota(value: unknown): QoderQuota | null {
         (typeof bucket.unit === "string" && !/^credits?$/i.test(bucket.unit))) {
       return [];
     }
-    const total = amount(bucket[totalKey]);
+    const total = amount(bucket[totalKey]) ?? amount(bucket.total);
     const used = amount(bucket.used);
     const remaining = amount(bucket.remaining) ??
       (total !== undefined && used !== undefined ? Math.max(0, total - used) : undefined);
@@ -60,7 +69,17 @@ export function normalizeQoderQuota(value: unknown): QoderQuota | null {
         : used !== undefined
           ? `已用 ${formatCredits.format(used)}${denominator} Credits`
           : `总额度 ${formatCredits.format(total!)} Credits`;
-    return { id: `qoder-${key}`, label, detail };
+    const remainingPercent = total !== undefined && total > 0 && remaining !== undefined
+      ? clampPercent((remaining / total) * 100)
+      : undefined;
+    const usedPercent = remainingPercent !== undefined ? clampPercent(100 - remainingPercent) : undefined;
+    return {
+      id: `qoder-${key}`,
+      label,
+      ...(remainingPercent !== undefined ? { remainingPercent } : {}),
+      ...(usedPercent !== undefined ? { usedPercent } : {}),
+      detail
+    };
   });
   return {
     balanceText: onlyRemaining === undefined ? undefined : `剩余 ${formatCredits.format(onlyRemaining)} Credits`,

@@ -194,6 +194,17 @@ export function selectPrimaryQuotaWindow(
       (cur.remainingPercent ?? Infinity) < (best.remainingPercent ?? Infinity) ? cur : best
     );
 
+  if (providerId === QODER_PROVIDER) {
+    // Qoder buckets (plan, personal add-on, org pack) are additive pools, not simultaneous
+    // rate-limit caps: prefer a pool with remaining Credits over an exhausted earlier tier.
+    const available = valid.filter((w) => (w.remainingPercent ?? 0) > 0);
+    if (available.length > 0) {
+      return available.reduce((best, cur) =>
+        (cur.remainingPercent ?? -1) > (best.remainingPercent ?? -1) ? cur : best
+      );
+    }
+  }
+
   return pickLowest(valid);
 }
 

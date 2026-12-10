@@ -4,6 +4,16 @@
 
 ## 未发布
 
+## [0.20.2] - 2026-12-10
+
+- **侧栏点击项目名直接展开/收起**：优化左侧项目目录交互，点击项目名称与点击文件夹图标一致，可直接展开或收起该项目会话列表，不再意外切走当前对话（保留拖拽排序防误触与搜索态直达项目）。
+- **Qoder ACP 额度展示比例与进度条**：`qoder-acp` 的订阅额度、个人资源包与组织资源包在存在固定总额时自动计算剩余/已用比例，并在顶栏额度弹窗、状态胶囊与「设置 → Provider 认证」中同时展示进度条、剩余/已用比例及精确 Credits 明细（多资源包场景在顶栏胶囊优先展示仍有剩余的活跃池）。
+
+### English
+
+- **Click project name to expand/collapse in sidebar**: Clicking a project name in the left sidebar now directly toggles expanding/collapsing its session list—matching the folder icon without switching away from the active conversation (while preserving drag-to-reorder and search jump-to-project).
+- **Qoder ACP quota progress bars and percentages**: Fixed-cap Qoder ACP buckets (plan, personal add-on, and organization resource packs) now compute remaining/used percentages and render visual progress bars alongside exact Credits details in the header Quota Popover, status pill, and Settings → Provider Auth (preferring an active non-zero pool for the header pill when multiple pools exist).
+
 ## [0.20.1] - 2026-12-10
 
 - **更新 Pi Studio 时自动同步升级托管版 Pi CLI**：执行 `piw update` 或在工作台点击一键更新后，自动运行新版 `piw setup` 与守护进程重启，同步将托管版 Pi CLI 与终端 `pi` 链接升级至最新基线（始终保留用户自行安装的全局 `pi` 或显式 `--pi-bin`）。

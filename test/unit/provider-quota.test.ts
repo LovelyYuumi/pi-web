@@ -69,7 +69,15 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     try {
       expect(await readQoderQuota(tmp)).toEqual({
         balanceText: "剩余 699.78 Credits",
-        windows: [{ id: "qoder-addOnQuota", label: "个人资源包", detail: "已用 0.22 / 700 Credits" }]
+        windows: [
+          {
+            id: "qoder-addOnQuota",
+            label: "个人资源包",
+            remainingPercent: 100,
+            usedPercent: 0,
+            detail: "已用 0.22 / 700 Credits"
+          }
+        ]
       });
       await vi.waitFor(() => {
         expect(fs.readFileSync(`${marker}.quota-requests`, "utf8")).toEqual(
@@ -81,7 +89,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     }
   });
 
-  it("keeps plan, add-on, and organization Credits independent", () => {
+  it("keeps plan, add-on, and organization Credits independent and computes quota ratios", () => {
     expect(normalizeQoderQuota({
       userQuota: { total: 100, used: 100, unit: "credits" },
       addOnQuota: { total: 25, remaining: 15 },
@@ -89,11 +97,68 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
     })).toEqual({
       balanceText: undefined,
       windows: [
-        { id: "qoder-userQuota", label: "订阅额度", detail: "剩余 0 / 100 Credits" },
-        { id: "qoder-addOnQuota", label: "个人资源包", detail: "剩余 15 / 25 Credits" },
-        { id: "qoder-orgResourcePackage", label: "组织资源包", detail: "剩余 3.5 / 50 Credits" }
+        { id: "qoder-userQuota", label: "订阅额度", remainingPercent: 0, usedPercent: 100, detail: "剩余 0 / 100 Credits" },
+        { id: "qoder-addOnQuota", label: "个人资源包", remainingPercent: 60, usedPercent: 40, detail: "剩余 15 / 25 Credits" },
+        { id: "qoder-orgResourcePackage", label: "组织资源包", remainingPercent: 7, usedPercent: 93, detail: "剩余 3.5 / 50 Credits" }
       ]
     });
+    expect(normalizeQoderQuota({
+      userQuota: { total: 0, used: 0, remaining: 0 },
+      orgResourcePackage: { cap: 1000, used: 240 }
+    })).toEqual({
+      balanceText: "剩余 760 Credits",
+      windows: [
+        {
+          id: "qoder-orgResourcePackage",
+          label: "组织资源包",
+          remainingPercent: 76,
+          usedPercent: 24,
+          detail: "已用 240 / 1,000 Credits"
+        }
+      ]
+    });
+    // Overspend clamps to 0% remaining / 100% used while keeping raw Credits detail.
+    expect(normalizeQoderQuota({
+      orgResourcePackage: { cap: 500, used: 520 }
+    })).toEqual({
+      balanceText: "剩余 0 Credits",
+      windows: [
+        {
+          id: "qoder-orgResourcePackage",
+          label: "组织资源包",
+          remainingPercent: 0,
+          usedPercent: 100,
+          detail: "已用 520 / 500 Credits"
+        }
+      ]
+    });
+    // Uncapped bucket without cap/total keeps text-only detail without fabricating a percentage.
+    expect(normalizeQoderQuota({
+      orgResourcePackage: { used: 120 }
+    })).toEqual({
+      balanceText: undefined,
+      windows: [{ id: "qoder-orgResourcePackage", label: "组织资源包", detail: "已用 120 Credits" }]
+    });
+    // Zero-allocated fallback omits percentage to avoid division by zero.
+    expect(normalizeQoderQuota({
+      userQuota: { total: 0, used: 0, remaining: 0 }
+    })).toEqual({
+      balanceText: "剩余 0 Credits",
+      windows: [{ id: "qoder-userQuota", label: "订阅额度", detail: "已用 0 / 0 Credits" }]
+    });
+    // Primary window for qoder-acp prefers an active pool over an exhausted earlier tier.
+    expect(
+      selectPrimaryQuotaWindow("qoder-acp", [
+        { id: "qoder-userQuota", label: "订阅额度", remainingPercent: 0, usedPercent: 100 },
+        { id: "qoder-orgResourcePackage", label: "组织资源包", remainingPercent: 76, usedPercent: 24 }
+      ])
+    ).toMatchObject({ id: "qoder-orgResourcePackage", remainingPercent: 76 });
+    expect(
+      selectPrimaryQuotaWindow("qoder-acp", [
+        { id: "qoder-userQuota", label: "订阅额度", remainingPercent: 0, usedPercent: 100 },
+        { id: "qoder-orgResourcePackage", label: "组织资源包", remainingPercent: 0, usedPercent: 100 }
+      ])
+    ).toMatchObject({ remainingPercent: 0 });
     expect(normalizeQoderQuota({ session: { total_credits: 0.22 } })).toBeNull();
     expect(normalizeQoderQuota({ userQuota: { total: 1000, unit: "tokens" } })).toBeNull();
   });

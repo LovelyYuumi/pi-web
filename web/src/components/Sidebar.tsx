@@ -637,15 +637,14 @@ export function Sidebar({
                     type="button"
                     class="tree-project-main"
                     aria-current={isActiveProject ? "true" : undefined}
-                    aria-expanded={isStandalone ? isOpen : undefined}
+                    aria-expanded={isOpen}
                     onClick={() => {
                       if (reorder.shouldSuppressClick()) return;
-                      if (isStandalone) {
-                        toggleProjectExpand(project.projectId);
+                      if (trimmedQuery) {
+                        if (!isStandalone) onSelectProject(project.projectId);
                         return;
                       }
-                      if (!isOpen) toggleProjectExpand(project.projectId);
-                      onSelectProject(project.projectId);
+                      toggleProjectExpand(project.projectId);
                     }}
                     data-tooltip={isStandalone ? undefined
                       : uiText("{0}\n主目录：{1}{2}", name, project.cwd, isMultiFolder ? uiText("\n共 {0} 个目录", project.folders.length) : "")}

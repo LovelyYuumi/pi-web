@@ -305,6 +305,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private autoTitleAttempted = false;
   private manualSessionNameSet = false;
   private autoTitleController: AbortController | null = null;
+  private autoTitleTask?: Promise<void>;
 
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
@@ -3195,7 +3196,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const controller = new AbortController();
     this.autoTitleController = controller;
 
-    void generateAutoSessionTitle({
+    this.autoTitleTask = generateAutoSessionTitle({
       piBin: this.options.piBin,
       cwd: this.cwd,
       agentDir: this.options.agentDir,
@@ -3205,9 +3206,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       signal: controller.signal
     })
       .then(async (title) => {
-        if (this.autoTitleController === controller) {
-          this.autoTitleController = null;
-        }
         if (
           !title ||
           controller.signal.aborted ||
@@ -3229,10 +3227,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           patch: { sessionName: this.sessionName }
         });
       })
-      .catch(() => {
+      .catch(() => {})
+      .finally(() => {
         if (this.autoTitleController === controller) {
           this.autoTitleController = null;
         }
+        this.autoTitleTask = undefined;
       });
   }
 
@@ -4162,7 +4162,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.permissionWaiters.clear();
     const cancellingSubagents = this.cancelPendingSubagentRequests();
     this.processState = reason;
-    const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents]).then(() => {});
+    // Aborting the title probe initiates shutdown; the child can still hold the workspace cwd.
+    const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents, this.autoTitleTask]).then(() => {});
     this.stopPromise = stopped.finally(() => {
       this.rpc = null;
       this.stopPromise = null;

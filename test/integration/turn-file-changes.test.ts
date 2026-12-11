@@ -360,7 +360,10 @@ it("tracks an explicit edit by A in a linked repo even while B owns it as cwd", 
   ]);
   const bTurn = await b.hold([{ kind: "shell-append", path: "b.txt", text: "from B\n" }]);
   const [aResult, bResult] = await settlePair("A", a, aTurn, edited, b, bTurn, "b.txt");
-  expectChanges(aResult, [{ path: edited, folderId: bFolderId, relPath: "a.txt", source: "edit", revertible: true }]);
+  // The summary uses the canonical path, including expansion of Windows short names.
+  expectChanges(aResult, [{
+    path: fs.realpathSync.native(edited), folderId: bFolderId, relPath: "a.txt", source: "edit", revertible: true
+  }]);
   expectChanges(bResult, [{ path: "b.txt", source: "shell", revertible: false }]);
   expect((await readDiff(a, aTurn.turnId, edited)).diff).toContain("+from A");
   expect(fs.readFileSync(edited, "utf8")).toBe("from A\n");

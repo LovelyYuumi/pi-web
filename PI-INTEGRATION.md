@@ -90,6 +90,8 @@ flowchart LR
 
 侧栏底部版本号右侧的网页全屏按钮使用浏览器 Fullscreen API，并在支持的 Chromium 浏览器中启用 W3C Keyboard Lock（`navigator.keyboard.lock(["Escape"])`）防止单按 `Esc` 关闭弹窗或取消输入时误退出全屏；通过定制快捷键 macOS 的 `⌥⌘↵`（Windows／Linux 为 `Ctrl+Alt+Enter`）或侧栏按钮正常退出，长按 `Esc` 保留为浏览器兜底退出。
 
+会话关闭与后台停止会取消并等待首次自动标题的 Pi 子进程退出，再释放项目目录；不改变手动标题优先或自动标题的一次性规则。
+
 ## 右侧工作台
 
 - **按会话隔离的工作台状态与常驻挂载**。每个会话独立保存右侧工作台的展开/收起、最大化、已打开标签页列表、当前激活标签、Markdown/HTML 预览与源码视图模式、变更子标签页及目录筛选范围（[`session-workbench-state.ts`](web/src/lib/session-workbench-state.ts)，内存 32 会话 LRU 并以纯元数据同步至浏览器 `sessionStorage`，草稿首次落盘生成原生 `sessionId` 时自动无缝迁移）。来回切换会话或收起后重新展开工作台时，原打开的文件预览、Diff 与终端标签均自动恢复并按需重拉最新磁盘预览；切换到设置、用量统计、定时任务或归档页时自动隐藏右侧工作台与交互终端浮层（底层 PTY 进程保持运行，切回对话立即恢复）。

@@ -11,6 +11,7 @@
 - **配对与工作区错误分开**：配对成功但项目加载失败时可只重试工作区。显式链接的历史会话加载失败时，不会悄悄打开另一个会话。
 - **审查批注不会提前清空**：确认已加入目标会话草稿后才移除原批注，加入草稿不会发送消息。
 - **定时任务补跑**：并发占满时不消耗「补跑一次」待调度时段；容量恢复后按原时间范围重新判断并去重。
+- **Windows 关停清理**：关闭会话或服务时等待自动标题的 Pi 子进程退出，避免项目目录仍被后台进程占用。
 - **发布验证**：增加双会话文件归属回归、真实 Chromium 工作台流程、校验摘要的官方 Pi 集成测试和同一发行包的隔离试装门禁。
 
 ### English
@@ -20,6 +21,7 @@
 - **Separate pairing and workspace errors**: Retry workspace loading without pairing again. A failed deep link to a specific conversation will not silently open another one.
 - **Preserve review notes until handoff**: Comments are cleared only when their text reaches the target composer draft, without sending a message.
 - **Scheduled catch-up**: A full concurrency pool no longer consumes a pending Run once catch-up. When capacity returns, the scheduler rechecks the original time window and deduplicates the run.
+- **Windows shutdown cleanup**: Wait for the Pi process that generates session titles to exit so it no longer holds the workspace directory open.
 - **Release verification**: Added concurrent-session regressions, Chromium workbench smoke, checksum-pinned real Pi integration and a smoke test of the exact release tarball.
 
 ## [0.24.1] - 2026-12-11

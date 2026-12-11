@@ -3913,5 +3913,8 @@ export const english: Readonly<Record<string, string>> = {
   "随时可在左下角主题按钮切换": "Switch anytime from the bottom-left theme button",
   "下一步：接入模型 →": "Next: Connect models →",
   "接入你的 AI 模型": "Connect your AI models",
-  "← 选择外观": "← Appearance"
+  "← 选择外观": "← Appearance",
+  "原项目已移除，已为你打开当前可用项目": "The previous project was removed. Opened an available project instead.",
+  "原会话已不存在或已归档，已为你打开当前项目": "The previous chat no longer exists or was archived. Opened the current project instead.",
+  "打开默认会话": "Open default chat"
 };

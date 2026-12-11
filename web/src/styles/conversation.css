@@ -147,7 +147,7 @@
 .chat-prose > .turn-answer {
   font-size: var(--custom-prose-size, var(--chat-prose-size));
   line-height: var(--custom-prose-leading, var(--chat-prose-leading));
-  max-inline-size: var(--answer-measure, 44rem);
+  max-inline-size: var(--answer-measure, 48rem);
   color: var(--prose-body);
 }
 

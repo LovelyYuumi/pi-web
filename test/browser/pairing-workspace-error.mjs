@@ -261,6 +261,15 @@ test("a legacy runtime-key link still resolves without history metadata", async 
   assert.deepEqual(resumeCalls, []);
 });
 
+test("a stale missing-session URL falls back to the project default instead of a blank screen", async (t) => {
+  const { page, resumeCalls, openCalls } = await chatFixture(t, { history: [meta(beta)] });
+  await page.goto(chatUrl("deleted-or-empty-draft"));
+  await page.getByText("Beta intro", { exact: true }).waitFor();
+  assert.equal(page.url(), chatUrl(beta.sessionId));
+  assert.deepEqual(resumeCalls, [{ sessionId: "deleted-or-empty-draft" }]);
+  assert.deepEqual(openCalls, [`/api/projects/${projectId}/open`]);
+});
+
 test("Back dismisses a checkpoint preview rather than retargeting a shared turn ID", async (t) => {
   const { page, openAlphaFromBeta, openCheckpoint, dialog, previewCalls, revertCalls } = await chatFixture(t);
   await openAlphaFromBeta();

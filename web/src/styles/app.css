@@ -3026,7 +3026,7 @@ textarea.clean-input:focus-visible {
    ============================================================================ */
 .composer-dock {
   flex-shrink: 0;
-  padding: 6px 24px 16px;
+  padding: 4px 20px 12px;
   background: var(--bg-canvas);
 }
 

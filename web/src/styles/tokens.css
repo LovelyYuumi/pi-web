@@ -42,7 +42,7 @@
   --weight-semibold: 600;
 
   --tracking-tight: -0.011em;
-  --prose-max: 46rem;      /* 736px */
+  --prose-max: 50rem;      /* 800px */
 
   /* Legacy font-size tokens mapped onto v3 scale */
   --ui-font-size: var(--text-md);
@@ -86,8 +86,8 @@
 
   /* ---------- Layout ---------- */
   --header-h: 2.75rem;          /* 44 */
-  --sidebar-w: 15.5rem;         /* 248 */
-  --sidebar-w-min: 13.75rem;    /* 220 */
+  --sidebar-w: 14.25rem;        /* 228 */
+  --sidebar-w-min: 13rem;       /* 208 */
   --workbench-w: 26rem;         /* 416 */
   --main-min: 35rem;            /* 560 */
   --config-nav-w: 13.75rem;     /* 220 */

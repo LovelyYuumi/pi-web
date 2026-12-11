@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.25.2",
+  "version": "0.25.3",
   "description": "Pi Studio — A local browser workbench for Pi CLI. Continue Pi sessions, organize projects, and inspect files and Git diffs alongside your chats.",
   "keywords": [
     "pi",

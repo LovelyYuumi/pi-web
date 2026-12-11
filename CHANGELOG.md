@@ -4,6 +4,28 @@
 
 ## 未发布
 
+## [0.25.3] - 2026-12-11
+
+- **修复刷新或重启后频繁出现「在当前项目中找不到指定的会话」且页面黑屏卡死的问题**：
+  - [App.tsx](web/src/App.tsx) 仅在会话已有实际对话轮次（`turns.length > 0`）时才将 `#session=...` 写入地址栏，避免新建未发言的空白草稿会话污染浏览器 URL 导致重启/刷新后找不到文件。
+  - 当地址栏指向已删除、已归档或已失效的空白会话（404 且不在历史列表中）或已移除的项目时，自动优雅回退打开项目默认会话并清理地址栏过期参数，附带轻提示而非停在黑屏报错页；即使遇到真实加载失败，错误提示条也提供「打开默认会话」一键脱困按钮。
+- **修复 Magpie 安装 Qoder 插件时因 `~/.cache` 无写权限报 `mkdir ~/.cache/magpie: permission denied` 的问题**：
+  - [magpie.ts](src/pi/magpie.ts) 新增 `resolveMagpieSpawnEnv`，启动任意 Magpie 子进程（托盘网关、插件列表/安装、Qoder OAuth 登录、卸载）前自动校验默认缓存目录可写性；当 `~/.cache` 或 `~/.cache/magpie` 不可写（常见于 macOS 下被 `sudo` 创建的 `root` 属主目录）时，自动将 `XDG_CACHE_HOME` 重定向至用户可写缓存目录（macOS 优先 `~/Library/Caches`，其次 `~/.pi/studio/cache`），并在已运行的旧网关未能加载 Qoder 模型时自动用新缓存目录重启托盘网关自愈。
+- **优化 MacBook 笔记本端界面比例与引导页对齐协调度**：
+  - 修复 [App.tsx](web/src/App.tsx) 在显示首次新手引导时误将底部输入框标记为 `emptyCentered` 导致输入框异常偏大、与上方引导卡宽度不对齐的问题，并隐藏引导期间冗余的底部项目下拉条，使引导卡与输入框等宽对齐（`608px`）且紧凑省空间。
+  - 优化默认侧边栏宽度（`248px → 228px`，最小 `208px`）、收紧输入框内外边距与最小高度（[composer.css](web/src/styles/composer.css)、[app.css](web/src/styles/app.css)），同时适度放宽正文阅读与对话栏宽度（`--prose-max: 50rem` / `800px`）并在 `<= 840px` 高度笔记本屏幕上紧凑排布引导卡片（[welcome-guide.css](web/src/styles/welcome-guide.css)）。
+
+### English
+
+- **Fixed recurring "Chat not found in this project" blank screens after refresh or daemon restart**:
+  - `App.tsx` now writes `#session=...` to the URL only after a chat actually has persisted turns (`turns.length > 0`), preventing empty 0-turn drafts from polluting the address bar.
+  - Stale URLs pointing to deleted, archived, or unpersisted sessions (404 not in session history) or removed projects now automatically fall back to the project's default session, scrub the stale hash parameter, and display a gentle info toast instead of trapping the user on a blank screen; real workspace load errors also expose an **Open default chat** escape button alongside **Retry**.
+- **Fixed Magpie Qoder plugin install failing with `mkdir ~/.cache/magpie: permission denied`**:
+  - Added `resolveMagpieSpawnEnv` in `src/pi/magpie.ts` to verify default cache writability before spawning any Magpie subprocess (`tray`/`serve`, `plugin list/add/login`, `uninstall`). When `~/.cache` or `~/.cache/magpie` is not writable (e.g., root-owned `~/.cache` on macOS), `XDG_CACHE_HOME` transparently falls back to a writable user cache directory (`~/Library/Caches` on macOS, then `~/.pi/studio/cache`), and an already-running gateway started with the old cache automatically restarts with the fallback cache if Qoder models fail to load.
+- **Refined MacBook / laptop layout proportions & onboarding alignment**:
+  - Fixed `emptyCentered` mistakenly staying enabled while `WelcomeGuideStage` was open, hid the redundant onboarding project dropdown, and aligned the onboarding card and compact composer edge-to-edge (`608px`).
+  - Trimmed default sidebar width (`248px → 228px`, min `208px`), tightened composer padding/height, widened default reading measure (`--prose-max: 50rem` / `800px`), and added compact spacing for `<= 840px` laptop viewports.
+
 ## [0.25.2] - 2026-12-11
 
 - **首次使用新手引导升级为 7 步原位轻向导，新增第 1 步「实时主题挑选」**：

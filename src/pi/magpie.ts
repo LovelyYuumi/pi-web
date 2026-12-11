@@ -12,12 +12,13 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync
 } from "node:fs";
 import { request as httpRequest } from "node:http";
 import https from "node:https";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import type {
   CustomProviderModelInput,
   MagpieActionKind,
@@ -302,8 +303,10 @@ async function detectQoderPluginInstalled(cliPath?: string): Promise<boolean> {
       clearTimeout(timer);
       resolve(value);
     };
+    const magpieEnv = resolveMagpieSpawnEnv();
     const child = spawn(cliPath, ["plugin", "list", "--json"], {
       stdio: ["ignore", "pipe", "ignore"],
+      env: magpieEnv.env,
       shell: false,
       windowsHide: true
     });
@@ -902,8 +905,10 @@ function startOrJoinQoderPluginInstall(
   };
 
   active.promise = new Promise<void>((resolve, reject) => {
+    const magpieEnv = resolveMagpieSpawnEnv();
     const child = spawn(cliPath, ["plugin", "add", "qoder"], {
       stdio: ["ignore", "pipe", "pipe"],
+      env: magpieEnv.env,
       shell: false,
       windowsHide: true
     });
@@ -995,8 +1000,12 @@ function prepareQoderPluginInBackground(cliPath: string): { message: string } {
   return { message: "正在后台准备 Qoder 插件…" };
 }
 
-async function waitForQoderModelsInGateway(gatewayUrl: string, runtime: ActiveQoderLogin): Promise<void> {
-  const deadline = Date.now() + 12_000;
+async function waitForQoderModelsInGateway(
+  gatewayUrl: string,
+  runtime: ActiveQoderLogin,
+  timeoutMs = 12_000
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
   while (!runtime.cancelled && Date.now() < deadline) {
     const modelsRes = await loopbackGetJson(`${gatewayUrl}/v1/models`, 2_500, {
       Authorization: `Bearer ${MAGPIE_PI_API_KEY}`
@@ -1004,11 +1013,12 @@ async function waitForQoderModelsInGateway(gatewayUrl: string, runtime: ActiveQo
     if (modelsRes?.status === 200) {
       const parsed = buildMagpieProviderModels(modelsRes.data, gatewayUrl);
       if (parsed.qoderModelCount > 0) {
-        return;
+        return true;
       }
     }
     await sleep(350);
   }
+  return false;
 }
 
 function startMagpieQoderLoginFlow(
@@ -1063,9 +1073,11 @@ function startMagpieQoderLoginFlow(
         message: `正在启动 ${siteLabel} 授权，即将打开浏览器…`
       };
 
+      const magpieEnv = resolveMagpieSpawnEnv();
       await new Promise<void>((resolve, reject) => {
         const child = spawn(cliPath, ["plugin", "login", site, "oauth"], {
           stdio: ["pipe", "pipe", "pipe"],
+          env: magpieEnv.env,
           shell: false,
           windowsHide: true
         });
@@ -1128,7 +1140,30 @@ function startMagpieQoderLoginFlow(
         site,
         message: `已登录 ${siteLabel}，正在同步可用模型…`
       };
-      await waitForQoderModelsInGateway(gatewayUrl, runtime);
+      const modelsReady = await waitForQoderModelsInGateway(
+        gatewayUrl,
+        runtime,
+        magpieEnv.usedFallback ? 3_500 : 12_000
+      );
+      if (!modelsReady && !runtime.cancelled && magpieEnv.usedFallback) {
+        // An existing Magpie daemon launched before the fallback may still point at the unwritable default cache.
+        // Restart it in background with the writable XDG_CACHE_HOME so it can locate Bun and load the Qoder plugin.
+        runtime.state = {
+          phase: "syncing",
+          site,
+          message: "正在以可写缓存目录重启 Magpie 网关以加载插件…"
+        };
+        try {
+          const install = detectMagpieInstall();
+          await stopRunningMagpieProcess(gatewayUrl);
+          if (!runtime.cancelled) {
+            await launchInstalledMagpie(install, "background");
+            await waitForQoderModelsInGateway(gatewayUrl, runtime, 12_000);
+          }
+        } catch {
+          // Best-effort restart; fall through so user can still refresh or inspect status.
+        }
+      }
 
       if (runtime.cancelled) {
         runtime.state = { phase: "cancelled", site, message: "已取消 Qoder 登录" };
@@ -1174,6 +1209,7 @@ function sleep(ms: number): Promise<void> {
 
 function isWritableDir(dir: string): boolean {
   try {
+    if (!statSync(dir).isDirectory()) return false;
     accessSync(dir, constants.W_OK);
     return true;
   } catch {
@@ -1181,10 +1217,85 @@ function isWritableDir(dir: string): boolean {
   }
 }
 
+function canUseMagpieCacheRoot(cacheRoot: string): boolean {
+  const magpieDir = join(cacheRoot, "magpie");
+  const bunDir = join(magpieDir, "bun");
+  if (existsSync(bunDir)) {
+    return isWritableDir(bunDir) && isWritableDir(magpieDir);
+  }
+  if (existsSync(magpieDir)) {
+    return isWritableDir(magpieDir);
+  }
+  if (existsSync(cacheRoot)) {
+    return isWritableDir(cacheRoot);
+  }
+  // Walk up to the nearest existing ancestor so we check whether mkdir -p will succeed.
+  let probe = dirname(cacheRoot);
+  while (probe && probe !== dirname(probe)) {
+    if (existsSync(probe)) return isWritableDir(probe);
+    probe = dirname(probe);
+  }
+  return existsSync(probe) && isWritableDir(probe);
+}
+
+export interface MagpieSpawnEnvResult {
+  env: NodeJS.ProcessEnv;
+  usedFallback: boolean;
+  cacheHome?: string;
+}
+
+/**
+ * Resolves the spawn environment for Magpie CLI / daemon subprocesses.
+ * Magpie downloads Bun and plugin runtimes under `$XDG_CACHE_HOME/magpie` (defaulting to `~/.cache/magpie`).
+ * On developer Macs where `~/.cache` was previously created by `sudo` (root-owned), `mkdir ~/.cache/magpie`
+ * fails with `EACCES: permission denied`. When the default cache location is not writable by the current user,
+ * this helper transparently redirects `XDG_CACHE_HOME` to a writable user-owned cache directory.
+ */
+export function resolveMagpieSpawnEnv(options?: {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  platform?: NodeJS.Platform;
+  fallbackCandidates?: readonly string[];
+}): MagpieSpawnEnvResult {
+  const baseEnv: NodeJS.ProcessEnv = { ...(options?.env ?? process.env) };
+  const home = options?.home ?? homedir();
+  const platform = options?.platform ?? process.platform;
+
+  const configuredCache = typeof baseEnv.XDG_CACHE_HOME === "string" ? baseEnv.XDG_CACHE_HOME.trim() : "";
+  const defaultCacheRoot =
+    configuredCache && isAbsolute(configuredCache) ? configuredCache : join(home, ".cache");
+
+  if (canUseMagpieCacheRoot(defaultCacheRoot)) {
+    return { env: baseEnv, usedFallback: false };
+  }
+
+  const candidates = options?.fallbackCandidates ?? [
+    ...(platform === "darwin" ? [join(home, "Library", "Caches")] : []),
+    join(home, ".pi", "studio", "cache"),
+    join(tmpdir(), "pi-studio-cache")
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate || !isAbsolute(candidate)) continue;
+    try {
+      mkdirSync(candidate, { recursive: true });
+    } catch {
+      continue;
+    }
+    if (canUseMagpieCacheRoot(candidate)) {
+      baseEnv.XDG_CACHE_HOME = candidate;
+      return { env: baseEnv, usedFallback: true, cacheHome: candidate };
+    }
+  }
+
+  return { env: baseEnv, usedFallback: false };
+}
+
 async function launchInstalledMagpie(
   install: MagpieInstallInfo,
   mode: "background" | "window" = "window"
 ): Promise<void> {
+  const magpieEnv = resolveMagpieSpawnEnv();
   if (mode === "background") {
     if (process.platform === "darwin") {
       const bundleBin = install.appPath ? join(install.appPath, "Contents", "MacOS", "magpie") : undefined;
@@ -1193,6 +1304,7 @@ async function launchInstalledMagpie(
         const child = spawn(bin, ["tray"], {
           detached: true,
           stdio: "ignore",
+          env: magpieEnv.env,
           shell: false
         });
         child.unref();
@@ -1205,6 +1317,7 @@ async function launchInstalledMagpie(
         const child = spawn(bin, ["tray"], {
           detached: true,
           stdio: "ignore",
+          env: magpieEnv.env,
           shell: false,
           windowsHide: true
         });
@@ -1216,6 +1329,7 @@ async function launchInstalledMagpie(
       const child = spawn(install.cliPath, ["serve"], {
         detached: true,
         stdio: "ignore",
+        env: magpieEnv.env,
         shell: false,
         windowsHide: true
       });
@@ -1226,7 +1340,11 @@ async function launchInstalledMagpie(
 
   if (process.platform === "darwin" && install.appPath) {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn("open", ["-a", install.appPath!], { stdio: "ignore", shell: false });
+      const openArgs =
+        magpieEnv.usedFallback && magpieEnv.cacheHome
+          ? ["--env", `XDG_CACHE_HOME=${magpieEnv.cacheHome}`, "-a", install.appPath!]
+          : ["-a", install.appPath!];
+      const child = spawn("open", openArgs, { stdio: "ignore", env: magpieEnv.env, shell: false });
       child.once("error", reject);
       child.once("close", (code) => {
         if (code === 0) resolve();
@@ -1239,6 +1357,7 @@ async function launchInstalledMagpie(
     const child = spawn(install.appPath, [], {
       detached: true,
       stdio: "ignore",
+      env: magpieEnv.env,
       shell: false,
       windowsHide: false
     });
@@ -1249,6 +1368,7 @@ async function launchInstalledMagpie(
     const child = spawn(install.cliPath, ["serve"], {
       detached: true,
       stdio: "ignore",
+      env: magpieEnv.env,
       shell: false,
       windowsHide: true
     });
@@ -1542,9 +1662,11 @@ export async function uninstallMagpieFromHost(
   await stopRunningMagpieProcess(gatewayUrl);
 
   if (install.cliPath && existsSync(install.cliPath)) {
+    const magpieEnv = resolveMagpieSpawnEnv();
     await new Promise<void>((resolve) => {
       const child = spawn(install.cliPath!, ["uninstall", "--yes"], {
         stdio: "ignore",
+        env: magpieEnv.env,
         shell: false,
         windowsHide: true
       });

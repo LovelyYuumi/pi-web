@@ -3,8 +3,8 @@ export const SIDEBAR_PROJECT_ORDER_KEY = "pi-web-sidebar-project-order:v1";
 export const SIDEBAR_SESSION_ORDER_KEY = "pi-web-sidebar-session-order:v1";
 export const SIDEBAR_WIDTH_KEY = "pi-web-sidebar-width:v1";
 
-export const SIDEBAR_MIN_WIDTH = 220;
-export const SIDEBAR_DEFAULT_WIDTH = 248;
+export const SIDEBAR_MIN_WIDTH = 208;
+export const SIDEBAR_DEFAULT_WIDTH = 228;
 export const SIDEBAR_MAX_WIDTH = 400;
 /** Matches `--main-min: 35rem` (560px) in `web/src/styles/tokens.css` & `shell.css`. */
 export const SIDEBAR_MAIN_MIN_WIDTH = 560;

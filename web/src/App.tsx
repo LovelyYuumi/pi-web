@@ -1392,9 +1392,7 @@ export function App() {
       }
       const requestedProject = projectId === STANDALONE_SCOPE_ID ? res.standalone
         : res.projects.find(project => project.projectId === projectId);
-      if (requireSession && projectId && !requestedProject) {
-        throw new Error(`未知项目：${projectId}`);
-      }
+      const missingRequestedProject = Boolean(projectId && !requestedProject);
       const target = requestedProject ?? res.projects[0] ?? res.standalone;
       if (!target) {
         if (requireSession) throw new Error(uiText("恢复会话失败"));
@@ -1404,7 +1402,8 @@ export function App() {
       }
 
       let openedSnapshot: SessionSnapshot | null = null;
-      if (preferredSession) {
+      let fellBackFromMissingSession = false;
+      if (preferredSession && !missingRequestedProject) {
         const list = res.sessionsByProject?.[target.projectId] ?? [];
         const match = list.find(
           (s) =>
@@ -1434,7 +1433,15 @@ export function App() {
         if (!openedSnapshot && requireSession) {
           if (match) throw resumeError ?? new Error(uiText("恢复会话失败"));
           // A saved ID or file path can be resumed even when it isn't in the initial list.
-          openedSnapshot = (await resumeProjectSession(target.projectId, preferredSession)).snapshot;
+          try {
+            openedSnapshot = (await resumeProjectSession(target.projectId, preferredSession)).snapshot;
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 404 && !err.isRouteNotFound) {
+              fellBackFromMissingSession = true;
+            } else {
+              throw err;
+            }
+          }
         }
       }
 
@@ -1443,6 +1450,11 @@ export function App() {
         openedSnapshot = opened.snapshot;
       }
       showSession(openedSnapshot);
+      if (missingRequestedProject && requireSession) {
+        pushToast(uiText("原项目已移除，已为你打开当前可用项目"), "info");
+      } else if (fellBackFromMissingSession) {
+        pushToast(uiText("原会话已不存在或已归档，已为你打开当前项目"), "info");
+      }
       if (!res.sessionsByProject) void refreshSessionsList(target.projectId);
 
       const pendingWb = pendingInitialWbRef.current;
@@ -1451,7 +1463,7 @@ export function App() {
         applyPendingWorkbenchRoute(pendingWb, target);
       }
     },
-    [openProjectForTab, showSession, refreshSessionsList, applyPendingWorkbenchRoute]
+    [openProjectForTab, showSession, pushToast, refreshSessionsList, applyPendingWorkbenchRoute]
   );
 
   const loadInitialWorkspace = useCallback(
@@ -2895,7 +2907,7 @@ export function App() {
     }
   }, [workbenchOpen]);
 
-  const isPersistedSession = Boolean(snapshot && (snapshot.turns.length > 0 || snapshot.sessionFile));
+  const isPersistedSession = Boolean(snapshot && snapshot.turns.length > 0);
   const currentSessionRouteId = isPersistedSession ? (snapshot?.sessionId || snapshot?.sessionKey || undefined) : undefined;
   const activeRoute = useMemo<StudioRoute>(
     () => ({
@@ -3320,6 +3332,20 @@ export function App() {
           >
             {uiText("重试")}
           </button>
+          {workspaceLoadFailure.target.session ? (
+            <button
+              type="button"
+              class="btn-ghost-sm"
+              onClick={() =>
+                void loadInitialWorkspace({
+                  projectId: workspaceLoadFailure.target.projectId,
+                  requireSession: false
+                })
+              }
+            >
+              {uiText("打开默认会话")}
+            </button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -3634,7 +3660,7 @@ export function App() {
             />
           );
         return (
-      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide ? " is-empty-hero" : ""}`}>
+      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide ? " is-empty-hero" : ""}${showWelcomeGuide ? " is-onboarding" : ""}`}>
         <HeaderBar
           key={snapshot.sessionKey}
           project={currentProject}
@@ -3937,7 +3963,7 @@ export function App() {
         <Composer
           project={effectiveWorkbenchProject}
           sessionScopeId={snapshot.projectId}
-          scopeOptions={standalone && !snapshot.turns.length && !snapshot.isStreaming && !snapshot.tuiTerminalId
+          scopeOptions={standalone && !snapshot.turns.length && !snapshot.isStreaming && !snapshot.tuiTerminalId && !showWelcomeGuide
             ? [...projects.map(project => ({ value: project.projectId, label: project.name })),
                { value: standalone.projectId, label: uiText("不绑定项目") }] : undefined}
           onChangeDraftScope={(projectId, moveInput) => handleNewSession(projectId, undefined, moveInput)}
@@ -4163,7 +4189,7 @@ export function App() {
             }
           } : undefined}
           onPreviewImages={openImageLightbox}
-          emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding}
+          emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide}
         />
           </div>
         </div>

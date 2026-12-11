@@ -303,5 +303,6 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "子 Agent 执行超时（10 分钟）": "Subagent timed out (10 min).",
   "子 Agent 长时间无响应（5 分钟无新活动）": "Subagent stalled (no activity for 5 min).",
   "子 Agent 达到总时长上限（25 分钟）": "Subagent reached total time limit (25 min).",
-  "已取消该子 Agent 执行": "Subagent execution cancelled."
+  "已取消该子 Agent 执行": "Subagent execution cancelled.",
+  "正在以可写缓存目录重启 Magpie 网关以加载插件…": "Restarting Magpie gateway with a writable cache directory to load plugins…"
 };

@@ -1,8 +1,8 @@
 .wg-stage {
   width: 100%;
-  max-width: 604px;
+  max-width: 640px;
   margin: auto;
-  padding: 20px 16px 12px;
+  padding: 16px 16px 10px;
   box-sizing: border-box;
 }
 
@@ -1296,6 +1296,29 @@ html[data-visual-mode] .wg-card {
 
 .wg-foot.is-end {
   justify-content: flex-end;
+}
+
+@media (max-height: 840px) {
+  .wg-stage {
+    padding: 10px 16px 6px;
+  }
+  .wg-card {
+    padding: 17px 22px 15px;
+    gap: 13px;
+  }
+  .wg-body {
+    gap: 12px;
+  }
+  .wg-theme-panel {
+    gap: 10px;
+  }
+  .wg-theme-std-card {
+    padding: 9px 11px;
+  }
+  .wg-theme-fx-card {
+    padding: 10px 12px;
+    gap: 5px;
+  }
 }
 
 @media (max-width: 640px) {

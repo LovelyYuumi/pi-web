@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,6 +15,7 @@ import {
   normalizeMagpieQuotas,
   readMagpieQuotas,
   resolveMagpieReleaseAssetName,
+  resolveMagpieSpawnEnv,
   sha256File,
   syncMagpieToPi
 } from "../../src/pi/magpie.js";
@@ -392,5 +393,50 @@ describe("magpie integration", () => {
     const digest = await sha256File(sample);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect(digest).toBe(createHash("sha256").update("magpie-sha-check").digest("hex"));
+  });
+
+  it("redirects XDG_CACHE_HOME to a writable fallback when ~/.cache cannot be written", () => {
+    const fakeHome = makeTempAgentDir();
+    const normalCache = join(fakeHome, ".cache");
+    mkdirSync(normalCache, { recursive: true });
+
+    // Writable default ~/.cache should leave env untouched
+    const normal = resolveMagpieSpawnEnv({ env: {}, home: fakeHome, platform: "darwin" });
+    expect(normal.usedFallback).toBe(false);
+    expect(normal.env.XDG_CACHE_HOME).toBeUndefined();
+
+    // Non-directory ~/.cache (or read-only on POSIX) triggers fallback to writable cache root
+    const blockedHome = makeTempAgentDir();
+    writeFileSync(join(blockedHome, ".cache"), "not-a-dir", "utf8");
+    const fallbackRoot = join(blockedHome, "Library", "Caches");
+    const redirected = resolveMagpieSpawnEnv({
+      env: {},
+      home: blockedHome,
+      platform: "darwin",
+      fallbackCandidates: [fallbackRoot]
+    });
+    expect(redirected.usedFallback).toBe(true);
+    expect(redirected.cacheHome).toBe(fallbackRoot);
+    expect(redirected.env.XDG_CACHE_HOME).toBe(fallbackRoot);
+
+    if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+      const roHome = makeTempAgentDir();
+      const roCache = join(roHome, ".cache");
+      mkdirSync(roCache, { recursive: true });
+      chmodSync(roCache, 0o555);
+      try {
+        const roFallback = join(roHome, "Library", "Caches");
+        const roRes = resolveMagpieSpawnEnv({
+          env: {},
+          home: roHome,
+          platform: "darwin",
+          fallbackCandidates: [roFallback]
+        });
+        expect(roRes.usedFallback).toBe(true);
+        expect(roRes.env.XDG_CACHE_HOME).toBe(roFallback);
+      } finally {
+        chmodSync(roCache, 0o755);
+      }
+    }
   });
 });

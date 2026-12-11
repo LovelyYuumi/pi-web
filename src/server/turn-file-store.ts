@@ -367,7 +367,7 @@ function execFileBuffer(
     execFile(
       file,
       args,
-      { cwd, timeout: timeoutMs, maxBuffer, encoding: "buffer" as const },
+      { cwd, timeout: timeoutMs, maxBuffer, encoding: "buffer" as const, windowsHide: true },
       (err, stdout) => {
         if (err) {
           resolvePromise({
@@ -394,7 +394,7 @@ function execFileText(
     execFile(
       file,
       args,
-      { cwd, timeout: timeoutMs, maxBuffer, encoding: "utf8" },
+      { cwd, timeout: timeoutMs, maxBuffer, encoding: "utf8", windowsHide: true },
       (err, stdout) => {
         if (err) {
           resolvePromise({ ok: false, message: err.message });

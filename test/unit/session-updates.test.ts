@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
+import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
+import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
+import { SessionRuntime } from "../../src/server/session-runtime.js";
+import type { SessionPermissionState, SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
 import { applySessionEvent, applySessionSnapshot } from "../../web/src/lib/session-updates.js";
 import { SessionViewStore } from "../../web/src/lib/session-view-store.js";
 
@@ -36,6 +39,41 @@ describe("session snapshots and ordered updates", () => {
     expect(applySessionEvent(current, { type: "state_patch", sessionKey: "b", seq: 99, patch: { sessionName: "B" } })).toBe(current);
     const sameRevision = { ...current, sessionName: "A" };
     expect(applySessionSnapshot(current, sameRevision)).toBe(sameRevision);
+  });
+
+  it("publishes the server permission projection on mode, plan lock and global default changes", async () => {
+    const runtime = new SessionRuntime({
+      sessionKey: "a", projectId: "p", projectName: "project", cwd: process.cwd(), piBin: "unused"
+    });
+    const publishStatus = (statusKey: string, statusText?: string) => runtime["handleExtensionUIRequest"]({
+      type: "extension_ui_request", id: "", method: "setStatus", statusKey, statusText
+    });
+    await runtime.syncDefaultPermissionMode("ask-risky");
+    publishStatus(PERMISSION_STATUS_KEY, JSON.stringify({ baseMode: "ask-risky", explicitMode: false }));
+    const initial = runtime.getSnapshot();
+    expect(initial.permission).toMatchObject({ baseMode: "ask-risky", defaultMode: "ask-risky" });
+    let browser: SessionSnapshot | null = initial;
+    runtime.on("broadcast", (event) => { browser = applySessionEvent(browser, event); });
+
+    const standardStatus = { baseMode: "standard", explicitMode: true };
+    publishStatus(PERMISSION_STATUS_KEY, JSON.stringify(standardStatus));
+    expect(browser?.permission).toMatchObject({ baseMode: "standard", defaultMode: "ask-risky", effectiveReadOnly: false });
+    expect(browser?.extensionStatuses[PERMISSION_STATUS_KEY]).toBe(JSON.stringify(standardStatus));
+
+    publishStatus(PERMISSION_STATUS_KEY, JSON.stringify({ ...standardStatus, effectiveReadOnly: true, locks: ["plan"] }));
+    publishStatus(PLAN_STATUS_KEY, JSON.stringify({ active: true }));
+    expect(browser?.permission).toMatchObject({ effectiveReadOnly: true, locks: ["plan"] });
+    publishStatus(PERMISSION_STATUS_KEY, JSON.stringify(standardStatus));
+    expect(browser?.permission?.effectiveReadOnly).toBe(true); // The plan status has not cleared yet.
+    publishStatus(PLAN_STATUS_KEY);
+    expect(browser?.permission).toMatchObject({ effectiveReadOnly: false, locks: [] });
+
+    const beforeDefaultChange = runtime.getSnapshot();
+    await runtime.syncDefaultPermissionMode("read-only");
+    expect(browser?.permission).toEqual(runtime.getSnapshot().permission);
+    expect(browser?.permission).toMatchObject({ baseMode: "standard", defaultMode: "read-only", effectiveReadOnly: false });
+    expect(browser?.seq).toBeGreaterThan(beforeDefaultChange.seq);
+    expect(applySessionSnapshot(browser, beforeDefaultChange)).toBe(browser);
   });
 
   it("tracks widget, status and crash revisions even when an older update arrives afterwards", () => {
@@ -124,6 +162,40 @@ describe("streaming view notifications", () => {
     store.applyEvent(delta(16, "f"));
     store.dispose();
     expect(paint).toBeUndefined();
+  });
+
+  it("publishes authoritative permission during streaming without losing text or trusting stale status", () => {
+    const store = new SessionViewStore();
+    const permission = {
+      baseMode: "ask-risky", defaultMode: "ask-risky", effectiveReadOnly: false, locks: [], forced: false, sessionRuleCount: 0
+    } satisfies SessionPermissionState;
+    const initial = { ...current, permission };
+    store.setSnapshot(initial);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const status = {
+      type: "extension_ui", sessionKey: "a", seq: 12, action: "setStatus",
+      payload: { statusKey: PERMISSION_STATUS_KEY, statusText: JSON.stringify(permission) }
+    } as const;
+    store.applyEvent(delta(11, "c"));
+    const patch = {
+      type: "state_patch", sessionKey: "a", seq: 13,
+      patch: { permission: { ...permission, baseMode: "read-only", effectiveReadOnly: true } }
+    } as const;
+    store.applyEvent(patch);
+    const latest = store.getWorkspace();
+    expect(latest).toMatchObject({ seq: 13, permission: patch.patch.permission, isStreaming: true });
+    expect(latest?.turns[0]?.assistantText).toBe("abc");
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(paint).toBeUndefined();
+
+    store.applyEvent(status);
+    store.applyEvent({ ...patch, seq: 12, patch: { permission } });
+    expect(store.getWorkspace()).toBe(latest);
+    store.applyEvent({ ...status, seq: 14 });
+    expect(store.getWorkspace()?.permission).toEqual(patch.patch.permission);
+    store.applyEvent(delta(15, "d"));
+    expect(store.getTurns()[0]?.assistantText).toBe("abcd");
   });
 
   it("coalesces live tool updates and immediately delivers the finished state", () => {

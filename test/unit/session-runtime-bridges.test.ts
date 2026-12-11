@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { STAGE_SKILLS_COMMAND } from "../../extensions/multi-skill.mjs";
+import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { SessionRuntime } from "../../src/server/session-runtime.js";
 
 const cleanups: Array<() => void> = [];
@@ -25,8 +26,7 @@ function createRuntimeFixture() {
     cwd,
     piBin: "fake-pi",
     agentDir,
-    offline: true,
-    isDraft: true
+    offline: true
   });
 
   const sentCommands: Array<Record<string, unknown>> = [];
@@ -42,6 +42,7 @@ function createRuntimeFixture() {
   const r = runtime as any;
   r.rpc = fakeRpc;
   r.processState = "ready";
+  r.snapDir = cwd;
   r.model = { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4" };
   r.commands = [
     { name: "skill:review", source: "skill" },
@@ -49,6 +50,7 @@ function createRuntimeFixture() {
     { name: PERMISSION_COMMAND, source: "extension" },
     { name: "agent", source: "extension" },
     { name: "goal", source: "extension" },
+    { name: "plan", source: "extension" },
     { name: "review", source: "extension" }
   ];
   r.extensionStatuses[PERMISSION_STATUS_KEY] = JSON.stringify({
@@ -127,6 +129,70 @@ describe("SessionRuntime critical dispatch bridges", () => {
     expect(String(sentCommands[1]?.message)).toMatch(/^\/review --session --bundle-file ".*" focus security$/);
   });
 
+  it("only exempts exact registered local commands from the restrictive ACP guard", async () => {
+    const { runtime, r, fakeRpc, sentCommands } = createRuntimeFixture();
+    r.model.provider = "qoder-acp";
+    r.extensionStatuses[PLAN_STATUS_KEY] = JSON.stringify({ active: true });
+    fakeRpc.sendCommand.mockImplementation(async (cmd: Record<string, unknown>) => {
+      sentCommands.push(cmd);
+      return { disposition: "handled" };
+    });
+
+    for (const message of ["/permission", "/permission status", "/permission standard", "/plan stop"]) {
+      await expect(runtime.sendPrompt({ message, streamingBehavior: "followUp" })).resolves.toEqual({ disposition: "handled" });
+      expect(sentCommands.pop()).toEqual({ type: "prompt", message });
+    }
+
+    for (const message of [
+      "/PERMISSION standard", "/permission\tstatus", "/permission fake", "/permission standard extra",
+      "/permission _sync-default", "/plan\tstop"
+    ]) {
+      await expect(runtime.sendPrompt({ message })).rejects.toThrow("不支持 Pi 工具拦截守卫");
+    }
+    await expect(runtime.sendPrompt({
+      message: "/permission status",
+      images: [{ type: "image", data: "AA==", mimeType: "image/png" }]
+    })).rejects.toThrow("不支持 Pi 工具拦截守卫");
+    await expect(r.executeSendPrompt({ message: "/permission status" }, r.runEpoch)).rejects.toThrow("不支持 Pi 工具拦截守卫");
+
+    r.commands = [{ name: PERMISSION_COMMAND, source: "prompt" }];
+    await expect(runtime.sendPrompt({ message: "/permission standard" })).rejects.toThrow("不支持 Pi 工具拦截守卫");
+    await expect(runtime.sendPrompt({ message: "/plan stop" })).rejects.toThrow("不支持 Pi 工具拦截守卫");
+    await expect(runtime.setPermissionMode("standard")).rejects.toThrow("未加载权限守卫扩展");
+    expect(sentCommands).toEqual([]);
+  });
+
+  it("rechecks the live guard after staging and cancels skills without dispatching the user prompt", async () => {
+    const { runtime, r, fakeRpc, sentCommands } = createRuntimeFixture();
+    r.model.provider = "qoder-acp";
+    fakeRpc.sendCommand.mockImplementation(async (cmd: Record<string, unknown>) => {
+      sentCommands.push(cmd);
+      if (String(cmd.message).startsWith(`/${STAGE_SKILLS_COMMAND} `)) {
+        r.extensionStatuses[PLAN_STATUS_KEY] = JSON.stringify({ active: true });
+      }
+      return { disposition: "handled" };
+    });
+
+    await expect(runtime.sendPrompt({ message: "/agent /skill:review reviewer inspect changes" }))
+      .rejects.toThrow("不支持 Pi 工具拦截守卫");
+    const staged = sentCommands.map(({ message }) => JSON.parse(String(message).slice(`/${STAGE_SKILLS_COMMAND} `.length)));
+    expect(staged).toEqual([
+      { action: "stage", id: expect.any(String), skills: ["review"] },
+      { action: "cancel", id: staged[0]?.id, cancelBound: true }
+    ]);
+    expect(r.isStreaming).toBe(false);
+  });
+
+  it("rechecks the provider after preparing a review bundle", async () => {
+    const { runtime, r, fakeRpc } = createRuntimeFixture();
+    vi.spyOn(r.turnFiles, "buildSessionReviewBundle").mockImplementation(async () => {
+      r.model.provider = "qoder-acp";
+      return "review context";
+    });
+    await expect(runtime.sendPrompt({ message: "/review --session inspect changes" })).rejects.toThrow("不支持 Pi 只读审查守卫");
+    expect(fakeRpc.sendCommand).not.toHaveBeenCalled();
+  });
+
   it("blocks prompt dispatch even after /permission status or an in-flight stricter default change", async () => {
     const { runtime, fakeRpc } = createRuntimeFixture();
     fakeRpc.sendCommand.mockImplementation(async (cmd: Record<string, unknown>) => {
@@ -147,6 +213,7 @@ describe("SessionRuntime critical dispatch bridges", () => {
 
     // Running `/permission status` creates a local command card, which must NOT bypass the fail-closed guard.
     await runtime.sendPrompt({ message: "/permission status" });
+    expect(runtime.getPermissionState().baseMode).toBe("read-only");
     await expect(runtime.sendPrompt({ message: "delete files" })).rejects.toThrow("会话默认权限同步失败");
     // Tab-separated `/permission\tstatus` is NOT a valid Pi slash command and must also be blocked.
     await expect(runtime.sendPrompt({ message: "/permission\tstatus" })).rejects.toThrow("会话默认权限同步失败");
@@ -174,5 +241,33 @@ describe("SessionRuntime critical dispatch bridges", () => {
     releaseFirstSync();
     await firstSync;
     await expect(promptAttempt).rejects.toThrow("会话默认权限同步失败");
+  });
+
+  it("resyncs the latest inherited default when an older sync reports a superseded mode", async () => {
+    const { runtime, r, fakeRpc, sentCommands } = createRuntimeFixture();
+    r.model.provider = "qoder-acp";
+    let releaseFirstSync!: () => void;
+    const firstSyncBlocked = new Promise<void>((resolve) => { releaseFirstSync = resolve; });
+    const syncMessage = `/${PERMISSION_COMMAND} _sync-default`;
+    let syncCount = 0;
+    fakeRpc.sendCommand.mockImplementation(async (cmd: Record<string, unknown>) => {
+      sentCommands.push(cmd);
+      if (cmd.message !== syncMessage) return { disposition: "started" };
+      const first = ++syncCount === 1;
+      if (first) await firstSyncBlocked;
+      r.handleExtensionUIRequest({
+        type: "extension_ui_request", id: "", method: "setStatus", statusKey: PERMISSION_STATUS_KEY,
+        statusText: JSON.stringify({ baseMode: first ? "ask-risky" : "standard", explicitMode: false })
+      });
+      return { disposition: "handled" };
+    });
+
+    const firstSync = runtime.syncDefaultPermissionMode("ask-risky");
+    await runtime.syncDefaultPermissionMode("standard");
+    const prompt = runtime.sendPrompt({ message: "hello" });
+    releaseFirstSync();
+    await firstSync;
+    await expect(prompt).resolves.toEqual({ disposition: "started" });
+    expect(sentCommands.map(({ message }) => message)).toEqual([syncMessage, syncMessage, "hello"]);
   });
 });

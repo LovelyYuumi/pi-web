@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -22,7 +22,11 @@ import { computeUnifiedDiff } from "./turn-diff.js";
 import { isBlockedSecretFile } from "./turn-file-store.js";
 import { ForbiddenPathError, isRedactedConfigFile } from "./workspace-inspector.js";
 
-const execFileAsync = promisify(execFile);
+const execFilePromise = promisify(execFile);
+
+function execFileAsync(file: string, args: readonly string[], options: ExecFileOptionsWithStringEncoding) {
+  return execFilePromise(file, args, { ...options, windowsHide: true });
+}
 
 const EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const WORKTREE_SENTINEL = "WORKTREE";

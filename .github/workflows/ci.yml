@@ -74,7 +74,8 @@ jobs:
         timeout-minutes: 5
         run: |
           node test/browser/workspace-smoke.mjs
-          node --test test/browser/pairing-workspace-error.mjs
+          node --test test/browser/pairing-workspace-error.mjs test/browser/workspace-permission-smoke.mjs
+          node --test test/browser/workspace-tps-popup-smoke.mjs
 
       - name: Verify OpenCLI with the official extension in a disposable Chrome profile
         if: matrix.node-version == 22

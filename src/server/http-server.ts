@@ -3376,7 +3376,8 @@ export class PiWebHttpServer {
         }
         try {
           const permission = await runtime.setPermissionMode(mode);
-          sendJson(res, 200, { permission });
+          const snapshot = runtime.getSnapshot();
+          sendJson(res, 200, { permission: snapshot.permission ?? permission, snapshot });
         } catch (err) {
           sendJson(res, 409, { error: err instanceof Error ? err.message : "切换会话权限模式失败。" });
         }

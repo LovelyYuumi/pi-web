@@ -66,6 +66,7 @@ function findExecutableOnPath(bin: string, platform: NodeJS.Platform): string | 
     const stdout = execFileSync(cmd, [bin], {
       encoding: "utf8",
       shell: false,
+      windowsHide: true,
       timeout: 2000,
       stdio: ["ignore", "pipe", "ignore"]
     });
@@ -273,7 +274,9 @@ async function launchDetachedEditor(invocation: EditorLaunchInvocation): Promise
       detached: true,
       stdio: "ignore",
       shell: false,
-      windowsHide: true,
+      // Hide console shims, not the editor GUI the user explicitly asked to open.
+      windowsHide: invocation.file === process.execPath || invocation.env?.ELECTRON_RUN_AS_NODE === "1" ||
+        /^cmd(?:\.exe)?$/i.test(invocation.file.split(/[\\/]/).at(-1) ?? ""),
       ...(invocation.env ? { env: { ...process.env, ...invocation.env } } : {})
     });
 

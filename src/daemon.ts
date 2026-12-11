@@ -327,6 +327,7 @@ if (isMain) {
         await new Promise<void>((resolveSpawn, rejectSpawn) => {
           const child = spawn(process.execPath, childArgs, {
             detached: true,
+            windowsHide: true,
             stdio: ["ignore", logFd, logFd, "ipc"],
             env: process.env
           });

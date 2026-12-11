@@ -472,6 +472,7 @@ export function captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch 
   for (const folder of candidateRoots) {
     try {
       const top = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+        windowsHide: true,
         cwd: folder,
         timeout: GIT_TIMEOUT_MS,
         encoding: "utf8",
@@ -504,6 +505,7 @@ export function captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch 
     let headCommit = null;
     try {
       const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+        windowsHide: true,
         cwd: repoRoot,
         timeout: GIT_TIMEOUT_MS,
         encoding: "utf8",
@@ -517,6 +519,7 @@ export function captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch 
     let stdout = "";
     try {
       stdout = execFileSync("git", ["status", "--porcelain=v1", "-z", "-uall"], {
+        windowsHide: true,
         cwd: repoRoot,
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: 4 * 1024 * 1024,

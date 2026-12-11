@@ -763,6 +763,7 @@ export async function computeGitIndexFingerprint(repoRoot: string, headHash: str
     hash.update(headHash ?? "UNBORN");
     hash.update("\0");
     const child = spawn("git", ["--no-optional-locks", "ls-files", "--stage", "-z"], {
+      windowsHide: true,
       cwd: repoRoot,
       stdio: ["ignore", "pipe", "pipe"]
     });
@@ -853,6 +854,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   let gitDirAbs = "";
   try {
     const inside = await execFileAsync("git", ["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir"], {
+      windowsHide: true,
       cwd: folder.path,
       timeout: 4000
     });
@@ -891,6 +893,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   let detached = false;
   try {
     const sym = await execFileAsync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
+      windowsHide: true,
       cwd: folder.path,
       timeout: 4000
     });
@@ -898,6 +901,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   } catch {
     try {
       const br = await execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        windowsHide: true,
         cwd: folder.path,
         timeout: 4000
       });
@@ -905,6 +909,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
       branch = short || "HEAD";
       if (short === "HEAD") {
         const rev = await execFileAsync("git", ["rev-parse", "--short", "HEAD"], {
+          windowsHide: true,
           cwd: folder.path,
           timeout: 4000
         }).catch(() => null);
@@ -919,6 +924,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
   let headHash: string | null = null;
   try {
     const headRes = await execFileAsync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], {
+      windowsHide: true,
       cwd: folder.path,
       timeout: 4000
     });
@@ -933,6 +939,7 @@ async function inspectFolderGitStatus(folder: ProjectFolder): Promise<GitFolderS
 
   const [statusRes, indexFingerprint] = await Promise.all([
     execFileAsync("git", statusArgs, {
+      windowsHide: true,
       cwd: folder.path,
       timeout: 6000,
       maxBuffer: 2 * 1024 * 1024
@@ -1096,6 +1103,7 @@ function readConfinedFileTextForDiff(fullPath: string): { text: string | null; i
 async function readGitBlobText(rootReal: string, spec: string): Promise<{ text: string | null; isBinary: boolean }> {
   try {
     const res = await execFileAsync("git", ["show", spec], {
+      windowsHide: true,
       cwd: rootReal,
       timeout: 6000,
       maxBuffer: MAX_DIFF_BYTES + 1024
@@ -1137,7 +1145,7 @@ export async function getFolderGitDiff(
   }
 
   const git = (args: string[]) => execFileAsync("git", ["-c", "core.quotePath=false", "--literal-pathspecs", ...args, "--", normalizedRel], {
-    cwd: rootReal, timeout: 6000, maxBuffer: 2 * 1024 * 1024
+    cwd: rootReal, timeout: 6000, maxBuffer: 2 * 1024 * 1024, windowsHide: true
   });
 
   // Prevent deleted-directory or directory pathspecs from expanding into secret files (auth.json / mcp-auth.json).

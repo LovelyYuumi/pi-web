@@ -402,10 +402,23 @@ export const TurnItem = memo(function TurnItem({
   const copyTimerRef = useRef<number | null>(null);
   const exportCopyTimerRef = useRef<number | null>(null);
   const userCopyTimerRef = useRef<number | null>(null);
+  const tpsHoverCloseRef = useRef<number | null>(null);
   const tpsWrapRef = useRef<HTMLDivElement>(null);
   const tpsPanelRef = useRef<HTMLDivElement>(null);
   const tpsId = useId();
   const tpsVisible = tpsTipOpen || tpsHover;
+
+  const cancelTpsHoverClose = () => {
+    if (tpsHoverCloseRef.current === null) return;
+    window.clearTimeout(tpsHoverCloseRef.current);
+    tpsHoverCloseRef.current = null;
+  };
+
+  const closeTpsPopup = () => {
+    cancelTpsHoverClose();
+    setTpsTipOpen(false);
+    setTpsHover(false);
+  };
 
   const positionTpsPanel = () => {
     const rect = tpsWrapRef.current?.getBoundingClientRect();
@@ -436,22 +449,19 @@ export const TurnItem = memo(function TurnItem({
       if (userCopyTimerRef.current !== null) {
         window.clearTimeout(userCopyTimerRef.current);
       }
+      cancelTpsHoverClose();
     };
   }, []);
 
   useEffect(() => {
     if (!tpsVisible) return;
-    const close = () => {
-      setTpsTipOpen(false);
-      setTpsHover(false);
-    };
     const onPointerDown = (e: PointerEvent) => {
       if (tpsWrapRef.current && !tpsWrapRef.current.contains(e.target as Node)) {
-        close();
+        closeTpsPopup();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key === "Escape") closeTpsPopup();
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -782,7 +792,7 @@ export const TurnItem = memo(function TurnItem({
     <article
       data-turn-id={turn.id}
       tabIndex={-1}
-      class={`turn-card ${shouldDefer ? "turn-deferred" : ""} ${highlighted ? "is-jump-highlight" : ""}`}
+      class={`turn-card${shouldDefer ? " turn-deferred" : ""}${highlighted ? " is-jump-highlight" : ""}${tpsVisible && hasDetails ? " has-open-tps" : ""}`}
       aria-label={uiText("对话轮次")}
     >
       {isSystemEntry ? (
@@ -1116,10 +1126,19 @@ export const TurnItem = memo(function TurnItem({
                 ref={tpsWrapRef}
                 class={`turn-tps-wrap ${tpsVisible ? "is-open" : ""}`}
                 onMouseEnter={() => {
-                  positionTpsPanel();
+                  cancelTpsHoverClose();
+                  if (!tpsHover) positionTpsPanel();
                   setTpsHover(true);
                 }}
-                onMouseLeave={() => setTpsHover(false)}
+                onMouseLeave={() => {
+                  if (!tpsHover) return;
+                  // The absolutely positioned panel is separated from its trigger by an 8px gap.
+                  cancelTpsHoverClose();
+                  tpsHoverCloseRef.current = window.setTimeout(() => {
+                    tpsHoverCloseRef.current = null;
+                    setTpsHover(false);
+                  }, 180);
+                }}
               >
                 {decodeTps ? (
                   <span class="turn-tps-pill" aria-label={uiText("输出速度 {0} tokens 每秒", decodeTps)}>
@@ -1135,9 +1154,12 @@ export const TurnItem = memo(function TurnItem({
                   aria-expanded={tpsVisible}
                   aria-controls={tpsId}
                   onClick={() => {
-                    positionTpsPanel();
-                    if (tpsTipOpen) setTpsHover(false);
-                    setTpsTipOpen(!tpsTipOpen);
+                    if (tpsTipOpen) {
+                      closeTpsPopup();
+                    } else {
+                      positionTpsPanel();
+                      setTpsTipOpen(true);
+                    }
                   }}
                 >
                   <InfoIcon size={13} />

@@ -27,6 +27,7 @@ function isSensitiveReviewPath(relPath) {
 
 function runGitReadOnly(cwd, args) {
   return execFileSync("git", args, {
+    windowsHide: true,
     cwd,
     encoding: "utf8",
     shell: false,
@@ -164,6 +165,7 @@ export function resolveFixedMergeBase(cwd, baseBranch) {
   if (!cwd || !isSafeGitRefToken(baseBranch)) return null;
   try {
     const sha = execFileSync("git", ["merge-base", "HEAD", baseBranch], {
+      windowsHide: true,
       cwd,
       encoding: "utf8",
       shell: false,

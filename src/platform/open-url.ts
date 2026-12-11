@@ -38,7 +38,8 @@ export function openBrowserUrl(url: string): Promise<boolean> {
       child = spawn(cmd, args, {
         stdio: "ignore",
         detached: true,
-        shell: false
+        shell: false,
+        windowsHide: true
       });
     } catch {
       resolveOpen(false);

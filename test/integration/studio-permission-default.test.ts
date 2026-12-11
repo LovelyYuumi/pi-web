@@ -9,7 +9,7 @@ import { startPiWebServer } from "../../src/daemon.js";
 import { resolvePiSessionDir } from "../../src/pi/discovery.js";
 import { getPiDefaultPermissionPath, writeDefaultPermissionMode } from "../../src/pi/settings-store.js";
 import type { SessionRuntime } from "../../src/server/session-runtime.js";
-import type { SessionPermissionMode } from "../../src/shared/types.js";
+import type { SessionPermissionMode, SessionPermissionState, SessionSnapshot } from "../../src/shared/types.js";
 
 const piBin = fileURLToPath(new URL("../fixtures/fake-permission-default-pi.mjs", import.meta.url));
 const cleanup: Array<() => Promise<void> | void> = [];
@@ -33,7 +33,7 @@ async function setup(provider?: string) {
   });
   cleanup.push(() => server.stop());
   const { projectId } = server.runtimes.registerProject(cwd);
-  return { cwd, agentDir, runtimes: server.runtimes, projectId };
+  return { cwd, agentDir, server, runtimes: server.runtimes, projectId };
 }
 
 function expectMode(runtime: SessionRuntime, baseMode: SessionPermissionMode, defaultMode = baseMode) {
@@ -61,6 +61,39 @@ it("starts a new Studio draft in ask-risky for missing or invalid mode and honor
     writeDefaultPermissionMode(mode, agentDir);
     expectMode(await runtimes.createDraftSession(projectId), mode);
   }
+});
+
+it("returns the updated draft snapshot when changing permission over HTTP without a WebSocket", async () => {
+  const { server, runtimes, projectId } = await setup();
+  const draft = await runtimes.createDraftSession(projectId);
+  const before = draft.getSnapshot();
+  const { handoffCode } = server.auth.mintHandoff(projectId);
+  const exchange = await fetch(`${server.url}/api/auth/exchange`, {
+    method: "POST",
+    headers: { Origin: server.url, "Content-Type": "application/json" },
+    body: JSON.stringify({ code: handoffCode })
+  });
+  expect(exchange.status).toBe(200);
+  const cookie = exchange.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrfToken } = (await exchange.json()) as { csrfToken: string };
+
+  const sessionUrl = `${server.url}/api/sessions/${encodeURIComponent(draft.sessionKey)}`;
+  const response = await fetch(`${sessionUrl}/permission`, {
+    method: "POST",
+    headers: { Cookie: cookie, Origin: server.url, "Content-Type": "application/json", "x-pi-web-csrf": csrfToken },
+    body: JSON.stringify({ mode: "read-only" })
+  });
+  expect(response.status).toBe(200);
+  const { permission, snapshot } = (await response.json()) as { permission: SessionPermissionState; snapshot: SessionSnapshot };
+  expect(permission).toMatchObject({ baseMode: "read-only", defaultMode: "ask-risky", effectiveReadOnly: true });
+  expect(snapshot.permission).toEqual(permission);
+  expect(snapshot.sessionKey).toBe(before.sessionKey);
+  expect(snapshot.seq).toBeGreaterThan(before.seq);
+  expect(JSON.parse(snapshot.extensionStatuses[PERMISSION_STATUS_KEY]!)).toMatchObject({ baseMode: "read-only" });
+
+  const current = await fetch(`${sessionUrl}/snapshot`, { headers: { Cookie: cookie } });
+  expect(current.status).toBe(200);
+  expect(await current.json()).toEqual({ snapshot });
 });
 
 it("updates the default only for drafts that have not chosen a permission mode", async () => {

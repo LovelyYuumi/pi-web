@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +12,7 @@ import permissionGuardExtension, {
   PERMISSION_LOCK_EVENT,
   PERMISSION_STATE_CUSTOM_TYPE,
   PERMISSION_STATUS_KEY,
+  readExtensionPermissionMode,
   supportsProviderToolGuard
 } from "../../extensions/permission-guard.mjs";
 import {
@@ -18,6 +20,9 @@ import {
   supportsPiToolGuard
 } from "../../src/shared/provider-capabilities.js";
 import { SubagentManager } from "../../src/server/subagent-manager.js";
+
+const REMEMBER = "本会话记住此类操作（精确范围）";
+const RULE_ENTRY_TYPE = "pi-studio-permission-rule";
 
 const ALL_TOOLS = [
   { name: "read", exposure: "direct" },
@@ -41,19 +46,22 @@ function createPermissionHarness(
     cwd?: string;
     hasUI?: boolean;
     modelProvider?: string;
+    sessionId?: string;
+    activeTools?: string[];
     selectImpl?: (title: string, opts: string[], cfg?: { timeout?: number }) => Promise<string | undefined>;
   }
 ) {
   const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
   const busListeners = new Map<string, Set<(payload: unknown) => void>>();
-  let activeTools = ["read", "bash", "edit", "write", "grep", "find", "ls", "ask_question", "plan_ready"];
+  let activeTools = options?.activeTools ?? ["read", "bash", "edit", "write", "grep", "find", "ls", "ask_question", "plan_ready"];
   const setActiveTools = vi.fn((next: string[]) => {
     activeTools = [...next];
   });
   const statuses = new Map<string, string | undefined>();
   const notices: Array<{ msg: string; level?: string }> = [];
   const entries = [...branchEntries];
+  let branch = entries;
 
   const pi = {
     events: {
@@ -76,7 +84,9 @@ function createPermissionHarness(
       commands.set(name, def);
     },
     appendEntry(customType: string, data: unknown) {
-      entries.push({ type: "custom", customType, data });
+      const entry = { type: "custom", id: `e-${entries.length}`, customType, data };
+      entries.push(entry);
+      if (branch !== entries) branch.push(entry);
     },
     getAllTools: () => ALL_TOOLS,
     getActiveTools: () => [...activeTools],
@@ -92,7 +102,9 @@ function createPermissionHarness(
     hasUI: options?.hasUI ?? true,
     model: options?.modelProvider ? { provider: options.modelProvider } : { provider: "openai" },
     sessionManager: {
-      getBranch: () => entries
+      getBranch: () => branch,
+      getEntries: () => entries,
+      getSessionId: () => options?.sessionId
     },
     ui: {
       setStatus(key: string, value?: string) {
@@ -113,6 +125,7 @@ function createPermissionHarness(
     statuses,
     notices,
     entries,
+    setBranch: (next: unknown[]) => { branch = [...next]; },
     select,
     setActiveTools,
     getActiveTools: () => [...activeTools],
@@ -276,21 +289,50 @@ describe("permission-guard & provider capabilities", () => {
     ).toEqual(["read", "grep"]);
   });
 
-  it("keeps read-only enforcement when restored branch baseMode is read-only", async () => {
-    const h = createPermissionHarness([
-      {
-        type: "custom",
-        customType: PERMISSION_STATE_CUSTOM_TYPE,
-        data: { baseMode: "read-only" }
-      }
-    ]);
+  it.each(["inherited", "draft", "persisted"])("restores the exact active loadout after %s read-only startup", async (source) => {
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", undefined);
+    vi.stubEnv("PI_STUDIO_AGENT_DIR", source === "draft" ? os.tmpdir() : undefined);
+    vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE", source === "inherited" ? "read-only" : "standard");
+    vi.stubEnv("PI_STUDIO_DRAFT_PERMISSION_MODE", source === "draft" ? "read-only" : undefined);
+    const activeTools = ["write", "read"];
+    const h = createPermissionHarness(source === "persisted" ? [{
+      type: "custom", customType: PERMISSION_STATE_CUSTOM_TYPE, data: { baseMode: "read-only" }
+    }] : [], { activeTools });
     await h.emit("session_start", {});
-    // Even if plan lock is emitted false, branch baseMode read-only stays enforced!
+    const status = () => JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!);
     h.pi.events.emit(PERMISSION_LOCK_EVENT, { owner: "plan", active: false, ctx: h.ctx });
-    expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!).effectiveReadOnly).toBe(true);
-    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf /tmp/x" } })).toMatchObject({
-      block: true
+    expect(status()).toMatchObject({ effectiveReadOnly: true, explicitMode: source !== "inherited" });
+    expect(h.getActiveTools()).not.toContain("write");
+    expect(await h.emit("tool_call", { toolName: "write", input: { path: "sample.txt" } })).toMatchObject({ block: true });
+
+    await h.runCommand(PERMISSION_COMMAND, "standard");
+    expect(status()).toMatchObject({ baseMode: "standard", effectiveReadOnly: false, explicitMode: true });
+    expect(h.getActiveTools()).toEqual(activeTools);
+  });
+
+  it("does not change mode, provenance, or active tools until the mode entry is appended", async () => {
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", undefined);
+    vi.stubEnv("PI_STUDIO_DRAFT_PERMISSION_MODE", undefined);
+    vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE", "read-only");
+    const h = createPermissionHarness([], { activeTools: ["read", "write"] });
+    await h.emit("session_start", {});
+    const statusBefore = h.statuses.get(PERMISSION_STATUS_KEY);
+    const readOnlyTools = h.getActiveTools();
+    const append = vi.spyOn(h.pi, "appendEntry").mockImplementationOnce(() => {
+      expect(readExtensionPermissionMode(h.pi)).toBe("read-only");
+      throw new Error("session is not writable");
     });
+
+    await expect(h.runCommand(PERMISSION_COMMAND, "standard")).rejects.toThrow("session is not writable");
+    expect(h.entries).toEqual([]);
+    expect(h.statuses.get(PERMISSION_STATUS_KEY)).toBe(statusBefore);
+    expect(readExtensionPermissionMode(h.pi)).toBe("read-only");
+    expect(h.getActiveTools()).toEqual(readOnlyTools);
+    expect(await h.emit("tool_call", { toolName: "write", input: { path: "sample.txt" } })).toMatchObject({ block: true });
+
+    await h.runCommand(PERMISSION_COMMAND, "standard");
+    expect(append).toHaveBeenLastCalledWith(PERMISSION_STATE_CUSTOM_TYPE, expect.objectContaining({ baseMode: "standard" }));
+    expect(h.getActiveTools()).toEqual(["read", "write"]);
   });
 
   it("blocks overridden researcher roles and ACP providers in SubagentManager readOnlyOnly mode", async () => {
@@ -351,19 +393,237 @@ describe("permission-guard & provider capabilities", () => {
 
     await h.emit("session_switch", {});
     expect(h.getActiveTools()).toContain("write");
+    expect(h.getActiveTools()).not.toContain("custom_mcp_write");
+
+    h.pi.events.emit(PERMISSION_LOCK_EVENT, { owner: "plan", active: true, ctx: h.ctx });
+    h.pi.setActiveTools(["read"]); // Pi supplies a different loadout for the next session.
+    await h.emit("session_switch", {});
+    expect(h.getActiveTools()).toEqual(["read"]);
+  });
+
+  it("restores exact grants after process replacement without leaking to a fork or another branch", async () => {
+    const sessionId = "original-session";
+    const accept = async () => REMEMBER;
+    const event = { toolName: "bash", input: { command: "git push origin main" } };
+    const original = createPermissionHarness([], { sessionId, selectImpl: accept });
+    await original.emit("session_start", {});
+    await original.runCommand(PERMISSION_COMMAND, "ask-risky");
+    const branchBeforeApproval = original.entries.slice();
+    expect(await original.emit("tool_call", event)).toBeUndefined();
+    expect(original.entries.at(-1)).toMatchObject({
+      customType: RULE_ENTRY_TYPE,
+      data: { version: 2, action: "allow", digest: expect.stringMatching(/^[a-f0-9]{64}$/) }
+    });
+    expect(JSON.stringify(original.entries)).not.toContain(event.input.command);
+
+    const resumed = createPermissionHarness(original.entries, { sessionId });
+    const status = () => JSON.parse(resumed.statuses.get(PERMISSION_STATUS_KEY)!);
+    await resumed.emit("session_start", {});
+    expect(status().sessionRuleCount).toBe(1);
+    expect(await resumed.emit("tool_call", event)).toBeUndefined();
+    expect(resumed.select).not.toHaveBeenCalled();
+    expect(await resumed.emit("tool_call", { ...event, toolName: "powershell" })).toMatchObject({ block: true });
+    for (const input of [{ command: "git push origin other" }, { ...event.input, timeout: 120 }, { command: "git  push origin main" }]) {
+      expect(await resumed.emit("tool_call", { ...event, input })).toMatchObject({ block: true });
+    }
+
+    const fork = createPermissionHarness(original.entries, { sessionId: "forked-session" });
+    await fork.emit("session_start", {});
+    expect(await fork.emit("tool_call", event)).toMatchObject({ block: true });
+
+    resumed.setBranch(branchBeforeApproval);
+    await resumed.emit("session_tree", {});
+    expect(status().sessionRuleCount).toBe(0);
+    expect(await resumed.emit("tool_call", event)).toMatchObject({ block: true });
+    await resumed.runCommand(PERMISSION_COMMAND, "clear-rules");
+    expect(resumed.entries.at(-1)).toMatchObject({ customType: RULE_ENTRY_TYPE, data: { version: 2, action: "clear" } });
+    resumed.setBranch(original.entries);
+    await resumed.emit("session_tree", {});
+    expect(await resumed.emit("tool_call", event)).toMatchObject({ block: true });
+    const afterClear = createPermissionHarness(resumed.entries, { sessionId });
+    afterClear.setBranch(original.entries);
+    await afterClear.emit("session_start", {});
+    expect(await afterClear.emit("tool_call", event)).toMatchObject({ block: true });
+
+    const afterLegacyClear = createPermissionHarness([...original.entries, {
+      type: "custom", id: "legacy-clear", customType: RULE_ENTRY_TYPE, data: { sessionId, action: "clear" }
+    }], { sessionId });
+    afterLegacyClear.setBranch(original.entries);
+    await afterLegacyClear.emit("session_start", {});
+    expect(await afterLegacyClear.emit("tool_call", event)).toMatchObject({ block: true });
+  });
+
+  it("ignores both unversioned and v1 broad grant entries", async () => {
+    const sessionId = "legacy-session";
+    const cwd = fs.realpathSync.native(process.cwd());
+    const legacyDigest = (toolName: string, ruleKey: string) => createHash("sha256")
+      .update(JSON.stringify([toolName, cwd, ruleKey])).digest("hex");
+    const h = createPermissionHarness([
+      { type: "custom", customType: PERMISSION_STATE_CUSTOM_TYPE, data: { baseMode: "ask-risky" } },
+      {
+        type: "custom", id: "unversioned", customType: RULE_ENTRY_TYPE,
+        data: { sessionId, digest: legacyDigest("custom_mcp_write", "tool:custom_mcp_write:project") }
+      },
+      {
+        type: "custom", id: "v1", customType: RULE_ENTRY_TYPE,
+        data: { sessionId, version: 1, action: "allow", digest: legacyDigest("run_subagent", "subagent:run_subagent:coder") }
+      }
+    ], { sessionId, cwd });
+    await h.emit("session_start", {});
+    expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!).sessionRuleCount).toBe(0);
+    expect(await h.emit("tool_call", { toolName: "custom_mcp_write", input: { name: "project", value: "new" } })).toMatchObject({ block: true });
+    expect(await h.emit("tool_call", { toolName: "run_subagent", input: { role: "coder", task: "different work" } })).toMatchObject({ block: true });
+  });
+
+  it("remembers generic and subagent calls only with their exact parameters", async () => {
+    vi.stubEnv("PI_STUDIO_TURN_SNAPSHOT_DIR", undefined);
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([process.cwd()]));
+    const sessionId = "exact-input";
+    const generic = { toolName: "custom_mcp_write", input: { path: "project", options: { status: "private" } } };
+    const single = { toolName: "run_subagent", input: { role: "coder", task: "approved task", model: "openai/gpt-5" } };
+    const batch = { toolName: "run_subagents", input: { tasks: [single.input, { role: "coder", task: "another task" }] } };
+    const h = createPermissionHarness([], { sessionId, selectImpl: async () => REMEMBER });
+    await h.emit("session_start", {});
+    await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+    for (const call of [generic, single, batch]) expect(await h.emit("tool_call", call)).toBeUndefined();
+    expect(JSON.stringify(h.entries)).not.toContain(single.input.task);
+
+    const resumed = createPermissionHarness(h.entries, { sessionId });
+    await resumed.emit("session_start", {});
+    for (const call of [generic, single, batch]) expect(await resumed.emit("tool_call", structuredClone(call))).toBeUndefined();
+    expect(resumed.select).not.toHaveBeenCalled();
+    for (const call of [
+      { ...generic, input: { ...generic.input, options: { status: "public" } } },
+      { ...single, input: { ...single.input, task: "different task" } },
+      { ...single, input: { ...single.input, model: "other/provider" } },
+      { ...batch, input: { tasks: [...batch.input.tasks].reverse() } }
+    ]) {
+      expect(await resumed.emit("tool_call", call)).toMatchObject({ block: true });
+    }
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([os.tmpdir()]));
+    expect(await resumed.emit("tool_call", generic)).toMatchObject({ block: true });
+  });
+
+  it("offers only one-time approval for missing, malformed, or ambiguous arguments", async () => {
+    const h = createPermissionHarness([], { sessionId: "ambiguous", selectImpl: async () => REMEMBER });
+    await h.emit("session_start", {});
+    await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+    for (const call of [
+      { toolName: "", input: { name: "target" } },
+      { toolName: "custom_mcp_write", input: {} },
+      { toolName: "custom_mcp_write", input: { name: "target", payload: undefined } },
+      { toolName: "run_subagent", input: { role: "coder" } },
+      { toolName: "run_subagents", input: { tasks: [{ role: "coder" }] } },
+      { toolName: "write", input: { content: "unknown target" } },
+      { toolName: "edit", input: { path: "file:///%ZZ" } }
+    ]) {
+      expect(await h.emit("tool_call", call)).toMatchObject({ block: true });
+      expect(h.select.mock.lastCall?.[1]).toEqual(["仅本次允许", "拒绝执行"]);
+    }
+    h.select.mockResolvedValueOnce("仅本次允许");
+    expect(await h.emit("tool_call", { toolName: "custom_mcp_write", input: {} })).toBeUndefined();
+    expect(h.entries).toHaveLength(1); // only the permission mode
+    expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!).sessionRuleCount).toBe(0);
+  });
+
+  it("remembers only ordinary writes directly in an explicitly approved outside directory", async () => {
+    const makeDir = () => {
+      const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-dir-")));
+      cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+      return dir;
+    };
+    const cwd = makeDir();
+    const outside = makeDir();
+    const anotherDir = makeDir();
+    fs.mkdirSync(path.join(outside, "not-a-file"));
+    fs.symlinkSync(outside, path.join(cwd, "linked"), process.platform === "win32" ? "junction" : "dir");
+    vi.stubEnv("PI_STUDIO_TURN_SNAPSHOT_DIR", undefined);
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([cwd]));
+    const sessionId = "write-directory";
+    const h = createPermissionHarness([], { cwd, sessionId, selectImpl: async () => REMEMBER });
+    await h.emit("session_start", {});
+    await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+    expect(await h.emit("tool_call", {
+      toolName: "write", input: { path: path.join(outside, "first.txt"), content: "secret payload" }
+    })).toBeUndefined();
+    expect(h.select.mock.lastCall?.[0]).toContain(`本会话授权范围：仅 ${outside} `);
+    expect(JSON.stringify(h.entries)).not.toContain("secret payload");
+
+    const resumed = createPermissionHarness(h.entries, { cwd, sessionId });
+    await resumed.emit("session_start", {});
+    const sibling = { path: path.join(outside, "second.txt"), content: "different content" };
+    expect(await resumed.emit("tool_call", { toolName: "write", input: sibling })).toBeUndefined();
+    expect(resumed.select).not.toHaveBeenCalled();
+    for (const input of [
+      { ...sibling, path: path.join(outside, "nested", "second.txt") },
+      { ...sibling, path: path.join(outside, ".env") },
+      { ...sibling, path: path.join(outside, "not-a-file") },
+      { ...sibling, path: path.join(anotherDir, "second.txt") },
+      { ...sibling, path: path.join("linked", "second.txt") },
+      { ...sibling, otherPath: path.join(anotherDir, "unexpected.txt") }
+    ]) {
+      expect(await resumed.emit("tool_call", { toolName: "write", input })).toMatchObject({ block: true });
+    }
+    expect(await resumed.emit("tool_call", { toolName: "edit", input: sibling })).toMatchObject({ block: true });
+  });
+
+  it("checks Pi's interior Unicode spaces without dropping the legacy path check", () => {
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-path-"));
+    cleanups.push(() => fs.rmSync(temp, { recursive: true, force: true }));
+    const cwd = path.join(temp, "root");
+    const outside = path.join(temp, "outside");
+    fs.mkdirSync(cwd);
+    fs.mkdirSync(outside);
+    fs.symlinkSync(outside, path.join(cwd, "has space"), process.platform === "win32" ? "junction" : "dir");
+    for (const toolName of ["write", "edit"]) {
+      const escaped = classifyRiskyToolCall(toolName, { path: "@has\u202Fspace/example.txt" }, [cwd], cwd);
+      expect(escaped.risky).toBe(true);
+      expect(escaped.ruleKey).toBeUndefined();
+      expect(classifyRiskyToolCall(toolName, { path: "@new\u00A0name.txt" }, [cwd], cwd).risky).toBe(false);
+      expect(classifyRiskyToolCall(toolName, { path: "@ .env" }, [cwd], cwd).risky).toBe(true);
+    }
+  });
+
+  it.skipIf(process.platform !== "win32")("does not create a remembered scope for differently resolved Windows shell paths", () => {
+    const cwd = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-win-path-")));
+    cleanups.push(() => fs.rmSync(cwd, { recursive: true, force: true }));
+    const drive = cwd[0]!.toLowerCase();
+    const suffix = cwd.slice(3).replaceAll("\\", "/");
+    for (const prefix of [`/${drive}`, `/mnt/${drive}`, `/cygdrive/${drive}`]) {
+      const alias = `${prefix}/${suffix}/example.txt`;
+      const legacyRoot = path.dirname(path.resolve(cwd, alias));
+      const risk = classifyRiskyToolCall("write", { path: alias }, [legacyRoot], cwd);
+      expect(risk.risky).toBe(true);
+      expect(risk.reason).toContain(path.join(cwd, "example.txt"));
+      expect(risk.ruleKey).toBeUndefined();
+    }
+  });
+
+  it("does not carry an in-flight approval across a branch change", async () => {
+    let approve!: (choice: string) => void;
+    const answer = new Promise<string>((resolve) => { approve = resolve; });
+    const h = createPermissionHarness([], { sessionId: "session", selectImpl: () => answer });
+    await h.emit("session_start", {});
+    await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+    const pending = h.emit("tool_call", { toolName: "bash", input: { command: "git push origin main" } });
+    expect(h.select).toHaveBeenCalledOnce();
+    await h.emit("session_tree", {});
+    approve(REMEMBER);
+    expect(await pending).toMatchObject({ block: true });
+    expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!).sessionRuleCount).toBe(0);
   });
 
   it("ask-risky allows safe in-root writes/commands, intercepts risky actions with 60s default-deny, and scopes session rules", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-ask-risky-"));
     const outsideDirA = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-outside-a-"));
-    const outsideDirB = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-outside-b-"));
     cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
     cleanups.push(() => fs.rmSync(outsideDirA, { recursive: true, force: true }));
-    cleanups.push(() => fs.rmSync(outsideDirB, { recursive: true, force: true }));
 
-    // Existing symlink escaping tmp and dangling symlink pointing outside tmp
-    fs.symlinkSync(outsideDirA, path.join(tmp, "escape-link"));
-    fs.symlinkSync(path.join(outsideDirA, "nonexistent.txt"), path.join(tmp, "dangling-escape.txt"));
+    // Junctions exercise the same escape checks on Windows without requiring
+    // Developer Mode or the privilege to create symbolic links.
+    const junction = process.platform === "win32" ? "junction" : undefined;
+    fs.symlinkSync(outsideDirA, path.join(tmp, "escape-link"), junction ?? "dir");
+    fs.symlinkSync(path.join(outsideDirA, "nonexistent.txt"), path.join(tmp, "dangling-escape.txt"), junction ?? "file");
 
     const prevRootsEnv = process.env.PI_STUDIO_AUTHORIZED_ROOTS;
     process.env.PI_STUDIO_AUTHORIZED_ROOTS = JSON.stringify([tmp]);
@@ -419,14 +679,14 @@ describe("permission-guard & provider capabilities", () => {
     ).toMatchObject({ block: true });
 
     // Remember exact shell command rule: allows rm -rf ./dist again, still asks for rm -rf ~
-    choices.push("本会话记住此类操作（精确范围）");
+    choices.push(REMEMBER);
     expect(
       await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf ./dist" } })
     ).toBeUndefined();
     expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!).sessionRuleCount).toBe(1);
     const selectCountAfterFirst = h.select.mock.calls.length;
     expect(
-      await h.emit("tool_call", { toolName: "bash", input: { command: "rm  -rf   ./dist" } })
+      await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf ./dist" } })
     ).toBeUndefined();
     expect(h.select.mock.calls.length).toBe(selectCountAfterFirst);
 
@@ -437,17 +697,7 @@ describe("permission-guard & provider capabilities", () => {
     ).toMatchObject({ block: true });
     expect(h.select.mock.calls.length).toBe(selectCountAfterFirst + 1);
 
-    // Scoped directory remember for out-of-root writes
-    choices.push("本会话记住此类操作（精确范围）");
-    expect(
-      await h.emit("tool_call", { toolName: "write", input: { path: path.join(outsideDirA, "a.txt") } })
-    ).toBeUndefined();
-    choices.push("拒绝执行");
-    expect(
-      await h.emit("tool_call", { toolName: "write", input: { path: path.join(outsideDirB, "b.txt") } })
-    ).toMatchObject({ block: true });
-
-    // Branch persistence across session_tree (clears sessionRules) and session_switch
+    // Without a session identity, grants are memory-only and reset on branch/session switches.
     await h.emit("session_tree", {});
     expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!)).toMatchObject({
       baseMode: "ask-risky",

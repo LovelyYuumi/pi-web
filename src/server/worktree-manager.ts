@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -18,7 +18,12 @@ import { runWithGitRepoIndexLock, runWithGitRepoRefsLock } from "./git-ops.js";
 import { FileConflictError, ForbiddenPathError, hasSymlinkSegment } from "./workspace-inspector.js";
 import type { WorktreeStore } from "./worktree-store.js";
 
-const execFileAsync = promisify(execFile);
+const execFilePromise = promisify(execFile);
+
+function execFileAsync(file: string, args: readonly string[], options: ExecFileOptionsWithStringEncoding) {
+  return execFilePromise(file, args, { ...options, windowsHide: true });
+}
+
 const WORKTREE_SETUP_REL_PATH = ".pi/worktree-setup.sh";
 const MAX_SETUP_PREVIEW_BYTES = 64 * 1024;
 const MAX_SETUP_OUTPUT_BYTES = 128 * 1024;
@@ -274,6 +279,7 @@ export async function runWorktreeSetupScript(
     const child = spawn(shellBin, [WORKTREE_SETUP_REL_PATH], {
       cwd: rootReal,
       shell: false,
+      windowsHide: true,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"]
     });

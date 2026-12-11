@@ -26,6 +26,8 @@ curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh 
 irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
 ```
 
+Background helpers such as Git ref checks, editor detection, and browser launching no longer flash a separate console window. Commands you run in your terminal and tools you open interactively still behave as before.
+
 <details>
 <summary>Install manually or build from source</summary>
 
@@ -72,7 +74,7 @@ Use `piw` day to day. `pi-web` is the repository and package name and remains a 
 | **Inspect code changes** | Use the unified single-row workbench with side-by-side file preview/editing, right-click tab batch-close actions, and a collapsible, resizable right file tree (inline filter, Git status badges, All / Changed toggle, plus a `+` launcher tab). The **Changes** tab delivers an IDEA-grade Git workstation across **Session / Working Tree / Branch Diff / Git Log** with one-click **Full Screen Split Review** (compacted diff tree, Reviewed checkboxes, pure-SVG commit graph, Shift-click commit-range diff, Fetch/Pull/Merge/Rebase, AI conflict assist & IntelliJ IDEA launch), plus file/hunk staging, AI commit messages, pushes, and GitHub PRs (`gh` required). |
 | **Work on changes in parallel** | Create a Git worktree session from the root of a repository with at least one commit. It uses a separate checkout and branch, not an operating-system sandbox. Checkpoint rollback checks what can be reverted before attempting to undo tracked file changes and move the session branch. |
 | **Plan, review & unified permissions** | Use `/plan` for read-only planning, `/review` to review changes, `/btw` for zero-pollution side questions in a right-side drawer (works even while streaming), `/recap` for a read-only progress card, `/init` to draft `AGENTS.md`, or open an interactive shell. A single bottom-bar 3-tier permission guard (**Read-only / Ask Sensitive / Full Access**, with one-click global default) governs code tools, shell commands, and Computer Use together; third-party ACP approvals stay separate. |
-| **Quota burn & local usage** | Response details show TPS, time to first token, token usage, and model settings. The top-right **Provider Quota & Usage** popover supports per-model expandable breakdowns and jumps straight to **Settings → Usage Analytics**, pairing local token trends/cache hit rate/TPS with 7/30-day remaining quota curves and daily burn %. Zero cloud reporting. |
+| **Quota burn & local usage** | Response details show TPS, time to first token, token usage, and model settings. Hover or click the info button to open the TPS panel; it stays visible and interactive even where it overlaps later messages. Press `Esc` to close it. The top-right **Provider Quota & Usage** popover supports per-model expandable breakdowns and jumps straight to **Settings → Usage Analytics**, pairing local token trends/cache hit rate/TPS with 7/30-day remaining quota curves and daily burn %. Zero cloud reporting. |
 | **Context breakdown, handoff & local memory** | First launch includes a 7-step in-place onboarding wizard starting with live theme selection (replayable anytime). Configure global or per-model context caps, inspect live token breakdown from the context ring (system / MCP tools / chat / tool outputs / thinking), hand off to a fresh session via `/handoff`, and manage transparent local cross-session memories under **Settings → Memory**. |
 | **Schedule local tasks** | Select a model, thinking level, and schedule for a standalone or project task. Check the run history in the workbench. Tasks can run with the browser closed as long as the local service stays running. They cannot rely on interactive approvals, and not all providers are supported. |
 | **Themes & seamless reconnect** | Switch between 2 dual-mode standard palettes (Jade, Blueprint) and 4 flagship optical FX themes (**Obsidian Prism**, **Molten Forge**, **Glacial Aurora** for dark, and **Sakura Glass** for light, with smart light/dark memory pairing, 6-tier theme-reactive reasoning slider, low-CPU offscreen backdrop, luminous HUD, 30-day heatmap, and dynamic Favicon); includes a resizable sidebar, multi-skill composition, inline workspace screenshot previews in chat, and automatic recovery across daemon restarts or rebuilds. |
@@ -95,7 +97,8 @@ The interactive shell, built-in Pi TUI, and interactive Pi authentication need a
 
 - **Connection**: The service listens only on `127.0.0.1`, checks request origins, and pairs through a one-time link. It is not a public server or a multi-user hosting platform.
 - **Data**: Pi still manages native sessions and configuration. The default Pi profile is `~/.pi/agent`, and Pi Studio’s service state defaults to `~/.pi/studio`. Both depend on your profile and directory choices.
-- **Execution**: Studio defaults to Ask on risk when no permission preference is saved. ACP needs Full access for the session and still follows its own approval policy. The workbench scopes project file operations to project roots. Agents, extensions, and shells run with their actual process permissions; worktrees and tool approvals are not OS sandboxes.
+- **Execution**: Studio defaults to **Ask Sensitive** when no permission preference is saved. Changes made with the composer shield update its indicator and confirmation together, without reloading the page or sending the draft. The global default applies only to new chats and unused drafts without an explicit choice. ACP still requires **Full Access** for the session and follows its own approval policy. The workbench scopes project file operations to project roots. Agents, extensions, and shells run with their actual process permissions; worktrees and tool approvals are not OS sandboxes.
+- **Remembered approvals**: In **Ask Sensitive**, remembering an approval does not grant blanket access. For example, a shell grant matches the same tool, exact command text, and working directory; a grant for an ordinary write outside the project is scoped to the tool and target directory. Grants survive reopening the saved chat on a branch that includes the approval, but do not carry into new chats, including forks. Use `/permission clear-rules` to revoke remembered tool approvals across that chat’s branches.
 - **Network**: Local operation does not mean offline inference. Models, sign-ins, quota checks, installers, and web tools may contact their respective services. `--offline` is passed through to Pi and disables selected Studio network features; it is not a network firewall.
 
 [Data locations, network requests, and permission boundaries](PI-INTEGRATION.md#本机数据权限与网络边界)
@@ -112,6 +115,8 @@ The interactive shell, built-in Pi TUI, and interactive Pi authentication need a
 | `piw update [--check]` | Install or check for an update from GitHub Releases. |
 | `piw --help` / `piw help <command>` | See global options or help for a specific command. |
 
+Reloading the browser reconnects to the running service; it does not restart it or load new backend code. After an update or rebuild, use `piw restart` if the old service is still running (or choose **Restart and apply** when offered). Let running tasks finish first. Open tabs reconnect and reload automatically when the replacement service is ready at the same address and port, as long as the pairing is still valid.
+
 ## Development and reference
 
 ```sh
@@ -121,7 +126,7 @@ npm run build
 npm test
 ```
 
-The full suite requires Pi on `PATH`. Without Pi, run `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. After building, use `node scripts/test-real-pi.mjs` to verify the official Pi baseline against local mock providers, and `node test/browser/workspace-smoke.mjs` to exercise the workbench in Chromium or Chrome. Releases also install and smoke-test the exact `.tgz` before publishing it. The macOS, Linux, and Windows CI matrix with Node 20 and 22 does not cover every provider, browser, or desktop environment.
+The full suite requires Pi on `PATH`. Without Pi, run `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. After building, use `node scripts/test-real-pi.mjs` to verify the official Pi baseline against local mock providers, and `node test/browser/workspace-smoke.mjs` to exercise the workbench in Chromium or Chrome. The Linux release gate also runs the focused workspace permission and TPS browser regressions, then installs and smoke-tests the exact `.tgz` before publishing it. The macOS, Linux, and Windows CI matrix with Node 20 and 22 does not cover every provider, browser, or desktop environment.
 
 [Architecture](ARCHITECTURE.md) · [Pi integration and extensions](PI-INTEGRATION.md) · [Changelog](CHANGELOG.md) · [Project origin and verification](docs/PROJECT-ORIGIN.md)
 

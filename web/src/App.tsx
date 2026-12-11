@@ -3143,6 +3143,9 @@ export function App() {
       setPermissionUpdating(true);
       try {
         const res = await setSessionPermissionMode(snapshot.sessionKey, mode);
+        // A rebuilt frontend can briefly be served by a daemon running the old API.
+        const next = res.snapshot ?? (await fetchSessionSnapshot(snapshot.sessionKey)).snapshot;
+        acceptSessionSnapshot(next);
         pushToast(uiText("会话权限模式已切换为：{0}", permissionModeLabel(res.permission.baseMode)), "info");
       } catch (err) {
         pushToast(err instanceof Error ? serverText(err.message) : uiText("切换会话权限模式失败"), "error");
@@ -3150,7 +3153,7 @@ export function App() {
         setPermissionUpdating(false);
       }
     },
-    [snapshot?.sessionKey, permissionUpdating, pushToast]
+    [snapshot?.sessionKey, permissionUpdating, pushToast, acceptSessionSnapshot]
   );
 
   const handleSetDefaultPermissionMode = useCallback(
@@ -3159,19 +3162,12 @@ export function App() {
       setPermissionUpdating(true);
       try {
         const res = await setDefaultPermissionMode(mode);
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                permission: prev.permission
-                  ? { ...prev.permission, defaultMode: res.defaultMode }
-                  : {
-                      ...parsePermissionStatus(prev.extensionStatuses["pi-studio-permission"]),
-                      defaultMode: res.defaultMode
-                    }
-              }
-            : prev
-        );
+        // The saved default need not be the current session's mode. Read the
+        // authoritative snapshot as a fallback when the live patch is missed.
+        if (snapshot?.sessionKey) {
+          const next = await fetchSessionSnapshot(snapshot.sessionKey).catch(() => undefined);
+          if (next) acceptSessionSnapshot(next.snapshot);
+        }
         pushToast(uiText("已将「{0}」设为新会话全局默认权限", permissionModeLabel(res.defaultMode)), "info");
       } catch (err) {
         pushToast(err instanceof Error ? serverText(err.message) : uiText("保存全局默认权限失败"), "error");
@@ -3179,7 +3175,7 @@ export function App() {
         setPermissionUpdating(false);
       }
     },
-    [permissionUpdating, pushToast]
+    [snapshot?.sessionKey, permissionUpdating, pushToast, acceptSessionSnapshot]
   );
 
   const handleChangeAcpApproval = useCallback(async (provider: string, autoApprove: boolean) => {

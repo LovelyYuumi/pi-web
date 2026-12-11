@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { PiRpcProcess } from "../pi/rpc-process.js";
@@ -25,7 +25,12 @@ import {
   isRedactedConfigFile
 } from "./workspace-inspector.js";
 
-const execFileAsync = promisify(execFile);
+const execFilePromise = promisify(execFile);
+
+function execFileAsync(file: string, args: readonly string[], options: ExecFileOptionsWithStringEncoding) {
+  return execFilePromise(file, args, { ...options, windowsHide: true });
+}
+
 const MAX_AI_STAGED_DIFF_CHARS = 20_000;
 const AI_COMMIT_TIMEOUT_MS = 45_000;
 
@@ -52,6 +57,7 @@ function runProcessWithStdin(
     const child = spawn(file, args, {
       cwd,
       shell: false,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
     });

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -5,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 export const PERMISSION_STATUS_KEY = "pi-studio-permission";
 export const PERMISSION_STATE_CUSTOM_TYPE = "pi-studio-permission-state";
+const PERMISSION_RULE_CUSTOM_TYPE = "pi-studio-permission-rule";
+const PERMISSION_RULE_VERSION = 2;
 export const PERMISSION_LOCK_EVENT = "pi-studio:readonly-lock";
 export const PERMISSION_COMMAND = "permission";
 export const PERMISSION_MODES = ["read-only", "ask-risky", "standard"];
@@ -212,10 +215,7 @@ function expandHomePath(rawPath) {
   return rawPath;
 }
 
-/**
- * Mirrors Pi's `write`/`edit` path normalization (strip leading `@`, Unicode whitespace,
- * and decode `file://` URLs). Returns `{ ok: false }` for malformed `file://` URLs so callers fail closed.
- */
+// Keep the legacy interpretation as a conservative check across Pi versions and file-tool aliases.
 function normalizeToolPathInput(rawPath) {
   let cleaned = String(rawPath ?? "").replace(/^[\s\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+|[\s\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]+$/g, "");
   if (cleaned.startsWith("@")) {
@@ -230,6 +230,22 @@ function normalizeToolPathInput(rawPath) {
   }
   if (!cleaned) return { ok: false, cleaned: "" };
   return { ok: true, cleaned: expandHomePath(cleaned) };
+}
+
+// Current Pi built-in write/edit resolveToCwd normalizes internal Unicode spaces,
+// strips exactly one leading @ without trimming, and recognizes Windows shell drive paths.
+function normalizePiWritePath(rawPath) {
+  let cleaned = rawPath.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+  if (cleaned.startsWith("@")) cleaned = cleaned.slice(1);
+  if (process.platform === "win32" && !cleaned.includes("\\")) {
+    const drive = cleaned.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
+    if (drive) cleaned = `${drive[1].toUpperCase()}:\\${(drive[2] ?? "").replaceAll("/", "\\")}`;
+  }
+  if (cleaned === "~" || cleaned.startsWith("~/") ||
+      (process.platform === "win32" && cleaned.startsWith("~\\"))) {
+    return expandHomePath(cleaned);
+  }
+  return cleaned.startsWith("file://") ? fileURLToPath(cleaned) : cleaned;
 }
 
 function isSensitiveFileTarget(resolvedPath) {
@@ -255,8 +271,7 @@ function isSensitiveFileTarget(resolvedPath) {
 }
 
 function checkPathInsideRoots(candidateRawPath, cwd, canonicalRoots) {
-  const expanded = expandHomePath(candidateRawPath);
-  const absCandidate = resolve(cwd || process.cwd(), expanded);
+  const absCandidate = resolve(cwd || process.cwd(), candidateRawPath);
   const segments = [];
   let cursor = absCandidate;
 
@@ -298,21 +313,29 @@ function checkPathInsideRoots(candidateRawPath, cwd, canonicalRoots) {
   };
 }
 
+function isOrdinaryWriteTarget(target) {
+  try {
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    return !stat || stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
 function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
   const command = typeof rawCommand === "string" ? rawCommand : "";
   const normalized = command.trim().replace(/\s+/g, " ");
   if (!normalized) {
     return { risky: false };
   }
-  const ruleKey = `bash:${normalized}`;
-
+  // Normalize only for risk detection/display; the approval hashes the raw arguments.
   if (
     /\b(?:rm|unlink|rmdir)\b[^;&|\n]*(?:-[^\s]*[rRf]|--recursive|--force)|(?:^|[;&|\s])(?:Remove-Item|ri|del|erase)\b[^;&|\n]*-(?:Recurse|Force)\b/i.test(
       normalized
     ) ||
     /\brm\s+(?:~|\/|\.\.)/i.test(normalized)
   ) {
-    return { risky: true, reason: `包含强制或递归删除命令：${normalized}`, ruleKey };
+    return { risky: true, reason: `包含强制或递归删除命令：${normalized}`, ruleKey: "shell:delete" };
   }
 
   if (
@@ -320,7 +343,7 @@ function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
       normalized
     )
   ) {
-    return { risky: true, reason: `包含高影响 Git 变更或推送命令：${normalized}`, ruleKey };
+    return { risky: true, reason: `包含高影响 Git 变更或推送命令：${normalized}`, ruleKey: "shell:git" };
   }
 
   if (
@@ -328,23 +351,23 @@ function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
       normalized
     )
   ) {
-    return { risky: true, reason: `包含系统权限、磁盘或进程控制命令：${normalized}`, ruleKey };
+    return { risky: true, reason: `包含系统权限、磁盘或进程控制命令：${normalized}`, ruleKey: "shell:system" };
   }
 
   if (/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sh|bash|zsh|fish|pwsh|python[23]?|node)\b/i.test(normalized)) {
-    return { risky: true, reason: `检测到远程脚本管道执行：${normalized}`, ruleKey };
+    return { risky: true, reason: `检测到远程脚本管道执行：${normalized}`, ruleKey: "shell:remote-script" };
   }
 
   if (/\bnpm\s+(?:publish|unpublish)\b|\bdocker\s+(?:rm|rmi|system\s+prune|volume\s+rm)\b/i.test(normalized)) {
-    return { risky: true, reason: `包含包发布或容器清理命令：${normalized}`, ruleKey };
+    return { risky: true, reason: `包含包发布或容器清理命令：${normalized}`, ruleKey: "shell:publish-or-cleanup" };
   }
 
   if (/(?:^|[^0-9])>{1,2}\s*(?:~\/|\/|\.\.\/)/.test(normalized)) {
-    return { risky: true, reason: `检测到向工作区外或绝对路径重定向写入：${normalized}`, ruleKey };
+    return { risky: true, reason: `检测到向工作区外或绝对路径重定向写入：${normalized}`, ruleKey: "shell:absolute-redirect" };
   }
 
   if (/(?:^|\s)(?:~\/\.ssh|~\/\.aws|~\/\.gnupg|~\/\.pi\/agent\/auth\.json|\/etc\/|\/usr\/|\/var\/|\/System\/)/i.test(normalized)) {
-    return { risky: true, reason: `访问或修改系统/凭据目录：${normalized}`, ruleKey };
+    return { risky: true, reason: `访问或修改系统/凭据目录：${normalized}`, ruleKey: "shell:sensitive-path" };
   }
 
   // Also check every relative redirect target against all authorized roots (incl. symlink escape)
@@ -353,9 +376,13 @@ function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
   while ((redirectMatch = redirectRe.exec(normalized))) {
     const rawTarget = redirectMatch[1];
     if (!rawTarget) continue;
-    const check = checkPathInsideRoots(rawTarget, cwd, canonicalRoots);
+    const check = checkPathInsideRoots(expandHomePath(rawTarget), cwd, canonicalRoots);
     if (!check.inside || isSensitiveFileTarget(check.resolvedTarget)) {
-      return { risky: true, reason: `重定向输出超出授权目录或命中敏感路径：${normalized}`, ruleKey };
+      return {
+        risky: true,
+        reason: `重定向输出超出授权目录或命中敏感路径：${normalized}`,
+        ruleKey: `shell:redirect:${check.resolvedTarget}`
+      };
     }
   }
 
@@ -364,12 +391,12 @@ function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
 
 /**
  * Classifies whether a Pi `tool_call` is high-risk under `ask-risky` mode,
- * returning an exact scoped `ruleKey` so session-level remembers stay narrowly bounded.
+ * returning the risk scope (separate from the exact arguments used for remembered approvals).
  */
 export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
   const name = typeof toolName === "string" ? toolName.trim() : "";
   if (!name) {
-    return { risky: true, reason: "未知工具调用", ruleKey: "tool:unknown" };
+    return { risky: true, reason: "未知工具调用" };
   }
   // Subagent dispatch can spawn write-capable child processes (e.g. coder) that bypass parent ask-risky prompts
   if (name === "run_subagent" || name === "run_subagents") {
@@ -387,7 +414,7 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     return {
       risky: true,
       reason: `高危确认模式下派发子 Agent（${roles || "default"}，子进程可能含写工具）`,
-      ruleKey: `subagent:${name}:${roles || "default"}`
+      ruleKey: "subagent:dispatch"
     };
   }
   if (isToolAllowedInReadOnly(name)) {
@@ -405,36 +432,45 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     if (typeof rawTarget !== "string" || !rawTarget.trim()) {
       return {
         risky: true,
-        reason: `工具 ${name} 缺少明确目标路径`,
-        ruleKey: `file:${name}:unknown`
+        reason: `工具 ${name} 缺少明确目标路径`
       };
     }
 
     const normInput = normalizeToolPathInput(rawTarget);
-    if (!normInput.ok) {
-      return {
-        risky: true,
-        reason: `无法安全解析目标路径（已默认拦截确认）：${rawTarget.trim()}`,
-        ruleKey: `file:${name}:invalid:${rawTarget.trim().slice(0, 120)}`
-      };
+    const invalid = { risky: true, reason: `无法安全解析目标路径（已默认拦截确认）：${rawTarget.trim()}` };
+    if (!normInput.ok || rawTarget.includes("\0")) return invalid;
+    const candidates = new Set([resolve(effectiveCwd, normInput.cleaned)]);
+    if (name === "write" || name === "edit") {
+      try {
+        candidates.add(resolve(effectiveCwd, normalizePiWritePath(rawTarget)));
+      } catch {
+        return invalid;
+      }
     }
 
-    const check = checkPathInsideRoots(normInput.cleaned, effectiveCwd, canonicalRoots);
-    if (isSensitiveFileTarget(check.resolvedTarget)) {
-      return {
-        risky: true,
-        reason: `写入或修改敏感文件 / Git 配置：${check.resolvedTarget}`,
-        ruleKey: `file:${name}:sensitive:${check.resolvedTarget}`
-      };
-    }
-    if (!check.inside) {
-      return {
-        risky: true,
-        reason: check.escapedBySymlink
-          ? `符号链接逃逸到授权目录外：${normInput.cleaned} -> ${check.resolvedTarget}`
-          : `向授权项目目录外写入文件：${check.resolvedTarget}`,
-        ruleKey: `file:${name}:dir:${dirname(check.resolvedTarget)}`
-      };
+    for (const candidate of candidates) {
+      const check = checkPathInsideRoots(candidate, effectiveCwd, canonicalRoots);
+      if (isSensitiveFileTarget(check.resolvedTarget)) {
+        return {
+          risky: true,
+          reason: `写入或修改敏感文件 / Git 配置：${check.resolvedTarget}`,
+          ...(candidates.size === 1 ? { ruleKey: `file:sensitive:${check.resolvedTarget}` } : {})
+        };
+      }
+      if (!check.inside) {
+        const throughLink = check.escapedBySymlink ||
+          normalizePathForCompare(candidate) !== normalizePathForCompare(check.resolvedTarget);
+        return {
+          risky: true,
+          reason: throughLink
+            ? `符号链接逃逸到授权目录外：${candidate} -> ${check.resolvedTarget}`
+            : `向授权项目目录外写入文件：${check.resolvedTarget}`,
+          ...(candidates.size === 1 ? { ruleKey: `file:outside:${check.resolvedTarget}` } : {}),
+          ...(name === "write" && candidates.size === 1 && !throughLink && isOrdinaryWriteTarget(candidate)
+            ? { directory: dirname(check.resolvedTarget) }
+            : {})
+        };
+      }
     }
     return { risky: false };
   }
@@ -444,13 +480,59 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     return classifyShellCommand(rawCmd, effectiveCwd, canonicalRoots);
   }
 
-  const rawHint = args.path ?? args.file_path ?? args.filePath ?? args.url ?? args.server ?? args.name;
-  const targetHint = typeof rawHint === "string" && rawHint.trim() ? `:${rawHint.trim().slice(0, 120)}` : "";
   return {
     risky: true,
     reason: `高权限或外部扩展工具调用：${name}`,
-    ruleKey: `tool:${name}${targetHint}`
+    ruleKey: "tool:external"
   };
+}
+
+// Unlike JSON.stringify on an arbitrary tool input, this cannot silently omit
+// properties or run a toJSON/getter. Preserve key order for opaque tools that may
+// process object members in order, as well as array order for batch dispatch.
+function encodeExactJson(value, depth = 0) {
+  if (depth > 64) throw new Error("Tool input is too deeply nested");
+  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
+  if (typeof value === "number" && Number.isFinite(value)) return Object.is(value, -0) ? "-0" : JSON.stringify(value);
+  const array = Array.isArray(value);
+  const proto = value && typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (proto !== (array ? Array.prototype : Object.prototype)) {
+    throw new Error("Tool input is not plain JSON");
+  }
+  const keys = Reflect.ownKeys(value).filter((key) => !array || key !== "length");
+  if (array && keys.length !== value.length) throw new Error("Tool input array is sparse");
+  const members = keys.map((key, index) => {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    if (typeof key !== "string" || (array && key !== String(index)) || !property?.enumerable || !("value" in property)) {
+      throw new Error("Tool input has non-JSON properties");
+    }
+    const encoded = encodeExactJson(property.value, depth + 1);
+    return array ? encoded : `${JSON.stringify(key)}:${encoded}`;
+  });
+  return array ? `[${members.join(",")}]` : `{${members.join(",")}}`;
+}
+
+function getApprovalScope(toolName, input, risk) {
+  if (!risk.ruleKey || !input || typeof input !== "object" || Array.isArray(input)) return null;
+  try {
+    if (Object.keys(input).length === 0) return null;
+    const encoded = encodeExactJson(input);
+    const validTask = (task) => typeof task?.role === "string" && task.role.trim() &&
+      typeof task?.task === "string" && task.task.trim();
+    if ((toolName === "run_subagent" && !validTask(input)) ||
+        (toolName === "run_subagents" && (!Array.isArray(input.tasks) || !input.tasks.length || !input.tasks.every(validTask)))) {
+      return null;
+    }
+    // An ordinary built-in write is confined to one path; only it can be
+    // approved by directory instead of arguments, and the UI names that scope.
+    if (toolName === "write") {
+      if (typeof input.path !== "string" || typeof input.content !== "string" || Object.keys(input).length !== 2) return null;
+      if (risk.directory) return { fingerprint: ["write-directory", risk.directory], directory: risk.directory };
+    }
+    return { fingerprint: ["exact-input", risk.ruleKey, encoded] };
+  } catch {
+    return null;
+  }
 }
 
 function readStudioDefaultMode(agentDir) {
@@ -481,7 +563,9 @@ export default function (pi) {
   let explicitMode = false;
   const readOnlyLocks = new Set();
   const sessionRules = new Set();
+  let ruleScopeRevision = 0;
   let standardBaselineTools = null;
+  let lastReadOnlyTools = null;
 
   const isEffectiveReadOnly = () => forcedReadOnly || baseMode === "read-only" || readOnlyLocks.size > 0;
 
@@ -513,47 +597,65 @@ export default function (pi) {
     return [];
   };
 
-  const captureBaselineIfStandard = () => {
-    if (standardBaselineTools !== null || isEffectiveReadOnly()) return;
-    if (typeof pi.getActiveTools === "function") {
-      const active = pi.getActiveTools();
-      if (Array.isArray(active)) {
-        standardBaselineTools = [...active];
-      }
-    }
+  const readActiveTools = () => {
+    const active = pi.getActiveTools?.();
+    return Array.isArray(active) ? [...active] : null;
   };
 
-  const applyToolPolicy = (ctx, { skipCapture = false } = {}) => {
+  const applyToolPolicy = (ctx) => {
+    // Capture Pi's actual loadout before the first filter, even when the session starts read-only.
+    standardBaselineTools ??= readActiveTools();
     const effectiveReadOnly = isEffectiveReadOnly();
     const allToolNames = getAllToolNames();
-    if (!effectiveReadOnly && !skipCapture && standardBaselineTools === null && typeof pi.getActiveTools === "function") {
-      const current = pi.getActiveTools();
-      if (Array.isArray(current)) {
-        standardBaselineTools = [...current];
-      }
-    }
     if (typeof pi.setActiveTools === "function" && allToolNames.length > 0) {
       const nextTools = computeEffectiveActiveTools(allToolNames, {
         effectiveReadOnly,
         baseActiveTools: standardBaselineTools
       });
       pi.setActiveTools(nextTools);
+      lastReadOnlyTools = effectiveReadOnly ? readActiveTools() : null;
     }
     publishStatus(ctx);
   };
 
-  const reconstructFromBranch = (ctx, { clearLocks = false, clearRules = false, restoreDraft = false } = {}) => {
-    const hadLocks = readOnlyLocks.size > 0;
+  const appendRuleEntry = (ctx, data) => {
+    const sessionId = ctx?.sessionManager?.getSessionId?.();
+    if (sessionId) pi.appendEntry(PERMISSION_RULE_CUSTOM_TYPE, { sessionId, version: PERMISSION_RULE_VERSION, ...data });
+  };
+
+  const reconstructFromBranch = (ctx, { clearLocks = false, restoreDraft = false } = {}) => {
+    ruleScopeRevision++;
     if (clearLocks) {
+      const current = readActiveTools();
+      // On an in-process session change Pi may still have our read-only loadout.
+      // Do not use that filtered list as the next session's unrestricted baseline.
+      if (!lastReadOnlyTools || current?.length !== lastReadOnlyTools.length ||
+          !current.every((name, index) => name === lastReadOnlyTools[index])) {
+        standardBaselineTools = current;
+      }
       readOnlyLocks.clear();
-      standardBaselineTools = null;
     }
-    if (clearRules) {
-      sessionRules.clear();
-    }
+    sessionRules.clear();
     let restoredMode;
     if (!forcedReadOnly) {
-      const entries = ctx?.sessionManager?.getBranch?.() ?? [];
+      const manager = ctx?.sessionManager;
+      const entries = manager?.getBranch?.() ?? [];
+      const sessionId = manager?.getSessionId?.();
+      if (sessionId) {
+        const branchIds = new Set(entries.map((entry) => entry.id));
+        for (const entry of manager.getEntries?.() ?? entries) {
+          if (entry?.type !== "custom" || entry.customType !== PERMISSION_RULE_CUSTOM_TYPE) continue;
+          const data = entry.data;
+          if (data?.sessionId !== sessionId) continue;
+          // Honor legacy clears too. Revocation applies across the session so a
+          // later tree jump cannot restore a rule cleared on another branch.
+          if (data.action === "clear") sessionRules.clear();
+          else if (data.version === PERMISSION_RULE_VERSION && data.action === "allow" &&
+              entry.id && branchIds.has(entry.id) && typeof data.digest === "string" && /^[a-f0-9]{64}$/.test(data.digest)) {
+            sessionRules.add(data.digest);
+          }
+        }
+      }
       for (const entry of entries) {
         if (
           entry?.type === "custom" &&
@@ -570,12 +672,12 @@ export default function (pi) {
     }
     if (!restoredMode && restoreDraft && draftMode) {
       // An empty draft has no JSONL yet. Recreate its explicit entry so it persists on the first turn.
+      pi.appendEntry(PERMISSION_STATE_CUSTOM_TYPE, { baseMode: draftMode, updatedAt: Date.now() });
       restoredMode = draftMode;
-      pi.appendEntry?.(PERMISSION_STATE_CUSTOM_TYPE, { baseMode: draftMode, updatedAt: Date.now() });
     }
     explicitMode = restoredMode !== undefined;
     baseMode = restoredMode ?? inheritedMode;
-    applyToolPolicy(ctx, { skipCapture: clearLocks && hadLocks });
+    applyToolPolicy(ctx);
   };
 
   const bus = getSharedExtensionBus(pi);
@@ -586,7 +688,6 @@ export default function (pi) {
     const owner = typeof payload?.owner === "string" ? payload.owner.trim() : "";
     if (!owner) return;
     if (payload.active) {
-      captureBaselineIfStandard();
       readOnlyLocks.add(owner);
     } else {
       readOnlyLocks.delete(owner);
@@ -612,7 +713,6 @@ export default function (pi) {
         if (arg === "_sync-default" && studioAgentDir) {
           // Recheck provenance inside Pi so a racing explicit command always wins.
           if (!forcedReadOnly && !explicitMode) {
-            captureBaselineIfStandard();
             baseMode = inheritedMode = readStudioDefaultMode(studioAgentDir);
             applyToolPolicy(ctx);
           }
@@ -621,9 +721,11 @@ export default function (pi) {
 
         if (arg === "clear-rules") {
           const count = sessionRules.size;
+          appendRuleEntry(ctx, { action: "clear" });
+          ruleScopeRevision++;
           sessionRules.clear();
           publishStatus(ctx);
-          ctx?.ui?.notify?.(`已清空 ${count} 条本会话临时放行规则`, "info");
+          ctx?.ui?.notify?.(`已清空本会话放行规则（当前分支 ${count} 条）`, "info");
           return;
         }
 
@@ -650,15 +752,12 @@ export default function (pi) {
           return;
         }
 
-        if (mapped === "read-only") {
-          captureBaselineIfStandard();
-        }
-        baseMode = mapped;
-        explicitMode = true;
-        pi.appendEntry?.(PERMISSION_STATE_CUSTOM_TYPE, {
-          baseMode,
+        pi.appendEntry(PERMISSION_STATE_CUSTOM_TYPE, {
+          baseMode: mapped,
           updatedAt: Date.now()
         });
+        baseMode = mapped;
+        explicitMode = true;
         applyToolPolicy(ctx);
         if (!silent) {
           const modeLabel = baseMode === "read-only" ? "只读" : baseMode === "ask-risky" ? "敏感确认" : "完全放行";
@@ -668,9 +767,9 @@ export default function (pi) {
     });
   }
 
-  pi.on("session_start", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, clearRules: true, restoreDraft: true }));
-  pi.on("session_switch", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, clearRules: true }));
-  pi.on("session_tree", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: false, clearRules: true }));
+  pi.on("session_start", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, restoreDraft: true }));
+  pi.on("session_switch", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true }));
+  pi.on("session_tree", (_event, ctx) => reconstructFromBranch(ctx));
   pi.on("before_agent_start", (_event, ctx) => applyToolPolicy(ctx));
 
   pi.on("tool_call", async (event, ctx) => {
@@ -707,9 +806,23 @@ export default function (pi) {
     if (!risk.risky) {
       return undefined;
     }
-    if (risk.ruleKey && sessionRules.has(risk.ruleKey)) {
+    // Store a versioned fingerprint, not tool arguments or paths (which may contain secrets).
+    const approval = getApprovalScope(toolName, event?.input, risk);
+    const digest = approval && createHash("sha256")
+      .update(JSON.stringify([
+        PERMISSION_RULE_VERSION,
+        toolName,
+        resolve(cwd),
+        safeRealpath(cwd),
+        [...new Set(authorizedRoots.map(safeRealpath))].sort(),
+        approval.fingerprint
+      ]))
+      .digest("hex");
+    if (digest && sessionRules.has(digest)) {
       return undefined;
     }
+    const requestedSessionId = ctx?.sessionManager?.getSessionId?.();
+    const requestedRuleScopeRevision = ruleScopeRevision;
 
     if (!ctx?.hasUI || typeof ctx?.ui?.select !== "function") {
       return {
@@ -720,9 +833,12 @@ export default function (pi) {
 
     let choice;
     try {
+      const scopeDescription = approval?.directory
+        ? `（本会话授权范围：仅 ${approval.directory} 直接下的普通文件写入，不含子目录或敏感文件）`
+        : "";
       choice = await ctx.ui.select(
-        `高危操作确认：${risk.reason}`,
-        [RISKY_SELECT_ONCE, RISKY_SELECT_SESSION, RISKY_SELECT_DENY],
+        `高危操作确认：${risk.reason}${scopeDescription}`,
+        digest ? [RISKY_SELECT_ONCE, RISKY_SELECT_SESSION, RISKY_SELECT_DENY] : [RISKY_SELECT_ONCE, RISKY_SELECT_DENY],
         { timeout: 60_000 }
       );
     } catch {
@@ -732,14 +848,23 @@ export default function (pi) {
       };
     }
 
+    if (isEffectiveReadOnly() || requestedRuleScopeRevision !== ruleScopeRevision ||
+        requestedSessionId !== ctx?.sessionManager?.getSessionId?.()) {
+      return { block: true, reason: "确认期间会话或权限已变化，请重试。" };
+    }
     if (choice === RISKY_SELECT_ONCE) {
       return undefined;
     }
-    if (choice === RISKY_SELECT_SESSION) {
-      if (risk.ruleKey) {
-        sessionRules.add(risk.ruleKey);
-        publishStatus(ctx);
+    if (choice === RISKY_SELECT_SESSION && digest) {
+      // A write failure shouldn't turn the user's explicit approval into a
+      // denial; keep the rule in memory and tell them it won't survive reload.
+      try {
+        appendRuleEntry(ctx, { action: "allow", digest });
+      } catch {
+        ctx?.ui?.notify?.("无法保存授权规则；本次进程结束后需要重新确认。", "warning");
       }
+      sessionRules.add(digest);
+      publishStatus(ctx);
       return undefined;
     }
 

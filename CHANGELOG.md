@@ -4,6 +4,24 @@
 
 ## 未发布
 
+## [0.25.5] - 2026-12-12
+
+- **修复 Windows 后台控制台闪窗**：探测编辑器、打开浏览器及检查 Git 引用时不再弹出短暂的控制台窗口；用户主动打开的终端和交互窗口不受影响。
+- **「敏感确认」可记住限定范围的授权**：Shell 授权匹配同一工具、完全相同的参数和工作目录。授权记录随已保存会话的对应分支恢复，不会带入新建或分叉会话；`/permission clear-rules` 可撤销当前会话各分支记住的工具授权。旧规则不迁移，需要时重新确认。只读启动的会话可恢复原有工具，使用独立工具通道的 ACP 在发送前会再次检查权限。
+- **输入框权限显示与成功提示保持一致**：即使没有收到 WebSocket 权限更新，切换成功后盾牌也会显示服务端确认的档位。空白会话不必刷新，未发送的草稿会保留，也不会被提交。
+- **修复 TPS 详情被后续消息盖住的问题**：悬停或点击打开的详情浮层与后续消息重叠时仍可查看和操作；按 `Esc` 关闭后，鼠标可再次操作原本被覆盖的消息。
+- **明确刷新与重启的区别**：浏览器刷新不会替换后台服务；更新后若仍在运行旧服务，等任务结束再用 `piw restart`。地址和端口不变、配对仍有效时，已打开的标签页会自动重连并刷新。
+- **加强发版验证**：Linux 发版门禁在试装发行包前增加工作台权限和 TPS 详情的 Chromium 回归检查。
+
+### English
+
+- **Fixed background console flashes on Windows**: Editor detection, browser launching, and Git ref checks no longer flash a console window. Terminals and other windows opened interactively are unaffected.
+- **Remembered approvals are scoped in Ask Sensitive**: Shell approvals match the same tool, exact arguments, and working directory. Grants are restored on branches of the saved chat that include them, but do not carry into new or forked chats. `/permission clear-rules` revokes remembered tool approvals across the current chat’s branches. Older grants are not migrated. Chats that start read-only can restore their original tool set, and ACP permission is rechecked immediately before dispatch.
+- **The composer shield agrees with its success notification**: After a successful change, the shield shows the server-confirmed mode even if the WebSocket permission update is missed. No reload is needed in a blank chat, and any unsent draft is preserved without being submitted.
+- **Fixed TPS details being covered by later messages**: The panel opens on hover or click and stays visible and interactive above later messages. Pressing `Esc` closes it and returns pointer interaction to the message underneath.
+- **Clarified reload vs. restart**: A browser reload does not replace the running service. If the old service is still running after an update, let tasks finish and run `piw restart`. Open tabs reconnect and reload automatically on the same address and port while their pairing is valid.
+- **Release verification**: The Linux release gate now checks workspace permission and TPS details in Chromium before the packaged smoke test.
+
 ## [0.25.4] - 2026-12-11
 
 - **修复 14 寸 MacBook 工作台下文件预览与目录树无法同时清晰并排打开的问题**：[WorkbenchPane.tsx](web/src/components/WorkbenchPane.tsx) 与 [app.css](web/src/styles/app.css) 将目录树悬浮抽屉阈值从 `540px` 降至超窄屏 `< 320px`，确保桌面端（含 14 寸屏 `416px` 默认工作台宽度）始终让**左侧文件预览与右侧目录树同屏清晰并排、互不遮挡、同时可交互**；默认目录树宽度调优为 `204px`（可拖拽范围 `156px–400px` 且自动为左侧预览保留至少 `160px`），并支持拖拽分隔线调宽、双击恢复默认宽度与键盘方向键微调。

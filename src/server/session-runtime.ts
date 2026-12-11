@@ -153,6 +153,11 @@ const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 const KNOWN_FIRE_AND_FORGET_METHODS = new Set(["notify", "setStatus", "setWidget", "setTitle", "set_editor_text"]);
 const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
+const LOCAL_PERMISSION_COMMANDS = new Set([
+  `/${PERMISSION_COMMAND}`,
+  ...["status", "standard", "clear-rules", "ask-risky", "read-only"].map((arg) => `/${PERMISSION_COMMAND} ${arg}`)
+]);
+const LOCAL_PLAN_COMMANDS = new Set(["/plan stop", "/plan status", "/plan cancel", "/plan --cancel", "/plan exit"]);
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
 const codeReviewExtension = fileURLToPath(new URL("../../extensions/code-review.mjs", import.meta.url));
 const goalModeExtension = fileURLToPath(new URL("../../extensions/goal-mode.mjs", import.meta.url));
@@ -310,8 +315,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private defaultPermissionMode: SessionPermissionMode;
   private processPermissionMode: SessionPermissionMode;
   private draftPermissionOverride?: SessionPermissionMode;
-  private defaultPermissionSync?: Promise<unknown>;
-  private pendingDefaultPermissionSync?: SessionPermissionMode;
+  private defaultPermissionSync?: Promise<void>;
   private hasAcceptedFirstTurn = false;
   private autoTitleAttempted = false;
   private manualSessionNameSet = false;
@@ -518,6 +522,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isCompacting = false;
     this.isRetrying = false;
     this.nativeQueue = { steering: [], followUp: [] };
+    this.commands = [];
     delete this.extensionStatuses["pi-studio-image"];
     delete this.extensionStatuses[PERMISSION_STATUS_KEY];
     this.clearAllDialogs();
@@ -2061,6 +2066,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           }
           return;
         }
+        const planWasActive = key === PLAN_STATUS_KEY && this.isPlanModeActive();
         if (typeof req.statusText === "string" && req.statusText.length > 0) {
           this.extensionStatuses[key] = req.statusText;
         } else {
@@ -2083,6 +2089,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           action: "setStatus",
           payload: { statusKey: key, statusText: req.statusText }
         });
+        // Keep the raw status for consumers without a typed permission field. The
+        // browser uses the server projection, which also includes the default and plan lock.
+        if (key === PERMISSION_STATUS_KEY || (key === PLAN_STATUS_KEY && planWasActive !== this.isPlanModeActive())) {
+          this.emitPermissionPatch();
+        }
         if (key === PERMISSION_STATUS_KEY && this.permissionWaiters.size > 0) {
           for (const waiter of this.permissionWaiters) {
             clearTimeout(waiter.timer);
@@ -2289,16 +2300,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     await this.ensureStarted();
     const rpc = this.rpc!;
-    // ACP dispatch and prompts must never proceed under stale permissions if a default sync failed
-    // or a stricter default arrived while the draft session has not yet accepted a real first turn.
-    const isDraftBeforeFirstTurn = !this.options.sessionFile && !this.hasAcceptedFirstTurn;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (this.defaultPermissionSync) await this.defaultPermissionSync.catch(() => {});
-      const targetMode = this.pendingDefaultPermissionSync;
-      if (!isDraftBeforeFirstTurn || !targetMode) break;
-      await this.runDefaultPermissionSync(targetMode).catch(() => {});
-      if (!this.pendingDefaultPermissionSync) break;
-    }
     const { names: skillNames, tokens: skillTokens } = extractLeadingPromptSkills(params.message, (name) =>
       this.commands.some((command) => command.source === "skill" && command.name === `skill:${name}`)
     );
@@ -2374,51 +2375,43 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     if (imageCommand && params.images?.length) throw new Error("直接生图命令只接收文字描述。");
     if (imageCommand && this.isBusy) throw new Error("请等当前任务结束后再生成图片。");
-    if (planStartCommand && !supportsPiToolGuard(this.model?.provider)) {
-      throw new Error(
-        `当前模型供应商「${this.model?.provider}」使用独立工具通道，不支持 Pi 只读规划守卫；请切换原生 Pi 模型后再启用 /plan。`
-      );
-    }
-    if (reviewCommandTrigger && !supportsPiToolGuard(this.model?.provider)) {
-      throw new Error(
-        `当前模型供应商「${this.model?.provider}」使用独立工具通道，不支持 Pi 只读审查守卫；请切换原生 Pi 模型后再运行 /review。`
-      );
-    }
-    const isPlanExitOrStatus = planInvocation?.action === "stop" || planInvocation?.action === "status";
-    const trimmedPermissionCmd = msg.trim();
-    // Match ONLY ASCII spaces (never tabs/newlines) so Pi's space-delimited command parser
-    // can never interpret a crafted `/permission\tstatus` line as an LLM prompt bypassing the gate.
-    const isPermissionReleaseOrStatus =
-      /^\/permission(?: +(?:status|standard|clear-rules|ask-risky|read-only))?$/i.test(trimmedPermissionCmd);
-    if (isPermissionReleaseOrStatus) {
-      msg = trimmedPermissionCmd.replace(/ +/g, " ");
-    }
-    const verifyDraftDefaultPermissionSync = async () => {
-      if (!isDraftBeforeFirstTurn || isPermissionReleaseOrStatus) return;
+    // Exempt only exact, registered commands on Pi's prompt route. Do not assume that
+    // a string the Studio parser recognizes (or a text sent via steer) invokes the extension.
+    const canInvokeLocalCommand = isSlash && steerRun === undefined && !params.images?.length;
+    const isLocalPermissionCommand = () => canInvokeLocalCommand && LOCAL_PERMISSION_COMMANDS.has(msg) &&
+      this.hasRegisteredExtensionCommand(PERMISSION_COMMAND);
+    const isLocalPlanCommand = () => canInvokeLocalCommand && LOCAL_PLAN_COMMANDS.has(msg) &&
+      this.hasRegisteredExtensionCommand("plan");
+    const prepareDraftDefaultPermission = async () => {
+      if (!this.isDraftBeforeFirstTurn || isLocalPermissionCommand()) return;
       if (this.defaultPermissionSync) await this.defaultPermissionSync.catch(() => {});
-      if (this.pendingDefaultPermissionSync) {
-        await this.runDefaultPermissionSync(this.pendingDefaultPermissionSync).catch(() => {});
-      }
-      const reportedPerm = this.getReportedPermissionState();
-      if (
-        reportedPerm?.explicitMode === false &&
-        !reportedPerm.forced &&
-        reportedPerm.baseMode !== this.defaultPermissionMode
-      ) {
+      if (this.draftDefaultNeedsSync()) await this.runDefaultPermissionSync().catch(() => {});
+    };
+    const assertDispatchAllowed = () => {
+      if (this.isDraftBeforeFirstTurn && !isLocalPermissionCommand() &&
+          (this.defaultPermissionSync || this.draftDefaultNeedsSync())) {
         throw new Error("会话默认权限同步失败，已阻止发送以避免按旧权限执行；请重试或手动切换权限模式。");
       }
+      const provider = this.model?.provider;
+      if (supportsPiToolGuard(provider)) return;
+      if (planStartCommand) {
+        throw new Error(
+          `当前模型供应商「${provider}」使用独立工具通道，不支持 Pi 只读规划守卫；请切换原生 Pi 模型后再启用 /plan。`
+        );
+      }
+      if (reviewCommandTrigger) {
+        throw new Error(
+          `当前模型供应商「${provider}」使用独立工具通道，不支持 Pi 只读审查守卫；请切换原生 Pi 模型后再运行 /review。`
+        );
+      }
+      if (!isLocalPermissionCommand() && !isLocalPlanCommand() && this.isToolGuardEnforced()) {
+        throw new Error(
+          `当前模型供应商「${provider}」不支持 Pi 工具拦截守卫，禁止在只读/规划/高危确认模式下继续执行。请切回原生 Pi 模型、发送 /plan stop 或切换为 /permission standard。`
+        );
+      }
     };
-    await verifyDraftDefaultPermissionSync();
-    if (
-      !isPlanExitOrStatus &&
-      !isPermissionReleaseOrStatus &&
-      (this.isPlanModeActive() || this.isToolGuardEnforced()) &&
-      !supportsPiToolGuard(this.model?.provider)
-    ) {
-      throw new Error(
-        `当前模型供应商「${this.model?.provider}」不支持 Pi 工具拦截守卫，禁止在只读/规划/高危确认模式下继续执行。请切回原生 Pi 模型、发送 /plan stop 或切换为 /permission standard。`
-      );
-    }
+    await prepareDraftDefaultPermission();
+    assertDispatchAllowed();
     if (this.treeNavInFlight || this.treeNavWaiters.size > 0) {
       throw new TurnBusyError("正在切换会话分支，请稍后重试。");
     }
@@ -2550,11 +2543,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     let stagedWorkflowSkills = false;
     let sendFailed = false;
     try {
-      // Re-verify default permission sync after any async pre-flight work (get_state, review bundle, interrupt)
-      // in case a stricter global default arrived while this first prompt was preparing to dispatch.
-      await verifyDraftDefaultPermissionSync();
-
+      // Re-read permissions and provider after asynchronous preflight (get_state, review bundle, interrupt).
+      await prepareDraftDefaultPermission();
       if (shouldStageWorkflowSkills && stageId) {
+        assertDispatchAllowed();
         const stagePayload = directGrillMeWithImages
           ? { action: "bind", id: stageId, prompt: msg, skills: skillNames }
           : { action: "stage", id: stageId, skills: skillNames };
@@ -2563,15 +2555,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           message: `/${STAGE_SKILLS_COMMAND} ${JSON.stringify(stagePayload)}`
         });
         stagedWorkflowSkills = true;
-        // Re-verify once more after skill-staging RPC so a stricter default arriving during staging
-        // blocks dispatch (and the finally block cancels the staged skills).
-        await verifyDraftDefaultPermissionSync();
+        // The staging RPC can also yield to a permission/provider change.
+        await prepareDraftDefaultPermission();
       }
+      assertDispatchAllowed();
       const data = await rpc.sendCommand<{ disposition: "started" | "queued" | "handled" }>({
         type: steerRun === undefined ? "prompt" : "steer",
         message: msg,
         ...(params.images?.length ? { images: params.images } : {}),
-        ...(steerRun === undefined && effectiveBehavior ? { streamingBehavior: effectiveBehavior } : {})
+        ...(steerRun === undefined && effectiveBehavior && !isLocalPermissionCommand() && !isLocalPlanCommand()
+          ? { streamingBehavior: effectiveBehavior } : {})
       });
 
       const disposition = data?.disposition || "started";
@@ -3125,22 +3118,32 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
+  private hasRegisteredExtensionCommand(name: string): boolean {
+    return this.commands.some((command) => command.name === name && command.source === "extension");
+  }
+
+  private get isDraftBeforeFirstTurn(): boolean {
+    return !this.options.sessionFile && !this.hasAcceptedFirstTurn;
+  }
+
+  private draftDefaultNeedsSync(): boolean {
+    if (!this.isDraftBeforeFirstTurn) return false;
+    const status = this.getReportedPermissionState();
+    return status?.explicitMode === false && !status.forced && status.baseMode !== this.defaultPermissionMode;
+  }
+
   getPermissionState(): SessionPermissionState {
     const defaultMode = this.defaultPermissionMode;
     const parsed = this.getReportedPermissionState();
-    // If an unused draft has a pending/failed stricter default permission sync, treat the stricter
-    // mode as effective so ACP approval checks and tool-guard gates stay safely closed.
+    // An optimistic turn or local command card does not make this draft's inherited permissions current.
     const restrictiveness = (m: SessionPermissionMode): number =>
       m === "read-only" ? 2 : m === "ask-risky" ? 1 : 0;
     let baseMode = this.processPermissionMode;
     if (
-      this.pendingDefaultPermissionSync &&
-      !this.options.sessionFile &&
-      !this.aggregator.hasTurns &&
-      parsed?.explicitMode === false &&
-      restrictiveness(this.pendingDefaultPermissionSync) > restrictiveness(baseMode)
+      this.isDraftBeforeFirstTurn && parsed?.explicitMode === false && !parsed.forced &&
+      restrictiveness(defaultMode) > restrictiveness(baseMode)
     ) {
-      baseMode = this.pendingDefaultPermissionSync;
+      baseMode = defaultMode;
     }
     const locks = Array.isArray(parsed?.locks)
       ? parsed.locks.filter((item): item is string => typeof item === "string")
@@ -3154,60 +3157,45 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return { baseMode, defaultMode, effectiveReadOnly, locks, forced, sessionRuleCount };
   }
 
-  private async runDefaultPermissionSync(mode: SessionPermissionMode): Promise<void> {
+  private emitPermissionPatch(): void {
+    this.emitWs({
+      type: "state_patch",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      patch: { permission: this.getPermissionState() }
+    });
+  }
+
+  private async runDefaultPermissionSync(): Promise<void> {
+    if (this.defaultPermissionSync) return this.defaultPermissionSync;
     const rpc = this.rpc;
-    const status = this.getReportedPermissionState();
     if (
-      this.processState !== "ready" || !rpc?.isAlive ||
-      status?.explicitMode !== false || status.forced || status.baseMode === mode ||
-      !this.commands.some((command) => command.name === PERMISSION_COMMAND && command.source === "extension")
+      this.processState !== "ready" || !rpc?.isAlive || !this.draftDefaultNeedsSync() ||
+      !this.hasRegisteredExtensionCommand(PERMISSION_COMMAND)
     ) {
-      if (status?.explicitMode !== false || status?.forced || status?.baseMode === mode) {
-        this.pendingDefaultPermissionSync = undefined;
-      }
-      this.broadcastSnapshot();
+      this.emitPermissionPatch();
       return;
     }
-    this.pendingDefaultPermissionSync = mode;
     this.mutatingRpcCount++;
-    const syncPromise = rpc.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} _sync-default` });
-    this.defaultPermissionSync = syncPromise;
-    try {
-      await syncPromise;
-      const updated = this.getReportedPermissionState();
-      if (updated?.explicitMode !== false || updated?.forced || updated?.baseMode === this.defaultPermissionMode) {
-        this.pendingDefaultPermissionSync = undefined;
-      }
-    } finally {
+    const syncPromise: Promise<void> = rpc.sendCommand<void>({
+      type: "prompt", message: `/${PERMISSION_COMMAND} _sync-default`
+    }).finally(() => {
       this.mutatingRpcCount--;
       if (this.defaultPermissionSync === syncPromise) this.defaultPermissionSync = undefined;
-      this.broadcastSnapshot();
-    }
+      this.emitPermissionPatch();
+    });
+    this.defaultPermissionSync = syncPromise;
+    this.emitPermissionPatch();
+    await syncPromise;
   }
 
   async syncDefaultPermissionMode(mode: SessionPermissionMode): Promise<void> {
     this.defaultPermissionMode = mode;
-    if (this.processState === "stopped" || this.processState === "reclaimed") {
-      this.pendingDefaultPermissionSync = undefined;
-      return;
-    }
-    const status = this.getReportedPermissionState();
-    const isDraftPendingFirstTurn = !this.options.sessionFile && !this.hasAcceptedFirstTurn;
-    const inheritedNeedsSync =
-      isDraftPendingFirstTurn &&
-      status?.explicitMode === false &&
-      !status?.forced &&
-      status?.baseMode !== mode;
     if (!this.isUnusedDraft || !this.canMoveSession) {
-      if (inheritedNeedsSync) {
-        this.pendingDefaultPermissionSync = mode;
-      } else if (!isDraftPendingFirstTurn || status?.explicitMode !== false || status?.forced || status?.baseMode === mode) {
-        this.pendingDefaultPermissionSync = undefined;
-      }
-      this.broadcastSnapshot();
+      this.emitPermissionPatch();
       return;
     }
-    await this.runDefaultPermissionSync(mode);
+    await this.runDefaultPermissionSync();
   }
 
   private isToolGuardEnforced(): boolean {
@@ -3253,6 +3241,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new Error("当前会话正在运行或等待确认，请等待本轮结束后再切换权限模式。");
     }
     await this.ensureStarted();
+    if (!this.hasRegisteredExtensionCommand(PERMISSION_COMMAND)) {
+      throw new Error("当前会话未加载权限守卫扩展，无法切换权限模式。");
+    }
     if (mode !== "standard" && !supportsPiToolGuard(this.model?.provider)) {
       throw new Error(`当前模型供应商「${this.model?.provider}」不支持 Pi 工具拦截守卫，无法启用「${mode}」模式。`);
     }

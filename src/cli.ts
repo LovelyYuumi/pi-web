@@ -357,6 +357,7 @@ async function spawnDetachedDaemon(
   await new Promise<void>((resolveReady, rejectReady) => {
     const child = spawn(process.execPath, daemonArgs, {
       detached: true,
+      windowsHide: true,
       stdio: ["ignore", logFd, logFd, "ipc"],
       env: process.env
     });

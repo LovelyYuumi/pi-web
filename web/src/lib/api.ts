@@ -806,7 +806,7 @@ export function forkSession(sessionKey: string, payload: ForkSessionRequest): Pr
 export function setSessionPermissionMode(
   sessionKey: string,
   mode: SessionPermissionMode
-): Promise<{ permission: SessionPermissionState }> {
+): Promise<{ permission: SessionPermissionState; snapshot?: SessionSnapshot }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/permission`, {
     method: "POST",
     body: JSON.stringify({ mode })

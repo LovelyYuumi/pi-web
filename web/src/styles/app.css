@@ -1689,6 +1689,11 @@ textarea.clean-input:focus-visible {
   contain: layout style;
 }
 
+/* Each turn is a stacking context; the popup cannot out-rank later turns on its own. */
+.turn-card.has-open-tps {
+  z-index: 1;
+}
+
 .turn-deferred {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;

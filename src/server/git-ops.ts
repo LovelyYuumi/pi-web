@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import { existsSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -15,7 +15,12 @@ import {
   computeGitIndexFingerprint
 } from "./workspace-inspector.js";
 
-const execFileAsync = promisify(execFile);
+const execFilePromise = promisify(execFile);
+
+function execFileAsync(file: string, args: readonly string[], options: ExecFileOptionsWithStringEncoding) {
+  return execFilePromise(file, args, { ...options, windowsHide: true });
+}
+
 const MAX_BATCH_PATHS = 500;
 const MTIME_TOLERANCE_MS = 2;
 
@@ -627,6 +632,7 @@ function runGitCommitStdin(repoRoot: string, message: string): Promise<void> {
     const child = spawn("git", ["commit", "-F", "-"], {
       cwd: repoRoot,
       shell: false,
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";

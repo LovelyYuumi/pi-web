@@ -11545,7 +11545,7 @@ body { font-weight: var(--appearance-ui-weight, 400); }
   min-width: 0;
   display: flex;
   overflow: hidden;
-  --wb-tree-w: 248px;
+  --wb-tree-w: 204px;
 }
 
 .wb-file-main {
@@ -11597,12 +11597,23 @@ body { font-weight: var(--appearance-ui-weight, 400); }
 
 .wb-tree-resizer {
   flex: none;
-  width: 5px;
-  margin-left: -2px;
-  margin-right: -2px;
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
   cursor: col-resize;
   position: relative;
   z-index: 4;
+  touch-action: none;
+}
+
+.wb-tree-resizer.is-overlay-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 6px;
+  margin: 0;
+  z-index: 15;
 }
 
 .wb-tree-resizer::after {
@@ -11610,23 +11621,34 @@ body { font-weight: var(--appearance-ui-weight, 400); }
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 2px;
+  left: 50%;
+  transform: translateX(-50%);
   width: 1px;
   background: var(--border-color);
   transition: background-color 0.14s ease, width 0.14s ease;
 }
 
-.wb-tree-resizer:hover::after {
+.wb-tree-resizer.is-overlay-edge::after {
+  left: 0;
+  transform: none;
+  background: transparent;
+}
+
+.wb-tree-resizer:hover::after,
+.wb-tree-resizer:focus-visible::after {
   width: 2px;
-  left: 1.5px;
   background: var(--accent);
+}
+
+.wb-tree-resizer:focus-visible {
+  outline: none;
 }
 
 .wb-tree-rail {
   flex: none;
-  width: var(--wb-tree-w, 248px);
-  min-width: 180px;
-  max-width: 420px;
+  width: var(--wb-tree-w, 204px);
+  min-width: 156px;
+  max-width: 400px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -11639,10 +11661,12 @@ body { font-weight: var(--appearance-ui-weight, 400); }
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(280px, 84%);
+  width: min(var(--wb-tree-w, 204px), 78%);
+  min-width: 156px;
+  max-width: min(400px, 78%);
   z-index: 12;
   border-left: 1px solid var(--border-strong);
-  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.14);
+  box-shadow: -12px 0 32px rgba(15, 23, 42, 0.2);
 }
 
 .wb-tree-overlay-scrim {

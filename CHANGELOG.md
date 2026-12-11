@@ -4,6 +4,14 @@
 
 ## 未发布
 
+## [0.25.4] - 2026-12-11
+
+- **修复 14 寸 MacBook 工作台下文件预览与目录树无法同时清晰并排打开的问题**：[WorkbenchPane.tsx](web/src/components/WorkbenchPane.tsx) 与 [app.css](web/src/styles/app.css) 将目录树悬浮抽屉阈值从 `540px` 降至超窄屏 `< 320px`，确保桌面端（含 14 寸屏 `416px` 默认工作台宽度）始终让**左侧文件预览与右侧目录树同屏清晰并排、互不遮挡、同时可交互**；默认目录树宽度调优为 `204px`（可拖拽范围 `156px–400px` 且自动为左侧预览保留至少 `160px`），并支持拖拽分隔线调宽、双击恢复默认宽度与键盘方向键微调。
+
+### English
+
+- **Fixed Workbench file preview and directory tree failing to stay open side-by-side on 14" MacBooks**: Lowered the overlay drawer threshold in `WorkbenchPane.tsx` and `app.css` from `540px` to ultra-narrow `< 320px` so desktop workbenches (including the `416px` default width) always display the file preview and directory tree side-by-side without blocking scrims; tuned default tree width to `204px` (`156px–400px` draggable with at least `160px` reserved for preview), plus double-click reset and keyboard arrow resizing.
+
 ## [0.25.3] - 2026-12-11
 
 - **修复刷新或重启后频繁出现「在当前项目中找不到指定的会话」且页面黑屏卡死的问题**：

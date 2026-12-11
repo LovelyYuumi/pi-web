@@ -219,10 +219,11 @@ const BUILTIN_TABS: Record<BuiltinTabKind, WorkbenchTab> = {
 const SHOW_HIDDEN_STORAGE_KEY = "pi-web-wb-show-hidden";
 const TREE_RAIL_OPEN_KEY = "pi-studio-wb-tree-open";
 const TREE_RAIL_WIDTH_KEY = "pi-studio-wb-tree-width";
-const TREE_RAIL_MIN_W = 180;
-const TREE_RAIL_MAX_W = 420;
-const TREE_RAIL_DEFAULT_W = 248;
-const WB_NARROW_THRESHOLD = 540;
+const TREE_RAIL_MIN_W = 156;
+const TREE_RAIL_MAX_W = 400;
+const TREE_RAIL_DEFAULT_W = 204;
+const WB_NARROW_THRESHOLD = 320;
+const WB_FILE_PREVIEW_MIN_W = 160;
 
 function readStoredTreeRailOpen(): boolean {
   try {
@@ -732,11 +733,15 @@ export function WorkbenchPane({
   const [launcherMatches, setLauncherMatches] = useState<Array<{ folderId: string; folderName: string; relPath: string; name: string }>>([]);
   const [launcherSearching, setLauncherSearching] = useState(false);
 
+  const [wbPaneWidth, setWbPaneWidth] = useState(0);
+
   useEffect(() => {
     const el = wbPaneRef.current;
     if (!visible || !el || typeof ResizeObserver === "undefined") return;
     const check = (w: number) => {
       if (w <= 0) return;
+      const rounded = Math.round(w);
+      setWbPaneWidth((prev) => (Math.abs(prev - rounded) >= 2 ? rounded : prev));
       const next = w < WB_NARROW_THRESHOLD;
       setWbNarrow((prev) => (prev === next ? prev : next));
     };
@@ -753,6 +758,34 @@ export function WorkbenchPane({
   useEffect(() => {
     if (!wbNarrow) setNarrowTreeOpen(false);
   }, [wbNarrow]);
+
+  const computeTreeRailMaxWidth = useCallback(
+    (containerWidth: number, isNarrow: boolean) => {
+      if (!Number.isFinite(containerWidth) || containerWidth <= 0) return TREE_RAIL_MAX_W;
+      const roomCap = isNarrow
+        ? Math.floor(containerWidth * 0.78)
+        : Math.floor(containerWidth - WB_FILE_PREVIEW_MIN_W);
+      return Math.max(TREE_RAIL_MIN_W, Math.min(TREE_RAIL_MAX_W, roomCap));
+    },
+    []
+  );
+
+  const effectiveTreeRailMaxWidth = computeTreeRailMaxWidth(wbPaneWidth, wbNarrow);
+  const effectiveTreeRailWidth = Math.max(
+    TREE_RAIL_MIN_W,
+    Math.min(effectiveTreeRailMaxWidth, treeRailWidth)
+  );
+
+  const commitTreeRailWidth = useCallback((nextW: number) => {
+    const clamped = Math.max(TREE_RAIL_MIN_W, Math.min(TREE_RAIL_MAX_W, Math.round(nextW)));
+    setTreeRailWidth(clamped);
+    fileSplitRef.current?.style.setProperty("--wb-tree-w", `${clamped}px`);
+    try {
+      localStorage.setItem(TREE_RAIL_WIDTH_KEY, String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const [fullDiffContext, setFullDiffContext] = useState<boolean>(readStoredDiffFullContext);
   const fullDiffContextRef = useRef(fullDiffContext);
@@ -776,31 +809,45 @@ export function WorkbenchPane({
 
   const startTreeRailResize = useCallback(
     (e: PointerEvent) => {
-      if (wbNarrow) return;
       e.preventDefault();
       const splitEl = fileSplitRef.current;
+      const containerW = splitEl?.getBoundingClientRect().width || wbPaneWidth;
+      const maxW = computeTreeRailMaxWidth(containerW, wbNarrow);
       const startX = e.clientX;
-      const startW = treeRailWidth;
+      const startW = Math.max(TREE_RAIL_MIN_W, Math.min(maxW, effectiveTreeRailWidth));
       let latestW = startW;
       const onMove = (ev: PointerEvent) => {
         const dx = startX - ev.clientX;
-        latestW = Math.max(TREE_RAIL_MIN_W, Math.min(TREE_RAIL_MAX_W, Math.round(startW + dx)));
+        latestW = Math.max(TREE_RAIL_MIN_W, Math.min(maxW, Math.round(startW + dx)));
         splitEl?.style.setProperty("--wb-tree-w", `${latestW}px`);
       };
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        setTreeRailWidth(latestW);
-        try {
-          localStorage.setItem(TREE_RAIL_WIDTH_KEY, String(latestW));
-        } catch {
-          // ignore storage errors
-        }
+        window.removeEventListener("pointercancel", onUp);
+        commitTreeRailWidth(latestW);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     },
-    [wbNarrow, treeRailWidth]
+    [wbNarrow, wbPaneWidth, effectiveTreeRailWidth, computeTreeRailMaxWidth, commitTreeRailWidth]
+  );
+
+  const handleTreeRailResizerKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        commitTreeRailWidth(Math.min(effectiveTreeRailMaxWidth, effectiveTreeRailWidth + 16));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        commitTreeRailWidth(Math.max(TREE_RAIL_MIN_W, effectiveTreeRailWidth - 16));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        commitTreeRailWidth(TREE_RAIL_DEFAULT_W);
+      }
+    },
+    [effectiveTreeRailMaxWidth, effectiveTreeRailWidth, commitTreeRailWidth]
   );
 
   // File tree cache keyed by `${folderId}:${relPath}`
@@ -2587,6 +2634,23 @@ export function WorkbenchPane({
       ? changedTreeItems.filter((item) => item.relPath.toLowerCase().includes(fileQuery.toLowerCase()))
       : changedTreeItems;
 
+    const resizerHandle = (
+      <div
+        class={`wb-tree-resizer ${wbNarrow ? "is-overlay-edge" : ""}`}
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label={uiText("调整目录树宽度")}
+        aria-valuemin={TREE_RAIL_MIN_W}
+        aria-valuemax={effectiveTreeRailMaxWidth}
+        aria-valuenow={effectiveTreeRailWidth}
+        title={uiText("拖动调整目录树宽度（双击恢复默认）")}
+        onPointerDown={startTreeRailResize}
+        onDblClick={() => commitTreeRailWidth(TREE_RAIL_DEFAULT_W)}
+        onKeyDown={handleTreeRailResizerKeyDown}
+      />
+    );
+
     return (
       <>
         {wbNarrow ? (
@@ -2596,18 +2660,13 @@ export function WorkbenchPane({
             onClick={() => setNarrowTreeOpen(false)}
           />
         ) : (
-          <div
-            class="wb-tree-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label={uiText("调整目录树宽度")}
-            onPointerDown={startTreeRailResize}
-          />
+          resizerHandle
         )}
         <aside
           class={`wb-tree-rail ${wbNarrow ? "is-overlay" : ""}`}
           aria-label={uiText("工作区文件目录")}
         >
+          {wbNarrow ? resizerHandle : null}
           <div class="wb-tree-rail-head">
             <span class="wb-tree-rail-title">
               <FolderIcon size={13} />
@@ -3197,7 +3256,7 @@ export function WorkbenchPane({
             <div
               ref={fileSplitRef}
               class={`wb-file-split ${treeRailVisible && !wbNarrow ? "has-tree" : ""}`}
-              style={{ "--wb-tree-w": `${treeRailWidth}px` } as Record<string, string>}
+              style={{ "--wb-tree-w": `${effectiveTreeRailWidth}px` } as Record<string, string>}
             >
               <div class="wb-file-main">
                 <div class="wb-file-empty">
@@ -4048,7 +4107,7 @@ export function WorkbenchPane({
             <div
               ref={fileSplitRef}
               class={`wb-file-split ${treeRailVisible && !wbNarrow ? "has-tree" : ""}`}
-              style={{ "--wb-tree-w": `${treeRailWidth}px` } as Record<string, string>}
+              style={{ "--wb-tree-w": `${effectiveTreeRailWidth}px` } as Record<string, string>}
             >
             <div class="wb-preview-view wb-file-main">
 

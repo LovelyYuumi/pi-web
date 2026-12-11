@@ -9,8 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useDiffComments, type DiffCommentsState } from "../../web/src/components/DiffComments.js";
 import { DiffViewer } from "../../web/src/components/diff/DiffViewer.js";
 import { getFolderGitDiff } from "../../src/server/workspace-inspector.js";
+import { computeContextInvariantDiffFingerprint, computeUnifiedDiff } from "../../src/server/turn-diff.js";
 import { computeIntralineDiff } from "../../web/src/components/diff/diff-intraline.js";
-import { buildSplitRows, parseDiffLines, splitDiffPrefix } from "../../web/src/components/diff/diff-parse.js";
+import { buildDiffChangeBlocks, buildSplitRows, detectSingleSidedDiff, parseDiffLines, splitDiffPrefix } from "../../web/src/components/diff/diff-parse.js";
 import {
   canSyntaxHighlightDiff,
   languageFromFilePath,
@@ -255,6 +256,113 @@ it("explains an unavailable historical diff without describing it as unchanged",
 
     act(() => render(h(Preview, { input: { diff: metadata, isBinary: true } }), root));
     expect(root.querySelector(".wb-diff-patch-dialog, .wb-diff-patch-fallback")).toBeNull();
+  } finally {
+    act(() => render(null, root));
+    vi.unstubAllGlobals();
+  }
+});
+
+it("auto-renders added/deleted files in single-pane mode and supports toggling full-file diff context", async () => {
+  const addedPatch = "--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1,2 @@\n+export const a = 1;\n+export const b = 2;\n";
+  const deletedPatch = "--- a/old.ts\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-export const a = 1;\n-export const b = 2;\n";
+  const modifiedPatch = [
+    "--- a/mod.ts",
+    "+++ b/mod.ts",
+    "@@ -1,12 +1,12 @@",
+    ...Array.from({ length: 10 }, (_, i) => ` const c${i + 1} = ${i + 1};`),
+    "-const tail = 1;",
+    "+const tail = 2;",
+    " export { tail };"
+  ].join("\n");
+
+  const toLayer = (patch: string) => {
+    const lines = parseDiffLines(patch);
+    return [{ lines, changes: buildDiffChangeBlocks(lines) }];
+  };
+  expect(detectSingleSidedDiff(toLayer(addedPatch))).toBe("added");
+  expect(detectSingleSidedDiff(toLayer(deletedPatch))).toBe("deleted");
+  expect(detectSingleSidedDiff(toLayer(modifiedPatch))).toBeNull();
+
+  // Zero-context insertion/deletion inside an existing file MUST NOT be misclassified as added/deleted
+  const zeroCtxInsert = "@@ -10,0 +11,2 @@\n+const x = 1;\n+const y = 2;\n";
+  const zeroCtxDelete = "@@ -10,2 +9,0 @@\n-const x = 1;\n-const y = 2;\n";
+  expect(detectSingleSidedDiff(toLayer(zeroCtxInsert))).toBeNull();
+  expect(detectSingleSidedDiff(toLayer(zeroCtxDelete))).toBeNull();
+
+  // Context-invariant fingerprint stays identical across hunk (-U3) and full-file (-U999999) views
+  const beforeDoc = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+  const afterDoc = beforeDoc.replace("line 10", "line 10 updated");
+  const hunkDiff = computeUnifiedDiff({ displayPath: "doc.ts", beforeText: beforeDoc, afterText: afterDoc });
+  const fullDiff = computeUnifiedDiff({ displayPath: "doc.ts", beforeText: beforeDoc, afterText: afterDoc, contextLines: 999_999 });
+  expect(computeContextInvariantDiffFingerprint(hunkDiff.diff)).toBe(
+    computeContextInvariantDiffFingerprint(fullDiff.diff)
+  );
+  const changedAfterDoc = beforeDoc.replace("line 10", "line 10 changed again");
+  const changedDiff = computeUnifiedDiff({ displayPath: "doc.ts", beforeText: beforeDoc, afterText: changedAfterDoc });
+  expect(computeContextInvariantDiffFingerprint(changedDiff.diff)).not.toBe(
+    computeContextInvariantDiffFingerprint(hunkDiff.diff)
+  );
+
+  // Added/deleted fast paths honor maxOutputBytes in full-context mode (> 256 KB up to 1 MB)
+  const bigAdded = "x".repeat(300) + "\n";
+  const bigFileText = bigAdded.repeat(1000); // ~301 KB
+  const addedDefault = computeUnifiedDiff({ displayPath: "big.txt", beforeText: null, afterText: bigFileText });
+  const addedFull = computeUnifiedDiff({ displayPath: "big.txt", beforeText: null, afterText: bigFileText, contextLines: 999_999 });
+  expect(addedDefault.truncated).toBe(true);
+  expect(addedFull.truncated).toBe(false);
+
+  const { document, window } = parseHTML("<html><body><div id='app'></div></body></html>");
+  vi.stubGlobal("document", document);
+  vi.stubGlobal("window", window);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  const root = document.getElementById("app")!;
+  const onToggleFull = vi.fn();
+
+  function Harness({ patch, fullContext = false }: { patch: string; fullContext?: boolean }) {
+    const review = useDiffComments("session");
+    return h(DiffViewer, {
+      diff: { diff: patch, isBinary: false },
+      path: "sample.ts",
+      source: "git",
+      review,
+      verify: async () => new Map(),
+      fullContext,
+      onToggleFullContext: onToggleFull
+    });
+  }
+
+  try {
+    // Even with default stored Split preference, added file renders single-pane with no split cells or mode switch
+    act(() => render(h(Harness, { patch: addedPatch }), root));
+    expect(root.querySelector(".wb-diff-split-viewer")).toBeNull();
+    expect(root.querySelector(".wb-diff-viewer")).not.toBeNull();
+    expect(root.textContent).toContain("新增文件 · 单栏");
+    expect(root.querySelector(".wb-diff-old-no")).toBeNull();
+    expect(root.querySelectorAll(".wb-diff-new-no").length).toBe(2);
+    expect(root.querySelectorAll(".wb-diff-line.is-single-gutter").length).toBe(2);
+
+    // Deleted file also renders single-pane with only old line numbers and single-gutter layout
+    act(() => render(h(Harness, { patch: deletedPatch }), root));
+    expect(root.querySelector(".wb-diff-split-viewer")).toBeNull();
+    expect(root.textContent).toContain("删除文件 · 单栏");
+    expect(root.querySelector(".wb-diff-new-no")).toBeNull();
+    expect(root.querySelectorAll(".wb-diff-old-no").length).toBe(2);
+    expect(root.querySelectorAll(".wb-diff-line.is-single-gutter").length).toBe(2);
+
+    // Modified file renders Split Diff by default and offers the Hunks / Full file toggle
+    act(() => render(h(Harness, { patch: modifiedPatch, fullContext: false }), root));
+    expect(root.querySelector(".wb-diff-split-viewer")).not.toBeNull();
+    const fullBtn = Array.from(root.querySelectorAll<HTMLButtonElement>(".wb-diff-mode-btn")).find(
+      (btn) => btn.textContent === "完整文件"
+    )!;
+    expect(fullBtn).toBeTruthy();
+    act(() => fullBtn.click());
+    expect(onToggleFull).toHaveBeenCalledWith(true);
+
+    // In fullContext mode, long unchanged context runs are NOT re-collapsed
+    act(() => render(h(Harness, { patch: modifiedPatch, fullContext: true }), root));
+    expect(root.textContent).toContain("完整文件对比");
+    expect(root.querySelector(".wb-diff-context-expander")).toBeNull();
   } finally {
     act(() => render(null, root));
     vi.unstubAllGlobals();

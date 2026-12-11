@@ -10,6 +10,7 @@ export interface ParsedSubagentProtocolTask {
   task: string;
   model?: string;
   thinking?: string;
+  timeoutMinutes?: number;
 }
 
 export function parseSubagentProtocol(placeholder: unknown): { tasks: ParsedSubagentProtocolTask[] } | null;

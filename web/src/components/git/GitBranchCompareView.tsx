@@ -13,7 +13,7 @@ import {
 } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import type { DiffCommentsState, ReviewComment } from "../DiffComments";
-import { DiffViewer } from "../diff/DiffViewer";
+import { DiffViewer, readStoredDiffFullContext, writeStoredDiffFullContext } from "../diff/DiffViewer";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -83,6 +83,8 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
   const [baseRef, setBaseRef] = useState<string>(initialBaseRef || "");
   const [targetRef, setTargetRef] = useState<string>(initialTargetRef || WORKTREE_VALUE);
+  const [includeUntracked, setIncludeUntracked] = useState<boolean>(false);
+  const [fullDiffContext, setFullDiffContext] = useState<boolean>(readStoredDiffFullContext);
   const [compareData, setCompareData] = useState<GitCompareFilesResponse | null>(null);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [filesError, setFilesError] = useState<string | null>(null);
@@ -134,7 +136,7 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
   }, [projectId, folder.folderId, folder.branch, revision]);
 
   const loadComparison = useCallback(
-    async (base: string, target: string) => {
+    async (base: string, target: string, withUntracked: boolean) => {
       compareAbortRef.current?.abort();
       const ctrl = new AbortController();
       compareAbortRef.current = ctrl;
@@ -146,7 +148,8 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
           {
             folderId: folder.folderId,
             ...(base ? { base } : {}),
-            target
+            target,
+            ...(withUntracked ? { includeUntracked: true } : {})
           },
           ctrl.signal
         );
@@ -172,13 +175,13 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
   );
 
   useEffect(() => {
-    void loadComparison(baseRef, targetRef);
+    void loadComparison(baseRef, targetRef, includeUntracked);
     return () => {
       compareAbortRef.current?.abort();
     };
-  }, [loadComparison, baseRef, targetRef, revision]);
+  }, [loadComparison, baseRef, targetRef, includeUntracked, revision]);
 
-  // Load single-file diff lazily when selection changes.
+  // Load single-file diff lazily when selection or context mode changes.
   useEffect(() => {
     diffAbortRef.current?.abort();
     const resolvedBase = compareData?.baseRef || baseRef;
@@ -188,7 +191,7 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
       setDiffError(null);
       return;
     }
-    const cacheKey = `${resolvedBase}\0${resolvedTarget}\0${selectedPath}`;
+    const cacheKey = `${resolvedBase}\0${resolvedTarget}\0${selectedPath}\0${fullDiffContext ? "full" : "hunk"}`;
     const cached = diffCacheRef.current.get(cacheKey);
     if (cached) {
       putLru(diffCacheRef.current, cacheKey, cached);
@@ -207,7 +210,8 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
         folderId: folder.folderId,
         base: resolvedBase,
         target: resolvedTarget,
-        path: selectedPath
+        path: selectedPath,
+        ...(fullDiffContext ? { full: true } : {})
       },
       ctrl.signal
     )
@@ -229,7 +233,7 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
     return () => {
       ctrl.abort();
     };
-  }, [projectId, folder.folderId, compareData?.baseRef, compareData?.targetRef, baseRef, targetRef, selectedPath, revision]);
+  }, [projectId, folder.folderId, compareData?.baseRef, compareData?.targetRef, baseRef, targetRef, selectedPath, fullDiffContext, revision]);
 
   const effectiveBase = compareData?.baseRef || baseRef;
   const effectiveTarget = compareData?.targetRef || targetRef;
@@ -389,6 +393,17 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
               </div>
             </>
           ) : null}
+          {effectiveTarget === WORKTREE_VALUE ? (
+            <button
+              type="button"
+              class={`btn-ghost-sm${includeUntracked ? " is-active" : ""}`}
+              aria-pressed={includeUntracked}
+              onClick={() => setIncludeUntracked((v) => !v)}
+              data-tooltip={uiText("默认仅对比已 git add / 已追踪文件；开启后包含未追踪的新文件")}
+            >
+              {uiText("含未追踪")}
+            </button>
+          ) : null}
           <button
             type="button"
             class={`btn-ghost btn-icon-xs${treeOpen ? " is-active" : ""}`}
@@ -404,7 +419,7 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
             disabled={loadingFiles}
             onClick={() => {
               diffCacheRef.current.clear();
-              void loadComparison(effectiveBase, effectiveTarget);
+              void loadComparison(effectiveBase, effectiveTarget, includeUntracked);
             }}
             aria-label={uiText("刷新对比")}
             data-tooltip={uiText("刷新对比")}
@@ -487,7 +502,21 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
                   {loadingDiff ? (
                     <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("正在加载差异…")}</div>
                   ) : diffError ? (
-                    <div class="turn-error-box" style={{ margin: "12px" }}>{diffError}</div>
+                    <div class="turn-error-box" style={{ margin: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                      <span>{diffError}</span>
+                      {fullDiffContext ? (
+                        <button
+                          type="button"
+                          class="btn-secondary btn-xs"
+                          onClick={() => {
+                            writeStoredDiffFullContext(false);
+                            setFullDiffContext(false);
+                          }}
+                        >
+                          {uiText("切回分块视图")}
+                        </button>
+                      ) : null}
+                    </div>
                   ) : activeDiff ? (
                     <DiffViewer
                       path={selectedEntry.path}
@@ -496,6 +525,8 @@ export const GitBranchCompareView = memo(function GitBranchCompareView({
                       verify={verifyComments}
                       onAdd={onAddToChat}
                       diff={activeDiff}
+                      fullContext={fullDiffContext}
+                      onToggleFullContext={setFullDiffContext}
                       emptyMessage={uiText("该文件在此对比范围内无文本差异。")}
                     />
                   ) : null}

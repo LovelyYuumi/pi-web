@@ -1,4 +1,20 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  compactSkillPrompt,
+  extractLeadingPromptSkills,
+  extractSkillInvocations,
+  leadingSkillCommands,
+  removePromptTokens
+} from "../../src/shared/prompt-invocations.js";
+import multiSkillExtension, {
+  STAGE_SKILLS_COMMAND,
+  WORKFLOW_SKILLS_ENTRY,
+  bindWorkflowSkills,
+  extractLeadingSkillInvocations
+} from "../../extensions/multi-skill.mjs";
 import {
   applySlashCommand,
   detectTuiOnlyCommand,
@@ -89,13 +105,137 @@ describe("composer prompt tags", () => {
     expect(type("前缀 /skill:draft ").prompt).toEqual(["前缀 ", { kind: "skill", name: "draft" }, " "]);
   });
 
-  it("places the image toolbar tag at the caret and keeps one active skill", () => {
+  it("places the image toolbar tag at the caret and allows multiple distinct skills while deduplicating repeats", () => {
     const next = insertPromptTag(["读一下", review, "再画图"], { start: 4, end: 4 }, image);
     expect(next.prompt).toEqual(["读一下", review, image, "再画图"]);
     expect(promptMessage(next.prompt)).toBe("/generate-image /skill:code-review 读一下再画图");
+
     const atEnd = editorPromptText(next.prompt).length;
-    const replacement = insertPromptTag(next.prompt, { start: atEnd, end: atEnd }, { kind: "skill", name: "draft" });
-    expect(replacement.prompt).toEqual(["读一下", image, "再画图", { kind: "skill", name: "draft" }]);
-    expect(replacement.caret).toBe(editorPromptText(replacement.prompt).length);
+    const withSecondSkill = insertPromptTag(next.prompt, { start: atEnd, end: atEnd }, { kind: "skill", name: "draft" });
+    expect(withSecondSkill.prompt).toEqual([
+      "读一下",
+      review,
+      image,
+      "再画图",
+      { kind: "skill", name: "draft" }
+    ]);
+    expect(promptMessage(withSecondSkill.prompt)).toBe("/generate-image /skill:code-review /skill:draft 读一下再画图");
+    expect(withSecondSkill.caret).toBe(editorPromptText(withSecondSkill.prompt).length);
+
+    // Re-inserting an already selected skill deduplicates without dropping other skills
+    const atEnd2 = editorPromptText(withSecondSkill.prompt).length;
+    const deduped = insertPromptTag(withSecondSkill.prompt, { start: atEnd2, end: atEnd2 }, review);
+    expect(promptMessage(deduped.prompt)).toBe("/generate-image /skill:draft /skill:code-review 读一下再画图");
+
+    // Multi-skill + workflow command composition
+    const planned = insertPromptTag([{ kind: "plan" }, " ", review, " ", { kind: "skill", name: "draft" }, " 梳理方案"], { start: 0, end: 0 }, { kind: "plan" });
+    expect(promptMessage(planned.prompt)).toBe("/plan /skill:code-review /skill:draft 梳理方案");
+
+    // Compact multiple expanded skill blocks & extract additional unexpanded skills
+    const expanded = [
+      `<skill name="code-review" location="/tmp/a/SKILL.md">\nReferences are relative to /tmp/a.\n\nbody a\n</skill>`,
+      `<skill name="draft" location="/tmp/b/SKILL.md">\nReferences are relative to /tmp/b.\n\nbody b\n</skill>`,
+      "please check"
+    ].join("\n\n");
+    expect(compactSkillPrompt(expanded)).toBe("/skill:code-review /skill:draft please check");
+    expect(leadingSkillCommands("/skill:code-review /skill:draft please check")).toEqual({
+      names: ["code-review", "draft"],
+      argumentsStart: "/skill:code-review /skill:draft ".length
+    });
+
+    // Repeated skill tokens are ALL stripped while names stay deduplicated in order
+    const dupInput = "/skill:draft /skill:code-review /skill:draft check auth";
+    const dupFound = extractSkillInvocations(dupInput, (name) => name === "draft" || name === "code-review");
+    expect(dupFound.names).toEqual(["draft", "code-review"]);
+    expect(dupFound.tokens).toHaveLength(3);
+    expect(removePromptTokens(dupInput, dupFound.tokens).trim()).toBe("check auth");
+
+    // Leading-only extraction never activates /skill: mentioned inside prose or expanded bodies
+    expect(extractLeadingSkillInvocations("/skill:code-review /skill:draft check /skill:qa")).toEqual({
+      names: ["code-review", "draft"],
+      rest: "check /skill:qa"
+    });
+    expect(
+      extractLeadingSkillInvocations(
+        `<skill name="code-review" location="/tmp/a/SKILL.md">\nReferences are relative to /tmp/a.\n\nMention /skill:draft here\n</skill>\n\nplease review`
+      )
+    ).toEqual({ names: [], rest: expect.stringContaining("<skill") });
+
+    // multi-skill extension expands 2+ leading skills in `input` (covering prompt, steer, followUp)
+    // and stages workflow skills one-shot in `before_agent_start` without scanning bodies.
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-multiskill-"));
+    try {
+      const skillA = path.join(tmpDir, "a.md");
+      const skillB = path.join(tmpDir, "b.md");
+      const skillC = path.join(tmpDir, "c.md");
+      fs.writeFileSync(skillA, "---\nname: a\n---\nSkill A docs mention /skill:c as an example.", "utf8");
+      fs.writeFileSync(skillB, "---\nname: b\n---\nSkill B instructions.", "utf8");
+      fs.writeFileSync(skillC, "---\nname: c\n---\nSkill C secret.", "utf8");
+
+      const handlers: Record<string, (ev: any) => any> = {};
+      const commandsMap = new Map<string, (args: string) => void>();
+      const appendedEntries: Array<{ type: string; data: unknown }> = [];
+      const mockPi = {
+        registerCommand: (name: string, def: { handler: (args: string) => void }) => commandsMap.set(name, def.handler),
+        on: (ev: string, fn: (e: any) => any) => { handlers[ev] = fn; },
+        appendEntry: (type: string, data: unknown) => appendedEntries.push({ type, data }),
+        getCommands: () => [
+          { source: "skill", name: "skill:a", sourceInfo: { path: skillA } },
+          { source: "skill", name: "skill:b", sourceInfo: { path: skillB } },
+          { source: "skill", name: "skill:c", sourceInfo: { path: skillC } }
+        ]
+      };
+      multiSkillExtension(mockPi);
+
+      const transformed = handlers.input!({ text: "/skill:a /skill:b do task" });
+      expect(transformed.action).toBe("transform");
+      expect(transformed.text).toContain('<skill name="a"');
+      expect(transformed.text).toContain('<skill name="b"');
+      expect(transformed.text).not.toContain('<skill name="c"');
+      expect(transformed.text).toContain("do task");
+
+      // Single leading skill defers to Pi native expansion (and never auto-triggers /skill:c from body)
+      expect(handlers.input!({ text: "/skill:a do task" })).toEqual({ action: "continue" });
+      expect(handlers.before_agent_start!({ prompt: transformed.text, systemPrompt: "BASE" })).toBeUndefined();
+
+      // Rejected workflow (staged but never bound, then cancelled) MUST NOT leak onto the next prompt
+      commandsMap.get(STAGE_SKILLS_COMMAND)!(JSON.stringify({ action: "stage", id: "rej-1", skills: ["a"] }));
+      commandsMap.get(STAGE_SKILLS_COMMAND)!(JSON.stringify({ action: "cancel", id: "rej-1" }));
+      expect(handlers.before_agent_start!({ prompt: "unrelated prompt", systemPrompt: "BASE" })).toBeUndefined();
+
+      // Two queued workflows keep their own bound skills isolated by prompt
+      commandsMap.get(STAGE_SKILLS_COMMAND)!(JSON.stringify({ action: "stage", id: "wf-1", skills: ["a"] }));
+      bindWorkflowSkills(mockPi, "/plan design auth");
+      commandsMap.get(STAGE_SKILLS_COMMAND)!(JSON.stringify({ action: "stage", id: "wf-2", skills: ["b"] }));
+      bindWorkflowSkills(mockPi, "/review --uncommitted");
+
+      const firstWf = handlers.before_agent_start!({ prompt: "/plan design auth", systemPrompt: "BASE" });
+      expect(firstWf.systemPrompt).toContain('<skill name="a"');
+      expect(firstWf.systemPrompt).not.toContain('<skill name="b"');
+      const secondWf = handlers.before_agent_start!({ prompt: "/review --uncommitted", systemPrompt: "BASE" });
+      expect(secondWf.systemPrompt).toContain('<skill name="b"');
+      expect(secondWf.systemPrompt).not.toContain('<skill name="a"');
+      expect(appendedEntries).toEqual([
+        { type: WORKFLOW_SKILLS_ENTRY, data: { version: 1, skills: ["a"] } },
+        { type: WORKFLOW_SKILLS_ENTRY, data: { version: 1, skills: ["b"] } }
+      ]);
+      expect(handlers.before_agent_start!({ prompt: "next unrelated turn", systemPrompt: "BASE" })).toBeUndefined();
+
+      // Prefix-only dispatch parser ignores /skill: mentions inside workflow args & prose
+      const proseCmd = "/review --base main document that /skill:draft is deprecated";
+      expect(extractLeadingPromptSkills(proseCmd, (name) => name === "draft")).toEqual({ names: [], tokens: [] });
+      const validWfPrefix = extractLeadingPromptSkills(
+        "/review /skill:draft --base main document /skill:draft",
+        (name) => name === "draft"
+      );
+      expect(validWfPrefix.names).toEqual(["draft"]);
+      expect(validWfPrefix.tokens).toHaveLength(1);
+      expect(removePromptTokens(
+        "/review /skill:draft --base main document /skill:draft",
+        validWfPrefix.tokens
+      )).toBe("/review --base main document /skill:draft");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

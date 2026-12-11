@@ -20,17 +20,24 @@ export interface ThemeCapabilities {
   readonly emptyDashboard: boolean;
 }
 
+export type SpecialVisualMode = "prism" | "forge" | "aurora" | "sakura";
+
 export interface ThemeDefinition<Id extends string = string> {
   readonly id: Id;
   readonly label: string;
   readonly tier: ThemeTier;
   readonly schemes: readonly ("light" | "dark")[];
   readonly darkOnly: boolean;
-  readonly swatches: { readonly light?: string; readonly dark: string };
-  readonly visualMode?: string;
+  readonly lightOnly?: boolean;
+  readonly swatches: { readonly light?: string; readonly dark?: string };
+  readonly visualMode?: SpecialVisualMode;
   readonly badge?: string;
   readonly shortBadge?: string;
+  readonly description?: string;
   readonly darkOnlyHint?: string;
+  readonly schemeOnlyHint?: string;
+  readonly dashboardTitle?: string;
+  readonly particleToggleLabels?: { readonly show: string; readonly hide: string };
   readonly fxOptions?: readonly ThemeFxOptionDef[];
   readonly capabilities: ThemeCapabilities;
 }
@@ -41,6 +48,14 @@ const STANDARD_CAPABILITIES: ThemeCapabilities = {
   nebulaSlider: false,
   composerHud: false,
   emptyDashboard: false
+};
+
+const SPECIAL_CAPABILITIES: ThemeCapabilities = {
+  customColors: false,
+  backdrop: true,
+  nebulaSlider: true,
+  composerHud: true,
+  emptyDashboard: true
 };
 
 export const THEME_REGISTRY = [
@@ -63,24 +78,6 @@ export const THEME_REGISTRY = [
     capabilities: STANDARD_CAPABILITIES
   },
   {
-    id: "amber",
-    label: "琥珀",
-    tier: "standard",
-    schemes: ["light", "dark"],
-    darkOnly: false,
-    swatches: { light: "#8F5115", dark: "#E8B268" },
-    capabilities: STANDARD_CAPABILITIES
-  },
-  {
-    id: "iris",
-    label: "鸢尾",
-    tier: "standard",
-    schemes: ["light", "dark"],
-    darkOnly: false,
-    swatches: { light: "#6B4790", dark: "#C6A0EC" },
-    capabilities: STANDARD_CAPABILITIES
-  },
-  {
     id: "prism",
     label: "黑曜棱镜",
     tier: "special",
@@ -90,7 +87,11 @@ export const THEME_REGISTRY = [
     visualMode: "prism",
     badge: "特效 · 深色",
     shortBadge: "特效",
-    darkOnlyHint: "黑曜棱镜为深色专属光学主题，选择「浅色」将自动切回普通主题。",
+    description: "深空光学玻璃质感、六档星云能量推理滑块、追光字符矩阵、底栏 HUD 与空态热力卡。",
+    darkOnlyHint: "黑曜棱镜为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "黑曜棱镜仅支持深色",
+    dashboardTitle: "黑曜用量概览",
+    particleToggleLabels: { show: "开启飘雪", hide: "隐藏飘雪" },
     fxOptions: [
       {
         key: "prismMatrix",
@@ -114,13 +115,128 @@ export const THEME_REGISTRY = [
         defaultEnabled: true
       }
     ],
-    capabilities: {
-      customColors: false,
-      backdrop: true,
-      nebulaSlider: true,
-      composerHud: true,
-      emptyDashboard: true
-    }
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "forge",
+    label: "熔金锻炉",
+    tier: "special",
+    schemes: ["dark"],
+    darkOnly: true,
+    swatches: { dark: "#F5B942" },
+    visualMode: "forge",
+    badge: "特效 · 深色",
+    shortBadge: "特效",
+    description: "深曜黑金锻造质感、熔金炽焰推理滑块、炉火微晕网格、缓升星火粒子与空态热力卡。",
+    darkOnlyHint: "熔金锻炉为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "熔金锻炉仅支持深色",
+    dashboardTitle: "熔金用量概览",
+    particleToggleLabels: { show: "开启星火", hide: "隐藏星火" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "炉火微晕网格",
+        shortLabel: "炉火微晕",
+        description: "暖金金属星阵随光标泛起热晕",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "星火粒子彩蛋",
+        shortLabel: "星火彩蛋",
+        description: "温润金色余烬星火轻盈缓升",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "aurora",
+    label: "极光冰川",
+    tier: "special",
+    schemes: ["dark"],
+    darkOnly: true,
+    swatches: { dark: "#34D399" },
+    visualMode: "aurora",
+    badge: "特效 · 深色",
+    shortBadge: "特效",
+    description: "极夜峡湾冰川玻璃质感、极光折射推理滑块、动态极光纱幕、冰晶微尘与空态热力卡。",
+    darkOnlyHint: "极光冰川为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "极光冰川仅支持深色",
+    dashboardTitle: "极光用量概览",
+    particleToggleLabels: { show: "开启冰晶", hide: "隐藏冰晶" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "极光动态纱幕",
+        shortLabel: "极光纱幕",
+        description: "翡翠与冰蓝极光绸带轻缓流转",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "冰晶微尘彩蛋",
+        shortLabel: "冰晶彩蛋",
+        description: "极夜冰晶微光粒子轻缓漂浮",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "sakura",
+    label: "樱雾琉璃",
+    tier: "special",
+    schemes: ["light"],
+    darkOnly: false,
+    lightOnly: true,
+    swatches: { light: "#DB4C83" },
+    visualMode: "sakura",
+    badge: "特效 · 浅色",
+    shortBadge: "特效",
+    description: "晨雾瓷白虹彩琉璃质感、珠光棱镜推理滑块、日光折射光斑、飘落樱瓣与空态热力卡。",
+    darkOnlyHint: "樱雾琉璃为浅色专属光学主题，切换「深色」将自动切回上次使用的深色主题。",
+    schemeOnlyHint: "樱雾琉璃仅支持浅色",
+    dashboardTitle: "樱雾用量概览",
+    particleToggleLabels: { show: "开启樱瓣", hide: "隐藏樱瓣" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "日光折射光斑",
+        shortLabel: "日光光斑",
+        description: "晨雾琉璃柔光随光标轻轻折射",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "樱花飘落彩蛋",
+        shortLabel: "樱瓣彩蛋",
+        description: "半透明粉樱花瓣轻盈旋落",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
   }
 ] as const satisfies readonly ThemeDefinition[];
 
@@ -142,6 +258,14 @@ export function supportsColorScheme(palette: PaletteId, scheme: "light" | "dark"
 
 export function isDarkOnlyPalette(palette?: PaletteId): boolean {
   return getThemeDefinition(palette).darkOnly;
+}
+
+export function isLightOnlyPalette(palette?: PaletteId): boolean {
+  return Boolean(getThemeDefinition(palette).lightOnly);
+}
+
+export function isSingleSchemePalette(palette?: PaletteId): boolean {
+  return getThemeDefinition(palette).schemes.length === 1;
 }
 
 export function isStandardPalette(palette?: PaletteId): palette is StandardPaletteId {
@@ -198,8 +322,12 @@ export interface AppearanceDetails {
   terminalTheme?: "light" | "dark";
   uiWeight?: "medium";
   codeLigatures?: boolean;
-  /** Remembered non-prism palette when returning from dark-only Obsidian Prism to light mode. */
+  /** Remembered non-special palette for backward-compatible fallback. */
   lastStandardPalette?: StandardPaletteId;
+  /** Remembered light-compatible palette for smart light/dark toggle pairing. */
+  lastLightPalette?: PaletteId;
+  /** Remembered dark-compatible palette for smart light/dark toggle pairing. */
+  lastDarkPalette?: PaletteId;
   /** Legacy flag retained for migration from v0.23.0-dev; palette === "prism" is authoritative. */
   prism?: boolean;
   prismMatrix?: boolean;
@@ -218,7 +346,7 @@ export interface ActiveThemeState {
   readonly palette: PaletteId;
   readonly themeDef: ThemeDefinition<PaletteId>;
   readonly effectiveScheme: "light" | "dark";
-  readonly visualMode?: string;
+  readonly visualMode?: SpecialVisualMode;
   readonly capabilities: ThemeCapabilities;
   readonly fx: Record<ThemeFxOptionKey, boolean>;
 }
@@ -247,7 +375,7 @@ export function resolveActiveTheme(prefs: AppearancePrefs, scheme: "light" | "da
 export function resolvePrismConfig(prefs: AppearancePrefs, scheme: "light" | "dark" = "dark"): PrismVisualConfig {
   const active = resolveActiveTheme(prefs, scheme);
   return {
-    enabled: active.visualMode === "prism",
+    enabled: Boolean(active.visualMode),
     matrix: active.fx.prismMatrix,
     snow: active.fx.prismSnow,
     dashboard: active.fx.prismDashboard
@@ -270,27 +398,41 @@ export function selectPalettePrefs(
   const targetDef = getThemeDefinition(nextPalette);
   const separate = Boolean(prefs.details?.separate);
   const targetSlot: "light" | "dark" =
-    separate && !supportsColorScheme(nextPalette, scheme)
+    !supportsColorScheme(nextPalette, scheme)
       ? (targetDef.schemes[0] ?? "dark")
       : scheme;
   const currentStyle = resolveAppearanceStyle(prefs, targetSlot);
+  const activeStyle = resolveAppearanceStyle(prefs, scheme);
   const nextDetails: AppearanceDetails = { ...(prefs.details ?? {}) };
   const hadLegacyPrism = nextDetails.prism === true;
   delete nextDetails.prism;
 
+  // Remember the outgoing palette under its current scheme slot before switching,
+  // and update ONLY the active target scheme slot so opposite-scheme optical memory stays intact.
+  if (supportsColorScheme(activeStyle.palette, scheme)) {
+    if (scheme === "light") nextDetails.lastLightPalette = activeStyle.palette;
+    else nextDetails.lastDarkPalette = activeStyle.palette;
+  }
   if (isStandardPalette(nextPalette)) {
     nextDetails.lastStandardPalette = nextPalette;
+    if (targetSlot === "light") nextDetails.lastLightPalette = nextPalette;
+    else nextDetails.lastDarkPalette = nextPalette;
   } else {
-    const activeStyle = resolveAppearanceStyle(prefs, scheme);
     if (isStandardPalette(activeStyle.palette)) {
       nextDetails.lastStandardPalette = activeStyle.palette;
     } else if (isStandardPalette(currentStyle.palette)) {
       nextDetails.lastStandardPalette = currentStyle.palette;
     }
+    if (supportsColorScheme(nextPalette, "light")) {
+      nextDetails.lastLightPalette = nextPalette;
+    }
+    if (supportsColorScheme(nextPalette, "dark")) {
+      nextDetails.lastDarkPalette = nextPalette;
+    }
   }
 
   const nextTheme: ColorSchemePref =
-    separate && targetSlot !== scheme ? targetSlot : prefs.theme;
+    !supportsColorScheme(nextPalette, scheme) ? targetSlot : prefs.theme;
   const base: AppearancePrefs = {
     ...prefs,
     theme: nextTheme,
@@ -310,10 +452,19 @@ export function selectColorSchemePrefs(
   browserDark: boolean,
   macScheme?: "light" | "dark" | null
 ): AppearancePrefs {
+  const currentResolved = resolveColorScheme(prefs.theme, browserDark, macScheme);
+  const currentActive = resolveActiveTheme(prefs, currentResolved);
   const targetResolved = resolveColorScheme(nextTheme, browserDark, macScheme);
   const nextDetails: AppearanceDetails = { ...(prefs.details ?? {}) };
   const hadLegacyPrism = nextDetails.prism === true;
   delete nextDetails.prism;
+
+  // Record outgoing theme into its scheme slot so toggling back restores it seamlessly.
+  if (supportsColorScheme(currentActive.palette, currentResolved)) {
+    if (currentResolved === "light") nextDetails.lastLightPalette = currentActive.palette;
+    else nextDetails.lastDarkPalette = currentActive.palette;
+  }
+
   const base: AppearancePrefs = {
     ...prefs,
     theme: nextTheme,
@@ -321,13 +472,27 @@ export function selectColorSchemePrefs(
   };
 
   const targetStyle = resolveAppearanceStyle(base, targetResolved);
+  const remembered = targetResolved === "light" ? nextDetails.lastLightPalette : nextDetails.lastDarkPalette;
+  const shouldRestoreRemembered =
+    targetResolved !== currentResolved &&
+    Boolean(remembered && supportsColorScheme(remembered, targetResolved) && remembered !== targetStyle.palette);
+  if (shouldRestoreRemembered && remembered) {
+    return prefs.details?.separate
+      ? changeAppearanceStyle(base, targetResolved, { palette: remembered })
+      : { ...base, palette: remembered };
+  }
   if (!supportsColorScheme(targetStyle.palette, targetResolved)) {
-    const fallback: StandardPaletteId = prefs.details?.lastStandardPalette ?? "jade";
+    const fallback: PaletteId =
+      remembered && supportsColorScheme(remembered, targetResolved)
+        ? remembered
+        : (nextDetails.lastStandardPalette ?? "jade");
     return prefs.details?.separate
       ? changeAppearanceStyle(base, targetResolved, { palette: fallback })
       : { ...base, palette: fallback };
   }
-  return hadLegacyPrism ? base : { ...prefs, theme: nextTheme };
+  return hadLegacyPrism || nextDetails.lastLightPalette !== prefs.details?.lastLightPalette || nextDetails.lastDarkPalette !== prefs.details?.lastDarkPalette
+    ? base
+    : { ...prefs, theme: nextTheme };
 }
 
 export function toggleQuickThemePrefs(
@@ -339,6 +504,9 @@ export function toggleQuickThemePrefs(
   const active = resolveActiveTheme(prefs, currentResolved);
   if (active.themeDef.darkOnly) {
     return selectColorSchemePrefs(prefs, "light", browserDark, macScheme);
+  }
+  if (active.themeDef.lightOnly) {
+    return selectColorSchemePrefs(prefs, "dark", browserDark, macScheme);
   }
   const nextTheme = computeQuickThemeToggle(prefs.theme, browserDark, macScheme);
   return selectColorSchemePrefs(prefs, nextTheme, browserDark, macScheme);
@@ -664,12 +832,21 @@ const hex = (value: unknown) => typeof value === "string" && /^#[0-9a-f]{6}$/i.t
 const bounded = (value: unknown, min: number, max: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : undefined;
 
+function normalizePaletteId(raw: unknown): PaletteId | undefined {
+  if (typeof raw !== "string") return undefined;
+  const direct = PALETTES.find((palette) => palette.id === raw)?.id;
+  if (direct) return direct;
+  // Gracefully migrate retired standard palettes from older installs to Jade.
+  if (raw === "amber" || raw === "iris") return "jade";
+  return undefined;
+}
+
 function parseStyle(value: unknown): AppearanceStyle {
   const style = asRecord(value);
   const colors = asRecord(style.colors);
   const parsedColors = clean({ background: hex(colors.background), foreground: hex(colors.foreground), accent: hex(colors.accent) });
   return clean({
-    palette: PALETTES.find(palette => palette.id === style.palette)?.id,
+    palette: normalizePaletteId(style.palette),
     colors: Object.keys(parsedColors).length ? parsedColors : undefined,
     uiFont: inSet<UiFontId>(style.uiFont, UI_FONT_SET),
     bodyFont: style.bodyFont === "inherit" ? "inherit" : inSet<UiFontId>(style.bodyFont, UI_FONT_SET),
@@ -704,7 +881,12 @@ function parseDetails(value: unknown): AppearanceDetails | undefined {
     terminalTheme: member(details.terminalTheme, ["light", "dark"]),
     uiWeight: member(details.uiWeight, ["medium"]),
     codeLigatures: typeof details.codeLigatures === "boolean" ? details.codeLigatures : undefined,
-    lastStandardPalette: member(details.lastStandardPalette, ["jade", "blueprint", "amber", "iris"]),
+    lastStandardPalette: member(
+      details.lastStandardPalette === "amber" || details.lastStandardPalette === "iris" ? "jade" : details.lastStandardPalette,
+      ["jade", "blueprint"]
+    ),
+    lastLightPalette: normalizePaletteId(details.lastLightPalette),
+    lastDarkPalette: normalizePaletteId(details.lastDarkPalette),
     prism: details.prism === true ? true : undefined,
     prismMatrix: typeof details.prismMatrix === "boolean" ? details.prismMatrix : undefined,
     prismSnow: typeof details.prismSnow === "boolean" ? details.prismSnow : undefined,
@@ -874,7 +1056,8 @@ export function applyAppearanceToDocument(
     if (value === undefined) delete root.dataset[name];
     else root.dataset[name] = value;
   };
-  set("theme", lockedScheme || active.themeDef.darkOnly ? effectiveScheme : prefs.theme === "system" ? undefined : effectiveScheme);
+  const singleScheme = active.themeDef.schemes.length === 1;
+  set("theme", lockedScheme || singleScheme ? effectiveScheme : prefs.theme === "system" ? undefined : effectiveScheme);
   set("visualMode", active.visualMode);
   set("palette", active.palette === "jade" ? undefined : active.palette);
   set("uiFont", style.uiFont === "system" ? undefined : style.uiFont);
@@ -893,7 +1076,7 @@ export function applyAppearanceToDocument(
 
   document
     .querySelector('meta[name="color-scheme"]')
-    ?.setAttribute("content", active.themeDef.darkOnly ? effectiveScheme : prefs.theme === "system" ? "light dark" : effectiveScheme);
+    ?.setAttribute("content", singleScheme ? effectiveScheme : prefs.theme === "system" ? "light dark" : effectiveScheme);
   syncThemeFavicon(active.palette);
 
   const css = (name: string, value?: string) => {

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const SUBAGENT_PROTOCOL_PREFIX = "__PI_STUDIO_SUBAGENT_V1__:";
 export const AGENT_COMMAND = "/agent";
@@ -33,11 +34,15 @@ export function normalizeSubagentTasks(rawTasks) {
     const model = typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined;
     const thinkingRaw = typeof item.thinking === "string" ? item.thinking.trim().toLowerCase() : "";
     const thinking = VALID_THINKING.has(thinkingRaw) ? thinkingRaw : undefined;
+    const rawTimeout = typeof item.timeoutMinutes === "number" && Number.isFinite(item.timeoutMinutes)
+      ? Math.max(2, Math.min(60, Math.round(item.timeoutMinutes)))
+      : undefined;
     tasks.push({
       role,
       task,
       ...(model ? { model } : {}),
-      ...(thinking ? { thinking } : {})
+      ...(thinking ? { thinking } : {}),
+      ...(rawTimeout !== undefined ? { timeoutMinutes: rawTimeout } : {})
     });
     if (tasks.length >= MAX_SUBAGENT_TASKS) break;
   }
@@ -64,6 +69,12 @@ const SINGLE_SUBAGENT_SCHEMA = {
       type: "string",
       enum: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
       description: "可选：思考强度覆盖。"
+    },
+    timeoutMinutes: {
+      type: "integer",
+      minimum: 2,
+      maximum: 60,
+      description: "可选：总时长上限（分钟，默认 25 分钟；另内置 5 分钟无活动卡死检测与临近上限自动收尾）。"
     }
   },
   required: ["role", "task"]
@@ -90,8 +101,19 @@ function formatBatchMarkdown(runs) {
       const s = entry.summary || {};
       const secs =
         s.endedAt && s.startedAt ? `${Math.max(0.1, (s.endedAt - s.startedAt) / 1000).toFixed(1)}s` : "";
-      const head = `### Subagent ${idx + 1}: \`${s.role || "unknown"}\` (${s.status || "unknown"}${secs ? `, ${secs}` : ""}${s.model ? `, ${s.model}` : ""})`;
-      const body = entry.outputText?.trim() || s.errorMessage || "(无输出)";
+      const head = `### Subagent ${idx + 1}: \`${s.role || "unknown"}\` (${s.status || "unknown"}${secs ? `, ${secs}` : ""}${s.toolCount ? `, ${s.toolCount} tools` : ""}${s.model ? `, ${s.model}` : ""})`;
+      const output = entry.outputText?.trim() || "";
+      if (s.status === "error" || s.status === "cancelled") {
+        const metaLines = [`> **Status**: ${s.errorMessage || s.status}`];
+        if (s.lastTool) {
+          metaLines.push(`> **Last step**: \`${s.lastTool}\`${s.lastToolTarget ? ` (${s.lastToolTarget})` : ""}`);
+        }
+        const partial = output
+          ? `\n\n**Partial output before stop:**\n\n${output}`
+          : "\n\n(No partial text output before stop — verify workspace changes before retrying.)";
+        return `${head}\n\n${metaLines.join("\n")}${partial}`;
+      }
+      const body = output || s.errorMessage || "(无输出)";
       return `${head}\n\n${body}`;
     })
     .join("\n\n---\n\n");
@@ -181,6 +203,7 @@ export default function (pi) {
       }
       pendingCommandRoleDirective = { mode: "agent", role, task };
       const userPrompt = `${AGENT_COMMAND} ${role} ${task}`;
+      bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt, ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined);
     }
   });
@@ -195,6 +218,7 @@ export default function (pi) {
       }
       pendingCommandRoleDirective = { mode: "team", task };
       const userPrompt = `${TEAM_COMMAND} ${task}`;
+      bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt, ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined);
     }
   });
@@ -208,6 +232,7 @@ export default function (pi) {
       "[Pi Studio · Multi-Agent Orchestration]",
       "You can delegate independent research, review, or bounded implementation subtasks to specialized subagents using `run_subagent` or `run_subagents` (max 4 concurrent).",
       "Use parallel subagents when a task spans multiple independent files/modules, research angles, or read+review passes; keep simple single-file edits direct.",
+      "When dispatching multiple `coder` subagents into the same workspace, assign strictly disjoint file scopes and tell them to run targeted checks (specific tests/typecheck) instead of concurrent full-repo builds (`npm run build` / `vite build`), leaving final full-repo verification to you after the batch completes.",
       "Available roles:",
       rolesLines
     ];

@@ -6,6 +6,9 @@ import type {
   ProviderLocalUsageSummary
 } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
+import { listEphemeralUsageFiles, parseGoogleAiUltraExhaustion } from "./ephemeral-usage.js";
+
+export { parseGoogleAiUltraExhaustion };
 
 const REPLY_TIMING_ENTRY = "pi-studio:reply-timing";
 
@@ -46,38 +49,15 @@ function sortLocalModels(models: ProviderLocalModelUsage[]): ProviderLocalModelU
   });
 }
 
-const GOOGLE_ULTRA_ALLOWANCE_RE =
-  /monthly google ai ultra allowance reached|reached (?:your monthly|today's) .*?(?:allowance|limit)|rate limit exceeded(?: for model \S+)? (?:\([^)]*per (?:month|day)\))/i;
-
-const RESETS_IN_RE = /resets in\s+(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i;
-
-/**
- * Parse Google AI Ultra 429 monthly/daily allowance exhaustion errors logged by Pi 1.9+
- * (`packages/ai/src/api/google-interactions-errors.ts`) and extract the reset timestamp if reported.
- */
-export function parseGoogleAiUltraExhaustion(
-  errorMessage: unknown,
-  tsMs: number
-): ProviderAllowanceExhaustion | null {
-  if (typeof errorMessage !== "string" || !errorMessage.trim() || !Number.isFinite(tsMs) || tsMs <= 0) {
-    return null;
+function readStructuredExhaustion(raw: unknown): ProviderAllowanceExhaustion | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.detectedAt !== "number" || !Number.isFinite(rec.detectedAt) || rec.detectedAt <= 0) {
+    return undefined;
   }
-  if (!GOOGLE_ULTRA_ALLOWANCE_RE.test(errorMessage)) {
-    return null;
-  }
-  let resetAt: string | undefined;
-  const durMatch = RESETS_IN_RE.exec(errorMessage);
-  if (durMatch) {
-    const days = durMatch[1] ? Number(durMatch[1]) : 0;
-    const hours = durMatch[2] ? Number(durMatch[2]) : 0;
-    const mins = durMatch[3] ? Number(durMatch[3]) : 0;
-    const totalMinutes = days * 1440 + hours * 60 + mins;
-    if (Number.isFinite(totalMinutes) && totalMinutes > 0) {
-      resetAt = new Date(tsMs + totalMinutes * 60_000).toISOString();
-    }
-  }
+  const resetAt = typeof rec.resetAt === "string" && rec.resetAt.trim() ? rec.resetAt.trim() : undefined;
   return {
-    detectedAt: tsMs,
+    detectedAt: rec.detectedAt,
     ...(resetAt ? { resetAt } : {})
   };
 }
@@ -155,8 +135,10 @@ export class LocalPiUsageScanner {
 
     const agentDir = resolveAgentDir(this.agentDirOverride);
     const sessionsDir = join(agentDir, "sessions");
+    const ephemeralFiles = listEphemeralUsageFiles(this.agentDirOverride);
+    const hasSessionsDir = existsSync(sessionsDir);
     const result = new Map<string, ProviderLocalUsageSummary>();
-    if (!existsSync(sessionsDir)) {
+    if (!hasSessionsDir && ephemeralFiles.length === 0) {
       this.fileCache.clear();
       if (useShortCache) {
         this.lastScanAt = Date.now();
@@ -166,7 +148,8 @@ export class LocalPiUsageScanner {
     }
 
     const files: string[] = [];
-    collectJsonlFiles(sessionsDir, files);
+    if (hasSessionsDir) collectJsonlFiles(sessionsDir, files);
+    files.push(...ephemeralFiles);
     const fileSet = new Set(files);
     for (const cachedPath of this.fileCache.keys()) {
       if (!fileSet.has(cachedPath)) {
@@ -240,7 +223,7 @@ export class LocalPiUsageScanner {
             const isError = msg.stopReason === "error";
             const exhausted =
               isError && msg.provider === "google-ai-ultra"
-                ? parseGoogleAiUltraExhaustion(msg.errorMessage, tsMs) ?? undefined
+                ? readStructuredExhaustion(msg.exhaustion) ?? parseGoogleAiUltraExhaustion(msg.errorMessage, tsMs) ?? undefined
                 : undefined;
             rawAssistants.push({
               entryId: typeof obj.id === "string" ? obj.id : undefined,

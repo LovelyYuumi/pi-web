@@ -86,35 +86,62 @@ describe("git-workstation backend", () => {
     expect(after.current).toBe("feat/remote-only");
   });
 
-  it("compares origin/main against working tree including untracked files and fetches single-file diffs", async () => {
+  it("compares origin/main against working tree (excluding untracked by default, opt-in includeUntracked, and fullContext)", async () => {
     const { repoDir } = createRepoWithRemote();
     git(repoDir, ["checkout", "-b", "feat/review"]);
-    writeFileSync(join(repoDir, "src/app.ts"), "export const version = 2;\nexport const mode = 'idea';\n", "utf8");
+    const longBody = Array.from({ length: 20 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n") + "\n";
+    writeFileSync(join(repoDir, "src/app.ts"), `export const version = 2;\n${longBody}export const mode = 'idea';\n`, "utf8");
     git(repoDir, ["add", "src/app.ts"]);
     git(repoDir, ["commit", "-m", "feat: bump version"]);
 
     // Also add an uncommitted untracked file.
     writeFileSync(join(repoDir, "src/notes.txt"), "hello\nworld\n", "utf8");
 
-    const cmp = await compareGitRefs("f1", repoDir, { baseRef: "origin/main", targetRef: "WORKTREE" });
-    expect(cmp.baseRef).toBe("origin/main");
-    expect(cmp.targetRef).toBe("WORKTREE");
-    expect(cmp.files.map((f) => f.path)).toEqual(["src/app.ts", "src/notes.txt"]);
-    const appEntry = cmp.files.find((f) => f.path === "src/app.ts")!;
+    // Default compare excludes untracked (not git-added) files, matching `git diff` / IDEA.
+    const cmpDefault = await compareGitRefs("f1", repoDir, { baseRef: "origin/main", targetRef: "WORKTREE" });
+    expect(cmpDefault.baseRef).toBe("origin/main");
+    expect(cmpDefault.targetRef).toBe("WORKTREE");
+    expect(cmpDefault.files.map((f) => f.path)).toEqual(["src/app.ts"]);
+    const appEntry = cmpDefault.files.find((f) => f.path === "src/app.ts")!;
     expect(appEntry.status).toBe("M");
-    expect(appEntry.added).toBe(2);
+    expect(appEntry.added).toBe(22);
     expect(appEntry.removed).toBe(1);
-    const untrackedEntry = cmp.files.find((f) => f.path === "src/notes.txt")!;
+
+    // Explicit opt-in includes untracked files.
+    const cmpWithUntracked = await compareGitRefs("f1", repoDir, {
+      baseRef: "origin/main",
+      targetRef: "WORKTREE",
+      includeUntracked: true
+    });
+    expect(cmpWithUntracked.files.map((f) => f.path)).toEqual(["src/app.ts", "src/notes.txt"]);
+    const untrackedEntry = cmpWithUntracked.files.find((f) => f.path === "src/notes.txt")!;
     expect(untrackedEntry.untracked).toBe(true);
     expect(untrackedEntry.added).toBe(2);
 
-    const appDiff = await getCompareFileDiff("f1", repoDir, {
-      baseRef: "origin/main",
+    // Edit only the tail of README.md to verify hunk vs fullContext diff.
+    const multiReadme = Array.from({ length: 18 }, (_, i) => `Section ${i + 1}`).join("\n") + "\n";
+    writeFileSync(join(repoDir, "README.md"), multiReadme, "utf8");
+    git(repoDir, ["add", "README.md"]);
+    git(repoDir, ["commit", "-m", "docs: expand readme"]);
+    writeFileSync(join(repoDir, "README.md"), multiReadme.replace("Section 18", "Section 18 updated"), "utf8");
+
+    const hunkDiff = await getCompareFileDiff("f1", repoDir, {
+      baseRef: "HEAD",
       targetRef: "WORKTREE",
-      relPath: "src/app.ts"
+      relPath: "README.md"
     });
-    expect(appDiff.isBinary).toBe(false);
-    expect(appDiff.diff).toContain("+export const mode = 'idea';");
+    expect(hunkDiff.diff).not.toContain("Section 1\n");
+    expect(hunkDiff.diff).toContain("+Section 18 updated");
+
+    const fullDiff = await getCompareFileDiff("f1", repoDir, {
+      baseRef: "HEAD",
+      targetRef: "WORKTREE",
+      relPath: "README.md",
+      fullContext: true
+    });
+    expect(fullDiff.diff).toContain(" Section 1\n");
+    expect(fullDiff.diff).toContain(" Section 10\n");
+    expect(fullDiff.diff).toContain("+Section 18 updated");
 
     const notesDiff = await getCompareFileDiff("f1", repoDir, {
       baseRef: "origin/main",
@@ -232,12 +259,29 @@ describe("git-workstation backend", () => {
     expect(searchLog.commits[0]!.hash).toBe(prevHash);
   });
 
-  it("rejects option-injection ref names and escaping paths", async () => {
+  it("rejects option-injection ref names, escaping paths, and directory pathspecs", async () => {
     const { repoDir } = createRepoWithRemote();
+    writeFileSync(join(repoDir, "src/.env"), "API_KEY=super-secret-value\n", "utf8");
+    git(repoDir, ["add", "-f", "src/.env"]);
+    git(repoDir, ["commit", "-m", "chore: commit secret for boundary test"]);
+    const latestHash = git(repoDir, ["rev-parse", "HEAD"]);
+
     await expect(compareGitRefs("f1", repoDir, { baseRef: "--exec=evil" })).rejects.toThrow(/无效/);
     await expect(mergeGitBranch("f1", repoDir, { sourceRef: "--strategy=ours" })).rejects.toThrow(/无效/);
     await expect(
       getCompareFileDiff("f1", repoDir, { baseRef: "HEAD", relPath: "../outside.txt" })
     ).rejects.toThrow(/无效/);
+    await expect(
+      getCompareFileDiff("f1", repoDir, { baseRef: "HEAD~1", relPath: "." })
+    ).rejects.toThrow(/无效/);
+    await expect(
+      getCompareFileDiff("f1", repoDir, { baseRef: "HEAD~1", relPath: "src" })
+    ).rejects.toThrow(/单个文件/);
+    await expect(
+      getGitCommitFileDiff("f1", repoDir, { toHash: latestHash, relPath: "src" })
+    ).rejects.toThrow(/单个文件/);
+    await expect(
+      getGitCommitFileDiff("f1", repoDir, { toHash: latestHash, relPath: "src/.env" })
+    ).rejects.toThrow(/安全红线/);
   });
 });

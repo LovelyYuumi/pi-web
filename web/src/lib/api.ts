@@ -474,9 +474,11 @@ export function fetchProjectGit(projectId: string, folderId?: string): Promise<{
 export function fetchProjectGitDiff(
   projectId: string,
   folderId: string,
-  relPath: string
+  relPath: string,
+  options?: { full?: boolean }
 ): Promise<GitFileDiffResponse> {
   const params = new URLSearchParams({ folderId, relPath });
+  if (options?.full) params.set("full", "1");
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/diff?${params.toString()}`);
 }
 
@@ -559,24 +561,26 @@ export function abortProjectGitOp(
 
 export function compareProjectGitRefs(
   projectId: string,
-  params: { folderId?: string; base?: string; target?: string },
+  params: { folderId?: string; base?: string; target?: string; includeUntracked?: boolean },
   signal?: AbortSignal
 ): Promise<GitCompareFilesResponse> {
   const qs = new URLSearchParams();
   if (params.folderId) qs.set("folderId", params.folderId);
   if (params.base) qs.set("base", params.base);
   if (params.target) qs.set("target", params.target);
+  if (params.includeUntracked) qs.set("includeUntracked", "1");
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/compare?${qs.toString()}`, { signal });
 }
 
 export function fetchProjectGitCompareDiff(
   projectId: string,
-  params: { folderId?: string; base: string; target?: string; path: string },
+  params: { folderId?: string; base: string; target?: string; path: string; full?: boolean },
   signal?: AbortSignal
 ): Promise<GitCompareDiffResponse> {
   const qs = new URLSearchParams({ base: params.base, path: params.path });
   if (params.folderId) qs.set("folderId", params.folderId);
   if (params.target) qs.set("target", params.target);
+  if (params.full) qs.set("full", "1");
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/compare-diff?${qs.toString()}`, { signal });
 }
 
@@ -608,12 +612,13 @@ export function fetchProjectGitCommitFiles(
 
 export function fetchProjectGitCommitDiff(
   projectId: string,
-  params: { folderId?: string; from?: string; to: string; path: string },
+  params: { folderId?: string; from?: string; to: string; path: string; full?: boolean },
   signal?: AbortSignal
 ): Promise<GitCommitDiffResponse> {
   const qs = new URLSearchParams({ to: params.to, path: params.path });
   if (params.folderId) qs.set("folderId", params.folderId);
   if (params.from) qs.set("from", params.from);
+  if (params.full) qs.set("full", "1");
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/commit-diff?${qs.toString()}`, { signal });
 }
 
@@ -1069,26 +1074,28 @@ export function fetchTurnFileDiff(
   sessionKey: string,
   turnId: string,
   path: string,
-  hint?: { folderId?: string; relPath?: string }
+  hint?: { folderId?: string; relPath?: string; full?: boolean }
 ): Promise<TurnFileDiffResponse> {
   const query = new URLSearchParams({ path });
   if (hint?.folderId && hint?.relPath) {
     query.set("folderId", hint.folderId);
     query.set("relPath", hint.relPath);
   }
+  if (hint?.full) query.set("full", "1");
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/turns/${encodeURIComponent(turnId)}/diff?${query}`);
 }
 
 export function fetchSessionFileDiff(
   sessionKey: string,
   path: string,
-  hint?: { folderId?: string; relPath?: string }
+  hint?: { folderId?: string; relPath?: string; full?: boolean }
 ): Promise<TurnFileDiffResponse> {
   const query = new URLSearchParams({ path });
   if (hint?.folderId && hint?.relPath) {
     query.set("folderId", hint.folderId);
     query.set("relPath", hint.relPath);
   }
+  if (hint?.full) query.set("full", "1");
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/session-diff?${query}`);
 }
 
@@ -1301,6 +1308,10 @@ export function setImageModel(model: string): Promise<ImageGenerationSettings> {
 
 export function generatedImageUrl(sessionKey: string, path: string): string {
   return `/api/sessions/${encodeURIComponent(sessionKey)}/generated-image?path=${encodeURIComponent(path)}`;
+}
+
+export function workspaceImageUrl(sessionKey: string, path: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionKey)}/workspace-image?path=${encodeURIComponent(path)}`;
 }
 
 export function fetchProviders(refresh = false): Promise<{

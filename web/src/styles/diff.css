@@ -143,6 +143,7 @@
 }
 
 .wb-diff-line { grid-template-columns: repeat(2, var(--diff-number-width)) 2.5ch minmax(0, 1fr); }
+.wb-diff-line.is-single-gutter { grid-template-columns: var(--diff-number-width) 2.5ch minmax(0, 1fr); }
 
 .wb-diff-layer-block .wb-line-no {
   box-sizing: border-box;
@@ -153,6 +154,7 @@
 }
 
 .wb-diff-new-no,
+.wb-diff-line.is-single-gutter .wb-line-no,
 .wb-diff-split-cell .wb-line-no {
   border-inline-end: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
 }

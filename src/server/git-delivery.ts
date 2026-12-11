@@ -282,7 +282,8 @@ export async function generateAiCommitMessage(options: {
     piBin: options.piBin,
     cwd: ctx.repoRoot,
     agentDir: options.agentDirOverride,
-    extraArgs: ["--no-extensions", "--no-mcp", "--no-tools", "--no-session"]
+    extraArgs: ["--no-extensions", "--no-mcp", "--no-tools", "--no-session"],
+    ephemeralUsageSource: "commit"
   });
 
   try {

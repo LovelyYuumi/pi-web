@@ -18,7 +18,7 @@ import type {
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
-import { relativeMarkdownImagePath } from "../shared/markdown-image.js";
+import { normalizeWorkspaceImageRelPath, relativeMarkdownImagePath } from "../shared/markdown-image.js";
 import {
   isSensitiveAttachmentPath,
   MAX_TEXT_ATTACHMENT_BYTES,
@@ -76,7 +76,7 @@ import { isExternalEditorId, openDirectoryInEditor, openFileInEditor, resolveEdi
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
-import { readMarkdownImage } from "./markdown-image-preview.js";
+import { readMarkdownImage, readWorkspaceChatImage } from "./markdown-image-preview.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
@@ -2525,13 +2525,17 @@ export class PiWebHttpServer {
       const projectId = projectGitDiffMatch[1]!;
       const folderId = url.searchParams.get("folderId") || undefined;
       const relPath = url.searchParams.get("relPath") || "";
+      const fullContext = url.searchParams.get("full") === "1" || url.searchParams.get("full") === "true";
       const folderRec = this.options.runtimes.getProjectFolder(projectId, folderId);
       if (!folderRec) {
         sendJson(res, 404, { error: "未找到指定的项目或目录" });
         return;
       }
       try {
-        const diff = await getFolderGitDiff(folderRec.folder.folderId, folderRec.folder.path, relPath, { enforcePinnedRoot: true });
+        const diff = await getFolderGitDiff(folderRec.folder.folderId, folderRec.folder.path, relPath, {
+          enforcePinnedRoot: true,
+          fullContext
+        });
         sendJson(res, 200, diff);
       } catch (err) {
         if (err instanceof ForbiddenPathError) throw err;
@@ -2767,11 +2771,13 @@ export class PiWebHttpServer {
           sendJson(res, 400, { error: "folderId 与 relPath 必须同时提供" });
           return;
         }
+        const fullContext = url.searchParams.get("full") === "1" || url.searchParams.get("full") === "true";
         try {
           const diff = await runtime.getTurnFileDiff(
             turnId,
             rawPath,
-            folderId && relPath ? { folderId, relPath } : undefined
+            folderId && relPath ? { folderId, relPath } : undefined,
+            fullContext ? { fullContext: true } : undefined
           );
           if (!diff) {
             sendJson(res, 404, { error: "找不到该轮次的对应文件变更快照" });
@@ -2926,6 +2932,63 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "workspace-image" && method === "GET") {
+        const fetchSite = req.headers["sec-fetch-site"];
+        if (fetchSite === "cross-site" || fetchSite === "same-site") {
+          sendJson(res, 403, { error: "Workspace image access forbidden" });
+          return;
+        }
+        const imagePath = normalizeWorkspaceImageRelPath(url.searchParams.get("path") || "");
+        if (!imagePath) {
+          sendJson(res, 400, { error: "Invalid workspace image reference" });
+          return;
+        }
+        const candidates: Array<{ root: string; rel: string }> = [{ root: runtime.cwd, rel: imagePath }];
+        const seenRoots = new Set<string>([runtime.cwd]);
+        const project =
+          runtime.getEffectiveProject() ?? this.options.runtimes.getProject(runtime.projectId)?.project;
+        if (project) {
+          const slashIdx = imagePath.indexOf("/");
+          const firstSeg = slashIdx > 0 ? imagePath.slice(0, slashIdx) : "";
+          const tailRel = slashIdx > 0 ? imagePath.slice(slashIdx + 1) : "";
+          for (const folder of project.folders) {
+            if (!folder.path) continue;
+            if (firstSeg && tailRel && (folder.name === firstSeg || basename(folder.path) === firstSeg)) {
+              candidates.push({ root: folder.path, rel: tailRel });
+            }
+            if (!seenRoots.has(folder.path)) {
+              seenRoots.add(folder.path);
+              candidates.push({ root: folder.path, rel: imagePath });
+            }
+          }
+        }
+        let forbidden = false;
+        for (const candidate of candidates) {
+          try {
+            const image = await readWorkspaceChatImage(candidate.root, candidate.rel);
+            if (image) {
+              res.writeHead(200, {
+                "Content-Type": image.mime,
+                "Content-Length": String(image.bytes.length),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "no-store",
+                "Cross-Origin-Resource-Policy": "same-origin"
+              });
+              res.end(image.bytes);
+              return;
+            }
+          } catch (error) {
+            if (error instanceof ForbiddenPathError) {
+              forbidden = true;
+            }
+          }
+        }
+        sendJson(res, forbidden ? 403 : 404, {
+          error: forbidden ? "Workspace image access forbidden" : "Workspace image unavailable"
+        });
+        return;
+      }
+
       if (action === "session-diff" && method === "GET") {
         const rawPath = url.searchParams.get("path") || "";
         const folderId = url.searchParams.get("folderId") || undefined;
@@ -2938,10 +3001,12 @@ export class PiWebHttpServer {
           sendJson(res, 400, { error: "folderId 与 relPath 必须同时提供" });
           return;
         }
+        const fullContext = url.searchParams.get("full") === "1" || url.searchParams.get("full") === "true";
         try {
           const diff = await runtime.getSessionFileDiff(
             rawPath,
-            folderId && relPath ? { folderId, relPath } : undefined
+            folderId && relPath ? { folderId, relPath } : undefined,
+            fullContext ? { fullContext: true } : undefined
           );
           if (!diff) {
             sendJson(res, 404, { error: "找不到该会话的对应文件变更快照" });

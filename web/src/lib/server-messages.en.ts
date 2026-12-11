@@ -299,5 +299,9 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "Google AI Ultra 暂未开放剩余百分比查询接口，当前精确统计本机本月 Pi 用量（触达上限时自动显示重置倒计时）": "Google AI Ultra does not expose a remaining-quota endpoint yet; tracking local monthly Pi usage (shows reset countdown if limit is reached).",
   "已触达 Google AI Ultra 月度第三方应用额度上限，重置前可临时改用 Gemini API Key": "Monthly Google AI Ultra third-party allowance reached; switch to a Gemini API key until reset.",
   "月度共享额度": "Monthly shared allowance",
-  "已达本月上限": "Monthly limit reached"
+  "已达本月上限": "Monthly limit reached",
+  "子 Agent 执行超时（10 分钟）": "Subagent timed out (10 min).",
+  "子 Agent 长时间无响应（5 分钟无新活动）": "Subagent stalled (no activity for 5 min).",
+  "子 Agent 达到总时长上限（25 分钟）": "Subagent reached total time limit (25 min).",
+  "已取消该子 Agent 执行": "Subagent execution cancelled."
 };

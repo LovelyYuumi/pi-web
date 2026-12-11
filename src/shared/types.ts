@@ -481,6 +481,8 @@ export interface TurnFileDiffResponse {
   isBinary: boolean;
   tooLarge?: boolean;
   truncated?: boolean;
+  /** True when the diff comes from recorded edit hunks without full before/after snapshots. */
+  fullContextUnavailable?: boolean;
   diff: string;
   fingerprint?: string;
   added: number;
@@ -571,6 +573,10 @@ export interface SubagentRunSummary {
   startedAt: number;
   endedAt?: number;
   currentTool?: string;
+  lastTool?: string;
+  lastToolTarget?: string;
+  wrappingUp?: boolean;
+  timeoutMinutes?: number;
   toolCount: number;
   outputPreview?: string;
   errorMessage?: string;
@@ -590,6 +596,7 @@ export interface Turn {
   userMessage: {
     text: string;
     images?: ImageContent[];
+    invokedSkills?: string[];
     timestamp: number;
     kind?: "user" | "command" | "custom" | "compaction" | "branch_summary" | "goal_continue";
   };

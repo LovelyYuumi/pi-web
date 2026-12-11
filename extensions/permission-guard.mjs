@@ -627,7 +627,10 @@ export default function (pi) {
           return;
         }
 
-        const mapped = arg === "readonly" ? "read-only" : arg === "ask" ? "ask-risky" : normalizePermissionMode(arg);
+        const tokens = arg.split(/\s+/).filter(Boolean);
+        const silent = tokens.includes("--silent");
+        const modeToken = tokens.find((t) => t !== "--silent") ?? "";
+        const mapped = modeToken === "readonly" ? "read-only" : modeToken === "ask" ? "ask-risky" : normalizePermissionMode(modeToken);
         if (!mapped) {
           ctx?.ui?.notify?.("用法：/permission status | read-only | ask-risky | standard | clear-rules", "warning");
           return;
@@ -657,7 +660,10 @@ export default function (pi) {
           updatedAt: Date.now()
         });
         applyToolPolicy(ctx);
-        ctx?.ui?.notify?.(`已切换会话权限模式为：${baseMode}`, "info");
+        if (!silent) {
+          const modeLabel = baseMode === "read-only" ? "只读" : baseMode === "ask-risky" ? "敏感确认" : "完全放行";
+          ctx?.ui?.notify?.(`会话权限模式已切换为：${modeLabel}`, "info");
+        }
       }
     });
   }

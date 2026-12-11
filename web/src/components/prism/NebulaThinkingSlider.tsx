@@ -66,6 +66,50 @@ const TIER_SPECS: Record<EnergyTier, TierParticleSpec> = {
   5: { count: 48, speedMin: 1.5, speedMax: 3.1, sparkChance: 0.48, colors: ["#ffffff", "#fef08a", "#38bdf8", "#f0abfc", "#c084fc"], burstColor: "#fde68a" }
 };
 
+function resolveTierSpec(tier: EnergyTier): TierParticleSpec {
+  const base = TIER_SPECS[tier];
+  const palette = getVisualModeColors(tier);
+  return { ...base, ...palette };
+}
+
+function getVisualModeColors(tier: EnergyTier): { colors: readonly string[]; burstColor: string } {
+  const mode = typeof document !== "undefined" ? document.documentElement.dataset.visualMode : "prism";
+  if (mode === "forge") {
+    const forgeMap: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#78716c"], burstColor: "#a8a29e" },
+      1: { colors: ["#d97706", "#f59e0b", "#fef3c7"], burstColor: "#d97706" },
+      2: { colors: ["#f59e0b", "#fbbf24", "#fde68a"], burstColor: "#f59e0b" },
+      3: { colors: ["#fb923c", "#fbbf24", "#fde047", "#ffffff"], burstColor: "#fb923c" },
+      4: { colors: ["#ea580c", "#f59e0b", "#fde047", "#fffbeb"], burstColor: "#fde047" },
+      5: { colors: ["#ffffff", "#fef08a", "#fbbf24", "#fb923c", "#f97316"], burstColor: "#fef08a" }
+    };
+    return forgeMap[tier];
+  }
+  if (mode === "aurora") {
+    const auroraMap: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#64748b"], burstColor: "#94a3b8" },
+      1: { colors: ["#2dd4bf", "#34d399", "#ccfbf1"], burstColor: "#2dd4bf" },
+      2: { colors: ["#34d399", "#38bdf8", "#a7f3d0"], burstColor: "#34d399" },
+      3: { colors: ["#10b981", "#2dd4bf", "#38bdf8", "#ffffff"], burstColor: "#38bdf8" },
+      4: { colors: ["#34d399", "#67e8f9", "#38bdf8", "#ecfeff"], burstColor: "#67e8f9" },
+      5: { colors: ["#ffffff", "#a7f3d0", "#67e8f9", "#38bdf8", "#34d399"], burstColor: "#a7f3d0" }
+    };
+    return auroraMap[tier];
+  }
+  if (mode === "sakura") {
+    const sakuraMap: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#9d7c92"], burstColor: "#9d7c92" },
+      1: { colors: ["#f9a8d4", "#f472b6", "#fbcfe8"], burstColor: "#f472b6" },
+      2: { colors: ["#f472b6", "#ec4899", "#d8b4fe"], burstColor: "#ec4899" },
+      3: { colors: ["#db2777", "#f472b6", "#c084fc", "#ffffff"], burstColor: "#db2777" },
+      4: { colors: ["#be185d", "#ec4899", "#a855f7", "#38bdf8"], burstColor: "#a855f7" },
+      5: { colors: ["#ffffff", "#fbcfe8", "#ec4899", "#a855f7", "#38bdf8"], burstColor: "#ec4899" }
+    };
+    return sakuraMap[tier];
+  }
+  return { colors: TIER_SPECS[tier].colors, burstColor: TIER_SPECS[tier].burstColor };
+}
+
 interface EnergyParticle {
   x: number;
   y: number;
@@ -186,7 +230,7 @@ export function NebulaThinkingSlider({
     };
 
     const emitBurst = (burstTier: EnergyTier, burstPct: number) => {
-      const spec = TIER_SPECS[burstTier];
+      const spec = resolveTierSpec(burstTier);
       const cx = Math.max(14, Math.min(width - 14, (width * burstPct) / 100));
       const cy = height / 2;
       rings.push({
@@ -219,18 +263,18 @@ export function NebulaThinkingSlider({
     ro?.observe(track);
 
     const render = (now: number) => {
+      rafId = 0;
       if (reduced) {
-        rafId = 0;
         ctx.clearRect(0, 0, width, height);
         return;
       }
-      rafId = requestAnimationFrame(render);
       if (document.hidden) return;
+      rafId = requestAnimationFrame(render);
       if (now - lastFrame < 24) return; // ~40fps smooth cap
       lastFrame = now;
 
       const { tier: curTier, pct: curPct, dragging: isDragging } = stateRef.current;
-      const spec = TIER_SPECS[curTier];
+      const spec = resolveTierSpec(curTier);
       const fillW = Math.max(18, (width * curPct) / 100);
       const thumbX = Math.max(14, Math.min(width - 14, fillW));
       const cy = height / 2;
@@ -353,8 +397,21 @@ export function NebulaThinkingSlider({
         ctx.clearRect(0, 0, width, height);
         return;
       }
+      if (document.hidden) return;
       if (!rafId) rafId = requestAnimationFrame(render);
     };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        start();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const unsubscribeMotion = subscribeReducedMotion((nextReduced) => {
       reduced = nextReduced;
@@ -371,6 +428,7 @@ export function NebulaThinkingSlider({
 
     start();
     return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       unsubscribeMotion();
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();

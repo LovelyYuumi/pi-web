@@ -305,10 +305,100 @@ export function skillCommand(text: string): { name: string; argumentsStart: numb
   return match ? { name: match[1]!, argumentsStart: match[0].length } : undefined;
 }
 
-/** Match one advertised Skill outside code spans and paths. Other leading slash commands keep their own arguments. */
-export function findSkillInvocation(text: string, accepts: (name: string, atEnd: boolean) => boolean) {
-  if (/^\s*\/(?!skill:)\S/.test(text)) return;
+/** Match one or more leading `/skill:<name>` tokens in order (deduplicated). */
+export function leadingSkillCommands(text: string): { names: string[]; argumentsStart: number } | undefined {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let pos = 0;
+  while (pos < text.length) {
+    const rest = text.slice(pos);
+    const match = /^\/skill:([^\s<>]+)(?:\s+|$)/.exec(rest);
+    if (!match) break;
+    const name = match[1]!;
+    if (!seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+    pos += match[0].length;
+  }
+  return names.length > 0 ? { names, argumentsStart: pos } : undefined;
+}
+
+const KNOWN_SKILL_COMBINABLE_PREFIX_RE =
+  /^\s*\/(?:plan|review|goal|grill-me|team|agent|export|generate-image)(?=\s|$)/i;
+const LEADING_SKILL_TOKEN_RE = /^\/skill:([A-Za-z0-9_.-]+)(?=$|[\s,;!?，。；！？、）)\]】])/;
+
+/**
+ * Extracts `/skill:<name>` invocations for server-side prompt dispatch:
+ * - When a prompt carries a leading combinable workflow command (`/plan`, `/review`, `/goal`,
+ *   `/grill-me`, `/team`, `/agent`, `/export`, `/generate-image`), ONLY consecutive `/skill:<name>`
+ *   tokens immediately before and/or after the workflow command are extracted so flags and task
+ *   prose (e.g. `/review --base main document that /skill:draft is deprecated`) are never mutated.
+ * - For ordinary non-slash prompts, inline `/skill:<name>` mentions outside code spans and paths
+ *   remain supported and hoisted cleanly.
+ * - For non-combinable leading slash commands (e.g. `/fast`), returns empty.
+ */
+export function extractLeadingPromptSkills(
+  text: string,
+  accepts: (name: string, atEnd: boolean) => boolean
+): { names: string[]; tokens: Array<{ name: string; start: number; end: number }> } {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  const tokens: Array<{ name: string; start: number; end: number }> = [];
+
+  let pos = 0;
+  const skipWs = () => {
+    while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+  };
+  const consumeSkills = () => {
+    while (pos < text.length) {
+      skipWs();
+      const match = LEADING_SKILL_TOKEN_RE.exec(text.slice(pos));
+      if (!match) break;
+      const token = match[0]!;
+      const name = match[1]!;
+      const start = pos;
+      const end = start + token.length;
+      if (!accepts(name, end === text.length)) break;
+      tokens.push({ name, start, end });
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
+      pos = end;
+    }
+  };
+
+  consumeSkills();
+  skipWs();
+  const wfMatch = KNOWN_SKILL_COMBINABLE_PREFIX_RE.exec(text.slice(pos));
+  if (wfMatch) {
+    pos += wfMatch[0]!.length;
+    consumeSkills();
+    return { names, tokens };
+  }
+  if (/^\s*\/(?!skill:)\S/.test(text)) {
+    return { names: [], tokens: [] };
+  }
+  return extractSkillInvocations(text, accepts);
+}
+
+/**
+ * Match all advertised `/skill:<name>` tokens outside code spans and paths.
+ * Returns BOTH deduplicated `names` (in order of first appearance) AND every matched span
+ * in `tokens` (including duplicates) so callers removing tokens leave zero stray repeats behind.
+ */
+export function extractSkillInvocations(
+  text: string,
+  accepts: (name: string, atEnd: boolean) => boolean
+): { names: string[]; tokens: Array<{ name: string; start: number; end: number }> } {
+  if (/^\s*\/(?!skill:)\S/.test(text) && !KNOWN_SKILL_COMBINABLE_PREFIX_RE.test(text)) {
+    return { names: [], tokens: [] };
+  }
   let codeDelimiter = "";
+  const seen = new Set<string>();
+  const names: string[] = [];
+  const tokens: Array<{ name: string; start: number; end: number }> = [];
   for (const match of text.matchAll(/`+|^ {0,3}~{3,}|\/skill:([A-Za-z0-9_.-]+)(?=$|[\s,;!?，。；！？、）)\]】])/gm)) {
     const [token, name] = match;
     const start = match.index;
@@ -316,10 +406,44 @@ export function findSkillInvocation(text: string, accepts: (name: string, atEnd:
     if (!name) {
       if (!codeDelimiter) codeDelimiter = token.trimStart();
       else if (codeDelimiter === token.trimStart()) codeDelimiter = "";
-    } else if (!codeDelimiter && !/[A-Za-z0-9._~:/\\-]/.test(text[start - 1] ?? "") && accepts(name, end === text.length)) {
-      return { name, start, end };
+    } else if (
+      !codeDelimiter &&
+      !/[A-Za-z0-9._~:/\\-]/.test(text[start - 1] ?? "") &&
+      accepts(name, end === text.length)
+    ) {
+      tokens.push({ name, start, end });
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
     }
   }
+  return { names, tokens };
+}
+
+/**
+ * Match all advertised `/skill:<name>` tokens outside code spans and paths (deduplicated in order).
+ * Allows combining skills with Pi Studio workflow commands (`/plan`, `/review`, `/goal`, `/grill-me`, `/team`, etc.).
+ */
+export function findAllSkillInvocations(
+  text: string,
+  accepts: (name: string, atEnd: boolean) => boolean
+): Array<{ name: string; start: number; end: number }> {
+  const { tokens } = extractSkillInvocations(text, accepts);
+  const seen = new Set<string>();
+  const unique: Array<{ name: string; start: number; end: number }> = [];
+  for (const tok of tokens) {
+    if (!seen.has(tok.name)) {
+      seen.add(tok.name);
+      unique.push(tok);
+    }
+  }
+  return unique;
+}
+
+/** Match one advertised Skill outside code spans and paths. Other leading slash commands keep their own arguments. */
+export function findSkillInvocation(text: string, accepts: (name: string, atEnd: boolean) => boolean) {
+  return findAllSkillInvocations(text, accepts)[0];
 }
 
 export function removePromptToken(text: string, token: { start: number; end: number }) {
@@ -329,11 +453,34 @@ export function removePromptToken(text: string, token: { start: number; end: num
   return { body: before + remainder, caret: before.length };
 }
 
+export function removePromptTokens(
+  text: string,
+  tokens: ReadonlyArray<{ start: number; end: number }>
+): string {
+  if (tokens.length === 0) return text;
+  const sorted = [...tokens].sort((a, b) => b.start - a.start);
+  let cur = text;
+  for (const tok of sorted) {
+    cur = removePromptToken(cur, tok).body;
+  }
+  return cur;
+}
+
 /** Pi persists an expanded skill wrapper and appends the original arguments after a blank line. */
 export function compactSkillPrompt(text: string): string {
   if (!text.startsWith("<skill name=")) return text;
-  const match = /^<skill name="([^"\s<>]+)" location="[^"\r\n]+">\r?\nReferences are relative to [^\r\n]+\.\r?\n\r?\n[\s\S]*?\r?\n<\/skill>(?:\r?\n\r?\n([\s\S]+))?$/.exec(text);
-  if (!match) return text;
-  const args = match[2]?.trim();
-  return `/skill:${match[1]}${args ? ` ${args}` : ""}`;
+  const blockRe =
+    /^<skill name="([^"\s<>]+)" location="[^"\r\n]+">\r?\nReferences are relative to [^\r\n]+\.\r?\n\r?\n[\s\S]*?\r?\n<\/skill>(?:\r?\n\r?\n)?/;
+  const names: string[] = [];
+  let rest = text;
+  while (rest.startsWith("<skill name=")) {
+    const match = blockRe.exec(rest);
+    if (!match) break;
+    names.push(match[1]!);
+    rest = rest.slice(match[0].length);
+  }
+  if (names.length === 0) return text;
+  const args = rest.trim();
+  const prefix = names.map((n) => `/skill:${n}`).join(" ");
+  return args ? `${prefix} ${args}` : prefix;
 }

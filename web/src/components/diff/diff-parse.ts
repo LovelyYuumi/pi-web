@@ -173,3 +173,52 @@ export function buildSplitRows(lines: readonly ParsedDiffLine[]): DiffSplitRow[]
 
   return out;
 }
+
+/**
+ * Detects whether a parsed diff represents a purely added or purely deleted file.
+ * Pure additions/deletions have no before/after counterpart to compare side-by-side,
+ * so the viewer automatically renders them in clean single-pane mode without overwriting
+ * the user's Split Diff preference for modified files.
+ */
+export function detectSingleSidedDiff(
+  layers: ReadonlyArray<{ layer?: string; lines: readonly ParsedDiffLine[]; changes: readonly DiffChangeBlock[] }>
+): "added" | "deleted" | null {
+  if (layers.length === 0) return null;
+  let allAdded = true;
+  let allDeleted = true;
+  let hasAnyContent = false;
+
+  for (const item of layers) {
+    if (item.changes.length === 0) continue;
+    hasAnyContent = true;
+    const metaAdded =
+      item.layer === "git-untracked" ||
+      item.lines.some((l) => l.cls === "diff-meta" && (l.text === "--- /dev/null" || l.text.startsWith("new file mode ")));
+    const metaDeleted = item.lines.some(
+      (l) => l.cls === "diff-meta" && (l.text === "+++ /dev/null" || l.text.startsWith("deleted file mode "))
+    );
+    let adds = 0;
+    let dels = 0;
+    let ctx = 0;
+    let allOldZeroOrigin = true;
+    let allNewZeroOrigin = true;
+    for (const ch of item.changes) {
+      if (!ch.hunk || ch.hunk.old.start !== 0 || ch.hunk.old.count !== 0) allOldZeroOrigin = false;
+      if (!ch.hunk || ch.hunk.new.start !== 0 || ch.hunk.new.count !== 0) allNewZeroOrigin = false;
+      for (const row of ch.lines) {
+        if (row.cls === "diff-add") adds++;
+        else if (row.cls === "diff-del") dels++;
+        else if (row.cls === "diff-ctx") ctx++;
+      }
+    }
+    const isAdded = metaAdded || (allOldZeroOrigin && adds > 0 && dels === 0 && ctx === 0);
+    const isDeleted = metaDeleted || (allNewZeroOrigin && dels > 0 && adds === 0 && ctx === 0);
+    if (!isAdded || isDeleted) allAdded = false;
+    if (!isDeleted || isAdded) allDeleted = false;
+  }
+
+  if (!hasAnyContent) return null;
+  if (allAdded) return "added";
+  if (allDeleted) return "deleted";
+  return null;
+}

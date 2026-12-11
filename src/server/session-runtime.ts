@@ -39,6 +39,7 @@ import {
 } from "../../extensions/handoff.mjs";
 import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
+import { STAGE_SKILLS_COMMAND } from "../../extensions/multi-skill.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { supportsAcpSessionApproval, supportsPiToolGuard } from "../shared/provider-capabilities.js";
 import { SubagentManager } from "./subagent-manager.js";
@@ -52,7 +53,7 @@ import {
   GRILL_ME_COMMAND,
   GRILL_ME_IMAGE_PREFIX,
   IMAGE_COMMAND,
-  findSkillInvocation,
+  extractLeadingPromptSkills,
   grillMeCommandPrompt,
   imageCommandPrompt,
   parseExportInvocation,
@@ -61,7 +62,7 @@ import {
   reviewCommandPrompt,
   parseAgentInvocation,
   teamCommandPrompt,
-  removePromptToken
+  removePromptTokens
 } from "../shared/prompt-invocations.js";
 import { writeAtomicSecure } from "./state-files.js";
 import {
@@ -168,6 +169,7 @@ const contextWindowPolicyExtension = fileURLToPath(new URL("../../extensions/con
 const contextInspectExtension = fileURLToPath(new URL("../../extensions/context-inspect.mjs", import.meta.url));
 const handoffExtension = fileURLToPath(new URL("../../extensions/handoff.mjs", import.meta.url));
 const memoryExtension = fileURLToPath(new URL("../../extensions/memory.mjs", import.meta.url));
+const multiSkillExtension = fileURLToPath(new URL("../../extensions/multi-skill.mjs", import.meta.url));
 
 function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
   return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
@@ -202,6 +204,13 @@ function treeTargetWithReplyTiming(id: string, entries: Array<Record<string, unk
   }
   return id;
 }
+class WorkflowSteerNotAllowedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkflowSteerNotAllowedError";
+  }
+}
+
 interface PromptRequest {
   message: string;
   images?: ImageContent[];
@@ -302,6 +311,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private processPermissionMode: SessionPermissionMode;
   private draftPermissionOverride?: SessionPermissionMode;
   private defaultPermissionSync?: Promise<unknown>;
+  private pendingDefaultPermissionSync?: SessionPermissionMode;
+  private hasAcceptedFirstTurn = false;
   private autoTitleAttempted = false;
   private manualSessionNameSet = false;
   private autoTitleController: AbortController | null = null;
@@ -342,6 +353,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.subagents = new SubagentManager();
     this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
+    this.hasAcceptedFirstTurn = Boolean(options.sessionFile);
     this.options = options;
     this.defaultPermissionMode = readDefaultPermissionMode(options.agentDir);
     this.processPermissionMode = this.defaultPermissionMode;
@@ -563,6 +575,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         handoffExtension,
         "--extension",
         memoryExtension,
+        "--extension",
+        multiSkillExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
       ],
       extraEnv: {
@@ -646,6 +660,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
             c.name !== "cancel-image" &&
             c.name !== TREE_NAV_COMMAND &&
             c.name !== CONTEXT_INSPECT_COMMAND &&
+            c.name !== STAGE_SKILLS_COMMAND &&
             c.name !== HANDOFF_COMMAND
         )
         .map((c) => ({
@@ -1198,7 +1213,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   async getSessionFileDiff(
     rawPath: string,
-    hint?: { folderId?: string; relPath?: string }
+    hint?: { folderId?: string; relPath?: string },
+    options?: { fullContext?: boolean }
   ): Promise<TurnFileDiffResponse | null> {
     if (this.pendingFileFinalize) {
       await this.pendingFileFinalize;
@@ -1213,7 +1229,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
     }
 
-    const live = await this.turnFiles.getSessionFileDiff(orderedIds, rawPath, hint);
+    const live = await this.turnFiles.getSessionFileDiff(orderedIds, rawPath, hint, options);
     if (live) {
       const hasHistoricalBeforeLive = turns.some((turn) => {
         if (turn.fileChanges !== undefined) return false;
@@ -1242,7 +1258,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         return resolved?.canonicalKey === target.canonicalKey;
       });
       if (hasMatch) {
-        return this.getTurnFileDiff(turn.id, rawPath, hint);
+        return this.getTurnFileDiff(turn.id, rawPath, hint, options);
       }
     }
     return null;
@@ -1251,7 +1267,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async getTurnFileDiff(
     turnId: string,
     rawPath: string,
-    hint?: { folderId?: string; relPath?: string }
+    hint?: { folderId?: string; relPath?: string },
+    options?: { fullContext?: boolean }
   ): Promise<TurnFileDiffResponse | null> {
     if (this.pendingFileFinalize) {
       await this.pendingFileFinalize;
@@ -1264,7 +1281,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new ForbiddenPathError("拒绝访问：禁止查看认证凭据文件 auth.json / mcp-auth.json 差异");
     }
 
-    const live = await this.turnFiles.getTurnFileDiff(turnId, rawPath, hint);
+    const live = await this.turnFiles.getTurnFileDiff(turnId, rawPath, hint, options);
     if (live) return live;
 
     // Fallback for historical JSONL turns loaded without in-memory pre-snapshots.
@@ -1342,6 +1359,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           ? "文件体积或变更规模超过单文件 Diff 上限（512 KB / 10,000 行），已跳过文本预览。"
           : "会话记录中没有可用的历史差异，仅展示变更摘要。";
 
+    const fullContextUnavailable = safeEditDiffs.length > 0;
     return {
       turnId,
       path: target.displayPath,
@@ -1353,6 +1371,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       isBinary: false,
       tooLarge,
       truncated,
+      ...(fullContextUnavailable ? { fullContextUnavailable: true } : {}),
       diff,
       added,
       removed,
@@ -1462,6 +1481,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const type = typeof event.type === "string" ? event.type : "";
 
     if (type === "agent_start") {
+      this.hasAcceptedFirstTurn = true;
       this.runEpoch++;
       this.isStreaming = true;
       this.isRetrying = false;
@@ -2259,75 +2279,92 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
-  private async executeSendPrompt(params: PromptRequest, steerRun?: number): Promise<{ disposition: string }> {
+  private async executeSendPrompt(
+    params: PromptRequest,
+    steerRun?: number,
+    fromFollowUpQueue = false
+  ): Promise<{ disposition: string }> {
     if (this.pendingConfigReload && this.processState === "ready" && !this.isBusy && !this.startPromise && !this.stopPromise) {
       await this.reloadForConfigChange({ allowDuringInFlight: true });
     }
     await this.ensureStarted();
     const rpc = this.rpc!;
-    // ACP dispatch must see the updated guard status if an inherited default is changing.
-    if (this.defaultPermissionSync) await this.defaultPermissionSync;
-    const description = imageCommandPrompt(params.message);
-    const body = description ?? params.message;
-    const skill = findSkillInvocation(body, (name) => this.commands.some((command) =>
-      command.source === "skill" && command.name === `skill:${name}`));
-    const imageCommand = description !== undefined && !skill;
-    const grillMeDesc = !skill && !imageCommand ? grillMeCommandPrompt(params.message) : undefined;
+    // ACP dispatch and prompts must never proceed under stale permissions if a default sync failed
+    // or a stricter default arrived while the draft session has not yet accepted a real first turn.
+    const isDraftBeforeFirstTurn = !this.options.sessionFile && !this.hasAcceptedFirstTurn;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (this.defaultPermissionSync) await this.defaultPermissionSync.catch(() => {});
+      const targetMode = this.pendingDefaultPermissionSync;
+      if (!isDraftBeforeFirstTurn || !targetMode) break;
+      await this.runDefaultPermissionSync(targetMode).catch(() => {});
+      if (!this.pendingDefaultPermissionSync) break;
+    }
+    const { names: skillNames, tokens: skillTokens } = extractLeadingPromptSkills(params.message, (name) =>
+      this.commands.some((command) => command.source === "skill" && command.name === `skill:${name}`)
+    );
+    const hasSkills = skillNames.length > 0;
+    const cleanCommandText = hasSkills ? removePromptTokens(params.message, skillTokens).trim() : params.message;
+    const description = imageCommandPrompt(cleanCommandText);
+    const imageCommand = description !== undefined && !hasSkills;
+    const grillMeDesc = !imageCommand ? grillMeCommandPrompt(cleanCommandText) : undefined;
     const grillMeCommand = grillMeDesc !== undefined;
-    const goalInvocation = !skill && !imageCommand && !grillMeCommand ? parseGoalInvocation(params.message) : undefined;
+    const goalInvocation = !imageCommand && !grillMeCommand ? parseGoalInvocation(cleanCommandText) : undefined;
     const goalStartCommand = Boolean(goalInvocation && goalInvocation.action === "start" && goalInvocation.objective);
     const planInvocation =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation
-        ? parsePlanInvocation(params.message)
+      !imageCommand && !grillMeCommand && !goalInvocation
+        ? parsePlanInvocation(cleanCommandText)
         : undefined;
     const planStartCommand = Boolean(planInvocation && planInvocation.action === "start");
     const reviewPrompt =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation
-        ? reviewCommandPrompt(params.message)
+      !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation
+        ? reviewCommandPrompt(cleanCommandText)
         : undefined;
     const reviewCommandTrigger = reviewPrompt !== undefined;
-    const exportInvocation = !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger
-      ? parseExportInvocation(params.message)
+    const exportInvocation = !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger
+      ? parseExportInvocation(cleanCommandText)
       : undefined;
     const exportHandoffCommand = Boolean(exportInvocation && !exportInvocation.raw);
     const agentInvocation =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation
-        ? parseAgentInvocation(params.message)
+      !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation
+        ? parseAgentInvocation(cleanCommandText)
         : undefined;
     const agentCommandTrigger = Boolean(agentInvocation && agentInvocation.role && agentInvocation.task);
     const teamPrompt =
-      !skill && !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation && !agentInvocation
-        ? teamCommandPrompt(params.message)
+      !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation && !reviewCommandTrigger && !exportInvocation && !agentInvocation
+        ? teamCommandPrompt(cleanCommandText)
         : undefined;
     const teamCommandTrigger = Boolean(teamPrompt);
+    const hasWorkflowCmd =
+      grillMeCommand || Boolean(goalInvocation) || Boolean(planInvocation) || reviewCommandTrigger || Boolean(exportInvocation) || Boolean(agentInvocation) || teamCommandTrigger;
     const isExtensionLlmTrigger =
       imageCommand || grillMeCommand || goalStartCommand || planStartCommand || reviewCommandTrigger || exportHandoffCommand || agentCommandTrigger || teamCommandTrigger;
-    let msg = params.message;
+    let msg = hasWorkflowCmd ? cleanCommandText : params.message;
     let displayMsg = params.message;
-    if (skill) {
-      const args = removePromptToken(body, skill).body.trim();
+    if (hasSkills && !hasWorkflowCmd) {
+      const args = description ?? cleanCommandText;
       if (description !== undefined && !args) throw new Error("图片描述须为 1–4000 个字符。");
       const skillArgs = description === undefined ? args : `${IMAGE_COMMAND} ${args}`;
-      msg = `/skill:${skill.name}${skillArgs ? ` ${skillArgs}` : ""}`;
+      const skillPrefix = skillNames.map((name) => `/skill:${name}`).join(" ");
+      msg = `${skillPrefix}${skillArgs ? ` ${skillArgs}` : ""}`;
       displayMsg = msg;
     } else if (imageCommand) {
       msg = description ? `${IMAGE_COMMAND} ${description}` : IMAGE_COMMAND;
       displayMsg = msg;
     } else if (grillMeCommand) {
-      displayMsg = grillMeDesc ? `${GRILL_ME_COMMAND} ${grillMeDesc}` : GRILL_ME_COMMAND;
+      displayMsg = hasSkills
+        ? params.message.trim()
+        : grillMeDesc
+          ? `${GRILL_ME_COMMAND} ${grillMeDesc}`
+          : GRILL_ME_COMMAND;
       msg = params.images?.length
         ? `${GRILL_ME_IMAGE_PREFIX}${grillMeDesc ? ` ${grillMeDesc}` : ""}`
-        : displayMsg;
+        : grillMeDesc
+          ? `${GRILL_ME_COMMAND} ${grillMeDesc}`
+          : GRILL_ME_COMMAND;
     }
     const isSlash =
-      !skill &&
-      !grillMeCommand &&
-      !goalStartCommand &&
-      !planStartCommand &&
-      !reviewCommandTrigger &&
-      !exportHandoffCommand &&
-      !agentCommandTrigger &&
-      !teamCommandTrigger &&
+      (!hasSkills || hasWorkflowCmd) &&
+      !isExtensionLlmTrigger &&
       msg.trim().startsWith("/");
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
       throw new Error("请等当前图片生成结束。");
@@ -2348,9 +2385,30 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       );
     }
     const isPlanExitOrStatus = planInvocation?.action === "stop" || planInvocation?.action === "status";
-    const isPermissionReleaseOrStatus = /^\/permission(?:\s+(?:status|standard|clear-rules))?(?=\s|$)/i.test(
-      msg.trim()
-    );
+    const trimmedPermissionCmd = msg.trim();
+    // Match ONLY ASCII spaces (never tabs/newlines) so Pi's space-delimited command parser
+    // can never interpret a crafted `/permission\tstatus` line as an LLM prompt bypassing the gate.
+    const isPermissionReleaseOrStatus =
+      /^\/permission(?: +(?:status|standard|clear-rules|ask-risky|read-only))?$/i.test(trimmedPermissionCmd);
+    if (isPermissionReleaseOrStatus) {
+      msg = trimmedPermissionCmd.replace(/ +/g, " ");
+    }
+    const verifyDraftDefaultPermissionSync = async () => {
+      if (!isDraftBeforeFirstTurn || isPermissionReleaseOrStatus) return;
+      if (this.defaultPermissionSync) await this.defaultPermissionSync.catch(() => {});
+      if (this.pendingDefaultPermissionSync) {
+        await this.runDefaultPermissionSync(this.pendingDefaultPermissionSync).catch(() => {});
+      }
+      const reportedPerm = this.getReportedPermissionState();
+      if (
+        reportedPerm?.explicitMode === false &&
+        !reportedPerm.forced &&
+        reportedPerm.baseMode !== this.defaultPermissionMode
+      ) {
+        throw new Error("会话默认权限同步失败，已阻止发送以避免按旧权限执行；请重试或手动切换权限模式。");
+      }
+    };
+    await verifyDraftDefaultPermissionSync();
     if (
       !isPlanExitOrStatus &&
       !isPermissionReleaseOrStatus &&
@@ -2377,7 +2435,31 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const goalModeActive = Boolean(this.extensionStatuses[GOAL_STATUS_KEY]);
+    // Workflow LLM commands (/plan, /review, /goal, /grill-me, /agent, /team, /export) rely on
+    // a fresh `before_agent_start` (bound skills, reload badges, read-only locks). Pi's native
+    // in-loop followUp/steer consumes prompts without firing `before_agent_start`, so always
+    // route busy-session workflows through Pi Studio's post-settle queue instead.
+    if (hasWorkflowCmd && isExtensionLlmTrigger) {
+      if (steerRun !== undefined || (params.streamingBehavior === "steer" && this.isStreaming)) {
+        throw new WorkflowSteerNotAllowedError("工作流命令不支持中途插队，请等待当前任务结束后自动执行或先停止当前任务。");
+      }
+      if (
+        !fromFollowUpQueue &&
+        params.streamingBehavior !== "interrupt" &&
+        (this.isStreaming || this.followUpDelivery || this.followUps.size > 0)
+      ) {
+        if (goalModeActive) {
+          throw new Error("当前正在运行 /goal 目标模式，请先等待结束或停止目标模式后再运行工作流命令。");
+        }
+        this.followUps.set(crypto.randomUUID(), { message: params.message, images: params.images });
+        this.rememberPrompt(params.clientRequestId, "queued");
+        this.broadcastQueue();
+        this.dispatchNextFollowUp();
+        return { disposition: "queued" };
+      }
+    }
     if (params.promotableFollowUp && !isSlash && !goalModeActive && params.streamingBehavior !== "steer" && params.streamingBehavior !== "interrupt"
+      && !fromFollowUpQueue
       && (this.isStreaming || this.followUpDelivery || this.followUps.size > 0)) {
       this.followUps.set(crypto.randomUUID(), { message: params.message, images: params.images });
       this.rememberPrompt(params.clientRequestId, "queued");
@@ -2462,7 +2544,29 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
     }
 
+    const shouldStageWorkflowSkills = hasSkills && hasWorkflowCmd && isExtensionLlmTrigger;
+    const directGrillMeWithImages = grillMeCommand && Boolean(params.images?.length);
+    const stageId = shouldStageWorkflowSkills ? crypto.randomUUID() : undefined;
+    let stagedWorkflowSkills = false;
+    let sendFailed = false;
     try {
+      // Re-verify default permission sync after any async pre-flight work (get_state, review bundle, interrupt)
+      // in case a stricter global default arrived while this first prompt was preparing to dispatch.
+      await verifyDraftDefaultPermissionSync();
+
+      if (shouldStageWorkflowSkills && stageId) {
+        const stagePayload = directGrillMeWithImages
+          ? { action: "bind", id: stageId, prompt: msg, skills: skillNames }
+          : { action: "stage", id: stageId, skills: skillNames };
+        await rpc.sendCommand({
+          type: "prompt",
+          message: `/${STAGE_SKILLS_COMMAND} ${JSON.stringify(stagePayload)}`
+        });
+        stagedWorkflowSkills = true;
+        // Re-verify once more after skill-staging RPC so a stricter default arriving during staging
+        // blocks dispatch (and the finally block cancels the staged skills).
+        await verifyDraftDefaultPermissionSync();
+      }
       const data = await rpc.sendCommand<{ disposition: "started" | "queued" | "handled" }>({
         type: steerRun === undefined ? "prompt" : "steer",
         message: msg,
@@ -2471,6 +2575,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
 
       const disposition = data?.disposition || "started";
+      if (!isSlash || isExtensionLlmTrigger) {
+        if (disposition !== "handled" || isExtensionLlmTrigger) {
+          this.hasAcceptedFirstTurn = true;
+        }
+      }
       this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
       if (disposition === "handled" && !isExtensionLlmTrigger && !exportInvocation?.raw) {
@@ -2493,6 +2602,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
       return { disposition };
     } catch (err) {
+      sendFailed = true;
       if (reviewBundleFile) {
         try { unlinkSync(reviewBundleFile); } catch {}
       }
@@ -2516,6 +2626,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         }
       }
       throw err;
+    } finally {
+      // Disarm any unclaimed pending stage (e.g. rejected `/review --base` returning `handled`
+      // without calling `sendUserMessage`). Accepted workflows already moved their stage into
+      // `boundQueue` synchronously via `bindWorkflowSkills`, so `cancel` is a no-op unless send failed.
+      if (stagedWorkflowSkills && stageId) {
+        const cancelPayload = { action: "cancel", id: stageId, ...(sendFailed ? { cancelBound: true } : {}) };
+        void rpc.sendCommand({
+          type: "prompt",
+          message: `/${STAGE_SKILLS_COMMAND} ${JSON.stringify(cancelPayload)}`
+        }).catch(() => {});
+      }
     }
   }
 
@@ -2620,14 +2741,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const prompt = this.followUps.get(id);
     if (!prompt) throw new Error("该追问已离开队列。");
     if (this.followUpDelivery || this.aborting) throw new Error("正在处理队列，请稍后重试。");
-    const delivery = this.executeSendPrompt(prompt, steerRun);
+    const delivery = this.executeSendPrompt(prompt, steerRun, true);
     this.followUpDelivery = delivery;
     this.deliveringFollowUpId = id;
     try {
       await delivery;
       this.followUps.delete(id);
     } catch (error) {
-      if (!this.aborting && !(error instanceof SteeringWindowClosed)) prompt.failed = true;
+      if (!this.aborting && !(error instanceof SteeringWindowClosed) && !(error instanceof WorkflowSteerNotAllowedError)) {
+        prompt.failed = true;
+      }
       throw error;
     } finally {
       this.followUpDelivery = null;
@@ -2837,7 +2960,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private handleSubagentDispatchRequest(
     reqId: string | undefined,
-    tasks: Array<{ role: string; task: string; model?: string; thinking?: string }>
+    tasks: Array<{ role: string; task: string; model?: string; thinking?: string; timeoutMinutes?: number }>
   ): void {
     if (!reqId) return;
     if (this.aborting || this.disposed || this.startPromise || this.stopPromise || this.subagentCleanup || !this.rpc?.isAlive || this.processState !== "ready") {
@@ -2864,7 +2987,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           role: t.role,
           task: t.task,
           ...(t.model ? { model: t.model } : {}),
-          ...(t.thinking ? { thinking: t.thinking as ThinkingLevel } : {})
+          ...(t.thinking ? { thinking: t.thinking as ThinkingLevel } : {}),
+          ...(t.timeoutMinutes !== undefined ? { timeoutMinutes: t.timeoutMinutes } : {})
         })),
         onUpdate: (summary) => {
           this.aggregator.upsertSubagentRun(activeTurnId, summary);
@@ -3004,8 +3128,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   getPermissionState(): SessionPermissionState {
     const defaultMode = this.defaultPermissionMode;
     const parsed = this.getReportedPermissionState();
-    // The displayed default can change without a matching change in the running guard.
-    const baseMode = this.processPermissionMode;
+    // If an unused draft has a pending/failed stricter default permission sync, treat the stricter
+    // mode as effective so ACP approval checks and tool-guard gates stay safely closed.
+    const restrictiveness = (m: SessionPermissionMode): number =>
+      m === "read-only" ? 2 : m === "ask-risky" ? 1 : 0;
+    let baseMode = this.processPermissionMode;
+    if (
+      this.pendingDefaultPermissionSync &&
+      !this.options.sessionFile &&
+      !this.aggregator.hasTurns &&
+      parsed?.explicitMode === false &&
+      restrictiveness(this.pendingDefaultPermissionSync) > restrictiveness(baseMode)
+    ) {
+      baseMode = this.pendingDefaultPermissionSync;
+    }
     const locks = Array.isArray(parsed?.locks)
       ? parsed.locks.filter((item): item is string => typeof item === "string")
       : [];
@@ -3018,28 +3154,60 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return { baseMode, defaultMode, effectiveReadOnly, locks, forced, sessionRuleCount };
   }
 
-  async syncDefaultPermissionMode(mode: SessionPermissionMode): Promise<void> {
-    this.defaultPermissionMode = mode;
-    if (this.processState === "stopped" || this.processState === "reclaimed") return;
+  private async runDefaultPermissionSync(mode: SessionPermissionMode): Promise<void> {
     const rpc = this.rpc;
     const status = this.getReportedPermissionState();
     if (
-      !this.isUnusedDraft || !this.canMoveSession || this.processState !== "ready" || !rpc?.isAlive ||
+      this.processState !== "ready" || !rpc?.isAlive ||
       status?.explicitMode !== false || status.forced || status.baseMode === mode ||
       !this.commands.some((command) => command.name === PERMISSION_COMMAND && command.source === "extension")
     ) {
+      if (status?.explicitMode !== false || status?.forced || status?.baseMode === mode) {
+        this.pendingDefaultPermissionSync = undefined;
+      }
       this.broadcastSnapshot();
       return;
     }
+    this.pendingDefaultPermissionSync = mode;
     this.mutatingRpcCount++;
+    const syncPromise = rpc.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} _sync-default` });
+    this.defaultPermissionSync = syncPromise;
     try {
-      this.defaultPermissionSync = rpc.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} _sync-default` });
-      await this.defaultPermissionSync;
+      await syncPromise;
+      const updated = this.getReportedPermissionState();
+      if (updated?.explicitMode !== false || updated?.forced || updated?.baseMode === this.defaultPermissionMode) {
+        this.pendingDefaultPermissionSync = undefined;
+      }
     } finally {
       this.mutatingRpcCount--;
-      this.defaultPermissionSync = undefined;
+      if (this.defaultPermissionSync === syncPromise) this.defaultPermissionSync = undefined;
       this.broadcastSnapshot();
     }
+  }
+
+  async syncDefaultPermissionMode(mode: SessionPermissionMode): Promise<void> {
+    this.defaultPermissionMode = mode;
+    if (this.processState === "stopped" || this.processState === "reclaimed") {
+      this.pendingDefaultPermissionSync = undefined;
+      return;
+    }
+    const status = this.getReportedPermissionState();
+    const isDraftPendingFirstTurn = !this.options.sessionFile && !this.hasAcceptedFirstTurn;
+    const inheritedNeedsSync =
+      isDraftPendingFirstTurn &&
+      status?.explicitMode === false &&
+      !status?.forced &&
+      status?.baseMode !== mode;
+    if (!this.isUnusedDraft || !this.canMoveSession) {
+      if (inheritedNeedsSync) {
+        this.pendingDefaultPermissionSync = mode;
+      } else if (!isDraftPendingFirstTurn || status?.explicitMode !== false || status?.forced || status?.baseMode === mode) {
+        this.pendingDefaultPermissionSync = undefined;
+      }
+      this.broadcastSnapshot();
+      return;
+    }
+    await this.runDefaultPermissionSync(mode);
   }
 
   private isToolGuardEnforced(): boolean {
@@ -3108,7 +3276,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     });
     this.mutatingRpcCount++;
     try {
-      await this.rpc!.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} ${mode}` });
+      await this.rpc!.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} ${mode} --silent` });
       if (!statusUpdated && this.getPermissionState().baseMode !== mode) {
         await waitStatus;
       }

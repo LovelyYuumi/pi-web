@@ -50,10 +50,112 @@ function validateGitRef(raw: unknown, label: string): string {
 
 function validateGitRelPath(raw: unknown): string {
   const p = typeof raw === "string" ? raw.trim().replace(/\\/g, "/") : "";
-  if (!p || p.startsWith("/") || p.includes("\0") || p.split("/").some((seg) => seg === "..")) {
+  if (
+    !p ||
+    p === "." ||
+    p.startsWith("/") ||
+    p.endsWith("/") ||
+    p.includes("\0") ||
+    p.split("/").some((seg) => !seg || seg === "." || seg === "..")
+  ) {
     throw new ForbiddenPathError("无效的仓库相对路径");
   }
   return p;
+}
+
+function assertSensitiveGitPathAllowed(repoRoot: string, relPath: string): void {
+  const absTarget = resolve(repoRoot, relPath);
+  if (isPathInsideDir(repoRoot, absTarget) && (isBlockedSecretFile(absTarget) || isRedactedConfigFile(absTarget))) {
+    throw new ForbiddenPathError("出于安全红线保护，禁止预览该敏感文件的差异内容");
+  }
+}
+
+function assertSingleFileGitDiff(patch: string, expectedRel: string, repoRoot: string): void {
+  if (!patch) return;
+  const headers = patch.split(/\r?\n/).filter((line) => line.startsWith("diff --git "));
+  if (headers.length === 0) return;
+  if (headers.length !== 1) {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+  }
+  const header = headers[0]!;
+  if (header === `diff --git a/${expectedRel} b/${expectedRel}`) {
+    assertSensitiveGitPathAllowed(repoRoot, expectedRel);
+    return;
+  }
+  const bSuffix = ` b/${expectedRel}`;
+  if (header.startsWith("diff --git a/") && header.endsWith(bSuffix)) {
+    const oldPath = header.slice("diff --git a/".length, header.length - bSuffix.length);
+    if (oldPath && !oldPath.includes("\0")) {
+      assertSensitiveGitPathAllowed(repoRoot, oldPath);
+      assertSensitiveGitPathAllowed(repoRoot, expectedRel);
+      return;
+    }
+  }
+  const aPrefix = `diff --git a/${expectedRel} b/`;
+  if (header.startsWith(aPrefix)) {
+    const newPath = header.slice(aPrefix.length);
+    if (newPath && !newPath.includes("\0")) {
+      assertSensitiveGitPathAllowed(repoRoot, expectedRel);
+      assertSensitiveGitPathAllowed(repoRoot, newPath);
+      return;
+    }
+  }
+  throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+}
+
+async function execGitSingleFileDiff(
+  rangeArgs: readonly string[],
+  relPath: string,
+  repoRoot: string,
+  fullContext: boolean | undefined,
+  execOpts: { cwd: string; timeout: number; maxBuffer: number; signal?: AbortSignal }
+): Promise<{ stdout: string; maxBufferClipped: boolean }> {
+  // Pre-verify via --name-only so a directory pathspec (even one deleted from the worktree)
+  // can never expand into descendant files or secrets before generating a -U999999 patch.
+  const nameOnlyRes = await execFileAsync(
+    "git",
+    ["--no-optional-locks", "-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--name-only", "-z", ...rangeArgs, "--", relPath],
+    execOpts
+  );
+  const touched = nameOnlyRes.stdout.split("\0").filter(Boolean);
+  for (const file of touched) {
+    assertSensitiveGitPathAllowed(repoRoot, file);
+    if (file !== relPath) {
+      throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
+    }
+  }
+
+  const contextArg = fullContext ? "-U999999" : "-U3";
+  const diffArgs = [
+    "--no-optional-locks",
+    "-c",
+    "core.quotepath=false",
+    "--literal-pathspecs",
+    "diff",
+    "--no-color",
+    contextArg,
+    ...rangeArgs,
+    "--",
+    relPath
+  ];
+  try {
+    const diffRes = await execFileAsync("git", diffArgs, execOpts);
+    assertSingleFileGitDiff(diffRes.stdout, relPath, repoRoot);
+    return { stdout: diffRes.stdout, maxBufferClipped: false };
+  } catch (error) {
+    if (error instanceof ForbiddenPathError) throw error;
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
+      "stdout" in error &&
+      typeof error.stdout === "string"
+    ) {
+      assertSingleFileGitDiff(error.stdout, relPath, repoRoot);
+      return { stdout: error.stdout, maxBufferClipped: true };
+    }
+    throw error;
+  }
 }
 
 function normalizeStatusCode(raw: string): GitCompareFileEntry["status"] {
@@ -166,13 +268,15 @@ function countBufferLines(buf: Buffer): number {
   return lines;
 }
 
-function truncateDiffText(raw: string): { diff: string; truncated: boolean } {
-  if (Buffer.byteLength(raw, "utf8") <= MAX_DIFF_BYTES) {
+const MAX_FULL_DIFF_BYTES = 1024 * 1024;
+
+function truncateDiffText(raw: string, maxBytes = MAX_DIFF_BYTES): { diff: string; truncated: boolean } {
+  if (Buffer.byteLength(raw, "utf8") <= maxBytes) {
     return { diff: raw, truncated: false };
   }
-  let end = Math.min(raw.length, MAX_DIFF_BYTES);
-  while (end > 0 && Buffer.byteLength(raw.slice(0, end), "utf8") > MAX_DIFF_BYTES) {
-    end -= Math.max(1024, Math.floor((Buffer.byteLength(raw.slice(0, end), "utf8") - MAX_DIFF_BYTES) / 2));
+  let end = Math.min(raw.length, maxBytes);
+  while (end > 0 && Buffer.byteLength(raw.slice(0, end), "utf8") > maxBytes) {
+    end -= Math.max(1024, Math.floor((Buffer.byteLength(raw.slice(0, end), "utf8") - maxBytes) / 2));
   }
   const nl = raw.lastIndexOf("\n", end);
   return {
@@ -501,7 +605,7 @@ export async function deleteGitBranch(
 export async function compareGitRefs(
   folderId: string,
   folderPath: string,
-  options: { baseRef?: string; targetRef?: string; signal?: AbortSignal } = {}
+  options: { baseRef?: string; targetRef?: string; includeUntracked?: boolean; signal?: AbortSignal } = {}
 ): Promise<GitCompareFilesResponse> {
   const ctx = await inspectGitRepoContext(folderPath, false);
   const workCwd = ctx.repoRootAuthorized ? ctx.repoRoot : folderPath;
@@ -511,6 +615,7 @@ export async function compareGitRefs(
   const baseRef = explicitBase ? validateGitRef(explicitBase, "基准分支") : defaultBaseRef!;
   const rawTarget = options.targetRef?.trim() || WORKTREE_SENTINEL;
   const isWorktree = rawTarget === WORKTREE_SENTINEL;
+  const includeUntracked = isWorktree && options.includeUntracked === true;
   const targetRef = isWorktree ? WORKTREE_SENTINEL : validateGitRef(rawTarget, "目标分支");
 
   await Promise.all([
@@ -529,7 +634,7 @@ export async function compareGitRefs(
   const [numstatRes, nameStatusRes, untrackedRes] = await Promise.all([
     execFileAsync("git", ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "--numstat", "-z", ...diffRange], execOpts),
     execFileAsync("git", ["--no-optional-locks", "-c", "core.quotepath=false", "diff", "--name-status", "-z", ...diffRange], execOpts),
-    isWorktree
+    includeUntracked
       ? execFileAsync(
           "git",
           ["--no-optional-locks", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"],
@@ -542,7 +647,7 @@ export async function compareGitRefs(
   const files = parseNumstatZ(numstatRes.stdout, nameStatusMap);
   const existingPaths = new Set(files.map((f) => f.path));
 
-  if (isWorktree && untrackedRes.stdout) {
+  if (includeUntracked && untrackedRes.stdout) {
     let countedUntracked = 0;
     for (const relPath of untrackedRes.stdout.split("\0")) {
       if (!relPath || existingPaths.has(relPath)) continue;
@@ -602,7 +707,7 @@ export async function compareGitRefs(
 export async function getCompareFileDiff(
   folderId: string,
   folderPath: string,
-  options: { baseRef: string; targetRef?: string; relPath: string; signal?: AbortSignal }
+  options: { baseRef: string; targetRef?: string; relPath: string; fullContext?: boolean; signal?: AbortSignal }
 ): Promise<GitCompareDiffResponse> {
   const ctx = await inspectGitRepoContext(folderPath, false);
   const workCwd = ctx.repoRootAuthorized ? ctx.repoRoot : folderPath;
@@ -612,10 +717,10 @@ export async function getCompareFileDiff(
   const isWorktree = rawTarget === WORKTREE_SENTINEL;
   const targetRef = isWorktree ? WORKTREE_SENTINEL : validateGitRef(rawTarget, "目标分支");
   const relPath = validateGitRelPath(options.relPath);
-
+  assertSensitiveGitPathAllowed(ctx.repoRoot, relPath);
   const absTarget = resolve(ctx.repoRoot, relPath);
-  if (isPathInsideDir(ctx.repoRoot, absTarget) && (isBlockedSecretFile(absTarget) || isRedactedConfigFile(absTarget))) {
-    throw new ForbiddenPathError("出于安全红线保护，禁止预览该敏感文件的差异内容");
+  if (isPathInsideDir(ctx.repoRoot, absTarget) && existsSync(absTarget) && lstatSync(absTarget).isDirectory()) {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
   }
 
   await Promise.all([
@@ -630,24 +735,22 @@ export async function getCompareFileDiff(
     ...(options.signal ? { signal: options.signal } : {})
   };
 
-  const diffArgs = isWorktree
-    ? ["--no-optional-locks", "-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "-U3", baseRef, "--", relPath]
-    : ["--no-optional-locks", "-c", "core.quotepath=false", "--literal-pathspecs", "diff", "--no-color", "-U3", baseRef, targetRef, "--", relPath];
-
-  const diffRes = await execFileAsync("git", diffArgs, execOpts);
+  const rangeArgs = isWorktree ? [baseRef] : [baseRef, targetRef];
+  const diffRes = await execGitSingleFileDiff(rangeArgs, relPath, ctx.repoRoot, options.fullContext, execOpts);
   let diffText = diffRes.stdout;
+  let forceTruncated = diffRes.maxBufferClipped;
   let isUntracked = false;
 
   if (!diffText.trim() && isWorktree && isPathInsideDir(ctx.repoRoot, absTarget) && existsSync(absTarget)) {
     const lsCheck = await execFileAsync(
       "git",
-      ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "--", relPath],
+      ["-c", "core.quotepath=false", "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", relPath],
       execOpts
     ).catch(() => ({ stdout: "" }));
-    if (lsCheck.stdout.trim()) {
+    if (lsCheck.stdout === `${relPath}\0`) {
       isUntracked = true;
       const st = lstatSync(absTarget);
-      if (st.isFile()) {
+      if (st.isFile() && !st.isSymbolicLink()) {
         if (st.size > MAX_DIFF_BYTES * 2) {
           return {
             folderId,
@@ -676,9 +779,11 @@ export async function getCompareFileDiff(
         const computed = computeUnifiedDiff({
           displayPath: relPath,
           beforeText: null,
-          afterText: buf.toString("utf8")
+          afterText: buf.toString("utf8"),
+          ...(options.fullContext ? { maxOutputBytes: MAX_FULL_DIFF_BYTES } : {})
         });
         diffText = computed.diff;
+        forceTruncated ||= computed.truncated;
       }
     }
   }
@@ -696,14 +801,14 @@ export async function getCompareFileDiff(
     };
   }
 
-  const { diff, truncated } = truncateDiffText(diffText);
+  const { diff, truncated } = truncateDiffText(diffText, options.fullContext ? MAX_FULL_DIFF_BYTES : MAX_DIFF_BYTES);
   return {
     folderId,
     baseRef,
     targetRef,
     relPath,
     diff,
-    truncated,
+    truncated: truncated || forceTruncated,
     isBinary: false,
     ...(isUntracked ? { isUntracked } : {})
   };
@@ -1006,33 +1111,24 @@ export async function getGitCommitFiles(
 export async function getGitCommitFileDiff(
   folderId: string,
   folderPath: string,
-  options: { fromHash?: string; toHash: string; relPath: string; signal?: AbortSignal }
+  options: { fromHash?: string; toHash: string; relPath: string; fullContext?: boolean; signal?: AbortSignal }
 ): Promise<GitCommitDiffResponse> {
   const ctx = await inspectGitRepoContext(folderPath, false);
   const workCwd = ctx.repoRootAuthorized ? ctx.repoRoot : folderPath;
 
   const relPath = validateGitRelPath(options.relPath);
+  assertSensitiveGitPathAllowed(ctx.repoRoot, relPath);
   const absTarget = resolve(ctx.repoRoot, relPath);
-  if (isPathInsideDir(ctx.repoRoot, absTarget) && (isBlockedSecretFile(absTarget) || isRedactedConfigFile(absTarget))) {
-    throw new ForbiddenPathError("出于安全红线保护，禁止预览该敏感文件的差异内容");
+  if (isPathInsideDir(ctx.repoRoot, absTarget) && existsSync(absTarget) && lstatSync(absTarget).isDirectory()) {
+    throw new ForbiddenPathError("拒绝访问：仅支持查看单个文件的 Git 差异");
   }
 
   const bounds = await resolveCommitRangeBounds(workCwd, options.fromHash, options.toHash);
-  const diffRes = await execFileAsync(
-    "git",
-    [
-      "--no-optional-locks",
-      "-c",
-      "core.quotepath=false",
-      "--literal-pathspecs",
-      "diff",
-      "--no-color",
-      "-U3",
-      bounds.baseTreeOrCommit,
-      bounds.newerHash,
-      "--",
-      relPath
-    ],
+  const diffRes = await execGitSingleFileDiff(
+    [bounds.baseTreeOrCommit, bounds.newerHash],
+    relPath,
+    ctx.repoRoot,
+    options.fullContext,
     {
       cwd: workCwd,
       timeout: 15_000,
@@ -1053,14 +1149,14 @@ export async function getGitCommitFileDiff(
     };
   }
 
-  const { diff, truncated } = truncateDiffText(diffRes.stdout);
+  const { diff, truncated } = truncateDiffText(diffRes.stdout, options.fullContext ? MAX_FULL_DIFF_BYTES : MAX_DIFF_BYTES);
   return {
     folderId,
     ...(bounds.olderHash ? { fromHash: bounds.olderHash } : {}),
     toHash: bounds.newerHash,
     relPath,
     diff,
-    truncated,
+    truncated: truncated || diffRes.maxBufferClipped,
     isBinary: false
   };
 }

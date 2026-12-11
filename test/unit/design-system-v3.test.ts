@@ -32,15 +32,16 @@ describe("Design System v3 guardrails", () => {
     }
   });
 
-  it("defines all 4 palettes x light/dark, Amber warn override, and zero external CDN URLs", () => {
+  it("defines 2 standard palettes + 4 optical special themes, Forge warn override, and zero external CDN URLs", () => {
     const tokens = fs.readFileSync(path.join(STYLES_DIR, "tokens.css"), "utf-8");
-    for (const palette of ["blueprint", "amber", "iris"]) {
-      expect(tokens).toContain(`[data-palette="${palette}"]`);
-      expect(tokens).toContain(`[data-theme="dark"][data-palette="${palette}"]`);
+    expect(tokens).toContain(`[data-palette="blueprint"]`);
+    expect(tokens).toContain(`[data-theme="dark"][data-palette="blueprint"]`);
+    for (const special of ["prism", "forge", "aurora", "sakura"]) {
+      expect(tokens).toContain(`[data-palette="${special}"]`);
+      expect(tokens).toContain(`[data-visual-mode="${special}"]`);
     }
-    // Amber palette must override --warn to vermilion to avoid colliding with its amber accent
-    expect(tokens).toContain("--warn: #B5480E");
-    expect(tokens).toContain("--warn: #F08A5D");
+    // Solar Forge gold accent shifts --warn toward copper-orange so warnings stay distinct from gold accent
+    expect(tokens).toContain("--warn: #FB923C");
     // Density tiers synced with font-size presets
     expect(tokens).toContain(`[data-density="compact"]`);
     expect(tokens).toContain(`[data-density="comfortable"]`);

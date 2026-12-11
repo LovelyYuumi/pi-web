@@ -239,7 +239,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         usage: {
           label: "用量统计",
           title: "纯本地 Token、缓存命中率与 TPS 看板",
-          caption: "直接读取 ~/.pi/agent/sessions，增量缓存统计，零云端上报。"
+          caption: "直接读取 ~/.pi/agent/sessions 与本机子 Agent / 辅助调用无正文账本，增量缓存统计，零云端上报。"
         }
       }
     },
@@ -387,6 +387,13 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           outcome: "按严重级别输出可点击的文件行号定位报告，全程不污染工作区。"
         },
         {
+          cmd: "/team",
+          title: "多 Agent 并行协同与智能超时保护",
+          summary: "将复杂任务拆给多个专业子 Agent（researcher / coder / reviewer 等）并行推进；内置 5 分钟无活动卡死检测、默认 25 分钟宽松总上限与临近上限 RPC 自动收尾，不再误杀正在干活的重任务。",
+          example: "/team 分别从前后端与测试三个角度审查并修复本次改动",
+          outcome: "对话内按批次展示可折叠协同面板、明确拆分完成/失败状态与结论摘要，点开任意卡片即可在工作台实时查看完整输出流。"
+        },
+        {
           cmd: "/goal",
           title: "多轮自主推进与验收",
           summary: "适合需要反复编译、测试、修错直到全绿的长任务，支持设定最大轮次与明确验收条件。",
@@ -398,7 +405,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "对话内直接生图",
           summary: "快速生成界面概念图、配图或图标，自动保存到项目 .pi-studio-images 目录并在回复正文内原地直出精美画廊预览。",
           example: "/generate-image 一盏极简翡翠绿玻璃台灯，柔和建筑日光摄影质感",
-          outcome: "图文按段落一一对应、悬浮提供放大/下载/工作台定位，底部同步展示已创建图片文件条，自动按优先级回退可用生图源。"
+          outcome: "图文按段落一一对应、悬浮提供放大/下载/工作台定位，底部同步展示已创建图片文件条，自动按优先级回退可用生图源；Agent 在工作区保存的本地验证截图（PNG/JPG/GIF/WebP）也会在回复正文直接内联展示并支持灯箱翻页放大。"
         },
         {
           cmd: "/handoff",
@@ -437,7 +444,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "左侧项目管理（首次对话后自动生成简洁标题、左下角统一主题切换器支持 4 套编辑室双模色板与「黑曜棱镜」光学特效主题及动态 Favicon）、中间流式对话（`/` 命令、`@` 文件、`$` 技能、星云推理强度滑块），右侧统一单行工作台支持同屏分栏预览与可折叠目录树、IDEA 级分支对比与可视化 Git 提交日志及交互终端。",
+      galleryCaption: "左侧项目管理支持拖拽调宽（220–400px，双击恢复默认），首次对话后自动生成简洁标题，左下角统一主题切换器提供 2 套标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃，智能明暗配对及动态 Favicon）；中间流式对话支持 `/` 命令、`@` 文件、多选 `$` 技能自由叠加与动态能量推理滑块，外部网址直接在新标签页打开并附带可选「工作台阅读器」图标；右侧统一单行工作台支持同屏分栏预览、可折叠目录树、IDEA 级分支对比、可视化 Git 提交日志与交互终端。点击下方任意主题胶囊可实时预览换肤效果。",
       zoomHint: "点击查看大图"
     },
     controls: {
@@ -602,7 +609,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         usage: {
           label: "Usage Analytics",
           title: "Local Token, Cache Hit Rate & TPS Dashboard",
-          caption: "Computed incrementally from ~/.pi/agent/sessions with zero external telemetry."
+          caption: "Computed incrementally from ~/.pi/agent/sessions plus the local zero-text subagent & auxiliary usage ledger with zero external telemetry."
         }
       }
     },
@@ -750,6 +757,13 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           outcome: "Produces severity-ranked findings with clickable file and line jumps."
         },
         {
+          cmd: "/team",
+          title: "Parallel subagents with smart timeout guard",
+          summary: "Fan out independent subtasks across specialized subagents (researcher, coder, reviewer). Uses a 5-min idle-stall detector, generous 25-min wall cap, and graceful RPC wrap-up steering before timeout so active work is never killed mid-flight.",
+          example: "/team Audit frontend, backend, and tests for the current branch in parallel",
+          outcome: "Displays a collapsible, batch-grouped swarm panel with clear status counts, concluding summaries, and full live inspection in the Workbench."
+        },
+        {
           cmd: "/goal",
           title: "Autonomous multi-round delivery",
           summary: "Iterates through edit, build, and test cycles until acceptance criteria pass, bounded by max rounds.",
@@ -761,7 +775,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "In-chat image generation",
           summary: "Creates illustrations, UI concepts, or assets directly into .pi-studio-images and renders clean inline gallery cards right inside the reply.",
           example: "/generate-image Minimalist jade glass desk lamp in crisp architectural daylight",
-          outcome: "Inline cards with frosted hover actions (zoom, download, open in Workbench), a bottom created-image file strip, and automatic provider fallback."
+          outcome: "Inline cards with frosted hover actions (zoom, download, open in Workbench), a bottom created-image file strip, and automatic provider fallback; workspace-relative raster screenshots saved by the agent also render inline with Lightbox paging."
         },
         {
           cmd: "/handoff",
@@ -800,7 +814,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Projects on the left (with automatic first-turn session titles and the bottom-left Theme Switcher for 4 editorial palettes, Obsidian Prism optical FX, and theme-reactive Favicon), streaming chat (`/` commands, `@` files, `$` skills, Nebula reasoning slider) in the center, and a unified workbench with split preview, IDEA-grade Branch Diff & visual Git Log, and terminal on the right.",
+      galleryCaption: "Projects on the left with a resizable sidebar (220–400px, double-click to reset), automatic first-turn titles, and the bottom-left Theme Switcher (2 standard palettes + 4 optical FX themes: Obsidian Prism, Solar Forge, Aurora Frost, and light-mode Sakura Glass with smart light/dark pairing & reactive Favicon); streaming chat in the center with `/` commands, `@` files, multi-select `$` skills, kinetic reasoning slider, and direct browser links with an optional Workbench Reader trigger; unified workbench on the right with split preview, IDEA-grade Branch Diff & Git Log, and terminal. Click any theme pill below to preview live.",
       zoomHint: "Click to zoom"
     },
     controls: {

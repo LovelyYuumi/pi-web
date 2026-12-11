@@ -14,6 +14,8 @@ import {
   readSidebarExpanded,
   reorderIds,
   SIDEBAR_EXPANDED_KEY,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
   SIDEBAR_PROJECT_ORDER_KEY,
   SIDEBAR_SESSION_ORDER_KEY,
   writeProjectOrder,
@@ -94,6 +96,10 @@ interface SidebarProps {
   onOpenShortcuts: () => void;
   onToggleSidebar?: () => void;
   onCloseMobileSidebar: () => void;
+  sidebarWidth?: number;
+  onStartResizeSidebar?: (e: PointerEvent) => void;
+  onResetSidebarWidth?: () => void;
+  onNudgeSidebarWidth?: (action: number | "min" | "max" | "reset") => void;
 }
 
 const compactDateFormatters: Partial<Record<Language, Intl.DateTimeFormat>> = {};
@@ -156,7 +162,11 @@ export const Sidebar = memo(function Sidebar({
   activeAutomationRuns = 0,
   onOpenShortcuts,
   onToggleSidebar,
-  onCloseMobileSidebar
+  onCloseMobileSidebar,
+  sidebarWidth,
+  onStartResizeSidebar,
+  onResetSidebarWidth,
+  onNudgeSidebarWidth
 }: SidebarProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readSidebarExpanded());
   const [projectOrder, setProjectOrder] = useState<string[]>(() => readProjectOrder());
@@ -914,6 +924,40 @@ export const Sidebar = memo(function Sidebar({
           <BookOpenIcon size={14} />
         </a>
       </div>
+      {!drawer && onStartResizeSidebar ? (
+        <div
+          class="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          tabIndex={0}
+          aria-valuemin={SIDEBAR_MIN_WIDTH}
+          aria-valuemax={SIDEBAR_MAX_WIDTH}
+          aria-valuenow={sidebarWidth}
+          aria-label={uiText("调整侧边栏宽度")}
+          title={uiText("拖动调整侧边栏宽度（双击恢复默认）")}
+          onPointerDown={onStartResizeSidebar}
+          onDblClick={onResetSidebarWidth}
+          onKeyDown={(e) => {
+            if (!onNudgeSidebarWidth) return;
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              onNudgeSidebarWidth(-16);
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              onNudgeSidebarWidth(16);
+            } else if (e.key === "Home") {
+              e.preventDefault();
+              onNudgeSidebarWidth("min");
+            } else if (e.key === "End") {
+              e.preventDefault();
+              onNudgeSidebarWidth("max");
+            } else if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onNudgeSidebarWidth("reset");
+            }
+          }}
+        />
+      ) : null}
     </nav>
   );
 

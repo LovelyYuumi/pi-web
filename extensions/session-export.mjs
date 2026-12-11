@@ -1,3 +1,5 @@
+import { bindWorkflowSkills } from "./multi-skill.mjs";
+
 export const EXPORT_COMMAND = "/export";
 export const EXPORT_CUSTOM_TYPE = "pi-studio-export";
 
@@ -157,6 +159,7 @@ export default function (pi) {
         parts.push(parsed.focus);
       }
       const userPrompt = parts.join(" ");
+      bindWorkflowSkills(pi, userPrompt);
       // Do NOT await sendUserMessage inside command.handler — rpc-mode awaits handler before replying.
       void pi.sendUserMessage(
         userPrompt,

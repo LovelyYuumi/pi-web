@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Language } from "../lib/i18n";
+import { PALETTES, type PaletteId } from "../lib/appearance";
 import type { GuideContent, HeroStageMode } from "./content";
 import { CheckIcon, GlobeIcon, MonitorIcon, ShieldIcon, SparklesIcon, BarChartIcon } from "../components/Icons";
 
@@ -374,6 +375,207 @@ export function UsageBarsShowcase({ previewBadge }: { previewBadge: string }) {
             </div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+const THEME_LABELS_EN: Record<PaletteId, string> = {
+  jade: "Jade",
+  blueprint: "Blueprint",
+  prism: "Obsidian Prism",
+  forge: "Solar Forge",
+  aurora: "Aurora Frost",
+  sakura: "Sakura Glass"
+};
+
+const SHOWCASE_TABS = ["diff", "preview", "terminal"] as const;
+type ShowcaseTabId = (typeof SHOWCASE_TABS)[number];
+
+export function WorkbenchShowcaseDiagram({
+  lang,
+  activePalette,
+  onSelectPalette,
+  isPreviewing = false,
+  onApplyPalette
+}: {
+  lang: Language;
+  activePalette: PaletteId;
+  onSelectPalette: (palette: PaletteId) => void;
+  isPreviewing?: boolean;
+  onApplyPalette?: () => void;
+}) {
+  const [rightTab, setRightTab] = useState<ShowcaseTabId>("diff");
+  const isEn = lang === "en";
+
+  const handleTabKeyDown = (e: KeyboardEvent, idx: number) => {
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % SHOWCASE_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + SHOWCASE_TABS.length) % SHOWCASE_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = SHOWCASE_TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const nextTab = SHOWCASE_TABS[nextIdx]!;
+    setRightTab(nextTab);
+    const targetBtn = document.getElementById(`gd-wb-tab-${nextTab}`);
+    targetBtn?.focus();
+  };
+
+  return (
+    <div class="gd-wb-mock" role="region" aria-label={isEn ? "Interactive 3-column workbench preview" : "随主题实时换肤的三栏工作台演示"}>
+      <div class="gd-wb-chrome">
+        <div class="gd-wb-chrome-left">
+          <span class="gd-wb-dots" aria-hidden="true"><i /><i /><i /></span>
+          <span>Pi Studio</span>
+          <span class="gd-wb-crumb">/ pi-web / auth-refactor</span>
+        </div>
+        <div class="gd-wb-theme-bar" role="group" aria-label={isEn ? "Live theme preview switcher" : "实时主题预览切换"}>
+          {PALETTES.map((t) => {
+            const swatch = t.swatches.dark ?? t.swatches.light ?? "#0F6E64";
+            const label = isEn ? THEME_LABELS_EN[t.id] : t.label;
+            const active = activePalette === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                class={`gd-wb-theme-pill${active ? " is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onSelectPalette(t.id)}
+              >
+                <span class="gd-wb-theme-swatch" style={{ background: swatch }} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+          {isPreviewing && onApplyPalette ? (
+            <button
+              type="button"
+              class="gd-wb-theme-pill is-active"
+              onClick={onApplyPalette}
+              title={isEn ? "Save this theme as your Pi Studio default" : "将当前预览主题保存为 Pi Studio 默认主题"}
+            >
+              <span>{isEn ? "Apply" : "应用此主题"}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div class="gd-wb-body">
+        {/* Left: Resizable Project & Session Sidebar */}
+        <aside class="gd-wb-sidebar" aria-hidden="true">
+          <div class="gd-wb-new-btn">{isEn ? "+ New Session" : "+ 新建会话"}</div>
+          <div class="gd-wb-proj-head">{isEn ? "Projects · 2" : "项目 · 2"}</div>
+          <div class="gd-wb-sess-item is-active">{isEn ? "Auth middleware refactor" : "鉴权中间件重构与审查"}</div>
+          <div class="gd-wb-sess-item">{isEn ? "Quota telemetry audit" : "配额统计链路排查"}</div>
+          <div class="gd-wb-sess-item">{isEn ? "tokpulse · UI polish" : "tokpulse · 菜单栏打磨"}</div>
+          <div class="gd-wb-sidebar-foot">
+            <span>{isEn ? "220–400px" : "支持拖拽调宽"}</span>
+            <span>✦ {isEn ? THEME_LABELS_EN[activePalette] : PALETTES.find((t) => t.id === activePalette)?.label}</span>
+          </div>
+        </aside>
+
+        {/* Center: Streaming Conversation + Multi-Skill Composer */}
+        <div class="gd-wb-chat">
+          <div class="gd-wb-user-msg">
+            <div class="gd-wb-tag-row">
+              <span class="gd-wb-tag">/plan</span>
+              <span class="gd-wb-tag">/skill:code-review</span>
+              <span class="gd-wb-tag">/skill:security</span>
+            </div>
+            <span>{isEn ? "Audit token rotation and prepare a minimal patch." : "审查令牌轮换逻辑并给出最小改动补丁。"}</span>
+          </div>
+
+          <div class="gd-wb-ai-msg">
+            <p>
+              {isEn
+                ? <>Isolated the stale-session race in <code>src/auth/token.ts:42</code> and verified deterministic tests.</>
+                : <>已定位 <code>src/auth/token.ts:42</code> 的并发竞态并补齐边界单测，改动已同步到右侧双栏审查视图。</>}
+            </p>
+            <div class="gd-wb-sub-strip">
+              <span>{isEn ? "Subagents · 2 completed" : "子 Agent 协同 · 已完成 2"}</span>
+              <span class="gd-wb-diff-pill">2 files · +42 -11</span>
+            </div>
+          </div>
+
+          <div class="gd-wb-composer" aria-hidden="true">
+            <div class="gd-wb-composer-bar" />
+            <div class="gd-wb-composer-foot">
+              <div class="gd-wb-composer-pills">
+                <span>GPT-5.4 · {isEn ? "High" : "高"}</span>
+                <span>{isEn ? "Ask Sensitive" : "敏感确认"}</span>
+                <span>98% cache</span>
+              </div>
+              <span class="gd-wb-send">↑</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Interactive Workbench Tabs */}
+        <div class="gd-wb-right">
+          <div class="gd-wb-tabs" role="tablist" aria-label={isEn ? "Workbench preview tabs" : "工作台视图切换"}>
+            {SHOWCASE_TABS.map((tabId, idx) => {
+              const selected = rightTab === tabId;
+              const label =
+                tabId === "diff"
+                  ? (isEn ? "Split Diff" : "双栏 Diff")
+                  : tabId === "preview"
+                    ? (isEn ? "File Preview" : "分栏预览")
+                    : (isEn ? "Terminal" : "交互终端");
+              return (
+                <button
+                  key={tabId}
+                  id={`gd-wb-tab-${tabId}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`gd-wb-panel-${tabId}`}
+                  tabIndex={selected ? 0 : -1}
+                  class={`gd-wb-tab${selected ? " is-active" : ""}`}
+                  onClick={() => setRightTab(tabId)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+
+          {rightTab === "diff" ? (
+            <div class="gd-wb-pane" role="tabpanel" id="gd-wb-panel-diff" aria-labelledby="gd-wb-tab-diff">
+              <div>@@ -39,6 +39,8 @@ src/auth/token.ts</div>
+              <div class="gd-wb-diff-line is-del">- if (pending) await pending.catch(() =&gt; {});</div>
+              <div class="gd-wb-diff-line is-add">+ if (pending) await syncOrBlock(pending);</div>
+              <div class="gd-wb-diff-line is-add">+ verifyStrictPermission(session);</div>
+              <div>  return dispatchTurn(payload);</div>
+            </div>
+          ) : rightTab === "preview" ? (
+            <div class="gd-wb-pane" role="tabpanel" id="gd-wb-panel-preview" aria-labelledby="gd-wb-tab-preview">
+              <div class="gd-wb-split-preview">
+                <div class="gd-wb-tree">
+                  <span>src/</span>
+                  <span class="is-selected">  auth/token.ts</span>
+                  <span>  server/rpc.ts</span>
+                  <span>test/</span>
+                  <span>  auth.test.ts</span>
+                </div>
+                <div>
+                  <div>export async function syncOrBlock() {"{"}</div>
+                  <div>  const ok = await retrySync();</div>
+                  <div>  if (!ok) throw new GuardError();</div>
+                  <div>{"}"}</div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div class="gd-wb-pane" role="tabpanel" id="gd-wb-panel-terminal" aria-labelledby="gd-wb-tab-terminal">
+              <div>$ npm run typecheck &amp;&amp; npm test</div>
+              <div class="gd-wb-term-ok">✓ tsc --noEmit passed (0 errors)</div>
+              <div class="gd-wb-term-ok">✓ Test Files 116 passed (116)</div>
+              <div class="gd-wb-term-ok">✓ Tests 545 passed (545)</div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

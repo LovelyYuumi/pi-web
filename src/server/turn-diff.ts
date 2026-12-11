@@ -1,10 +1,51 @@
+import crypto from "node:crypto";
 import { isBinaryBuffer } from "../../extensions/turn-file-tracker.mjs";
 
 export { isBinaryBuffer };
 
+/**
+ * Computes a diff fingerprint invariant between hunk (-U3) and full-file (-U999999) views
+ * of the same file change, while changing whenever any added/deleted line or its line number changes.
+ */
+export function computeContextInvariantDiffFingerprint(diffText: string): string {
+  const hash = crypto.createHash("sha256");
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  for (const line of diffText.split(/\r?\n/)) {
+    if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("Binary files ")) {
+      hash.update(line).update("\n");
+      inHunk = false;
+      continue;
+    }
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith("+")) {
+      hash.update(`+${newLine}:${line.slice(1)}\n`);
+      newLine++;
+    } else if (line.startsWith("-")) {
+      hash.update(`-${oldLine}:${line.slice(1)}\n`);
+      oldLine++;
+    } else if (line.startsWith(" ")) {
+      oldLine++;
+      newLine++;
+    } else if (line.startsWith("\\")) {
+      hash.update(`\\${oldLine}:${newLine}:${line}\n`);
+    }
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
 export const MAX_DIFF_BYTES = 512 * 1024;
 export const MAX_DIFF_LINES = 10_000;
 export const MAX_OUTPUT_DIFF_BYTES = 256 * 1024;
+export const MAX_FULL_OUTPUT_DIFF_BYTES = 1024 * 1024;
 export const MAX_MYERS_D = 2500;
 export const CONTEXT_LINES = 3;
 
@@ -123,13 +164,13 @@ function buildLinearMyersOps(a: string[], b: string[]): DiffOp[] | null {
   return opsReversed;
 }
 
-function clipDiffOutput(lines: string[]): { diff: string; truncated: boolean } {
+function clipDiffOutput(lines: string[], maxBytes = MAX_OUTPUT_DIFF_BYTES): { diff: string; truncated: boolean } {
   const joined = lines.join("\n");
   const byteLen = Buffer.byteLength(joined, "utf8");
-  if (byteLen <= MAX_OUTPUT_DIFF_BYTES) {
+  if (byteLen <= maxBytes) {
     return { diff: joined, truncated: false };
   }
-  const clipped = Buffer.from(joined, "utf8").subarray(0, MAX_OUTPUT_DIFF_BYTES).toString("utf8");
+  const clipped = Buffer.from(joined, "utf8").subarray(0, maxBytes).toString("utf8");
   const lastNewline = clipped.lastIndexOf("\n");
   return {
     diff: lastNewline > 0 ? clipped.slice(0, lastNewline) : clipped,
@@ -152,7 +193,8 @@ function buildUnifiedHunks(
     beforeEndsWithNewline: boolean;
     afterEndsWithNewline: boolean;
   },
-  contextLines = CONTEXT_LINES
+  contextLines = CONTEXT_LINES,
+  maxOutputBytes = MAX_OUTPUT_DIFF_BYTES
 ): { diff: string; added: number; removed: number; truncated: boolean } {
   let added = 0;
   let removed = 0;
@@ -233,7 +275,7 @@ function buildUnifiedHunks(
     }
   }
 
-  const clipped = clipDiffOutput(outLines);
+  const clipped = clipDiffOutput(outLines, maxOutputBytes);
   return {
     diff: clipped.diff,
     added,
@@ -250,8 +292,20 @@ export function computeUnifiedDiff(params: {
   displayPath: string;
   beforeText: string | null;
   afterText: string | null;
+  contextLines?: number;
+  maxOutputBytes?: number;
 }): UnifiedDiffResult {
   const { displayPath, beforeText, afterText } = params;
+  const effectiveContext =
+    typeof params.contextLines === "number" && Number.isFinite(params.contextLines) && params.contextLines >= 0
+      ? Math.floor(params.contextLines)
+      : CONTEXT_LINES;
+  const maxOutputBytes =
+    typeof params.maxOutputBytes === "number" && Number.isFinite(params.maxOutputBytes) && params.maxOutputBytes > 0
+      ? Math.floor(params.maxOutputBytes)
+      : effectiveContext > CONTEXT_LINES
+        ? MAX_FULL_OUTPUT_DIFF_BYTES
+        : MAX_OUTPUT_DIFF_BYTES;
   if (beforeText === afterText) {
     return { diff: "", added: 0, removed: 0, truncated: false, tooLarge: false, statsUnavailable: false };
   }
@@ -281,7 +335,7 @@ export function computeUnifiedDiff(params: {
       ...afterLines.map((line) => `+${line}`),
       ...(!afterEndsWithNewline ? ["\\ No newline at end of file"] : [])
     ];
-    const clipped = clipDiffOutput(lines);
+    const clipped = clipDiffOutput(lines, maxOutputBytes);
     return { diff: clipped.diff, added, removed: 0, truncated: clipped.truncated, tooLarge: false, statsUnavailable: false };
   }
 
@@ -310,7 +364,7 @@ export function computeUnifiedDiff(params: {
       ...beforeLines.map((line) => `-${line}`),
       ...(!beforeEndsWithNewline ? ["\\ No newline at end of file"] : [])
     ];
-    const clipped = clipDiffOutput(lines);
+    const clipped = clipDiffOutput(lines, maxOutputBytes);
     return { diff: clipped.diff, added: 0, removed, truncated: clipped.truncated, tooLarge: false, statsUnavailable: false };
   }
 
@@ -401,7 +455,8 @@ export function computeUnifiedDiff(params: {
       beforeEndsWithNewline,
       afterEndsWithNewline
     },
-    CONTEXT_LINES
+    effectiveContext,
+    maxOutputBytes
   );
   return {
     diff: built.diff,

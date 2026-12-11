@@ -22,7 +22,7 @@ import { canonicalRealpath, isPathInsideDir, pathsEqual } from "../platform/path
 import { GENERATED_IMAGE_DIRECTORY, isGeneratedImagePath } from "../shared/generated-images.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { renameAtomicWithRetry } from "./state-files.js";
-import { computeUnifiedDiff } from "./turn-diff.js";
+import { computeContextInvariantDiffFingerprint, computeUnifiedDiff } from "./turn-diff.js";
 import { parseUnifiedDiffHunks } from "./diff-hunks.js";
 import { isBlockedSecretFile, redactFileTextForBrowser } from "./turn-file-store.js";
 import type {
@@ -1118,8 +1118,10 @@ export async function getFolderGitDiff(
   folderId: string,
   folderRoot: string,
   relPath: string,
-  options?: { enforcePinnedRoot?: boolean }
+  options?: { enforcePinnedRoot?: boolean; fullContext?: boolean }
 ): Promise<GitFileDiffResponse> {
+  const fullContext = options?.fullContext === true;
+  const maxBytes = fullContext ? 1024 * 1024 : MAX_DIFF_BYTES;
   const { rootReal, normalizedRel, exists } = resolveConfinedGitRelPath(folderRoot, relPath);
   if (options?.enforcePinnedRoot && !pathsEqual(rootReal, folderRoot)) {
     throw new ForbiddenPathError("项目目录已改变");
@@ -1165,7 +1167,13 @@ export async function getFolderGitDiff(
   let unstagedTruncated = false;
   const diff = async (cached: boolean) => {
     try {
-      const result = await git(["diff", "--no-ext-diff", "--no-color", ...(cached ? ["--cached"] : [])]);
+      const result = await git([
+        "diff",
+        "--no-ext-diff",
+        "--no-color",
+        ...(fullContext ? ["-U999999"] : []),
+        ...(cached ? ["--cached"] : [])
+      ]);
       assertSingleFilePatch(result.stdout, normalizedRel);
       return result.stdout;
     } catch (error) {
@@ -1189,7 +1197,7 @@ export async function getFolderGitDiff(
   let isBinary = /^Binary files .* differ$/m.test(combined);
   const full = join(rootReal, normalizedRel);
   const mustRedact = isRedactedConfigFile(full);
-  const hashDiff = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+  const hashDiff = (text: string) => computeContextInvariantDiffFingerprint(text);
   const layers: DiffLayerPayload[] = [];
 
   if (mustRedact && combined && !isBinary) {
@@ -1211,7 +1219,12 @@ export async function getFolderGitDiff(
       unstagedText = "";
       const parts: string[] = [];
       if (staged.trim()) {
-        const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedHead, afterText: redactedIndex });
+        const res = computeUnifiedDiff({
+          displayPath: normalizedRel,
+          beforeText: redactedHead,
+          afterText: redactedIndex,
+          ...(fullContext ? { contextLines: 999_999 } : {})
+        });
         if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
         if (res.diff) {
           stagedText = res.diff.trimEnd();
@@ -1221,7 +1234,12 @@ export async function getFolderGitDiff(
         stagedTruncated ||= res.truncated;
       }
       if (unstaged.trim()) {
-        const res = computeUnifiedDiff({ displayPath: normalizedRel, beforeText: redactedIndex, afterText: redactedWorktree });
+        const res = computeUnifiedDiff({
+          displayPath: normalizedRel,
+          beforeText: redactedIndex,
+          afterText: redactedWorktree,
+          ...(fullContext ? { contextLines: 999_999 } : {})
+        });
         if (res.tooLarge) throw new ForbiddenPathError("拒绝访问：受保护的配置文件超过单文件大小上限，禁止查看差异");
         if (res.diff) {
           unstagedText = res.diff.trimEnd();
@@ -1240,11 +1258,11 @@ export async function getFolderGitDiff(
     alreadyTruncated: boolean,
     rawForHunks?: string
   ) => {
-    const capped = Buffer.byteLength(text, "utf8") > MAX_DIFF_BYTES
-      ? Buffer.from(text, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8")
+    const capped = Buffer.byteLength(text, "utf8") > maxBytes
+      ? Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8")
       : text;
     const isTruncated = alreadyTruncated || capped.length < text.length;
-    const parsedHunks = rawForHunks && !isTruncated ? parseUnifiedDiffHunks(rawForHunks) : null;
+    const parsedHunks = rawForHunks && !fullContext && !isTruncated ? parseUnifiedDiffHunks(rawForHunks) : null;
     layers.push({
       layer,
       diff: capped,
@@ -1307,8 +1325,8 @@ export async function getFolderGitDiff(
     }
   }
 
-  if (Buffer.byteLength(combined, "utf8") > MAX_DIFF_BYTES) {
-    combined = Buffer.from(combined, "utf8").subarray(0, MAX_DIFF_BYTES).toString("utf8");
+  if (Buffer.byteLength(combined, "utf8") > maxBytes) {
+    combined = Buffer.from(combined, "utf8").subarray(0, maxBytes).toString("utf8");
     truncated = true;
   }
 

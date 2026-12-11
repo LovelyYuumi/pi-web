@@ -5,6 +5,7 @@ import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import type { WebPagePreviewResult, WebPreviewNode } from "../shared/types.js";
+import { parsePublicPreviewCandidateUrl } from "../shared/public-url.js";
 
 const MAX_RESPONSE_BYTES = 1_500_000;
 const MAX_PREVIEW_CHARS = 32_000;
@@ -15,7 +16,6 @@ const READER_TAGS = new Set([
   "table", "thead", "tbody", "tr", "td", "th"
 ]);
 const OMIT_TAGS = new Set(["script", "style", "template", "form", "iframe", "svg", "object", "noscript", "img"]);
-const NON_PUBLIC_HOST = /(?:^|\.)(?:localhost|local|internal|lan|test|invalid|example|onion|home\.arpa)$/i;
 
 const privateV4 = new BlockList();
 for (const [network, prefix] of [
@@ -90,17 +90,11 @@ function readerContent(body: HTMLElement, url: URL): { content: WebPreviewNode[]
 }
 
 export function publicPreviewUrl(raw: unknown): URL | undefined {
-  if (typeof raw !== "string" || raw.length > 4096 || /[\x00-\x1f\x7f]/.test(raw)) return;
-  try {
-    const target = new URL(raw);
-    const host = target.hostname.replace(/\.$/, "");
-    if ((target.protocol !== "https:" && target.protocol !== "http:") || target.port || target.username || target.password
-      || !host.includes(".") || isIP(host) || NON_PUBLIC_HOST.test(host)) return;
-    target.hash = "";
-    return target;
-  } catch {
-    return;
-  }
+  const target = parsePublicPreviewCandidateUrl(raw);
+  if (!target) return undefined;
+  const host = target.hostname.replace(/\.$/, "");
+  if (isIP(host)) return undefined;
+  return target;
 }
 
 interface PinnedAddress { address: string; family: 4 | 6 }

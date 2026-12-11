@@ -1,5 +1,5 @@
 import { useDiffComments, type ReviewComment } from "./DiffComments";
-import { DiffViewer } from "./diff/DiffViewer";
+import { DiffViewer, readStoredDiffFullContext } from "./diff/DiffViewer";
 import { parseDiffLines } from "./diff/diff-parse";
 import { serverText, uiText, useLanguage } from "../lib/i18n";
 import {
@@ -613,10 +613,14 @@ export function WorkbenchPane({
       }
       const target = project && workspaceFile(project, snapshot.cwd, path);
       const hint = target ? { folderId: target.folder.folderId, relPath: target.relPath } : undefined;
+      const needsFullContext = group.some((note) => !note.code.startsWith("+") && !note.code.startsWith("-"));
+      const diffHint = hint || needsFullContext ? { ...(hint ?? {}), ...(needsFullContext ? { full: true } : {}) } : undefined;
       try {
-        const diff = source === "git" ? (project && hint ? await fetchProjectGitDiff(project.projectId, hint.folderId, hint.relPath) : undefined) :
-          source === "session" ? await fetchSessionFileDiff(snapshot.sessionKey, path, hint) :
-          await fetchTurnFileDiff(snapshot.sessionKey, source, path, hint);
+        const diff = source === "git"
+          ? (project && hint ? await fetchProjectGitDiff(project.projectId, hint.folderId, hint.relPath, { full: needsFullContext }) : undefined)
+          : source === "session"
+            ? await fetchSessionFileDiff(snapshot.sessionKey, path, diffHint)
+            : await fetchTurnFileDiff(snapshot.sessionKey, source, path, diffHint);
         if (!diff) throw new Error("missing diff");
         const incomplete = diff.truncated || diff.isBinary || ("tooLarge" in diff && diff.tooLarge);
         for (const note of group) {
@@ -749,6 +753,10 @@ export function WorkbenchPane({
   useEffect(() => {
     if (!wbNarrow) setNarrowTreeOpen(false);
   }, [wbNarrow]);
+
+  const [fullDiffContext, setFullDiffContext] = useState<boolean>(readStoredDiffFullContext);
+  const fullDiffContextRef = useRef(fullDiffContext);
+  fullDiffContextRef.current = fullDiffContext;
 
   const toggleTreeRail = useCallback(() => {
     if (wbNarrow) {
@@ -1049,8 +1057,10 @@ export function WorkbenchPane({
       setReviewLoading(true);
       const hint =
         item.folderId && item.relPath
-          ? { folderId: item.folderId, relPath: item.relPath }
-          : undefined;
+          ? { folderId: item.folderId, relPath: item.relPath, ...(fullDiffContextRef.current ? { full: true } : {}) }
+          : fullDiffContextRef.current
+            ? { full: true }
+            : undefined;
       try {
         const res = target
           ? await fetchTurnFileDiff(snapshot.sessionKey, target.turnId, item.path, hint)
@@ -1098,6 +1108,7 @@ export function WorkbenchPane({
     selectedReviewItem?.reverted,
     selectedReviewItem?.latestTurnId,
     selectedReviewItem?.turnCount,
+    fullDiffContext,
     selectedReviewItem?.revision,
     workspaceRefreshSeq,
     loadReviewDiff
@@ -1376,6 +1387,7 @@ export function WorkbenchPane({
     }
 
     setFilePreviews((m) => ({ ...m, [tabId]: preview }));
+    setLoadingTab((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
     setTabErrors((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
     setExternalUpdatedTabs((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
     setEditConflicts((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
@@ -1431,6 +1443,7 @@ export function WorkbenchPane({
         if (opts?.discardDraft) {
           editDraftsRef.current[tabId] = next.content ?? "";
           setFilePreviews((m) => ({ ...m, [tabId]: next }));
+          setLoadingTab((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
           setTabErrors((m) => (m[tabId] ? { ...m, [tabId]: "" } : m));
           setEditDrafts((m) => ({ ...m, [tabId]: next.content ?? "" }));
           setEditConflicts((m) => ({ ...m, [tabId]: "" }));
@@ -1475,10 +1488,11 @@ export function WorkbenchPane({
           }));
         }
       } finally {
+        refreshInFlightRef.current[tabId] = false;
         if (tabRefreshSeqRef.current[tabId] === reqSeq) {
-          refreshInFlightRef.current[tabId] = false;
+          setLoadingTab((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
           if (!opts?.silent) {
-            setRefreshingTab((m) => ({ ...m, [tabId]: false }));
+            setRefreshingTab((m) => (m[tabId] ? { ...m, [tabId]: false } : m));
           }
         }
       }
@@ -1561,7 +1575,11 @@ export function WorkbenchPane({
           target.kind === "external"
             ? await fetchExternalFile(target.absPath)
             : await fetchProjectFile(target.projectId, target.folderId, target.relPath);
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || (target.kind === "project" && projectIdRef.current !== capturedProjectId)) {
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq) {
+          return;
+        }
+        if (target.kind === "project" && projectIdRef.current !== capturedProjectId) {
+          rehydratedTabsRef.current.delete(tabId);
           return;
         }
         applyFetchedFilePreview(tabId, preview);
@@ -1584,7 +1602,11 @@ export function WorkbenchPane({
           onNotify?.(serverText(preview.readOnlyReason), "warning");
         }
       } catch (err) {
-        if (tabRefreshSeqRef.current[tabId] !== reqSeq || (target.kind === "project" && projectIdRef.current !== capturedProjectId)) {
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq) {
+          return;
+        }
+        if (target.kind === "project" && projectIdRef.current !== capturedProjectId) {
+          rehydratedTabsRef.current.delete(tabId);
           return;
         }
         setTabErrors((prev) => ({
@@ -1722,18 +1744,25 @@ export function WorkbenchPane({
         appendDynamicTab(prev, { id: tabId, kind: "diff" as const, label: `${baseName} (Diff)`, folderId, relPath, line: oldLine })
       );
       setActiveTabId(tabId);
+      const reqSeq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
       setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
       setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
       try {
-        const res = await fetchProjectGitDiff(project.projectId, folderId, relPath);
+        const res = await fetchProjectGitDiff(project.projectId, folderId, relPath, {
+          full: fullDiffContextRef.current
+        });
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq) return;
         setDiffPreviews((prev) => ({ ...prev, [tabId]: res }));
       } catch (err) {
+        if (tabRefreshSeqRef.current[tabId] !== reqSeq) return;
         setTabErrors((prev) => ({
           ...prev,
           [tabId]: err instanceof Error ? err.message : uiText("加载 Diff 失败")
         }));
       } finally {
-        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+        if (tabRefreshSeqRef.current[tabId] === reqSeq) {
+          setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+        }
       }
     },
     [project, appendDynamicTab]
@@ -1768,7 +1797,10 @@ export function WorkbenchPane({
     try {
       const res = await fetchTurnFileDiff(
         target.sessionKey, target.turnId, target.rawPath,
-        target.folderId && target.relPath ? { folderId: target.folderId, relPath: target.relPath } : undefined
+        {
+          ...(target.folderId && target.relPath ? { folderId: target.folderId, relPath: target.relPath } : {}),
+          ...(fullDiffContextRef.current ? { full: true } : {})
+        }
       );
       if (!isCurrent()) return;
       if (res.turnId !== target.turnId) {
@@ -1816,13 +1848,18 @@ export function WorkbenchPane({
         void refreshFileTab(tab.id, target, { silent: true });
       } else if (tab.kind === "diff" && tab.folderId && tab.relPath && diffPreviews[tab.id]) {
         const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
-        void fetchProjectGitDiff(project.projectId, tab.folderId, tab.relPath)
+        void fetchProjectGitDiff(project.projectId, tab.folderId, tab.relPath, { full: fullDiffContextRef.current })
           .then((res) => {
             if (tabRefreshSeqRef.current[tab.id] === reqSeq) {
               setDiffPreviews((prev) => ({ ...prev, [tab.id]: res }));
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            if (tabRefreshSeqRef.current[tab.id] === reqSeq) {
+              setLoadingTab((prev) => (prev[tab.id] ? { ...prev, [tab.id]: false } : prev));
+            }
+          });
       } else if (tab.kind === "turn-diff" && tab.turnDiff && turnDiffPreviews[tab.id]) {
         void loadTurnDiffTab(tab.id, tab.turnDiff);
       }
@@ -3589,6 +3626,8 @@ export function WorkbenchPane({
                         <DiffViewer
                           path={selectedReviewItem?.path ?? activeReviewDiff.path} source={reviewTurn?.turnId ?? "session"} review={review} verify={verifyComments} onAdd={onAddToChat}
                           diff={activeReviewDiff}
+                          fullContext={fullDiffContext}
+                          onToggleFullContext={setFullDiffContext}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
                         />
@@ -4099,7 +4138,7 @@ export function WorkbenchPane({
               </div>
             ) : null}
 
-            {loadingTab[activeTab.id] ? (
+            {loadingTab[activeTab.id] && !activeFile ? (
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在读取文件内容…")}</div>
             ) : tabErrors[activeTab.id] ? (
               <div class="turn-error-box" style={{ margin: "12px" }}>{tabErrors[activeTab.id]}</div>
@@ -4202,6 +4241,14 @@ export function WorkbenchPane({
                 review={review}
                 verify={verifyComments}
                 onAdd={onAddToChat}
+                fullContext={fullDiffContext}
+                onToggleFullContext={(next) => {
+                  fullDiffContextRef.current = next;
+                  setFullDiffContext(next);
+                  if (activeTab.folderId && activeTab.relPath) {
+                    void openDiffTab(activeTab.folderId, activeTab.relPath, activeTab.line);
+                  }
+                }}
                 onLoadContextSlice={
                   project
                     ? (sLine, eLine) =>
@@ -4352,6 +4399,14 @@ export function WorkbenchPane({
               <DiffViewer
                 path={activeTurnDiff.path} source={activeTab.turnDiff.turnId} review={review} verify={verifyComments} onAdd={onAddToChat}
                 diff={activeTurnDiff}
+                fullContext={fullDiffContext}
+                onToggleFullContext={(next) => {
+                  fullDiffContextRef.current = next;
+                  setFullDiffContext(next);
+                  if (activeTab.turnDiff) {
+                    void loadTurnDiffTab(activeTab.id, activeTab.turnDiff);
+                  }
+                }}
                 note={activeTurnDiff.note ? serverText(activeTurnDiff.note) : undefined}
                 emptyMessage={uiText("本轮前后文件内容无文本差异。")}
               />

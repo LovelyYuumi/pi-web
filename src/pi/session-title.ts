@@ -131,7 +131,8 @@ export async function generateAutoSessionTitle(options: AutoSessionTitleOptions)
     piBin: options.piBin,
     cwd: options.cwd,
     agentDir: options.agentDir,
-    extraArgs: ["--no-extensions", "--no-mcp", "--no-tools", "--no-session", "--no-skills", "--no-prompt-templates"]
+    extraArgs: ["--no-extensions", "--no-mcp", "--no-tools", "--no-session", "--no-skills", "--no-prompt-templates"],
+    ephemeralUsageSource: "title"
   });
 
   const onAbort = () => {

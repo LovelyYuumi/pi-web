@@ -124,7 +124,7 @@ describe("appearance helpers", () => {
       ...DEFAULT_APPEARANCE,
       fontSize: "comfortable",
       details: { separate: true, density: "compact", terminalSize: 17, bodyFont: "editorial-serif" }
-    }, "dark", { palette: "iris", bodyFont: "inherit", colors: { accent: "#112244" } });
+    }, "dark", { palette: "blueprint", bodyFont: "inherit", colors: { accent: "#112244" } });
     const stored = createMemoryStorage();
     writeStoredAppearance(prefs, stored);
     const restored = readStoredAppearance(stored);
@@ -132,7 +132,7 @@ describe("appearance helpers", () => {
     expect(parseAppearance(serializeAppearance(restored))).toEqual(prefs);
     expect(resolveAppearanceStyle(restored, "light").palette).toBe("jade");
     expect(resolveAppearanceStyle(restored, "light").bodyFont).toBe("editorial-serif");
-    expect(resolveAppearanceStyle(restored, "dark")).toMatchObject({ palette: "iris", bodyFont: undefined, colors: { accent: "#112244" } });
+    expect(resolveAppearanceStyle(restored, "dark")).toMatchObject({ palette: "blueprint", bodyFont: undefined, colors: { accent: "#112244" } });
   });
 
   it("bounds imported values and keeps arbitrary CSS out of the appearance model", () => {
@@ -188,7 +188,7 @@ describe("appearance helpers", () => {
     writeStoredAppearance(
       {
         theme: "dark",
-        palette: "amber",
+        palette: "forge",
         uiFont: "editorial-serif",
         monoFont: "pt-mono",
         fontSize: "comfortable"
@@ -196,16 +196,28 @@ describe("appearance helpers", () => {
       store
     );
     expect(store.map.get(THEME_STORAGE_KEY)).toBe("dark");
+    expect(store.map.get(PALETTE_STORAGE_KEY)).toBe("forge");
     expect(store.map.get(UI_FONT_STORAGE_KEY)).toBe("editorial-serif");
     expect(store.map.get(MONO_FONT_STORAGE_KEY)).toBe("pt-mono");
     expect(store.map.get(FONT_SIZE_STORAGE_KEY)).toBe("comfortable");
     expect(readStoredAppearance(store)).toEqual({
       theme: "dark",
-      palette: "amber",
+      palette: "forge",
       uiFont: "editorial-serif",
       monoFont: "pt-mono",
       fontSize: "comfortable"
     });
+
+    // Retired legacy standard palettes ("amber" / "iris") gracefully migrate to "jade"
+    store.setItem(PALETTE_STORAGE_KEY, "amber");
+    expect(readStoredAppearance(store).palette).toBe("jade");
+    const importedLegacy = parseAppearance(
+      JSON.stringify({
+        version: 1,
+        appearance: { theme: "dark", palette: "iris", uiFont: "system", monoFont: "system-mono", fontSize: "default" }
+      })
+    );
+    expect(importedLegacy?.palette).toBe("jade");
 
     // Resetting back to defaults cleans up localStorage keys
     writeStoredAppearance(DEFAULT_APPEARANCE, store);

@@ -5,6 +5,7 @@ import { uiText } from "../../lib/i18n";
 import { SparklesIcon } from "../Icons";
 
 interface PrismEmptyDashboardProps {
+  title?: string;
   onOpenUsageAnalytics?: () => void;
 }
 
@@ -20,7 +21,7 @@ function formatCompactTokens(tokens: number): string {
   return String(Math.round(tokens));
 }
 
-export function PrismEmptyDashboard({ onOpenUsageAnalytics }: PrismEmptyDashboardProps) {
+export function PrismEmptyDashboard({ title, onOpenUsageAnalytics }: PrismEmptyDashboardProps) {
   const [range, setRange] = useState<UsageAnalyticsRange>("30d");
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -112,7 +113,7 @@ export function PrismEmptyDashboard({ onOpenUsageAnalytics }: PrismEmptyDashboar
         <div class="prism-dash-head">
           <span class="prism-dash-title">
             <SparklesIcon size={13} />
-            <span>{uiText("黑曜用量概览")}</span>
+            <span>{uiText(title || "黑曜用量概览")}</span>
           </span>
           <div class="prism-dash-controls">
             {!collapsed ? (

@@ -1,3 +1,5 @@
+import { bindWorkflowSkills } from "./multi-skill.mjs";
+
 export const GRILL_ME_COMMAND = "/grill-me";
 export const GRILL_ME_IMAGE_PREFIX = "[grill-me]";
 
@@ -38,6 +40,7 @@ export default function (pi) {
       const topic = typeof args === "string" ? args.trim() : "";
       const userPrompt = topic ? `${GRILL_ME_COMMAND} ${topic}` : GRILL_ME_COMMAND;
       pendingCommandTriggers++;
+      bindWorkflowSkills(pi, userPrompt);
       // Do NOT await sendUserMessage inside command.handler — rpc-mode awaits handler before replying.
       void pi.sendUserMessage(
         userPrompt,

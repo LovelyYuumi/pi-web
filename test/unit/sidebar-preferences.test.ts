@@ -1,16 +1,28 @@
 import { describe, expect, it } from "vitest";
 import {
   applySavedOrder,
+  clampSidebarWidth,
+  computeSidebarMaxWidthForLayout,
   readProjectOrder,
   readSessionOrderByProject,
   readSidebarExpanded,
+  readSidebarWidth,
   reorderIds,
+  resolveEffectiveSidebarWidth,
+  resolveEffectiveWorkbenchWidth,
+  SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_EXPANDED_KEY,
+  SIDEBAR_MAIN_MIN_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
   SIDEBAR_PROJECT_ORDER_KEY,
   SIDEBAR_SESSION_ORDER_KEY,
+  SIDEBAR_WIDTH_KEY,
+  WORKBENCH_DIVIDER_WIDTH,
   writeProjectOrder,
   writeSessionOrderByProject,
-  writeSidebarExpanded
+  writeSidebarExpanded,
+  writeSidebarWidth
 } from "../../web/src/lib/sidebar-preferences";
 import { parseSessionDisplayTitle } from "../../web/src/lib/sidebar-visuals";
 
@@ -85,5 +97,36 @@ describe("sidebar preferences", () => {
       badges: [],
       text: "/goal"
     });
+  });
+
+  it("clamps and persists resizable sidebar width within safe bounds", () => {
+    const store = createMemoryStorage();
+    expect(readSidebarWidth(store)).toBe(SIDEBAR_DEFAULT_WIDTH);
+
+    writeSidebarWidth(312, store);
+    expect(readSidebarWidth(store)).toBe(312);
+
+    // Clamps below min and above max
+    expect(clampSidebarWidth(120)).toBe(SIDEBAR_MIN_WIDTH);
+    expect(clampSidebarWidth(999)).toBe(SIDEBAR_MAX_WIDTH);
+    expect(clampSidebarWidth(380, 320)).toBe(320);
+
+    writeSidebarWidth(80, store);
+    expect(readSidebarWidth(store)).toBe(SIDEBAR_MIN_WIDTH);
+
+    store.setItem(SIDEBAR_WIDTH_KEY, "not-a-number");
+    expect(readSidebarWidth(store)).toBe(SIDEBAR_DEFAULT_WIDTH);
+
+    // At 1230px with a 410px docked Workbench (+5px divider) and 560px chat minimum,
+    // a saved 400px sidebar must clamp to 255px so the Workbench is never clipped.
+    expect(computeSidebarMaxWidthForLayout(1230, 410)).toBe(255);
+    expect(resolveEffectiveSidebarWidth(400, 1230, 410)).toBe(255);
+    // When Workbench closes, the full saved preference (400px) is restored cleanly.
+    expect(resolveEffectiveSidebarWidth(400, 1440, 0)).toBe(400);
+
+    // At 1230px with a saved 500px docked Workbench, effective Workbench width caps so all 3 columns fit within 1230px.
+    const effSidebar1230 = resolveEffectiveSidebarWidth(248, 1230, 500);
+    const effWb1230 = resolveEffectiveWorkbenchWidth(500, 1230, effSidebar1230);
+    expect(effSidebar1230 + SIDEBAR_MAIN_MIN_WIDTH + WORKBENCH_DIVIDER_WIDTH + effWb1230).toBeLessThanOrEqual(1230);
   });
 });

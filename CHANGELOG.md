@@ -4,6 +4,58 @@
 
 ## 未发布
 
+## [0.25.0] - 2026-12-11
+
+- **修复切换会话返回工作台文件标签时偶发一直卡在「正在读取文件内容…」的竞态**：[WorkbenchPane.tsx](web/src/components/WorkbenchPane.tsx) 中后台静默刷新 `refreshFileTab` 递增 `tabRefreshSeqRef` 覆盖 `openFileTab` 时不再遗留 `loadingTab[tabId]=true`（同步修复 `openDiffTab` 与跨项目切换时 `rehydratedTabsRef` 清理及已加载预览不再被加载占位遮挡）。
+- **代码 Diff 审查体验升级（完整文件对比、新增/删除文件自动单栏、分支对比默认排除未 `git add` 文件）**：
+  - **支持「分块 / 完整文件」一键切换**：[DiffViewer.tsx](web/src/components/diff/DiffViewer.tsx) 工具栏新增「分块 / 完整文件」切换按钮并记忆偏好，覆盖工作区 Diff、分支对比、提交日志、本会话与单轮变更全部 5 类视图；服务端（[workspace-inspector.ts](src/server/workspace-inspector.ts)、[git-workstation.ts](src/server/git-workstation.ts)、[turn-diff.ts](src/server/turn-diff.ts)）通过 `?full=1` 返回完整文件上下文（上限放宽至 1 MB，不再折叠中间未变更行）。
+  - **新增 / 删除文件自动单栏展示**：[diff-parse.ts](web/src/components/diff/diff-parse.ts) 自动识别纯新增与纯删除文件，在保留用户「双栏对比」全局偏好的前提下自动切换单栏并隐去空白对比列，仅修改文件使用双栏对比。
+  - **分支对比默认排除未 `git add`（未追踪）文件**：[git-workstation.ts](src/server/git-workstation.ts) 与 [GitBranchCompareView.tsx](web/src/components/git/GitBranchCompareView.tsx) 默认与原生 `git diff` / JetBrains IDEA 保持一致，不将未追踪本地临时文件混入分支差异；对比栏提供可选「含未追踪」开关按需包含，工作区暂存页仍保留未追踪文件以便 `git add`。
+- **对话内联渲染工作区本地截图与灯箱翻页**：
+  - 新增受限会话图片接口 `GET /api/sessions/:key/workspace-image`（[http-server.ts](src/server/http-server.ts)、[markdown-image-preview.ts](src/server/markdown-image-preview.ts)、[markdown-image.ts](src/shared/markdown-image.ts)），复用 `Sec-Fetch-Site`、`resolveConfinedPath` 路径边界、`assertPreviewAssetAllowed`、`O_NOFOLLOW` 及 PNG/JPEG/GIF/WebP 魔数校验（支持多目录项目的全部已授权目录，继续严格屏蔽外链、绝对路径、`..` 越界与 SVG）。
+  - [markdown.tsx](web/src/lib/markdown.tsx) 与 [TurnItem.tsx](web/src/components/TurnItem.tsx) 在回复正文中自动内联渲染 Agent 引用的工作区相对路径截图（如 Playwright/浏览器自检保存的 `artifacts/verify/*.png`），不再退化为 `[图片: ...]` 文本占位；支持点击 Lightbox 连续翻页放大、下载与一键在右侧工作台打开，文件不存在时优雅回退为文字占位。
+- **主题体系重塑为「2 套标准 + 4 套旗舰光学特效」与智能明暗记忆配对**：
+  - 基础标准色板精简为 **青瓷（Jade）** 与 **蓝晒（Blueprint）** 2 套（保留双模浅/深色与自定义颜色，旧版琥珀/鸢尾存档与独立明暗槽位均平滑迁移回青瓷且首屏无闪白）。
+  - 在原有 **黑曜棱镜（Prism · 深色）** 基础上，新增 3 套同级别光学特效主题：**熔金锻炉（Forge · 深色）**、**极光冰川（Aurora · 深色）**、**樱雾琉璃（Sakura · 浅色特效）**，全套配备主题联动动态 Favicon、WCAG AA ≥ 4.5:1 对比度契约护栏，以及粒子关闭/页面隐藏/减少动态效果下的零空转休眠优化。
+  - 明暗切换升级为**智能记忆配对**：在深色特效与标准浅色（如 `熔金锻炉 → 蓝晒浅色 → 深色`）或浅色特效（樱雾琉璃）间切换时，独立记忆并还原各自的深色/浅色首选主题。
+- **使用指南页全主题光学适配与实时换肤三栏演示**：
+  - [guide.css](web/src/styles/guide.css) 完整适配全部 4 套特效主题与蓝晒色板，修复错误选择器（`data-theme-fx` → `data-visual-mode` / `data-palette`）与渐变按钮对比度。
+  - 撤掉原黑白静态概念图，在 [GuideVisuals.tsx](web/src/guide/GuideVisuals.tsx) 替换为随主题实时换肤的高保真三栏工作台互动组件（完整支持 WAI-ARIA 标签页键盘导航；指南内点击切换主题仅本地预览不覆盖主应用偏好，提供显式「应用此主题」按钮按需保存）。
+- **输入框支持同时选用多个技能并与流程命令自由组合**：
+  - [commands.ts](web/src/lib/commands.ts) 与 [Composer.tsx](web/src/components/Composer.tsx) 解除单技能限制，支持通过 `$` 或 `/` 在同一条消息中同时添加多个不重复技能，并与 `/plan`、`/review`、`/goal`、`/grill-me`、`/team`、`/agent`、`/export`、`/generate-image` 同轮组合生效。
+  - 新增随包内置扩展 [multi-skill.mjs](extensions/multi-skill.mjs)：普通对话与流式 `steer` / `followUp` 在 `input` 阶段展开全部前导 `<skill>` 块；后端仅解析前导及紧跟流程命令后的连续技能标签（绝不误扫参数与正文里的 `/skill:` 文档提及），工作流组合技能精确绑定至已接受的生成提示词队列（拒绝命令立即取消、排队流程互不覆盖），并通过 `pi-studio:workflow-skills` 记录在刷新/重载后完整恢复徽标。
+- **全量补录 Subagents 及所有 `--no-session` 调用至本机额度与用量统计**：
+  - 新增零正文、零原始诊断文案的按月分片本地用量账本 [ephemeral-usage.ts](src/pi/ephemeral-usage.ts)（写入 `<agent-dir>/pi-studio/ephemeral-usage/YYYY-MM.jsonl`，`0600` 权限、日期范围校验与异常隔离不干扰 RPC 事件流），在 [rpc-process.ts](src/pi/rpc-process.ts) 与 [subagent-manager.ts](src/server/subagent-manager.ts) 统一采集子 Agent、`/btw`、`/recap`、`/init`、自动标题、记忆整理、AI 提交说明与独立定时任务的 Token、费用与 `google-ai-ultra` 结构化触顶时间戳；[local-usage.ts](src/pi/local-usage.ts) 与 [usage-analytics.ts](src/pi/usage-analytics.ts) 自动合并统计。
+- **子 Agent 双阈值智能超时、优雅收尾与协同面板升级**：
+  - 将 10 分钟绝对硬超时重构为 **5 分钟无活动卡死检测 + 25 分钟总时长上限**（单任务可配 `timeoutMinutes` 2–60 分钟），临近上限前 75 秒通过 RPC `steer` 引导优雅收尾；上游 Provider 失败映射为安全摘要文本（不向父模型或历史记录透传原始响应体），实时与历史路径统一经共享敏感路径守卫校验 `lastToolTarget`，卡片摘要过滤未闭合代码块与波浪线围栏；[SubagentRuns.tsx](web/src/components/SubagentRuns.tsx) 升级为按批次分组、默认智能折叠的协同面板。
+- **左侧边栏拖拽调宽、外部链接直达与安全加固**：
+  - 桌面端左侧项目栏支持拖拽调宽（`220px–400px`）并与右侧停靠工作台联动防裁切；对话中外部 `http(s)` 链接默认直达真浏览器新标签页，公网链接旁提供按需「工作台阅读器预览」小图标；修复切换会话权限时重复 Toast 气泡；加固空白草稿默认权限同步在 `/permission status` 与并发收紧场景下的 fail-closed 拦截，并将 `pi/rpc-process` 纳入构建指纹。
+
+### English
+
+- **Fixed stuck "Reading file content…" state when switching sessions back to a Workbench file tab**: Resolved a `tabRefreshSeqRef` race in `WorkbenchPane.tsx` where a concurrent `refreshFileTab` superseded `openFileTab` without clearing `loadingTab[tabId]` (and guarded `openDiffTab`, `refreshInFlightRef`, and cross-project rehydration).
+- **Upgraded Diff review experience (Full-file diff toggle, auto single-pane for added/deleted files, branch compare excludes untracked by default)**:
+  - Added a persisted **Hunks / Full file** toggle (`?full=1`, up to 1 MB cap without re-collapsing unchanged context) across all 5 diff views (Working Tree, Branch Compare, Git Log, Session, and Turn diffs).
+  - Purely added and deleted files automatically render in clean single-pane mode without an empty counterpart column while preserving Split Diff for modified files.
+  - Branch Compare (`compareGitRefs` / `GitBranchCompareView`) now excludes untracked (not `git add`ed) files by default to match native `git diff` / IDEA, with an opt-in **Untracked** toggle when comparing against the working tree.
+- **Inline workspace screenshot rendering & Lightbox paging in chat**:
+  - Added hardened `GET /api/sessions/:key/workspace-image` reusing `Sec-Fetch-Site`, `resolveConfinedPath`, `assertPreviewAssetAllowed`, `O_NOFOLLOW`, and PNG/JPEG/GIF/WebP magic-byte verification across authorized project folders (continuing to block external URLs, absolute paths, `..` traversal, and SVG).
+  - Workspace-relative raster screenshots referenced in assistant replies (e.g., `artifacts/verify/*.png`) now render inline with Lightbox paging, download, and Workbench open actions instead of degrading to `[图片: ...]` text placeholders.
+- **2 Standard + 4 Flagship Optical FX Themes & smart light/dark pairing**:
+  - Streamlined standard dual-mode palettes to **Jade** and **Blueprint** (gracefully migrating retired Amber/Iris preferences and separate-mode slots with zero startup flash), and added 3 new flagship optical FX themes alongside **Obsidian Prism**: **Molten Forge** (dark), **Glacial Aurora** (dark), and **Sakura Glass** (light-only), all with dynamic Favicons, WCAG AA >= 4.5:1 contrast guards, and zero-idle-CPU offscreen caching when particles or tabs are inactive.
+  - Smart light/dark scheme memory remembers your preferred dark and light palettes independently across toggles.
+- **User Guide full-theme optical styling & interactive 3-column showcase**:
+  - Adapted `guide.css` to all 4 optical FX themes + Blueprint, replaced the static monochrome poster with a live theme-reactive 3-column interactive Workbench showcase with full WAI-ARIA tab keyboard navigation, and kept guide theme clicks as non-destructive local previews with an explicit **Apply** button.
+- **Multi-skill selection & workflow composition**:
+  - Composer now allows multiple distinct `/skill:` chips alongside `/plan`, `/review`, `/goal`, `/grill-me`, `/team`, `/agent`, `/export`, and `/generate-image`.
+  - Bundled `extensions/multi-skill.mjs` expands 2+ leading skills in `input` hooks (covering prompt/steer/followUp), parses only leading/workflow-prefix skills (never prose mentions), binds workflow skills strictly per accepted prompt with rejection cleanup, and persists `pi-studio:workflow-skills` so badges survive reload.
+- **Complete `--no-session` usage ledger (Subagents & ephemeral calls)**:
+  - Added monthly append-only `ephemeral-usage/YYYY-MM.jsonl` ledger recording token usage, cost, and structured Google AI Ultra exhaustion timestamps (zero prompts or raw diagnostics) across subagents and all ephemeral Pi calls, automatically merged into local quota and Usage Analytics views.
+- **Activity-aware Subagent timeouts, graceful wrap-up & upgraded panel**:
+  - Replaced fixed 10m hard timeout with 5m idle-stall detection + 25m wall-clock cap (configurable `timeoutMinutes` 2–60) with 75s pre-cap RPC `steer` wrap-up, sanitized provider error summaries, unified live/historical `lastToolTarget` secret-guard parity, complete & unclosed fence stripping, and a collapsible batch-grouped `SubagentRuns` panel.
+- **Resizable sidebar, direct external URLs & hardening**:
+  - Added 220–400px resizable sidebar with 3-column viewport-fit clamping, direct browser opening for external links plus optional reader-preview buttons for public URLs, deduplicated permission toast notices, fail-closed draft default permission sync across `/permission status` and concurrent stricter updates, and `pi/rpc-process` build-fingerprint tracking.
+
 ## [0.24.3] - 2026-12-11
 
 - **会话权限默认更稳妥**：没有有效全局偏好或已保存分支权限时，Pi Studio 会话默认「敏感确认」。修改全局默认只同步仍继承默认值的空白草稿；会话中手选的档位不受影响。使用 ACP 工具需将会话设为「完全放行」，ACP 仍按自身设置审批，不会自动开启确认放行。

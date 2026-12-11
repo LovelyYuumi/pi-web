@@ -1,3 +1,5 @@
+import { bindWorkflowSkills } from "./multi-skill.mjs";
+
 export const GOAL_COMMAND = "/goal";
 export const GOAL_STATUS_KEY = "pi-studio-goal";
 export const GOAL_STATE_CUSTOM_TYPE = "pi-studio-goal-state";
@@ -205,6 +207,7 @@ export default function (pi) {
       if (isBusyNow) {
         // Queue activation until this queued /goal run starts so the prior turn's agent_end cannot interfere.
         pendingStart = { goal: parsed.objective, maxRounds: parsed.maxRounds };
+        bindWorkflowSkills(pi, userPrompt);
         void pi.sendUserMessage(userPrompt, { deliverAs: "followUp" });
         return;
       }
@@ -227,6 +230,7 @@ export default function (pi) {
       publishStatus(ctx);
 
       // Do NOT await sendUserMessage inside command.handler — rpc-mode awaits handler before replying.
+      bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt);
     }
   });

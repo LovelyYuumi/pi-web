@@ -523,7 +523,8 @@ export class MemoryManager {
         "off",
         "--system-prompt",
         opts.systemPrompt
-      ]
+      ],
+      ephemeralUsageSource: "memory"
     });
 
     const onAbort = () => {

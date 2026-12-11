@@ -1,5 +1,6 @@
-import { relativeMarkdownImagePath } from "../../../src/shared/markdown-image.js";
+import { relativeMarkdownImagePath, workspaceChatImagePath } from "../../../src/shared/markdown-image.js";
 import { resolveGeneratedImageRef } from "../../../src/shared/generated-images.js";
+import { isPublicPreviewUrlCandidate } from "../../../src/shared/public-url.js";
 import { uiText, useLanguage, type Language } from "./i18n";
 import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
 import { marked, type Token, type Tokens } from "marked";
@@ -7,7 +8,7 @@ import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { lexStreamingMarkdown, splitPendingMarkdownLink, type MarkdownStream } from "./markdown-stream";
-import { AlertIcon, InfoIcon, PinIcon, SparklesIcon, WarningIcon } from "../components/Icons";
+import { AlertIcon, FileTextIcon, InfoIcon, PinIcon, SparklesIcon, WarningIcon } from "../components/Icons";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -279,7 +280,59 @@ export interface GeneratedImageRenderContext {
   renderImage: (path: string, alt: string, key: string, block: boolean) => ComponentChildren;
 }
 
-type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource" | "generatedImages">;
+export interface WorkspaceImageRenderContext {
+  renderImage: (path: string, alt: string, key: string, block: boolean) => ComponentChildren;
+}
+
+/**
+ * Extracts deduplicated workspace-relative raster image references from Markdown using
+ * `marked.lexer` so Lightbox galleries match `SafeMarkdown` exactly (including reference-style
+ * images while skipping fenced/indented code blocks and inline code spans).
+ */
+export function extractMarkdownWorkspaceImages(
+  markdown: string,
+  excludedPaths?: ReadonlySet<string>
+): Array<{ path: string; alt: string }> {
+  if (!markdown || !markdown.includes("![")) return [];
+  const out: Array<{ path: string; alt: string }> = [];
+  const seen = new Set<string>();
+
+  const walk = (tokens: Token[] | undefined): void => {
+    if (!tokens || out.length >= 32) return;
+    for (const tok of tokens) {
+      if (out.length >= 32) return;
+      if (tok.type === "code" || tok.type === "codespan" || tok.type === "html") continue;
+      if (tok.type === "image") {
+        const img = tok as Tokens.Image;
+        const resolved = workspaceChatImagePath(img.href);
+        if (resolved && !excludedPaths?.has(resolved) && !seen.has(resolved)) {
+          seen.add(resolved);
+          out.push({ path: resolved, alt: (img.text || "").trim() });
+        }
+        continue;
+      }
+      if ("tokens" in tok && Array.isArray(tok.tokens)) {
+        walk(tok.tokens);
+      }
+      if (tok.type === "list") {
+        for (const item of (tok as Tokens.List).items) {
+          walk(item.tokens);
+        }
+      } else if (tok.type === "table") {
+        const table = tok as Tokens.Table;
+        for (const cell of table.header) walk(cell.tokens);
+        for (const row of table.rows) {
+          for (const cell of row) walk(cell.tokens);
+        }
+      }
+    }
+  };
+
+  walk(marked.lexer(markdown, { gfm: true, breaks: true }));
+  return out;
+}
+
+type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource" | "generatedImages" | "workspaceImages">;
 
 function imageAlt(alt: string, key?: string) {
   return <span key={key} class="md-img-alt">{uiText("[图片: ")}{alt || uiText("图片预览")}]</span>;
@@ -297,6 +350,10 @@ function MarkdownPreviewImage({ src, alt }: { src: string; alt: string }) {
     style={{ maxInlineSize: "100%", blockSize: "auto" }}
     onError={() => setFailed(true)}
   />;
+}
+
+function isReaderPreviewableUrl(href: string): boolean {
+  return isPublicPreviewUrlCandidate(href);
 }
 
 function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: MarkdownRenderOptions): ComponentChildren {
@@ -344,15 +401,33 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
             </span>
           );
         }
-        const previewable = onOpenLink && /^https?:\/\//i.test(safe);
+        const readerPreviewable = Boolean(onOpenLink && isReaderPreviewableUrl(safe));
+        if (!readerPreviewable) {
+          return (
+            <a key={key} href={safe} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          );
+        }
         return (
-          <a key={key} href={safe} target="_blank" rel="noopener noreferrer" onClick={previewable ? (event) => {
-            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            onOpenLink?.({ type: "page", url: safe, label: link.text });
-          } : undefined}>
-            {children}
-          </a>
+          <span key={key} class="md-ext-link-group">
+            <a href={safe} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+            <button
+              type="button"
+              class="md-link-reader-btn"
+              title={uiText("在工作台阅读器中预览")}
+              aria-label={uiText("在工作台阅读器中预览")}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onOpenLink?.({ type: "page", url: safe, label: link.text });
+              }}
+            >
+              <FileTextIcon size={12} />
+            </button>
+          </span>
         );
       }
       case "image": {
@@ -361,6 +436,12 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
           const resolved = resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths);
           if (resolved) {
             return options.generatedImages.renderImage(resolved, img.text, key, false);
+          }
+        }
+        if (options.workspaceImages) {
+          const resolved = workspaceChatImagePath(img.href);
+          if (resolved) {
+            return options.workspaceImages.renderImage(resolved, img.text, key, false);
           }
         }
         if (!imageSource || !relativeMarkdownImagePath(img.href)) return imageAlt(img.text, key);
@@ -428,32 +509,41 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
       }
       case "paragraph": {
         const { tokens } = tok as Tokens.Paragraph;
-        if (options.generatedImages && tokens.length > 0) {
-          const blockImages: Array<{ path: string; alt: string; idx: number }> = [];
-          let onlyGeneratedImages = true;
+        if ((options.generatedImages || options.workspaceImages) && tokens.length > 0) {
+          const blockImages: Array<{ kind: "generated" | "workspace"; path: string; alt: string; idx: number }> = [];
+          let onlyRenderableImages = true;
           for (let j = 0; j < tokens.length; j++) {
             const sub = tokens[j]!;
             if (sub.type === "br") continue;
             if (sub.type === "text" && !(sub as Tokens.Text).text.trim()) continue;
             if (sub.type === "image") {
               const img = sub as Tokens.Image;
-              const resolved = resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths);
-              if (resolved) {
-                blockImages.push({ path: resolved, alt: img.text, idx: j });
+              const resolvedGen = options.generatedImages
+                ? resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths)
+                : null;
+              if (resolvedGen) {
+                blockImages.push({ kind: "generated", path: resolvedGen, alt: img.text, idx: j });
+                continue;
+              }
+              const resolvedWs = options.workspaceImages ? workspaceChatImagePath(img.href) : null;
+              if (resolvedWs) {
+                blockImages.push({ kind: "workspace", path: resolvedWs, alt: img.text, idx: j });
                 continue;
               }
             }
-            onlyGeneratedImages = false;
+            onlyRenderableImages = false;
             break;
           }
-          if (onlyGeneratedImages && blockImages.length > 0) {
+          if (onlyRenderableImages && blockImages.length > 0) {
             return (
               <div
                 key={key}
                 class={`generated-images is-inline${blockImages.length === 1 ? " is-single" : ""}`}
               >
                 {blockImages.map((item) =>
-                  options.generatedImages!.renderImage(item.path, item.alt, `${key}-gi-${item.idx}`, true)
+                  item.kind === "generated"
+                    ? options.generatedImages!.renderImage(item.path, item.alt, `${key}-gi-${item.idx}`, true)
+                    : options.workspaceImages!.renderImage(item.path, item.alt, `${key}-wi-${item.idx}`, true)
                 )}
               </div>
             );
@@ -566,6 +656,7 @@ interface MarkdownProps {
   onOpenLink?: (link: AnswerLink) => void;
   imageSource?: MarkdownImageSource;
   generatedImages?: GeneratedImageRenderContext;
+  workspaceImages?: WorkspaceImageRenderContext;
 }
 
 /**
@@ -592,7 +683,7 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
   const language = useLanguage();
   const cache = useRef<RenderedStream>();
   const previous = cache.current;
-  const { text, streaming, nested, onOpenLink, imageSource, generatedImages } = props;
+  const { text, streaming, nested, onOpenLink, imageSource, generatedImages, workspaceImages } = props;
   if ((!streaming && !previous) || text.length < MIN_STREAM_CACHE_LENGTH) {
     cache.current = undefined;
     return renderMarkdown(props);
@@ -600,12 +691,13 @@ export const SafeMarkdown = IS_BROWSER ? memo(function SafeMarkdown(props: Markd
 
   const parsed = lexStreamingMarkdown(text, previous?.parsed);
   const reusable = previous?.language === language && previous.onOpenLink === onOpenLink &&
-    previous.imageSource === imageSource && previous.generatedImages === generatedImages ? previous : undefined;
+    previous.imageSource === imageSource && previous.generatedImages === generatedImages &&
+    previous.workspaceImages === workspaceImages ? previous : undefined;
   const reusedCount = reusable ? (reusable.parsed === parsed
     ? (streaming ? parsed.tokens.length : parsed.stableCount)
     : parsed.reusedCount) : 0;
   const tail = renderBlocks(parsed.tokens.slice(reusedCount), "md", props, reusedCount, streaming);
   const blocks = reusable ? reusable.blocks.slice(0, reusedCount).concat(tail) : tail;
-  cache.current = streaming ? { parsed, blocks, language, onOpenLink, imageSource, generatedImages } : undefined;
+  cache.current = streaming ? { parsed, blocks, language, onOpenLink, imageSource, generatedImages, workspaceImages } : undefined;
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>{blocks}</div>;
 }) : renderMarkdown;

@@ -123,6 +123,8 @@ export async function handleGitRoute(
         const payload = await compareGitRefs(folderRec.folder.folderId, folderRec.folder.path, {
           baseRef: url.searchParams.get("base") || undefined,
           targetRef: url.searchParams.get("target") || undefined,
+          includeUntracked:
+            url.searchParams.get("includeUntracked") === "1" || url.searchParams.get("includeUntracked") === "true",
           signal: abortController.signal
         });
         if (!res.writableEnded) ctx.sendJson(res, 200, payload);
@@ -130,10 +132,12 @@ export async function handleGitRoute(
         const baseRef = url.searchParams.get("base") || "";
         const targetRef = url.searchParams.get("target") || undefined;
         const relPath = url.searchParams.get("path") || "";
+        const fullContext = url.searchParams.get("full") === "1" || url.searchParams.get("full") === "true";
         const payload = await getCompareFileDiff(folderRec.folder.folderId, folderRec.folder.path, {
           baseRef,
           targetRef,
           relPath,
+          fullContext,
           signal: abortController.signal
         });
         if (!res.writableEnded) ctx.sendJson(res, 200, payload);
@@ -162,10 +166,12 @@ export async function handleGitRoute(
         const fromHash = url.searchParams.get("from") || undefined;
         const toHash = url.searchParams.get("to") || "";
         const relPath = url.searchParams.get("path") || "";
+        const fullContext = url.searchParams.get("full") === "1" || url.searchParams.get("full") === "true";
         const payload = await getGitCommitFileDiff(folderRec.folder.folderId, folderRec.folder.path, {
           fromHash,
           toHash,
           relPath,
+          fullContext,
           signal: abortController.signal
         });
         if (!res.writableEnded) ctx.sendJson(res, 200, payload);

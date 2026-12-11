@@ -151,7 +151,15 @@ export function replacePrompt(prompt: ComposerPrompt, { start, end }: PromptRang
 }
 
 export function insertPromptTag(prompt: ComposerPrompt, { start, end }: PromptRange, tag: ComposerTag, caret = end) {
-  const keep = (parts: ComposerPrompt) => parts.filter((part) => typeof part === "string" || part.kind !== tag.kind);
+  const keep = (parts: ComposerPrompt) =>
+    parts.filter((part) => {
+      if (typeof part === "string") return true;
+      if (tag.kind === "skill") {
+        // Allow multiple distinct skills simultaneously while deduplicating the same skill name.
+        return part.kind !== "skill" || part.name !== tag.name;
+      }
+      return part.kind !== tag.kind;
+    });
   const before = keep(slicePrompt(prompt, 0, start));
   const after = keep(slicePrompt(prompt, end));
   const caretPrefix = caret < start ? keep(slicePrompt(prompt, 0, caret)) :
@@ -222,13 +230,18 @@ export function recognizePromptTags(prompt: ComposerPrompt, caret: number, skill
   const reviewed = addReview(planned.prompt, planned.caret);
   const exported = addExport(reviewed.prompt, reviewed.caret);
   const agented = addAgent(exported.prompt, exported.caret);
-  const teamed = addTeam(agented.prompt, agented.caret);
-  const skill = findSkillInvocation(editorPromptText(teamed.prompt), (name, atEnd) => skills.has(name) &&
-    (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
-  if (!skill) return teamed;
-  const tagged = insertPromptTag(teamed.prompt, skill, { kind: "skill", name: skill.name }, teamed.caret);
-  if (teamed.prompt !== prompt) return tagged;
-  const reImage = addImage(tagged.prompt, tagged.caret);
+  let current = addTeam(agented.prompt, agented.caret);
+  let matchedAnySkill = false;
+  for (let guard = 0; guard < 16; guard++) {
+    const skill = findSkillInvocation(editorPromptText(current.prompt), (name, atEnd) => skills.has(name) &&
+      (!atEnd || ![...skills].some((other) => other !== name && other.startsWith(name))));
+    if (!skill) break;
+    matchedAnySkill = true;
+    current = insertPromptTag(current.prompt, skill, { kind: "skill", name: skill.name }, current.caret);
+  }
+  if (!matchedAnySkill) return current;
+  if (agented.prompt !== prompt) return current;
+  const reImage = addImage(current.prompt, current.caret);
   const reGrill = addGrillMe(reImage.prompt, reImage.caret);
   const reGoal = addGoal(reGrill.prompt, reGrill.caret);
   const rePlan = addPlan(reGoal.prompt, reGoal.caret);
@@ -259,7 +272,7 @@ export function describePrompt(prompt: ComposerPrompt) {
   let exportMode = false;
   let agent = false;
   let team = false;
-  let skill: string | undefined;
+  const skills: string[] = [];
   let body = "";
   let followsTag = false;
   for (const part of prompt) {
@@ -275,16 +288,17 @@ export function describePrompt(prompt: ComposerPrompt) {
       else if (part.kind === "export") exportMode = true;
       else if (part.kind === "agent") agent = true;
       else if (part.kind === "team") team = true;
-      else skill = part.name;
+      else if (!skills.includes(part.name)) skills.push(part.name);
       followsTag = true;
     }
   }
-  return { image, grillMe, goal, plan, review, exportMode, agent, team, skill, body };
+  const skill = skills[0];
+  return { image, grillMe, goal, plan, review, exportMode, agent, team, skill, skills, body };
 }
 
 export function promptMessage(prompt: ComposerPrompt): string {
-  const { image, grillMe, goal, plan, review, exportMode, agent, team, skill, body } = describePrompt(prompt);
-  if (!image && !grillMe && !goal && !plan && !review && !exportMode && !agent && !team && !skill) return body;
+  const { image, grillMe, goal, plan, review, exportMode, agent, team, skills, body } = describePrompt(prompt);
+  if (!image && !grillMe && !goal && !plan && !review && !exportMode && !agent && !team && skills.length === 0) return body;
   return [
     image ? IMAGE_COMMAND : "",
     grillMe ? GRILL_ME_COMMAND : "",
@@ -294,7 +308,7 @@ export function promptMessage(prompt: ComposerPrompt): string {
     exportMode ? EXPORT_COMMAND : "",
     agent ? AGENT_COMMAND : "",
     team ? TEAM_COMMAND : "",
-    skill ? `/skill:${skill}` : "",
+    ...skills.map((name) => `/skill:${name}`),
     body.trim()
   ]
     .filter(Boolean)

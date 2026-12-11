@@ -3,6 +3,7 @@ import {
   getSharedExtensionBus,
   supportsProviderToolGuard
 } from "./permission-guard.mjs";
+import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const PLAN_COMMAND = "/plan";
 export const PLAN_STATUS_KEY = "pi-studio-plan";
@@ -371,6 +372,7 @@ export default function (pi) {
       const isBusyNow = Boolean(ctx?.isIdle && !ctx.isIdle());
       if (isBusyNow) {
         pendingStart = { topic };
+        bindWorkflowSkills(pi, userPrompt);
         void pi.sendUserMessage(userPrompt, { deliverAs: "followUp" });
         return;
       }
@@ -389,6 +391,7 @@ export default function (pi) {
       persistState();
       syncReadOnlyLock(true, ctx);
       publishStatus(ctx);
+      bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt);
     }
   });

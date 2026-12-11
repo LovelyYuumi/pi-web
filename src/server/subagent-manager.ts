@@ -1,8 +1,11 @@
 import crypto from "node:crypto";
+import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
+import { recordEphemeralAssistantMessage } from "../pi/ephemeral-usage.js";
 import { PiRpcProcess, type PiRpcProcessOptions } from "../pi/rpc-process.js";
 import { isToolListStrictlyReadOnly, supportsPiToolGuard } from "../shared/provider-capabilities.js";
+import { isSensitiveAttachmentPath } from "../shared/secret-file-guard.js";
 import type {
   AgentRoleEntry,
   SubagentRunDetail,
@@ -16,7 +19,14 @@ const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permiss
 export const MAX_CONCURRENT_SUBAGENTS = 4;
 export const MAX_BATCH_TASKS = 8;
 const MAX_STORED_RUNS_PER_SESSION = 40;
-const SUBAGENT_TIMEOUT_MS = 10 * 60 * 1000;
+/** Idle/stall timeout: triggers only when no RPC events arrive for this long. */
+export const DEFAULT_SUBAGENT_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+/** Generous wall-clock safety cap so active multi-file tasks don't die prematurely at 10m. */
+export const DEFAULT_SUBAGENT_HARD_TIMEOUT_MS = 25 * 60 * 1000;
+/** Send a graceful RPC steer wrap-up reminder this far before the hard wall-clock cap. */
+export const DEFAULT_SUBAGENT_WRAP_UP_LEAD_MS = 75 * 1000;
+export const MIN_SUBAGENT_TIMEOUT_MINUTES = 2;
+export const MAX_SUBAGENT_TIMEOUT_MINUTES = 60;
 const PROGRESS_THROTTLE_MS = 100;
 const MAX_OUTPUT_CHARS = 128 * 1024;
 const MAX_THINKING_CHARS = 64 * 1024;
@@ -26,6 +36,7 @@ export interface SubagentDispatchTask {
   task: string;
   model?: string;
   thinking?: ThinkingLevel;
+  timeoutMinutes?: number;
 }
 
 export interface SubagentDispatchOptions {
@@ -47,7 +58,9 @@ interface InternalRunRecord {
   detail: SubagentRunDetail;
   rpc?: PiRpcProcess;
   lastEmittedAt: number;
-  timer?: NodeJS.Timeout;
+  idleTimer?: NodeJS.Timeout;
+  wrapUpTimer?: NodeJS.Timeout;
+  hardTimer?: NodeJS.Timeout;
   resolveDone?: () => void;
   onUpdate?: SubagentDispatchOptions["onUpdate"];
   stopping?: Promise<void>;
@@ -59,10 +72,200 @@ function isActiveRun(record: InternalRunRecord): boolean {
   return record.detail.status === "queued" || record.detail.status === "running";
 }
 
-function summarizeText(raw: string, maxLen = 280): string {
-  const clean = raw.trim().replace(/\s+/g, " ");
-  if (!clean) return "";
-  return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+function stripMarkdownFences(raw: string): string {
+  // CommonMark fenced-code state machine: tracks opening fence char (` or ~) and length (>= 3),
+  // closes only on matching char with length >= openLen, and drops any unclosed trailing fence.
+  const lines = raw.split(/\r?\n/);
+  const out: string[] = [];
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    if (fenceChar === null) {
+      const open = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (open) {
+        const marker = open[1]!;
+        const char = marker[0] as "`" | "~";
+        const info = open[2] ?? "";
+        // CommonMark: backtick fence info strings cannot contain backticks.
+        if (char === "`" && info.includes("`")) {
+          out.push(line);
+          continue;
+        }
+        fenceChar = char;
+        fenceLen = marker.length;
+        out.push("");
+        continue;
+      }
+      out.push(line);
+    } else {
+      const close = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1]![0] === fenceChar && close[1]!.length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+        out.push("");
+      }
+    }
+  }
+  return out.join("\n");
+}
+
+function cleanPreviewText(raw: string): string {
+  return stripMarkdownFences(raw)
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|[-*•]\s+|\d+\.\s+)/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const OPENING_FILLER_RE =
+  /^(?:[^\s，,：:]{1,16}\s*老弟[，,：:\s]*)?(?:我(?:会|将|来)?先|好的|收到|明白|了解|让我先|先(?:检查|查看|定位|复现|阅读)|I(?:'ll| will) first|Let me first|Sure[,!.]?\s*(?:I(?:'ll| will))?)/i;
+
+/**
+ * Extracts a concise, high-signal preview from subagent output:
+ * skips opening pleasantries ("I'll inspect...") once substantive conclusions exist,
+ * preferring the concluding paragraph instead of the initial preamble.
+ */
+export function summarizeSubagentOutput(raw: string, status: SubagentRunDetail["status"], maxLen = 220): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  // Strip complete and unclosed fenced code blocks BEFORE paragraph splitting so code fences
+  // are never mistaken for the concluding prose paragraph.
+  const withoutFences = stripMarkdownFences(trimmed).trim();
+  const paragraphs = withoutFences
+    .split(/\n\s*\n+/)
+    .map((p) => cleanPreviewText(p))
+    .filter((p) => p.length > 0);
+  if (paragraphs.length === 0) {
+    const flat = cleanPreviewText(trimmed);
+    if (!flat) return "";
+    return flat.length > maxLen ? `${flat.slice(0, maxLen - 1)}…` : flat;
+  }
+
+  let chosen = paragraphs[paragraphs.length - 1]!;
+  if (status === "completed" || paragraphs.length > 1) {
+    const substantive = paragraphs.filter((p) => !OPENING_FILLER_RE.test(p));
+    if (substantive.length > 0) {
+      // Prefer the last substantive paragraph unless it is a tiny sign-off, in which case join the last two.
+      const last = substantive[substantive.length - 1]!;
+      if (last.length < 36 && substantive.length >= 2) {
+        chosen = `${substantive[substantive.length - 2]!} ${last}`;
+      } else {
+        chosen = last;
+      }
+    }
+  }
+  return chosen.length > maxLen ? `${chosen.slice(0, maxLen - 1)}…` : chosen;
+}
+
+const FILE_TARGET_TOOLS = new Set(["read", "edit", "write", "grep", "find", "ls"]);
+
+/**
+ * Validates and shortens a tool target hint for BOTH live subagent events and historical JSONL
+ * restoration. Enforces the same file-tool allowlist, relative-path boundary, and shared
+ * `secret-file-guard` sensitive-file check everywhere so secrets (e.g. `.pi/mcp-auth.json`)
+ * and non-file tool args (e.g. `bash`) can never leak into chat summaries or history.
+ */
+export function sanitizeSubagentToolTarget(toolName: string, rawTarget: unknown, cwd?: string): string | undefined {
+  if (!FILE_TARGET_TOOLS.has(toolName.trim().toLowerCase())) return undefined;
+  if (typeof rawTarget !== "string") return undefined;
+  const clean = rawTarget.trim();
+  if (!clean || /[\r\n\x00]/.test(clean)) return undefined;
+
+  let rel = clean;
+  if (cwd) {
+    const root = resolve(cwd);
+    const resolved = resolve(root, clean);
+    rel = relative(root, resolved);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return undefined;
+  } else {
+    if (isAbsolute(clean) || clean.startsWith("~/") || /(?:^|[\\/])\.\.(?:$|[\\/])/.test(clean)) {
+      return undefined;
+    }
+  }
+  if (isSensitiveAttachmentPath(rel)) return undefined;
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  const base = parts[parts.length - 1]!;
+  if (isSensitiveAttachmentPath(base)) return undefined;
+  const short = parts.length >= 2 ? `${parts[parts.length - 2]}/${base}` : base;
+  return short.length > 64 ? `${short.slice(0, 63)}…` : short;
+}
+
+/**
+ * Extracts ONLY an allowlisted, sanitized project-relative path hint for file tools.
+ * Never exposes shell commands, scripts, regex patterns, queries, outside-workspace paths,
+ * or sensitive credential filenames to chat summaries, session history, or parent models.
+ */
+export function extractSafeSubagentToolTarget(toolName: string, args: unknown, cwd: string): string | undefined {
+  if (!FILE_TARGET_TOOLS.has(toolName.trim().toLowerCase())) return undefined;
+  if (!args || typeof args !== "object") return undefined;
+  const rec = args as Record<string, unknown>;
+  const raw =
+    typeof rec.path === "string"
+      ? rec.path
+      : typeof rec.filePath === "string"
+        ? rec.filePath
+        : undefined;
+  return sanitizeSubagentToolTarget(toolName, raw, cwd);
+}
+
+/**
+ * Maps raw upstream provider/runtime failure text into concise, safe status text so
+ * raw HTTP response bodies, headers, account/org IDs, or upstream diagnostics never enter
+ * parent model context, chat summaries, or persisted session history.
+ */
+export function sanitizeSubagentProviderError(raw: unknown): string {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (!text) return "子 Agent 模型请求失败";
+  if (/429|rate.?limit|quota|allowance|too many requests|resource_exhausted/i.test(text)) {
+    return "子 Agent 触发模型限流或额度上限";
+  }
+  if (/401|403|unauth|invalid.?api.?key|forbidden|permission denied/i.test(text)) {
+    return "子 Agent 模型鉴权失败或无权限";
+  }
+  if (/context.?length|maximum context|too many tokens|prompt is too long|token limit/i.test(text)) {
+    return "子 Agent 上下文长度超出模型上限";
+  }
+  if (/500|502|503|504|overloaded|service unavailable|bad gateway|internal server error/i.test(text)) {
+    return "子 Agent 上游模型服务暂时不可用";
+  }
+  if (/econnrefused|econnreset|etimedout|enotfound|fetch failed|network|socket hang up|timeout/i.test(text)) {
+    return "子 Agent 网络连接失败或请求超时";
+  }
+  if (/abort|cancel/i.test(text)) {
+    return "子 Agent 请求已中断";
+  }
+  return "子 Agent 模型请求失败";
+}
+
+/**
+ * Sanitizes persisted `errorMessage` values when rehydrating historical session JSONL files so
+ * older sessions that recorded raw upstream HTTP/provider diagnostics never expose them to the UI,
+ * while preserving safe localized Pi Studio status strings.
+ */
+const SAFE_SUBAGENT_LOCAL_ERROR_RE =
+  /^(?:子 Agent (?:长时间无响应|达到总时长上限|执行超时|已中断|已取消|意外退出|模型请求失败|触发模型限流或额度上限|模型鉴权失败或无权限|上下文长度超出模型上限|上游模型服务暂时不可用|网络连接失败或请求超时|请求已中断|请求失败)|未知 Agent 角色「|只读模式下禁止派发)/;
+
+export function sanitizeRestoredSubagentError(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const text = raw.trim();
+  if (!text) return undefined;
+  if (SAFE_SUBAGENT_LOCAL_ERROR_RE.test(text) && text.length <= 160 && !/[\r\n]/.test(text)) {
+    return text;
+  }
+  return sanitizeSubagentProviderError(text);
+}
+
+function clampTimeoutMinutes(raw?: number): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  return Math.max(MIN_SUBAGENT_TIMEOUT_MINUTES, Math.min(MAX_SUBAGENT_TIMEOUT_MINUTES, Math.round(raw)));
+}
+
+function formatMinutesLabel(ms: number): string {
+  const mins = Math.max(1, Math.round(ms / 60_000));
+  return `${mins} 分钟`;
 }
 
 function clipTail(raw: string, maxChars: number): string {
@@ -100,6 +303,10 @@ function toSummary(detail: SubagentRunDetail): SubagentRunSummary {
     startedAt: detail.startedAt,
     ...(detail.endedAt !== undefined ? { endedAt: detail.endedAt } : {}),
     ...(detail.currentTool ? { currentTool: detail.currentTool } : {}),
+    ...(detail.lastTool ? { lastTool: detail.lastTool } : {}),
+    ...(detail.lastToolTarget ? { lastToolTarget: detail.lastToolTarget } : {}),
+    ...(detail.wrappingUp ? { wrappingUp: true } : {}),
+    ...(detail.timeoutMinutes !== undefined ? { timeoutMinutes: detail.timeoutMinutes } : {}),
     toolCount: detail.toolCount,
     ...(detail.outputPreview ? { outputPreview: detail.outputPreview } : {}),
     ...(detail.errorMessage ? { errorMessage: detail.errorMessage } : {})
@@ -119,7 +326,10 @@ function buildSubagentSystemPrompt(role: AgentRoleEntry, extraSystemPrompt?: str
     "",
     "Subagent discipline:",
     "- Focus strictly on the assigned subtask and return a concise, verified answer.",
+    "- Lead or end with a crisp conclusion paragraph summarizing verified changes/findings; avoid lengthy opening filler.",
     "- Cite exact file paths, symbol names, and observed command/test results.",
+    "- When working alongside peer coder subagents in the same repository, stay strictly inside your assigned files and run targeted checks (specific unit tests / typecheck) instead of heavy full-repo production builds that contend on shared build outputs.",
+    "- If you receive a time-limit wrap-up notice, stop starting new work immediately and return a clean summary of completed edits, verified checks, and remaining items.",
     "- Never ask interactive questions (`ask_question`) or invoke subagents (`run_subagent`/`run_subagents`)."
   ];
   if (extraSystemPrompt?.trim()) {
@@ -128,13 +338,26 @@ function buildSubagentSystemPrompt(role: AgentRoleEntry, extraSystemPrompt?: str
   return parts.join("\n");
 }
 
+export interface SubagentManagerOptions {
+  rpcFactory?: (opts: PiRpcProcessOptions) => PiRpcProcess;
+  idleTimeoutMs?: number;
+  hardTimeoutMs?: number;
+  wrapUpLeadMs?: number;
+}
+
 export class SubagentManager {
   private readonly runsBySession = new Map<string, Map<string, InternalRunRecord>>();
   private readonly sessionOrder = new Map<string, string[]>();
   private readonly rpcFactory: (opts: PiRpcProcessOptions) => PiRpcProcess;
+  private readonly idleTimeoutMs: number;
+  private readonly hardTimeoutMs: number;
+  private readonly wrapUpLeadMs: number;
 
-  constructor(options?: { rpcFactory?: (opts: PiRpcProcessOptions) => PiRpcProcess }) {
+  constructor(options?: SubagentManagerOptions) {
     this.rpcFactory = options?.rpcFactory ?? ((opts) => new PiRpcProcess(opts));
+    this.idleTimeoutMs = Math.max(10, options?.idleTimeoutMs ?? DEFAULT_SUBAGENT_IDLE_TIMEOUT_MS);
+    this.hardTimeoutMs = Math.max(20, options?.hardTimeoutMs ?? DEFAULT_SUBAGENT_HARD_TIMEOUT_MS);
+    this.wrapUpLeadMs = Math.max(0, options?.wrapUpLeadMs ?? DEFAULT_SUBAGENT_WRAP_UP_LEAD_MS);
   }
 
   private storeRun(sessionKey: string, record: InternalRunRecord): void {
@@ -185,10 +408,15 @@ export class SubagentManager {
     rec.detail.status = status;
     rec.detail.endedAt = Date.now();
     rec.detail.currentTool = undefined;
+    rec.detail.wrappingUp = undefined;
     if (errorMessage) rec.detail.errorMessage = errorMessage;
-    rec.detail.outputPreview = summarizeText(rec.detail.outputText);
-    clearTimeout(rec.timer);
-    rec.timer = undefined;
+    rec.detail.outputPreview = summarizeSubagentOutput(rec.detail.outputText, status);
+    clearTimeout(rec.idleTimer);
+    clearTimeout(rec.wrapUpTimer);
+    clearTimeout(rec.hardTimer);
+    rec.idleTimer = undefined;
+    rec.wrapUpTimer = undefined;
+    rec.hardTimer = undefined;
 
     rec.stopping = Promise.resolve().then(async () => {
       const rpc = rec.rpc;
@@ -270,6 +498,9 @@ export class SubagentManager {
         task: taskSpec.task,
         ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(effectiveThinking ? { thinking: effectiveThinking } : {}),
+        ...(clampTimeoutMinutes(taskSpec.timeoutMinutes) !== undefined
+          ? { timeoutMinutes: clampTimeoutMinutes(taskSpec.timeoutMinutes) }
+          : {}),
         tools,
         status: rejectionReason ? "error" : "queued",
         startedAt: Date.now(),
@@ -307,6 +538,9 @@ export class SubagentManager {
         const now = Date.now();
         if (!force && now - record.lastEmittedAt < PROGRESS_THROTTLE_MS) return;
         record.lastEmittedAt = now;
+        if (record.detail.outputText) {
+          record.detail.outputPreview = summarizeSubagentOutput(record.detail.outputText, record.detail.status);
+        }
         opts.onUpdate?.(toSummary(record.detail));
       };
 
@@ -334,6 +568,8 @@ export class SubagentManager {
         offline: opts.offline,
         approveMode: opts.approveMode,
         extraArgs,
+        ephemeralUsageSource: "subagent",
+        ephemeralRunId: record.detail.runId,
         // Never pass PI_STUDIO_SUBAGENT to children — physically prevents recursive subagent calls.
         extraEnv: {
           PI_STUDIO_IS_SUBAGENT: "1",
@@ -348,11 +584,60 @@ export class SubagentManager {
         };
         record.resolveDone = resolveDone;
 
-        record.timer = setTimeout(() => {
-          finish("error", "子 Agent 执行超时（10 分钟）", true);
-        }, SUBAGENT_TIMEOUT_MS);
+        const effectiveHardMs =
+          record.detail.timeoutMinutes !== undefined
+            ? record.detail.timeoutMinutes * 60 * 1000
+            : this.hardTimeoutMs;
+        const effectiveIdleMs = Math.min(this.idleTimeoutMs, effectiveHardMs);
+        const effectiveWrapUpLeadMs =
+          this.wrapUpLeadMs > 0 && effectiveHardMs > this.wrapUpLeadMs + 10
+            ? this.wrapUpLeadMs
+            : 0;
+
+        const armIdleTimer = () => {
+          clearTimeout(record.idleTimer);
+          record.idleTimer = setTimeout(() => {
+            finish("error", `子 Agent 长时间无响应（${formatMinutesLabel(effectiveIdleMs)}无新活动）`, true);
+          }, effectiveIdleMs);
+        };
+
+        armIdleTimer();
+
+        if (effectiveWrapUpLeadMs > 0) {
+          record.wrapUpTimer = setTimeout(() => {
+            if (!isActiveRun(record) || !rpc.isAlive) return;
+            // Keep idleTimer armed and wrappingUp false until Pi acknowledges the steer command.
+            void rpc
+              .sendCommand(
+                {
+                  type: "prompt",
+                  message:
+                    "[Pi Studio · Time Limit Approaching] Remaining wall-clock budget is under 1 minute. Stop starting new explorations or edits immediately. Summarize: (1) exact files modified and verified checks so far, (2) remaining unfinished work or blockers, then finish your response cleanly.",
+                  streamingBehavior: "steer"
+                },
+                10_000
+              )
+              .then(() => {
+                if (!isActiveRun(record)) return;
+                record.detail.wrappingUp = true;
+                // Give the subagent the full remaining grace window to deliver its wrap-up summary.
+                clearTimeout(record.idleTimer);
+                record.idleTimer = undefined;
+                emitProgress(true);
+              })
+              .catch(() => {
+                // Steer rejected — keep normal active state and idle timeout intact.
+              });
+          }, effectiveHardMs - effectiveWrapUpLeadMs);
+        }
+
+        record.hardTimer = setTimeout(() => {
+          finish("error", `子 Agent 达到总时长上限（${formatMinutesLabel(effectiveHardMs)}）`, true);
+        }, effectiveHardMs);
 
         const activeToolMap = new Map<string, TurnToolCall>();
+        let lastAssistantStopReason: string | undefined;
+        let lastAssistantError: string | undefined;
 
         rpc.on("extension_ui_request", (req) => {
           if (req.id) {
@@ -366,6 +651,9 @@ export class SubagentManager {
 
         rpc.on("event", (event) => {
           if (!isActiveRun(record)) return;
+          if (!record.detail.wrappingUp) {
+            armIdleTimer();
+          }
           const type = String(event.type || "");
 
           if (type === "message_update" && event.assistantMessageEvent && typeof event.assistantMessageEvent === "object") {
@@ -373,7 +661,6 @@ export class SubagentManager {
             const subType = String(ame.type || "");
             if (subType === "text_delta" && typeof ame.delta === "string") {
               record.detail.outputText = clipTail(record.detail.outputText + ame.delta, MAX_OUTPUT_CHARS);
-              record.detail.outputPreview = summarizeText(record.detail.outputText);
               emitProgress(false);
             } else if (subType === "thinking_delta" && typeof ame.delta === "string") {
               record.detail.thinkingText = clipTail(record.detail.thinkingText + ame.delta, MAX_THINKING_CHARS);
@@ -384,13 +671,23 @@ export class SubagentManager {
           if (type === "message_end" && event.message && typeof event.message === "object") {
             const msg = event.message as Record<string, unknown>;
             if (msg.role === "assistant") {
+              recordEphemeralAssistantMessage(msg, {
+                agentDir: opts.agentDir,
+                source: "subagent",
+                runId: record.detail.runId
+              });
               const txt = extractTextFromBlocks(msg.content);
               if (txt && txt.length >= record.detail.outputText.length) {
                 record.detail.outputText = clipTail(txt, MAX_OUTPUT_CHARS);
-                record.detail.outputPreview = summarizeText(record.detail.outputText);
               }
-              if (msg.stopReason === "error" && typeof msg.errorMessage === "string") {
-                record.detail.errorMessage = msg.errorMessage;
+              lastAssistantStopReason = typeof msg.stopReason === "string" ? msg.stopReason : undefined;
+              if (lastAssistantStopReason === "error") {
+                lastAssistantError = sanitizeSubagentProviderError(msg.errorMessage);
+                record.detail.errorMessage = lastAssistantError;
+              } else {
+                // A subsequent retry succeeded — clear any earlier transient error.
+                lastAssistantError = undefined;
+                record.detail.errorMessage = undefined;
               }
               emitProgress(false);
             }
@@ -400,6 +697,7 @@ export class SubagentManager {
           if (type === "tool_execution_start") {
             const toolCallId = String(event.toolCallId || `tc-${record.detail.toolCalls.length + 1}`);
             const toolName = String(event.toolName || "tool");
+            const targetHint = extractSafeSubagentToolTarget(toolName, event.args, opts.cwd);
             const rawArgs =
               event.args && typeof event.args === "object"
                 ? JSON.stringify(event.args).slice(0, 140)
@@ -422,6 +720,8 @@ export class SubagentManager {
             record.detail.toolCalls.push(tc);
             record.detail.toolCount = record.detail.toolCalls.length;
             record.detail.currentTool = toolName;
+            record.detail.lastTool = toolName;
+            record.detail.lastToolTarget = targetHint;
             emitProgress(true);
             return;
           }
@@ -448,8 +748,8 @@ export class SubagentManager {
           if (type === "agent_settled") {
             if (event.aborted) {
               finish("cancelled", "子 Agent 已中断");
-            } else if (record.detail.errorMessage && !record.detail.outputText.trim()) {
-              finish("error", record.detail.errorMessage);
+            } else if (lastAssistantStopReason === "error" || lastAssistantError) {
+              finish("error", lastAssistantError || "子 Agent 请求失败");
             } else {
               finish("completed");
             }

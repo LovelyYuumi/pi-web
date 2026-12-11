@@ -10,6 +10,7 @@ import { computeIntralineDiff, type InlineDiffSegment } from "./diff-intraline";
 import {
   buildDiffChangeBlocks,
   buildSplitRows,
+  detectSingleSidedDiff,
   parseDiffLines,
   splitDiffPrefix,
   type DiffChangeBlock,
@@ -25,6 +26,7 @@ import {
 import "../../styles/diff.css";
 
 const DIFF_VIEW_STORAGE_KEY = "pi-web-diff-view-mode";
+const DIFF_FULL_CONTEXT_STORAGE_KEY = "pi-web-diff-full-context";
 const CONTEXT_COLLAPSE_THRESHOLD = 8;
 const CONTEXT_VISIBLE_EDGE = 3;
 const MAX_INTRALINE_PAIR_BLOCK = 24;
@@ -47,6 +49,22 @@ function writeStoredDiffViewMode(mode: DiffViewMode): void {
   }
 }
 
+export function readStoredDiffFullContext(): boolean {
+  try {
+    return localStorage.getItem(DIFF_FULL_CONTEXT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeStoredDiffFullContext(full: boolean): void {
+  try {
+    localStorage.setItem(DIFF_FULL_CONTEXT_STORAGE_KEY, full ? "1" : "0");
+  } catch {
+    // Storage optional.
+  }
+}
+
 type Intraline = { cls: string; segments: InlineDiffSegment[] };
 
 function renderSegments({ cls, segments }: Intraline): ComponentChildren {
@@ -60,6 +78,7 @@ interface DiffInputLike {
   isBinary: boolean;
   tooLarge?: boolean;
   truncated?: boolean;
+  fullContextUnavailable?: boolean;
 }
 
 interface ResolvedLayerBlock {
@@ -115,11 +134,16 @@ function buildCollapsibleUnifiedEntries(
   lines: readonly ParsedDiffLine[],
   changeKey: string,
   expandedKeys: ReadonlySet<string>,
-  oldLine?: number
+  oldLine?: number,
+  disableCollapse = false
 ): UnifiedRenderEntry[] {
   const entries: UnifiedRenderEntry[] = [];
   const refNumber = String(oldLine);
   const addLine = (idx: number) => entries.push({ kind: "line", row: lines[idx]!, idx });
+  if (disableCollapse) {
+    for (let k = 0; k < lines.length; k++) addLine(k);
+    return entries;
+  }
   let i = 0;
   while (i < lines.length) {
     if (lines[i]!.cls !== "diff-ctx") {
@@ -163,7 +187,7 @@ function displayLineRange(change: DiffChangeBlock, side: "old" | "new"): string 
 }
 
 export const DiffViewer = memo(function DiffViewer({
-  diff, path, source, review, verify, onAdd, oldLine, note, emptyMessage, onLoadContextSlice, onHunkAction, hunkBusy
+  diff, path, source, review, verify, onAdd, oldLine, note, emptyMessage, onLoadContextSlice, onHunkAction, hunkBusy, fullContext = false, onToggleFullContext
 }: {
   diff: DiffInputLike;
   path: string;
@@ -177,6 +201,8 @@ export const DiffViewer = memo(function DiffViewer({
   onLoadContextSlice?: (startLine: number, endLine: number) => Promise<string[] | null>;
   onHunkAction?: (layer: "git-staged" | "git-unstaged", diffVersion: string, hunkId: string) => Promise<void>;
   hunkBusy?: boolean;
+  fullContext?: boolean;
+  onToggleFullContext?: (next: boolean) => void;
 }) {
   useLanguage();
   const viewerId = useId();
@@ -196,7 +222,9 @@ export const DiffViewer = memo(function DiffViewer({
   const [fetchedSlices, setFetchedSlices] = useState<Record<string, string[]>>({});
   const [loadingSliceKey, setLoadingSliceKey] = useState("");
 
-  const effectiveMode: DiffViewMode = narrowPane ? "unified" : viewMode;
+  const blocks = useMemo(() => resolveLayerBlocks(diff, source), [diff, source]);
+  const singleSidedKind = useMemo(() => detectSingleSidedDiff(blocks), [blocks]);
+  const effectiveMode: DiffViewMode = narrowPane || singleSidedKind !== null ? "unified" : viewMode;
   useEffect(() => {
     setExpandedCtx(new Set());
     setFetchedSlices({});
@@ -222,8 +250,6 @@ export const DiffViewer = memo(function DiffViewer({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-
-  const blocks = useMemo(() => resolveLayerBlocks(diff, source), [diff, source]);
   const { lineCount, additions, deletions } = useMemo(() => {
     let lineCount = 0, additions = 0, deletions = 0;
     for (const block of blocks) {
@@ -290,9 +316,13 @@ export const DiffViewer = memo(function DiffViewer({
     if (row.noNewline) return <div key={idx} class="wb-diff-line-note">{uiText("文件末尾无换行符")}</div>;
     const isRef = Boolean(oldLine && row.oldNo === String(oldLine));
     return (
-      <div key={idx} ref={isRef ? referenceRow : undefined} class={`wb-diff-line ${row.cls}${isRef ? " is-reference-line" : ""}`}>
-        {lineNumberButton(row, "old", block)}
-        {lineNumberButton(row, "new", block)}
+      <div
+        key={idx}
+        ref={isRef ? referenceRow : undefined}
+        class={`wb-diff-line ${row.cls}${singleSidedKind ? " is-single-gutter" : ""}${isRef ? " is-reference-line" : ""}`}
+      >
+        {singleSidedKind !== "added" ? lineNumberButton(row, "old", block) : null}
+        {singleSidedKind !== "deleted" ? lineNumberButton(row, "new", block) : null}
         {renderCodeCell(row, "wb-line-code", intra)}
       </div>
     );
@@ -326,7 +356,7 @@ export const DiffViewer = memo(function DiffViewer({
 
   const renderHunkButton = ({ layer, diffVersion, hunkIds }: ResolvedLayerBlock, change: DiffChangeBlock) => {
     const hunkId = change.hunk && hunkIds?.[change.hunk.index];
-    if (!onHunkAction || !hunkId || !diffVersion || (layer !== "git-staged" && layer !== "git-unstaged")) return null;
+    if (fullContext || !onHunkAction || !hunkId || !diffVersion || (layer !== "git-staged" && layer !== "git-unstaged")) return null;
     const isStaged = layer === "git-staged";
     return (
       <button
@@ -388,16 +418,44 @@ export const DiffViewer = memo(function DiffViewer({
       {!diff.isBinary && changeCount > 0 ? (
         <div ref={toolbarRef} class="wb-diff-toolbar">
           <div class="wb-diff-toolbar-meta">
-            <span>{uiText("{0} 个变更块", changeCount)}</span>
+            <span>{fullContext && !diff.fullContextUnavailable && changeCount === 1 && !singleSidedKind ? uiText("完整文件对比") : uiText("{0} 个变更块", changeCount)}</span>
             <span class="wb-diff-stat" role="img" aria-label={uiText("新增 {0} 行，删除 {1} 行", additions, deletions)}>
               <span class="wb-diff-stat-add" aria-hidden="true">+{additions}</span>
               <span class="wb-diff-stat-del" aria-hidden="true">−{deletions}</span>
             </span>
+            {singleSidedKind === "added" ? <span>{uiText("新增文件 · 单栏")}</span> : null}
+            {singleSidedKind === "deleted" ? <span>{uiText("删除文件 · 单栏")}</span> : null}
             {!syntaxEligible ? <span>{uiText("大差异已降级纯文本")}</span> : null}
-            {narrowPane && viewMode === "split" ? <span>{uiText("窄视口已切换单栏")}</span> : null}
+            {narrowPane && !singleSidedKind && viewMode === "split" ? <span>{uiText("窄视口已切换单栏")}</span> : null}
           </div>
           <div class="wb-diff-toolbar-actions">
-            {!narrowPane ? (
+            {onToggleFullContext && !diff.fullContextUnavailable && (!singleSidedKind || fullContext || Boolean(diff.truncated)) ? (
+              <div class="wb-diff-mode-toggle" role="group" aria-label={uiText("Diff 上下文范围")}>
+                <button
+                  type="button"
+                  class="wb-diff-mode-btn"
+                  aria-pressed={!fullContext}
+                  onClick={() => {
+                    if (fullContext) {
+                      writeStoredDiffFullContext(false);
+                      onToggleFullContext(false);
+                    }
+                  }}
+                >{uiText("分块")}</button>
+                <button
+                  type="button"
+                  class="wb-diff-mode-btn"
+                  aria-pressed={fullContext}
+                  onClick={() => {
+                    if (!fullContext) {
+                      writeStoredDiffFullContext(true);
+                      onToggleFullContext(true);
+                    }
+                  }}
+                >{uiText("完整文件")}</button>
+              </div>
+            ) : null}
+            {!narrowPane && !singleSidedKind ? (
               <div class="wb-diff-mode-toggle" role="group" aria-label={uiText("Diff 视图模式")}>
                 {(["unified", "split"] as const).map((mode) => (
                   <button
@@ -447,7 +505,11 @@ export const DiffViewer = memo(function DiffViewer({
       ) : null}
 
       {previewNote ? <div class="wb-truncation-note" role="status">{previewNote}</div> : null}
-      {diff.truncated ? <div class="wb-truncation-note">{uiText("差异文本较长，仅预览前 256 KB。")}</div> : null}
+      {diff.truncated ? (
+        <div class="wb-truncation-note">
+          {fullContext ? uiText("完整文件差异较长，仅预览前 1 MB。") : uiText("差异文本较长，仅预览前 256 KB。")}
+        </div>
+      ) : null}
 
       {diff.isBinary ? (
         <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("二进制文件变更，不支持文本 Diff。")}</div>
@@ -481,7 +543,15 @@ export const DiffViewer = memo(function DiffViewer({
               <section key={key} class="wb-diff-change">
                 <div class="wb-diff-change-header">
                   <h3 id={blockId} tabIndex={-1} class="wb-diff-change-title">
-                    <span>{uiText("第 {0} 块", number)}</span>
+                    <span>
+                      {singleSidedKind === "added"
+                        ? uiText("新增文件")
+                        : singleSidedKind === "deleted"
+                          ? uiText("删除文件")
+                          : fullContext && block.changes.length === 1
+                            ? uiText("完整文件")
+                            : uiText("第 {0} 块", number)}
+                    </span>
                     <span class="wb-diff-range">{uiText("旧版 {0} → 新版 {1}", displayLineRange(change, "old"), displayLineRange(change, "new"))}</span>
                   </h3>
                   {renderHunkButton(block, change)}
@@ -490,8 +560,8 @@ export const DiffViewer = memo(function DiffViewer({
                   <div class={`wb-diff-viewer ${wrap ? "is-wrap" : "is-nowrap"}`}
                     tabIndex={wrap ? undefined : 0} role={wrap ? undefined : "region"} aria-labelledby={wrap ? undefined : blockId}>
                     <div class="wb-diff-code-rows">
-                      {block.layer === "git-unstaged" ? renderGap(block.changes[idx - 1], change, key) : null}
-                      {buildCollapsibleUnifiedEntries(change.lines, key, expandedCtx, oldLine).map((item) => item.kind === "collapsed" ? (
+                      {block.layer === "git-unstaged" && !fullContext ? renderGap(block.changes[idx - 1], change, key) : null}
+                      {buildCollapsibleUnifiedEntries(change.lines, key, expandedCtx, oldLine, fullContext).map((item) => item.kind === "collapsed" ? (
                         <div key={item.key} class="wb-diff-context-expander">
                           <button type="button" class="wb-diff-expand-btn" onClick={() => setExpandedCtx((prev) => new Set([...prev, item.key]))}>
                             {uiText("展开中间 {0} 行未变更上下文", item.count)}

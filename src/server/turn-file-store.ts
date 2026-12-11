@@ -48,7 +48,7 @@ import type {
 } from "../shared/types.js";
 import { renameAtomicWithRetry, writeAtomicSecure } from "./state-files.js";
 import { workspaceFile, workspacePathKey } from "../shared/workspace-path.js";
-import { computeUnifiedDiff } from "./turn-diff.js";
+import { computeContextInvariantDiffFingerprint, computeUnifiedDiff } from "./turn-diff.js";
 import { FileConflictError, ForbiddenPathError } from "./workspace-inspector.js";
 
 export const MAX_SESSION_CACHE_BYTES = 16 * 1024 * 1024;
@@ -639,7 +639,7 @@ export class TurnFileStore {
     };
     return {
       ...base,
-      fingerprint: base.fingerprint ?? crypto.createHash("sha256").update(base.diff).digest("hex").slice(0, 16)
+      fingerprint: base.fingerprint ?? computeContextInvariantDiffFingerprint(base.diff)
     };
   }
 
@@ -1737,7 +1737,8 @@ export class TurnFileStore {
   async getSessionFileDiff(
     orderedTurnIds: string[],
     rawPath: string,
-    hint?: { folderId?: string; relPath?: string }
+    hint?: { folderId?: string; relPath?: string },
+    options?: { fullContext?: boolean }
   ): Promise<TurnFileDiffResponse | null> {
     const target = this.confineAuthorizedPath(rawPath, hint);
     if (!target) {
@@ -1759,7 +1760,7 @@ export class TurnFileStore {
       return null;
     }
     if (matches.length === 1) {
-      return this.getTurnFileDiff(matches[0]!.turnId, rawPath, hint);
+      return this.getTurnFileDiff(matches[0]!.turnId, rawPath, hint, options);
     }
 
     const first = matches[0]!;
@@ -1811,7 +1812,8 @@ export class TurnFileStore {
       const computed = computeUnifiedDiff({
         displayPath: last.entry.displayPath,
         beforeText,
-        afterText
+        afterText,
+        ...(options?.fullContext ? { contextLines: 999_999 } : {})
       });
       return this.buildDiffResponse(last.turnId, last.entry, isGitRepo, {
         kind: netKind,
@@ -1829,6 +1831,7 @@ export class TurnFileStore {
       return this.buildDiffResponse(last.turnId, last.entry, isGitRepo, {
         kind: netKind,
         truncated: last.entry.fallbackDiffTruncated,
+        fullContextUnavailable: true,
         diff: redactRawDiffForBrowser(target.absPath, last.entry.fallbackDiff),
         revertible: false,
         reverted: false,
@@ -1909,7 +1912,8 @@ export class TurnFileStore {
   async getTurnFileDiff(
     turnId: string,
     rawPath: string,
-    hint?: { folderId?: string; relPath?: string }
+    hint?: { folderId?: string; relPath?: string },
+    options?: { fullContext?: boolean }
   ): Promise<TurnFileDiffResponse | null> {
     const target = this.confineAuthorizedPath(rawPath, hint);
     if (!target) {
@@ -1964,7 +1968,8 @@ export class TurnFileStore {
       const computed = computeUnifiedDiff({
         displayPath: entry.displayPath,
         beforeText,
-        afterText
+        afterText,
+        ...(options?.fullContext ? { contextLines: 999_999 } : {})
       });
       return this.buildDiffResponse(turnId, entry, isGitRepo, {
         tooLarge: computed.tooLarge,
@@ -1979,6 +1984,7 @@ export class TurnFileStore {
     if (entry.fallbackDiff) {
       return this.buildDiffResponse(turnId, entry, isGitRepo, {
         truncated: entry.fallbackDiffTruncated,
+        fullContextUnavailable: true,
         diff: redactRawDiffForBrowser(target.absPath, entry.fallbackDiff),
         revertible: false
       });

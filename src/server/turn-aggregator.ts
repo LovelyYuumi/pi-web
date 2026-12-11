@@ -2,6 +2,8 @@ import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE } from "../../extens
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { ACP_FILE_CHANGES_ENTRY } from "../../extensions/turn-file-tracker.mjs";
 import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
+import { WORKFLOW_SKILLS_ENTRY } from "../../extensions/multi-skill.mjs";
+import { sanitizeRestoredSubagentError, sanitizeSubagentToolTarget } from "./subagent-manager.js";
 import { normalizeAskQuestionAnswers, normalizeAskQuestionParams } from "../../extensions/ask-question.mjs";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
@@ -958,9 +960,20 @@ export class TurnAggregator {
                 : "completed",
           startedAt: typeof r.startedAt === "number" ? r.startedAt : turn.startedAt,
           ...(typeof r.endedAt === "number" ? { endedAt: r.endedAt } : {}),
+          ...(() => {
+            const safeTool = typeof r.lastTool === "string" && r.lastTool.trim() ? r.lastTool.trim().slice(0, 48) : undefined;
+            const safeTarget = safeTool ? sanitizeSubagentToolTarget(safeTool, r.lastToolTarget) : undefined;
+            return {
+              ...(safeTool ? { lastTool: safeTool } : {}),
+              ...(safeTarget ? { lastToolTarget: safeTarget } : {})
+            };
+          })(),
           toolCount: typeof r.toolCount === "number" ? r.toolCount : 0,
           ...(typeof r.outputPreview === "string" ? { outputPreview: r.outputPreview } : {}),
-          ...(typeof r.errorMessage === "string" ? { errorMessage: r.errorMessage } : {})
+          ...(() => {
+            const safeError = sanitizeRestoredSubagentError(r.errorMessage);
+            return safeError ? { errorMessage: safeError } : {};
+          })()
         };
         const existingRuns = turn.subagentRuns ?? [];
         const idx = existingRuns.findIndex((x) => x.runId === summary.runId);
@@ -1668,10 +1681,12 @@ export class TurnAggregator {
       userEntryId: string;
       lastEntryId: string;
       fileChanges?: Map<string, TurnFileChangeSummary>;
+      invokedSkills?: string[];
     };
     const userGroups: UserGroup[] = [];
     const goalTimings: Timing[] = [];
     let timingGroup: Timing | undefined;
+    let pendingWorkflowSkills: string[] | undefined;
     // Details are tied to the assistant entry, not its later metadata node. A
     // rewind to the reply itself can still recover them, but not a sibling's.
     const branchReplyDetails = new Map<string, ReplyDetails | undefined>();
@@ -1681,11 +1696,24 @@ export class TurnAggregator {
       if (!id) continue;
       const type = typeof entry.type === "string" ? entry.type : "";
       const msg = entry.message && typeof entry.message === "object" ? (entry.message as Record<string, unknown>) : null;
+      if (type === "custom" && entry.customType === WORKFLOW_SKILLS_ENTRY && entry.data && typeof entry.data === "object") {
+        const rawSkills = (entry.data as Record<string, unknown>).skills;
+        if (Array.isArray(rawSkills)) {
+          const clean = rawSkills
+            .filter((s): s is string => typeof s === "string" && /^[A-Za-z0-9_.-]+$/.test(s.trim()))
+            .map((s) => s.trim())
+            .slice(0, 16);
+          if (clean.length > 0) pendingWorkflowSkills = clean;
+        }
+        continue;
+      }
       if (type === "message" && msg?.role === "user") {
         const group: UserGroup = {
           userEntryId: id, lastEntryId: id,
-          startedAt: typeof msg.timestamp === "number" ? msg.timestamp : undefined
+          startedAt: typeof msg.timestamp === "number" ? msg.timestamp : undefined,
+          ...(pendingWorkflowSkills ? { invokedSkills: pendingWorkflowSkills } : {})
         };
+        pendingWorkflowSkills = undefined;
         userGroups.push(group);
         timingGroup = group;
       } else if (type === "message") {
@@ -1805,6 +1833,10 @@ export class TurnAggregator {
       restoreTiming(turn, group);
       if (!turn.fileChanges?.length && group.fileChanges?.size) {
         turn.fileChanges = [...group.fileChanges.values()];
+        changed = true;
+      }
+      if (group.invokedSkills?.length && !isDeepStrictEqual(turn.userMessage.invokedSkills, group.invokedSkills)) {
+        turn.userMessage.invokedSkills = group.invokedSkills;
         changed = true;
       }
     }

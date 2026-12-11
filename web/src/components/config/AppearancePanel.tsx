@@ -363,7 +363,7 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
       <AppearanceRow label="明暗模式"
         description={activeTheme.themeDef.darkOnlyHint ? uiText(activeTheme.themeDef.darkOnlyHint) : schemeDescription}
         control={<Segmented legend="明暗模式" options={schemes}
-        value={activeTheme.themeDef.darkOnly && appearance.theme === "light" ? "dark" : appearance.theme}
+        value={activeTheme.themeDef.schemes.length === 1 ? activeTheme.effectiveScheme : appearance.theme}
         onChange={theme => onChangeAppearance(selectColorSchemePrefs(appearance, theme, browserDark, macAppearance?.scheme))} />} />
       <AppearanceRow label="分别设置浅色和深色模式" description={uiText("切换明暗模式时同时应用该模式保存的配色与字体。")}
         control={<ToggleSwitch ariaLabel={uiText("分别设置浅色和深色模式")} checked={Boolean(details.separate)} onChange={switchScheme} />} />
@@ -401,7 +401,7 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
           <label
             class={`palette-special-choice${effectivePalette === preset.id ? " is-active" : ""}`}
             data-swatch={preset.id}
-            data-swatch-theme={preset.darkOnly ? "dark" : scheme}
+            data-swatch-theme={preset.schemes.length === 1 ? preset.schemes[0] : scheme}
             key={preset.id}
           >
             <input
@@ -420,7 +420,7 @@ export function AppearancePanel({ appearance, browserDark, macAppearance, onChan
                 {preset.badge ? <span class="palette-fx-tag">{uiText(preset.badge)}</span> : null}
               </span>
               <span class="palette-special-desc">
-                {uiText("深空光学玻璃质感、六档星云能量推理滑块、追光字符矩阵、底栏 HUD 与空态热力卡。")}
+                {uiText(preset.description || "光学玻璃质感、六档动态能量推理滑块、动态背景与空态热力卡。")}
               </span>
             </span>
             <span class="palette-special-check" aria-hidden="true">

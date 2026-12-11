@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { killPidTree } from "../platform/process.js";
 import { resolvePiInvocation } from "../platform/pi-spawn.js";
 import { attachJsonlLineReader, serializeJsonLine } from "./jsonl.js";
+import { recordEphemeralAssistantMessage, type EphemeralUsageSource } from "./ephemeral-usage.js";
 
 export interface PiRpcProcessOptions {
   piBin: string;
@@ -16,6 +17,9 @@ export interface PiRpcProcessOptions {
   commandTimeoutMs?: number;
   extraEnv?: Record<string, string>;
   detached?: boolean;
+  /** Tags token usage from `--no-session` RPC processes into `<agent-dir>/pi-studio/ephemeral-usage.jsonl`. */
+  ephemeralUsageSource?: EphemeralUsageSource;
+  ephemeralRunId?: string;
 }
 
 export interface RpcCommandResponse<T = unknown> {
@@ -221,6 +225,23 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
     if (record.type === "extension_ui_request") {
       this.emit("extension_ui_request", record as unknown as RpcExtensionUIRequestRecord);
       return;
+    }
+
+    if (
+      this.options.extraArgs?.includes("--no-session") &&
+      record.type === "message_end" &&
+      record.message &&
+      typeof record.message === "object"
+    ) {
+      try {
+        recordEphemeralAssistantMessage(record.message as Record<string, unknown>, {
+          agentDir: this.options.agentDir,
+          source: this.options.ephemeralUsageSource ?? "ephemeral",
+          runId: this.options.ephemeralRunId
+        });
+      } catch {
+        // Ledger recording must never interrupt RPC event delivery or crash the daemon.
+      }
     }
 
     this.emit("event", record);

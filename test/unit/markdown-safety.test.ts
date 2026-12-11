@@ -1,9 +1,18 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { VNode } from "preact";
 import { marked } from "marked";
-import { SafeMarkdown, isSafeHref } from "../../web/src/lib/markdown.js";
+import { extractMarkdownWorkspaceImages, SafeMarkdown, isSafeHref } from "../../web/src/lib/markdown.js";
 import { lexStreamingMarkdown, type MarkdownStream } from "../../web/src/lib/markdown-stream.js";
 import { inlineFileAnswerLink, workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
+import {
+  extractMarkdownWorkspaceImageRefs,
+  normalizeWorkspaceImageRelPath,
+  workspaceChatImagePath
+} from "../../src/shared/markdown-image.js";
+import { readWorkspaceChatImage } from "../../src/server/markdown-image-preview.js";
 
 function serializeVNode(node: unknown): string {
   if (node === null || node === undefined || typeof node === "boolean") return "";
@@ -64,11 +73,15 @@ describe("Markdown untrusted rendering safety", () => {
 
   it("routes answer file links with line numbers into a button while retaining web anchors", () => {
     const html = serializeVNode(SafeMarkdown({
-      text: "[File](CHANGELOG.md:12) · [Docs](https://example.com/docs) · [Blocked](javascript:alert(1))",
+      text: "[File](CHANGELOG.md:12) · [Docs](https://docs.python.org/3/) · [Local](http://localhost:3000/app) · [LAN](http://192.168.1.10/app) · [Port](https://docs.python.org:8443/3/) · [Internal](http://app.internal/docs) · [Blocked](javascript:alert(1))",
       onOpenLink: () => {}
     }));
     expect(html).toContain('class="md-workbench-link"');
-    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).toContain('href="https://docs.python.org/3/"');
+    expect(html).toContain('class="md-link-reader-btn"');
+    expect(html).toContain('href="http://localhost:3000/app"');
+    // Only standard public default-port URLs get a reader-mode preview button; loopback, private IPs, internal hosts, and non-default ports open directly in browser only.
+    expect(html.match(/md-link-reader-btn/g) ?? []).toHaveLength(1);
     expect(html).not.toContain('href="javascript:');
     expect(workspaceAnswerLink("CHANGELOG.md:12")).toEqual({ type: "file", path: "CHANGELOG.md", line: 12 });
     expect(workspaceAnswerLink("Makefile:12")).toEqual({ type: "file", path: "Makefile", line: 12 });
@@ -160,6 +173,111 @@ describe("Markdown untrusted rendering safety", () => {
       expect(pending).not.toContain('href=');
       expect(serializeVNode(SafeMarkdown({ text: text + "x=1)", streaming: true })))
         .toContain('href="https://example.co/?x=1"');
+    }
+  });
+
+  it("renders workspace-relative raster chat screenshots inline while blocking external, traversal, and SVG images", async () => {
+    expect(workspaceChatImagePath("artifacts/verify/annotated-01-menu-and-list.png")).toBe(
+      "artifacts/verify/annotated-01-menu-and-list.png"
+    );
+    expect(workspaceChatImagePath("./artifacts/verify/annotated-01.webp")).toBe("artifacts/verify/annotated-01.webp");
+    expect(workspaceChatImagePath("https://evil.example/a.png")).toBeNull();
+    expect(workspaceChatImagePath("../secret.png")).toBeNull();
+    expect(workspaceChatImagePath("/etc/passwd.png")).toBeNull();
+    expect(workspaceChatImagePath("artifacts/verify/xss.svg")).toBeNull();
+    expect(workspaceChatImagePath("artifacts/verify/a.png?token=1")).toBeNull();
+
+    const md = [
+      "![左侧4组菜单与编辑后列表回显](artifacts/verify/annotated-01-menu-and-list.png)",
+      "",
+      "![外链图片](https://evil.example/track.png)",
+      "",
+      "![越界图片](../escape.png)",
+      "",
+      "![SVG](artifacts/verify/diagram.svg)"
+    ].join("\n");
+
+    expect(extractMarkdownWorkspaceImageRefs(md)).toEqual([
+      { path: "artifacts/verify/annotated-01-menu-and-list.png", alt: "左侧4组菜单与编辑后列表回显" }
+    ]);
+
+    const rendered: Array<{ path: string; alt: string; block: boolean }> = [];
+    const html = serializeVNode(
+      SafeMarkdown({
+        text: md,
+        workspaceImages: {
+          renderImage: (imgPath, alt, key, block) => {
+            rendered.push({ path: imgPath, alt, block });
+            return { type: "img", props: { src: `/api/sessions/s1/workspace-image?path=${imgPath}`, alt }, key } as unknown as VNode;
+          }
+        }
+      })
+    );
+    expect(rendered).toEqual([
+      { path: "artifacts/verify/annotated-01-menu-and-list.png", alt: "左侧4组菜单与编辑后列表回显", block: true }
+    ]);
+    expect(html).toContain('class="generated-images is-inline is-single"');
+    expect(html).toContain("/api/sessions/s1/workspace-image?path=artifacts/verify/annotated-01-menu-and-list.png");
+    expect(html).not.toContain("evil.example");
+    expect(html).toContain("[图片: 外链图片]");
+    expect(html).toContain("[图片: 越界图片]");
+    expect(html).toContain("[图片: SVG]");
+
+    // Server reader verifies confinement and PNG magic-byte signature
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-chat-img-"));
+    try {
+      const verifyDir = path.join(tmpDir, "artifacts", "verify");
+      fs.mkdirSync(verifyDir, { recursive: true });
+      const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+      fs.writeFileSync(path.join(verifyDir, "ok.png"), validPng);
+      fs.writeFileSync(path.join(verifyDir, "fake.png"), "not actually a png", "utf8");
+      const realRoot = fs.realpathSync(tmpDir);
+      const loaded = await readWorkspaceChatImage(realRoot, "artifacts/verify/ok.png");
+      expect(loaded?.mime).toBe("image/png");
+      expect(loaded?.bytes.equals(validPng)).toBe(true);
+      expect(await readWorkspaceChatImage(realRoot, "artifacts/verify/fake.png")).toBeUndefined();
+      await expect(readWorkspaceChatImage(realRoot, "../outside.png")).rejects.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("handles # and % filenames without double-decoding, supports reference-style images, and skips indented code blocks", async () => {
+    expect(workspaceChatImagePath("artifacts/shot%231.png")).toBe("artifacts/shot#1.png");
+    expect(workspaceChatImagePath("artifacts/rate%2550.png")).toBe("artifacts/rate%50.png");
+    expect(normalizeWorkspaceImageRelPath("artifacts/shot#1.png")).toBe("artifacts/shot#1.png");
+    expect(normalizeWorkspaceImageRelPath("artifacts/rate%50.png")).toBe("artifacts/rate%50.png");
+    expect(normalizeWorkspaceImageRelPath("../escape.png")).toBeNull();
+
+    const md = [
+      "Reference image: ![ref shot][r1]",
+      "",
+      "    ![indented code](artifacts/skip-indented.png)",
+      "",
+      "```md",
+      "![fenced code](artifacts/skip-fenced.png)",
+      "```",
+      "",
+      "[r1]: artifacts/verify/shot%231.png"
+    ].join("\n");
+    expect(extractMarkdownWorkspaceImages(md)).toEqual([
+      { path: "artifacts/verify/shot#1.png", alt: "ref shot" }
+    ]);
+
+    // Server reader rejects parent-directory symlinks even when pointing inside the workspace
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-chat-sym-"));
+    try {
+      const realRoot = fs.realpathSync(tmpDir);
+      const realDir = path.join(realRoot, "real");
+      fs.mkdirSync(realDir, { recursive: true });
+      const validPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00]);
+      fs.writeFileSync(path.join(realDir, "shot#1.png"), validPng);
+      const loaded = await readWorkspaceChatImage(realRoot, "real/shot#1.png");
+      expect(loaded?.mime).toBe("image/png");
+      fs.symlinkSync(realDir, path.join(realRoot, "linkdir"));
+      await expect(readWorkspaceChatImage(realRoot, "linkdir/shot#1.png")).rejects.toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

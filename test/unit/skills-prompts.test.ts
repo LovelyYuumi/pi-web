@@ -11,6 +11,7 @@ import {
 } from "../../src/pi/prompts-store.js";
 import { deleteSkill, listSkillsOverview, upsertSkill, validateSkillFrontmatter } from "../../src/pi/skills-store.js";
 import { listPackagesOverview, updatePackageFilters } from "../../src/pi/package-manager.js";
+import { extractLeadingPromptSkills } from "../../src/shared/prompt-invocations.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -183,5 +184,14 @@ describe("Skills & Prompt Templates stores", () => {
     expect(settingsDisk.extensions).toContain("-builtin:mcp");
     expect(settingsDisk.packages).toBeUndefined();
     expect(listPackagesOverview(agentDir).builtins.find((b) => b.id === "builtin:mcp")?.enabled).toBe(false);
+  });
+
+  it("extracts leading + inline skills in ordinary prompts while keeping workflow commands prefix-only", () => {
+    const known = new Set(["a", "b"]);
+    const accepts = (name: string) => known.has(name);
+    expect(extractLeadingPromptSkills("/skill:a please use /skill:b", accepts).names).toEqual(["a", "b"]);
+    expect(extractLeadingPromptSkills("/skill:a /review --base main mention /skill:b", accepts).names).toEqual(["a"]);
+    expect(extractLeadingPromptSkills("/review /skill:a --base main mention /skill:b", accepts).names).toEqual(["a"]);
+    expect(extractLeadingPromptSkills("/fast /skill:a", accepts).names).toEqual([]);
   });
 });

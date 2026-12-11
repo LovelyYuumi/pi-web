@@ -4,14 +4,19 @@ import type { ComponentProps } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import type { SubagentRunSummary, Turn, TurnModelInfo } from "@shared/types";
-import { SafeMarkdown, type GeneratedImageRenderContext } from "../lib/markdown";
+import {
+  extractMarkdownWorkspaceImages,
+  SafeMarkdown,
+  type GeneratedImageRenderContext,
+  type WorkspaceImageRenderContext
+} from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
 import { BoltIcon, CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, InfoIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { SubagentRuns } from "./SubagentRuns";
-import { downloadMarkdownFile, generatedImageUrl, runMagpieActionApi, saveSessionExport } from "../lib/api";
+import { downloadMarkdownFile, generatedImageUrl, runMagpieActionApi, saveSessionExport, workspaceImageUrl } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import {
   agentCommandPrompt,
@@ -19,8 +24,10 @@ import {
   goalCommandPrompt,
   grillMeCommandPrompt,
   imageCommandPrompt,
+  leadingSkillCommands,
   parseExportInvocation,
-  skillCommand,
+  planCommandPrompt,
+  reviewCommandPrompt,
   teamCommandPrompt
 } from "@shared/prompt-invocations";
 import { redactExportSecrets } from "@shared/export-redact";
@@ -204,6 +211,124 @@ function GeneratedImage({
   );
 }
 
+function WorkspaceChatImage({
+  sessionKey,
+  path,
+  caption,
+  inline = false,
+  settled = true,
+  onPreview,
+  onOpenWorkbench
+}: {
+  sessionKey: string;
+  path: string;
+  caption?: string;
+  inline?: boolean;
+  settled?: boolean;
+  onPreview?: () => void;
+  onOpenWorkbench?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const url = workspaceImageUrl(sessionKey, path);
+  useEffect(() => {
+    setFailed(false);
+  }, [url, settled]);
+
+  const filename = path.split("/").at(-1) || "image.png";
+  const cleanCaption = cleanImageCaption(caption, path);
+  const label = cleanCaption || filename;
+
+  if (failed) {
+    return <span class="md-img-alt">{uiText("[图片: ")}{label}]</span>;
+  }
+
+  const image = (
+    <img
+      src={url}
+      alt={label}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+
+  const media = (
+    <span class="generated-image-stage">
+      {onPreview ? (
+        <button
+          type="button"
+          class="generated-image-open"
+          onClick={onPreview}
+          aria-label={uiText("放大查看图片")}
+        >
+          {image}
+        </button>
+      ) : onOpenWorkbench ? (
+        <button
+          type="button"
+          class="generated-image-open"
+          onClick={onOpenWorkbench}
+          aria-label={uiText("在工作台查看")}
+        >
+          {image}
+        </button>
+      ) : (
+        image
+      )}
+      <span class="generated-image-actions">
+        {onPreview ? (
+          <button
+            type="button"
+            class="generated-image-action"
+            onClick={onPreview}
+            aria-label={uiText("放大查看图片")}
+            data-tooltip={uiText("放大查看")}
+          >
+            <ExpandIcon size={13} />
+          </button>
+        ) : null}
+        <a
+          class="generated-image-action"
+          href={url}
+          download={filename}
+          aria-label={uiText("下载图片")}
+          data-tooltip={uiText("下载图片")}
+        >
+          <DownloadIcon size={13} />
+        </a>
+        {onOpenWorkbench ? (
+          <button
+            type="button"
+            class="generated-image-action"
+            onClick={onOpenWorkbench}
+            aria-label={uiText("在工作台预览 {0}", path)}
+            data-tooltip={uiText("在工作台查看")}
+          >
+            <FolderIcon size={13} />
+          </button>
+        ) : null}
+      </span>
+    </span>
+  );
+
+  if (inline) {
+    return (
+      <span class="generated-image is-inline">
+        {media}
+        {cleanCaption ? <span class="generated-image-caption">{cleanCaption}</span> : null}
+      </span>
+    );
+  }
+
+  return (
+    <figure class="generated-image">
+      {media}
+      {cleanCaption ? <figcaption class="generated-image-caption">{cleanCaption}</figcaption> : null}
+    </figure>
+  );
+}
+
 function ReplyModelDetails({ model, language }: { model: TurnModelInfo; language: Language }) {
   return (
     <dl class="tps-tooltip-grid tps-model-fields">
@@ -339,48 +464,80 @@ export const TurnItem = memo(function TurnItem({
   }, [tpsVisible]);
 
   const kind = turn.userMessage.kind;
+  const isUserLike = kind === "user" || kind === undefined;
   const imageDescription = kind === "command" ? imageCommandPrompt(turn.userMessage.text) : undefined;
-  const grillMeDescription = kind === "user" || kind === undefined ? grillMeCommandPrompt(turn.userMessage.text) : undefined;
-  const goalDescription = kind === "user" || kind === undefined ? goalCommandPrompt(turn.userMessage.text) : undefined;
+  const grillMeDescription = isUserLike ? grillMeCommandPrompt(turn.userMessage.text) : undefined;
+  const goalDescription = isUserLike ? goalCommandPrompt(turn.userMessage.text) : undefined;
+  const planDescription = isUserLike ? planCommandPrompt(turn.userMessage.text) : undefined;
+  const reviewDescription = isUserLike ? reviewCommandPrompt(turn.userMessage.text) : undefined;
   const exportDescription =
-    kind === "user" || kind === undefined || (kind === "command" && Boolean(turn.exportMeta))
+    isUserLike || (kind === "command" && Boolean(turn.exportMeta))
       ? exportCommandPrompt(turn.userMessage.text)
       : undefined;
-  const agentDescription =
-    kind === "user" || kind === undefined ? agentCommandPrompt(turn.userMessage.text) : undefined;
-  const teamDescription =
-    kind === "user" || kind === undefined ? teamCommandPrompt(turn.userMessage.text) : undefined;
-  const skill = kind === "user" || kind === undefined ? skillCommand(turn.userMessage.text) : undefined;
-  const argumentsText = turn.userMessage.text.slice(skill?.argumentsStart ?? 0);
-  const imageWithSkill = skill ? imageCommandPrompt(argumentsText) : undefined;
-  const promptTag =
-    imageDescription !== undefined ? (
-      <PromptTag kind="image" />
-    ) : grillMeDescription !== undefined ? (
-      <PromptTag kind="grill-me" />
-    ) : goalDescription !== undefined ? (
-      <PromptTag kind="goal" />
-    ) : exportDescription !== undefined ? (
-      <PromptTag kind="export" />
-    ) : agentDescription !== undefined ? (
-      <PromptTag kind="agent" />
-    ) : teamDescription !== undefined ? (
-      <PromptTag kind="team" />
-    ) : skill ? (
-      <div class="turn-prompt-tags">
-        {imageWithSkill !== undefined ? <PromptTag kind="image" /> : null}
-        <PromptTag kind="skill" name={skill.name} />
-      </div>
-    ) : null;
-  const userText =
+  const agentDescription = isUserLike ? agentCommandPrompt(turn.userMessage.text) : undefined;
+  const teamDescription = isUserLike ? teamCommandPrompt(turn.userMessage.text) : undefined;
+
+  const primaryCmdKind =
+    imageDescription !== undefined
+      ? "image"
+      : grillMeDescription !== undefined
+        ? "grill-me"
+        : goalDescription !== undefined
+          ? "goal"
+          : planDescription !== undefined
+            ? "plan"
+            : reviewDescription !== undefined
+              ? "review"
+              : exportDescription !== undefined
+                ? "export"
+                : agentDescription !== undefined
+                  ? "agent"
+                  : teamDescription !== undefined
+                    ? "team"
+                    : undefined;
+  const primaryCmdBody =
     imageDescription ??
     grillMeDescription ??
     goalDescription ??
+    planDescription ??
+    reviewDescription ??
     exportDescription ??
     agentDescription ??
-    teamDescription ??
-    imageWithSkill ??
-    argumentsText;
+    teamDescription;
+
+  const skillSourceText = primaryCmdBody !== undefined ? primaryCmdBody : turn.userMessage.text;
+  const leadingSkills = isUserLike || primaryCmdBody !== undefined ? leadingSkillCommands(skillSourceText) : undefined;
+  const afterSkillsText = skillSourceText.slice(leadingSkills?.argumentsStart ?? 0);
+  const imageWithSkill = !primaryCmdKind && leadingSkills ? imageCommandPrompt(afterSkillsText) : undefined;
+  const allSkillNames = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const name of leadingSkills?.names ?? []) {
+      if (!seen.has(name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    }
+    for (const name of turn.userMessage.invokedSkills ?? []) {
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        out.push(name);
+      }
+    }
+    return out;
+  }, [leadingSkills?.names, turn.userMessage.invokedSkills]);
+  const effectiveCmdKind = primaryCmdKind ?? (imageWithSkill !== undefined ? "image" : undefined);
+
+  const promptTag =
+    effectiveCmdKind || allSkillNames.length > 0 ? (
+      <div class="turn-prompt-tags">
+        {effectiveCmdKind ? <PromptTag kind={effectiveCmdKind} /> : null}
+        {allSkillNames.map((name) => (
+          <PromptTag key={name} kind="skill" name={name} />
+        ))}
+      </div>
+    ) : null;
+  const userText = imageWithSkill ?? afterSkillsText;
   const isGoalContinue = kind === "goal_continue";
   const parsedExportCmd = parseExportInvocation(turn.userMessage.text);
   const effectiveExportMeta =
@@ -521,6 +678,94 @@ export const TurnItem = memo(function TurnItem({
       }
     };
   }, [turn.generatedImages, sessionKey, generatedImageIndexByPath, generatedLightboxItems, onPreviewImages, onOpenFile]);
+
+  const openWorkspaceImageInWorkbench = useMemo(() => {
+    if (!onOpenFile) return undefined;
+    return (imagePath: string) => {
+      let override: { folderId?: string; relPath?: string } | undefined;
+      if (projectFolders?.length) {
+        const slashIdx = imagePath.indexOf("/");
+        if (slashIdx > 0) {
+          const firstSeg = imagePath.slice(0, slashIdx);
+          const tailRel = imagePath.slice(slashIdx + 1);
+          if (tailRel) {
+            const matched = projectFolders.find((f) => {
+              const base = f.path.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || "";
+              return f.name === firstSeg || base === firstSeg;
+            });
+            if (matched) {
+              override = { folderId: matched.folderId, relPath: tailRel };
+            }
+          }
+        }
+      }
+      onOpenFile(imagePath, "file", undefined, override);
+    };
+  }, [onOpenFile, projectFolders]);
+
+  const workspaceImageRefs = useMemo(() => {
+    const excluded = turn.generatedImages?.length ? new Set(turn.generatedImages) : undefined;
+    return extractMarkdownWorkspaceImages(turn.assistantText, excluded);
+  }, [turn.assistantText, turn.generatedImages]);
+
+  const workspaceLightboxItems = useMemo<LightboxImageItem[]>(
+    () =>
+      workspaceImageRefs.map(({ path, alt }) => {
+        const cleanAlt = cleanImageCaption(alt, path);
+        const filename = path.split("/").at(-1) || path;
+        return {
+          src: workspaceImageUrl(sessionKey, path),
+          alt: cleanAlt || filename,
+          title: cleanAlt || filename,
+          filename,
+          workspacePath: path,
+          onOpenInWorkbench: openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined
+        };
+      }),
+    [workspaceImageRefs, sessionKey, openWorkspaceImageInWorkbench]
+  );
+
+  const workspaceImageIndexByPath = useMemo(() => {
+    const map = new Map<string, number>();
+    workspaceImageRefs.forEach((entry, idx) => map.set(entry.path, idx));
+    return map;
+  }, [workspaceImageRefs]);
+
+  const markdownWorkspaceImages = useMemo<WorkspaceImageRenderContext | undefined>(() => {
+    if (!sessionKey) return undefined;
+    return {
+      renderImage: (path, alt, key, block) => {
+        const lightboxIdx = workspaceImageIndexByPath.get(path);
+        const fallbackItem: LightboxImageItem = {
+          src: workspaceImageUrl(sessionKey, path),
+          alt: cleanImageCaption(alt, path) || path.split("/").at(-1) || path,
+          title: cleanImageCaption(alt, path) || path.split("/").at(-1) || path,
+          filename: path.split("/").at(-1),
+          workspacePath: path,
+          onOpenInWorkbench: openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined
+        };
+        return (
+          <WorkspaceChatImage
+            key={key}
+            sessionKey={sessionKey}
+            path={path}
+            caption={alt}
+            inline={!block}
+            settled={settled}
+            onPreview={
+              onPreviewImages
+                ? () =>
+                    lightboxIdx !== undefined && workspaceLightboxItems.length > 0
+                      ? onPreviewImages(workspaceLightboxItems, lightboxIdx)
+                      : onPreviewImages([fallbackItem], 0)
+                : undefined
+            }
+            onOpenWorkbench={openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined}
+          />
+        );
+      }
+    };
+  }, [sessionKey, settled, workspaceImageIndexByPath, workspaceLightboxItems, onPreviewImages, openWorkspaceImageInWorkbench]);
   const metrics = turn.metrics;
   const decodeTps = metrics?.decodeTps?.toFixed(1);
   const modelsUsed = turn.modelsUsed;
@@ -709,7 +954,9 @@ export const TurnItem = memo(function TurnItem({
       {sequence.map((part) => part.kind === "text" ? (
         <div class="turn-assistant-wrap chat-prose" key={`text-${part.offset}`}>
           <SafeMarkdown text={imageDescription !== undefined ? uiText(part.text) : part.text}
-            streaming={!settled} onOpenLink={onOpenAnswerLink} generatedImages={markdownGeneratedImages} />
+            streaming={!settled} onOpenLink={onOpenAnswerLink}
+            generatedImages={markdownGeneratedImages}
+            workspaceImages={markdownWorkspaceImages} />
         </div>
       ) : (
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}

@@ -6,7 +6,9 @@ import {
   resolveActiveTheme,
   resolveColorScheme,
   selectColorSchemePrefs,
-  writeStoredAppearance
+  selectPalettePrefs,
+  writeStoredAppearance,
+  type PaletteId
 } from "../lib/appearance";
 import { SHORTCUT_ITEMS, type ShortcutItem } from "../lib/shortcuts";
 import {
@@ -19,7 +21,8 @@ import {
   ContextWindowSandbox,
   HeroKineticStage,
   MagpieFlowDiagram,
-  UsageBarsShowcase
+  UsageBarsShowcase,
+  WorkbenchShowcaseDiagram
 } from "./GuideVisuals";
 import {
   ArrowUpIcon,
@@ -35,7 +38,6 @@ import {
   SparklesIcon,
   SunIcon
 } from "../components/Icons";
-import workbenchPoster from "./images/guide-workbench-poster.jpg";
 import overviewZh from "./images/overview-zh.jpg";
 import overviewEn from "./images/overview-en.jpg";
 import imageZh from "./images/image-zh.jpg";
@@ -70,10 +72,18 @@ function detectMacPlatform(): boolean {
 export function GuidePage() {
   const lang = useLanguage();
   const [appearance, setAppearance] = useState(() => readGuideAppearance().prefs);
+  const [previewPalette, setPreviewPalette] = useState<PaletteId | null>(null);
   const browserDark = readBrowserDark();
-  const resolvedScheme = resolveColorScheme(appearance.theme, browserDark);
-  const activeTheme = resolveActiveTheme(appearance, resolvedScheme);
+  const storedResolvedScheme = resolveColorScheme(appearance.theme, browserDark);
+  const storedActiveTheme = resolveActiveTheme(appearance, storedResolvedScheme);
+  const effectiveAppearance = useMemo(() => {
+    if (!previewPalette) return appearance;
+    return selectPalettePrefs(appearance, storedResolvedScheme, previewPalette);
+  }, [appearance, previewPalette, storedResolvedScheme]);
+  const resolvedScheme = resolveColorScheme(effectiveAppearance.theme, browserDark);
+  const activeTheme = resolveActiveTheme(effectiveAppearance, resolvedScheme);
   const scheme = activeTheme.effectiveScheme;
+  const isPreviewingTheme = Boolean(previewPalette && previewPalette !== storedActiveTheme.palette);
   const [activeSection, setActiveSection] = useState<GuideSectionId>("quickstart");
   const [scrollProgress, setScrollProgress] = useState(0);
   const [scrolled, setScrolled] = useState(false);
@@ -105,13 +115,24 @@ export function GuidePage() {
     document.documentElement.lang = lang;
   }, [copy.pageTitle, lang]);
 
-  // Apply theme to document without clobbering stored system/macOS preference on mount.
+  // Apply theme (or local preview) to document without clobbering stored system/macOS or custom palette preferences.
   useEffect(() => {
-    const resolved = resolveColorScheme(appearance.theme, readBrowserDark());
-    applyAppearanceToDocument(appearance, resolved);
-  }, [appearance]);
+    const resolved = resolveColorScheme(effectiveAppearance.theme, readBrowserDark());
+    applyAppearanceToDocument(effectiveAppearance, resolved);
+  }, [effectiveAppearance]);
+
+  // Sync live when the user switches palette/optical theme in another Pi Studio tab.
+  useEffect(() => {
+    const onStorage = () => {
+      setAppearance(readStoredAppearance());
+      setPreviewPalette(null);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const handleToggleScheme = useCallback(() => {
+    setPreviewPalette(null);
     setAppearance((prev) => {
       const dark = readBrowserDark();
       const currentEffective = resolveActiveTheme(prev, resolveColorScheme(prev.theme, dark)).effectiveScheme;
@@ -121,6 +142,22 @@ export function GuidePage() {
       return next;
     });
   }, []);
+
+  const handlePreviewPalette = useCallback((nextPalette: PaletteId) => {
+    setPreviewPalette(nextPalette);
+  }, []);
+
+  const handleApplyPreviewPalette = useCallback(() => {
+    if (!previewPalette) return;
+    setAppearance((prev) => {
+      const dark = readBrowserDark();
+      const currentScheme = resolveColorScheme(prev.theme, dark);
+      const next = selectPalettePrefs(prev, currentScheme, previewPalette);
+      writeStoredAppearance(next);
+      return next;
+    });
+    setPreviewPalette(null);
+  }, [previewPalette]);
 
   // Scroll progress bar & sticky chrome depth
   useEffect(() => {
@@ -635,20 +672,19 @@ export function GuidePage() {
               </div>
             </div>
 
-            {/* Full-bleed Workbench Visual Showcase */}
+            {/* Live Theme-Reactive 3-Column Workbench Visual Showcase */}
             <div class="gd-workbench-showcase" data-reveal>
               <div class="gd-workbench-showcase-head">
                 <h3>{copy.workflows.galleryTitle}</h3>
                 <p>{copy.workflows.galleryCaption}</p>
               </div>
-              <button
-                type="button"
-                class="gd-poster-btn"
-                onClick={() => setLightbox({ src: workbenchPoster, alt: copy.workflows.galleryTitle })}
-              >
-                <img src={workbenchPoster} alt={copy.workflows.galleryTitle} loading="lazy" />
-                <span class="gd-media-zoom">{copy.workflows.zoomHint}</span>
-              </button>
+              <WorkbenchShowcaseDiagram
+                lang={lang}
+                activePalette={activeTheme.palette}
+                onSelectPalette={handlePreviewPalette}
+                isPreviewing={isPreviewingTheme}
+                onApplyPalette={handleApplyPreviewPalette}
+              />
             </div>
           </div>
         </section>

@@ -33,26 +33,6 @@ export const BRAND_ICON_PALETTES: Record<PaletteId, BrandIconPalette> = {
     glint: "#93C5FD",
     rim: "#FFFFFF"
   },
-  amber: {
-    bgFrom: "#B96C1D",
-    bgTo: "#5A300A",
-    facetLight: "#FEF3C7",
-    facetMid: "#F2B866",
-    facetDark: "#7D430F",
-    spark: "#FFFBEB",
-    glint: "#FDE68A",
-    rim: "#FEF3C7"
-  },
-  iris: {
-    bgFrom: "#7C4FA8",
-    bgTo: "#3B1E5C",
-    facetLight: "#F3E8FF",
-    facetMid: "#C6A0EC",
-    facetDark: "#542E7C",
-    spark: "#FFFFFF",
-    glint: "#E9D5FF",
-    rim: "#F3E8FF"
-  },
   prism: {
     bgFrom: "#1E1442",
     bgTo: "#090A18",
@@ -63,6 +43,39 @@ export const BRAND_ICON_PALETTES: Record<PaletteId, BrandIconPalette> = {
     glint: "#7DD3FC",
     rim: "#C4B5FD",
     rimOpacity: 0.62
+  },
+  forge: {
+    bgFrom: "#3A2208",
+    bgTo: "#110A04",
+    facetLight: "#FEF3C7",
+    facetMid: "#F5B942",
+    facetDark: "#EA580C",
+    spark: "#FFFBEB",
+    glint: "#FDBA74",
+    rim: "#FDE68A",
+    rimOpacity: 0.6
+  },
+  aurora: {
+    bgFrom: "#0B3538",
+    bgTo: "#050E14",
+    facetLight: "#CCFBF1",
+    facetMid: "#34D399",
+    facetDark: "#0284C7",
+    spark: "#ECFEFF",
+    glint: "#67E8F9",
+    rim: "#6EE7B7",
+    rimOpacity: 0.58
+  },
+  sakura: {
+    bgFrom: "#F9D6E5",
+    bgTo: "#D94682",
+    facetLight: "#FFF5F9",
+    facetMid: "#F472B6",
+    facetDark: "#BE185D",
+    spark: "#FFFFFF",
+    glint: "#FBCFE8",
+    rim: "#FFFFFF",
+    rimOpacity: 0.68
   }
 };
 

@@ -13,17 +13,22 @@
     var details;
     try { details = JSON.parse(localStorage.getItem("pi-studio-appearance-details:v1") || "null"); } catch (e) {}
     var variant = details && details.separate === true && details.variants && details.variants[scheme];
-    var palettes = ["jade", "blueprint", "amber", "iris", "prism"];
-    var palette = variant && palettes.includes(variant.palette) ? variant.palette : localStorage.getItem("pi-web-palette");
-    if (!palettes.includes(palette)) palette = "jade";
-    var isPrism = palette === "prism" || (details && details.prism === true);
-    if (isPrism) {
-      palette = "prism";
-      root.dataset.theme = "dark";
-      root.dataset.palette = "prism";
-      root.dataset.visualMode = "prism";
-      var prismMeta = document.querySelector('meta[name="color-scheme"]');
-      if (prismMeta) prismMeta.setAttribute("content", "dark");
+    var palettes = ["jade", "blueprint", "prism", "forge", "aurora", "sakura"];
+    var normalizePalette = function (raw) {
+      if (raw === "amber" || raw === "iris") return "jade";
+      return palettes.includes(raw) ? raw : null;
+    };
+    var palette = (variant && normalizePalette(variant.palette)) || normalizePalette(localStorage.getItem("pi-web-palette")) || "jade";
+    if (details && details.prism === true && palette === "jade") palette = "prism";
+    var specialSchemes = { prism: "dark", forge: "dark", aurora: "dark", sakura: "light" };
+    var forcedScheme = specialSchemes[palette];
+    var isSpecial = Boolean(forcedScheme);
+    if (isSpecial) {
+      root.dataset.theme = forcedScheme;
+      root.dataset.palette = palette;
+      root.dataset.visualMode = palette;
+      var specialMeta = document.querySelector('meta[name="color-scheme"]');
+      if (specialMeta) specialMeta.setAttribute("content", forcedScheme);
     } else if (palette !== "jade") {
       root.dataset.palette = palette;
     }
@@ -31,9 +36,10 @@
     var iconPalettes = {
       jade: ["#158074", "#0A4640", "#CCFBF1", "#4CC3B4", "#0D5B52", "#FFFFFF", "#6EE7D8", "#FFFFFF", "0.3"],
       blueprint: ["#2B5FB8", "#122B5B", "#DBEAFE", "#7FB0FF", "#1D4488", "#FFFFFF", "#93C5FD", "#FFFFFF", "0.3"],
-      amber: ["#B96C1D", "#5A300A", "#FEF3C7", "#F2B866", "#7D430F", "#FFFBEB", "#FDE68A", "#FEF3C7", "0.3"],
-      iris: ["#7C4FA8", "#3B1E5C", "#F3E8FF", "#C6A0EC", "#542E7C", "#FFFFFF", "#E9D5FF", "#F3E8FF", "0.3"],
-      prism: ["#1E1442", "#090A18", "#F0ABFC", "#8B5CF6", "#38BDF8", "#FEF9C3", "#7DD3FC", "#C4B5FD", "0.62"]
+      prism: ["#1E1442", "#090A18", "#F0ABFC", "#8B5CF6", "#38BDF8", "#FEF9C3", "#7DD3FC", "#C4B5FD", "0.62"],
+      forge: ["#3A2208", "#110A04", "#FEF3C7", "#F5B942", "#EA580C", "#FFFBEB", "#FDBA74", "#FDE68A", "0.6"],
+      aurora: ["#0B3538", "#050E14", "#CCFBF1", "#34D399", "#0284C7", "#ECFEFF", "#67E8F9", "#6EE7B7", "0.58"],
+      sakura: ["#F9D6E5", "#D94682", "#FFF5F9", "#F472B6", "#BE185D", "#FFFFFF", "#FBCFE8", "#FFFFFF", "0.68"]
     };
     var ic = iconPalettes[palette] || iconPalettes.jade;
     var fav = document.querySelector('link[rel="icon"]');
@@ -56,7 +62,7 @@
       fav.setAttribute("href", "data:image/svg+xml," + encodeURIComponent(svg));
     }
 
-    var colors = isPrism ? null : (variant ? variant.colors : details && details.colors);
+    var colors = isSpecial ? null : (variant ? variant.colors : details && details.colors);
     var isHex = function (value) { return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value); };
     var canvas = colors && isHex(colors.background) ? colors.background.toLowerCase() : null;
     if (details && details.contrast === "high") {

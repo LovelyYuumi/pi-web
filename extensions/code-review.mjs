@@ -7,6 +7,7 @@ import {
   getSharedExtensionBus,
   supportsProviderToolGuard
 } from "./permission-guard.mjs";
+import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const REVIEW_COMMAND = "/review";
 export const REVIEW_STATUS_KEY = "pi-studio-review";
@@ -384,6 +385,7 @@ export default function (pi) {
 
       if (isBusy) {
         pendingReview = reviewMeta;
+        bindWorkflowSkills(pi, userPrompt);
         void pi.sendUserMessage(userPrompt, { deliverAs: "followUp" });
         return;
       }
@@ -392,6 +394,7 @@ export default function (pi) {
       pendingReview = null;
       syncLock(true, ctx);
       publishStatus(ctx);
+      bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt);
     }
   });

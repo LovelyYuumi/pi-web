@@ -1,6 +1,79 @@
 export const SIDEBAR_EXPANDED_KEY = "pi-web-sidebar-expanded:v1";
 export const SIDEBAR_PROJECT_ORDER_KEY = "pi-web-sidebar-project-order:v1";
 export const SIDEBAR_SESSION_ORDER_KEY = "pi-web-sidebar-session-order:v1";
+export const SIDEBAR_WIDTH_KEY = "pi-web-sidebar-width:v1";
+
+export const SIDEBAR_MIN_WIDTH = 220;
+export const SIDEBAR_DEFAULT_WIDTH = 248;
+export const SIDEBAR_MAX_WIDTH = 400;
+/** Matches `--main-min: 35rem` (560px) in `web/src/styles/tokens.css` & `shell.css`. */
+export const SIDEBAR_MAIN_MIN_WIDTH = 560;
+export const WORKBENCH_DIVIDER_WIDTH = 5;
+
+export function clampSidebarWidth(raw: number, maxWidth = SIDEBAR_MAX_WIDTH): number {
+  if (!Number.isFinite(raw)) return SIDEBAR_DEFAULT_WIDTH;
+  const effectiveMax = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(maxWidth)));
+  return Math.round(Math.max(SIDEBAR_MIN_WIDTH, Math.min(effectiveMax, raw)));
+}
+
+export function computeSidebarMaxWidthForLayout(viewportWidth: number, dockedWorkbenchWidth: number): number {
+  const safeViewport = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1440;
+  const wbReserved = dockedWorkbenchWidth > 0 ? dockedWorkbenchWidth + WORKBENCH_DIVIDER_WIDTH : 0;
+  const roomBasedMax = safeViewport - wbReserved - SIDEBAR_MAIN_MIN_WIDTH;
+  const ratioBasedMax = Math.floor(safeViewport * 0.36);
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, roomBasedMax, ratioBasedMax));
+}
+
+export const WORKBENCH_MIN_DOCKED_WIDTH = 320;
+
+export function resolveEffectiveSidebarWidth(
+  preferredWidth: number,
+  viewportWidth: number,
+  dockedWorkbenchWidth: number
+): number {
+  return clampSidebarWidth(preferredWidth, computeSidebarMaxWidthForLayout(viewportWidth, dockedWorkbenchWidth));
+}
+
+/**
+ * Ensures the docked 3-column grid (`sidebar + main(560px) + divider(5px) + workbench`)
+ * never exceeds `viewportWidth` even when both sidebar and workbench are open near the
+ * desktop breakpoint (e.g. 1230px with a saved 500px workbench width).
+ */
+export function resolveEffectiveWorkbenchWidth(
+  preferredWorkbenchWidth: number,
+  viewportWidth: number,
+  effectiveSidebarWidth: number
+): number {
+  const safeViewport = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1440;
+  const maxDocked = Math.max(
+    WORKBENCH_MIN_DOCKED_WIDTH,
+    Math.floor(safeViewport - effectiveSidebarWidth - SIDEBAR_MAIN_MIN_WIDTH - WORKBENCH_DIVIDER_WIDTH)
+  );
+  return Math.max(WORKBENCH_MIN_DOCKED_WIDTH, Math.min(preferredWorkbenchWidth, maxDocked));
+}
+
+export function readSidebarWidth(storage?: StorageLike | null): number {
+  const store = getStore(storage);
+  if (!store) return SIDEBAR_DEFAULT_WIDTH;
+  try {
+    const raw = store.getItem(SIDEBAR_WIDTH_KEY);
+    if (!raw) return SIDEBAR_DEFAULT_WIDTH;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_DEFAULT_WIDTH;
+  } catch {
+    return SIDEBAR_DEFAULT_WIDTH;
+  }
+}
+
+export function writeSidebarWidth(width: number, storage?: StorageLike | null): void {
+  const store = getStore(storage);
+  if (!store) return;
+  try {
+    store.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width)));
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
 
 const MAX_PERSISTED_PROJECTS = 300;
 const MAX_PERSISTED_SESSIONS_PER_PROJECT = 500;

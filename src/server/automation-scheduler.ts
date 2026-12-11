@@ -799,7 +799,9 @@ export class AutomationScheduler {
       approveMode: "no-approve",
       detached: process.platform !== "win32",
       extraEnv,
-      extraArgs
+      extraArgs,
+      ephemeralUsageSource: "automation",
+      ephemeralRunId: record.runId
     });
     handle.rpc = rpc;
 

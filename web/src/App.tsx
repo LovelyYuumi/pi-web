@@ -87,6 +87,16 @@ import type {
 import { TurnList } from "./components/TurnList";
 import { PrismBackdrop } from "./components/prism/PrismBackdrop";
 import { PrismEmptyDashboard } from "./components/prism/PrismEmptyDashboard";
+import {
+  clampSidebarWidth,
+  readSidebarWidth,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  computeSidebarMaxWidthForLayout,
+  resolveEffectiveSidebarWidth,
+  resolveEffectiveWorkbenchWidth,
+  writeSidebarWidth
+} from "./lib/sidebar-preferences";
 import type { WorkbenchOpenRequest } from "./components/WorkbenchPane";
 import {
   getSessionWorkbenchPane,
@@ -374,7 +384,25 @@ export function App() {
     sidebarIsDrawer, phoneLayout, sidebarOpen, setSidebarOpen, closeDrawer,
     workbenchOpen, setWorkbenchOpen, workbenchOverlaysChat
   } = useWorkspaceLayout();
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1440
+  );
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => readSidebarWidth());
   const [workbenchWidth, setWorkbenchWidth] = useState<number>(() => readStoredWorkbenchWidth());
+  const workbenchWidthRef = useRef(workbenchWidth);
+  workbenchWidthRef.current = workbenchWidth;
+  const workbenchOpenRef = useRef(workbenchOpen);
+  workbenchOpenRef.current = workbenchOpen;
+  const workbenchOverlaysChatRef = useRef(workbenchOverlaysChat);
+  workbenchOverlaysChatRef.current = workbenchOverlaysChat;
+  const dockedWorkbenchWidth = workbenchOpen && !workbenchOverlaysChat ? workbenchWidth : 0;
+  const effectiveSidebarWidth = resolveEffectiveSidebarWidth(sidebarWidth, viewportWidth, dockedWorkbenchWidth);
+  const effectiveWorkbenchWidth =
+    workbenchOpen && !workbenchOverlaysChat
+      ? resolveEffectiveWorkbenchWidth(workbenchWidth, viewportWidth, effectiveSidebarWidth)
+      : workbenchWidth;
+  const effectiveSidebarWidthRef = useRef(effectiveSidebarWidth);
+  effectiveSidebarWidthRef.current = effectiveSidebarWidth;
   const [workbenchMaximized, setWorkbenchMaximized] = useState(false);
   const [workbenchEverOpened, setWorkbenchEverOpened] = useState<boolean>(() => workbenchOpen);
   useEffect(() => {
@@ -2685,6 +2713,84 @@ export function App() {
     setWbOpenReq({ type: "files", seq: ++wbReqSeqRef.current });
   }, [setWorkbenchOpen]);
 
+  const computeSidebarMaxWidth = useCallback(() => {
+    const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const dockedWb =
+      workbenchOpenRef.current && !workbenchOverlaysChatRef.current ? workbenchWidthRef.current : 0;
+    return computeSidebarMaxWidthForLayout(viewportW, dockedWb);
+  }, []);
+
+  const commitSidebarWidth = useCallback(
+    (nextRaw: number) => {
+      const clamped = clampSidebarWidth(nextRaw, computeSidebarMaxWidth());
+      setSidebarWidth(clamped);
+      writeSidebarWidth(clamped);
+    },
+    [computeSidebarMaxWidth]
+  );
+
+  const resetSidebarWidth = useCallback(() => {
+    commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+  }, [commitSidebarWidth]);
+
+  const nudgeSidebarWidth = useCallback(
+    (action: number | "min" | "max" | "reset") => {
+      const maxW = computeSidebarMaxWidth();
+      if (action === "min") commitSidebarWidth(SIDEBAR_MIN_WIDTH);
+      else if (action === "max") commitSidebarWidth(maxW);
+      else if (action === "reset") commitSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+      else commitSidebarWidth(effectiveSidebarWidthRef.current + action);
+    },
+    [commitSidebarWidth, computeSidebarMaxWidth]
+  );
+
+  const startResizeSidebar = useCallback(
+    (e: PointerEvent) => {
+      e.preventDefault();
+      const shell = shellRef.current;
+      if (!shell) return;
+      const startX = e.clientX;
+      const startW = shell.querySelector(".sidebar")?.getBoundingClientRect().width ?? effectiveSidebarWidthRef.current;
+      const maxW = computeSidebarMaxWidth();
+      const handle = e.currentTarget as HTMLElement;
+      let width = clampSidebarWidth(startW, maxW);
+      let frame: number | undefined;
+      const renderWidth = () => {
+        frame = undefined;
+        shell.style.setProperty("--sidebar-w", `${width}px`);
+      };
+      handle.classList.add("is-resizing");
+      handle.setPointerCapture(e.pointerId);
+      const onMove = (ev: PointerEvent) => {
+        width = clampSidebarWidth(startW + (ev.clientX - startX), maxW);
+        frame ??= requestAnimationFrame(renderWidth);
+      };
+      const onEnd = () => {
+        handle.classList.remove("is-resizing");
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("lostpointercapture", onEnd);
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          renderWidth();
+        }
+        setSidebarWidth(width);
+        writeSidebarWidth(width);
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("lostpointercapture", onEnd);
+    },
+    [computeSidebarMaxWidth]
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
   const startResizeWorkbench = (e: PointerEvent) => {
     e.preventDefault();
     const shell = shellRef.current;
@@ -3382,12 +3488,18 @@ export function App() {
     .join(" ");
 
   return (
-    <div ref={shellRef} class={shellClasses} style={{ "--wb-width": `${workbenchWidth}px` }}>
+    <div
+      ref={shellRef}
+      class={shellClasses}
+      style={{ "--sidebar-w": `${effectiveSidebarWidth}px`, "--wb-width": `${effectiveWorkbenchWidth}px` }}
+    >
       {activeTheme.capabilities.backdrop ? (
         <PrismBackdrop
+          visualMode={activeTheme.visualMode}
           showMatrix={activeTheme.fx.prismMatrix}
           showSnow={activeTheme.fx.prismSnow}
           showSnowToggle={workspaceView === "chat" && !automationsOpen && !workbenchOpen}
+          hideParticleLabel={activeTheme.themeDef.particleToggleLabels?.hide}
           onToggleSnow={togglePrismSnow}
         />
       ) : null}
@@ -3436,6 +3548,10 @@ export function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleSidebar={toggleSidebar}
         onCloseMobileSidebar={closeDrawer}
+        sidebarWidth={effectiveSidebarWidth}
+        onStartResizeSidebar={startResizeSidebar}
+        onResetSidebarWidth={resetSidebarWidth}
+        onNudgeSidebarWidth={nudgeSidebarWidth}
       />
 
       {workspaceView === "archive" && archiveProject ? (
@@ -3781,7 +3897,10 @@ export function App() {
                   </span>
                   {heroAfter}
                 </h1>
-                <PrismEmptyDashboard onOpenUsageAnalytics={() => openConfigPanel("usage")} />
+                <PrismEmptyDashboard
+                  title={activeTheme.themeDef.dashboardTitle}
+                  onOpenUsageAnalytics={() => openConfigPanel("usage")}
+                />
               </section>
             );
           })() : undefined}

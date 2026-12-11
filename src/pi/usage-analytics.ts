@@ -10,6 +10,7 @@ import type {
   UsageTimelineBucket
 } from "../shared/types.js";
 import { resolveAgentDir } from "./discovery.js";
+import { listEphemeralUsageFiles } from "./ephemeral-usage.js";
 
 interface ParsedUsageEvent {
   entryId?: string;
@@ -289,11 +290,12 @@ export class LocalUsageAnalyticsScanner {
     this.agentDirOverride = agentDirOverride;
   }
 
-  private refreshFileCache(sessionsDir: string, force: boolean): boolean {
+  private refreshFileCache(sessionsDir: string, ephemeralFiles: string[], force: boolean): boolean {
     if (!force && this.lastDiskScanDir === sessionsDir && Date.now() - this.lastDiskScanAt < DISK_SCAN_TTL_MS) {
-      return this.fileCache.size > 0 || existsSync(sessionsDir);
+      return this.fileCache.size > 0 || existsSync(sessionsDir) || ephemeralFiles.length > 0;
     }
-    if (!existsSync(sessionsDir)) {
+    const hasSessionsDir = existsSync(sessionsDir);
+    if (!hasSessionsDir && ephemeralFiles.length === 0) {
       if (this.fileCache.size > 0) {
         this.fileCache.clear();
         this.cacheVersion += 1;
@@ -304,7 +306,8 @@ export class LocalUsageAnalyticsScanner {
       return false;
     }
     const files: string[] = [];
-    collectJsonlFiles(sessionsDir, files);
+    if (hasSessionsDir) collectJsonlFiles(sessionsDir, files);
+    files.push(...ephemeralFiles);
     const fileSet = new Set(files);
     let mutated = this.lastDiskScanDir !== sessionsDir;
     for (const cachedPath of this.fileCache.keys()) {
@@ -346,9 +349,10 @@ export class LocalUsageAnalyticsScanner {
     const effectiveNow = now ?? new Date();
     const agentDir = resolveAgentDir(this.agentDirOverride);
     const sessionsDir = join(agentDir, "sessions");
+    const ephemeralFiles = listEphemeralUsageFiles(this.agentDirOverride);
     const granularity: "hour" | "day" = range === "today" ? "hour" : "day";
 
-    const hasDir = this.refreshFileCache(sessionsDir, forceDiskScan);
+    const hasDir = this.refreshFileCache(sessionsDir, ephemeralFiles, forceDiskScan);
     const dayKey = formatDayKey(effectiveNow);
     const memoKey = !forceDiskScan ? `${sessionsDir}\0${range}\0${dayKey}\0${this.cacheVersion}` : "";
     if (memoKey) {

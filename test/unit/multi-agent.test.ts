@@ -4,9 +4,18 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseAgentInvocation, teamCommandPrompt } from "../../src/shared/prompt-invocations.js";
-import { MAX_CONCURRENT_SUBAGENTS, SubagentManager } from "../../src/server/subagent-manager.js";
+import {
+  MAX_CONCURRENT_SUBAGENTS,
+  SubagentManager,
+  extractSafeSubagentToolTarget,
+  sanitizeRestoredSubagentError,
+  sanitizeSubagentProviderError,
+  sanitizeSubagentToolTarget,
+  summarizeSubagentOutput
+} from "../../src/server/subagent-manager.js";
 import { TurnAggregator } from "../../src/server/turn-aggregator.js";
 import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
+import { groupSubagentBatches } from "../../web/src/components/SubagentRuns.js";
 
 const cleanups: Array<() => void> = [];
 
@@ -216,5 +225,264 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
       toolCount: 2,
       outputPreview: "Looks solid"
     });
+  });
+
+  it("resets idle stall timeout on activity, kills silent stalls with lastTool, and sends steer wrap-up before hard cap", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-sub-timeout-"));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    // Case 1: Active subagent exceeds idleTimeoutMs (60ms) via periodic tool events and completes cleanly
+    class HeartbeatRpc extends EventEmitter {
+      alive = true;
+      steers: any[] = [];
+      get isAlive() { return this.alive; }
+      async start() {}
+      async sendCommand(cmd: any) {
+        if (cmd.streamingBehavior === "steer") {
+          this.steers.push(cmd);
+          setTimeout(() => {
+            if (!this.alive) return;
+            this.emit("event", {
+              type: "message_update",
+              assistantMessageEvent: { type: "text_delta", delta: "\n\nFinal wrap-up: all 3 files updated and verified." }
+            });
+            this.emit("event", { type: "agent_settled", aborted: false, messages: [] });
+          }, 15);
+          return { success: true };
+        }
+        if (cmd.type === "abort") {
+          this.emit("event", { type: "agent_settled", aborted: true, messages: [] });
+          return { success: true };
+        }
+        if (cmd.type === "prompt") {
+          // Emit heartbeats every 25ms (well under 60ms idleTimeout) until wrap-up steer arrives (~95ms)
+          const interval = setInterval(() => {
+            if (!this.alive || this.steers.length > 0) {
+              clearInterval(interval);
+              return;
+            }
+            this.emit("event", {
+              type: "tool_execution_start",
+              toolCallId: `tc-${Date.now()}`,
+              toolName: "edit",
+              args: { path: "web/src/components/WorkbenchPane.tsx" }
+            });
+          }, 25);
+        }
+        return { success: true };
+      }
+      async shutdown() { this.alive = false; }
+    }
+
+    const hbInstances: HeartbeatRpc[] = [];
+    const mgrWrap = new SubagentManager({
+      rpcFactory: () => {
+        const inst = new HeartbeatRpc();
+        hbInstances.push(inst);
+        return inst as any;
+      },
+      idleTimeoutMs: 60,
+      hardTimeoutMs: 180,
+      wrapUpLeadMs: 85
+    });
+
+    const wrapUpdates: any[] = [];
+    const wrapRes = await mgrWrap.dispatchBatch({
+      sessionKey: "s-wrap",
+      cwd: tmp,
+      agentDir: tmp,
+      piBin: "fake-pi",
+      tasks: [{ role: "coder", task: "large refactor" }],
+      onUpdate: (s) => wrapUpdates.push(s)
+    });
+
+    expect(hbInstances[0]!.steers).toHaveLength(1);
+    expect(wrapUpdates.some((u) => u.wrappingUp === true)).toBe(true);
+    expect(wrapRes.runs[0]!.summary.status).toBe("completed");
+    expect(wrapRes.runs[0]!.summary.lastTool).toBe("edit");
+    expect(wrapRes.runs[0]!.summary.lastToolTarget).toBe("components/WorkbenchPane.tsx");
+    expect(wrapRes.runs[0]!.summary.outputPreview).toContain("Final wrap-up");
+
+    // Case 2: Silent stalled subagent dies quickly at idleTimeoutMs and preserves last step
+    class SilentStallRpc extends EventEmitter {
+      alive = true;
+      get isAlive() { return this.alive; }
+      async start() {}
+      async sendCommand(cmd: any) {
+        if (cmd.type === "prompt") {
+          this.emit("event", {
+            type: "tool_execution_start",
+            toolCallId: "tc-hang",
+            toolName: "bash",
+            args: { command: "npm test -- --watch" }
+          });
+        } else if (cmd.type === "abort") {
+          this.emit("event", { type: "agent_settled", aborted: true, messages: [] });
+        }
+        return { success: true };
+      }
+      async shutdown() { this.alive = false; }
+    }
+
+    const mgrStall = new SubagentManager({
+      rpcFactory: () => new SilentStallRpc() as any,
+      idleTimeoutMs: 50,
+      hardTimeoutMs: 500,
+      wrapUpLeadMs: 100
+    });
+
+    const stallRes = await mgrStall.dispatchBatch({
+      sessionKey: "s-stall",
+      cwd: tmp,
+      agentDir: tmp,
+      piBin: "fake-pi",
+      tasks: [{ role: "coder", task: "hang test" }]
+    });
+
+    expect(stallRes.runs[0]!.summary.status).toBe("error");
+    expect(stallRes.runs[0]!.summary.errorMessage).toContain("无响应");
+    expect(stallRes.runs[0]!.summary.lastTool).toBe("bash");
+    // Shell commands MUST NEVER leak into lastToolTarget (only sanitized project-relative file paths).
+    expect(stallRes.runs[0]!.summary.lastToolTarget).toBeUndefined();
+
+    // Case 3: Provider error AFTER partial output MUST stay status="error" with partial output preserved
+    class PartialErrorRpc extends EventEmitter {
+      alive = true;
+      get isAlive() { return this.alive; }
+      async start() {}
+      async sendCommand(cmd: any) {
+        if (cmd.type === "prompt") {
+          setTimeout(() => {
+            this.emit("event", {
+              type: "message_update",
+              assistantMessageEvent: { type: "text_delta", delta: "Started editing auth module..." }
+            });
+            this.emit("event", {
+              type: "message_end",
+              message: {
+                role: "assistant",
+                stopReason: "error",
+                errorMessage: "429 Rate limit exceeded",
+                content: [{ type: "text", text: "Started editing auth module..." }]
+              }
+            });
+            this.emit("event", { type: "agent_settled", aborted: false, messages: [] });
+          }, 10);
+        }
+        return { success: true };
+      }
+      async shutdown() { this.alive = false; }
+    }
+
+    const mgrPartialErr = new SubagentManager({
+      rpcFactory: () => new PartialErrorRpc() as any,
+      idleTimeoutMs: 200,
+      hardTimeoutMs: 500
+    });
+    const partialRes = await mgrPartialErr.dispatchBatch({
+      sessionKey: "s-partial-err",
+      cwd: tmp,
+      agentDir: tmp,
+      piBin: "fake-pi",
+      tasks: [{ role: "coder", task: "partial fail" }]
+    });
+    expect(partialRes.runs[0]!.summary.status).toBe("error");
+    expect(partialRes.runs[0]!.summary.errorMessage).toContain("限流");
+    expect(partialRes.runs[0]!.summary.errorMessage).not.toContain("429 Rate limit");
+    expect(partialRes.runs[0]!.outputText).toContain("Started editing auth module");
+
+    // Case 4: Rejected wrap-up steer must NOT falsely report wrappingUp or disarm idle timer
+    class RejectSteerRpc extends EventEmitter {
+      alive = true;
+      get isAlive() { return this.alive; }
+      async start() {}
+      async sendCommand(cmd: any) {
+        if (cmd.type === "prompt" && cmd.streamingBehavior === "steer") {
+          throw new Error("steer rejected");
+        }
+        if (cmd.type === "abort") {
+          this.emit("event", { type: "agent_settled", aborted: true, messages: [] });
+        }
+        return { success: true };
+      }
+      async shutdown() { this.alive = false; }
+    }
+    const rejectUpdates: any[] = [];
+    const mgrReject = new SubagentManager({
+      rpcFactory: () => new RejectSteerRpc() as any,
+      idleTimeoutMs: 80,
+      hardTimeoutMs: 120,
+      wrapUpLeadMs: 90
+    });
+    const rejectRes = await mgrReject.dispatchBatch({
+      sessionKey: "s-reject-steer",
+      cwd: tmp,
+      agentDir: tmp,
+      piBin: "fake-pi",
+      tasks: [{ role: "coder", task: "reject steer" }],
+      onUpdate: (s) => rejectUpdates.push(s)
+    });
+    expect(rejectUpdates.some((u) => u.wrappingUp === true)).toBe(false);
+    expect(rejectRes.runs[0]!.summary.status).toBe("error");
+    expect(rejectRes.runs[0]!.summary.errorMessage).toContain("无响应");
+  });
+
+  it("extracts concluding summary (stripping multi-paragraph code fences), sanitizes tool targets, clamps timeoutMinutes, and groups batches cleanly", () => {
+    const rawOutput = [
+      "Yuumi 老弟，我会先检查 WorkbenchPane.tsx 和相关测试文件。",
+      "经过排查，发现 3 处边界问题。",
+      "最终结论：已修复 3 处状态同步问题，`typecheck` 与 14 项单元测试全部通过。",
+      "```ts\nconst a = 1;\n\nconst b = 2;\n```",
+      "~~~json\n{\"secret\": 1}\n~~~",
+      "~~~~markdown\ninner fence:\n~~~\nnestedSecret = 42\n~~~\n~~~~~",
+      "```ts\nconst streamingUnclosed = true;"
+    ].join("\n\n");
+    const preview = summarizeSubagentOutput(rawOutput, "completed");
+    expect(preview).toContain("最终结论：已修复 3 处状态同步问题");
+    expect(preview).not.toContain("我会先检查");
+    expect(preview).not.toContain("const b = 2");
+    expect(preview).not.toContain("secret");
+    expect(preview).not.toContain("nestedSecret");
+    expect(preview).not.toContain("streamingUnclosed");
+
+    // Restored historical subagent errors sanitize legacy raw provider diagnostics while keeping safe local strings
+    expect(sanitizeRestoredSubagentError("子 Agent 长时间无响应（5 分钟无新活动）")).toBe("子 Agent 长时间无响应（5 分钟无新活动）");
+    const restoredRaw = sanitizeRestoredSubagentError("HTTP 401 Invalid API key sk-live-secret-999");
+    expect(restoredRaw).toContain("鉴权失败");
+    expect(restoredRaw).not.toContain("sk-live-secret-999");
+
+    // Safe tool target allowlist & sanitization (shared across live & historical paths)
+    const cwd = "/tmp/demo-project";
+    expect(extractSafeSubagentToolTarget("edit", { path: "src/server/app.ts" }, cwd)).toBe("server/app.ts");
+    expect(extractSafeSubagentToolTarget("bash", { command: "curl -H 'Authorization: Bearer secret'" }, cwd)).toBeUndefined();
+    expect(extractSafeSubagentToolTarget("read", { path: "/etc/passwd" }, cwd)).toBeUndefined();
+    expect(extractSafeSubagentToolTarget("read", { path: ".env.local" }, cwd)).toBeUndefined();
+    expect(extractSafeSubagentToolTarget("read", { path: ".pi/mcp-auth.json" }, cwd)).toBeUndefined();
+    expect(sanitizeSubagentToolTarget("bash", "src/server/app.ts")).toBeUndefined();
+    expect(sanitizeSubagentToolTarget("read", ".pi/mcp-auth.json")).toBeUndefined();
+    expect(sanitizeSubagentToolTarget("read", "src/server/app.ts")).toBe("server/app.ts");
+
+    // Provider error sanitization never forwards raw HTTP bodies or upstream IDs
+    const safeRateErr = sanitizeSubagentProviderError("HTTP 429 rate limit exceeded org_id=secret-123 body={\"token\":\"abc\"}");
+    expect(safeRateErr).toContain("限流");
+    expect(safeRateErr).not.toContain("secret-123");
+    expect(safeRateErr).not.toContain("abc");
+
+    const parsed = parseSubagentProtocol(
+      '__PI_STUDIO_SUBAGENT_V1__:{"tasks":[{"role":"coder","task":"big job","timeoutMinutes":999},{"role":"reviewer","task":"quick","timeoutMinutes":1}]}'
+    );
+    expect(parsed?.tasks[0]?.timeoutMinutes).toBe(60);
+    expect(parsed?.tasks[1]?.timeoutMinutes).toBe(2);
+
+    const batches = groupSubagentBatches([
+      { runId: "1", batchId: "b1", role: "reviewer", task: "r1", tools: [], status: "completed", startedAt: 100, endedAt: 300, toolCount: 5 },
+      { runId: "2", batchId: "b1", role: "reviewer", task: "r2", tools: [], status: "completed", startedAt: 110, endedAt: 350, toolCount: 7 },
+      { runId: "3", batchId: "b2", role: "coder", task: "c1", tools: [], status: "error", startedAt: 400, endedAt: 900, toolCount: 12 }
+    ]);
+    expect(batches).toHaveLength(2);
+    expect(batches[0]!.roleSummary).toBe("reviewer ×2");
+    expect(batches[0]!.endedAt).toBe(350);
+    expect(batches[1]!.roleSummary).toBe("coder");
+    expect(batches[1]!.runs).toHaveLength(1);
   });
 });

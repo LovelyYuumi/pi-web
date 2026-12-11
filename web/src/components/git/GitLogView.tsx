@@ -15,7 +15,7 @@ import {
 } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import type { DiffCommentsState, ReviewComment } from "../DiffComments";
-import { DiffViewer } from "../diff/DiffViewer";
+import { DiffViewer, readStoredDiffFullContext, writeStoredDiffFullContext } from "../diff/DiffViewer";
 import { CheckIcon, CopyIcon, FileCodeIcon, RefreshIcon, SearchIcon } from "../Icons";
 import { Select, type SelectOption } from "../Select";
 import { GitChangedFileTree } from "./GitChangedFileTree";
@@ -240,6 +240,7 @@ export const GitLogView = memo(function GitLogView({
   const [activeDiff, setActiveDiff] = useState<GitCommitDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+  const [fullDiffContext, setFullDiffContext] = useState<boolean>(readStoredDiffFullContext);
   const [copiedHash, setCopiedHash] = useState(false);
   const scopeSelectId = useId();
 
@@ -448,7 +449,7 @@ export const GitLogView = memo(function GitLogView({
       setDiffError(null);
       return;
     }
-    const cacheKey = `${selectedRangeInfo.older?.hash ?? ""}\0${selectedRangeInfo.newer.hash}\0${selectedPath}`;
+    const cacheKey = `${selectedRangeInfo.older?.hash ?? ""}\0${selectedRangeInfo.newer.hash}\0${selectedPath}\0${fullDiffContext ? "full" : "hunk"}`;
     const cached = diffCacheRef.current.get(cacheKey);
     if (cached) {
       putCommitLru(diffCacheRef.current, cacheKey, cached);
@@ -467,7 +468,8 @@ export const GitLogView = memo(function GitLogView({
         folderId: folder.folderId,
         to: selectedRangeInfo.newer.hash,
         ...(selectedRangeInfo.older ? { from: selectedRangeInfo.older.hash } : {}),
-        path: selectedPath
+        path: selectedPath,
+        ...(fullDiffContext ? { full: true } : {})
       },
       ctrl.signal
     )
@@ -487,7 +489,7 @@ export const GitLogView = memo(function GitLogView({
         if (!ctrl.signal.aborted) setLoadingDiff(false);
       });
     return () => ctrl.abort();
-  }, [projectId, folder.folderId, selectedRangeInfo?.newer.hash, selectedRangeInfo?.older?.hash, selectedPath]);
+  }, [projectId, folder.folderId, selectedRangeInfo?.newer.hash, selectedRangeInfo?.older?.hash, selectedPath, fullDiffContext]);
 
   const handleRowClick = (commit: GitLogCommit, e: MouseEvent) => {
     if (e.shiftKey && anchorHash) {
@@ -813,7 +815,21 @@ export const GitLogView = memo(function GitLogView({
                             {loadingDiff ? (
                               <div class="wb-empty-note" style={{ padding: "20px" }}>{uiText("正在加载差异…")}</div>
                             ) : diffError ? (
-                              <div class="turn-error-box" style={{ margin: "12px" }}>{diffError}</div>
+                              <div class="turn-error-box" style={{ margin: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                                <span>{diffError}</span>
+                                {fullDiffContext ? (
+                                  <button
+                                    type="button"
+                                    class="btn-secondary btn-xs"
+                                    onClick={() => {
+                                      writeStoredDiffFullContext(false);
+                                      setFullDiffContext(false);
+                                    }}
+                                  >
+                                    {uiText("切回分块视图")}
+                                  </button>
+                                ) : null}
+                              </div>
                             ) : activeDiff ? (
                               <DiffViewer
                                 path={selectedFileEntry.path}
@@ -822,6 +838,8 @@ export const GitLogView = memo(function GitLogView({
                                 verify={verifyComments}
                                 onAdd={onAddToChat}
                                 diff={activeDiff}
+                                fullContext={fullDiffContext}
+                                onToggleFullContext={setFullDiffContext}
                                 emptyMessage={uiText("该文件在此提交中无文本差异。")}
                               />
                             ) : null}

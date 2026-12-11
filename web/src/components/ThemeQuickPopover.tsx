@@ -34,8 +34,9 @@ export function ThemeQuickPopover({
   const standardThemes = THEME_REGISTRY.filter((t) => t.tier === "standard");
   const specialThemes = THEME_REGISTRY.filter((t) => t.tier === "special");
 
-  const effectiveMode: "light" | "dark" | "system" = active.themeDef.darkOnly
-    ? "dark"
+  const singleScheme = active.themeDef.schemes.length === 1;
+  const effectiveMode: "light" | "dark" | "system" = singleScheme
+    ? active.effectiveScheme
     : appearance.theme === "light"
       ? "light"
       : appearance.theme === "dark"
@@ -70,7 +71,7 @@ export function ThemeQuickPopover({
         <div class="theme-quick-section">
           <div class="theme-quick-label">
             <span>{uiText("明暗模式")}</span>
-            {active.themeDef.darkOnly ? <span class="theme-quick-note">{uiText("黑曜棱镜仅支持深色")}</span> : null}
+            {active.themeDef.schemeOnlyHint ? <span class="theme-quick-note">{uiText(active.themeDef.schemeOnlyHint)}</span> : null}
           </div>
           <div class="theme-quick-mode-row" role="group" aria-label={uiText("明暗模式")}>
             <button
@@ -126,26 +127,28 @@ export function ThemeQuickPopover({
             })}
           </div>
 
-          {specialThemes.map((t) => {
-            const isSelected = active.palette === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                class={`theme-quick-special-card${isSelected ? " is-active" : ""}`}
-                data-theme-card={t.id}
-                aria-pressed={isSelected}
-                onClick={() => onSelectPalette(t.id)}
-              >
-                <span class="theme-quick-special-left">
-                  <span class={`theme-quick-dot is-special is-${t.id}`} aria-hidden="true" />
-                  <span class="theme-quick-special-name">{uiText(t.label)}</span>
-                  {t.badge ? <span class="palette-fx-tag">{uiText(t.badge)}</span> : null}
-                </span>
-                {isSelected ? <CheckIcon size={13} /> : <SparklesIcon size={13} />}
-              </button>
-            );
-          })}
+          <div class="theme-quick-special-list">
+            {specialThemes.map((t) => {
+              const isSelected = active.palette === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  class={`theme-quick-special-card${isSelected ? " is-active" : ""}`}
+                  data-theme-card={t.id}
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectPalette(t.id)}
+                >
+                  <span class="theme-quick-special-left">
+                    <span class={`theme-quick-dot is-special is-${t.id}`} aria-hidden="true" />
+                    <span class="theme-quick-special-name">{uiText(t.label)}</span>
+                    {t.badge ? <span class="palette-fx-tag">{uiText(t.badge)}</span> : null}
+                  </span>
+                  {isSelected ? <CheckIcon size={13} /> : <SparklesIcon size={13} />}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {active.themeDef.fxOptions?.length ? (

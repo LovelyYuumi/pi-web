@@ -104,7 +104,7 @@ export function fileTypeTag(filePath: string): { label: string; tone: string } {
   }
 }
 
-export type AuthorizedFolderRef = { folderId?: string; path: string };
+export type AuthorizedFolderRef = { folderId?: string; path: string; name?: string };
 
 export function normalizeLegacyTurnChanges(
   turn: Turn,

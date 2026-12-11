@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Obsidian Prism (黑曜棱镜) — Opt-in Optical Glass & Kinetic Effects Theme
-   Strictly scoped to html[data-visual-mode="prism"] so default themes incur
+   Special Optical Themes (Obsidian Prism · Solar Forge · Aurora Frost · Sakura Glass)
+   Strictly scoped to html[data-visual-mode] so default themes incur
    zero visual or runtime overhead.
    ========================================================================== */
 
@@ -23,6 +23,48 @@ html[data-visual-mode="prism"] {
     0 22px 60px -12px rgba(2, 3, 10, 0.85),
     0 0 0 1px rgba(167, 139, 250, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root[data-visual-mode="forge"],
+html[data-visual-mode="forge"] {
+  --bg-app: #0a0806;
+  --bg-sidebar: rgba(17, 13, 9, 0.78);
+  --bg-soft: rgba(245, 185, 66, 0.09);
+  --hover-tint: rgba(245, 185, 66, 0.12);
+  --active-tint: rgba(245, 185, 66, 0.2);
+
+  --shadow-popover:
+    0 22px 60px -12px rgba(6, 4, 2, 0.88),
+    0 0 0 1px rgba(245, 185, 66, 0.24),
+    inset 0 1px 0 rgba(254, 243, 199, 0.09);
+}
+
+:root[data-visual-mode="aurora"],
+html[data-visual-mode="aurora"] {
+  --bg-app: #050b0e;
+  --bg-sidebar: rgba(8, 18, 23, 0.76);
+  --bg-soft: rgba(52, 211, 153, 0.09);
+  --hover-tint: rgba(52, 211, 153, 0.12);
+  --active-tint: rgba(52, 211, 153, 0.2);
+
+  --shadow-popover:
+    0 22px 60px -12px rgba(2, 8, 12, 0.88),
+    0 0 0 1px rgba(52, 211, 153, 0.24),
+    inset 0 1px 0 rgba(207, 250, 254, 0.09);
+}
+
+:root[data-visual-mode="sakura"],
+html[data-visual-mode="sakura"] {
+  --bg-app: #faf5f8;
+  --bg-sidebar: rgba(252, 246, 250, 0.8);
+  --bg-soft: rgba(219, 39, 119, 0.07);
+  --hover-tint: rgba(219, 39, 119, 0.09);
+  --active-tint: rgba(219, 39, 119, 0.15);
+
+  --shadow-popover:
+    0 20px 48px -14px rgba(131, 24, 67, 0.18),
+    0 0 0 1px rgba(219, 39, 119, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
 }
 
 /* ==========================================================================
@@ -173,11 +215,19 @@ html[data-visual-mode="prism"] .md-code-block {
 }
 
 @keyframes prismPulseGlow {
-  0%, 100% { box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.3), 0 12px 36px -10px rgba(139, 92, 246, 0.4); }
-  50% { box-shadow: 0 0 0 1px rgba(232, 121, 249, 0.48), 0 14px 44px -8px rgba(56, 189, 248, 0.46); }
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent),
+      0 12px 36px -10px color-mix(in srgb, var(--accent) 42%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--accent) 56%, transparent),
+      0 14px 44px -8px color-mix(in srgb, var(--accent) 52%, transparent);
+  }
 }
 
-html[data-visual-mode="prism"] .composer-box::before {
+html[data-visual-mode] .composer-box::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -195,30 +245,67 @@ html[data-visual-mode="prism"] .composer-box::before {
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  opacity: 0.42;
+  opacity: 0.44;
   pointer-events: none;
   animation: prismBorderShift 9s ease infinite;
   transition: opacity 0.22s ease;
 }
 
-html[data-visual-mode="prism"] .composer-box:focus-within::before {
-  opacity: 0.9;
+html[data-visual-mode="forge"] .composer-box::before {
+  background: linear-gradient(
+    115deg,
+    rgba(180, 83, 9, 0.5),
+    rgba(245, 185, 66, 0.72),
+    rgba(253, 224, 71, 0.62),
+    rgba(234, 88, 12, 0.6),
+    rgba(180, 83, 9, 0.5)
+  );
+  background-size: 260% 260%;
+}
+
+html[data-visual-mode="aurora"] .composer-box::before {
+  background: linear-gradient(
+    115deg,
+    rgba(5, 150, 105, 0.5),
+    rgba(52, 211, 153, 0.7),
+    rgba(56, 189, 248, 0.68),
+    rgba(103, 232, 249, 0.58),
+    rgba(5, 150, 105, 0.5)
+  );
+  background-size: 260% 260%;
+}
+
+html[data-visual-mode="sakura"] .composer-box::before {
+  background: linear-gradient(
+    115deg,
+    rgba(244, 114, 182, 0.55),
+    rgba(219, 39, 119, 0.52),
+    rgba(192, 132, 252, 0.5),
+    rgba(251, 207, 232, 0.7),
+    rgba(244, 114, 182, 0.55)
+  );
+  background-size: 260% 260%;
+  opacity: 0.58;
+}
+
+html[data-visual-mode] .composer-box:focus-within::before {
+  opacity: 0.92;
   animation-duration: 5.5s;
 }
 
-html[data-visual-mode="prism"] .composer-box.is-streaming::before {
+html[data-visual-mode] .composer-box.is-streaming::before {
   opacity: 1;
   animation-duration: 2.8s;
 }
 
-html[data-visual-mode="prism"] .composer-box.is-streaming {
+html[data-visual-mode] .composer-box.is-streaming {
   animation: prismPulseGlow 2.8s ease-in-out infinite;
 }
 
-html[data-visual-mode="prism"] .composer-circle-btn.is-send:hover {
-  filter: brightness(1.12);
+html[data-visual-mode] .composer-circle-btn.is-send:hover {
+  filter: brightness(1.08);
   transform: translateY(-1px);
-  box-shadow: 0 0 24px 0 rgba(232, 121, 249, 0.78);
+  box-shadow: var(--send-btn-shadow);
 }
 
 html[data-visual-mode] .composer-pill {
@@ -226,10 +313,10 @@ html[data-visual-mode] .composer-pill {
   border-color: var(--composer-pill-border);
 }
 
-html[data-visual-mode="prism"] .composer-pill:hover:not(:disabled) {
-  background: rgba(139, 92, 246, 0.2);
-  border-color: rgba(196, 181, 253, 0.44);
-  box-shadow: 0 0 14px -4px rgba(167, 139, 250, 0.55);
+html[data-visual-mode] .composer-pill:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  box-shadow: 0 0 14px -4px color-mix(in srgb, var(--accent) 52%, transparent);
 }
 
 html[data-visual-mode="prism"] .empty-stage-title,
@@ -240,11 +327,87 @@ html[data-visual-mode="prism"] .empty-hero-title {
   color: transparent;
 }
 
+html[data-visual-mode="forge"] .empty-stage-title,
+html[data-visual-mode="forge"] .empty-hero-title {
+  background: linear-gradient(110deg, #fffbeb 18%, #fcd34d 58%, #fb923c 96%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="aurora"] .empty-stage-title,
+html[data-visual-mode="aurora"] .empty-hero-title {
+  background: linear-gradient(110deg, #ecfeff 18%, #6ee7b7 56%, #38bdf8 96%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="sakura"] .empty-stage-title,
+html[data-visual-mode="sakura"] .empty-hero-title {
+  background: linear-gradient(110deg, #500724 14%, #c82f6b 58%, #7e22ce 96%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 html[data-visual-mode="prism"] .turn-markdown :is(h1, h2) {
   background: linear-gradient(100deg, #ffffff 12%, #e9d5ff 64%, #7dd3fc 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+html[data-visual-mode="forge"] .turn-markdown :is(h1, h2) {
+  background: linear-gradient(100deg, #fffbeb 12%, #fde68a 64%, #fb923c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="aurora"] .turn-markdown :is(h1, h2) {
+  background: linear-gradient(100deg, #f0fdfa 12%, #6ee7b7 64%, #38bdf8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="sakura"] .turn-markdown :is(h1, h2) {
+  background: linear-gradient(100deg, #4e1638 12%, #be185d 64%, #7e22ce 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-visual-mode="forge"] .turn-markdown pre,
+html[data-visual-mode="forge"] .md-code-block {
+  background: rgba(16, 12, 8, 0.88);
+  border-color: rgba(245, 185, 66, 0.2);
+}
+
+html[data-visual-mode="aurora"] .turn-markdown pre,
+html[data-visual-mode="aurora"] .md-code-block {
+  background: rgba(7, 16, 21, 0.88);
+  border-color: rgba(52, 211, 153, 0.2);
+}
+
+html[data-visual-mode="sakura"] .turn-markdown pre,
+html[data-visual-mode="sakura"] .md-code-block {
+  background: rgba(255, 250, 253, 0.86);
+  border-color: rgba(219, 39, 119, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html[data-visual-mode="forge"] .session-item:hover:not(.is-active) {
+  background: rgba(245, 185, 66, 0.1);
+}
+
+html[data-visual-mode="aurora"] .session-item:hover:not(.is-active) {
+  background: rgba(52, 211, 153, 0.1);
+}
+
+html[data-visual-mode="sakura"] .session-item:hover:not(.is-active) {
+  background: rgba(219, 39, 119, 0.08);
 }
 
 /* ==========================================================================
@@ -1162,11 +1325,406 @@ html[data-visual-mode="prism"] .turn-markdown :is(h1, h2) {
   color: #8b95bb;
 }
 
-/* Sidebar quick Prism toggle highlight */
+/* Sidebar quick special-theme toggle highlight (theme-aware) */
 .sidebar-prism-btn.is-active {
-  color: #d8b4fe;
-  background: rgba(139, 92, 246, 0.22);
-  box-shadow: 0 0 14px -4px rgba(168, 85, 247, 0.7);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 14px -4px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+/* ==========================================================================
+   Per-Theme Bespoke Overrides for Forge, Aurora & Sakura Glass Components
+   (Slider, HUD Pills, 30-Day Heatmap Card, Snow/Particle Chip & Subtoggles)
+   ========================================================================== */
+
+/* --- Solar Forge (熔金锻炉) --- */
+html[data-visual-mode="forge"] .nebula-slider-box {
+  background: rgba(18, 13, 8, 0.86);
+  border-color: rgba(245, 185, 66, 0.24);
+}
+html[data-visual-mode="forge"] .nebula-slider-box[data-tier="4"],
+html[data-visual-mode="forge"] .nebula-slider-box[data-tier="5"] {
+  border-color: rgba(252, 211, 77, 0.58);
+  background:
+    radial-gradient(90% 100% at 85% 0%, rgba(245, 158, 11, 0.2), transparent 68%),
+    rgba(20, 14, 8, 0.92);
+  box-shadow: 0 0 32px -10px rgba(245, 158, 11, 0.65);
+}
+html[data-visual-mode="forge"] .nebula-slider-title { color: #f5dfc0; }
+html[data-visual-mode="forge"] .nebula-slider-track {
+  background: rgba(10, 7, 4, 0.96);
+  border-color: rgba(245, 185, 66, 0.28);
+}
+html[data-visual-mode="forge"] .nebula-slider-fill[data-tier="1"] { background: linear-gradient(90deg, #451a03, #92400e, #d97706); background-size: 220% 100%; }
+html[data-visual-mode="forge"] .nebula-slider-fill[data-tier="2"] { background: linear-gradient(90deg, #78350f, #b45309, #f59e0b); background-size: 240% 100%; }
+html[data-visual-mode="forge"] .nebula-slider-fill[data-tier="3"] { background: linear-gradient(90deg, #92400e, #d97706, #fbbf24, #fb923c); background-size: 260% 100%; }
+html[data-visual-mode="forge"] .nebula-slider-fill[data-tier="4"] { background: linear-gradient(90deg, #9a3412, #ea580c, #f59e0b, #fde047); background-size: 280% 100%; }
+html[data-visual-mode="forge"] .nebula-slider-fill[data-tier="5"] { background: linear-gradient(90deg, #b45309, #ea580c, #f59e0b, #fde047, #ffffff); background-size: 300% 100%; }
+html[data-visual-mode="forge"] .nebula-slider-badge[data-tier="4"],
+html[data-visual-mode="forge"] .nebula-slider-badge[data-tier="5"] {
+  background: linear-gradient(95deg, #b45309, #f59e0b 55%, #fde047);
+  color: #1c1003;
+  text-shadow: none;
+  border-color: rgba(254, 240, 138, 0.75);
+}
+html[data-visual-mode="forge"] .nebula-slider-box[data-tier="3"] {
+  border-color: rgba(245, 185, 66, 0.38);
+  box-shadow: 0 0 22px -12px rgba(245, 158, 11, 0.52);
+}
+html[data-visual-mode="forge"] .nebula-slider-track[data-tier="3"],
+html[data-visual-mode="forge"] .nebula-slider-track[data-tier="4"],
+html[data-visual-mode="forge"] .nebula-slider-track[data-tier="5"] {
+  border-color: rgba(252, 211, 77, 0.62);
+  box-shadow: 0 0 22px -6px rgba(245, 158, 11, 0.68), inset 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+html[data-visual-mode="forge"] .nebula-slider-track:focus-visible { outline-color: #fcd34d; }
+html[data-visual-mode="forge"] .nebula-slider-badge[data-tier="1"],
+html[data-visual-mode="forge"] .nebula-slider-badge[data-tier="2"],
+html[data-visual-mode="forge"] .nebula-slider-badge[data-tier="3"] {
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(245, 185, 66, 0.44);
+  box-shadow: 0 0 14px -4px rgba(245, 158, 11, 0.55);
+}
+html[data-visual-mode="forge"] .nebula-slider-thumb[data-tier="3"],
+html[data-visual-mode="forge"] .nebula-slider-thumb[data-tier="4"],
+html[data-visual-mode="forge"] .nebula-slider-thumb[data-tier="5"] {
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #fef08a 48%, #f59e0b 100%);
+  box-shadow: 0 0 14px rgba(254, 240, 138, 0.92), 0 0 28px rgba(245, 158, 11, 0.85);
+}
+html[data-visual-mode="forge"] .nebula-slider-step-btn { color: #a39179; }
+html[data-visual-mode="forge"] .nebula-slider-step-btn:hover { color: #fdf6e9; background: rgba(245, 185, 66, 0.14); }
+html[data-visual-mode="forge"] .nebula-slider-step-btn.is-active { color: #fde68a; text-shadow: 0 0 10px rgba(245, 185, 66, 0.7); }
+html[data-visual-mode="forge"] .prism-dash-card,
+html[data-visual-mode="forge"] .prism-hud-popover {
+  background: rgba(20, 15, 10, 0.88);
+  border-color: rgba(245, 185, 66, 0.24);
+  box-shadow: 0 18px 44px -16px rgba(6, 4, 2, 0.88), 0 0 28px -14px rgba(245, 158, 11, 0.45);
+}
+html[data-visual-mode="forge"] .prism-dash-title,
+html[data-visual-mode="forge"] .prism-dash-kpi-value.is-accent,
+html[data-visual-mode="forge"] .prism-dash-link { color: #fcd34d; }
+html[data-visual-mode="forge"] .prism-dash-kpi,
+html[data-visual-mode="forge"] .prism-hud-pop-cell,
+html[data-visual-mode="forge"] .prism-subtoggle-item {
+  background: rgba(28, 20, 12, 0.72);
+  border-color: rgba(245, 185, 66, 0.18);
+}
+html[data-visual-mode="forge"] .prism-dash-seg,
+html[data-visual-mode="forge"] .prism-dash-heatmap {
+  background: rgba(10, 7, 4, 0.76);
+  border-color: rgba(245, 185, 66, 0.16);
+}
+html[data-visual-mode="forge"] .prism-dash-seg button.is-active { background: rgba(245, 158, 11, 0.3); color: #fef3c7; }
+html[data-visual-mode="forge"] .prism-dash-collapse-btn {
+  background: rgba(28, 20, 12, 0.72);
+  border-color: rgba(245, 185, 66, 0.24);
+  color: #c8b79e;
+}
+html[data-visual-mode="forge"] .prism-dash-collapse-btn:hover {
+  color: #fdf6e9;
+  border-color: rgba(252, 211, 77, 0.5);
+}
+html[data-visual-mode="forge"] .prism-heat-cell.lvl-1 { background: rgba(180, 83, 9, 0.36); }
+html[data-visual-mode="forge"] .prism-heat-cell.lvl-2 { background: rgba(217, 119, 6, 0.56); }
+html[data-visual-mode="forge"] .prism-heat-cell.lvl-3 { background: rgba(245, 158, 11, 0.78); box-shadow: 0 0 8px rgba(245, 158, 11, 0.45); }
+html[data-visual-mode="forge"] .prism-heat-cell.lvl-4 { background: linear-gradient(135deg, #f59e0b, #fde047); box-shadow: 0 0 10px rgba(253, 224, 71, 0.65); }
+html[data-visual-mode="forge"] .prism-hud-pill,
+html[data-visual-mode="forge"] .prism-snow-chip {
+  background: rgba(24, 17, 10, 0.8);
+  border-color: rgba(245, 185, 66, 0.24);
+  color: #f5dfc0;
+}
+html[data-visual-mode="forge"] .prism-hud-pill:hover,
+html[data-visual-mode="forge"] .prism-snow-chip:hover {
+  background: rgba(38, 27, 16, 0.92);
+  border-color: rgba(252, 211, 77, 0.52);
+  color: #fffbeb;
+}
+html[data-visual-mode="forge"] .prism-hud-pop-foot-btn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 185, 66, 0.34);
+  color: #fef3c7;
+}
+html[data-visual-mode="forge"] .prism-hud-pop-foot-btn:hover {
+  background: rgba(245, 158, 11, 0.3);
+  border-color: rgba(252, 211, 77, 0.58);
+}
+html[data-visual-mode="forge"] .prism-hero-subtoggles { border-top-color: rgba(245, 185, 66, 0.2); }
+html[data-visual-mode="forge"] .prism-subtoggle-meta strong { color: #fdf6e9; }
+html[data-visual-mode="forge"] .prism-subtoggle-meta span,
+html[data-visual-mode="forge"] .prism-dash-kpi-label,
+html[data-visual-mode="forge"] .prism-dash-foot { color: #b5a38b; }
+
+/* --- Aurora Frost (极光冰川) --- */
+html[data-visual-mode="aurora"] .nebula-slider-box {
+  background: rgba(8, 19, 25, 0.86);
+  border-color: rgba(52, 211, 153, 0.24);
+}
+html[data-visual-mode="aurora"] .nebula-slider-box[data-tier="3"] {
+  border-color: rgba(52, 211, 153, 0.38);
+  box-shadow: 0 0 22px -12px rgba(16, 185, 129, 0.52);
+}
+html[data-visual-mode="aurora"] .nebula-slider-box[data-tier="4"],
+html[data-visual-mode="aurora"] .nebula-slider-box[data-tier="5"] {
+  border-color: rgba(103, 232, 249, 0.58);
+  background:
+    radial-gradient(90% 100% at 85% 0%, rgba(16, 185, 129, 0.2), transparent 68%),
+    rgba(7, 18, 24, 0.92);
+  box-shadow: 0 0 32px -10px rgba(56, 189, 248, 0.62);
+}
+html[data-visual-mode="aurora"] .nebula-slider-title { color: #bae6fd; }
+html[data-visual-mode="aurora"] .nebula-slider-track {
+  background: rgba(4, 10, 14, 0.96);
+  border-color: rgba(52, 211, 153, 0.26);
+}
+html[data-visual-mode="aurora"] .nebula-slider-track[data-tier="3"],
+html[data-visual-mode="aurora"] .nebula-slider-track[data-tier="4"],
+html[data-visual-mode="aurora"] .nebula-slider-track[data-tier="5"] {
+  border-color: rgba(103, 232, 249, 0.6);
+  box-shadow: 0 0 22px -6px rgba(16, 185, 129, 0.66), inset 0 2px 8px rgba(0, 0, 0, 0.72);
+}
+html[data-visual-mode="aurora"] .nebula-slider-track:focus-visible { outline-color: #6ee7b7; }
+html[data-visual-mode="aurora"] .nebula-slider-fill[data-tier="1"] { background: linear-gradient(90deg, #064e3b, #0d9488, #2dd4bf); background-size: 220% 100%; }
+html[data-visual-mode="aurora"] .nebula-slider-fill[data-tier="2"] { background: linear-gradient(90deg, #065f46, #059669, #34d399, #38bdf8); background-size: 240% 100%; }
+html[data-visual-mode="aurora"] .nebula-slider-fill[data-tier="3"] { background: linear-gradient(90deg, #047857, #10b981, #2dd4bf, #38bdf8); background-size: 260% 100%; }
+html[data-visual-mode="aurora"] .nebula-slider-fill[data-tier="4"] { background: linear-gradient(90deg, #059669, #34d399, #38bdf8, #a5f3fc); background-size: 280% 100%; }
+html[data-visual-mode="aurora"] .nebula-slider-fill[data-tier="5"] { background: linear-gradient(90deg, #059669, #34d399, #22d3ee, #7dd3fc, #ffffff); background-size: 300% 100%; }
+html[data-visual-mode="aurora"] .nebula-slider-badge[data-tier="1"],
+html[data-visual-mode="aurora"] .nebula-slider-badge[data-tier="2"],
+html[data-visual-mode="aurora"] .nebula-slider-badge[data-tier="3"] {
+  color: #ccfbf1;
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(52, 211, 153, 0.44);
+  box-shadow: 0 0 14px -4px rgba(16, 185, 129, 0.55);
+}
+html[data-visual-mode="aurora"] .nebula-slider-badge[data-tier="4"],
+html[data-visual-mode="aurora"] .nebula-slider-badge[data-tier="5"] {
+  background: linear-gradient(95deg, #059669, #2dd4bf 55%, #38bdf8);
+  color: #031b16;
+  text-shadow: none;
+  border-color: rgba(167, 243, 208, 0.75);
+}
+html[data-visual-mode="aurora"] .nebula-slider-thumb[data-tier="3"],
+html[data-visual-mode="aurora"] .nebula-slider-thumb[data-tier="4"],
+html[data-visual-mode="aurora"] .nebula-slider-thumb[data-tier="5"] {
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #a7f3d0 48%, #38bdf8 100%);
+  box-shadow: 0 0 14px rgba(167, 243, 208, 0.92), 0 0 28px rgba(56, 189, 248, 0.82);
+}
+html[data-visual-mode="aurora"] .nebula-slider-step-btn { color: #7fa5b0; }
+html[data-visual-mode="aurora"] .nebula-slider-step-btn:hover { color: #ecfeff; background: rgba(52, 211, 153, 0.14); }
+html[data-visual-mode="aurora"] .nebula-slider-step-btn.is-active { color: #6ee7b7; text-shadow: 0 0 10px rgba(52, 211, 153, 0.72); }
+html[data-visual-mode="aurora"] .prism-dash-card,
+html[data-visual-mode="aurora"] .prism-hud-popover {
+  background: rgba(9, 20, 27, 0.88);
+  border-color: rgba(52, 211, 153, 0.24);
+  box-shadow: 0 18px 44px -16px rgba(2, 8, 12, 0.88), 0 0 28px -14px rgba(16, 185, 129, 0.45);
+}
+html[data-visual-mode="aurora"] .prism-dash-title,
+html[data-visual-mode="aurora"] .prism-dash-kpi-value.is-accent,
+html[data-visual-mode="aurora"] .prism-dash-link { color: #6ee7b7; }
+html[data-visual-mode="aurora"] .prism-dash-kpi,
+html[data-visual-mode="aurora"] .prism-hud-pop-cell,
+html[data-visual-mode="aurora"] .prism-subtoggle-item {
+  background: rgba(13, 28, 36, 0.72);
+  border-color: rgba(52, 211, 153, 0.18);
+}
+html[data-visual-mode="aurora"] .prism-dash-seg,
+html[data-visual-mode="aurora"] .prism-dash-heatmap {
+  background: rgba(5, 12, 16, 0.76);
+  border-color: rgba(52, 211, 153, 0.16);
+}
+html[data-visual-mode="aurora"] .prism-dash-seg button.is-active { background: rgba(16, 185, 129, 0.3); color: #ccfbf1; }
+html[data-visual-mode="aurora"] .prism-dash-collapse-btn {
+  background: rgba(13, 28, 36, 0.72);
+  border-color: rgba(52, 211, 153, 0.24);
+  color: #9dc1ca;
+}
+html[data-visual-mode="aurora"] .prism-dash-collapse-btn:hover {
+  color: #ecfeff;
+  border-color: rgba(110, 231, 183, 0.5);
+}
+html[data-visual-mode="aurora"] .prism-heat-cell.lvl-1 { background: rgba(16, 185, 129, 0.28); }
+html[data-visual-mode="aurora"] .prism-heat-cell.lvl-2 { background: rgba(45, 212, 191, 0.5); }
+html[data-visual-mode="aurora"] .prism-heat-cell.lvl-3 { background: rgba(52, 211, 153, 0.76); box-shadow: 0 0 8px rgba(52, 211, 153, 0.48); }
+html[data-visual-mode="aurora"] .prism-heat-cell.lvl-4 { background: linear-gradient(135deg, #34d399, #38bdf8); box-shadow: 0 0 10px rgba(56, 189, 248, 0.65); }
+html[data-visual-mode="aurora"] .prism-hud-pill,
+html[data-visual-mode="aurora"] .prism-snow-chip {
+  background: rgba(11, 24, 31, 0.8);
+  border-color: rgba(52, 211, 153, 0.24);
+  color: #cffafe;
+}
+html[data-visual-mode="aurora"] .prism-hud-pill:hover,
+html[data-visual-mode="aurora"] .prism-snow-chip:hover {
+  background: rgba(17, 36, 46, 0.92);
+  border-color: rgba(110, 231, 183, 0.52);
+  color: #ecfeff;
+}
+html[data-visual-mode="aurora"] .prism-hud-pop-foot-btn {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #ccfbf1;
+}
+html[data-visual-mode="aurora"] .prism-hud-pop-foot-btn:hover {
+  background: rgba(16, 185, 129, 0.3);
+  border-color: rgba(110, 231, 183, 0.58);
+}
+html[data-visual-mode="aurora"] .prism-hero-subtoggles { border-top-color: rgba(52, 211, 153, 0.2); }
+html[data-visual-mode="aurora"] .prism-subtoggle-meta strong { color: #ecfeff; }
+html[data-visual-mode="aurora"] .prism-subtoggle-meta span,
+html[data-visual-mode="aurora"] .prism-dash-kpi-label,
+html[data-visual-mode="aurora"] .prism-dash-foot { color: #8cb2bd; }
+
+/* --- Sakura Glass (樱雾琉璃 — Light Optical FX) --- */
+html[data-visual-mode="sakura"] .nebula-slider-box {
+  background: rgba(255, 251, 253, 0.9);
+  border-color: rgba(219, 39, 119, 0.22);
+  box-shadow: 0 8px 24px -12px rgba(157, 23, 77, 0.14);
+}
+html[data-visual-mode="sakura"] .nebula-slider-box[data-tier="3"] {
+  border-color: rgba(219, 39, 119, 0.34);
+  box-shadow: 0 8px 22px -12px rgba(219, 39, 119, 0.2);
+}
+html[data-visual-mode="sakura"] .nebula-slider-box[data-tier="4"],
+html[data-visual-mode="sakura"] .nebula-slider-box[data-tier="5"] {
+  border-color: rgba(219, 39, 119, 0.45);
+  background:
+    radial-gradient(90% 100% at 85% 0%, rgba(244, 114, 182, 0.18), transparent 68%),
+    rgba(255, 252, 254, 0.96);
+  box-shadow: 0 10px 28px -10px rgba(219, 39, 119, 0.24);
+}
+html[data-visual-mode="sakura"] .nebula-slider-title { color: #4e1638; }
+html[data-visual-mode="sakura"] .nebula-slider-track {
+  background: rgba(244, 224, 235, 0.92);
+  border-color: rgba(219, 39, 119, 0.24);
+  box-shadow: inset 0 1px 4px rgba(131, 24, 67, 0.12);
+}
+html[data-visual-mode="sakura"] .nebula-slider-track[data-tier="3"],
+html[data-visual-mode="sakura"] .nebula-slider-track[data-tier="4"],
+html[data-visual-mode="sakura"] .nebula-slider-track[data-tier="5"] {
+  border-color: rgba(219, 39, 119, 0.5);
+  box-shadow: 0 4px 18px -6px rgba(219, 39, 119, 0.34), inset 0 1px 4px rgba(131, 24, 67, 0.12);
+  animation: none;
+}
+html[data-visual-mode="sakura"] .nebula-slider-track:focus-visible { outline-color: #c82f6b; }
+html[data-visual-mode="sakura"] .nebula-slider-fill[data-tier="1"] { background: linear-gradient(90deg, #fbcfe8, #f472b6); background-size: 220% 100%; }
+html[data-visual-mode="sakura"] .nebula-slider-fill[data-tier="2"] { background: linear-gradient(90deg, #f9a8d4, #ec4899, #c084fc); background-size: 240% 100%; }
+html[data-visual-mode="sakura"] .nebula-slider-fill[data-tier="3"] { background: linear-gradient(90deg, #f472b6, #db2777, #a855f7); background-size: 260% 100%; }
+html[data-visual-mode="sakura"] .nebula-slider-fill[data-tier="4"] { background: linear-gradient(90deg, #ec4899, #d94682, #a855f7, #38bdf8); background-size: 280% 100%; }
+html[data-visual-mode="sakura"] .nebula-slider-fill[data-tier="5"] { background: linear-gradient(90deg, #db2777, #ec4899, #a855f7, #38bdf8, #f59e0b); background-size: 300% 100%; }
+html[data-visual-mode="sakura"] .nebula-slider-badge,
+html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="1"],
+html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="2"],
+html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="3"] {
+  color: #831843;
+  background: rgba(244, 114, 182, 0.18);
+  border-color: rgba(219, 39, 119, 0.3);
+  box-shadow: none;
+}
+html[data-visual-mode="sakura"] .nebula-slider-badge.is-off {
+  color: #6c4d62;
+  background: rgba(190, 24, 93, 0.08);
+  border-color: rgba(190, 24, 93, 0.18);
+}
+html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="4"],
+html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="5"] {
+  background: linear-gradient(95deg, #be185d, #b51c5c 55%, #7e22ce);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 14px -4px rgba(190, 24, 93, 0.45);
+}
+html[data-visual-mode="sakura"] .nebula-slider-thumb[data-tier="3"],
+html[data-visual-mode="sakura"] .nebula-slider-thumb[data-tier="4"],
+html[data-visual-mode="sakura"] .nebula-slider-thumb[data-tier="5"] {
+  background: radial-gradient(circle at 35% 35%, #ffffff 0%, #fbcfe8 52%, #db2777 100%);
+  border-color: #ffffff;
+  box-shadow: 0 2px 10px rgba(219, 39, 119, 0.48), 0 0 20px rgba(244, 114, 182, 0.55);
+}
+html[data-visual-mode="sakura"] .nebula-slider-step-btn { color: #6c4d62; }
+html[data-visual-mode="sakura"] .nebula-slider-step-btn:hover { color: #4e1638; background: rgba(219, 39, 119, 0.1); }
+html[data-visual-mode="sakura"] .nebula-slider-step-btn.is-active,
+html[data-visual-mode="sakura"] .nebula-slider-box[data-tier="5"] .nebula-slider-step-btn.is-active {
+  color: #be185d;
+  text-shadow: none;
+}
+html[data-visual-mode="sakura"] .nebula-stop-dot { background: rgba(131, 24, 67, 0.24); }
+html[data-visual-mode="sakura"] .prism-dash-card,
+html[data-visual-mode="sakura"] .prism-hud-popover {
+  background: rgba(255, 252, 254, 0.88);
+  border-color: rgba(219, 39, 119, 0.2);
+  box-shadow: 0 18px 42px -16px rgba(131, 24, 67, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  color: #271522;
+}
+html[data-visual-mode="sakura"] .prism-dash-title,
+html[data-visual-mode="sakura"] .prism-dash-kpi-value.is-accent,
+html[data-visual-mode="sakura"] .prism-dash-link { color: #be185d; }
+html[data-visual-mode="sakura"] .prism-dash-kpi-value,
+html[data-visual-mode="sakura"] .prism-hud-pop-head,
+html[data-visual-mode="sakura"] .prism-hud-pop-cell strong,
+html[data-visual-mode="sakura"] .prism-subtoggle-meta strong { color: #271522; }
+html[data-visual-mode="sakura"] .prism-dash-kpi-label,
+html[data-visual-mode="sakura"] .prism-dash-foot,
+html[data-visual-mode="sakura"] .prism-hud-pop-cell span,
+html[data-visual-mode="sakura"] .prism-subtoggle-meta span { color: #6c4d62; }
+html[data-visual-mode="sakura"] .prism-dash-kpi,
+html[data-visual-mode="sakura"] .prism-hud-pop-cell,
+html[data-visual-mode="sakura"] .prism-subtoggle-item {
+  background: rgba(250, 240, 246, 0.76);
+  border-color: rgba(219, 39, 119, 0.15);
+}
+html[data-visual-mode="sakura"] .prism-dash-seg,
+html[data-visual-mode="sakura"] .prism-dash-heatmap {
+  background: rgba(246, 232, 240, 0.82);
+  border-color: rgba(219, 39, 119, 0.14);
+}
+html[data-visual-mode="sakura"] .prism-dash-seg button { color: #6c4d62; }
+html[data-visual-mode="sakura"] .prism-dash-seg button.is-active { background: rgba(219, 39, 119, 0.18); color: #9d174d; }
+html[data-visual-mode="sakura"] .prism-dash-collapse-btn {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(219, 39, 119, 0.22);
+  color: #5a3b50;
+}
+html[data-visual-mode="sakura"] .prism-dash-collapse-btn:hover {
+  background: rgba(252, 231, 243, 0.9);
+  border-color: rgba(219, 39, 119, 0.45);
+  color: #271522;
+}
+html[data-visual-mode="sakura"] .prism-heat-cell { background: rgba(190, 24, 93, 0.08); }
+html[data-visual-mode="sakura"] .prism-heat-cell.lvl-1 { background: rgba(244, 114, 182, 0.32); }
+html[data-visual-mode="sakura"] .prism-heat-cell.lvl-2 { background: rgba(236, 72, 153, 0.54); }
+html[data-visual-mode="sakura"] .prism-heat-cell.lvl-3 { background: rgba(219, 39, 119, 0.78); box-shadow: 0 0 6px rgba(219, 39, 119, 0.35); }
+html[data-visual-mode="sakura"] .prism-heat-cell.lvl-4 { background: linear-gradient(135deg, #db2777, #a855f7); box-shadow: 0 0 8px rgba(168, 85, 247, 0.42); }
+html[data-visual-mode="sakura"] .prism-hud-pill,
+html[data-visual-mode="sakura"] .prism-snow-chip {
+  background: rgba(255, 252, 254, 0.88);
+  border-color: rgba(219, 39, 119, 0.22);
+  color: #5a3b50;
+  text-shadow: none;
+}
+html[data-visual-mode="sakura"] .prism-hud-pill:hover,
+html[data-visual-mode="sakura"] .prism-snow-chip:hover {
+  background: rgba(252, 231, 243, 0.94);
+  border-color: rgba(219, 39, 119, 0.48);
+  color: #831843;
+}
+html[data-visual-mode="sakura"] .prism-hud-pill.is-tps { color: #b45309; border-color: rgba(180, 83, 9, 0.26); text-shadow: none; }
+html[data-visual-mode="sakura"] .prism-hud-pill.is-cache { color: #0369a1; border-color: rgba(3, 105, 161, 0.26); text-shadow: none; }
+html[data-visual-mode="sakura"] .prism-hud-pill.is-quota { color: #15803d; border-color: rgba(21, 128, 61, 0.26); }
+html[data-visual-mode="sakura"] .prism-hud-pop-big { color: #b45309; }
+html[data-visual-mode="sakura"] .prism-hud-pop-big.is-cyan { color: #0369a1; }
+html[data-visual-mode="sakura"] .prism-hud-pop-big.is-emerald { color: #15803d; }
+html[data-visual-mode="sakura"] .prism-hud-pop-foot-btn {
+  background: rgba(219, 39, 119, 0.12);
+  border-color: rgba(219, 39, 119, 0.28);
+  color: #9d174d;
+}
+html[data-visual-mode="sakura"] .prism-hud-pop-foot-btn:hover {
+  background: rgba(219, 39, 119, 0.2);
+  border-color: rgba(219, 39, 119, 0.48);
+  color: #831843;
+}
+html[data-visual-mode="sakura"] .prism-hero-subtoggles {
+  border-top-color: rgba(219, 39, 119, 0.18);
 }
 
 @media (max-width: 720px) {
@@ -1180,8 +1738,8 @@ html[data-visual-mode="prism"] .turn-markdown :is(h1, h2) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-visual-mode="prism"] .composer-box::before,
-  html[data-visual-mode="prism"] .composer-box.is-streaming,
+  html[data-visual-mode] .composer-box::before,
+  html[data-visual-mode] .composer-box.is-streaming,
   .nebula-slider-fill,
   .nebula-slider-shimmer,
   .nebula-slider-arc,

@@ -224,11 +224,13 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
       PI_WEB_PI_BIN: FAKE_PI
     };
     cleanups.push(async () => {
-      await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env }).catch(() => {});
-      fs.rmSync(tmp, { recursive: true, force: true });
+      await execFileAsync(process.execPath, [DIST_CLI, "stop", "--force"], { env });
+      // Windows can briefly retain detached daemon log handles after stop succeeds.
+      await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     });
 
-    await execFileAsync(process.execPath, [DIST_CLI, proj, "--no-open", "--port", "0"], { env });
+    // This test uses a fake Pi and does not need the real web-tool installer.
+    await execFileAsync(process.execPath, [DIST_CLI, proj, "--offline", "--no-open", "--port", "0"], { env });
     const firstInfo = readDaemonInfo(stateDir)!;
     expect(firstInfo.buildId).toBeTruthy();
 

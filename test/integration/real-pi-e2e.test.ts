@@ -173,6 +173,9 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   await rpc.sendCommand({ type: "prompt", message: "Continue without the web tools" });
   await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2), { timeout: 8_000 });
   expect(mockSessions().at(-1)).toEqual([]);
+  // The synthetic launchers only exist to verify ACP forwarding. They do not speak MCP;
+  // do not leave them in the native Pi config for the later Studio/image sessions.
+  fs.rmSync(mcpFile);
 
   trace("web tool toggles verified");
   const imageSettings = await (await fetch(`${server.url}/api/images/settings?refresh=1`, { headers })).json();

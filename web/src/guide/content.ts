@@ -288,7 +288,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "浏览器与桌面",
           summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
           detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
-          highlight: "对话底部可切换权限，未设置偏好时默认「敏感确认」。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
+          highlight: "对话底部可切换权限，未设置偏好时默认「敏感确认」（本会话记住的授权按精确/目录范围持久化，可用 /permission clear-rules 随时清空）。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
         },
         {
           step: 7,
@@ -506,7 +506,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         previewBadge: "可视化示意",
         metrics: [
           { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
-          { label: "真实平均 TPS", desc: "基于 Pi 原生会话计时计算，告别估算水分" },
+          { label: "真实平均 TPS", desc: "基于 Pi 原生会话计时计算，悬浮或点击详情可完整查看并按 Esc 关闭" },
           { label: "24 小时节奏 & 排行", desc: "按用量、调用次数或生成速度一键排序模型" }
         ],
         privacyNote: "入口：「设置 → 用量统计」。数据仅在你本机计算，不向任何外部服务器发送统计。"
@@ -664,7 +664,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 6,
           title: "Browser & Desktop",
           summary: "Optionally enable signed-in browser automation and Computer Use.",
-          detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. The default chat guard is Ask on risk. ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
+          detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. The default chat guard is Ask on risk (remembered session grants persist by exact arguments or ordinary write directory and clear across branches via /permission clear-rules). ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
           highlight: "Don't need it yet? One click skips straight to Finish."
         },
         {
@@ -883,7 +883,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         previewBadge: "Visual preview",
         metrics: [
           { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },
-          { label: "Measured TPS", desc: "Derived from native Pi session timing with zero guesswork" },
+          { label: "Measured TPS", desc: "Derived from native Pi session timing; hover or click the info button for details and press Esc to close" },
           { label: "24h rhythm & top models", desc: "Sort models by tokens, calls, or generation speed" }
         ],
         privacyNote: "Find it in Settings → Usage Analytics. Computed strictly locally with zero cloud reporting."

@@ -3144,8 +3144,8 @@ export function App() {
       try {
         const res = await setSessionPermissionMode(snapshot.sessionKey, mode);
         // A rebuilt frontend can briefly be served by a daemon running the old API.
-        const next = res.snapshot ?? (await fetchSessionSnapshot(snapshot.sessionKey)).snapshot;
-        acceptSessionSnapshot(next);
+        const next = res.snapshot ?? (await fetchSessionSnapshot(snapshot.sessionKey).catch(() => undefined))?.snapshot;
+        if (next) acceptSessionSnapshot(next);
         pushToast(uiText("会话权限模式已切换为：{0}", permissionModeLabel(res.permission.baseMode)), "info");
       } catch (err) {
         pushToast(err instanceof Error ? serverText(err.message) : uiText("切换会话权限模式失败"), "error");

@@ -527,7 +527,12 @@ function getApprovalScope(toolName, input, risk) {
     // approved by directory instead of arguments, and the UI names that scope.
     if (toolName === "write") {
       if (typeof input.path !== "string" || typeof input.content !== "string" || Object.keys(input).length !== 2) return null;
-      if (risk.directory) return { fingerprint: ["write-directory", risk.directory], directory: risk.directory };
+      if (risk.directory) {
+        return {
+          fingerprint: ["write-directory", normalizePathForCompare(risk.directory)],
+          directory: risk.directory
+        };
+      }
     }
     return { fingerprint: ["exact-input", risk.ruleKey, encoded] };
   } catch {
@@ -812,9 +817,9 @@ export default function (pi) {
       .update(JSON.stringify([
         PERMISSION_RULE_VERSION,
         toolName,
-        resolve(cwd),
-        safeRealpath(cwd),
-        [...new Set(authorizedRoots.map(safeRealpath))].sort(),
+        normalizePathForCompare(cwd),
+        normalizePathForCompare(safeRealpath(cwd)),
+        [...new Set(authorizedRoots.map((root) => normalizePathForCompare(safeRealpath(root))))].sort(),
         approval.fingerprint
       ]))
       .digest("hex");

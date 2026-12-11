@@ -4,6 +4,18 @@
 
 ## 未发布
 
+## [0.25.6] - 2026-12-12
+
+- **修复 Windows 路径大小写导致的「记住目录写入」重复弹窗**：在 [`extensions/permission-guard.mjs`](extensions/permission-guard.mjs) 计算版本化 SHA-256 范围指纹时，对 Windows 下的 `cwd`、授权根目录与 `write-directory` 路径统一做大小写规范化（保留弹窗文案中的原始大小写显示，且在 macOS/Linux 上保持区分大小写），避免盘符或未创建目录大小写差异引起多余的二次确认。
+- **修复旧版守护进程兼容回退时的权限切换误报**：[`web/src/App.tsx`](web/src/App.tsx) 在权限模式已于服务端切换成功后，对老守护进程兜底的 `fetchSessionSnapshot` 单独容错，不再把兜底快照拉取失败误报为「切换会话权限模式失败」。
+- **同步技术文档与中英文内置使用指南**：在 [`PI-INTEGRATION.md`](PI-INTEGRATION.md) 与 [`web/src/guide/content.ts`](web/src/guide/content.ts) 补全 `pi-studio-permission-rule` 分支持久化、`/permission clear-rules` 跨分支清除、Windows `windowsHide` 策略与 TPS 悬浮详情交互说明。
+
+### English
+
+- **Normalized Windows path casing for remembered write-directory approvals**: [`extensions/permission-guard.mjs`](extensions/permission-guard.mjs) now normalizes `cwd`, authorized roots, and `write-directory` paths case-insensitively on Windows when computing versioned SHA-256 approval digests (preserving original casing in confirmation prompts and keeping strict case sensitivity on POSIX), preventing redundant re-prompts when drive letters or directory casing differ.
+- **Avoided false failure toasts during degraded daemon snapshot fallback**: [`web/src/App.tsx`](web/src/App.tsx) now catches transient `fetchSessionSnapshot` errors during the old-daemon fallback path after `POST /api/sessions/:key/permission` has already succeeded, matching the default-permission handler.
+- **Synced integration docs and bilingual in-app guide**: Updated [`PI-INTEGRATION.md`](PI-INTEGRATION.md) and [`web/src/guide/content.ts`](web/src/guide/content.ts) to document `pi-studio-permission-rule` persistence, cross-branch `/permission clear-rules` revocation, Windows `windowsHide` behavior, and TPS details popover interactions.
+
 ## [0.25.5] - 2026-12-12
 
 - **修复 Windows 后台控制台闪窗**：探测编辑器、打开浏览器及检查 Git 引用时不再弹出短暂的控制台窗口；用户主动打开的终端和交互窗口不受影响。

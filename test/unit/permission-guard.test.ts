@@ -567,6 +567,44 @@ describe("permission-guard & provider capabilities", () => {
     expect(await resumed.emit("tool_call", { toolName: "edit", input: sibling })).toMatchObject({ block: true });
   });
 
+  it("matches remembered write-directory digests case-insensitively on Windows only", async () => {
+    const makeDir = () => {
+      const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-case-")));
+      cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+      return dir;
+    };
+    const cwd = makeDir();
+    const outside = makeDir();
+    vi.stubEnv("PI_STUDIO_TURN_SNAPSHOT_DIR", undefined);
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([cwd]));
+
+    const runCase = async (platform: NodeJS.Platform) => {
+      const spy = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      try {
+        const h = createPermissionHarness([], { cwd, sessionId: `case-${platform}`, selectImpl: async () => REMEMBER });
+        await h.emit("session_start", {});
+        await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+        expect(await h.emit("tool_call", {
+          toolName: "write",
+          input: { path: path.join(outside, "OutDir", "first.txt"), content: "a" }
+        })).toBeUndefined();
+        expect(h.select.mock.lastCall?.[0]).toContain(path.join(outside, "OutDir"));
+
+        const resumed = createPermissionHarness(h.entries, { cwd, sessionId: `case-${platform}` });
+        await resumed.emit("session_start", {});
+        return resumed.emit("tool_call", {
+          toolName: "write",
+          input: { path: path.join(outside, "outdir", "second.txt"), content: "b" }
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    expect(await runCase("win32")).toBeUndefined();
+    expect(await runCase("linux")).toMatchObject({ block: true });
+  });
+
   it("checks Pi's interior Unicode spaces without dropping the legacy path check", () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-path-"));
     cleanups.push(() => fs.rmSync(temp, { recursive: true, force: true }));

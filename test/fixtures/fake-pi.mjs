@@ -403,8 +403,12 @@ async function runAgentLoop(initialUserText, images) {
       out({ type: "message_end", message: userMsg });
 
       if (currentText.includes("[CRASH]")) {
-        process.stderr.write("fake-pi simulated fatal crash\n");
-        process.exit(42);
+        // The test confirms only after receiving the prompt acknowledgement; child exit can precede stdout delivery.
+        const response = await askUi({ method: "confirm", title: "Crash fixture" });
+        if (response.confirmed) {
+          process.stderr.write("fake-pi simulated fatal crash\n");
+          process.exit(42);
+        }
       }
 
       if (currentText.includes("[RETRY_ONCE]")) {

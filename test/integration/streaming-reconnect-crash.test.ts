@@ -388,15 +388,18 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     const abortJson = (await abortRes.json()) as { cleared: { followUp: string[] } };
     expect(abortJson.cleared.followUp).toEqual(["queued follow-up"]);
 
-    // 7. Pi crash -> explicit interrupted/crashed state (no fake success or auto-rerun), then manual recover
-    const crashRes = await fetch(`${server.url}/api/sessions/${encodeURIComponent(sessionKey)}/prompt`, {
-      method: "POST",
-      headers: client.headers,
-      body: JSON.stringify({ message: "trigger [CRASH]", clientRequestId: "crash-1" })
-    });
-    expect(crashRes.status).toBe(200);
+    // 7. Acknowledge the prompt before allowing Pi to crash mid-turn.
+    const crashPrompt = "trigger [CRASH]";
+    const crashRes = await post("prompt", { message: crashPrompt, clientRequestId: "crash-1" });
+    expect(crashRes.status, crashRes.ok ? undefined : await crashRes.text()).toBe(200);
+    expect(await crashRes.json()).toMatchObject({ disposition: "started" });
+    const crashDialog = () => rt.getSnapshot().pendingDialogs.find((dialog) => dialog.title === "Crash fixture");
+    await waitFor(() => Boolean(crashDialog()) || rt.currentProcessState === "crashed", "crash fixture gate");
+    expect(crashDialog(), "fixture exited before confirmation").toBeDefined();
+    expect((await post("extension-ui", { dialogId: crashDialog()!.id, confirmed: true })).status).toBe(200);
     await waitFor(() => rt.currentProcessState === "crashed", "crashed state after [CRASH]");
     expect(rt.getSnapshot().statusLabel).toBe("已中断");
+    expect(rt.getSnapshot().turns.at(-1)).toMatchObject({ status: "interrupted", userMessage: { text: crashPrompt } });
     expect(server.runtimes.listSessionsForProject(project.projectId)).toContainEqual(expect.objectContaining({
       filePath: rt.currentSessionFile, isActiveInWeb: true, isLoaded: false, canUnload: false
     }));

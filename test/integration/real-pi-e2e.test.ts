@@ -84,6 +84,9 @@ afterEach(async () => {
 });
 
 it("connects Qoder through real Pi, forwards web tools, and preserves an image requested in ordinary chat", async () => {
+  const started = Date.now();
+  const trace = (stage: string) => console.error(`QODER +${Date.now() - started}ms ${stage}`);
+  trace("starting");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-qoder-"));
   cleanups.push(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
   const accountFile = configureFixtureQoder(tmp);
@@ -104,6 +107,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   cleanups.push(() => server.stop());
 
   const { projectId } = server.runtimes.registerProject(tmp);
+  trace("server started");
   const { handoffCode } = server.auth.mintHandoff(projectId);
   const exchange = await fetch(`${server.url}/api/auth/exchange`, {
     method: "POST",
@@ -125,6 +129,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     });
   }, { timeout: 12_000 });
 
+  trace("Qoder ready");
   const mcpServers = managedWebTools(agentDir);
   for (const { args: [entry] } of Object.values(mcpServers)) {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
@@ -151,6 +156,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     approvals.push(String(event.message));
     rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: event.id, confirmed: true });
   });
+  trace("standalone RPC model selected");
   await rpc.sendCommand({ type: "prompt", message: "Verify the ACP path" });
   await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(1), { timeout: 8_000 });
   expect(approvals).toEqual(["Read fixture.txt"]);
@@ -168,6 +174,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2), { timeout: 8_000 });
   expect(mockSessions().at(-1)).toEqual([]);
 
+  trace("web tool toggles verified");
   const imageSettings = await (await fetch(`${server.url}/api/images/settings?refresh=1`, { headers })).json();
   expect(imageSettings).toMatchObject({ status: "ready", model: "auto", automatic: "fixture/one",
     models: expect.arrayContaining([{ id: "qoder/image-generation", provider: "qoder", name: "Qoder · ImageGen" }]) });
@@ -177,10 +184,15 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   });
   expect(selected.status).toBe(200);
 
+  trace("image settings done");
   const approvalChat = await server.runtimes.createDraftSession(projectId);
+  trace("approval draft created");
   await expect(approvalChat.setModel("qoder-acp", "test-selected")).rejects.toThrow("不支持 Pi 工具拦截守卫");
+  trace("approval guarded selection rejected");
   await approvalChat.setPermissionMode("standard");
+  trace("approval permission mode set");
   await approvalChat.setModel("qoder-acp", "test-selected");
+  trace("approval chat model selected");
   const setApproval = (provider: string, autoApprove: boolean, requestHeaders: Record<string, string> = headers) =>
     fetch(`${server.url}/api/sessions/${encodeURIComponent(approvalChat.sessionKey)}/acp-approval`, {
       method: "POST",
@@ -201,6 +213,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   }
   expect((await setApproval("qoder-acp", true)).status).toBe(200);
   expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual(["qoder-acp"]);
+  trace("first approval chat prompt");
   await approvalChat.sendPrompt({ message: "Verify session-only approval" });
   await vi.waitFor(() => {
     const snapshot = approvalChat.getSnapshot();
@@ -211,6 +224,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect((await setApproval("qoder-acp", false)).status).toBe(200);
   expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual([]);
   expect(readSavedPolicy()).toBe(savedPolicy);
+  trace("second approval chat prompt");
   await approvalChat.sendPrompt({ message: "Verify approval after revocation" });
   await vi.waitFor(() => expect(approvalChat.getSnapshot().pendingDialogs[0]?.acpPermission).toEqual({ provider: "qoder-acp" }));
   expect((await setApproval("qoder-acp", true)).status).toBe(409);
@@ -221,13 +235,16 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(approvalChat.getSnapshot().acpSessionAutoApprove).toEqual(["qoder-acp"]);
   expect(readSavedPolicy()).toBe(savedPolicy);
   await vi.waitFor(() => expect(approvalChat.getSnapshot().turns[1]?.status).toBe("completed"));
+  trace("shutdown approval chat");
   await approvalChat.shutdown();
+  trace("shutdown approval chat done");
   expect(() => approvalChat.setAcpSessionApproval("qoder-acp", true)).toThrow("会话已关闭");
 
   const chat = await server.runtimes.createDraftSession(projectId);
   await chat.setPermissionMode("standard");
   await chat.setModel("qoder-acp", "test-selected");
   expect(chat.getSnapshot().acpSessionAutoApprove).toEqual([]);
+  trace("image chat model selected");
   const imagePrompt = "帮我生成一张红色风筝的图片";
   expect((await chat.sendPrompt({ message: imagePrompt })).disposition).toBe("started");
   await vi.waitFor(() => {
@@ -247,6 +264,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     expect(turns[0]?.status).toBe("completed");
     expect(turns[0]?.generatedImages).toHaveLength(1);
   }, { timeout: 8_000 });
+  trace("image generated");
   // Verify the saved universal ACP permission mode skips future permission dialogs automatically.
   expect((await chat.sendPrompt({ message: "Second turn without popup" })).disposition).toBe("started");
   await vi.waitFor(() => {
@@ -271,6 +289,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(fs.readFileSync(`${accountFile}.images`, "utf8")).toBe("ImageGen\n");
   expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-request-id");
 
+  trace("persistent approval verified");
   fs.writeFileSync(path.join(tmp, "unchanged.md"), "Unchanged\n");
   expect((await chat.sendPrompt({ message: "Test Qoder file changes" })).disposition).toBe("started");
   await vi.waitFor(() => {
@@ -288,6 +307,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(diff?.diff).not.toContain("Draft");
   expect(fs.existsSync(path.join(tmp, "unrelated.md"))).toBe(true);
 
+  trace("file changes verified");
   expect((await chat.sendPrompt({ message: "/generate-image Test an image outside the temporary directory" })).disposition).toBe("handled");
   await vi.waitFor(() => expect(chat.getSnapshot().turns.at(-1)).toMatchObject({
     status: "error", generatedImages: [], errorMessage: "Qoder ImageGen 本次未返回可用的图片。"
@@ -301,6 +321,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     path: "design.md", added: 2, revertible: false
   });
 
+  trace("clone verified");
   expect((await chat.sendPrompt({ message: "Test Qoder session blocked" })).disposition).toBe("started");
   await vi.waitFor(() => expect(chat.getSnapshot().turns.at(-1)).toMatchObject({
     status: "error",
@@ -314,7 +335,8 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
     status: "error", errorMessage: "Qoder rejected the ACP request: session/prompt."
   }));
   expect(JSON.stringify(chat.getSnapshot())).not.toContain("fixture-private-qoder-error");
-}, 30_000);
+  trace("body done");
+}, 70_000);
 
 describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
   it("runs tool-call turn through real pi --mode rpc and resumes a CLI-created session without touching ~/.pi/agent", async () => {

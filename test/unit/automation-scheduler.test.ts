@@ -61,18 +61,26 @@ describe("§7.1 Scheduled Automations Scheduler", () => {
       ...input, model: { provider: "fake-openai", id: "fake-fast" }, thinkingLevel: "off"
     });
     expect(scheduler.evaluateTick(runAt - 1, true)).toEqual([]);
-    scheduler.evaluateTick(runAt);
-    await vi.waitFor(() => expect(scheduler.getOverview().runs[0]).toMatchObject({
-      projectId: "", status: "completed", scheduleSlot: `once:${runAt}`,
+    const scheduleSlot = `once:${runAt}`;
+    expect(scheduler.evaluateTick(runAt)).toEqual([{ automationId: task.id, scheduleSlot }]);
+    // Completion is published after fake Pi reports and exits, not when the tick starts the run.
+    const completedRun = await vi.waitFor(() => {
+      const run = scheduler.getOverview().runs[0];
+      if (!run || run.status === "running") throw new Error("Waiting for the scheduled fake Pi run to finish");
+      return run;
+    }, { timeout: 10_000 });
+    expect(completedRun).toMatchObject({
+      projectId: "", status: "completed", scheduleSlot,
       provider: "fake-openai", modelId: "fake-fast", thinkingLevel: "off",
       reportMarkdown: expect.stringContaining("fake-fast")
-    }));
+    });
     expect(scheduler.evaluateTick(runAt + 1000)).toEqual([]);
     const reopened = new AutomationScheduler({ filePath, runtimes });
     schedulers.push(reopened);
     expect(reopened.getOverview().automations[0]).toMatchObject({
       id: task.id, enabled: false, model: { provider: "fake-openai", id: "fake-fast" }, thinkingLevel: "off"
     });
+    expect(reopened.getOverview().runs).toEqual([completedRun]);
     expect(reopened.evaluateTick(runAt + 60_000)).toEqual([]);
     expect(() => reopened.updateAutomation(task.id, { thinkingLevel: "extreme" })).toThrow(/思考强度/);
     expect(reopened.updateAutomation(task.id, { model: null, thinkingLevel: null }).model).toBeUndefined();

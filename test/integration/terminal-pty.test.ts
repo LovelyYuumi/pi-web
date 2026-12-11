@@ -7,18 +7,27 @@ import WebSocket from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
 import type { SessionSnapshot, TerminalSessionInfo, WsTerminalServerMessage } from "../../src/shared/types.js";
 
+// Keep the real PTY, but avoid interactive profiles and PowerShell line-editor startup in this headless client.
+vi.mock(import("../../src/platform/shell.js"), async (importOriginal) => ({
+  ...await importOriginal(),
+  resolveInteractiveShell: () => process.platform === "win32" ? "cmd.exe" : "/bin/sh"
+}));
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_PI = path.resolve(__dirname, "../fixtures/fake-pi.mjs");
+const PTY_TIMEOUT_MS = 10_000;
+const SHELL_READY = "PTY_SHELL_READY";
+const ECHO_MARKER = "PTY_ECHO_MARKER_789";
 
 const cleanups: Array<() => Promise<void> | void> = [];
-const origAllowTui = process.env.FAKE_PI_ALLOW_TUI;
 
 afterEach(async () => {
-  if (origAllowTui === undefined) delete process.env.FAKE_PI_ALLOW_TUI;
-  else process.env.FAKE_PI_ALLOW_TUI = origAllowTui;
-
-  while (cleanups.length > 0) {
-    await cleanups.pop()!();
+  try {
+    while (cleanups.length > 0) {
+      await cleanups.pop()!();
+    }
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
 
@@ -26,31 +35,15 @@ function connectTermWs(url: string, headers: Record<string, string>) {
   return new Promise<{
     ws: WebSocket;
     initMsg: Extract<WsTerminalServerMessage, { type: "terminal_init" }>;
-    outputText: () => string;
-    waitForOutput: (needle: string, timeoutMs?: number) => Promise<string>;
+    waitForOutput: (needle: string) => Promise<void>;
   }>((resolve, reject) => {
     const ws = new WebSocket(url, { headers });
+    cleanups.push(() => ws.terminate());
     const chunks: Buffer[] = [];
     let resolvedInit = false;
-    const waiters: Array<{ needle: string; ok: (text: string) => void }> = [];
-
     const fullText = () => Buffer.concat(chunks).toString("utf8");
 
-    const checkWaiters = () => {
-      if (waiters.length === 0) return;
-      const text = fullText();
-      for (let i = waiters.length - 1; i >= 0; i--) {
-        const w = waiters[i]!;
-        if (text.includes(w.needle)) {
-          waiters.splice(i, 1);
-          w.ok(text);
-        }
-      }
-    };
-
-    const timer = setTimeout(() => {
-      if (!resolvedInit) reject(new Error("Timed out waiting for terminal_init"));
-    }, 5000);
+    const timer = setTimeout(() => reject(new Error("Timed out waiting for terminal_init")), PTY_TIMEOUT_MS);
 
     ws.on("error", (err) => {
       if (!resolvedInit) {
@@ -70,26 +63,15 @@ function connectTermWs(url: string, headers: Record<string, string>) {
         resolve({
           ws,
           initMsg: msg,
-          outputText: fullText,
-          waitForOutput: (needle, timeoutMs = 5000) => {
-            const current = fullText();
-            if (current.includes(needle)) return Promise.resolve(current);
-            return new Promise((ok, fail) => {
-              const t = setTimeout(() => fail(new Error(`Timed out waiting for "${needle}" (got: ${fullText().slice(-240)})`)), timeoutMs);
-              waiters.push({
-                needle,
-                ok: (txt) => {
-                  clearTimeout(t);
-                  ok(txt);
-                }
-              });
-            });
-          }
+          waitForOutput: (needle) => vi.waitFor(() => {
+            const text = fullText();
+            if (!text.includes(needle)) {
+              throw new Error(`Timed out waiting for ${JSON.stringify(needle)} (got: ${JSON.stringify(text.slice(-240))})`);
+            }
+          }, { timeout: PTY_TIMEOUT_MS })
         });
-        checkWaiters();
       } else if (msg.type === "terminal_data") {
         chunks.push(Buffer.from(msg.dataBase64, "base64"));
-        checkWaiters();
       }
     });
   });
@@ -98,11 +80,17 @@ function connectTermWs(url: string, headers: Record<string, string>) {
 describe("Workbench PTY terminal manager & Pi TUI takeover integration", () => {
   it("enforces auth/CSRF/project scope, streams PTY echo/resize + 64KB replay, and handles Pi TUI takeover & auto-resume", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-pty-int-"));
+    // server.stop() signals PTYs but Windows can hold their cwd until ConPTY finishes exiting.
+    cleanups.push(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 }));
     const proj = path.join(tmp, "proj");
     const agentDir = path.join(tmp, "agent");
     fs.mkdirSync(proj, { recursive: true });
     fs.mkdirSync(agentDir, { recursive: true });
-    process.env.FAKE_PI_ALLOW_TUI = "1";
+    vi.stubEnv("FAKE_PI_ALLOW_TUI", "1");
+    vi.stubEnv("PROMPT", `${SHELL_READY}$G`);
+    vi.stubEnv("PS1", `${SHELL_READY}> `);
+    vi.stubEnv("ENV", undefined);
+    vi.stubEnv("PI_WEB_TEST_ECHO", ECHO_MARKER);
 
     const server = await startPiWebServer({
       preferredPort: 0,
@@ -111,10 +99,7 @@ describe("Workbench PTY terminal manager & Pi TUI takeover integration", () => {
       agentDirOverride: agentDir,
       writeStateFiles: false
     });
-    cleanups.push(async () => {
-      await server.stop();
-      fs.rmSync(tmp, { recursive: true, force: true });
-    });
+    cleanups.push(() => server.stop());
 
     // 1. Reject unauthenticated terminal calls
     expect((await fetch(`${server.url}/api/terminals`)).status).toBe(401);
@@ -158,19 +143,22 @@ describe("Workbench PTY terminal manager & Pi TUI takeover integration", () => {
     const c1 = await connectTermWs(wsUrl, { Cookie: cookie, Origin: server.url });
     expect(c1.initMsg.terminal.terminalId).toBe(terminal.terminalId);
 
+    // terminal_init acknowledges WebSocket attachment, not the shell's readiness for input.
+    await c1.waitForOutput(SHELL_READY);
     c1.ws.send(JSON.stringify({ type: "resize", cols: 112, rows: 30 }));
-    c1.ws.send(
-      JSON.stringify({
-        type: "input",
-        dataBase64: Buffer.from("echo PTY_ECHO_MARKER_789\r", "utf8").toString("base64")
-      })
-    );
-    await c1.waitForOutput("PTY_ECHO_MARKER_789");
+    // Expand the marker in the shell so the echoed keystrokes can't satisfy the assertion.
+    const echoArg = process.platform === "win32" ? "%PI_WEB_TEST_ECHO%" : '"$PI_WEB_TEST_ECHO"';
+    c1.ws.send(JSON.stringify({
+      type: "input",
+      dataBase64: Buffer.from(`echo ${echoArg}\r`, "utf8").toString("base64")
+    }));
+    await c1.waitForOutput(ECHO_MARKER);
     c1.ws.close();
 
-    // Reconnect (simulating Dock Unpin/Pin or page refresh) -> receives replayBase64 with prior marker!
+    // Reconnecting receives the resized terminal and the previous output in the initial replay.
     const c2 = await connectTermWs(wsUrl, { Cookie: cookie, Origin: server.url });
-    expect(c2.outputText()).toContain("PTY_ECHO_MARKER_789");
+    expect(c2.initMsg.terminal).toMatchObject({ cols: 112, rows: 30 });
+    expect(Buffer.from(c2.initMsg.replayBase64, "base64").toString("utf8")).toContain(ECHO_MARKER);
     c2.ws.close();
 
     const delRes = await fetch(`${server.url}/api/terminals/${terminal.terminalId}`, {

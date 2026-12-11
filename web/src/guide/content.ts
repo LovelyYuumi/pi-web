@@ -178,7 +178,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     pageTitle: "使用指南 | Pi Studio",
     brandSub: "本地 AI 工程工作台",
     nav: [
-      { id: "quickstart", label: "6 步上手" },
+      { id: "quickstart", label: "7 步上手" },
       { id: "connect", label: "模型接入" },
       { id: "workflows", label: "核心工作流" },
       { id: "controls", label: "操控与生图" },
@@ -196,7 +196,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     hero: {
       headline: "一个本地窗口，\n驾驭全链路 AI 工程",
       subline: "基于官方 Pi CLI 的本机浏览器工作台——直连订阅、只读规划、差异审查、浏览器与桌面操控，全部运行在你自己的电脑上。",
-      primaryCta: "开始 6 步上手",
+      primaryCta: "开始 7 步上手",
       secondaryCta: "浏览斜杠命令",
       copied: "已复制",
       copy: "复制",
@@ -244,50 +244,57 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       }
     },
     quickstart: {
-      title: "首次打开，6 步点完即用",
+      title: "首次打开，7 步点完即用",
       subline: "不需要跳进密密麻麻的设置页。空白会话自带原位轻向导，每屏只做一件事，随时可跳过。",
       replayNote: "完成后随时可在「设置 → 本地服务」一键重置并重走引导。",
       steps: [
         {
           step: 1,
+          title: "挑选外观主题",
+          summary: "点击即实时预览全站，先定好你最顺眼的工作台氛围。",
+          detail: "内置 2 套双模标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃），同屏切换浅色 / 深色 / 跟随系统，智能记忆明暗配对。",
+          highlight: "后续随时可在左下角主题按钮或「设置 → 外观」一键切换，也能单独开关背景动效。"
+        },
+        {
+          step: 2,
           title: "选接入方式",
           summary: "从 3 条清晰入口里挑一个最顺手的来源。",
           detail: "支持 Google AI Ultra / OpenAI Codex / Claude / Copilot 原生账号一键登录、Qoder 订阅直连（Magpie），或直接粘贴 API Key。",
           highlight: "如果本机已经存在可用凭据，也可以直接跳过接入进入下一步。"
         },
         {
-          step: 2,
+          step: 3,
           title: "就地完成连接",
           summary: "每一步只显示当前唯一动作，不跳出主页面。",
           detail: "选择 Qoder 直连时会自动下载官方 Magpie（校验 SHA-256）、静默托盘启动、后台预热 Qoder 插件并唤起浏览器授权。",
           highlight: "浏览器完成授权切回标签页后，状态立刻自动同步，无需手动刷新。"
         },
         {
-          step: 3,
+          step: 4,
           title: "挑选常用模型",
           summary: "勾出最常用的几个模型，让底部模型选择器干净利落。",
           detail: "支持按名称、ID 或供应商即时检索，点击星标直接设为新会话默认模型，所有改动实时自动保存。",
           highlight: "不想筛选？留空即展示全部可用模型。"
         },
         {
-          step: 4,
+          step: 5,
           title: "设置默认偏好",
           summary: "一键定好默认思考强度与全局上下文窗口。",
           detail: "提供低/中/高/极高思考档位，以及 128K 到 1M 的全局上下文预设，后续对话中也能随时切换。",
           highlight: "点选即写入配置，不再需要到处找保存按钮。"
         },
         {
-          step: 5,
+          step: 6,
           title: "浏览器与桌面",
           summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
           detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
           highlight: "对话底部可切换权限，未设置偏好时默认「敏感确认」。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
         },
         {
-          step: 6,
+          step: 7,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
-          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 4 套双模色板与「黑曜棱镜」特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 2 套双模标准色板与 4 套旗舰光学特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "配对后可单独重试工作区。切回会话会恢复仍可核对的历史 Diff；行批注只加入草稿，不会发送。仅可审阅的变更不会自动撤销，联合回退必须先通过预检。"
         }
       ]
@@ -307,7 +314,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "自动后台预热 Qoder 插件，缩短首次浏览器授权等待时间",
             "右上角状态栏直接聚合显示 Magpie 实时额度，同步后立刻可用"
           ],
-          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证 → Magpie 本地网关」"
+          actionHint: "路径：首次引导第 2 步，或「设置 → Provider 认证 → Magpie 本地网关」"
         },
         {
           id: "acp",
@@ -333,7 +340,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "授权完成后自动刷新模型目录与顶栏额度胶囊",
             "凭证安全写入 ~/.pi/agent/auth.json（仅本机 600 权限）"
           ],
-          actionHint: "路径：首次引导第 1 步，或「设置 → Provider 认证」"
+          actionHint: "路径：首次引导第 2 步，或「设置 → Provider 认证」"
         },
         {
           id: "apikey",
@@ -548,7 +555,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     pageTitle: "User Guide | Pi Studio",
     brandSub: "Local AI Engineering Workbench",
     nav: [
-      { id: "quickstart", label: "6-Step Start" },
+      { id: "quickstart", label: "7-Step Start" },
       { id: "connect", label: "Connect" },
       { id: "workflows", label: "Workflows" },
       { id: "controls", label: "Controls & Art" },
@@ -566,7 +573,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     hero: {
       headline: "One local studio for every AI coding workflow",
       subline: "Pi Studio wraps the official Pi CLI in a fast local browser workbench: direct subscriptions, read-only planning, diff review, browser & desktop controls, and private usage analytics — all on your machine.",
-      primaryCta: "Start 6-Step Guide",
+      primaryCta: "Start 7-Step Guide",
       secondaryCta: "Explore Commands",
       copied: "Copied",
       copy: "Copy",
@@ -614,50 +621,57 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       }
     },
     quickstart: {
-      title: "Ready in 6 calm, in-place steps",
+      title: "Ready in 7 calm, in-place steps",
       subline: "Zero redirects into crowded settings screens. Your first empty chat walks you through one clear action per screen.",
       replayNote: "Replay anytime from Settings → Local service → Reset & replay onboarding.",
       steps: [
         {
           step: 1,
+          title: "Pick your look",
+          summary: "Click any theme card to preview the entire workbench live.",
+          detail: "Choose between 2 dual-mode standard palettes (Jade, Blueprint) and 4 flagship optical FX themes (Obsidian Prism, Molten Forge, Glacial Aurora, Sakura Glass) with instant Light / Dark / System switching and smart scheme pairing.",
+          highlight: "Change themes or toggle background FX anytime via the bottom-left theme button or Settings → Appearance."
+        },
+        {
+          step: 2,
           title: "Pick a source",
           summary: "Choose from 3 clean entry paths based on your account.",
           detail: "Sign in natively with Google AI Ultra / OpenAI Codex / Claude / Copilot, connect Qoder directly via Magpie, or paste an API Key.",
           highlight: "Already have credentials on this machine? Skip straight ahead to picking models."
         },
         {
-          step: 2,
+          step: 3,
           title: "Finish connecting in place",
           summary: "One focused action at a time — never leaves the main page.",
           detail: "Qoder direct downloads official Magpie with SHA-256 verification, starts it silently in the tray, pre-warms the Qoder plugin, and opens browser sign-in.",
           highlight: "Switching back from your browser tab refreshes status and models instantaneously."
         },
         {
-          step: 3,
+          step: 4,
           title: "Pick favorite models",
           summary: "Check your go-to models so the bottom picker stays crisp.",
           detail: "Filter by name, ID, or provider, star any model as default, and enjoy conflict-safe instant auto-save.",
           highlight: "Leave unchecked to keep every available model visible."
         },
         {
-          step: 4,
+          step: 5,
           title: "Set default preferences",
           summary: "Choose default thinking effort and global context window.",
           detail: "Pick Low/Medium/High/XHigh thinking effort plus 128K–1M context presets. You can override both per chat anytime.",
           highlight: "Every click auto-saves cleanly — no Save button hunt."
         },
         {
-          step: 5,
+          step: 6,
           title: "Browser & Desktop",
           summary: "Optionally enable signed-in browser automation and Computer Use.",
           detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. The default chat guard is Ask on risk. ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
           highlight: "Don't need it yet? One click skips straight to Finish."
         },
         {
-          step: 6,
+          step: 7,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
-          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 4 dual-mode editorial palettes and the Obsidian Prism FX theme bottom-left, or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 2 dual-mode standard palettes and 4 flagship optical FX themes bottom-left, or press ⌘K / Ctrl+K for global search.",
           highlight: "Retry just the workspace if it fails after pairing. Returning to a session restores verifiable historical diffs. Line comments go into the draft without sending. Review-only changes cannot be reverted automatically; joint rewind requires preflight."
         }
       ]
@@ -677,7 +691,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Pre-warms the Qoder plugin in the background to cut first-time sign-in wait",
             "Shows live Magpie quota directly in the top-right status pill"
           ],
-          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth → Local Magpie Gateway"
+          actionHint: "Where: Onboarding Step 2, or Settings → Provider Auth → Local Magpie Gateway"
         },
         {
           id: "acp",
@@ -703,7 +717,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Instantly detects completion the moment you return to the tab",
             "Saved locally in ~/.pi/agent/auth.json with 0600 permissions"
           ],
-          actionHint: "Where: Onboarding Step 1, or Settings → Provider Auth"
+          actionHint: "Where: Onboarding Step 2, or Settings → Provider Auth"
         },
         {
           id: "apikey",

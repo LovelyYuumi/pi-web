@@ -1,7 +1,7 @@
 export const WELCOME_GUIDE_STORAGE_KEY = "pi-studio:welcome-guide:v1";
 
-export type WelcomeGuideStepId = "models" | "workbench" | "prompt";
-export type WelcomeWizardStep = 1 | 2 | 3 | 4 | 5 | 6;
+export type WelcomeGuideStepId = "theme" | "models" | "workbench" | "prompt";
+export type WelcomeWizardStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export type WelcomeConnectMethod = "magpie" | "oauth" | "apikey";
 
 export interface WelcomeGuideState {
@@ -33,7 +33,14 @@ export function readWelcomeGuideState(
     const rawSteps = parsed.steps && typeof parsed.steps === "object" ? (parsed.steps as Record<string, unknown>) : {};
     const rawStep = parsed.activeStep;
     const activeStep: WelcomeWizardStep =
-      rawStep === 2 || rawStep === 3 || rawStep === 4 || rawStep === 5 || rawStep === 6 ? rawStep : 1;
+      rawStep === 2 ||
+      rawStep === 3 ||
+      rawStep === 4 ||
+      rawStep === 5 ||
+      rawStep === 6 ||
+      rawStep === 7
+        ? rawStep
+        : 1;
     const rawMethod = parsed.connectMethod;
     const connectMethod: WelcomeConnectMethod | undefined =
       rawMethod === "magpie" || rawMethod === "oauth" || rawMethod === "apikey"
@@ -44,6 +51,7 @@ export function readWelcomeGuideState(
       activeStep,
       ...(connectMethod ? { connectMethod } : {}),
       steps: {
+        ...(rawSteps.theme ? { theme: true } : {}),
         ...(rawSteps.models ? { models: true } : {}),
         ...(rawSteps.workbench ? { workbench: true } : {}),
         ...(rawSteps.prompt ? { prompt: true } : {})

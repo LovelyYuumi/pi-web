@@ -3860,6 +3860,10 @@ export function App() {
               availableModels={snapshot.availableModels ?? globalAvailableModels}
               currentModel={snapshot.model}
               guideState={welcomeGuideState}
+              appearance={appearance}
+              resolvedTheme={resolvedTheme}
+              onSelectPalette={handleSelectPalette}
+              onSelectColorScheme={handleSelectColorScheme}
               onChangeStep={handleChangeWelcomeStep}
               onMarkStep={handleMarkWelcomeGuideStep}
               onSyncModels={async (payload) => {

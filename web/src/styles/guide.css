@@ -1390,15 +1390,15 @@ body.guide-page {
 
 .gd-step-rail {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
 }
 
 .gd-step-pill {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 12px 13px;
+  gap: 7px;
+  padding: 11px 10px;
   border-radius: 14px;
   border: 1px solid var(--gd-line);
   background: var(--gd-surface);
@@ -2948,7 +2948,7 @@ body.guide-page {
     grid-template-columns: minmax(0, 1fr);
   }
   .gd-step-rail {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   }
   .gd-storage-paths {
     grid-template-columns: minmax(0, 1fr);

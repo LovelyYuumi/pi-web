@@ -26,6 +26,13 @@ import {
   submitProviderLoginInput,
   syncMagpieToPiApi
 } from "../lib/api";
+import {
+  THEME_REGISTRY,
+  resolveActiveTheme,
+  type AppearancePrefs,
+  type ColorSchemePref,
+  type PaletteId
+} from "../lib/appearance";
 import { serverText, uiText } from "../lib/i18n";
 import type {
   WelcomeConnectMethod,
@@ -43,10 +50,13 @@ import {
   GlobeIcon,
   KeyIcon,
   MonitorIcon,
+  MoonIcon,
+  PaletteIcon,
   RefreshIcon,
   SearchIcon,
   SparklesIcon,
-  StarIcon
+  StarIcon,
+  SunIcon
 } from "./Icons";
 import "../styles/welcome-guide.css";
 
@@ -56,6 +66,10 @@ interface WelcomeGuideStageProps {
   availableModels: SafeModelInfo[];
   currentModel?: SafeModelInfo;
   guideState: WelcomeGuideState;
+  appearance: AppearancePrefs;
+  resolvedTheme: "light" | "dark";
+  onSelectPalette: (palette: PaletteId) => void;
+  onSelectColorScheme: (theme: ColorSchemePref) => void;
   onChangeStep: (step: WelcomeWizardStep, method?: WelcomeConnectMethod) => void;
   onMarkStep: (step: WelcomeGuideStepId) => void;
   onSyncModels: (payload?: ModelConfigPayload) => Promise<void> | void;
@@ -67,7 +81,26 @@ interface WelcomeGuideStageProps {
   onNotify: (message: string, level?: "info" | "warning" | "error" | "saved") => void;
 }
 
-const TOTAL_STEPS = 6;
+const TOTAL_STEPS = 7;
+
+const STEP_LABELS: Record<WelcomeWizardStep, string> = {
+  1: "选择外观",
+  2: "连接模型",
+  3: "完成连接",
+  4: "挑选模型",
+  5: "默认偏好",
+  6: "浏览器与桌面",
+  7: "开始使用"
+};
+
+const THEME_FLAVOR_SUBTITLES: Record<PaletteId, string> = {
+  jade: "清雅编室绿 · 双模",
+  blueprint: "冷调工程蓝 · 双模",
+  prism: "深空紫蓝玻璃 · 追光字符矩阵",
+  forge: "曜黑熔金质感 · 炉火微晕网格",
+  aurora: "极夜翡翠冰川 · 动态极光纱幕",
+  sakura: "晨雾瓷白琉璃 · 日光柔光折射"
+};
 
 const QUICK_API_KEY_PRESETS: ReadonlyArray<{ id: string; label: string; placeholder: string }> = [
   { id: "openai", label: "OpenAI", placeholder: "sk-..." },
@@ -117,6 +150,10 @@ export function WelcomeGuideStage({
   hasProject,
   availableModels,
   guideState,
+  appearance,
+  resolvedTheme,
+  onSelectPalette,
+  onSelectColorScheme,
   onChangeStep,
   onMarkStep,
   onSyncModels,
@@ -131,7 +168,20 @@ export function WelcomeGuideStage({
   const method: WelcomeConnectMethod = guideState.connectMethod ?? "magpie";
   const [stepErr, setStepErr] = useState("");
 
-  // Step 2: Magpie minimal 1-action-at-a-time state
+  // Step 1: Active theme & scheme resolution (shares single source of truth with ThemeQuickPopover)
+  const activeAppearance = resolveActiveTheme(appearance, resolvedTheme);
+  const standardThemes = useMemo(() => THEME_REGISTRY.filter((t) => t.tier === "standard"), []);
+  const specialThemes = useMemo(() => THEME_REGISTRY.filter((t) => t.tier === "special"), []);
+  const singleSchemeTheme = activeAppearance.themeDef.schemes.length === 1;
+  const effectiveSchemeMode: "light" | "dark" | "system" = singleSchemeTheme
+    ? activeAppearance.effectiveScheme
+    : appearance.theme === "light"
+      ? "light"
+      : appearance.theme === "dark"
+        ? "dark"
+        : "system";
+
+  // Step 3: Magpie minimal 1-action-at-a-time state
   const [magpieStatus, setMagpieStatus] = useState<MagpieStatusInfo | null>(null);
   const [magpieLoading, setMagpieLoading] = useState(false);
   const [magpieBusy, setMagpieBusy] = useState(false);
@@ -143,7 +193,7 @@ export function WelcomeGuideStage({
   const qoderPrewarmStartedRef = useRef(false);
   const [postLoginAwaitingModels, setPostLoginAwaitingModels] = useState(false);
 
-  // Step 2: OAuth & API Key state
+  // Step 3: OAuth & API Key state
   const [providers, setProviders] = useState<ProviderStatusInfo[]>([]);
   const [selectedKeyProvider, setSelectedKeyProvider] = useState("openai");
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -154,7 +204,7 @@ export function WelcomeGuideStage({
   const [copiedCode, setCopiedCode] = useState(false);
   const flowInputId = useId();
 
-  // Step 3 & 4: Model catalog & preferences
+  // Step 4 & 5: Model catalog & preferences
   const [modelCfg, setModelCfg] = useState<ModelConfigPayload | null>(null);
   const [cfgLoading, setCfgLoading] = useState(false);
   const [cfgSaving, setCfgSaving] = useState(false);
@@ -162,7 +212,7 @@ export function WelcomeGuideStage({
   const [modelSearch, setModelSearch] = useState("");
   const [modelProviderFilter, setModelProviderFilter] = useState("all");
 
-  // Step 5: Optional Browser Control & Computer Use
+  // Step 6: Optional Browser Control & Computer Use
   const [ctrlStatus, setCtrlStatus] = useState<ComputerControlsStatus | null>(null);
   const [ctrlSaving, setCtrlSaving] = useState<"browser" | "desktop" | null>(null);
   const [browserTesting, setBrowserTesting] = useState(false);
@@ -341,25 +391,25 @@ export function WelcomeGuideStage({
   // Load step-specific data on entry
   useEffect(() => {
     setStepErr("");
-    if (step !== 2 || method !== "oauth") {
+    if (step !== 3 || method !== "oauth") {
       setLoginFlow((prev) => (prev && prev.status === "completed" ? null : prev));
     }
-    if (step !== 5) {
+    if (step !== 6) {
       cancelBrowserProbe();
     }
-    if (step === 2) {
+    if (step === 3) {
       if (method === "magpie") {
         void loadMagpie();
       } else if (method === "oauth" || method === "apikey") {
         void loadProvidersList(false);
       }
-    } else if (step === 3 || step === 4) {
+    } else if (step === 4 || step === 5) {
       void loadModelSettings(true);
-    } else if (step === 5) {
+    } else if (step === 6) {
       void loadComputerControls();
     }
     return () => {
-      if (step === 5) cancelBrowserProbe();
+      if (step === 6) cancelBrowserProbe();
     };
   }, [step, method, loadMagpie, loadProvidersList, loadModelSettings, loadComputerControls, cancelBrowserProbe]);
 
@@ -393,7 +443,7 @@ export function WelcomeGuideStage({
 
   // Pre-warm Magpie's Qoder plugin in background as soon as user enters Qoder setup with Magpie running
   useEffect(() => {
-    if (step !== 2 || method !== "magpie") return;
+    if (step !== 3 || method !== "magpie") return;
     if (!magpieStatus?.running) {
       qoderPrewarmStartedRef.current = false;
       return;
@@ -435,7 +485,7 @@ export function WelcomeGuideStage({
   }, [postLoginAwaitingModels]);
 
   useEffect(() => {
-    if (step !== 2 || method !== "magpie") return;
+    if (step !== 3 || method !== "magpie") return;
     if (!magpieInstallRunning && !qoderLoginRunning && !postLoginAwaitingModels) return;
     let disposed = false;
     const poll = () => {
@@ -764,16 +814,20 @@ export function WelcomeGuideStage({
         <header class="wg-top">
           <div class="wg-progress-wrap">
             <span class="wg-step-counter mono">{uiText("第 {0} / {1} 步", step, TOTAL_STEPS)}</span>
-            <div class="wg-progress-track" aria-hidden="true">
+            <div class="wg-progress-track" role="navigation" aria-label={uiText("引导步骤")}>
               {Array.from({ length: TOTAL_STEPS }, (_, idx) => {
                 const n = (idx + 1) as WelcomeWizardStep;
-                const canJump = n <= step || (modelReady && n >= 3);
+                const canJump = n <= step || n <= 2 || (modelReady && n >= 4);
+                const segLabel = `${n}. ${uiText(STEP_LABELS[n])}`;
                 return (
                   <button
                     key={n}
                     type="button"
-                    tabIndex={-1}
+                    tabIndex={canJump ? 0 : -1}
                     disabled={!canJump}
+                    aria-label={segLabel}
+                    aria-current={n === step ? "step" : undefined}
+                    title={segLabel}
                     class={`wg-progress-seg${n < step ? " is-done" : n === step ? " is-active" : ""}`}
                     onClick={() => {
                       if (canJump) onChangeStep(n);
@@ -794,11 +848,170 @@ export function WelcomeGuideStage({
           </div>
         ) : null}
 
-        {/* STEP 1 / 5: Pick how to connect (ONLY 4 clean choice cards) */}
+        {/* STEP 1 / 7: Pick Appearance & Theme (Live instant preview) */}
         {step === 1 ? (
-          <div class="wg-body">
+          <div key="step-1" class="wg-body">
             <div class="wg-hero">
               <h1 class="wg-title">{uiText("欢迎使用 Pi Studio")}</h1>
+              <p class="wg-sub">
+                {uiText("先挑一款顺眼的外观主题，点击即可实时预览整个工作台；随时都能再换。")}
+              </p>
+            </div>
+
+            <div class="wg-theme-panel">
+              <div class="wg-theme-scheme-bar">
+                <div class="wg-theme-group-head">
+                  <span class="wg-theme-group-title">{uiText("明暗模式")}</span>
+                  {activeAppearance.themeDef.schemeOnlyHint ? (
+                    <span class="wg-theme-scheme-note">{uiText(activeAppearance.themeDef.schemeOnlyHint)}</span>
+                  ) : null}
+                </div>
+                <div class="wg-theme-mode-seg" role="group" aria-label={uiText("明暗模式")}>
+                  <button
+                    type="button"
+                    class={`wg-theme-mode-btn${effectiveSchemeMode === "light" ? " is-active" : ""}`}
+                    aria-pressed={effectiveSchemeMode === "light"}
+                    onClick={() => {
+                      onSelectColorScheme("light");
+                      onMarkStep("theme");
+                    }}
+                  >
+                    <SunIcon size={12} />
+                    <span>{uiText("浅色")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class={`wg-theme-mode-btn${effectiveSchemeMode === "dark" ? " is-active" : ""}`}
+                    aria-pressed={effectiveSchemeMode === "dark"}
+                    onClick={() => {
+                      onSelectColorScheme("dark");
+                      onMarkStep("theme");
+                    }}
+                  >
+                    <MoonIcon size={12} />
+                    <span>{uiText("深色")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class={`wg-theme-mode-btn${effectiveSchemeMode === "system" ? " is-active" : ""}`}
+                    aria-pressed={effectiveSchemeMode === "system"}
+                    onClick={() => {
+                      onSelectColorScheme("system");
+                      onMarkStep("theme");
+                    }}
+                  >
+                    <span>{uiText("跟随")}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="wg-theme-section">
+                <div class="wg-theme-group-head">
+                  <span class="wg-theme-group-title">{uiText("标准色板")}</span>
+                  <span class="wg-theme-group-sub">{uiText("清雅耐看 · 支持浅色与深色")}</span>
+                </div>
+                <div class="wg-theme-std-grid">
+                  {standardThemes.map((t) => {
+                    const isSelected = activeAppearance.palette === t.id;
+                    const primarySwatch =
+                      (activeAppearance.effectiveScheme === "light" ? t.swatches.light : t.swatches.dark) ??
+                      t.swatches.dark;
+                    const altSwatch =
+                      (activeAppearance.effectiveScheme === "light" ? t.swatches.dark : t.swatches.light) ??
+                      primarySwatch;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        class={`wg-theme-std-card${isSelected ? " is-active" : ""}`}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          onSelectPalette(t.id);
+                          onMarkStep("theme");
+                        }}
+                      >
+                        <span class="wg-theme-swatch-pair" aria-hidden="true">
+                          <span class="wg-theme-swatch-main" style={{ background: primarySwatch }} />
+                          <span class="wg-theme-swatch-sub" style={{ background: altSwatch }} />
+                        </span>
+                        <span class="wg-theme-std-text">
+                          <strong>{uiText(t.label)}</strong>
+                          <span>{uiText(THEME_FLAVOR_SUBTITLES[t.id])}</span>
+                        </span>
+                        {isSelected ? (
+                          <span class="wg-theme-check" aria-hidden="true">
+                            <CheckIcon size={12} />
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div class="wg-theme-section">
+                <div class="wg-theme-group-head">
+                  <span class="wg-theme-group-title">{uiText("旗舰光学特效")}</span>
+                  <span class="wg-theme-group-sub">{uiText("动态光影背景 · 能量滑块 · 空态热力卡")}</span>
+                </div>
+                <div class="wg-theme-fx-grid">
+                  {specialThemes.map((t) => {
+                    const isSelected = activeAppearance.palette === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        class={`wg-theme-fx-card${isSelected ? " is-active" : ""}`}
+                        data-theme-card={t.id}
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          onSelectPalette(t.id);
+                          onMarkStep("theme");
+                        }}
+                      >
+                        <span class="wg-theme-fx-top">
+                          <span class="wg-theme-fx-head">
+                            <span class={`theme-quick-dot is-special is-${t.id}`} aria-hidden="true" />
+                            <strong class="wg-theme-fx-name">{uiText(t.label)}</strong>
+                          </span>
+                          <span class="wg-theme-fx-right">
+                            {t.badge ? <span class="palette-fx-tag">{uiText(t.badge)}</span> : null}
+                            {isSelected ? (
+                              <span class="wg-theme-fx-check" aria-hidden="true">
+                                <CheckIcon size={12} />
+                              </span>
+                            ) : (
+                              <SparklesIcon size={12} class="wg-theme-fx-spark" />
+                            )}
+                          </span>
+                        </span>
+                        <span class="wg-theme-fx-desc">{uiText(THEME_FLAVOR_SUBTITLES[t.id])}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <footer class="wg-foot">
+              <span class="wg-theme-tip">
+                <PaletteIcon size={13} />
+                <span>{uiText("随时可在左下角主题按钮切换")}</span>
+              </span>
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                onClick={() => onChangeStep(2)}
+              >
+                {uiText("下一步：接入模型 →")}
+              </button>
+            </footer>
+          </div>
+        ) : step === 2 ? (
+          /* STEP 2 / 7: Pick how to connect (3 clean choice cards) */
+          <div key="step-2" class="wg-body">
+            <div class="wg-hero">
+              <h1 class="wg-title">{uiText("接入你的 AI 模型")}</h1>
               <p class="wg-sub">
                 {modelReady
                   ? uiText("已检测到 {0}（共 {1} 个模型）。还要再接入其他来源吗？", readyProviderSummary, effectiveModels.length)
@@ -810,7 +1023,7 @@ export function WelcomeGuideStage({
               <button
                 type="button"
                 class="wg-choice-card"
-                onClick={() => onChangeStep(2, "oauth")}
+                onClick={() => onChangeStep(3, "oauth")}
               >
                 <span class="wg-choice-icon"><KeyIcon size={16} /></span>
                 <span class="wg-choice-text">
@@ -822,7 +1035,7 @@ export function WelcomeGuideStage({
               <button
                 type="button"
                 class="wg-choice-card"
-                onClick={() => onChangeStep(2, "magpie")}
+                onClick={() => onChangeStep(3, "magpie")}
               >
                 <span class="wg-choice-icon"><SparklesIcon size={16} /></span>
                 <span class="wg-choice-text">
@@ -834,7 +1047,7 @@ export function WelcomeGuideStage({
               <button
                 type="button"
                 class="wg-choice-card"
-                onClick={() => onChangeStep(2, "apikey")}
+                onClick={() => onChangeStep(3, "apikey")}
               >
                 <span class="wg-choice-icon"><KeyIcon size={16} /></span>
                 <span class="wg-choice-text">
@@ -844,21 +1057,24 @@ export function WelcomeGuideStage({
               </button>
             </div>
 
-            {modelReady ? (
-              <footer class="wg-foot is-end">
+            <footer class="wg-foot">
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(1)}>
+                {uiText("← 选择外观")}
+              </button>
+              {modelReady ? (
                 <button
                   type="button"
                   class="btn-primary btn-sm"
-                  onClick={() => onChangeStep(3)}
+                  onClick={() => onChangeStep(4)}
                 >
                   {uiText("先用现有模型，继续下一步 →")}
                 </button>
-              </footer>
-            ) : null}
+              ) : null}
+            </footer>
           </div>
-        ) : step === 2 ? (
-          /* STEP 2 / 5: Complete ONLY the chosen connection (1 action at a time!) */
-          <div class="wg-body">
+        ) : step === 3 ? (
+          /* STEP 3 / 7: Complete ONLY the chosen connection (1 action at a time!) */
+          <div key="step-3" class="wg-body">
             {method === "magpie" ? (
               <>
                 <div class="wg-hero">
@@ -1270,22 +1486,22 @@ export function WelcomeGuideStage({
             )}
 
             <footer class="wg-foot">
-              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(1)}>
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(2)}>
                 {uiText("← 换一种方式")}
               </button>
               <button
                 type="button"
                 class="btn-primary btn-sm"
                 disabled={!modelReady}
-                onClick={() => onChangeStep(3)}
+                onClick={() => onChangeStep(4)}
               >
                 {uiText("下一步：挑选模型 →")}
               </button>
             </footer>
           </div>
-        ) : step === 3 ? (
-          /* STEP 3 / 5: Pick favorite models & default model ONLY */
-          <div class="wg-body">
+        ) : step === 4 ? (
+          /* STEP 4 / 7: Pick favorite models & default model ONLY */
+          <div key="step-4" class="wg-body">
             <div class="wg-hero wg-hero-row">
               <div>
                 <h1 class="wg-title">{uiText("挑选常用模型")}</h1>
@@ -1390,17 +1606,17 @@ export function WelcomeGuideStage({
             </div>
 
             <footer class="wg-foot">
-              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(1)}>
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(2)}>
                 {uiText("← 返回连接")}
               </button>
-              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(4)}>
+              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(5)}>
                 {uiText("下一步：默认偏好 →")}
               </button>
             </footer>
           </div>
-        ) : step === 4 ? (
-          /* STEP 4 / 5: Thinking level & Global Context Window ONLY */
-          <div class="wg-body">
+        ) : step === 5 ? (
+          /* STEP 5 / 7: Thinking level & Global Context Window ONLY */
+          <div key="step-5" class="wg-body">
             <div class="wg-hero wg-hero-row">
               <div>
                 <h1 class="wg-title">{uiText("设置默认偏好")}</h1>
@@ -1454,17 +1670,17 @@ export function WelcomeGuideStage({
             </div>
 
             <footer class="wg-foot">
-              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(3)}>
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(4)}>
                 {uiText("← 上一步")}
               </button>
-              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(5)}>
+              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(6)}>
                 {uiText("下一步：浏览器与桌面操控 →")}
               </button>
             </footer>
           </div>
-        ) : step === 5 ? (
-          /* STEP 5 / 6: Optional Browser Control & Computer Use */
-          <div class="wg-body">
+        ) : step === 6 ? (
+          /* STEP 6 / 7: Optional Browser Control & Computer Use */
+          <div key="step-6" class="wg-body">
             <div class="wg-hero">
               <div class="wg-title-row">
                 <h1 class="wg-title">{uiText("浏览器与桌面操控")}</h1>
@@ -1671,10 +1887,10 @@ export function WelcomeGuideStage({
             </div>
 
             <footer class="wg-foot">
-              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(4)}>
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(5)}>
                 {uiText("← 上一步")}
               </button>
-              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(6)}>
+              <button type="button" class="btn-primary btn-sm" onClick={() => onChangeStep(7)}>
                 {ctrlStatus?.browserEnabled || ctrlStatus?.desktopEnabled
                   ? uiText("下一步：准备开始 →")
                   : uiText("暂不开启，继续 →")}
@@ -1682,8 +1898,8 @@ export function WelcomeGuideStage({
             </footer>
           </div>
         ) : (
-          /* STEP 6 / 6: Clean finish + optional Workbench peek / starter prompt */
-          <div class="wg-body">
+          /* STEP 7 / 7: Clean finish + optional Workbench peek / starter prompt */
+          <div key="step-7" class="wg-body">
             <div class="wg-hero">
               <h1 class="wg-title">{uiText("一切就绪")}</h1>
               <p class="wg-sub">
@@ -1730,7 +1946,7 @@ export function WelcomeGuideStage({
             </div>
 
             <footer class="wg-foot">
-              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(5)}>
+              <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(6)}>
                 {uiText("← 上一步")}
               </button>
               <button type="button" class="btn-primary btn-sm" onClick={onComplete}>

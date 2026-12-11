@@ -4,6 +4,20 @@
 
 ## 未发布
 
+## [0.25.2] - 2026-12-11
+
+- **首次使用新手引导升级为 7 步原位轻向导，新增第 1 步「实时主题挑选」**：
+  - [WelcomeGuideStage.tsx](web/src/components/WelcomeGuideStage.tsx) 与 [App.tsx](web/src/App.tsx) 在新手引导首步直接复用 `THEME_REGISTRY` 与 `resolveActiveTheme`，同屏提供「浅色 / 深色 / 跟随」三档切换（单色域特效主题自动显示提示徽标）、2 套双模标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜 / 熔金锻炉 / 极光冰川 / 樱雾琉璃）实时预览与即时持久保存，并标注随时可在左下角主题按钮切换。
+  - [welcome-guide.ts](web/src/lib/welcome-guide.ts) 保持 `localStorage` 存储键 `pi-studio:welcome-guide:v1` 不变（已完成老用户不会重复弹出），支持 1–7 步状态持久化与损坏/越界恢复；[welcome-guide.css](web/src/styles/welcome-guide.css) 新增光学主题磨砂玻璃卡片适配、7 段可访问进度条与轻量化步骤渐入过渡（遵循 `prefers-reduced-motion`）。
+  - 同步更新中英文离线使用指南（[content.ts](web/src/guide/content.ts)、[guide.css](web/src/styles/guide.css) 7 列步骤条）、英文界面文案（[messages.en.ts](web/src/lib/messages.en.ts)）、[PI-INTEGRATION.md](PI-INTEGRATION.md) 及双语 README。
+
+### English
+
+- **Upgraded first-run onboarding to a cohesive 7-step in-place wizard with Step 1 live theme selection**:
+  - `WelcomeGuideStage.tsx` now starts with a live appearance picker powered by `THEME_REGISTRY` and `resolveActiveTheme` — pairing Light / Dark / System switching (with single-scheme badges) alongside 2 standard dual-mode palettes (Jade, Blueprint) and 4 flagship optical FX themes (Obsidian Prism, Molten Forge, Glacial Aurora, Sakura Glass) for instant whole-workbench preview.
+  - Preserved `pi-studio:welcome-guide:v1` storage compatibility so completed users are never re-prompted; added Layer-2 frosted glass card styling under optical FX themes, accessible 7-segment progress navigation, and subtle `prefers-reduced-motion`-aware step transitions.
+  - Synchronized bilingual User Guide content & 7-column step rail (`guide/content.ts`, `guide.css`), English UI strings (`messages.en.ts`), `PI-INTEGRATION.md`, and READMEs.
+
 ## [0.25.1] - 2026-12-11
 
 - **修复临时探测子进程偶发遗留 `models-store.json.lock` 导致后续会话启动 `get_state` 超时 30 秒的竞态**：[image-generation.ts](src/pi/image-generation.ts) 的生图目录探测与 [third-party-agents.ts](src/pi/third-party-agents.ts) 的代理连接探测启动临时 `pi --mode rpc` 时显式传入 `--offline`（并在 [agent-setup.js](extensions/agent-setup.js) 仅对目标 Provider 显式 `allowNetwork: true` 且完整 `await` 释放锁后再退出），避免 Pi 后台异步 `modelRuntime.refresh()` 与 `ctx.shutdown()` 并发退出遗留锁文件。

@@ -22,17 +22,20 @@ function makeMemoryStorage() {
 }
 
 describe("welcome-guide persistence & reset", () => {
-  it("tracks 6-step wizard state, chosen connect method, completion, and reset cleanly", () => {
+  it("tracks 7-step wizard state, theme choice, connect method, completion, and reset cleanly", () => {
     const store = makeMemoryStorage();
 
     expect(readWelcomeGuideState(store)).toEqual({ completed: false, activeStep: 1, steps: {} });
 
-    const s1 = setWelcomeGuideActiveStep(2, "magpie", store);
-    expect(s1.activeStep).toBe(2);
+    const s0 = markWelcomeGuideStep("theme", store);
+    expect(s0.steps.theme).toBe(true);
+
+    const s1 = setWelcomeGuideActiveStep(3, "magpie", store);
+    expect(s1.activeStep).toBe(3);
     expect(s1.connectMethod).toBe("magpie");
 
-    const s2 = setWelcomeGuideActiveStep(6, undefined, store);
-    expect(s2.activeStep).toBe(6);
+    const s2 = setWelcomeGuideActiveStep(7, undefined, store);
+    expect(s2.activeStep).toBe(7);
     expect(s2.connectMethod).toBe("magpie");
 
     const s3 = markWelcomeGuideStep("workbench", store);
@@ -42,9 +45,9 @@ describe("welcome-guide persistence & reset", () => {
     expect(done.completed).toBe(true);
     expect(readWelcomeGuideState(store)).toEqual({
       completed: true,
-      activeStep: 6,
+      activeStep: 7,
       connectMethod: "magpie",
-      steps: { workbench: true }
+      steps: { theme: true, workbench: true }
     });
 
     const reset = resetWelcomeGuide(store);
@@ -53,9 +56,12 @@ describe("welcome-guide persistence & reset", () => {
     expect(readWelcomeGuideState(store)).toEqual({ completed: false, activeStep: 1, steps: {} });
   });
 
-  it("recovers safely from corrupted storage entries", () => {
+  it("recovers safely from corrupted or out-of-range storage entries", () => {
     const store = makeMemoryStorage();
     store.setItem(WELCOME_GUIDE_STORAGE_KEY, "{not valid json");
+    expect(readWelcomeGuideState(store)).toEqual({ completed: false, activeStep: 1, steps: {} });
+
+    store.setItem(WELCOME_GUIDE_STORAGE_KEY, JSON.stringify({ completed: false, activeStep: 99 }));
     expect(readWelcomeGuideState(store)).toEqual({ completed: false, activeStep: 1, steps: {} });
   });
 });

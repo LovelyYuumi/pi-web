@@ -27,7 +27,8 @@ try {
     TMPDIR: temp, TMP: temp, TEMP: temp,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "empty-gitconfig"),
     PI_CODING_AGENT_DIR: path.join(root, "agent"), PI_WEB_STATE_DIR: path.join(root, "state"),
-    // Do not force PI_OFFLINE: the Qoder fixture exercises catalog refresh via a fake CLI.
+    // Keep Pi's catalog available during the Qoder setup test; that test isolates
+    // native Pi startup from pi.dev separately before opening Studio sessions.
     PI_SKIP_VERSION_CHECK: "1", NO_COLOR: "1"
   });
 

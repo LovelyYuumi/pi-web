@@ -4,7 +4,7 @@
 
 ## 未发布
 
-## [0.24.2] - 2026-12-11
+## [0.24.3] - 2026-12-11
 
 - **会话权限默认更稳妥**：没有有效全局偏好或已保存分支权限时，Pi Studio 会话默认「敏感确认」。修改全局默认只同步仍继承默认值的空白草稿；会话中手选的档位不受影响。使用 ACP 工具需将会话设为「完全放行」，ACP 仍按自身设置审批，不会自动开启确认放行。
 - **审阅与回退更明确**：切换会话或刷新后保留仍可核对的历史轮次 Diff。撤销前确认文件范围，轮次已变化则拒绝复用确认；执行后分别报告成功、跳过和冲突。联合回退绑定原会话，失败时报告恢复结果；恢复的提问会追加，不会覆盖未发送草稿。
@@ -23,6 +23,11 @@
 - **Scheduled catch-up**: A full concurrency pool no longer consumes a pending Run once catch-up. When capacity returns, the scheduler rechecks the original time window and deduplicates the run.
 - **Windows shutdown cleanup**: Wait for the Pi process that generates session titles to exit so it no longer holds the workspace directory open.
 - **Release verification**: Added concurrent-session regressions, Chromium workbench smoke, checksum-pinned real Pi integration and a smoke test of the exact release tarball.
+
+## [0.24.2] - 2026-12-11
+
+- 此标签的发版检查未通过，没有发布安装包；用户可见变更并入 `v0.24.3`。
+- This tag did not pass release verification. No package was published; its changes are included in `v0.24.3`.
 
 ## [0.24.1] - 2026-12-11
 

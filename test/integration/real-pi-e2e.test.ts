@@ -175,6 +175,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(mockSessions().at(-1)).toEqual([]);
   // The synthetic launchers only exist to verify ACP forwarding. They do not speak MCP;
   // do not leave them in the native Pi config for the later Studio/image sessions.
+  await rpc.shutdown();
   fs.rmSync(mcpFile);
 
   trace("web tool toggles verified");
@@ -188,6 +189,8 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(selected.status).toBe(200);
 
   trace("image settings done");
+  // Keep Studio (and the fake Qoder adapter) online, but disable pi.dev startup requests in Pi itself.
+  vi.stubEnv("PI_OFFLINE", "1");
   const approvalChat = await server.runtimes.createDraftSession(projectId);
   trace("approval draft created");
   await expect(approvalChat.setModel("qoder-acp", "test-selected")).rejects.toThrow("不支持 Pi 工具拦截守卫");

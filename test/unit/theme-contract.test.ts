@@ -93,16 +93,18 @@ const REQUIRED_LAYER2_SURFACE_TOKENS = [
 ] as const;
 
 function extractCssBlockBody(css: string, selectorMarker: string): string {
-  const idx = css.indexOf(selectorMarker);
+  const normalizedCss = css.replace(/\r\n/g, "\n");
+  const normalizedMarker = selectorMarker.replace(/\r\n/g, "\n");
+  const idx = normalizedCss.indexOf(normalizedMarker);
   if (idx < 0) return "";
-  const openBrace = css.indexOf("{", idx);
+  const openBrace = normalizedCss.indexOf("{", idx);
   if (openBrace < 0) return "";
   let depth = 0;
-  for (let i = openBrace; i < css.length; i++) {
-    if (css[i] === "{") depth++;
-    else if (css[i] === "}") {
+  for (let i = openBrace; i < normalizedCss.length; i++) {
+    if (normalizedCss[i] === "{") depth++;
+    else if (normalizedCss[i] === "}") {
       depth--;
-      if (depth === 0) return css.slice(openBrace + 1, i);
+      if (depth === 0) return normalizedCss.slice(openBrace + 1, i);
     }
   }
   return "";
@@ -373,6 +375,15 @@ describe("theme architecture contract guards", () => {
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
+
+    // Verify CRLF checkouts (e.g. Windows runners) still match multi-line selectors reliably
+    const crlfFxCss = fxCss.replace(/\r?\n/g, "\r\n");
+    expect(
+      extractCssBlockBody(
+        crlfFxCss,
+        'html[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="4"],\nhtml[data-visual-mode="sakura"] .nebula-slider-badge[data-tier="5"]'
+      )
+    ).toContain("linear-gradient(");
 
     // theme-init.js normalizes retired separate-slot palettes ("amber"/"iris") before falling back to global palette
     expect(THEME_INIT_JS).toContain('if (raw === "amber" || raw === "iris") return "jade";');

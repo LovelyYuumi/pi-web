@@ -106,8 +106,11 @@ export class ImageGenerationManager {
     let catalog: Catalog | undefined;
     try {
       const codexCli = await resolveCodexCliAsync();
+      // Pass --offline so Pi's fire-and-forget RPC background modelRuntime.refresh() does not race
+      // with ctx.shutdown() -> process.exit(0) and orphan models-store.json.lock (the probe already
+      // queries native image models with allowRefresh: false and probes local CLIs directly).
       const success = await runSetupProcess(this.piBin, [
-        "--mode", "rpc", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
+        "--mode", "rpc", "--offline", "--agent-dir", this.agentDir, "--no-session", "--no-mcp", "--extension", imageGenerationExtension
       ], cwd, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), {
         env: {
           PI_STUDIO_IMAGE_CATALOG: "1",

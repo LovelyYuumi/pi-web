@@ -449,8 +449,11 @@ export class ThirdPartyAgentManager {
     const worker = fileURLToPath(new URL("../../extensions/agent-setup.js", import.meta.url));
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(action === "login" ? 5 * 60_000 : 35_000)]);
     let result: CheckResult = { status: "failed" };
+    // Pass --offline and --no-mcp so Pi's fire-and-forget background modelRuntime.refresh()
+    // cannot race with ctx.shutdown() -> process.exit(0) and orphan models-store.json.lock;
+    // agent-setup.js explicitly runs its own awaited single-provider refresh with allowNetwork: true.
     const exited = await runSetupProcess(this.options.piBin, [
-      "--agent-dir", this.agentDir, "--mode", "rpc", "--no-session", "--extension", worker
+      "--agent-dir", this.agentDir, "--mode", "rpc", "--offline", "--no-session", "--no-mcp", "--extension", worker
     ], this.agentDir, deadline, {
       env: { PI_STUDIO_SETUP_PROVIDER: managedAcpProviders[id], PI_STUDIO_SETUP_ACTION: action },
       onResultLine: (line) => {

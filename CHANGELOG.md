@@ -4,6 +4,16 @@
 
 ## 未发布
 
+## [0.25.1] - 2026-12-11
+
+- **修复临时探测子进程偶发遗留 `models-store.json.lock` 导致后续会话启动 `get_state` 超时 30 秒的竞态**：[image-generation.ts](src/pi/image-generation.ts) 的生图目录探测与 [third-party-agents.ts](src/pi/third-party-agents.ts) 的代理连接探测启动临时 `pi --mode rpc` 时显式传入 `--offline`（并在 [agent-setup.js](extensions/agent-setup.js) 仅对目标 Provider 显式 `allowNetwork: true` 且完整 `await` 释放锁后再退出），避免 Pi 后台异步 `modelRuntime.refresh()` 与 `ctx.shutdown()` 并发退出遗留锁文件。
+- **修复 Windows CRLF 环境下主题契约测试误报**：[theme-contract.test.ts](test/unit/theme-contract.test.ts) 的 `extractCssBlockBody` 统一规范化 `\r\n` 为 `\n`，修复 Windows 检出换行符导致多行选择器匹配失败的问题。
+
+### English
+
+- **Fixed orphaned `models-store.json.lock` race causing subsequent Pi RPC session startup (`get_state`) to stall for 30s**: Pass `--offline` (and `--no-mcp`) to throwaway `pi --mode rpc` probes in `image-generation.ts` and `third-party-agents.ts` (while `agent-setup.js` runs its own awaited single-provider refresh with `allowNetwork: true`) so Pi's fire-and-forget background `modelRuntime.refresh()` cannot race with `ctx.shutdown()` / `process.exit(0)`.
+- **Fixed Windows CRLF line-ending failure in `theme-contract.test.ts`**: Normalize `\r\n` to `\n` in `extractCssBlockBody` so multi-line CSS selector contract assertions pass consistently on Windows checkouts.
+
 ## [0.25.0] - 2026-12-11
 
 - **修复切换会话返回工作台文件标签时偶发一直卡在「正在读取文件内容…」的竞态**：[WorkbenchPane.tsx](web/src/components/WorkbenchPane.tsx) 中后台静默刷新 `refreshFileTab` 递增 `tabRefreshSeqRef` 覆盖 `openFileTab` 时不再遗留 `loadingTab[tabId]=true`（同步修复 `openDiffTab` 与跨项目切换时 `rehydratedTabsRef` 清理及已加载预览不再被加载占位遮挡）。

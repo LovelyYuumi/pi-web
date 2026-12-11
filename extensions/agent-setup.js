@@ -55,7 +55,7 @@ export default function agentSetup(pi) {
         result = { status: "sign_in_required" };
         return;
       }
-      await runtime.refresh({ providers: [providerId], signal });
+      await runtime.refresh({ providers: [providerId], signal, allowNetwork: true });
       const models = (await runtime.getAvailable(providerId, { signal })).map(({ id, name }) => ({ id, name }));
       result = { status: "ready", models };
     } catch {

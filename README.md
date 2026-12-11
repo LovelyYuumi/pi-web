@@ -95,7 +95,7 @@ piw
 
 - **连接**：服务只监听 `127.0.0.1`，校验请求来源并通过一次性链接配对。它不是供公网访问的服务器，也不是多用户托管平台。
 - **数据**：Pi 继续管理原生会话与配置。默认 Pi 配置在 `~/.pi/agent`，Pi Studio 的本地服务状态在 `~/.pi/studio`。实际位置取决于你选用的配置和目录参数。
-- **执行**：文件工作台按项目目录管理访问，也支持显式打开符合条件的外部文件。Agent、扩展和 Shell 按实际进程权限运行；Worktree、只读规划和工具审批不等同于操作系统隔离。
+- **执行**：没有已保存的权限选择时，Studio 默认「敏感确认」。ACP 要求当前会话设为「完全放行」，并继续按自己的配置审批。文件工作台按项目目录管理访问，Agent、扩展和 Shell 按实际进程权限运行；Worktree 和工具审批不是系统沙箱。
 - **网络**：本地运行不等于离线推理。模型、账号登录、配额、安装和网页工具可能连接各自的服务。`--offline` 会传给 Pi 并关闭 Pi Studio 的部分联网功能，不是网络防火墙。
 
 [数据位置、网络请求和授权边界](PI-INTEGRATION.md#本机数据权限与网络边界)
@@ -121,7 +121,7 @@ npm run build
 npm test
 ```
 
-完整测试需要在 `PATH` 中提供 Pi CLI；真实 Pi 端到端用例以 **1.9.0** 对接本地模拟 Provider。没有 Pi 时，可运行 CI 与发布流程共用的测试集合：`npx vitest run --exclude test/integration/real-pi-e2e.test.ts`。CI 还在 macOS、Linux、Windows 上分别覆盖 Node 20 和 22，另有浏览器和部分桌面能力检查，不代表所有供应商或桌面环境都经过实测。
+完整测试需要在 `PATH` 中提供 Pi CLI；没有 Pi 时，运行 `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`。构建后可用 `node scripts/test-real-pi.mjs` 校验并试跑官方基线 Pi（本地模拟 Provider），用 `node test/browser/workspace-smoke.mjs` 验证真实 Chromium/Chrome 的工作台流程。发版会额外隔离试装并验证同一个 `.tgz`，通过后才发布。CI 的 macOS、Linux、Windows 与 Node 20/22 矩阵并不等于所有供应商、浏览器或桌面环境的实机验收。
 
 [架构说明](ARCHITECTURE.md) · [Pi 集成与扩展清单](PI-INTEGRATION.md) · [更新日志](CHANGELOG.md) · [项目来源与发行包校验](docs/PROJECT-ORIGIN.md)
 

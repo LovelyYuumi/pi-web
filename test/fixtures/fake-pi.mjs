@@ -960,6 +960,12 @@ async function handleCommand(cmd) {
       });
     case "get_messages":
       return ok({ messages });
+    case "get_entries": {
+      const entries = sessionFile && fs.existsSync(sessionFile)
+        ? fs.readFileSync(sessionFile, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(entry => entry.type !== "session")
+        : [];
+      return ok({ entries, leafId });
+    }
     case "get_session_stats":
       return ok({
         sessionFile,

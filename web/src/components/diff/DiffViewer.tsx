@@ -171,7 +171,7 @@ export const DiffViewer = memo(function DiffViewer({
   oldLine?: number;
   review: DiffCommentsState;
   verify: (notes: ReviewComment[]) => Promise<Map<string, "changed" | "unavailable">>;
-  onAdd?: (message: string) => void;
+  onAdd?: (message: string, onApplied?: () => void) => void;
   note?: string;
   emptyMessage?: string;
   onLoadContextSlice?: (startLine: number, endLine: number) => Promise<string[] | null>;

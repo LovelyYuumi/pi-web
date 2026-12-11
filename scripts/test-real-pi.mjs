@@ -1,0 +1,57 @@
+// Run after npm run build: node scripts/test-real-pi.mjs
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repo = fileURLToPath(new URL("../", import.meta.url));
+const root = await mkdtemp(path.join(tmpdir(), "pi-studio-real-pi-"));
+const home = path.join(root, "home");
+const temp = path.join(root, "tmp");
+
+try {
+  await Promise.all([mkdir(home), mkdir(temp)]);
+  const keep = /^(path|systemroot|windir|comspec|pathext|programfiles(?:\(x86\))?|programw6432|systemdrive|lang|lc_ctype)$/i;
+  const system = Object.fromEntries(Object.entries(process.env).filter(([name]) => keep.test(name)));
+  const pathKey = Object.keys(system).find(name => name.toLowerCase() === "path") ?? "PATH";
+  system[pathKey] = [path.dirname(process.execPath), system[pathKey]].filter(Boolean).join(path.delimiter);
+  // The managed installer also runs pi --version. Isolate it before downloading or probing Pi.
+  for (const name of Object.keys(process.env)) delete process.env[name];
+  Object.assign(process.env, system, {
+    HOME: home, USERPROFILE: home,
+    APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: path.join(home, "config"), XDG_DATA_HOME: path.join(home, "data"),
+    XDG_CACHE_HOME: path.join(home, "cache"), XDG_STATE_HOME: path.join(home, "state"),
+    TMPDIR: temp, TMP: temp, TEMP: temp,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(home, "empty-gitconfig"),
+    PI_CODING_AGENT_DIR: path.join(root, "agent"), PI_WEB_STATE_DIR: path.join(root, "state"),
+    // Do not force PI_OFFLINE: the Qoder fixture exercises catalog refresh via a fake CLI.
+    PI_SKIP_VERSION_CHECK: "1", NO_COLOR: "1"
+  });
+
+  const { installManagedPiBinary, MANAGED_PI_VERSION } = await import("../dist/pi/install.js");
+  const { REFERENCE_PI_VERSION } = await import("../dist/pi/discovery.js");
+  assert.equal(MANAGED_PI_VERSION, REFERENCE_PI_VERSION, "Managed and reference Pi baselines disagree");
+  // A fresh state dir forces the managed installer's official download and archive digest check.
+  const pi = await installManagedPiBinary(process.env.PI_WEB_STATE_DIR);
+  assert.equal(pi.version, MANAGED_PI_VERSION, "Official Pi executable version differs from the pin");
+  console.log(`Verified official Pi ${pi.version} (${process.platform}-${process.arch})`);
+
+  const test = spawnSync(process.execPath, [path.join(repo, "node_modules/vitest/vitest.mjs"), "run",
+    "test/integration/real-pi-e2e.test.ts"], {
+    cwd: repo,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      PI_WEB_PI_BIN: pi.path,
+      // The E2E suite also invokes `pi` directly for CLI and RPC tests.
+      [pathKey]: `${path.dirname(pi.path)}${path.delimiter}${process.env[pathKey]}`
+    }
+  });
+  if (test.error) throw test.error;
+  if (test.status !== 0) process.exitCode = test.status ?? 1;
+} finally {
+  await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
+}

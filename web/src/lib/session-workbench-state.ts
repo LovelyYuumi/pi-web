@@ -1,4 +1,23 @@
+import type { Turn } from "@shared/types";
 import type { WorkbenchTab } from "../components/WorkbenchPane";
+
+export interface HistoricalTurnTarget {
+  turnId: string;
+  userEntryId?: string;
+  assistantLeafEntryId?: string;
+}
+
+export function captureHistoricalTurn(turn: Turn): HistoricalTurnTarget {
+  return { turnId: turn.id, userEntryId: turn.userEntryId, assistantLeafEntryId: turn.assistantLeafEntryId };
+}
+
+export function resolveHistoricalTurn(turns: readonly Turn[], target: HistoricalTurnTarget): Turn | undefined {
+  // A turn ID is a route, not an identity. Never infer a missing native entry from that route.
+  if (typeof target.userEntryId !== "string" || !target.userEntryId) return undefined;
+  const turn = turns.find((turn) => turn.id === target.turnId);
+  return turn?.userEntryId === target.userEntryId && turn.assistantLeafEntryId === target.assistantLeafEntryId
+    ? turn : undefined;
+}
 
 export type WorkbenchChangesScope = "session" | "git" | "compare" | "log";
 
@@ -8,6 +27,8 @@ export interface SessionWorkbenchTabState {
   mdSourceMode: Record<string, boolean>;
   htmlSourceMode: Record<string, boolean>;
   changesScope?: WorkbenchChangesScope;
+  reviewTurn?: HistoricalTurnTarget | null;
+  /** Legacy saved state: a route without a native identity cannot be reopened. */
   reviewTurnId?: string | null;
   selectedReviewPath?: string;
   treeScope?: "all" | "changed";
@@ -129,31 +150,25 @@ export function getSessionWorkbenchTabs(key: string): SessionWorkbenchTabState |
   if (!entry?.tabs || !Array.isArray(entry.tabs.tabs) || entry.tabs.tabs.length === 0) return undefined;
   stateMap.delete(key);
   stateMap.set(key, entry);
-  return {
-    ...entry.tabs,
-    tabs: entry.tabs.tabs.map((t) => ({ ...t })),
-    mdSourceMode: { ...entry.tabs.mdSourceMode },
-    htmlSourceMode: { ...entry.tabs.htmlSourceMode }
-  };
+  const { reviewTurnId, reviewTurn = reviewTurnId ? { turnId: reviewTurnId } : null, ...tabs } = entry.tabs;
+  return { ...copyTabState(tabs), reviewTurn: reviewTurn && { ...reviewTurn } };
 }
 
 export function saveSessionWorkbenchTabs(key: string, tabsState: SessionWorkbenchTabState): void {
   if (!key || tabsState.tabs.length === 0) return;
   hydrateFromSessionStorage();
   const prev = stateMap.get(key) ?? {};
-  touch(key, {
-    ...prev,
-    tabs: {
-      tabs: tabsState.tabs.map((t) => ({ ...t })),
-      activeTabId: tabsState.activeTabId,
-      mdSourceMode: { ...tabsState.mdSourceMode },
-      htmlSourceMode: { ...tabsState.htmlSourceMode },
-      ...(tabsState.changesScope ? { changesScope: tabsState.changesScope } : {}),
-      ...(tabsState.reviewTurnId !== undefined ? { reviewTurnId: tabsState.reviewTurnId } : {}),
-      ...(tabsState.selectedReviewPath !== undefined ? { selectedReviewPath: tabsState.selectedReviewPath } : {}),
-      ...(tabsState.treeScope ? { treeScope: tabsState.treeScope } : {})
-    }
-  });
+  touch(key, { ...prev, tabs: copyTabState(tabsState) });
+}
+
+function copyTabState(state: SessionWorkbenchTabState): SessionWorkbenchTabState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) => t.turnDiff ? { ...t, turnDiff: { ...t.turnDiff } } : { ...t }),
+    mdSourceMode: { ...state.mdSourceMode },
+    htmlSourceMode: { ...state.htmlSourceMode },
+    ...(state.reviewTurn ? { reviewTurn: { ...state.reviewTurn } } : {})
+  };
 }
 
 export function clearSessionWorkbenchState(): void {

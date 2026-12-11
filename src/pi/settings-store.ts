@@ -76,13 +76,19 @@ export function getPiDefaultPermissionPath(agentDirOverride?: string): string {
   return join(resolveAgentDir(agentDirOverride), "pi-studio", "permissions.json");
 }
 
-export function readDefaultPermissionMode(agentDirOverride?: string): SessionPermissionMode {
+export const STUDIO_DEFAULT_PERMISSION_MODE: SessionPermissionMode = "ask-risky";
+
+export function readConfiguredDefaultPermissionMode(agentDirOverride?: string): SessionPermissionMode | undefined {
   const data = readJsonObject(getPiDefaultPermissionPath(agentDirOverride));
   const raw = typeof data.defaultMode === "string" ? data.defaultMode.trim() : "";
   if (raw === "read-only" || raw === "ask-risky" || raw === "standard") {
     return raw;
   }
-  return "standard";
+  return undefined;
+}
+
+export function readDefaultPermissionMode(agentDirOverride?: string): SessionPermissionMode {
+  return readConfiguredDefaultPermissionMode(agentDirOverride) ?? STUDIO_DEFAULT_PERMISSION_MODE;
 }
 
 export function writeDefaultPermissionMode(

@@ -6,11 +6,14 @@ import {
   deriveSessionFileChanges,
   executeTurnFileRevert,
   fileTypeTag,
+  formatTurnFileRevertResult,
   getTurnDisplayFileChanges,
   splitDisplayPath,
   summarizeChangeTotals,
   turnFileStatusBadge
 } from "../lib/turn-file-ui";
+import { TurnFileRevertBadge } from "./TurnFileRevertBadge";
+import { SingleFileRevertConfirmation } from "./SingleFileRevertConfirmation";
 import { GENERATED_IMAGE_DIRECTORY } from "@shared/generated-images";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { toolPath, workspaceFile } from "@shared/workspace-path";
@@ -26,6 +29,7 @@ import type {
   SubagentRunDetail,
   TurnFileChangeSummary,
   TurnFileDiffResponse,
+  TurnRevertResponse,
   WorkspaceFilePreview,
   WorkspaceTreeEntry
 } from "@shared/types";
@@ -63,10 +67,13 @@ import { SafeMarkdown } from "../lib/markdown";
 import { renderSyntaxLine } from "../lib/syntax";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import {
+  captureHistoricalTurn,
   getSessionWorkbenchTabs,
   migrateSessionWorkbenchState,
+  resolveHistoricalTurn,
   resolveSessionWorkbenchKey,
-  saveSessionWorkbenchTabs
+  saveSessionWorkbenchTabs,
+  type HistoricalTurnTarget
 } from "../lib/session-workbench-state";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
 import { ActionMenu } from "./ActionMenu";
@@ -111,9 +118,8 @@ import {
   UsersIcon
 } from "./Icons";
 
-export interface TurnDiffTabTarget {
+export interface TurnDiffTabTarget extends HistoricalTurnTarget {
   sessionKey: string;
-  turnId: string;
   rawPath: string;
   folderId?: string;
   relPath?: string;
@@ -125,7 +131,7 @@ export type WorkbenchOpenRequest =
   | { type: "external-file"; absPath: string; line?: number; seq: number }
   | { type: "subagent"; runId: string; role: string; task: string; seq: number }
   | ({ type: "turn-diff"; projectId: string; seq: number } & TurnDiffTabTarget)
-  | { type: "review"; projectId: string; sessionKey: string; scope: "turn" | "session"; turnId?: string; focusPath?: string; seq: number }
+  | { type: "review"; projectId: string; sessionKey: string; turnTarget: HistoricalTurnTarget | null; focusPath?: string; seq: number }
   | { type: "page"; url: string; label: string; seq: number }
   | { type: "overview" | "terminal" | "changes" | "files"; seq: number };
 
@@ -142,6 +148,12 @@ export interface WorkbenchTab {
   turnDiff?: TurnDiffTabTarget;
   line?: number;
   url?: string;
+}
+
+const UNVERIFIED_TURN = "无法确认此历史轮次，请从当前分支重新打开审查。";
+
+function isCurrentTurnDiffTarget(snapshot: SessionSnapshot, target: TurnDiffTabTarget): boolean {
+  return target.sessionKey === snapshot.sessionKey && Boolean(resolveHistoricalTurn(snapshot.turns, target));
 }
 
 type FileTabTarget =
@@ -180,7 +192,7 @@ interface WorkbenchPaneProps {
   onTerminalSlotRectChange: (rect: { left: number; top: number; width: number; height: number } | null) => void;
   onManageProject?: (project: RegisteredProject) => void;
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
-  onAddToChat?: (referenceText: string) => void;
+  onAddToChat?: (referenceText: string, onApplied?: () => void) => void;
   onRunReview?: (command: string) => void;
   reviewDisabled?: boolean;
   maximized?: boolean;
@@ -582,6 +594,8 @@ export function WorkbenchPane({
   onActiveTabChange,
   onPreviewImages
 }: WorkbenchPaneProps) {
+  const latestSnapshot = useRef(snapshot);
+  latestSnapshot.current = snapshot;
   const review = useDiffComments(snapshot.sessionKey);
   const verifyComments = async (notes: ReviewComment[]) => {
     const result = new Map<string, "changed" | "unavailable">();
@@ -636,6 +650,7 @@ export function WorkbenchPane({
     migrateSessionWorkbenchState(prevSessionWbKeyRef.current, sessionWbKey);
     prevSessionWbKeyRef.current = sessionWbKey;
   }
+  // The parent keys this pane by sessionKey; each mount restores that session's view.
   const initialSavedRef = useRef<ReturnType<typeof getSessionWorkbenchTabs> | null>(null);
   if (initialSavedRef.current === null) {
     initialSavedRef.current = getSessionWorkbenchTabs(sessionWbKey);
@@ -885,6 +900,11 @@ export function WorkbenchPane({
     action: "refresh" | "cancel" | "close";
   } | null>(null);
   const [revertingTabId, setRevertingTabId] = useState("");
+  const [pendingFileRevert, setPendingFileRevert] = useState<{
+    key: string;
+    path: string;
+    run: () => Promise<void>;
+  } | null>(null);
   const [copiedId, setCopiedId] = useState("");
   const latestImage = snapshot.turns.at(-1)?.generatedImages?.at(-1);
   const lastTreeImage = useRef(latestImage);
@@ -913,7 +933,8 @@ export function WorkbenchPane({
   const [gitWorkstationFolderId, setGitWorkstationFolderId] = useState<string>("");
   const [compareRequest, setCompareRequest] = useState<{ baseRef: string; targetRef: string; seq: number } | null>(null);
   const [gitSubViewRevision, setGitSubViewRevision] = useState(0);
-  const [reviewTurnId, setReviewTurnId] = useState<string | null>(() => initialSaved?.reviewTurnId ?? null);
+  const [reviewTurn, setReviewTurn] = useState<HistoricalTurnTarget | null>(() => initialSaved?.reviewTurn ?? null);
+  const historicalReviewTurn = reviewTurn ? resolveHistoricalTurn(snapshot.turns, reviewTurn) : undefined;
   const [reviewFilesOpen, setReviewFilesOpen] = useState(false);
   const [reviewFileFilter, setReviewFileFilter] = useState("");
   const reviewFilesId = useId();
@@ -922,7 +943,7 @@ export function WorkbenchPane({
   const reviewFilesSearch = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setReviewFilesOpen(false);
-  }, [visible, snapshot.sessionKey, changesScope, reviewTurnId]);
+  }, [visible, snapshot.sessionKey, changesScope, reviewTurn]);
   useEffect(() => {
     if (reviewFilesOpen) reviewFilesSearch.current?.focus({ preventScroll: true });
     else setReviewFileFilter("");
@@ -938,16 +959,25 @@ export function WorkbenchPane({
   const [reviewError, setReviewError] = useState("");
   const [reviewExternalBlocked, setReviewExternalBlocked] = useState(false);
   const [reviewReverting, setReviewReverting] = useState(false);
+  const [fileRevertResult, setFileRevertResult] = useState<{ key: string; result: TurnRevertResponse } | null>(null);
+  const renderRevertNotice = (key: string) => {
+    if (fileRevertResult?.key !== key) return null;
+    const { result } = fileRevertResult;
+    if (result.revertedPaths.length > 0) return null;
+    return <div class="turn-error-box" style={{ margin: "8px 12px", overflowWrap: "anywhere" }}>
+      {formatTurnFileRevertResult(result).message}
+      {result.conflicts.length > 0 ? ` ${uiText("请先检查当前文件，再决定如何处理。")}` : null}
+    </div>;
+  };
   const reviewFetchSeqRef = useRef(0);
   const tabRefreshSeqRef = useRef<Record<string, number>>({});
 
   const reviewList = useMemo<Array<TurnFileChangeSummary & { latestTurnId?: string; turnCount?: number }>>(() => {
-    if (reviewTurnId) {
-      const turn = snapshot.turns.find((t) => t.id === reviewTurnId);
-      return turn ? getTurnDisplayFileChanges(turn, snapshot.cwd, project?.folders) : [];
+    if (reviewTurn) {
+      return historicalReviewTurn ? getTurnDisplayFileChanges(historicalReviewTurn, snapshot.cwd, project?.folders) : [];
     }
     return sessionChanges;
-  }, [reviewTurnId, snapshot.turns, snapshot.cwd, project?.folders, sessionChanges]);
+  }, [reviewTurn, historicalReviewTurn, snapshot.cwd, project?.folders, sessionChanges]);
 
   const filteredReviewFiles = useMemo(() => {
     const query = reviewFileFilter.trim().toLowerCase();
@@ -961,31 +991,20 @@ export function WorkbenchPane({
   }, [reviewList, selectedReviewPath]);
 
   const selectedReviewItem = selectedReviewIdx >= 0 ? reviewList[selectedReviewIdx]! : null;
-  const selectedReviewKey = selectedReviewItem
-    ? (selectedReviewItem.folderId && selectedReviewItem.relPath
-        ? `${selectedReviewItem.folderId}:${selectedReviewItem.relPath}`
-        : selectedReviewItem.path)
-    : "";
+  const latestReviewFileTurn = selectedReviewItem?.latestTurnId
+    ? snapshot.turns.find(turn => turn.id === selectedReviewItem.latestTurnId) : undefined;
   const currentReviewKey = selectedReviewItem
-    ? `${snapshot.sessionKey}::${reviewTurnId || "session"}::${selectedReviewKey}`
+    ? JSON.stringify([snapshot.sessionKey, reviewTurn, selectedReviewItem.path, selectedReviewItem.folderId,
+        selectedReviewItem.relPath, latestReviewFileTurn && [captureHistoricalTurn(latestReviewFileTurn), latestReviewFileTurn.startedAt]])
     : "";
   const currentReviewKeyRef = useRef(currentReviewKey);
   currentReviewKeyRef.current = currentReviewKey;
   const activeReviewDiff = reviewDiffEntry && reviewDiffEntry.key === currentReviewKey ? reviewDiffEntry.diff : null;
+  const reviewTargetTurnId = reviewTurn?.turnId || activeReviewDiff?.turnId;
+  const reviewIdentity = reviewTurn ?? (latestReviewFileTurn?.id === reviewTargetTurnId ? latestReviewFileTurn : undefined);
+  const reviewRevertKey = JSON.stringify([currentReviewKey, reviewTargetTurnId ?? selectedReviewItem?.latestTurnId,
+    selectedReviewItem?.revision]);
   const reviewTotals = useMemo(() => summarizeChangeTotals(reviewList), [reviewList]);
-
-  useEffect(() => {
-    reviewFetchSeqRef.current++;
-    setReviewTurnId(null);
-    setSelectedReviewPath("");
-    setReviewDiffEntry(null);
-    setReviewExternalPreview(null);
-    setReviewError("");
-    setReviewExternalBlocked(false);
-    setReviewLoading(false);
-    setReviewReverting(false);
-    setChangesScope(sessionChanges.length > 0 ? "session" : "git");
-  }, [snapshot.sessionKey]);
 
   const resolvedReviewRef = useMemo(() => {
     if (!project || !selectedReviewItem || selectedReviewItem.external || reviewExternalBlocked) return null;
@@ -997,10 +1016,11 @@ export function WorkbenchPane({
   }, [project, snapshot.cwd, selectedReviewItem, reviewExternalBlocked]);
 
   const loadReviewDiff = useCallback(
-    async (item: TurnFileChangeSummary, turnId: string | null) => {
+    async (item: TurnFileChangeSummary, target: HistoricalTurnTarget | null, reqKey: string) => {
+      if (reqKey !== currentReviewKeyRef.current ||
+          (target && !resolveHistoricalTurn(latestSnapshot.current.turns, target))) return;
       const seq = ++reviewFetchSeqRef.current;
-      const itemKey = item.folderId && item.relPath ? `${item.folderId}:${item.relPath}` : item.path;
-      const reqKey = `${snapshot.sessionKey}::${turnId || "session"}::${itemKey}`;
+      const isCurrent = () => seq === reviewFetchSeqRef.current && reqKey === currentReviewKeyRef.current;
       setReviewError("");
       setReviewExternalBlocked(false);
       setReviewDiffEntry(null);
@@ -1009,10 +1029,10 @@ export function WorkbenchPane({
         setReviewLoading(true);
         try {
           const preview = await fetchExternalFile(item.path);
-          if (seq !== reviewFetchSeqRef.current) return;
+          if (!isCurrent()) return;
           setReviewExternalPreview({ key: reqKey, path: item.path, preview });
         } catch (err) {
-          if (seq !== reviewFetchSeqRef.current) return;
+          if (!isCurrent()) return;
           if (err instanceof ApiError && err.status === 403) {
             setReviewExternalBlocked(true);
             setReviewError(serverText(err.message));
@@ -1032,13 +1052,17 @@ export function WorkbenchPane({
           ? { folderId: item.folderId, relPath: item.relPath }
           : undefined;
       try {
-        const res = turnId
-          ? await fetchTurnFileDiff(snapshot.sessionKey, turnId, item.path, hint)
+        const res = target
+          ? await fetchTurnFileDiff(snapshot.sessionKey, target.turnId, item.path, hint)
           : await fetchSessionFileDiff(snapshot.sessionKey, item.path, hint);
-        if (seq !== reviewFetchSeqRef.current) return;
+        if (!isCurrent()) return;
+        if (target && res.turnId !== target.turnId) {
+          setReviewError(uiText(UNVERIFIED_TURN));
+          return;
+        }
         setReviewDiffEntry({ key: reqKey, diff: res });
       } catch (err) {
-        if (seq !== reviewFetchSeqRef.current) return;
+        if (!isCurrent()) return;
         setReviewDiffEntry(null);
         if (isOutsideAuthorizedDirError(err)) {
           setReviewExternalBlocked(true);
@@ -1058,11 +1082,12 @@ export function WorkbenchPane({
     if (!visible || activeTabId !== "changes" || changesScope !== "session" || !selectedReviewItem) {
       return;
     }
-    void loadReviewDiff(selectedReviewItem, reviewTurnId);
+    void loadReviewDiff(selectedReviewItem, reviewTurn, currentReviewKey);
+    return () => { ++reviewFetchSeqRef.current; };
   }, [
     visible, activeTabId,
     changesScope,
-    reviewTurnId,
+    currentReviewKey,
     selectedReviewItem?.path,
     selectedReviewItem?.folderId,
     selectedReviewItem?.relPath,
@@ -1714,53 +1739,64 @@ export function WorkbenchPane({
     [project, appendDynamicTab]
   );
 
-  const openTurnDiffTab = useCallback(
-    async (target: TurnDiffTabTarget) => {
-      if (!project) return;
-      const tabId = `turn-diff:${target.sessionKey}:${target.turnId}:${target.rawPath}`;
-      const baseName = (target.relPath || target.rawPath).split("/").pop() || target.rawPath;
-      setDynamicTabs((prev) =>
-        appendDynamicTab(prev, {
-          id: tabId,
-          kind: "turn-diff" as const,
-          label: `${baseName} (${uiText("变更")})`,
-          folderId: target.folderId,
-          relPath: target.relPath,
-          turnDiff: target
-        })
+  const openTurnDiffTab = (target: TurnDiffTabTarget) => {
+    if (!project) return;
+    const tabId = `turn-diff:${JSON.stringify([target.sessionKey, target.turnId, target.userEntryId,
+      target.assistantLeafEntryId, target.rawPath, target.folderId, target.relPath])}`;
+    const baseName = splitDisplayPath(target.relPath || target.rawPath).fileName;
+    setDynamicTabs((prev) => appendDynamicTab(prev, {
+      id: tabId, kind: "turn-diff", label: `${baseName} (${uiText("变更")})`,
+      folderId: target.folderId, relPath: target.relPath, turnDiff: target
+    }));
+    setActiveTabId(tabId);
+  };
+
+  const loadTurnDiffTab = useCallback(async (tabId: string, target: TurnDiffTabTarget) => {
+    if (!isCurrentTurnDiffTarget(latestSnapshot.current, target)) return;
+    const seq = (tabRefreshSeqRef.current[tabId] = (tabRefreshSeqRef.current[tabId] ?? 0) + 1);
+    const isLatest = () => tabRefreshSeqRef.current[tabId] === seq;
+    const isCurrent = () => isLatest() && isCurrentTurnDiffTarget(latestSnapshot.current, target);
+    setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
+    setTabExternalBlocked((prev) => ({ ...prev, [tabId]: Boolean(target.external) }));
+    if (target.external) return;
+    setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
+    setTurnDiffPreviews((prev) => {
+      const next = { ...prev };
+      delete next[tabId];
+      return next;
+    });
+    try {
+      const res = await fetchTurnFileDiff(
+        target.sessionKey, target.turnId, target.rawPath,
+        target.folderId && target.relPath ? { folderId: target.folderId, relPath: target.relPath } : undefined
       );
-      setActiveTabId(tabId);
-      setTabErrors((prev) => ({ ...prev, [tabId]: "" }));
-      setTabExternalBlocked((prev) => ({ ...prev, [tabId]: false }));
-      if (target.external) {
-        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
-        setTabExternalBlocked((prev) => ({ ...prev, [tabId]: true }));
+      if (!isCurrent()) return;
+      if (res.turnId !== target.turnId) {
+        setTabErrors((prev) => ({ ...prev, [tabId]: uiText(UNVERIFIED_TURN) }));
         return;
       }
-      setLoadingTab((prev) => ({ ...prev, [tabId]: true }));
-      try {
-        const res = await fetchTurnFileDiff(
-          target.sessionKey,
-          target.turnId,
-          target.rawPath,
-          target.folderId && target.relPath ? { folderId: target.folderId, relPath: target.relPath } : undefined
-        );
-        setTurnDiffPreviews((prev) => ({ ...prev, [tabId]: res }));
-      } catch (err) {
-        if (isOutsideAuthorizedDirError(err)) {
-          setTabExternalBlocked((prev) => ({ ...prev, [tabId]: true }));
-        } else {
-          setTabErrors((prev) => ({
-            ...prev,
-            [tabId]: err instanceof Error ? err.message : uiText("加载本轮 Diff 失败")
-          }));
-        }
-      } finally {
-        setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+      setTurnDiffPreviews((prev) => ({ ...prev, [tabId]: res }));
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (isOutsideAuthorizedDirError(err)) {
+        setTabExternalBlocked((prev) => ({ ...prev, [tabId]: true }));
+      } else {
+        setTabErrors((prev) => ({ ...prev, [tabId]: err instanceof Error ? err.message : uiText("加载本轮 Diff 失败") }));
       }
-    },
-    [project]
-  );
+    } finally {
+      if (isLatest()) setLoadingTab((prev) => ({ ...prev, [tabId]: false }));
+    }
+  }, []);
+
+  // Do not accept an in-flight preview after its saved target goes off-branch.
+  useEffect(() => {
+    for (const { id, turnDiff } of dynamicTabs) {
+      if (turnDiff && loadingTab[id] && !isCurrentTurnDiffTarget(snapshot, turnDiff)) {
+        tabRefreshSeqRef.current[id] = (tabRefreshSeqRef.current[id] ?? 0) + 1;
+        setLoadingTab(prev => ({ ...prev, [id]: false }));
+      }
+    }
+  }, [snapshot.turns, snapshot.sessionKey, dynamicTabs, loadingTab]);
 
   const handledWorkspaceRefresh = useRef(0);
   // Reconcile manual workspace refreshes once when the pane is visible.
@@ -1788,20 +1824,7 @@ export function WorkbenchPane({
           })
           .catch(() => {});
       } else if (tab.kind === "turn-diff" && tab.turnDiff && turnDiffPreviews[tab.id]) {
-        const reqSeq = (tabRefreshSeqRef.current[tab.id] = (tabRefreshSeqRef.current[tab.id] ?? 0) + 1);
-        const td = tab.turnDiff;
-        void fetchTurnFileDiff(
-          td.sessionKey,
-          td.turnId,
-          td.rawPath,
-          td.folderId && td.relPath ? { folderId: td.folderId, relPath: td.relPath } : undefined
-        )
-          .then((res) => {
-            if (tabRefreshSeqRef.current[tab.id] === reqSeq) {
-              setTurnDiffPreviews((prev) => ({ ...prev, [tab.id]: res }));
-            }
-          })
-          .catch(() => {});
+        void loadTurnDiffTab(tab.id, tab.turnDiff);
       }
     }
   }, [visible, workspaceRefreshSeq]);
@@ -1820,9 +1843,10 @@ export function WorkbenchPane({
       return;
     }
     if (openRequest.type === "review") {
+      if (openRequest.sessionKey !== snapshot.sessionKey) return;
       openBuiltinTab("changes");
       setChangesScope("session");
-      setReviewTurnId(openRequest.scope === "turn" ? (openRequest.turnId || null) : null);
+      setReviewTurn(openRequest.turnTarget);
       setSelectedReviewPath(openRequest.focusPath || "");
       if (project) void refreshGit(project.projectId);
       return;
@@ -1843,9 +1867,12 @@ export function WorkbenchPane({
     } else if (openRequest.type === "diff") {
       void openDiffTab(openRequest.folderId, openRequest.relPath, openRequest.line);
     } else if (openRequest.type === "turn-diff") {
-      void openTurnDiffTab({
+      if (openRequest.sessionKey !== snapshot.sessionKey) return;
+      openTurnDiffTab({
         sessionKey: openRequest.sessionKey,
         turnId: openRequest.turnId,
+        userEntryId: openRequest.userEntryId,
+        assistantLeafEntryId: openRequest.assistantLeafEntryId,
         rawPath: openRequest.rawPath,
         folderId: openRequest.folderId,
         relPath: openRequest.relPath,
@@ -1863,7 +1890,7 @@ export function WorkbenchPane({
       mdSourceMode,
       htmlSourceMode,
       changesScope,
-      reviewTurnId,
+      reviewTurn,
       selectedReviewPath,
       treeScope
     });
@@ -1874,7 +1901,7 @@ export function WorkbenchPane({
     mdSourceMode,
     htmlSourceMode,
     changesScope,
-    reviewTurnId,
+    reviewTurn,
     selectedReviewPath,
     treeScope
   ]);
@@ -1896,8 +1923,7 @@ export function WorkbenchPane({
       rehydratedTabsRef.current.add(tab.id);
       void openDiffTab(tab.folderId, tab.relPath, tab.line);
     } else if (tab.kind === "turn-diff" && tab.turnDiff && !turnDiffPreviews[tab.id] && !tabExternalBlocked[tab.id]) {
-      rehydratedTabsRef.current.add(tab.id);
-      void openTurnDiffTab(tab.turnDiff);
+      void loadTurnDiffTab(tab.id, tab.turnDiff);
     }
   }, [
     visible,
@@ -1913,7 +1939,9 @@ export function WorkbenchPane({
     openFileTab,
     openExternalFileTab,
     openDiffTab,
-    openTurnDiffTab
+    loadTurnDiffTab,
+    snapshot.turns,
+    snapshot.sessionKey
   ]);
 
   const closeDynamicTab = (tabId: string, skipDirtyConfirm = false) => {
@@ -2378,7 +2406,28 @@ export function WorkbenchPane({
   );
   const copyableFileValue = absoluteImagePath ?? (isEditingActiveFile ? activeEditDraft : activeFile?.content);
   const activeDiff = activeTab.kind === "diff" ? diffPreviews[activeTab.id] : undefined;
-  const activeTurnDiff = activeTab.kind === "turn-diff" ? turnDiffPreviews[activeTab.id] : undefined;
+  const activeTurnDiffTarget = activeTab.kind === "turn-diff" && activeTab.turnDiff &&
+    isCurrentTurnDiffTarget(snapshot, activeTab.turnDiff) ? activeTab.turnDiff : undefined;
+  const activeTurnDiff = activeTurnDiffTarget ? turnDiffPreviews[activeTab.id] : undefined;
+  const canRevertReviewFile = Boolean(reviewTargetTurnId && !reviewLoading && activeReviewDiff?.revertible &&
+    !activeReviewDiff.reverted && !reviewReverting && !revertingTabId);
+  const canRevertTurnFile = Boolean(activeTurnDiff?.revertible && !activeTurnDiff.reverted && !revertingTabId && !reviewReverting);
+  const currentFileRevertKey = !visible ? "" :
+    activeTab.kind === "changes" && changesScope === "session" && canRevertReviewFile ? reviewRevertKey :
+    canRevertTurnFile ? JSON.stringify([activeTab.id, activeTurnDiffTarget, activeTurnDiff?.fingerprint]) : "";
+  const currentFileRevertKeyRef = useRef(currentFileRevertKey);
+  currentFileRevertKeyRef.current = currentFileRevertKey;
+  useEffect(() => {
+    setPendingFileRevert(pending => pending?.key === currentFileRevertKey ? pending : null);
+  }, [currentFileRevertKey]);
+  const renderFileRevertConfirmation = () => pendingFileRevert && pendingFileRevert.key === currentFileRevertKey ? (
+    <SingleFileRevertConfirmation key={pendingFileRevert.key} path={pendingFileRevert.path}
+      onCancel={() => setPendingFileRevert(null)} onConfirm={() => {
+        if (pendingFileRevert.key !== currentFileRevertKeyRef.current) return;
+        setPendingFileRevert(null);
+        void pendingFileRevert.run();
+      }} />
+  ) : null;
   const activeSubagentDetail = activeTab.kind === "subagent" && activeTab.runId ? subagentDetails[activeTab.runId] : undefined;
   const activeSessionChangesSig = useMemo(
     () =>
@@ -3279,10 +3328,10 @@ export function WorkbenchPane({
                 <button
                   type="button"
                   class="btn-ghost btn-icon-xs"
-                  disabled={changesScope === "session" ? reviewLoading : gitLoading}
+                  disabled={changesScope === "session" ? !selectedReviewItem || reviewLoading : gitLoading}
                   onClick={() => {
                     if (changesScope === "session") {
-                      if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                      if (selectedReviewItem) void loadReviewDiff(selectedReviewItem, reviewTurn, currentReviewKey);
                     } else {
                       void refreshGit(project.projectId);
                       setGitSubViewRevision((n) => n + 1);
@@ -3299,13 +3348,14 @@ export function WorkbenchPane({
             {changesScope === "session" ? (
               reviewList.length === 0 ? (
                 <div class="wb-review-empty">
-                  <div class="wb-empty-note">{uiText("当前会话还没有文件改动记录。")}</div>
-                  {reviewTurnId ? (
+                  <div class="wb-empty-note" role="status">{uiText(reviewTurn && !historicalReviewTurn
+                    ? UNVERIFIED_TURN : "当前会话还没有文件改动记录。")}</div>
+                  {reviewTurn ? (
                     <button
                       type="button"
                       class="btn-secondary"
                       onClick={() => {
-                        setReviewTurnId(null);
+                        setReviewTurn(null);
                         setSelectedReviewPath("");
                       }}
                     >
@@ -3397,12 +3447,15 @@ export function WorkbenchPane({
                             onClick={() => void openFileTab(resolvedReviewRef.folderId, resolvedReviewRef.relPath)}
                           ><FileCodeIcon size={15} /></button>
                         ) : null}
-                        {reviewTurnId || (activeReviewDiff?.isGitRepo && resolvedReviewRef) ||
+                        {activeReviewDiff || selectedReviewItem.external ? (
+                          <TurnFileRevertBadge item={activeReviewDiff ?? selectedReviewItem} />
+                        ) : null}
+                        {reviewTurn || (activeReviewDiff?.isGitRepo && resolvedReviewRef) ||
                             (!resolvedReviewRef && selectedReviewItem.external && !reviewExternalBlocked) || activeReviewDiff?.revertible ? (
                           <ActionMenu label={uiText("文件操作")} triggerClass="btn-ghost btn-icon-xs" entries={() => {
                             const items: Array<{ label: string; onSelect: () => void | Promise<void>; danger?: boolean }> = [];
-                            if (reviewTurnId) items.push({ label: uiText("查看全会话"), onSelect: () => {
-                              setReviewTurnId(null);
+                            if (reviewTurn) items.push({ label: uiText("查看全会话"), onSelect: () => {
+                              setReviewTurn(null);
                               setSelectedReviewPath("");
                             } });
                             if (activeReviewDiff?.isGitRepo && resolvedReviewRef) items.push({ label: uiText("查看 Git 工作区差异"),
@@ -3410,30 +3463,37 @@ export function WorkbenchPane({
                             if (!resolvedReviewRef && selectedReviewItem.external && !reviewExternalBlocked) items.push({
                               label: uiText("打开 / 编辑"), onSelect: () => openExternalFileTab(selectedReviewItem.path)
                             });
-                            const targetTurnId = reviewTurnId || activeReviewDiff?.turnId;
-                            if (targetTurnId && !reviewLoading && activeReviewDiff?.revertible && !activeReviewDiff.reverted && !reviewReverting) {
+                            if (reviewTargetTurnId && canRevertReviewFile) {
                               items.push({
-                                label: uiText(!reviewTurnId && (selectedReviewItem.turnCount ?? 1) > 1 ? "撤销最近一轮" : "撤销"),
+                                label: uiText(!reviewTurn && (selectedReviewItem.turnCount ?? 1) > 1 ? "仅撤销此文件的最近一轮修改" : "撤销此文件"),
                                 danger: true,
-                                onSelect: async () => {
-                                  setReviewReverting(true);
-                                  try {
-                                    const result = await executeTurnFileRevert({
-                                      sessionKey: snapshot.sessionKey,
-                                      turnId: targetTurnId,
-                                      path: selectedReviewItem.path,
-                                      folderId: selectedReviewItem.folderId,
-                                      relPath: selectedReviewItem.relPath,
-                                      onReverted: () => onTurnFilesReverted?.(),
-                                      onNotify
-                                    });
-                                    if (currentReviewKeyRef.current === currentReviewKey && (!result || result.revertedPaths.length === 0)) {
-                                      void loadReviewDiff(selectedReviewItem, reviewTurnId);
+                                onSelect: () => setPendingFileRevert({
+                                  key: reviewRevertKey, path: selectedReviewItem.path,
+                                  run: async () => {
+                                    setReviewReverting(true);
+                                    setFileRevertResult(null);
+                                    try {
+                                      const result = await executeTurnFileRevert({
+                                        sessionKey: snapshot.sessionKey,
+                                        turnId: reviewTargetTurnId,
+                                        expectedEntryId: reviewIdentity?.assistantLeafEntryId ?? reviewIdentity?.userEntryId,
+                                        path: selectedReviewItem.path,
+                                        folderId: selectedReviewItem.folderId,
+                                        relPath: selectedReviewItem.relPath,
+                                        onReverted: () => onTurnFilesReverted?.(),
+                                        onNotify
+                                      });
+                                      if (currentReviewKeyRef.current === currentReviewKey) {
+                                        if (result) setFileRevertResult({ key: reviewRevertKey, result });
+                                        if (!result || result.revertedPaths.length === 0) {
+                                          void loadReviewDiff(selectedReviewItem, reviewTurn, currentReviewKey);
+                                        }
+                                      }
+                                    } finally {
+                                      setReviewReverting(false);
                                     }
-                                  } finally {
-                                    setReviewReverting(false);
                                   }
-                                }
+                                })
                               });
                             }
                             return items;
@@ -3452,7 +3512,7 @@ export function WorkbenchPane({
                         {reviewFilesOpen ? <>
                           <div class="wb-review-scope-head">
                             <span class="wb-review-scope-title">
-                              {uiText(reviewTurnId ? "本轮审查 · {0} 个文件" : "本会话改动 · {0} 个文件", reviewList.length)}
+                              {uiText(reviewTurn ? "本轮审查 · {0} 个文件" : "本会话改动 · {0} 个文件", reviewList.length)}
                             </span>
                             {reviewTotals.hasStats ? <span class="file-totals">
                               <b>+{reviewTotals.totalAdded}</b> <i>-{reviewTotals.totalRemoved}</i>
@@ -3504,6 +3564,8 @@ export function WorkbenchPane({
                       </aside>
 
                       <div class="wb-review-content">
+                      {renderFileRevertConfirmation()}
+                      {renderRevertNotice(reviewRevertKey)}
                       {reviewLoading ? (
                         <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
                       ) : reviewExternalBlocked && selectedReviewItem ? (
@@ -3525,7 +3587,7 @@ export function WorkbenchPane({
                         />
                       ) : activeReviewDiff ? (
                         <DiffViewer
-                          path={selectedReviewItem?.path ?? activeReviewDiff.path} source={reviewTurnId ?? "session"} review={review} verify={verifyComments} onAdd={onAddToChat}
+                          path={selectedReviewItem?.path ?? activeReviewDiff.path} source={reviewTurn?.turnId ?? "session"} review={review} verify={verifyComments} onAdd={onAddToChat}
                           diff={activeReviewDiff}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
@@ -4192,6 +4254,7 @@ export function WorkbenchPane({
                   const badge = turnFileStatusBadge(activeTurnDiff.kind, activeTurnDiff.reverted);
                   return <span class={`file-badge ${badge.cls}`}>{uiText(badge.label)}</span>;
                 })() : null}
+                {activeTurnDiff ? <TurnFileRevertBadge item={activeTurnDiff} /> : null}
                 {activeTurnDiff && !activeTurnDiff.isBinary && !activeTurnDiff.tooLarge ? (
                   <span class="file-totals">
                     <b>+{activeTurnDiff.added}</b> <i>−{activeTurnDiff.removed}</i>
@@ -4206,7 +4269,7 @@ export function WorkbenchPane({
                     <GitBranchIcon size={12} /> {uiText("查看 Git 工作区差异")}
                   </button>
                 ) : null}
-                {activeTab.folderId && activeTab.relPath && !(activeTurnDiff?.kind === "deleted" && !activeTurnDiff.reverted) ? (
+                {activeTurnDiffTarget && activeTab.folderId && activeTab.relPath && !(activeTurnDiff?.kind === "deleted" && !activeTurnDiff.reverted) ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -4214,7 +4277,7 @@ export function WorkbenchPane({
                   >
                     {uiText("打开源文件")}
                   </button>
-                ) : activeTab.turnDiff.external ? (
+                ) : activeTurnDiffTarget?.external ? (
                   <button
                     type="button"
                     class="btn-ghost-sm"
@@ -4223,50 +4286,58 @@ export function WorkbenchPane({
                     {uiText("打开 / 编辑")}
                   </button>
                 ) : null}
-                {activeTurnDiff?.revertible && !activeTurnDiff.reverted ? (
+                {activeTurnDiffTarget && activeTurnDiff?.revertible && !activeTurnDiff.reverted ? (
                   <button
                     type="button"
                     class="btn-ghost-sm wb-revert-btn"
-                    disabled={revertingTabId === activeTab.id}
+                    disabled={!canRevertTurnFile}
                     onClick={() => {
-                      const td = activeTab.turnDiff!;
-                      setRevertingTabId(activeTab.id);
-                      void executeTurnFileRevert({
-                        sessionKey: td.sessionKey,
-                        turnId: td.turnId,
-                        path: td.rawPath,
-                        folderId: td.folderId,
-                        relPath: td.relPath,
-                        onReverted: () => onTurnFilesReverted?.(),
-                        onNotify
-                      })
-                        .then(() =>
-                          fetchTurnFileDiff(
-                            td.sessionKey,
-                            td.turnId,
-                            td.rawPath,
-                            td.folderId && td.relPath ? { folderId: td.folderId, relPath: td.relPath } : undefined
-                          )
-                            .then((nextDiff) => setTurnDiffPreviews((prev) => ({ ...prev, [activeTab.id]: nextDiff })))
-                            .catch(() => {})
-                        )
-                        .finally(() => setRevertingTabId(""));
+                      const td = activeTurnDiffTarget;
+                      const tabId = activeTab.id;
+                      setPendingFileRevert({
+                        key: currentFileRevertKey, path: td.rawPath,
+                        run: async () => {
+                          if (!isCurrentTurnDiffTarget(latestSnapshot.current, td)) return;
+                          setRevertingTabId(tabId);
+                          setFileRevertResult(null);
+                          try {
+                            const result = await executeTurnFileRevert({
+                              sessionKey: td.sessionKey,
+                              turnId: td.turnId,
+                              expectedEntryId: td.assistantLeafEntryId ?? td.userEntryId,
+                              path: td.rawPath,
+                              folderId: td.folderId,
+                              relPath: td.relPath,
+                              onReverted: () => onTurnFilesReverted?.(),
+                              onNotify
+                            });
+                            if (result) setFileRevertResult({ key: tabId, result });
+                            await loadTurnDiffTab(tabId, td);
+                          } finally {
+                            setRevertingTabId("");
+                          }
+                        }
+                      });
                     }}
                   >
                     <UndoIcon size={12} /> {revertingTabId === activeTab.id ? uiText("撤销中…") : uiText("撤销此文件")}
                   </button>
                 ) : null}
-                <button
+                {activeTurnDiffTarget ? <button
                   type="button"
                   class="btn-ghost-sm"
-                  onClick={() => void openTurnDiffTab(activeTab.turnDiff!)}
+                  onClick={() => void loadTurnDiffTab(activeTab.id, activeTurnDiffTarget)}
                 >
                   <RefreshIcon size={12} /> {uiText("刷新")}
-                </button>
+                </button> : null}
               </div>
             </div>
 
-            {loadingTab[activeTab.id] ? (
+            {renderFileRevertConfirmation()}
+            {activeTurnDiffTarget ? renderRevertNotice(activeTab.id) : null}
+            {!activeTurnDiffTarget ? (
+              <div class="wb-empty-note" role="status" style={{ padding: "16px" }}>{uiText(UNVERIFIED_TURN)}</div>
+            ) : loadingTab[activeTab.id] ? (
               <div class="wb-empty-note" style={{ padding: "16px" }}>{uiText("正在生成 Diff…")}</div>
             ) : tabExternalBlocked[activeTab.id] ? (
               <ExternalBoundaryNotice

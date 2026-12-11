@@ -4,6 +4,24 @@
 
 ## 未发布
 
+## [0.24.2] - 2026-12-11
+
+- **会话权限默认更稳妥**：没有有效全局偏好或已保存分支权限时，Pi Studio 会话默认「敏感确认」。修改全局默认只同步仍继承默认值的空白草稿；会话中手选的档位不受影响。使用 ACP 工具需将会话设为「完全放行」，ACP 仍按自身设置审批，不会自动开启确认放行。
+- **审阅与回退更明确**：切换会话或刷新后保留仍可核对的历史轮次 Diff。撤销前确认文件范围，轮次已变化则拒绝复用确认；执行后分别报告成功、跳过和冲突。联合回退绑定原会话，失败时报告恢复结果；恢复的提问会追加，不会覆盖未发送草稿。
+- **配对与工作区错误分开**：配对成功但项目加载失败时可只重试工作区。显式链接的历史会话加载失败时，不会悄悄打开另一个会话。
+- **审查批注不会提前清空**：确认已加入目标会话草稿后才移除原批注，加入草稿不会发送消息。
+- **定时任务补跑**：并发占满时不消耗「补跑一次」待调度时段；容量恢复后按原时间范围重新判断并去重。
+- **发布验证**：增加双会话文件归属回归、真实 Chromium 工作台流程、校验摘要的官方 Pi 集成测试和同一发行包的隔离试装门禁。
+
+### English
+
+- **Safer default permissions**: Studio uses Ask on risk without a valid global preference or saved branch mode. Changing the global default updates only drafts that inherit it. ACP tools require Full access for the session and still follow their separate approval policy.
+- **Clearer review and undo**: Restore verifiable historical turn diffs across session switches and reloads. Confirm the file scope before reverting; stale turn confirmations are rejected. Joint rewind stays with the originating session and appends the restored prompt without overwriting the unsent draft.
+- **Separate pairing and workspace errors**: Retry workspace loading without pairing again. A failed deep link to a specific conversation will not silently open another one.
+- **Preserve review notes until handoff**: Comments are cleared only when their text reaches the target composer draft, without sending a message.
+- **Scheduled catch-up**: A full concurrency pool no longer consumes a pending Run once catch-up. When capacity returns, the scheduler rechecks the original time window and deduplicates the run.
+- **Release verification**: Added concurrent-session regressions, Chromium workbench smoke, checksum-pinned real Pi integration and a smoke test of the exact release tarball.
+
 ## [0.24.1] - 2026-12-11
 
 - **按会话隔离工作台状态（展开状态、标签页与预览视图独立记忆）**：

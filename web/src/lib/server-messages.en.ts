@@ -1,5 +1,10 @@
 // Existing Pi Studio wire messages with dynamic values. Raw provider output passes through.
 export const serverPatterns: Readonly<Record<string, string>> = {
+  "文件 {0} 不具备自动撤销条件，已阻止联合回退。": "Joint rewind blocked: {0} cannot be automatically reverted.",
+  "文件 {0} 在待回退轮次间的快照不连续，已阻止联合回退以保护现有改动。": "Joint rewind blocked to protect current changes: snapshots for {0} do not match across the selected turns.",
+  "{0}；已自动补偿恢复全部磁盘文件。": "{0}; all changed files were restored after the failure.",
+  "{0}；部分文件补偿失败（请检查恢复日志）：{1}": "{0}; recovery failed for some files (check the recovery journal): {1}",
+  "{0}；部分文件补偿失败：{1}": "{0}; recovery failed for some files: {1}",
   "本轮仅保存了文件变更摘要，无法展示历史差异。": "Only the file change summary was saved for this turn. The historical diff is unavailable.",
   "模型未能完成定时任务。": "The model could not complete the scheduled task.",
   "请选择有效的定时任务模型。": "Choose a valid model for the task.",

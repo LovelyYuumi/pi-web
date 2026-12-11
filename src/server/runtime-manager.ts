@@ -23,6 +23,7 @@ import {
   type SessionLibrary,
   type SessionLibraryAction,
   type SessionLocation,
+  type SessionPermissionMode,
   type SessionUiStatePatchRequest,
   type SessionUiStateSnapshot,
   type SessionWorktreeContext,
@@ -1641,24 +1642,9 @@ export class RuntimeManager {
     }
   }
 
-  /** Syncs unused draft sessions to the new global default permission mode and refreshes all live snapshots. */
-  async syncDefaultPermissionMode(mode: "read-only" | "ask-risky" | "standard"): Promise<void> {
-    const tasks: Array<Promise<unknown>> = [];
-    for (const rt of this.runtimes.values()) {
-      if (rt.currentProcessState === "stopped" || rt.currentProcessState === "reclaimed") continue;
-      if (rt.isUnusedDraft && rt.currentProcessState === "ready") {
-        tasks.push(
-          rt.setPermissionMode(mode)
-            .catch(() => {})
-            .finally(() => rt.broadcastDefaultPermissionChange(mode))
-        );
-      } else {
-        rt.broadcastDefaultPermissionChange(mode);
-      }
-    }
-    if (tasks.length > 0) {
-      await Promise.allSettled(tasks);
-    }
+  /** Updates the displayed default everywhere and the live mode only on inheriting drafts. */
+  async syncDefaultPermissionMode(mode: SessionPermissionMode): Promise<void> {
+    await Promise.allSettled(Array.from(this.runtimes.values(), (rt) => rt.syncDefaultPermissionMode(mode)));
   }
 
   /**

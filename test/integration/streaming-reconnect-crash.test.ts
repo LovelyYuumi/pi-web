@@ -130,6 +130,9 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
     fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({
       providers: { "qoder-acp": { models: [{ id: "fixture-qoder" }] } }
     }));
+    fs.mkdirSync(path.join(agentDir, "pi-studio"), { recursive: true });
+    // This test exercises ACP's independent approval workflow after explicit opt-in.
+    fs.writeFileSync(path.join(agentDir, "pi-studio", "permissions.json"), '{"defaultMode":"standard"}');
 
     const server = await startPiWebServer({
       preferredPort: 0,

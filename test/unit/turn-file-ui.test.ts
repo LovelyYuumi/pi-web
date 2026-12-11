@@ -1,15 +1,80 @@
-import { describe, expect, it, vi } from "vitest";
-import type { Turn } from "../../src/shared/types.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Turn, TurnRevertResponse } from "../../src/shared/types.js";
 
 vi.mock("@shared/workspace-path", async () => await import("../../src/shared/workspace-path.js"));
 vi.mock("@shared/generated-images", async () => await import("../../src/shared/generated-images.js"));
 
 import {
+  executeTurnFileRevert,
   fileTypeTag,
   getTurnDisplayFileChangesWithImages,
   isGeneratedImageChange,
-  normalizeLegacyTurnChanges
+  normalizeLegacyTurnChanges,
+  turnFileRevertLabel
 } from "../../web/src/lib/turn-file-ui.js";
+
+describe("turn-file revert evidence", () => {
+  const runRevert = (body: unknown, status = 200) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })));
+    const onNotify = vi.fn();
+    const onReverted = vi.fn();
+    return {
+      onNotify,
+      onReverted,
+      result: executeTurnFileRevert({ sessionKey: "p:s", turnId: "turn-1", onNotify, onReverted })
+    };
+  };
+  const empty: TurnRevertResponse = { turnId: "turn-1", revertedPaths: [], outcomes: [], conflicts: [], fileChanges: [] };
+  const conflict = { path: "newer.txt", status: "conflict", message: "磁盘内容已变化" } as const;
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("distinguishes Shell and generic review-only changes without inferring a writer or snapshot loss", () => {
+    expect(turnFileRevertLabel({ source: "edit", revertible: false })?.label).toBe("仅可审阅");
+    expect(turnFileRevertLabel({ source: "shell", revertible: false })?.label).toBe("Shell 变更 · 仅可审阅");
+    expect(turnFileRevertLabel({ source: "edit", revertible: false, external: true })?.detail).toContain("项目外");
+    expect(turnFileRevertLabel({ source: "edit", revertible: true })?.detail).toContain("仍需核对");
+    expect(turnFileRevertLabel({ source: "shell", revertible: false, reverted: true })).toBeNull();
+  });
+
+  it("reports actual restored, skipped, conflicting and failed paths together on partial success", async () => {
+    const body: TurnRevertResponse = {
+      ...empty,
+      revertedPaths: ["restored.txt"],
+      conflicts: [conflict],
+      outcomes: [
+        { path: "restored.txt", status: "reverted" },
+        { path: "readonly.txt", status: "skipped", message: "仅可审阅" },
+        conflict,
+        { path: "unwritable.txt", status: "error", message: "写入失败" }
+      ]
+    };
+    const { result, onNotify, onReverted } = runRevert(body);
+    expect(await result).toEqual(body);
+    expect(onReverted).toHaveBeenCalledExactlyOnceWith(body);
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/已撤销 1 个文件：restored\.txt.*已跳过 1 个文件：readonly\.txt.*冲突保护.*newer\.txt.*未能撤销 1 个文件：unwritable\.txt.*写入失败/), "error");
+  });
+
+  it("uses the structured 409 conflict result, but does not classify a busy 409 as a conflict", async () => {
+    const body = { ...empty, conflicts: [conflict], outcomes: [conflict], error: conflict.message };
+    const blocked = runRevert(body, 409);
+    expect(await blocked.result).toEqual(body);
+    expect(blocked.onReverted).not.toHaveBeenCalled();
+    expect(blocked.onNotify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("冲突保护拦截 1 个文件：newer.txt"), "warning");
+
+    const busy = runRevert({ error: "会话仍在执行" }, 409);
+    expect(await busy.result).toBeNull();
+    expect(busy.onNotify).toHaveBeenCalledExactlyOnceWith("会话仍在执行", "warning");
+  });
+
+  it("does not claim any files were restored when only skips are returned", async () => {
+    const body = { ...empty, outcomes: [{ path: "already.txt", status: "skipped", message: "该文件已撤销。" }] };
+    const { result, onNotify, onReverted } = runRevert(body);
+    await result;
+    expect(onReverted).not.toHaveBeenCalled();
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("已跳过 1 个文件：already.txt"), "warning");
+  });
+});
 
 describe("turn-file-ui multi-folder external detection", () => {
   const cwd = "/work/proj-a";

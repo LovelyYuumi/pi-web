@@ -178,6 +178,8 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(selected.status).toBe(200);
 
   const approvalChat = await server.runtimes.createDraftSession(projectId);
+  await expect(approvalChat.setModel("qoder-acp", "test-selected")).rejects.toThrow("不支持 Pi 工具拦截守卫");
+  await approvalChat.setPermissionMode("standard");
   await approvalChat.setModel("qoder-acp", "test-selected");
   const setApproval = (provider: string, autoApprove: boolean, requestHeaders: Record<string, string> = headers) =>
     fetch(`${server.url}/api/sessions/${encodeURIComponent(approvalChat.sessionKey)}/acp-approval`, {
@@ -223,6 +225,7 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   expect(() => approvalChat.setAcpSessionApproval("qoder-acp", true)).toThrow("会话已关闭");
 
   const chat = await server.runtimes.createDraftSession(projectId);
+  await chat.setPermissionMode("standard");
   await chat.setModel("qoder-acp", "test-selected");
   expect(chat.getSnapshot().acpSessionAutoApprove).toEqual([]);
   const imagePrompt = "帮我生成一张红色风筝的图片";
@@ -575,6 +578,13 @@ it("runs direct image commands, inline Skills and images requested through a Ski
 
   expect(fresh.getSnapshot().model?.input).toEqual(["text"]);
   expect((await fresh.sendPrompt({ message: "Generate an image of a red kite on a white background" })).disposition).toBe("started");
+  const approval = await vi.waitFor(() => {
+    const dialog = fresh.getSnapshot().pendingDialogs[0];
+    expect(dialog?.method).toBe("select");
+    expect(dialog?.title).toContain("generate_image");
+    return dialog!;
+  });
+  expect(fresh.respondExtensionDialog(approval.id, { value: "仅本次允许" })).toBe(true);
   await vi.waitFor(() => {
     const turn = fresh.getSnapshot().turns.at(-1);
     expect(turn?.status).toBe("completed");
@@ -595,6 +605,7 @@ it("runs direct image commands, inline Skills and images requested through a Ski
   expect(lastModelPrompt()).toContain("Fixture skill instructions.");
   expect(lastModelPrompt()).toContain("Review this draft with care");
 
+  await skillChat.setPermissionMode("standard");
   expect((await skillChat.sendPrompt({ message: "/generate-image /skill:fixture-review Draw an origami boat" })).disposition).toBe("started");
   const mixedPrompt = "/skill:fixture-review /generate-image Draw an origami boat";
   await vi.waitFor(() => expect(skillChat.getSnapshot().turns[1]).toMatchObject({
@@ -644,6 +655,7 @@ it("retries Codex setup without resubmitting an image and reports upstream failu
     fs.writeFileSync(modeFile, mode);
     fs.writeFileSync(`${modeFile}.calls`, "");
     const chat = await server.runtimes.createDraftSession(projectId);
+    await chat.setPermissionMode("standard");
     await chat.sendPrompt({ message: "Generate an image of a red kite on a white background" });
     await vi.waitFor(() => expect(chat.getSnapshot().turns[0]?.status).toBe("completed"), { timeout: 8_000 });
     return { sessionKey: chat.sessionKey, turn: chat.getSnapshot().turns[0]! };

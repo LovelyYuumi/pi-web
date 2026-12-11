@@ -5,30 +5,32 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-  id-token: write
-  attestations: write
-  artifact-metadata: write
+permissions: {}
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+  real-pi:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/real-pi.yml
 
-      - uses: actions/setup-node@v7
+  verify-package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: '0'
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
-
-      - name: Read this version's changelog entry
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          test "$GITHUB_REF_NAME" = "v$version"
-          awk -v version="[$version]" '$1 == "##" { publish = ($2 == version); next } publish' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
-          grep -q '^- ' "$RUNNER_TEMP/release-notes.md" || { echo "Missing changelog entry for $version"; exit 1; }
+          package-manager-cache: false
 
       - name: Install dependencies
         run: npm ci
@@ -37,24 +39,98 @@ jobs:
         run: npm run typecheck && npm run build
 
       - name: Run deterministic test suite
-        run: npx vitest run --exclude test/integration/real-pi-e2e.test.ts
+        run: ./node_modules/.bin/vitest run --exclude test/integration/real-pi-e2e.test.ts
 
-      - name: Pack npm tarball
-        run: npm pack
+      - name: Install lockfile Playwright Chromium
+        run: ./node_modules/.bin/playwright install --with-deps --no-shell chromium
 
-      - name: Record the release digest
-        run: sha256sum pi-web-*.tgz > SHA256SUMS
+      - name: Validate release versions and extract release notes
+        shell: bash
+        run: |
+          version=$(node <<'NODE'
+          const { name, version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          const root = lock.packages?.[''];
+          if (name !== 'pi-web' || lock.name !== name || root?.name !== name) {
+            throw new Error('Expected pi-web in package.json and both package-lock.json records');
+          }
+          if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
+              process.env.GITHUB_REF_NAME !== `v${version}` || lock.version !== version || root?.version !== version) {
+            throw new Error(`Release version mismatch: tag=${process.env.GITHUB_REF_NAME}, ` +
+              `manifest=${version}, lockfile=${lock.version}, lockfile root=${root?.version}`);
+          }
+          console.log(version);
+          NODE
+          )
+          mkdir -p "$RUNNER_TEMP/release"
+          awk -v version="[$version]" '$1 == "##" { publish = ($2 == version); next } publish' CHANGELOG.md > "$RUNNER_TEMP/release/release-notes.md"
+          grep -q '^- ' "$RUNNER_TEMP/release/release-notes.md" || { echo "Missing changelog entry for $version"; exit 1; }
+
+      - name: Pack and smoke-test the exact release tarball
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          release_dir="$RUNNER_TEMP/release"
+          archive="pi-web-${GITHUB_REF_NAME#v}.tgz"
+          npm pack --ignore-scripts --pack-destination "$release_dir"
+          (cd "$release_dir" && sha256sum "$archive" > SHA256SUMS)
+          bash scripts/smoke-pack.sh "$release_dir/$archive"
+          (cd "$release_dir" && sha256sum --check --strict SHA256SUMS)
+
+      - name: Upload the verified release files
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  attest:
+    needs: [real-pi, verify-package]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the verified release files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.verify-package.outputs.artifact-id }}
+          merge-multiple: true
+          path: release
+
+      - name: Verify the tarball digest
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS
 
       - name: Attest release provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: pi-web-*.tgz
+          subject-path: release/pi-web-*.tgz
+          create-storage-record: false
+
+  release:
+    needs: [verify-package, attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the attested release files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.verify-package.outputs.artifact-id }}
+          merge-multiple: true
+          path: release
+
+      - name: Verify the tarball digest
+        working-directory: release
+        run: sha256sum --check --strict SHA256SUMS
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
-            pi-web-*.tgz
-            SHA256SUMS
+            release/pi-web-*.tgz
+            release/SHA256SUMS
           fail_on_unmatched_files: true
-          body_path: ${{ runner.temp }}/release-notes.md
+          body_path: release/release-notes.md

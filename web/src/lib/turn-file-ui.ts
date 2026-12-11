@@ -4,6 +4,7 @@ import type {
   Turn,
   TurnFileChangeKind,
   TurnFileChangeSummary,
+  TurnRevertFileOutcome,
   TurnRevertResponse
 } from "@shared/types";
 import { isGeneratedImagePath } from "@shared/generated-images";
@@ -19,6 +20,16 @@ export function turnFileStatusBadge(
   if (kind === "created") return { label: "已创建", cls: "is-created" };
   if (kind === "deleted") return { label: "已删除", cls: "is-deleted" };
   return { label: "已编辑", cls: "is-edited" };
+}
+
+export function turnFileRevertLabel(
+  item: Pick<TurnFileChangeSummary, "source" | "revertible" | "reverted" | "external">
+): { label: string; detail: string } | null {
+  if (item.reverted) return null;
+  if (item.external) return { label: "仅可审阅", detail: "项目外文件不在自动撤销范围内。" };
+  if (item.revertible) return { label: "有撤销快照", detail: "执行撤销前仍需核对磁盘内容。" };
+  if (item.source === "shell") return { label: "Shell 变更 · 仅可审阅", detail: "Shell 变更记录不支持自动撤销。" };
+  return { label: "仅可审阅", detail: "该变更无法自动撤销。" };
 }
 
 export function splitDisplayPath(displayPath: string): { fileName: string; dirPath: string } {
@@ -255,6 +266,7 @@ export function deriveSessionFileChanges(
         existing.item.added += item.added;
         existing.item.removed += item.removed;
         existing.item.revertible = item.revertible;
+        existing.item.source = item.source;
       }
     }
   });
@@ -263,49 +275,68 @@ export function deriveSessionFileChanges(
     .map((x) => x.item);
 }
 
+function conflictResult(err: unknown, turnId: string): TurnRevertResponse | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  // A conflict-only result is HTTP 409, but a busy 409 contains only an error message.
+  const res = err.payload as Partial<TurnRevertResponse> | undefined;
+  if (res?.turnId !== turnId || !Array.isArray(res.revertedPaths) || res.revertedPaths.length !== 0 ||
+      !Array.isArray(res.conflicts) || res.conflicts.length === 0 || !Array.isArray(res.outcomes) ||
+      !Array.isArray(res.fileChanges)) return null;
+  return res as TurnRevertResponse;
+}
+
+export function formatTurnFileRevertResult(res: TurnRevertResponse): {
+  message: string;
+  level: "info" | "warning" | "error";
+} {
+  const describe = (items: TurnRevertFileOutcome[]) => items.map(({ path, message }) =>
+    message ? uiText("{0}（{1}）", path, serverText(message)) : path
+  ).join(", ");
+  const skipped = res.outcomes.filter((item) => item.status === "skipped");
+  const failed = res.outcomes.filter((item) => item.status === "error");
+  const parts: string[] = [];
+  if (res.revertedPaths.length) parts.push(uiText("已撤销 {0} 个文件：{1}", res.revertedPaths.length, res.revertedPaths.join(", ")));
+  if (skipped.length) parts.push(uiText("已跳过 {0} 个文件：{1}", skipped.length, describe(skipped)));
+  if (res.conflicts.length) parts.push(uiText("冲突保护拦截 {0} 个文件：{1}", res.conflicts.length, describe(res.conflicts)));
+  if (failed.length) parts.push(uiText("未能撤销 {0} 个文件：{1}", failed.length, describe(failed)));
+  return {
+    message: parts.join(" · ") || uiText("没有可撤销的文件改动"),
+    level: failed.length ? "error" : skipped.length || res.conflicts.length || !res.revertedPaths.length ? "warning" : "info"
+  };
+}
+
 export async function executeTurnFileRevert(params: {
   sessionKey: string;
   turnId: string;
   path?: string;
   folderId?: string;
   relPath?: string;
+  expectedEntryId?: string;
   onReverted?: (res: TurnRevertResponse) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
 }): Promise<TurnRevertResponse | null> {
-  const { sessionKey, turnId, path, folderId, relPath, onReverted, onNotify } = params;
+  const { sessionKey, turnId, path, folderId, relPath, expectedEntryId, onReverted, onNotify } = params;
+  let res: TurnRevertResponse | null;
   try {
-    const res = await revertTurnFiles(
+    res = await revertTurnFiles(
       sessionKey,
       turnId,
       path,
-      folderId && relPath ? { folderId, relPath } : undefined
+      folderId && relPath ? { folderId, relPath } : undefined,
+      expectedEntryId
     );
-    if (res.revertedPaths.length > 0) {
-      onReverted?.(res);
-      onNotify?.(
-        path
-          ? uiText("已撤销对 {0} 的修改", path)
-          : uiText("已撤销本轮 {0} 个文件的修改", res.revertedPaths.length),
-        "info"
-      );
-    }
-    if (res.conflicts.length > 0) {
-      const names = res.conflicts.map((c) => c.path).join("、");
-      onNotify?.(
-        uiText("冲突保护已拦截撤销（文件在本轮后已被修改）：{0}", names),
-        "warning"
-      );
-    } else if (res.revertedPaths.length === 0) {
-      const msg = res.outcomes[0]?.message;
-      onNotify?.(msg ? serverText(msg) : uiText("没有可撤销的文件改动"), "warning");
-    }
-    return res;
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) {
-      onNotify?.(err.message, "warning");
-    } else {
-      onNotify?.(err instanceof Error ? err.message : uiText("撤销文件失败"), "error");
+    res = conflictResult(err, turnId);
+    if (!res) {
+      onNotify?.(
+        err instanceof Error ? err.message : uiText("撤销文件失败"),
+        err instanceof ApiError && err.status === 409 ? "warning" : "error"
+      );
+      return null;
     }
-    return null;
   }
+  if (res.revertedPaths.length > 0) onReverted?.(res);
+  const { message, level } = formatTurnFileRevertResult(res);
+  onNotify?.(message, level);
+  return res;
 }

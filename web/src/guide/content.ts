@@ -281,14 +281,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "浏览器与桌面",
           summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
           detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
-          highlight: "随时可以在「设置 → 浏览器与 Computer Use」开关能力，权限统一跟随对话底部护栏。"
+          highlight: "对话底部可切换权限，未设置偏好时默认「敏感确认」。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
         },
         {
           step: 6,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
           detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 4 套双模色板与「黑曜棱镜」特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
-          highlight: "发出第一条消息后引导自动收起，专注你的真实任务。"
+          highlight: "配对后可单独重试工作区。切回会话会恢复仍可核对的历史 Diff；行批注只加入草稿，不会发送。仅可审阅的变更不会自动撤销，联合回退必须先通过预检。"
         }
       ]
     },
@@ -643,7 +643,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 5,
           title: "Browser & Desktop",
           summary: "Optionally enable signed-in browser automation and Computer Use.",
-          detail: "Collapsed and weightless by default. Toggle either on to install extensions, test connectivity, or verify macOS permissions right inside the card.",
+          detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. The default chat guard is Ask on risk. ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
           highlight: "Don't need it yet? One click skips straight to Finish."
         },
         {
@@ -651,7 +651,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench.",
           detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 4 dual-mode editorial palettes and the Obsidian Prism FX theme bottom-left, or press ⌘K / Ctrl+K for global search.",
-          highlight: "The guide tucks away automatically once you send your first message."
+          highlight: "Retry just the workspace if it fails after pairing. Returning to a session restores verifiable historical diffs. Line comments go into the draft without sending. Review-only changes cannot be reverted automatically; joint rewind requires preflight."
         }
       ]
     },

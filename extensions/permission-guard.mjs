@@ -453,18 +453,32 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
   };
 }
 
+function readStudioDefaultMode(agentDir) {
+  try {
+    const settings = JSON.parse(readFileSync(join(agentDir, "pi-studio", "permissions.json"), "utf8"));
+    return normalizePermissionMode(typeof settings?.defaultMode === "string" ? settings.defaultMode.trim() : null) ?? "ask-risky";
+  } catch {
+    return "ask-risky";
+  }
+}
+
 export default function (pi) {
   const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
-  const initialEnvMode = forcedReadOnly
+  const studioAgentDir = process.env.PI_STUDIO_AGENT_DIR;
+  const draftMode = studioAgentDir && !forcedReadOnly
+    ? normalizePermissionMode(process.env.PI_STUDIO_DRAFT_PERMISSION_MODE)
+    : null;
+  let inheritedMode = forcedReadOnly
     ? "read-only"
-    : normalizePermissionMode(process.env.PI_STUDIO_INITIAL_PERMISSION_MODE) ?? "standard";
+    : normalizePermissionMode(process.env.PI_STUDIO_INITIAL_PERMISSION_MODE) ?? (studioAgentDir ? "ask-risky" : "standard");
   const rawMaxSubagents = process.env.PI_STUDIO_MAX_SUBAGENTS;
   const maxSubagents =
     typeof rawMaxSubagents === "string" && /^\d+$/.test(rawMaxSubagents.trim())
       ? Number(rawMaxSubagents.trim())
       : null;
   let spawnedSubagentsCount = 0;
-  let baseMode = initialEnvMode;
+  let baseMode = inheritedMode;
+  let explicitMode = false;
   const readOnlyLocks = new Set();
   const sessionRules = new Set();
   let standardBaselineTools = null;
@@ -474,6 +488,7 @@ export default function (pi) {
   const publishStatus = (ctx) => {
     const payload = {
       baseMode,
+      explicitMode,
       effectiveReadOnly: isEffectiveReadOnly(),
       locks: Array.from(readOnlyLocks).sort(),
       forced: forcedReadOnly,
@@ -527,7 +542,7 @@ export default function (pi) {
     publishStatus(ctx);
   };
 
-  const reconstructFromBranch = (ctx, { clearLocks = false, clearRules = false } = {}) => {
+  const reconstructFromBranch = (ctx, { clearLocks = false, clearRules = false, restoreDraft = false } = {}) => {
     const hadLocks = readOnlyLocks.size > 0;
     if (clearLocks) {
       readOnlyLocks.clear();
@@ -536,7 +551,7 @@ export default function (pi) {
     if (clearRules) {
       sessionRules.clear();
     }
-    let restoredMode = initialEnvMode;
+    let restoredMode;
     if (!forcedReadOnly) {
       const entries = ctx?.sessionManager?.getBranch?.() ?? [];
       for (const entry of entries) {
@@ -553,7 +568,13 @@ export default function (pi) {
         }
       }
     }
-    baseMode = restoredMode;
+    if (!restoredMode && restoreDraft && draftMode) {
+      // An empty draft has no JSONL yet. Recreate its explicit entry so it persists on the first turn.
+      restoredMode = draftMode;
+      pi.appendEntry?.(PERMISSION_STATE_CUSTOM_TYPE, { baseMode: draftMode, updatedAt: Date.now() });
+    }
+    explicitMode = restoredMode !== undefined;
+    baseMode = restoredMode ?? inheritedMode;
     applyToolPolicy(ctx, { skipCapture: clearLocks && hadLocks });
   };
 
@@ -585,6 +606,16 @@ export default function (pi) {
             `当前权限模式：${baseMode}${locksLabel} · 本会话记住规则：${sessionRules.size}`,
             "info"
           );
+          return;
+        }
+
+        if (arg === "_sync-default" && studioAgentDir) {
+          // Recheck provenance inside Pi so a racing explicit command always wins.
+          if (!forcedReadOnly && !explicitMode) {
+            captureBaselineIfStandard();
+            baseMode = inheritedMode = readStudioDefaultMode(studioAgentDir);
+            applyToolPolicy(ctx);
+          }
           return;
         }
 
@@ -620,6 +651,7 @@ export default function (pi) {
           captureBaselineIfStandard();
         }
         baseMode = mapped;
+        explicitMode = true;
         pi.appendEntry?.(PERMISSION_STATE_CUSTOM_TYPE, {
           baseMode,
           updatedAt: Date.now()
@@ -630,7 +662,7 @@ export default function (pi) {
     });
   }
 
-  pi.on("session_start", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, clearRules: true }));
+  pi.on("session_start", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, clearRules: true, restoreDraft: true }));
   pi.on("session_switch", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, clearRules: true }));
   pi.on("session_tree", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: false, clearRules: true }));
   pi.on("before_agent_start", (_event, ctx) => applyToolPolicy(ctx));

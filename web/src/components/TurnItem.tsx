@@ -1,8 +1,9 @@
 import { serverText, thinkingLevelText, uiText, useLanguage, type Language } from "../lib/i18n";
 import { TurnFiles } from "./TurnFiles";
+import type { ComponentProps } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
-import type { SubagentRunSummary, Turn, TurnFileChangeSummary, TurnModelInfo } from "@shared/types";
+import type { SubagentRunSummary, Turn, TurnModelInfo } from "@shared/types";
 import { SafeMarkdown, type GeneratedImageRenderContext } from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { turnSequence } from "../lib/turn-sequence";
@@ -36,8 +37,8 @@ interface TurnItemProps {
   highlighted?: boolean;
   cancellingSubagentId?: string | null;
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
-  onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
-  onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
+  onOpenTurnDiff?: ComponentProps<typeof TurnFiles>["onOpenTurnDiff"];
+  onReviewTurn?: ComponentProps<typeof TurnFiles>["onReviewTurn"];
   onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
   onInspectSubagent?: (run: SubagentRunSummary) => void;
   onCancelSubagent?: (runId: string) => void;
@@ -431,6 +432,7 @@ export const TurnItem = memo(function TurnItem({
   };
 
   const settled = turn.status !== "running" && turn.status !== "waiting_input";
+  const showCheckpointRevert = canCheckpointRevert && Boolean(turn.userEntryId) && Boolean(onCheckpointRevertTurn);
   const canShowUserCopy = Boolean(turn.userMessage.text.trim());
   const canShowCopy = Boolean(turn.assistantText) && settled;
   const sequence = useMemo(() => turnSequence(turn), [turn]);
@@ -582,7 +584,7 @@ export const TurnItem = memo(function TurnItem({
               {promptTag}{promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
-          {(canShowUserCopy || sentTimeText || (turn.userEntryId && (onEditAndResendTurn || onForkTurn))) ? (
+          {(canShowUserCopy || sentTimeText || showCheckpointRevert || (turn.userEntryId && (onEditAndResendTurn || onForkTurn))) ? (
             <div class="turn-user-meta">
               {turn.userEntryId && onEditAndResendTurn ? (
                 <button
@@ -599,14 +601,14 @@ export const TurnItem = memo(function TurnItem({
                   <PencilIcon size={12} />
                 </button>
               ) : null}
-              {canCheckpointRevert && turn.userEntryId && onCheckpointRevertTurn ? (
+              {showCheckpointRevert ? (
                 <button
                   type="button"
                   class="turn-time-trigger"
                   disabled={sessionBusy || forkBusy}
-                  onClick={() => onCheckpointRevertTurn(turn.id)}
-                  aria-label={uiText("撤回到这一步之前")}
-                  data-tooltip={uiText("撤回到这一步之前（同时还原代码和对话）")}
+                  onClick={() => onCheckpointRevertTurn?.(turn.id)}
+                  aria-label={uiText("原子联合 Checkpoint 回退")}
+                  data-tooltip={uiText("预检对话和文件的联合回退；任一阻碍都会阻止执行。")}
                 >
                   <UndoIcon size={12} />
                 </button>

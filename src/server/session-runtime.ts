@@ -23,7 +23,7 @@ import {
 } from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
 import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
-import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
+import { PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
 import {
@@ -298,7 +298,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   >();
   private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
-  private defaultPermissionMode: SessionPermissionMode = "standard";
+  private defaultPermissionMode: SessionPermissionMode;
+  private processPermissionMode: SessionPermissionMode;
+  private draftPermissionOverride?: SessionPermissionMode;
+  private defaultPermissionSync?: Promise<unknown>;
   private autoTitleAttempted = false;
   private manualSessionNameSet = false;
   private autoTitleController: AbortController | null = null;
@@ -340,6 +343,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.sessionFile = options.sessionFile;
     this.options = options;
     this.defaultPermissionMode = readDefaultPermissionMode(options.agentDir);
+    this.processPermissionMode = this.defaultPermissionMode;
   }
 
   get isBusy(): boolean {
@@ -502,7 +506,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.isRetrying = false;
     this.nativeQueue = { steering: [], followUp: [] };
     delete this.extensionStatuses["pi-studio-image"];
+    delete this.extensionStatuses[PERMISSION_STATUS_KEY];
     this.clearAllDialogs();
+    this.defaultPermissionMode = readDefaultPermissionMode(this.options.agentDir);
+    const draftMode = !this.options.sessionFile && (!this.sessionFile || !existsSync(this.sessionFile))
+      ? this.draftPermissionOverride
+      : undefined;
+    this.processPermissionMode = draftMode ?? this.defaultPermissionMode;
 
     const snapDir = this.ensureSnapDir();
     const subagentRolesFile = this.writeSubagentRoleSummary(snapDir);
@@ -561,7 +571,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_NODE_BIN: process.execPath,
         PI_STUDIO_AGENT_DIR: resolveAgentDir(this.options.agentDir),
-        PI_STUDIO_INITIAL_PERMISSION_MODE: (this.defaultPermissionMode = readDefaultPermissionMode(this.options.agentDir)),
+        PI_STUDIO_INITIAL_PERMISSION_MODE: this.defaultPermissionMode,
+        PI_STUDIO_DRAFT_PERMISSION_MODE: draftMode ?? "",
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch),
@@ -1353,18 +1364,25 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async revertTurnFiles(
     turnId: string,
     selector?: string | TurnRevertSelector,
-    legacyHint?: { folderId?: string; relPath?: string }
+    legacyHint?: { folderId?: string; relPath?: string },
+    expectedEntryId?: string
   ): Promise<TurnRevertResponse> {
     this.touch();
     if (this.pendingFileFinalize) {
       await this.pendingFileFinalize;
     }
     const turn = this.aggregator.getTurnById(turnId);
+    if (expectedEntryId && (turn?.assistantLeafEntryId ?? turn?.userEntryId) !== expectedEntryId) {
+      throw new TurnBusyError("轮次已变化，请重新打开审查后再撤销。");
+    }
     if (!turn) {
       return { turnId, revertedPaths: [], conflicts: [], outcomes: [], fileChanges: [] };
     }
     if (
       this.revertInFlight ||
+      this.treeNavInFlight ||
+      this.treeNavWaiters.size > 0 ||
+      Boolean(this.tuiTerminalId) ||
       this.isBusy ||
       this.aggregator.hasActiveTurn() ||
       turn.status === "running" ||
@@ -2027,6 +2045,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         } else {
           delete this.extensionStatuses[key];
         }
+        if (key === PERMISSION_STATUS_KEY) {
+          const status = this.getReportedPermissionState();
+          const mode = status?.baseMode;
+          if (mode === "read-only" || mode === "ask-risky" || mode === "standard") {
+            this.processPermissionMode = mode;
+            if (!this.options.sessionFile && status && typeof status.explicitMode === "boolean") {
+              this.draftPermissionOverride = status.explicitMode ? mode : undefined;
+            }
+          }
+        }
         this.emitWs({
           type: "extension_ui",
           sessionKey: this.sessionKey,
@@ -2236,6 +2264,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     await this.ensureStarted();
     const rpc = this.rpc!;
+    // ACP dispatch must see the updated guard status if an inherited default is changing.
+    if (this.defaultPermissionSync) await this.defaultPermissionSync;
     const description = imageCommandPrompt(params.message);
     const body = description ?? params.message;
     const skill = findSkillInvocation(body, (name) => this.commands.some((command) =>
@@ -2961,51 +2991,54 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
-  getPermissionState(): SessionPermissionState {
-    const defaultMode = this.defaultPermissionMode;
+  private getReportedPermissionState(): (Partial<SessionPermissionState> & { explicitMode?: boolean }) | undefined {
     const raw = this.extensionStatuses[PERMISSION_STATUS_KEY];
-    if (!raw) {
-      return {
-        baseMode: defaultMode,
-        defaultMode,
-        effectiveReadOnly: this.isPlanModeActive() || defaultMode === "read-only",
-        locks: [],
-        forced: false,
-        sessionRuleCount: 0
-      };
-    }
     try {
-      const parsed = JSON.parse(raw) as Partial<SessionPermissionState>;
-      const baseMode =
-        parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "standard"
-          ? parsed.baseMode
-          : defaultMode;
-      const locks = Array.isArray(parsed.locks)
-        ? parsed.locks.filter((item): item is string => typeof item === "string")
-        : [];
-      const forced = Boolean(parsed.forced);
-      const effectiveReadOnly = Boolean(parsed.effectiveReadOnly) || baseMode === "read-only" || locks.length > 0;
-      const sessionRuleCount =
-        typeof parsed.sessionRuleCount === "number" && Number.isFinite(parsed.sessionRuleCount)
-          ? parsed.sessionRuleCount
-          : 0;
-      return { baseMode, defaultMode, effectiveReadOnly, locks, forced, sessionRuleCount };
+      return raw ? JSON.parse(raw) ?? undefined : undefined;
     } catch {
-      return {
-        baseMode: defaultMode,
-        defaultMode,
-        effectiveReadOnly: this.isPlanModeActive() || defaultMode === "read-only",
-        locks: [],
-        forced: false,
-        sessionRuleCount: 0
-      };
+      return undefined;
     }
   }
 
-  broadcastDefaultPermissionChange(mode?: SessionPermissionMode): void {
-    this.defaultPermissionMode = mode ?? readDefaultPermissionMode(this.options.agentDir);
+  getPermissionState(): SessionPermissionState {
+    const defaultMode = this.defaultPermissionMode;
+    const parsed = this.getReportedPermissionState();
+    // The displayed default can change without a matching change in the running guard.
+    const baseMode = this.processPermissionMode;
+    const locks = Array.isArray(parsed?.locks)
+      ? parsed.locks.filter((item): item is string => typeof item === "string")
+      : [];
+    const forced = Boolean(parsed?.forced) || process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
+    const effectiveReadOnly = forced || Boolean(parsed?.effectiveReadOnly) || this.isPlanModeActive() ||
+      baseMode === "read-only" || locks.length > 0;
+    const sessionRuleCount = typeof parsed?.sessionRuleCount === "number" && Number.isFinite(parsed.sessionRuleCount)
+      ? parsed.sessionRuleCount
+      : 0;
+    return { baseMode, defaultMode, effectiveReadOnly, locks, forced, sessionRuleCount };
+  }
+
+  async syncDefaultPermissionMode(mode: SessionPermissionMode): Promise<void> {
+    this.defaultPermissionMode = mode;
     if (this.processState === "stopped" || this.processState === "reclaimed") return;
-    this.broadcastSnapshot();
+    const rpc = this.rpc;
+    const status = this.getReportedPermissionState();
+    if (
+      !this.isUnusedDraft || !this.canMoveSession || this.processState !== "ready" || !rpc?.isAlive ||
+      status?.explicitMode !== false || status.forced || status.baseMode === mode ||
+      !this.commands.some((command) => command.name === PERMISSION_COMMAND && command.source === "extension")
+    ) {
+      this.broadcastSnapshot();
+      return;
+    }
+    this.mutatingRpcCount++;
+    try {
+      this.defaultPermissionSync = rpc.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} _sync-default` });
+      await this.defaultPermissionSync;
+    } finally {
+      this.mutatingRpcCount--;
+      this.defaultPermissionSync = undefined;
+      this.broadcastSnapshot();
+    }
   }
 
   private isToolGuardEnforced(): boolean {
@@ -3072,12 +3105,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       };
       this.permissionWaiters.add(waiterEntry);
     });
+    this.mutatingRpcCount++;
     try {
-      await this.rpc!.sendCommand({ type: "prompt", message: `/permission ${mode}` });
+      await this.rpc!.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} ${mode}` });
       if (!statusUpdated && this.getPermissionState().baseMode !== mode) {
         await waitStatus;
       }
     } finally {
+      this.mutatingRpcCount--;
       if (waiterEntry) {
         clearTimeout((waiterEntry as { resolve: () => void; timer: NodeJS.Timeout }).timer);
         this.permissionWaiters.delete(waiterEntry);
@@ -3100,14 +3135,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         // Ignore invalid status payload.
       }
     }
-    const raw = this.extensionStatuses[PERMISSION_STATUS_KEY];
-    if (!raw) return false;
-    try {
-      const parsed = JSON.parse(raw) as { effectiveReadOnly?: boolean };
-      return Boolean(parsed?.effectiveReadOnly);
-    } catch {
-      return false;
-    }
+    return this.getPermissionState().effectiveReadOnly;
   }
 
   async setThinkingLevel(level: ThinkingLevel): Promise<ThinkingLevel> {

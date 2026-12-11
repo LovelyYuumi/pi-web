@@ -138,7 +138,9 @@ interface ComposerProps {
   queue: SessionQueueState;
   widgets: ExtensionWidget[];
   pendingDialogs: ExtensionDialogRequest[];
-  externalDraftInjection?: { sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null;
+  externalDraftInjection?: {
+    sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean; onApplied?: () => void;
+  } | null;
   disabled: boolean;
   onSend: (params: {
     message: string;
@@ -227,6 +229,7 @@ export function Composer(props: ComposerProps) {
       prompt,
       ...(injection.images ? { images: injection.images } : {})
     });
+    injection.onApplied?.();
     if (injection.sessionKey === props.sessionKey) {
       const editor = editorRef.current;
       requestAnimationFrame(() => {
@@ -1717,6 +1720,20 @@ function SessionComposer({
                         <div class="perm-lock-note">{uiText("本轮结束后可切换审批模式。")}</div>
                       ) : acpApprovalLocked ? (
                         <div class="perm-lock-note">{uiText("当前会话受权限护栏限制，无法开启 ACP 自动确认。")}</div>
+                      ) : null}
+                      {permissionState?.baseMode === "ask-risky" && !permissionState.effectiveReadOnly && !permissionState.forced && onChangePermissionMode ? (
+                        <button
+                          type="button"
+                          class="perm-mode-option"
+                          disabled={!acpApprovalConnected || isStreaming || isGeneratingImage || permissionUpdating}
+                          onClick={() => {
+                            closePermissionMenu();
+                            void onChangePermissionMode("standard");
+                          }}
+                        >
+                          <span class="perm-mode-option-title">{uiText("允许本会话使用 ACP 工具")}</span>
+                          <span class="perm-mode-option-desc">{uiText("将本会话切为完全放行，工具审批交给 ACP 设置；这不会开启 ACP 自动确认。")}</span>
+                        </button>
                       ) : null}
                       {[false, true].map((autoApprove) => {
                         const active = Boolean(acpAutoApprove) === autoApprove;

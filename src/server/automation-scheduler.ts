@@ -613,15 +613,20 @@ export class AutomationScheduler {
         }
       }
 
-      if (!dryRun && def.lastEvaluatedAt !== currentMinuteMs) {
-        def.lastEvaluatedAt = currentMinuteMs;
+      const pendingSlot = chosenSlot && !this.hasSlotExecuted(def.id, chosenSlot) ? chosenSlot : null;
+      const atCapacity = !dryRun && pendingSlot !== null && this.runCapacityError(def.id) !== undefined;
+      // Keep the catch-up cursor on saturation, including the fallback for legacy records
+      // so it cannot slide past the pending slot on the next tick.
+      const nextCursor = atCapacity && def.misfirePolicy === "run-once" ? prevEval : currentMinuteMs;
+      if (!dryRun && def.lastEvaluatedAt !== nextCursor) {
+        def.lastEvaluatedAt = nextCursor;
         mutated = true;
       }
 
-      if (chosenSlot && !this.hasSlotExecuted(def.id, chosenSlot)) {
-        due.push({ automationId: def.id, scheduleSlot: chosenSlot });
-        if (!dryRun) {
-          void this.triggerRun(def.id, "scheduled", chosenSlot).catch(() => {});
+      if (pendingSlot) {
+        due.push({ automationId: def.id, scheduleSlot: pendingSlot });
+        if (!dryRun && !atCapacity) {
+          void this.triggerRun(def.id, "scheduled", pendingSlot).catch(() => {});
         }
       }
     }
@@ -639,6 +644,16 @@ export class AutomationScheduler {
     return true;
   }
 
+  private runCapacityError(automationId: string): string | undefined {
+    if (Array.from(this.activeRuns.values()).some((run) => run.automationId === automationId)) {
+      return "该自动化任务已有正在运行的实例，请等待完成或先取消。";
+    }
+    if (this.activeRuns.size >= MAX_CONCURRENT_RUNS) {
+      return `后台并发巡检已达上限（${MAX_CONCURRENT_RUNS}），请稍后重试。`;
+    }
+    return undefined;
+  }
+
   async triggerRun(
     automationId: string,
     trigger: "scheduled" | "manual",
@@ -650,12 +665,8 @@ export class AutomationScheduler {
     if (scheduleSlot && this.hasSlotExecuted(automationId, scheduleSlot)) {
       throw new Error(`该调度槽位（${scheduleSlot}）已执行过，已自动去重跳过。`);
     }
-    if (Array.from(this.activeRuns.values()).some((r) => r.automationId === automationId)) {
-      throw new Error("该自动化任务已有正在运行的实例，请等待完成或先取消。");
-    }
-    if (this.activeRuns.size >= MAX_CONCURRENT_RUNS) {
-      throw new Error(`后台并发巡检已达上限（${MAX_CONCURRENT_RUNS}），请稍后重试。`);
-    }
+    const capacityError = this.runCapacityError(automationId);
+    if (capacityError) throw new Error(capacityError);
 
     const projectRec = this.runtimes.getProject(def.projectId);
     const folderRec = this.runtimes.getProjectFolder(def.projectId);

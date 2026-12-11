@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ${{ matrix.os }}
@@ -16,9 +19,11 @@ jobs:
         node-version: [20, 22]
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
@@ -54,11 +59,27 @@ jobs:
           sudo apt-get install -y xvfb xauth dbus-x11 openbox thunar xdg-utils at-spi2-core python3-gi gir1.2-gtk-3.0
           xvfb-run -a dbus-run-session -- sh -ec 'openbox >/dev/null 2>&1 & exec node test/native/computer-controls.mjs --reveal --window-input'
 
+      - name: Install lockfile Playwright Chromium
+        if: matrix.node-version == 22
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            npm exec --no -- playwright install --with-deps --no-shell chromium
+          else
+            npm exec --no -- playwright install --no-shell chromium
+          fi
+
+      - name: Smoke-test the built workspace in Chromium
+        if: runner.os == 'Linux' && matrix.node-version == 22
+        timeout-minutes: 5
+        run: |
+          node test/browser/workspace-smoke.mjs
+          node --test test/browser/pairing-workspace-error.mjs
+
       - name: Verify OpenCLI with the official extension in a disposable Chrome profile
         if: matrix.node-version == 22
         shell: bash
         run: |
-          npx playwright install --no-shell chromium
           python - <<'PYTHON'
           import hashlib, io, os, pathlib, urllib.request, zipfile
           url = "https://github.com/jackwener/OpenCLI/releases/download/v2.0.3/opencli-extension-v1.0.27.zip"

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as stateFiles from "../../src/server/state-files.js";
 import { captureToolPreSnapshot } from "../../extensions/turn-file-tracker.mjs";
 import { reconcileInterruptedCheckpointJournals, TurnFileStore } from "../../src/server/turn-file-store.js";
 import { FileConflictError } from "../../src/server/workspace-inspector.js";
@@ -135,6 +136,51 @@ describe("§7.2 Atomic Joint Checkpoint Revert (Two-Phase Preflight + Journal + 
     expect(fs.readFileSync(fileA, "utf8")).toBe("export const v = 1;\n");
     expect(fs.existsSync(fileB)).toBe(false);
     expect(applied3.journalPath && fs.existsSync(applied3.journalPath)).toBe(false);
+  });
+
+  it.each([false, true])("reports compensation on a mid-apply write failure (compensation fails: %s)", (failCompensation) => {
+    const { root, snapDir, journalDir, store } = makeWorkspace();
+    const first = path.join(root, "first.txt");
+    const second = path.join(root, "second.txt");
+    for (const relPath of ["first.txt", "second.txt"]) {
+      const file = path.join(root, relPath);
+      fs.writeFileSync(file, "before\n");
+      captureToolPreSnapshot({ snapDir, toolCallId: relPath, toolName: "write", rawPath: relPath, cwd: root, authorizedRoots: [root] });
+      fs.writeFileSync(file, "after\n");
+      store.recordToolMutation({ turnId: "t1", startedAt: 1000, snapDir, toolCallId: relPath, toolName: "write", filePath: relPath });
+    }
+    const plan = store.preflightAtomicTailRevert(["t1"]);
+    expect(plan.ok).toBe(true);
+    const rename = stateFiles.renameAtomicWithRetry;
+    let applyFailed = false;
+    const injected = vi.spyOn(stateFiles, "renameAtomicWithRetry").mockImplementation((from, to) => {
+      if (to === second) {
+        applyFailed = true;
+        throw new Error("injected apply error");
+      }
+      if (to === first && applyFailed && failCompensation) throw new Error("injected compensation error");
+      return rename(from, to);
+    });
+    try {
+      expect(() => store.applyAtomicTailPlan(plan.planItems, {
+        journalDir, sessionKey: "p1:s1", originalLeafId: "leaf-t1", targetLeafId: "leaf-before"
+      })).toThrow(failCompensation
+        ? /injected apply error.*部分文件补偿失败.*first\.txt/
+        : /injected apply error.*已自动补偿恢复全部磁盘文件/);
+    } finally {
+      injected.mockRestore();
+    }
+    expect(fs.readFileSync(first, "utf8")).toBe(failCompensation ? "before\n" : "after\n");
+    expect(fs.readFileSync(second, "utf8")).toBe("after\n");
+    const journals = fs.readdirSync(journalDir);
+    if (failCompensation) {
+      expect(journals).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(path.join(journalDir, journals[0]!), "utf8"))).toMatchObject({
+        status: "compensation_failed", failedPaths: ["first.txt"]
+      });
+    } else {
+      expect(journals).toEqual([]);
+    }
   });
 
   it("blocks rollback across manual inter-turn edits and recovers interrupted journals on startup", () => {

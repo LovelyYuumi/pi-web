@@ -95,7 +95,7 @@ The interactive shell, built-in Pi TUI, and interactive Pi authentication need a
 
 - **Connection**: The service listens only on `127.0.0.1`, checks request origins, and pairs through a one-time link. It is not a public server or a multi-user hosting platform.
 - **Data**: Pi still manages native sessions and configuration. The default Pi profile is `~/.pi/agent`, and Pi Studio’s service state defaults to `~/.pi/studio`. Both depend on your profile and directory choices.
-- **Execution**: The workbench scopes project file operations to project roots and also lets you explicitly open eligible external files. Agents, extensions, and shells run with their actual process permissions. Worktrees, read-only planning, and tool approvals do not replace OS-level isolation.
+- **Execution**: Studio defaults to Ask on risk when no permission preference is saved. ACP needs Full access for the session and still follows its own approval policy. The workbench scopes project file operations to project roots. Agents, extensions, and shells run with their actual process permissions; worktrees and tool approvals are not OS sandboxes.
 - **Network**: Local operation does not mean offline inference. Models, sign-ins, quota checks, installers, and web tools may contact their respective services. `--offline` is passed through to Pi and disables selected Studio network features; it is not a network firewall.
 
 [Data locations, network requests, and permission boundaries](PI-INTEGRATION.md#本机数据权限与网络边界)
@@ -121,7 +121,7 @@ npm run build
 npm test
 ```
 
-The full suite requires Pi on `PATH`. The real-Pi end-to-end tests target **1.9.0** against a local mock provider. Without Pi, run the test suite shared by CI and releases: `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. CI also covers Node 20 and 22 across macOS, Linux, and Windows, plus selected browser and desktop checks. It does not test every provider or desktop environment.
+The full suite requires Pi on `PATH`. Without Pi, run `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. After building, use `node scripts/test-real-pi.mjs` to verify the official Pi baseline against local mock providers, and `node test/browser/workspace-smoke.mjs` to exercise the workbench in Chromium or Chrome. Releases also install and smoke-test the exact `.tgz` before publishing it. The macOS, Linux, and Windows CI matrix with Node 20 and 22 does not cover every provider, browser, or desktop environment.
 
 [Architecture](ARCHITECTURE.md) · [Pi integration and extensions](PI-INTEGRATION.md) · [Changelog](CHANGELOG.md) · [Project origin and verification](docs/PROJECT-ORIGIN.md)
 

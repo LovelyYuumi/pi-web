@@ -1096,13 +1096,15 @@ export function revertTurnFiles(
   sessionKey: string,
   turnId: string,
   path?: string,
-  hint?: { folderId?: string; relPath?: string }
+  hint?: { folderId?: string; relPath?: string },
+  expectedEntryId?: string
 ): Promise<TurnRevertResponse> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/turns/${encodeURIComponent(turnId)}/revert`, {
     method: "POST",
     body: JSON.stringify({
       ...(path !== undefined ? { path } : {}),
-      ...(hint?.folderId && hint?.relPath ? { folderId: hint.folderId, relPath: hint.relPath } : {})
+      ...(hint?.folderId && hint?.relPath ? { folderId: hint.folderId, relPath: hint.relPath } : {}),
+      ...(expectedEntryId ? { expectedEntryId } : {})
     })
   });
 }

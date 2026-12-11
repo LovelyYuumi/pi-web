@@ -78,7 +78,7 @@ export function DiffComments({ state, isStale, verify, onAdd }: {
   state: DiffCommentsState;
   isStale: (note: CommentAnchor) => boolean;
   verify: (notes: ReviewComment[]) => Promise<Map<string, "changed" | "unavailable">>;
-  onAdd: (message: string) => void;
+  onAdd: (message: string, onApplied: () => void) => void;
 }) {
   const { comments, update } = state;
   const [checking, setChecking] = useState(false);
@@ -141,8 +141,7 @@ export function DiffComments({ state, isStale, verify, onAdd }: {
           note.text.trim()
         ].join("\n");
       }).join("\n\n");
-      onAdd(uiText("代码审查意见") + "\n\n" + text);
-      state.removeSubmitted(stillSendable);
+      onAdd(uiText("代码审查意见") + "\n\n" + text, () => state.removeSubmitted(stillSendable));
     }}>{uiText("将 {0} 条批注加入对话", sendable.length)}</button>
   </section>;
 }

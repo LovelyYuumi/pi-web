@@ -212,6 +212,41 @@ describe("§7.1 Scheduled Automations Scheduler", () => {
     ).toThrow(/永久禁止/);
   });
 
+  it.each(["current", "legacy"])("keeps a %s run-once slot eligible across capacity saturation and restart", async (format) => {
+    const { stateDir, runtimes, project } = makeEnv();
+    const filePath = path.join(stateDir, "automations.json");
+    const seed = new AutomationScheduler({ runtimes, filePath });
+    const base = { projectId: project.projectId, prompt: "Summarize [SLOW]", cron: "0 * * * *", timezone: "UTC" };
+    const busyTasks = [1, 2].map(index => seed.createAutomation({ ...base, name: `Busy ${index}`, enabled: false }));
+    const pending = seed.createAutomation({ ...base, name: "Deferred", misfirePolicy: "run-once" });
+    if (format === "legacy") {
+      const legacy = { ...pending, lastEvaluatedAt: undefined };
+      fs.writeFileSync(filePath, JSON.stringify({ version: 1, automations: [...busyTasks, legacy], runs: [] }));
+    }
+    const scheduler = new AutomationScheduler({ runtimes, filePath });
+    schedulers.push(scheduler);
+    const slot = (Math.floor(Date.now() / 3_600_000) + 1) * 3_600_000;
+    const due = { automationId: pending.id, scheduleSlot: getLocalMinuteParts(slot, "UTC").slotKey };
+    await Promise.all(busyTasks.map(task => scheduler.triggerRun(task.id, "manual")));
+    expect(scheduler.getActiveRunCount()).toBe(2);
+    const cursor = () => scheduler.getOverview().automations.find(task => task.id === pending.id)?.lastEvaluatedAt;
+    const originalCursor = cursor();
+    expect(originalCursor).toBe(format === "legacy" ? undefined : pending.lastEvaluatedAt);
+    expect(scheduler.evaluateTick(slot)).toEqual([due]);
+    expect(scheduler.evaluateTick(slot + 60_000)).toEqual([due]);
+    expect(scheduler.getOverview().runs.some(run => run.automationId === pending.id)).toBe(false);
+    expect(cursor()).toBe(originalCursor ?? slot - 60_000);
+    await scheduler.stop();
+
+    const reopened = new AutomationScheduler({ runtimes, filePath });
+    schedulers.push(reopened);
+    expect(reopened.evaluateTick(slot + 60_000)).toEqual([due]);
+    expect(reopened.evaluateTick(slot + 60_000)).toEqual([]);
+    await vi.waitFor(() => expect(reopened.getOverview().runs.filter(run => run.automationId === pending.id)).toMatchObject([
+      { ...due, status: "completed" }
+    ]), { timeout: 10_000 });
+  });
+
   it("executes a manual read-only automation run against fake-pi, persists Markdown report, and reports busy summary", async () => {
     const { stateDir, runtimes, project } = makeEnv();
     const filePath = path.join(stateDir, "automations.json");

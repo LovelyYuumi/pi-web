@@ -2818,8 +2818,15 @@ export class PiWebHttpServer {
           };
         }
 
+        const expectedEntryId = body.expectedEntryId;
+        if (Object.hasOwn(body, "expectedEntryId") &&
+            (typeof expectedEntryId !== "string" || !expectedEntryId.trim())) {
+          sendJson(res, 400, { error: "无效的轮次标识" });
+          return;
+        }
         try {
-          const result = await runtime.revertTurnFiles(turnId, selector);
+          const result = await runtime.revertTurnFiles(turnId, selector, undefined,
+            typeof expectedEntryId === "string" ? expectedEntryId.trim() : undefined);
           const hasConflictWithoutRevert = result.conflicts.length > 0 && result.revertedPaths.length === 0;
           sendJson(
             res,

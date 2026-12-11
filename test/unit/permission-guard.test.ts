@@ -171,6 +171,7 @@ describe("permission-guard & provider capabilities", () => {
   const cleanups: Array<() => void> = [];
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.PI_STUDIO_FORCE_READ_ONLY;
     while (cleanups.length > 0) cleanups.pop()!();
   });
@@ -194,6 +195,41 @@ describe("permission-guard & provider capabilities", () => {
     expect(isToolAllowedInReadOnly("write")).toBe(false);
     expect(isToolAllowedInReadOnly("codemode")).toBe(false);
     expect(isToolAllowedInReadOnly("custom_mcp_write")).toBe(false);
+  });
+
+  it("syncs only inherited modes without writing branch entries or accepting a supplied default", async () => {
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-perm-default-"));
+    cleanups.push(() => fs.rmSync(agentDir, { recursive: true, force: true }));
+    vi.stubEnv("PI_STUDIO_AGENT_DIR", agentDir);
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", undefined);
+    vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE", "invalid");
+    vi.stubEnv("PI_STUDIO_DRAFT_PERMISSION_MODE", undefined);
+    const settingsDir = path.join(agentDir, "pi-studio");
+    fs.mkdirSync(settingsDir);
+    const settingsPath = path.join(settingsDir, "permissions.json");
+    const h = createPermissionHarness();
+    const permissionStatus = () => JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!);
+    await h.emit("session_start", {});
+    expect(permissionStatus()).toMatchObject({ baseMode: "ask-risky", explicitMode: false });
+
+    fs.writeFileSync(settingsPath, '{"defaultMode":"read-only"}');
+    await h.runCommand(PERMISSION_COMMAND, "_sync-default standard");
+    expect(permissionStatus().baseMode).toBe("ask-risky");
+    await h.runCommand(PERMISSION_COMMAND, "_sync-default");
+    expect(permissionStatus()).toMatchObject({ baseMode: "read-only", explicitMode: false });
+    expect(h.entries).toEqual([]);
+    expect(h.getActiveTools()).not.toContain("write");
+
+    fs.writeFileSync(settingsPath, "{ invalid JSON");
+    await h.runCommand(PERMISSION_COMMAND, "_sync-default");
+    expect(permissionStatus()).toMatchObject({ baseMode: "ask-risky", explicitMode: false });
+    expect(h.getActiveTools()).toContain("write");
+
+    await h.runCommand(PERMISSION_COMMAND, "ask");
+    fs.writeFileSync(settingsPath, '{"defaultMode":"standard"}');
+    await h.runCommand(PERMISSION_COMMAND, "_sync-default");
+    expect(permissionStatus()).toMatchObject({ baseMode: "ask-risky", explicitMode: true });
+    expect(h.entries).toHaveLength(1);
   });
 
   it("blocks write, bash, unknown, and nested codemode tool calls during read-only locks", async () => {

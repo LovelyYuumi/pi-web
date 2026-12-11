@@ -1,5 +1,6 @@
 import type { SessionTextMatch } from "@shared/types";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
+import type { ComponentProps } from "preact";
 import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { sessionUiStateId, STANDALONE_SCOPE_ID } from "@shared/types";
@@ -91,7 +92,8 @@ import {
   getSessionWorkbenchPane,
   migrateSessionWorkbenchState,
   resolveSessionWorkbenchKey,
-  saveSessionWorkbenchPane
+  saveSessionWorkbenchPane,
+  type HistoricalTurnTarget
 } from "./lib/session-workbench-state";
 import type { AnswerLink } from "./lib/answer-links";
 import {
@@ -316,6 +318,12 @@ function formatGoalElapsed(startedAt: number, nowMs: number): string {
   return `${m}m ${s}s`;
 }
 
+interface WorkspaceLoadTarget {
+  projectId?: string;
+  session?: string;
+  requireSession: boolean;
+}
+
 export function App() {
   const language = useLanguage();
   const initialParsedRoute = useMemo(
@@ -331,6 +339,10 @@ export function App() {
   );
   const [authState, setAuthState] = useState<"checking" | "unauthenticated" | "authenticated">("checking");
   const [authError, setAuthError] = useState<string | undefined>();
+  const [workspaceLoadFailure, setWorkspaceLoadFailure] = useState<{
+    message: string;
+    target: WorkspaceLoadTarget;
+  }>();
   const [projects, setProjects] = useState<RegisteredProject[]>([]);
   const [standalone, setStandalone] = useState<RegisteredProject>();
   const sessionScopes = useMemo(() => standalone ? [...projects, standalone] : projects, [projects, standalone]);
@@ -482,7 +494,7 @@ export function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [restoringArchive, setRestoringArchive] = useState<ReadonlySet<string>>(new Set());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [externalDraft, setExternalDraft] = useState<{ sessionKey: string; text: string; images?: ImageContent[]; seq: number; append?: boolean } | null>(null);
+  const [externalDraft, setExternalDraft] = useState<ComponentProps<typeof Composer>["externalDraftInjection"]>(null);
   const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
   const [previousAppearance, setPreviousAppearance] = useState<AppearancePrefs>();
   const [browserDark, setBrowserDark] = useState<boolean>(() => readBrowserDarkPreference());
@@ -520,7 +532,11 @@ export function App() {
     open: false,
     guidance: ""
   });
-  const [checkpointTurnId, setCheckpointTurnId] = useState<string | null>(null);
+  const [checkpointTarget, setCheckpointTarget] = useState<{
+    sessionKey: string;
+    turnId: string;
+    navigationSeq: number;
+  } | null>(null);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
   const [sendScrollSeq, setSendScrollSeq] = useState(0);
@@ -1339,16 +1355,21 @@ export function App() {
   }, []);
 
   const loadWorkspace = useCallback(
-    async (preferredProjectId?: string, preferredSession?: string) => {
+    async ({ projectId, session: preferredSession, requireSession }: WorkspaceLoadTarget) => {
       const res = await fetchProjects();
       setProjects(res.projects);
       setStandalone(res.standalone);
       if (res.sessionsByProject) {
         setSessionsByProject(res.sessionsByProject);
       }
-      const target = preferredProjectId === STANDALONE_SCOPE_ID ? res.standalone ?? res.projects[0]
-        : res.projects.find(project => project.projectId === preferredProjectId) ?? res.projects[0] ?? res.standalone;
+      const requestedProject = projectId === STANDALONE_SCOPE_ID ? res.standalone
+        : res.projects.find(project => project.projectId === projectId);
+      if (requireSession && projectId && !requestedProject) {
+        throw new Error(`未知项目：${projectId}`);
+      }
+      const target = requestedProject ?? res.projects[0] ?? res.standalone;
       if (!target) {
+        if (requireSession) throw new Error(uiText("恢复会话失败"));
         setCurrentProjectId("");
         setSnapshot(null);
         return;
@@ -1363,12 +1384,13 @@ export function App() {
             s.activeSessionKey === preferredSession ||
             s.filePath === preferredSession
         );
+        let resumeError: unknown;
         if (match) {
           try {
             const resumed = await resumeProjectSession(target.projectId, match);
             openedSnapshot = resumed.snapshot;
-          } catch {
-            // Fall back below
+          } catch (err) {
+            resumeError = err;
           }
         }
         if (!openedSnapshot && preferredSession.includes(":")) {
@@ -1377,9 +1399,14 @@ export function App() {
             if (fetched.snapshot.projectId === target.projectId) {
               openedSnapshot = fetched.snapshot;
             }
-          } catch {
-            // Fall back to default project open
+          } catch (err) {
+            resumeError ??= err;
           }
+        }
+        if (!openedSnapshot && requireSession) {
+          if (match) throw resumeError ?? new Error(uiText("恢复会话失败"));
+          // A saved ID or file path can be resumed even when it isn't in the initial list.
+          openedSnapshot = (await resumeProjectSession(target.projectId, preferredSession)).snapshot;
         }
       }
 
@@ -1399,6 +1426,22 @@ export function App() {
     [openProjectForTab, showSession, refreshSessionsList, applyPendingWorkbenchRoute]
   );
 
+  const loadInitialWorkspace = useCallback(
+    async (target: WorkspaceLoadTarget, isCancelled?: () => boolean) => {
+      setWorkspaceLoadFailure(undefined);
+      try {
+        await loadWorkspace(target);
+      } catch (err) {
+        if (isCancelled?.()) return;
+        setWorkspaceLoadFailure({
+          target,
+          message: err instanceof Error ? serverText(err.message) : uiText("打开项目或恢复会话失败，请检查项目目录后重试。")
+        });
+      }
+    },
+    [loadWorkspace]
+  );
+
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
@@ -1406,50 +1449,37 @@ export function App() {
       const savedChat = (route.view === "config" || route.view === "automations") ? lastChatRouteRef.current : null;
       const targetProjId = route.projectId || savedChat?.projectId;
       const targetSessionId = route.session || savedChat?.session;
-
-      if (authCode) {
-        const cleanUrl = serializeStudioLocation(route);
-        history.replaceState(null, "", cleanUrl);
-        try {
-          const ex = await exchangeAuthCode(authCode);
-          if (cancelled) return;
-          setAuthState("authenticated");
-          void checkAuthSession()
-            .then((st) => {
-              if (!cancelled) {
-                if (st.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = st.buildId;
-                if (st.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = st.instanceId;
-              }
+      const rememberBootIdentity = ({ buildId, instanceId }: { buildId?: string; instanceId?: string }) => {
+        if (buildId && !bootBuildIdRef.current) bootBuildIdRef.current = buildId;
+        if (instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = instanceId;
+      };
+      const openAuthenticatedWorkspace = (projectId = targetProjId) => {
+        setAuthState("authenticated");
+        if (route.view === "config") {
+          void fetchModelConfig(false)
+            .then((cfg) => {
+              if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
             })
             .catch(() => {});
-          if (route.view === "config") {
-            void fetchModelConfig(false)
-              .then((cfg) => {
-                if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
-              })
-              .catch(() => {});
-          }
-          await loadWorkspace(targetProjId || ex.projectId, targetSessionId);
-          return;
+        }
+        return loadInitialWorkspace({ projectId, session: targetSessionId, requireSession: Boolean(route.session) }, () => cancelled);
+      };
+
+      let handoffError: string | undefined;
+      if (authCode) {
+        history.replaceState(null, "", serializeStudioLocation(route));
+        let exchanged: Awaited<ReturnType<typeof exchangeAuthCode>> | undefined;
+        try {
+          exchanged = await exchangeAuthCode(authCode);
         } catch (err) {
-          if (cancelled) return;
-          const existing = await checkAuthSession().catch(() => ({ authenticated: false, buildId: undefined, instanceId: undefined }));
-          if (existing.authenticated) {
-            if (existing.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = existing.buildId;
-            if (existing.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = existing.instanceId;
-            setAuthState("authenticated");
-            if (route.view === "config") {
-              void fetchModelConfig(false)
-                .then((cfg) => {
-                  if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
-                })
-                .catch(() => {});
-            }
-            await loadWorkspace(targetProjId, targetSessionId);
-            return;
-          }
-          setAuthError(err instanceof Error ? err.message : uiText("一次性授权码无效或已过期"));
-          setAuthState("unauthenticated");
+          handoffError = err instanceof Error ? err.message : uiText("一次性授权码无效或已过期");
+        }
+        if (cancelled) return;
+        if (exchanged) {
+          void checkAuthSession()
+            .then((status) => { if (!cancelled) rememberBootIdentity(status); })
+            .catch(() => {});
+          await openAuthenticatedWorkspace(targetProjId || exchanged.projectId);
           return;
         }
       }
@@ -1459,66 +1489,42 @@ export function App() {
         syncLocationRoute(route, "replace");
       }
 
-      // If the user reloads while the daemon is mid-restart, retry auth probe briefly before showing a stopped screen.
-      // Keep workspace loading outside the auth-retry catch so a missing project folder never loops reloads.
+      // Both cookie startup paths must wait out a daemon restart before loading the workspace.
       const bootDeadline = Date.now() + 6_000;
-      let bootStatus: Awaited<ReturnType<typeof checkAuthSession>> | null = null;
+      let bootStatus: Awaited<ReturnType<typeof checkAuthSession>> | undefined;
       while (!cancelled) {
-        try {
-          const status = await checkAuthSession(AbortSignal.timeout(2_000));
-          if (cancelled) return;
-          if (status.stopping && Date.now() < bootDeadline) {
-            await new Promise((resolve) => window.setTimeout(resolve, 450));
-            continue;
-          }
+        const status = await checkAuthSession(AbortSignal.timeout(2_000)).catch(() => undefined);
+        if (cancelled) return;
+        if (status && !status.stopping) {
           bootStatus = status;
           break;
-        } catch {
-          if (cancelled) return;
-          if (Date.now() >= bootDeadline) {
-            setAuthState("authenticated");
-            setServiceStopped(true);
-            return;
-          }
-          await new Promise((resolve) => window.setTimeout(resolve, 450));
         }
+        if (Date.now() >= bootDeadline) {
+          setAuthState("authenticated");
+          setServiceStopped(true);
+          return;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
       }
-      if (cancelled || !bootStatus) return;
+      if (!bootStatus) return;
 
-      if (bootStatus.buildId && !bootBuildIdRef.current) bootBuildIdRef.current = bootStatus.buildId;
-      if (bootStatus.instanceId && !bootInstanceIdRef.current) bootInstanceIdRef.current = bootStatus.instanceId;
+      rememberBootIdentity(bootStatus);
       setStaleService({
         detected: Boolean(bootStatus.staleBuild),
         canRestart: Boolean(bootStatus.canRestart)
       });
       if (!bootStatus.authenticated) {
+        setAuthError(handoffError);
         setAuthState("unauthenticated");
         return;
       }
-      setAuthState("authenticated");
-      if (route.view === "config") {
-        void fetchModelConfig(false)
-          .then((cfg) => {
-            if (!cancelled) setGlobalAvailableModels(cfg.availableModels);
-          })
-          .catch(() => {});
-      }
-      try {
-        await loadWorkspace(targetProjId, targetSessionId);
-      } catch (err) {
-        if (!cancelled) {
-          pushToast(
-            err instanceof Error ? serverText(err.message) : uiText("打开项目或恢复会话失败，请检查项目目录后重试。"),
-            "error"
-          );
-        }
-      }
+      await openAuthenticatedWorkspace();
     };
     void bootstrap();
     return () => {
       cancelled = true;
     };
-  }, [loadWorkspace]);
+  }, [loadInitialWorkspace]);
 
   useEffect(() => {
     serviceReconnectingRef.current = serviceReconnectMode !== "idle";
@@ -1688,6 +1694,9 @@ export function App() {
   }, [snapshot?.isStreaming, authState, refreshQuotas]);
 
   const activeSessionKey = snapshot?.sessionKey || "";
+  useLayoutEffect(() => {
+    setCheckpointTarget(target => target && (target.sessionKey !== activeSessionKey || workspaceView !== "chat") ? null : target);
+  }, [activeSessionKey, workspaceView]);
   const draftFolder = snapshot ? JSON.stringify([snapshot.projectId, snapshot.cwd]) : "";
   const hasTurns = Boolean(snapshot?.turns.length);
   useLayoutEffect(() => {
@@ -1971,7 +1980,11 @@ export function App() {
         .catch(() => {});
     }
     const savedChat = (route.view === "config" || route.view === "automations") ? lastChatRouteRef.current : null;
-    await loadWorkspace(route.projectId || savedChat?.projectId || res.projectId, route.session || savedChat?.session);
+    await loadInitialWorkspace({
+      projectId: route.projectId || savedChat?.projectId || res.projectId,
+      session: route.session || savedChat?.session,
+      requireSession: Boolean(route.session)
+    });
   };
 
   const returnToConversation = useCallback(() => {
@@ -2576,7 +2589,7 @@ export function App() {
   }, [openFileInWorkbench, setWorkbenchOpen]);
 
   const openTurnDiffInWorkbench = useCallback(
-    (turnId: string, item: TurnFileChangeSummary) => {
+    (turnTarget: HistoricalTurnTarget, item: TurnFileChangeSummary) => {
       const currentProj = effectiveWorkbenchProject;
       const sKey = snapshot?.sessionKey;
       if (!currentProj || !sessionCwd || !sKey) return;
@@ -2601,7 +2614,7 @@ export function App() {
         type: "turn-diff",
         projectId: currentProj.projectId,
         sessionKey: sKey,
-        turnId,
+        ...turnTarget,
         rawPath: item.path,
         folderId,
         relPath,
@@ -2645,15 +2658,14 @@ export function App() {
   }, []);
 
   const openReviewInWorkbench = useCallback(
-    (scope: "turn" | "session", turnId?: string, focusPath?: string) => {
+    (turnTarget: HistoricalTurnTarget | null, focusPath?: string) => {
       if (!currentProjectId || !snapshot?.sessionKey) return;
       setWorkbenchOpen(true);
       setWbOpenReq({
         type: "review",
         projectId: currentProjectId,
         sessionKey: snapshot.sessionKey,
-        scope,
-        turnId,
+        turnTarget,
         focusPath,
         seq: ++wbReqSeqRef.current
       });
@@ -2662,8 +2674,8 @@ export function App() {
   );
 
   const handleReviewTurn = useCallback(
-    (turnId: string, _items: TurnFileChangeSummary[], focusPath?: string) => {
-      openReviewInWorkbench("turn", turnId, focusPath);
+    (turnTarget: HistoricalTurnTarget, focusPath?: string) => {
+      openReviewInWorkbench(turnTarget, focusPath);
     },
     [openReviewInWorkbench]
   );
@@ -2869,6 +2881,8 @@ export function App() {
           route.session !== snapshot?.sessionKey &&
           route.session !== snapshot?.sessionFile
       );
+
+      if (projectChanged || sessionChanged) setCheckpointTarget(null);
 
       if (projectChanged && targetProj) {
         const list = sessionsByProject[targetProj.projectId] ?? [];
@@ -3188,9 +3202,27 @@ export function App() {
     setWorkspaceView("automations");
   };
 
+  const workspaceLoadNotice = workspaceLoadFailure ? (
+    <div class="toast-stack has-toasts">
+      <div class="toast-item error">
+        <span class="toast-content toast-message" role="alert">{workspaceLoadFailure.message}</span>
+        <div class="toast-actions">
+          <button
+            type="button"
+            class="btn-secondary"
+            onClick={() => void loadInitialWorkspace(workspaceLoadFailure.target)}
+          >
+            {uiText("重试")}
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   if (!snapshot && workspaceView === "config") {
     return (
       <div class="app-shell config-open">
+        {workspaceLoadNotice}
         {configModule ? (
           <configModule.ConfigWorkspace
             open
@@ -3243,7 +3275,7 @@ export function App() {
 
   if (!snapshot && projects.length === 0) {
     if (automationsOpen) {
-      return automationsModule ? (
+      const content = automationsModule ? (
         <automationsModule.ScheduledTasks open projects={projects} currentProjectId=""
           refreshSeq={automationsRefreshSeq} tab={automationTab} runId={automationRunId} onNavigate={navigateAutomationTab}
           onClose={returnToConversation} onNotify={pushToast} />
@@ -3259,9 +3291,11 @@ export function App() {
       ) : (
         <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div>
       );
+      return <>{workspaceLoadNotice}{content}</>;
     }
     return (
       <main class="auth-gate">
+        {workspaceLoadNotice}
         <section class="auth-card">
           <div class="brand-title auth-brand"><BrandMark size={26} />Pi Studio</div>
           <LanguageSelect />
@@ -3294,7 +3328,9 @@ export function App() {
   if (!snapshot) {
     return (
       <main class="auth-gate">
-        <div style={{ color: "var(--text-muted)", fontSize: "14px" }}>{uiText("正在初始化项目与 Pi 会话…")}</div>
+        {workspaceLoadNotice ?? (
+          <div style={{ color: "var(--text-muted)", fontSize: "14px" }}>{uiText("正在初始化项目与 Pi 会话…")}</div>
+        )}
       </main>
     );
   }
@@ -3466,7 +3502,7 @@ export function App() {
           turnsCount: snapshot.turns.length,
           sessionChanges,
           terminalActive: terminalPtyRunning,
-          onOpenReview: (path?: string) => openReviewInWorkbench("session", undefined, path),
+          onOpenReview: (path?: string) => openReviewInWorkbench(null, path),
           onOpenFiles: openFilesInWorkbench,
           onOpenTerminal: openTerminalPinned
         };
@@ -3767,7 +3803,9 @@ export function App() {
             snapshot.queue.followUp.length > 0 ||
             Boolean(snapshot.tuiTerminalId)
           }
-          onCheckpointRevertTurn={(turnId) => setCheckpointTurnId(turnId)}
+          onCheckpointRevertTurn={(turnId) => setCheckpointTarget({
+            sessionKey: snapshot.sessionKey, turnId, navigationSeq: navigationSeqRef.current
+          })}
           onForkTurn={(entryId) => handleForkTurn(entryId, undefined, false)}
           onEditAndResendTurn={(entryId, editedText) => handleForkTurn(entryId, editedText, true)}
           onPreviewImages={openImageLightbox}
@@ -4048,15 +4086,19 @@ export function App() {
               setProjectModal({ open: true, mode: "manage", projectId: proj.projectId })
             }
             onNewSessionInFolder={(pid, fid) => void handleNewSession(pid, fid)}
-            onAddToChat={(refText) => {
-              if (!snapshot?.sessionKey) return;
+            onAddToChat={(refText, onApplied) => {
+              const seq = ++draftSeqRef.current;
               setExternalDraft({
                 sessionKey: snapshot.sessionKey,
                 text: refText,
-                seq: ++draftSeqRef.current,
-                append: true
+                seq,
+                append: true,
+                onApplied: () => {
+                  setExternalDraft(current => current?.seq === seq ? null : current);
+                  onApplied?.();
+                  pushToast(uiText("已添加到聊天输入框"), "info");
+                }
               });
-              pushToast(uiText("已添加到聊天输入框"), "info");
             }}
             onRunReview={(command) => void handleSend({ message: command }).catch(() => {})}
             reviewDisabled={
@@ -4459,22 +4501,31 @@ export function App() {
           pushToast(uiText("已写入 {0}", targetPath), "info");
         }}
       />
-      {checkpointTurnId ? (
+      {checkpointTarget?.sessionKey === snapshot.sessionKey && workspaceView === "chat" ? (
         <CheckpointRevertModal
-          sessionKey={snapshot.sessionKey}
-          turnId={checkpointTurnId}
-          onClose={() => setCheckpointTurnId(null)}
+          key={JSON.stringify([checkpointTarget.sessionKey, checkpointTarget.turnId])}
+          sessionKey={checkpointTarget.sessionKey}
+          turnId={checkpointTarget.turnId}
+          onClose={() => setCheckpointTarget(current => current === checkpointTarget ? null : current)}
           onReverted={(res) => {
-            setCheckpointTurnId(null);
-            showSession(res.snapshot);
+            setCheckpointTarget(current => current === checkpointTarget ? null : current);
+            if (res.snapshot.sessionKey !== checkpointTarget.sessionKey) return;
+            if (displayedSessionKey.current === checkpointTarget.sessionKey &&
+                navigationSeqRef.current === checkpointTarget.navigationSeq) {
+              acceptSessionSnapshot(res.snapshot);
+              setGitRefreshSeq((n) => n + 1);
+            }
             if (res.editorText) {
+              const seq = ++draftSeqRef.current;
+              // The operation may finish offscreen; only append to the originating draft.
               setExternalDraft({
-                sessionKey: res.snapshot.sessionKey,
+                sessionKey: checkpointTarget.sessionKey,
                 text: res.editorText,
-                seq: ++draftSeqRef.current
+                seq,
+                append: true,
+                onApplied: () => setExternalDraft(current => current?.seq === seq ? null : current)
               });
             }
-            setGitRefreshSeq((n) => n + 1);
             pushToast(
               uiText("已原子回退 {0} 轮（恢复 {1} 个文件）", res.revertedTurnIds.length, res.revertedPaths.length),
               "info"

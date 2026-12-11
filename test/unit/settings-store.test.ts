@@ -6,6 +6,7 @@ import {
   applyGlobalDefaultContextWindowToModels,
   deleteCustomProvider,
   getPiDefaultPermissionPath,
+  readConfiguredDefaultPermissionMode,
   readCustomProvidersSafe,
   readDefaultPermissionMode,
   readGlobalDefaultContextWindow,
@@ -175,18 +176,31 @@ describe("settings-store safety & modelOverrides separation", () => {
     expect(() => writeGlobalDefaultContextWindow(1024, agentDir)).toThrow(/4K ~ 10M/);
   });
 
-  it("reads and writes global default permission mode under pi-studio/permissions.json without touching settings.json", () => {
+  it("defaults missing or invalid Studio permissions to ask-risky without writing configuration", () => {
     const agentDir = mkAgentDir();
-    expect(readDefaultPermissionMode(agentDir)).toBe("standard");
-
-    expect(writeDefaultPermissionMode("ask-risky", agentDir)).toBe("ask-risky");
+    const permissionsPath = getPiDefaultPermissionPath(agentDir);
+    expect(readConfiguredDefaultPermissionMode(agentDir)).toBeUndefined();
     expect(readDefaultPermissionMode(agentDir)).toBe("ask-risky");
+    expect(fs.existsSync(permissionsPath)).toBe(false);
+
+    fs.mkdirSync(path.dirname(permissionsPath));
+    for (const raw of ['{ broken json', '[]', '{}', '{"defaultMode":null}', '{"defaultMode":"unknown"}']) {
+      fs.writeFileSync(permissionsPath, raw);
+      expect(readConfiguredDefaultPermissionMode(agentDir)).toBeUndefined();
+      expect(readDefaultPermissionMode(agentDir)).toBe("ask-risky");
+      expect(fs.readFileSync(permissionsPath, "utf8")).toBe(raw);
+    }
+  });
+
+  it("reads and writes explicit global permission modes without touching settings.json", () => {
+    const agentDir = mkAgentDir();
+    for (const mode of ["standard", "ask-risky", "read-only"] as const) {
+      expect(writeDefaultPermissionMode(mode, agentDir)).toBe(mode);
+      expect(readConfiguredDefaultPermissionMode(agentDir)).toBe(mode);
+      expect(readDefaultPermissionMode(agentDir)).toBe(mode);
+    }
     expect(fs.existsSync(getPiDefaultPermissionPath(agentDir))).toBe(true);
     expect(fs.existsSync(path.join(agentDir, "settings.json"))).toBe(false);
-
-    expect(writeDefaultPermissionMode("read-only", agentDir)).toBe("read-only");
-    expect(readDefaultPermissionMode(agentDir)).toBe("read-only");
-
     expect(() => writeDefaultPermissionMode("invalid" as "standard", agentDir)).toThrow(/无效的默认权限模式/);
   });
 });

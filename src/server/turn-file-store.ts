@@ -2043,7 +2043,7 @@ export class TurnFileStore {
         outcomes.push({
           path: entry.displayPath,
           status: "skipped",
-          message: "该文件缺少完整改前快照（二进制、超大文件、仅 Shell 推断或缓存已释放），无法自动撤销。"
+          message: "该变更无法自动撤销。"
         });
         continue;
       }
@@ -2210,7 +2210,7 @@ export class TurnFileStore {
         blockers.push({
           code: "missing_snapshot",
           path: last.displayPath,
-          message: `文件 ${last.displayPath} 缺少完整的改前/改后快照（二进制、超大文件或仅 Shell 推断），无法保证真原子回退。`
+          message: `文件 ${last.displayPath} 不具备自动撤销条件，已阻止联合回退。`
         });
         continue;
       }
@@ -2229,7 +2229,7 @@ export class TurnFileStore {
         blockers.push({
           code: "file_conflict",
           path: last.displayPath,
-          message: `文件 ${last.displayPath} 在连续轮次之间存在外部手动修改，为避免覆盖中间改动已阻止原子回退。`
+          message: `文件 ${last.displayPath} 在待回退轮次间的快照不连续，已阻止联合回退以保护现有改动。`
         });
         continue;
       }
@@ -2413,8 +2413,13 @@ export class TurnFileStore {
         revertedPaths.push(item.displayPath);
       }
     } catch (err) {
-      this.compensateAtomicTailPlan(mutatedItems, journalPath);
-      throw err;
+      const recovery = this.compensateAtomicTailPlan(mutatedItems, journalPath);
+      if (mutatedItems.length === 0) throw err;
+      const error = err instanceof Error ? err : new Error(String(err));
+      error.message += recovery.ok
+        ? "；已自动补偿恢复全部磁盘文件。"
+        : `；部分文件补偿失败${journalPath ? "（请检查恢复日志）" : ""}：${recovery.failedPaths.join(", ")}`;
+      throw error;
     }
 
     return {

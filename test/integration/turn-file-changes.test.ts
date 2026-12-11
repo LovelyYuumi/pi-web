@@ -6,10 +6,14 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
-import type { SessionSnapshot, TurnFileDiffResponse, TurnRevertResponse, WsServerMessage } from "../../src/shared/types.js";
+import type {
+  CheckpointPreviewResponse, RegisteredProject, SessionSnapshot, TurnFileChangeSummary,
+  TurnFileDiffResponse, TurnRevertResponse, WsServerMessage
+} from "../../src/shared/types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_PI = path.resolve(__dirname, "../fixtures/fake-pi.mjs");
+const FAKE_TURN_CONCURRENCY = path.resolve(__dirname, "../fixtures/fake-turn-concurrency.mjs");
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -52,6 +56,316 @@ async function authClient(serverUrl: string, code: string) {
 function b64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
+
+type ToolStep =
+  | { kind: "git-status" }
+  | { kind: "shell-append"; path: string; text: string }
+  | { kind: "edit"; path: string; before: string; after: string };
+type HeldTurn = { turnId: string; dialogId: string };
+
+function messageType<T extends WsServerMessage["type"]>(type: T) {
+  return (message: WsServerMessage): message is Extract<WsServerMessage, { type: T }> => message.type === type;
+}
+
+function initRepo(repo: string, files: Record<string, string>) {
+  fs.mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+  git("init");
+  git("config", "core.autocrlf", "false");
+  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(repo, name), content);
+  git("add", ".");
+  git("-c", "user.name=Tester", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "init");
+}
+
+async function concurrencyHarness(primaryFiles: Record<string, string>, linkedFiles?: Record<string, string>) {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-tfc-overlap-")));
+  cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 30 }));
+  const primary = path.join(tmp, "primary");
+  const linked = path.join(tmp, "linked-repo");
+  initRepo(primary, primaryFiles);
+  if (linkedFiles) initRepo(linked, linkedFiles);
+
+  const server = await startPiWebServer({
+    preferredPort: 0,
+    strictPort: true,
+    piBin: FAKE_TURN_CONCURRENCY,
+    agentDirOverride: path.join(tmp, "agent"),
+    sessionDirOverride: path.join(tmp, "sessions"),
+    stateDir: path.join(tmp, "state"),
+    writeStateFiles: false,
+    idleTimeoutMs: 0,
+    offline: true
+  });
+  cleanups.push(() => server.stop());
+  const project = server.runtimes.registerProject(primary);
+  const projectUrl = `/api/projects/${project.projectId}`;
+  const client = await authClient(server.url, server.auth.mintHandoff(project.projectId).handoffCode);
+  const get = (url: string) => fetch(`${server.url}${url}`, { headers: { Cookie: client.cookie } });
+  const post = (url: string, body: object) => fetch(`${server.url}${url}`, {
+    method: "POST", headers: client.headers, body: JSON.stringify(body)
+  });
+
+  let bFolderId = project.defaultFolderId;
+  if (linkedFiles) {
+    const added = await post(`${projectUrl}/folders`, { path: linked });
+    expect(added.status).toBe(200);
+    const { project: updated } = await added.json() as { project: RegisteredProject };
+    bFolderId = updated.folders.find((folder) => folder.path === linked)!.folderId;
+  }
+
+  async function open(label: string, folderId: string) {
+    const res = await post(`${projectUrl}/sessions/new`, { folderId });
+    expect(res.status).toBe(200);
+    const { snapshot: initial } = await res.json() as { snapshot: SessionSnapshot };
+    const { sessionKey } = initial;
+    const url = `/api/sessions/${encodeURIComponent(sessionKey)}`;
+    const messages: WsServerMessage[] = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws?sessionKey=${encodeURIComponent(sessionKey)}`, {
+      headers: { Origin: server.url, Cookie: client.cookie }
+    });
+    cleanups.push(() => ws.terminate());
+    ws.on("message", (data) => messages.push(JSON.parse(data.toString())));
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", resolve);
+      ws.once("error", reject);
+    });
+    await waitFor(() => messages.some((m) => m.type === "snapshot"), `${label} WS subscribed`);
+
+    const snapshot = async () => {
+      const res = await get(`${url}/snapshot`);
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { snapshot: SessionSnapshot }).snapshot;
+    };
+    const turnUrl = (turnId: string) => `${url}/turns/${encodeURIComponent(turnId)}`;
+    const diff = (turnId: string, file: string) => get(`${turnUrl(turnId)}/diff?path=${encodeURIComponent(file)}`);
+
+    async function hold(steps: ToolStep[]): Promise<HeldTurn> {
+      const mark = messages.length;
+      const response = await post(`${url}/prompt`, {
+        message: JSON.stringify({ steps, expectedRepoCount: linkedFiles ? 2 : 1 })
+      });
+      expect(response.status, `${label} prompt`).toBe(200);
+      const gate = () => messages.slice(mark).filter(messageType("dialog_request"))
+        .find(({ dialog }) => dialog.title === "Ready to settle");
+      await waitFor(() => Boolean(gate()), `${label} tools recorded and settlement gate reached`);
+      const turn = (await snapshot()).turns.at(-1)!;
+      expect(turn.status).toBe("waiting_input");
+      return { turnId: turn.id, dialogId: gate()!.dialog.id };
+    }
+
+    async function finish(held: HeldTurn, fencePath: string) {
+      const mark = messages.length;
+      const response = await post(`${url}/extension-ui`, { dialogId: held.dialogId, confirmed: true });
+      expect(response.status, `${label} gate release`).toBe(200);
+      const finished = () => messages.slice(mark).filter(messageType("task_finished"))
+        .find((m) => m.sessionKey === sessionKey);
+      await waitFor(() => Boolean(finished()), `${label} task_finished`);
+      expect(finished()!.outcome).toBe("completed");
+      // task_finished can precede the Git sweep. The Diff endpoint awaits it,
+      // even when this path has no recorded change (404).
+      const fence = await diff(held.turnId, fencePath);
+      expect([200, 404]).toContain(fence.status);
+      await fence.arrayBuffer();
+      await waitFor(
+        () => messages.slice(mark).some((m) => m.type === "turns_sync" &&
+          m.turns.some((t) => t.id === held.turnId && t.userEntryId && t.assistantLeafEntryId)),
+        `${label} settled turn mapped to the persisted session tree`
+      );
+      const settled = await snapshot();
+      const turn = settled.turns.find((t) => t.id === held.turnId)!;
+      expect(turn.status).toBe("completed");
+
+      const pingAt = messages.length;
+      ws.send(JSON.stringify({ type: "ping" }));
+      await waitFor(() => messages.slice(pingAt).some((m) => m.type === "pong"), `${label} WS drained after finalization`);
+      const update = messages.filter(messageType("turn_upsert")).findLast((m) => m.turn.id === held.turnId);
+      expect(update?.turn).toMatchObject({ status: "completed", fileChanges: turn.fileChanges });
+      expect(update?.sessionFileChanges).toEqual(settled.sessionFileChanges);
+      return { turn, snapshot: settled };
+    }
+
+    return {
+      initial, snapshot, hold, finish, diff, messages,
+      revert: (turnId: string) => post(`${turnUrl(turnId)}/revert`, {}),
+      preview: (turnId: string) => get(`${url}/checkpoint/preview?turnId=${encodeURIComponent(turnId)}`),
+      checkpoint: (preview: CheckpointPreviewResponse) => post(`${url}/checkpoint/revert`, {
+        turnId: preview.targetTurnId, expectedLeafId: preview.activeLeafId, planFingerprint: preview.planFingerprint
+      })
+    };
+  }
+
+  const a = await open("A", project.defaultFolderId);
+  const b = await open("B", bFolderId);
+  expect(a.initial.sessionKey).not.toBe(b.initial.sessionKey);
+  expect(a.initial.cwd).toBe(primary);
+  expect(b.initial.cwd).toBe(linkedFiles ? linked : primary);
+  return { a, b, primary, linked, bFolderId };
+}
+
+type ConcurrencySession = Awaited<ReturnType<typeof concurrencyHarness>>["a"];
+type SettledTurn = Awaited<ReturnType<ConcurrencySession["finish"]>>;
+
+async function settlePair(
+  first: "A" | "B",
+  a: ConcurrencySession, aTurn: HeldTurn, aPath: string,
+  b: ConcurrencySession, bTurn: HeldTurn, bPath: string
+): Promise<[SettledTurn, SettledTurn]> {
+  if (first === "A") {
+    const aResult = await a.finish(aTurn, aPath);
+    expect((await b.snapshot()).turns.at(-1)).toMatchObject({ id: bTurn.turnId, status: "waiting_input" });
+    return [aResult, await b.finish(bTurn, bPath)];
+  }
+  const bResult = await b.finish(bTurn, bPath);
+  expect((await a.snapshot()).turns.at(-1)).toMatchObject({ id: aTurn.turnId, status: "waiting_input" });
+  return [await a.finish(aTurn, aPath), bResult];
+}
+
+function expectChanges(result: SettledTurn, files: Array<Partial<TurnFileChangeSummary>>) {
+  for (const changes of [result.turn.fileChanges, result.snapshot.sessionFileChanges]) {
+    expect(changes).toHaveLength(files.length);
+    for (const file of files) {
+      expect(changes).toContainEqual(expect.objectContaining({ kind: "edited", ...file }));
+    }
+  }
+}
+
+async function readDiff(session: ConcurrencySession, turnId: string, file: string) {
+  const response = await session.diff(turnId, file);
+  expect(response.status).toBe(200);
+  return await response.json() as TurnFileDiffResponse;
+}
+
+async function expectNoDiff(session: ConcurrencySession, turnId: string, file: string) {
+  const response = await session.diff(turnId, file);
+  expect(response.status).toBe(404);
+  await response.arrayBuffer();
+}
+
+describe.each(["A", "B"] as const)("Overlapping SessionRuntime turns: %s settles first", (first) => {
+  it("keeps an unmentioned linked repo's shell changes in the session using it as cwd", async () => {
+    const { a, b, primary, linked } = await concurrencyHarness({ "main.txt": "main\n" }, { "linked.txt": "base\n" });
+    const aTurn = await a.hold([{ kind: "git-status" }]);
+    // B must use Shell too: an explicit edit claim would mask failure of the linked-root guard.
+    const bTurn = await b.hold([{ kind: "shell-append", path: "linked.txt", text: "from B\n" }]);
+    const foreignPath = path.join(linked, "linked.txt");
+    const [aResult, bResult] = await settlePair(first, a, aTurn, foreignPath, b, bTurn, "linked.txt");
+    expectChanges(aResult, []);
+    expectChanges(bResult, [{ path: "linked.txt", source: "shell", revertible: false }]);
+    await expectNoDiff(a, aTurn.turnId, foreignPath);
+    expect((await readDiff(b, bTurn.turnId, "linked.txt")).diff).toContain("+from B");
+    expect(fs.readFileSync(path.join(primary, "main.txt"), "utf8")).toBe("main\n");
+    expect(fs.readFileSync(foreignPath, "utf8")).toBe("base\nfrom B\n");
+  });
+
+  it("does not let A's same-repo shell sweep claim B's explicit edit", async () => {
+    const { a, b, primary } = await concurrencyHarness({ "a.txt": "base A\n", "b.txt": "base B\n" });
+    const aTurn = await a.hold([{ kind: "shell-append", path: "a.txt", text: "from A\n" }]);
+    const bTurn = await b.hold([{ kind: "edit", path: "b.txt", before: "base B\n", after: "from B\n" }]);
+    const [aResult, bResult] = await settlePair(first, a, aTurn, "a.txt", b, bTurn, "b.txt");
+    expectChanges(aResult, [{ path: "a.txt", source: "shell", revertible: false }]);
+    expectChanges(bResult, [{ path: "b.txt", source: "edit", revertible: true }]);
+    await expectNoDiff(a, aTurn.turnId, "b.txt");
+    expect((await readDiff(a, aTurn.turnId, "a.txt")).diff).toContain("+from A");
+    expect((await readDiff(b, bTurn.turnId, "b.txt")).diff).toContain("+from B");
+    expect(fs.readFileSync(path.join(primary, "a.txt"), "utf8")).toBe("base A\nfrom A\n");
+    expect(fs.readFileSync(path.join(primary, "b.txt"), "utf8")).toBe("from B\n");
+  });
+
+  it("keeps A's same-file diff, blocks joint rollback, and skips only the shared file on ordinary revert", async () => {
+    const { a, b, primary } = await concurrencyHarness({ "shared.txt": "shared base\n", "a-only.txt": "private base\n" });
+    // Give the target turn a real parent leaf so the checkpoint can reach file preflight.
+    const seed = await a.finish(await a.hold([]), "shared.txt");
+    expect(seed.turn.assistantLeafEntryId).toEqual(expect.any(String));
+    const aTurn = await a.hold([
+      { kind: "git-status" },
+      { kind: "edit", path: "shared.txt", before: "shared base\n", after: "shared from A\n" },
+      { kind: "edit", path: "a-only.txt", before: "private base\n", after: "private from A\n" }
+    ]);
+    const bTurn = await b.hold([{ kind: "edit", path: "shared.txt", before: "shared from A\n", after: "shared from B\n" }]);
+    const [aResult, bResult] = await settlePair(first, a, aTurn, "shared.txt", b, bTurn, "shared.txt");
+    expectChanges(aResult, [
+      { path: "shared.txt", source: "edit", revertible: false },
+      { path: "a-only.txt", source: "edit", revertible: true }
+    ]);
+    expectChanges(bResult, [{ path: "shared.txt", source: "edit", revertible: true }]);
+    const aDiff = await readDiff(a, aTurn.turnId, "shared.txt");
+    expect(aDiff).toMatchObject({ source: "edit", revertible: false, isGitRepo: true });
+    expect(aDiff.diff).toContain("-shared base");
+    expect(aDiff.diff).toContain("+shared from A");
+    expect(aDiff.diff).not.toContain("shared from B");
+    const bDiff = await readDiff(b, bTurn.turnId, "shared.txt");
+    expect(bDiff.diff).toContain("-shared from A");
+    expect(bDiff.diff).toContain("+shared from B");
+
+    const sharedDisk = () => fs.readFileSync(path.join(primary, "shared.txt"), "utf8");
+    const privateDisk = () => fs.readFileSync(path.join(primary, "a-only.txt"), "utf8");
+    expect(sharedDisk()).toBe("shared from B\n");
+    expect(privateDisk()).toBe("private from A\n");
+
+    const previewRes = await a.preview(aTurn.turnId);
+    expect(previewRes.status).toBe(200);
+    const preview = await previewRes.json() as CheckpointPreviewResponse;
+    expect(preview).toMatchObject({
+      canRevert: false,
+      targetEntryId: expect.any(String),
+      targetParentLeafId: seed.turn.assistantLeafEntryId,
+      activeLeafId: expect.any(String),
+      planFingerprint: expect.any(String),
+      tailTurnIds: [aTurn.turnId],
+      plannedFiles: [{ path: "a-only.txt", action: "restore", turnCount: 1 }]
+    });
+    expect(preview.blockers.map(({ code, path }) => ({ code, path }))).toEqual([
+      { code: "unrevertible_change", path: "shared.txt" },
+      { code: "missing_snapshot", path: "shared.txt" }
+    ]);
+    const rejected = await a.checkpoint(preview);
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({ blockers: preview.blockers });
+    expect(sharedDisk()).toBe("shared from B\n");
+    expect(privateDisk()).toBe("private from A\n");
+    const afterRejected = await a.snapshot();
+    expect(afterRejected.activeLeafId).toBe(preview.activeLeafId);
+    expect(afterRejected.turns.at(-1)?.fileChanges).toEqual(aResult.turn.fileChanges);
+
+    const beforeRevert = a.messages.length;
+    const reverted = await a.revert(aTurn.turnId);
+    expect(reverted.status).toBe(200);
+    const result = await reverted.json() as TurnRevertResponse;
+    expect(result).toMatchObject({ turnId: aTurn.turnId, revertedPaths: ["a-only.txt"], conflicts: [] });
+    expect(result.outcomes.map(({ path, status }) => ({ path, status }))).toEqual([
+      { path: "shared.txt", status: "skipped" },
+      { path: "a-only.txt", status: "reverted" }
+    ]);
+    expect(sharedDisk()).toBe("shared from B\n");
+    expect(privateDisk()).toBe("private base\n");
+    const revertUpdate = () => a.messages.slice(beforeRevert).filter(messageType("turn_upsert"))
+      .find((m) => m.turn.id === aTurn.turnId);
+    await waitFor(() => Boolean(revertUpdate()), "A WS ordinary revert update");
+    expect(revertUpdate()!.turn.fileChanges).toEqual(result.fileChanges);
+    expect(result.fileChanges).toHaveLength(2);
+    expect(result.fileChanges.find((file) => file.path === "shared.txt"))
+      .toEqual(aResult.turn.fileChanges!.find((file) => file.path === "shared.txt"));
+    expect(result.fileChanges.find((file) => file.path === "a-only.txt")).toMatchObject({ reverted: true });
+  });
+});
+
+it("tracks an explicit edit by A in a linked repo even while B owns it as cwd", async () => {
+  const { a, b, linked, bFolderId } = await concurrencyHarness({ "main.txt": "main\n" }, {
+    "a.txt": "base A\n", "b.txt": "base B\n"
+  });
+  const edited = path.join(linked, "a.txt");
+  const aTurn = await a.hold([
+    { kind: "git-status" },
+    { kind: "edit", path: edited, before: "base A\n", after: "from A\n" }
+  ]);
+  const bTurn = await b.hold([{ kind: "shell-append", path: "b.txt", text: "from B\n" }]);
+  const [aResult, bResult] = await settlePair("A", a, aTurn, edited, b, bTurn, "b.txt");
+  expectChanges(aResult, [{ path: edited, folderId: bFolderId, relPath: "a.txt", source: "edit", revertible: true }]);
+  expectChanges(bResult, [{ path: "b.txt", source: "shell", revertible: false }]);
+  expect((await readDiff(a, aTurn.turnId, edited)).diff).toContain("+from A");
+  expect(fs.readFileSync(edited, "utf8")).toBe("from A\n");
+  expect(fs.readFileSync(path.join(linked, "b.txt"), "utf8")).toBe("base B\nfrom B\n");
+});
 
 describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe revert HTTP/WS loop", () => {
   it("supports non-Git write/edit diff & revert, security rejections, and idle reclaim survival", async () => {
@@ -190,11 +504,20 @@ describe("Turn file changes, non-Git snapshot diff, Git bash tracking, and safe 
 
     // Restore disk state to turn-end, then revert succeeds & deletes newly created file + broadcasts WS turn_upsert
     fs.writeFileSync(reportAbs, originalWritten, "utf8");
+    const currentTurn = wokeSnap.snapshot.turns[0]!;
+    const expectedEntryId = currentTurn.assistantLeafEntryId ?? currentTurn.userEntryId;
+    expect(expectedEntryId).toBeTruthy();
+    const stale = await fetch(`${baseSessionUrl}/turns/${encodeURIComponent(turn.id)}/revert`, {
+      method: "POST", headers: client.headers,
+      body: JSON.stringify({ path: "report.md", expectedEntryId: "stale-branch-entry" })
+    });
+    expect(stale.status).toBe(409);
+    expect(fs.readFileSync(reportAbs, "utf8")).toBe(originalWritten);
     const msgsBeforeRevert = msgs.length;
     const okRevert = await fetch(`${baseSessionUrl}/turns/${encodeURIComponent(turn.id)}/revert`, {
       method: "POST",
       headers: client.headers,
-      body: JSON.stringify({ path: "report.md" })
+      body: JSON.stringify({ path: "report.md", expectedEntryId })
     });
     expect(okRevert.status).toBe(200);
     const revertBody = (await okRevert.json()) as TurnRevertResponse;

@@ -1,7 +1,8 @@
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Turn, TurnFileChangeSummary } from "@shared/types";
 import { toolPath } from "@shared/workspace-path";
 import { uiText } from "../lib/i18n";
+import { captureHistoricalTurn, type HistoricalTurnTarget } from "../lib/session-workbench-state";
 import {
   type AuthorizedFolderRef,
   executeTurnFileRevert,
@@ -13,6 +14,10 @@ import {
   turnFileStatusBadge
 } from "../lib/turn-file-ui";
 import { ChevronRightIcon, FileCodeIcon, FileTextIcon, ImageIcon, UndoIcon } from "./Icons";
+import { TurnFileRevertBadge } from "./TurnFileRevertBadge";
+import { SingleFileRevertConfirmation } from "./SingleFileRevertConfirmation";
+
+const fileConfirmKey = (item: TurnFileChangeSummary) => JSON.stringify([item.path, item.folderId, item.relPath, item.revision]);
 
 type BusyRevertState = null | { kind: "all" } | { kind: "file"; path: string };
 
@@ -32,14 +37,21 @@ export function TurnFiles({
   projectFolders?: ReadonlyArray<AuthorizedFolderRef>;
   turn: Turn;
   onOpenFile?: (file: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
-  onOpenTurnDiff?: (turnId: string, item: TurnFileChangeSummary) => void;
-  onReviewTurn?: (turnId: string, items: TurnFileChangeSummary[], focusPath?: string) => void;
+  onOpenTurnDiff?: (target: HistoricalTurnTarget, item: TurnFileChangeSummary) => void;
+  onReviewTurn?: (target: HistoricalTurnTarget, focusPath?: string) => void;
   onReverted?: (turnId: string, revertedPaths: string[]) => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [busyRevert, setBusyRevert] = useState<BusyRevertState>(null);
-  const [confirmAll, setConfirmAll] = useState(false);
+  const target = captureHistoricalTurn(turn);
+  const turnKey = JSON.stringify([sessionKey, target, turn.startedAt]);
+  const [confirmAllKey, setConfirmAllKey] = useState<string | null>(null);
+  const [confirmFile, setConfirmFile] = useState<{ turnKey: string; fileKey: string } | null>(null);
+  useEffect(() => {
+    setConfirmAllKey(null);
+    setConfirmFile(null);
+  }, [turnKey]);
 
   const items = useMemo<TurnFileChangeSummary[]>(
     () => getTurnDisplayFileChangesWithImages(turn, cwd, projectFolders),
@@ -52,6 +64,10 @@ export function TurnFiles({
   const allGeneratedImages = reviewableItems.length === 0;
   const canRevertTurn = turn.status !== "running" && turn.status !== "waiting_input";
   const revertibleItems = items.filter((item) => item.revertible && !item.reverted);
+  const excludedItems = items.filter((item) => !item.revertible && !item.reverted);
+  const confirmAll = canRevertTurn && confirmAllKey === turnKey;
+  const confirmedItem = canRevertTurn && expanded && confirmFile?.turnKey === turnKey
+    ? revertibleItems.find(item => fileConfirmKey(item) === confirmFile.fileKey) : undefined;
   const { totalAdded, totalRemoved, hasStats: hasAnyStats } = summarizeChangeTotals(items);
   const isSingle = items.length === 1;
   const singleItem = isSingle ? items[0]! : null;
@@ -64,12 +80,14 @@ export function TurnFiles({
 
   const handleRevert = async (item?: TurnFileChangeSummary) => {
     if (busyRevert || !canRevertTurn) return;
-    setConfirmAll(false);
+    setConfirmAllKey(null);
+    setConfirmFile(null);
     setBusyRevert(item ? { kind: "file", path: item.path } : { kind: "all" });
     try {
       await executeTurnFileRevert({
         sessionKey,
         turnId: turn.id,
+        expectedEntryId: target.assistantLeafEntryId ?? target.userEntryId,
         path: item?.path,
         folderId: item?.folderId,
         relPath: item?.relPath,
@@ -88,11 +106,11 @@ export function TurnFiles({
     }
     const targetList = reviewableItems.length > 0 ? reviewableItems : items;
     if (onReviewTurn) {
-      onReviewTurn(turn.id, targetList, focusItem?.path);
+      onReviewTurn(target, focusItem?.path);
       return;
     }
     const fallback = focusItem ?? targetList[0];
-    if (fallback) onOpenTurnDiff?.(turn.id, fallback);
+    if (fallback) onOpenTurnDiff?.(target, fallback);
   };
 
   const openSource = (item: TurnFileChangeSummary) => {
@@ -118,7 +136,13 @@ export function TurnFiles({
           class="tf-head-toggle"
           aria-expanded={isSingle ? undefined : expanded}
           data-tooltip={singleItem?.path}
-          onClick={() => singleItem ? openSource(singleItem) : setExpanded((prev) => !prev)}
+          onClick={() => {
+            if (singleItem) openSource(singleItem);
+            else {
+              setConfirmFile(null);
+              setExpanded((prev) => !prev);
+            }
+          }}
         >
           {isSingle && singleTag && singleParts ? (
             <>
@@ -127,6 +151,7 @@ export function TurnFiles({
               {singleParts.dirPath ? <span class="tf-head-dir">{singleParts.dirPath}</span> : null}
               {singleItem?.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
               {singleBadge ? <span class={`file-badge ${singleBadge.cls}`}>{uiText(singleBadge.label)}</span> : null}
+              {singleItem ? <TurnFileRevertBadge item={singleItem} showAvailable={false} /> : null}
             </>
           ) : (
             <span class="tf-head-title">
@@ -150,7 +175,10 @@ export function TurnFiles({
               class="tf-icon-action"
               disabled={Boolean(busyRevert)}
               aria-expanded={confirmAll}
-              onClick={() => setConfirmAll((prev) => !prev)}
+              onClick={() => {
+                setConfirmFile(null);
+                setConfirmAllKey(confirmAll ? null : turnKey);
+              }}
               aria-label={isSingle ? uiText("撤销对 {0} 的修改", singleItem!.path) : uiText("撤销本轮修改")}
               data-tooltip={isSingle ? uiText("恢复该文件至本轮修改前") : uiText("撤销本轮全部可撤销修改")}
             >
@@ -189,15 +217,17 @@ export function TurnFiles({
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.stopPropagation();
-              setConfirmAll(false);
+              setConfirmAllKey(null);
             }
           }}
         >
-          <span>
-            {revertibleItems.length === 1
-              ? uiText("确认撤销 {0} 的本轮修改？", splitDisplayPath(revertibleItems[0]!.path).fileName)
-              : uiText("确认撤销 {0} 个可撤销文件的本轮修改？", revertibleItems.length)}
-          </span>
+          <div style={{ overflowWrap: "anywhere" }}>
+            <div>{uiText("将尝试撤销 {0} 个文件：{1}", revertibleItems.length, revertibleItems.map((item) => item.path).join(", "))}</div>
+            {excludedItems.length > 0 ? (
+              <div>{uiText("不在撤销范围内（{0} 个文件）：{1}", excludedItems.length, excludedItems.map((item) => item.path).join(", "))}</div>
+            ) : null}
+            <div>{uiText("普通撤销只恢复文件，不回退对话。执行前仍需核对磁盘；有冲突的文件会跳过，其他文件仍可撤销。")}</div>
+          </div>
           <div class="turn-files-confirm-actions">
             <button
               type="button"
@@ -210,7 +240,7 @@ export function TurnFiles({
             <button
               type="button"
               class="file-diff"
-              onClick={() => setConfirmAll(false)}
+              onClick={() => setConfirmAllKey(null)}
             >
               {uiText("取消")}
             </button>
@@ -244,6 +274,7 @@ export function TurnFiles({
                     {dirPath ? <span class="tf-file-dir">{dirPath}</span> : null}
                     {item.external ? <span class="file-badge is-external">{uiText("项目外")}</span> : null}
                     {badge ? <span class={`file-badge ${badge.cls}`}>{uiText(badge.label)}</span> : null}
+                    <TurnFileRevertBadge item={item} showAvailable={false} />
                     {showStats ? (
                       <span class="file-totals">
                         <b>+{item.added}</b> <i>-{item.removed}</i>
@@ -272,7 +303,11 @@ export function TurnFiles({
                         type="button"
                         class="tf-row-action-btn is-revert"
                         disabled={Boolean(busyRevert)}
-                        onClick={() => void handleRevert(item)}
+                        aria-expanded={confirmedItem === item}
+                        onClick={() => {
+                          setConfirmAllKey(null);
+                          setConfirmFile(confirmedItem === item ? null : { turnKey, fileKey: fileConfirmKey(item) });
+                        }}
                         aria-label={uiText("撤销对 {0} 的修改", item.path)}
                         data-tooltip={isBusy ? uiText("撤销中…") : uiText("恢复该文件至本轮修改前")}
                       >
@@ -281,6 +316,10 @@ export function TurnFiles({
                     ) : null}
                   </div>
                 </div>
+                {confirmedItem === item ? (
+                  <SingleFileRevertConfirmation path={item.path} onCancel={() => setConfirmFile(null)}
+                    onConfirm={() => void handleRevert(item)} />
+                ) : null}
               </li>
             );
           })}

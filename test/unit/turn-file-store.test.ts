@@ -12,6 +12,7 @@ import turnFileTracker, {
 } from "../../extensions/turn-file-tracker.mjs";
 import type { RegisteredProject } from "../../src/shared/types.js";
 import { MAX_SESSION_CACHE_BYTES, TurnFileStore } from "../../src/server/turn-file-store.js";
+import { SessionRuntime } from "../../src/server/session-runtime.js";
 import { ForbiddenPathError } from "../../src/server/workspace-inspector.js";
 
 const cleanups: Array<() => void> = [];
@@ -66,6 +67,32 @@ function makeProject(cwd: string, extraFolders: string[] = []): RegisteredProjec
 }
 
 describe("turn-file-tracker extension & TurnFileStore", () => {
+  it("flags an uncovered external edit even when the same turn has a reviewed project file",()=>{
+    const cwd=makeTmpDir("pi-review-");
+    const snapDir=makeTmpDir("pi-snap-");
+    const rt=new SessionRuntime({sessionKey:"a",projectId:"p",projectName:"project",cwd,piBin:"unused"});
+    const agg=rt["aggregator"];
+    agg.beginOptimisticTurn("verify");
+    agg.applyPiEvent({type:"message_start",message:{role:"user",content:"verify",timestamp:1}});
+    const turnId=agg.lastTurn!.id;
+    const pathInside="ok.ts";
+    const outside=path.join(snapDir,"private-name.env");
+    captureToolPreSnapshot({snapDir,toolCallId:"inside",toolName:"write",rawPath:pathInside,cwd,authorizedRoots:[cwd]});
+    fs.writeFileSync(path.join(cwd,pathInside),"ok");
+    for(const [toolCallId,filePath] of [["inside",pathInside],["other",outside]]) {
+      const call={toolCallId,toolName:"write",args:{path:filePath,content:"ok"}};
+      agg.applyPiEvent({type:"tool_execution_start",...call});
+      agg.applyPiEvent({type:"tool_execution_end",...call,result:{content:[]},isError:false});
+      rt["turnFiles"].recordToolMutation({turnId,startedAt:1,snapDir,toolCallId,toolName:"write",filePath});
+    }
+    rt["extensionStatuses"]["pi-studio-goal"]=JSON.stringify({active:true,planRevision:1,startedAt:1});
+    const report=rt["goalReviewReply"](JSON.stringify({action:"review",revision:1,startedAt:1,
+      calls:["inside","other"],paths:[pathInside]}));
+    expect(report).toMatchObject({reviewed:1,partial:true,outside:1});
+    expect("manual" in report && report.manual).toHaveLength(1);
+    expect(JSON.stringify(report)).not.toContain("private-name");
+  });
+
   it("tracks non-Git write/edit accurately, aggregates net diff, and removes zero-net-change edits", async () => {
     const dir = makeTmpDir("pi-tfs-nongit-");
     const snapDir = makeTmpDir("pi-tfs-snap-");

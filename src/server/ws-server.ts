@@ -113,7 +113,8 @@ export class PiWebWsServer {
             if (ws.readyState === WebSocket.OPEN) {
               // The client already has the tail. Wait until subscribed before
               // requesting the full branch, so no updates fall between transports.
-              if (url.searchParams.get("historyHttp") === "1" && !runtime.isBusy) {
+              if (url.searchParams.get("historyHttp") === "1" &&
+                  (!runtime.isBusy || url.searchParams.get("streamHistory") === "1")) {
                 this.sendRaw(conn, {type:"resync_required",sessionKey,reason:"initial_history"});
                 return;
               }

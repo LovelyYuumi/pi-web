@@ -4,6 +4,14 @@
 
 ## 未发布
 
+- **验收与恢复修复**。同轮项目外编辑也需核对。失败的命令或子任务可能留下改动，复核会标明覆盖范围。模型错误缺少说明时不再触发额外续跑。修复长路径定位与测试文件误判，后续释放的并发名额也会优先用于较长依赖链。
+
+- **长会话与任务效率**。正在生成的长会话也会先显示最近六轮，后台补齐历史时合并连续的回复片段。跨多个区段读取时可引用逐行一致的内容。模型比较考虑缓存写入溢价，预算仍按冷启动预留。并行名额不足时优先启动依赖链较长的前置任务。
+
+- **目标中断与恢复**。Pi 自动重试期间保持目标，重试结束后仍失败才提示暂停。对话内显示可能的原因和继续方式。重启后可找回当前分支已记录的直接编辑，缺少操作结果时提醒先核对。继续时重新检查授权和验收项。
+
+- **目标交付复核**。从方案转入目标执行后，Pi Studio 在本地检查已记录的直接编辑。配置损坏、冲突和仅运行部分测试等问题会要求修复并复验。计划外改动等需要判断的项目集中核对，单项可以直接确认。修复受次数和已有费用授权限制，任务明细记录复核范围。
+
 - **验收与权限修复**。按整次命令判断 Go 空测试和 Rust 空文档测试，测试收集与只编译选项留给人工核对。写入进行中不能确认完成。连续两次缺少相同验收项会暂停，即使失败原因发生变化。规划期间撤销项目信任后，重载不会恢复旧的项目工具列表。
 
 - **方案验收**。方案可以把需求关联到编号检查。转入目标模式后，验收会核对命令结果和计划文件的状态，指出仍需复验的项目。文件变化会使已有记录失效。
@@ -46,6 +54,14 @@
 - **连续开发**。记忆与交接按分支取材，目标执行连续遇到相同工具失败时暂停。减少重复传输、长对话渲染及大目录排序开销，编译版将用量扫描移至后台线程。
 
 ### English
+
+- **Review and recovery fixes.** Flag uncovered edits even alongside tracked changes. Failed commands and subtasks can leave partial changes. Empty model errors no longer trigger an extra goal request. Fix long diff targets and false test matches. Reconsider dependency priorities as slots open.
+
+- **Long conversations and task efficiency.** Streaming chats load older turns separately and merge ordered deltas. File reads can reference multiple verified ranges. Routing accounts for cache write premiums without reducing budget reservations. When capacity is limited, longer dependency chains can start earlier.
+
+- **Goal recovery.** Keep the goal through native Pi retries. If the request still fails, show the likely cause and next step above the composer. Recover recorded edits on the current branch, flag uncertain actions and recheck permissions and evidence when resuming.
+
+- **Goal delivery review.** Plans approved into goal mode now check captured edits locally. New broken manifests, merge conflicts and focused tests can trigger bounded retries under existing permissions. Check unexpected changes in one place and confirm a single item directly. Task details show review coverage.
 
 - **Verification and permissions.** Handle empty Go packages and Rust doc tests across the whole report. Listing or compiling tests calls for manual review. Pending writes prevent completion. Repeated missing checks pause the goal even if their failure messages change. Reloads no longer restore project tools from an earlier trust decision.
 

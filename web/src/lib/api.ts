@@ -1,3 +1,4 @@
+import { HistoryDeltaBuffer } from "./session-updates";
 import { DEFER_HISTORY_AT } from "@shared/types";
 import { uiText, serverText } from "./i18n";
 import type {
@@ -1506,10 +1507,11 @@ export function connectSessionWs(
     const current = handlers.currentSnapshot?.();
     const reconnectHistory = ws && current?.sessionKey === sessionKey &&
       (current.pendingHistory || current.turns.length >= DEFER_HISTORY_AT);
-    const history = ((!ws && handlers.initialHistory) || reconnectHistory) ? "&historyHttp=1" : "";
+    const history = ((!ws && handlers.initialHistory) || reconnectHistory) ? "&historyHttp=1&streamHistory=1" : "";
     const socket = new WebSocket(`${proto}//${location.host}/ws?sessionKey=${encodeURIComponent(sessionKey)}&thinkingDelta=1${history}`);
     ws = socket;
     let historyRequest: AbortController | undefined;
+    let historyBuffer: HistoryDeltaBuffer | undefined;
     let revision: number | undefined;
     let awaitingSnapshot = false;
 
@@ -1532,6 +1534,7 @@ export function connectSessionWs(
           if (historyRequest) return;
           const loading = new AbortController();
           historyRequest = loading;
+          const buffer = historyBuffer = new HistoryDeltaBuffer();
           const recover = () => {
             if (loading.signal.aborted || closedByCaller || socket.readyState !== WebSocket.OPEN) return;
             awaitingSnapshot = true;
@@ -1546,20 +1549,26 @@ export function connectSessionWs(
               headers:version ? {"x-pi-web-history-version":version} : undefined
             }).then(({snapshot,reusedTurns}) => {
             if (loading.signal.aborted || closedByCaller || awaitingSnapshot) return;
-            if (snapshot.sessionKey !== sessionKey || snapshot.pendingHistory || snapshot.seq < (revision ?? 0)) return recover();
+            if (snapshot.sessionKey !== sessionKey || snapshot.pendingHistory) return recover();
             if (reusedTurns !== undefined) {
               if (!version || !known || snapshot.historyVersion !== version || snapshot.seq !== known.seq ||
                   known !== handlers.currentSnapshot?.() || known.sessionId !== snapshot.sessionId ||
                   known.activeLeafId !== snapshot.activeLeafId || known.turns.length !== reusedTurns) return recover();
               snapshot.turns = known.turns;
             }
-            revision = snapshot.seq;
-            handlers.onMessage({type:"snapshot",sessionKey,snapshot});
+            const full = buffer.merge(snapshot,revision ?? 0);
+            if (!full) return recover();
+            revision = full.seq;
+            handlers.onMessage({type:"snapshot",sessionKey,snapshot:full});
           }).catch(recover).finally(() => {
-            if (historyRequest === loading) historyRequest = undefined;
+            if (historyRequest === loading) {
+              historyRequest = undefined;
+              historyBuffer = undefined;
+            }
           });
           return;
         }
+        if ("sessionKey" in msg && msg.sessionKey === sessionKey) historyBuffer?.record(msg);
         if (msg.type === "snapshot") {
           historyRequest?.abort();
           revision = msg.snapshot.seq;

@@ -5,6 +5,47 @@ function indexOfTurn(turns: Turn[], id: string) {
   return turns[last]?.id === id ? last : turns.findIndex(turn => turn.id === id);
 }
 
+type TextDelta = Extract<WsServerMessage, {type:"turn_delta" | "thinking_delta"}>;
+
+// Only the contiguous text suffix can outlive the HTTP snapshot. A structural
+// change, an unknown target or a missing sequence number requires ordered resync.
+export class HistoryDeltaBuffer {
+  private deltas: TextDelta[] = [];
+  private chars = 0;
+  private invalid = false;
+
+  record(event: WsServerMessage) {
+    if (event.type === "subagent_update") this.invalid = true; // no sequence number
+    if (event.type !== "turn_delta" && event.type !== "thinking_delta") {
+      if ("seq" in event) {
+        this.deltas.length = 0;
+        this.chars = 0;
+      }
+      return;
+    }
+    if (this.invalid || this.deltas.length >= 256 || this.chars + event.delta.length > 128 * 1024) {
+      this.invalid = true;
+      return;
+    }
+    this.chars += event.delta.length;
+    this.deltas.push(event);
+  }
+
+  merge(snapshot: SessionSnapshot, revision: number) {
+    if (this.invalid) return;
+    if (snapshot.seq >= revision) return snapshot;
+    let result = snapshot;
+    for (const event of this.deltas) {
+      if (event.seq <= snapshot.seq) continue;
+      const turn = result.turns.at(-1);
+      if (event.seq !== result.seq + 1 || event.sessionKey !== result.sessionKey || turn?.id !== event.turnId ||
+          (event.type === "thinking_delta" && !turn.thinkingBlocks.some(block => block.index === event.blockIndex))) return;
+      result = applySessionEvent(result,event)!;
+    }
+    return result.seq === revision ? result : undefined;
+  }
+}
+
 /** A full snapshot can enrich the current revision. A delta must advance it. */
 export function applySessionSnapshot(current: SessionSnapshot | null, next: SessionSnapshot) {
   if (next.pendingHistory && !current?.pendingHistory) return current;

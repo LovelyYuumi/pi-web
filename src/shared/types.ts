@@ -402,7 +402,7 @@ export interface TurnToolCall {
   fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
   /** Structured interactive questionnaire result for the built-in ask_question tool. */
   askQuestion?: AskQuestionSummary;
-  goalAcceptance?: {commands:number; manual:number; requirements:number};
+  goalAcceptance?: {commands:number; manual:number; requirements:number; reviewed?:number; outside?:number; partial?:boolean; repairs?:number};
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;
@@ -532,6 +532,8 @@ export interface TurnExportMeta {
 
 export interface GoalModeState {
   checkProgress?: { passed: number; total: number };
+  repairs?: number;
+  repairLimit?: number;
   active: boolean;
   goal: string;
   round: number;
@@ -673,6 +675,7 @@ export type ExtensionDialogRequest =
       title: string;
       message: string;
       goalReview?: string[];
+      goalReviewPath?: string;
       executionCost?: { model: string; decision: "unknown" | "budget" | "paid"; estimate?: number };
       timeout?: number;
       createdAt: number;

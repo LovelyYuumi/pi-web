@@ -61,6 +61,7 @@ export interface SubagentDispatchOptions {
 
 interface InternalRunRecord {
   detail: SubagentRunDetail;
+  depth?: number;
   rpc?: PiRpcProcess;
   lastEmittedAt: number;
   idleTimer?: NodeJS.Timeout;
@@ -473,6 +474,24 @@ export class SubagentManager {
     this.sessionOrder.clear();
   }
 
+  private releaseSlot(session: string, slots: SessionQueue) {
+    slots.active--;
+    // Preserve the first waiting batch's place. Within that batch, choose
+    // the longest ready chain; insertion order breaks ties.
+    let next: InternalRunRecord | undefined;
+    for (const candidate of slots.pending.keys()) {
+      if (!next || (candidate.detail.batchId === next.detail.batchId &&
+          (candidate.depth ?? 0) > (next.depth ?? 0))) next = candidate;
+    }
+    if (next) {
+      const start = slots.pending.get(next)!;
+      slots.pending.delete(next);
+      start();
+    } else if (!slots.active) {
+      this.queues.delete(session);
+    }
+  }
+
   // Pi can dispatch multiple tool calls concurrently. Hold each session slot
   // through child shutdown, including cancellation, without blocking other chats.
   private schedule(session: string, record: InternalRunRecord, limit: number, run: () => Promise<void>) {
@@ -490,14 +509,10 @@ export class SubagentManager {
         void run().catch(async () => {
           await this.finishRun(record, "error", "无法启动子 Agent", true);
         }).finally(() => {
-          slots.active--;
-          const next = slots.pending.entries().next().value;
-          if (next) {
-            slots.pending.delete(next[0]);
-            next[1]();
-          } else if (!slots.active) {
-            this.queues.delete(session);
-          }
+          // Resolve the parent first so newly unblocked dependents join the
+          // ready queue before a waiting task consumes this slot.
+          if (slots.pending.size) setImmediate(() => this.releaseSlot(session,slots));
+          else this.releaseSlot(session,slots);
         }).then(resolve, reject);
       };
       if (slots.active < limit) return start();
@@ -880,7 +895,20 @@ export class SubagentManager {
       const role = resolveRole(tasks[index]!.role, activeRoles)!;
       await this.schedule(opts.sessionKey, rec, maxWorkers, () => runSingle(rec,role));
     };
-    records.forEach((rec,index) => jobs.push(dispatch(rec,index)));
+    const order = records.map((_,i) => i);
+    if (linked && records.length > maxWorkers) {
+      // Parents always have smaller indices. Descending remaining depth is
+      // topological, so each dependency promise exists before a child reads it.
+      const depth = records.map(() => 0);
+      for (let i=records.length-1;i>=0;i--) {
+        for (const n of records[i].detail.dependsOn ?? []) {
+          depth[n-1] = Math.max(depth[n-1],depth[i]+1);
+        }
+      }
+      records.forEach((record,i) => { record.depth = depth[i]; });
+      order.sort((a,b)=>depth[b]-depth[a]);
+    }
+    for (const index of order) jobs[index] = dispatch(records[index],index);
     await Promise.all(jobs);
 
     return {

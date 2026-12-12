@@ -14,6 +14,9 @@ const {ExecutionPolicy} = await import(pathToFileURL(join(dist,"server/execution
 
 import { tasks } from "./fixtures/repair-tasks.mjs";
 
+const interruptions = ["auto","exhausted","auth","rate","network","provider","crash"];
+const qualityModes = ["review-fix","outside","repair-limit","economy-limit","budget-stop"];
+
 async function run([task,moduleName,good,bad,test],mode) {
   const clean = readFileSync(join(dist,"shared",moduleName+".js"),"utf8");
   const broken = clean.replace(good,bad);
@@ -39,7 +42,10 @@ async function run([task,moduleName,good,bad,test],mode) {
   const recovery = mode==="resume";
   const masked = mode==="masked";
   const premature = mode==="premature" || masked;
-  const goal = mode==="goal" || premature || recovery || manual || drift;
+  const quality = qualityModes.includes(mode);
+  const interrupt = interruptions.includes(mode);
+  const native = mode==="auto" || mode==="exhausted";
+  const goal = interrupt || mode==="goal" || premature || recovery || manual || drift || quality;
   const steps = [{name:"read",args:{path:"target.mjs"}},{name:"plan_ready",args:plan},null,
     trust ? null : verify, ...(premature?[done]:[]),
     {name:"edit",args:{path:"target.mjs",oldText:bad,newText:good}},
@@ -49,8 +55,32 @@ async function run([task,moduleName,good,bad,test],mode) {
       done,verify
     ] : []), ...(goal?[done]:[]),
     ...(mode==="late"?[{name:"write",args:{path:"late.txt",content:"unexpected"}}]:[]), null];
+  if (quality) {
+    const edit={name:"edit",args:{path:"target.mjs",oldText:bad,newText:good}};
+    const write=(path,content)=>({name:"write",args:{path,content}});
+    const unwanted=write("unexpected.txt","must not run");
+    const flows={
+      "review-fix":[edit,write("manifest.json","{bad"),verify,done,write("manifest.json","{}"),verify,done],
+      outside:[edit,write("notes.md","review me"),verify,done],
+      "repair-limit":[verify,write("try-one.txt","1"),verify,write("try-two.txt","2"),verify,unwanted],
+      "economy-limit":[verify,write("try-one.txt","1"),verify,unwanted],
+      "budget-stop":[verify,unwanted]
+    };
+    if (mode==="review-fix") plan.files.push({path:"manifest.json",action:"create"});
+    steps.splice(3,steps.length-3,...flows[mode],null);
+  }
+  if (interrupt) {
+    steps.splice(3,steps.length-3,{name:"edit",args:{path:"target.mjs",oldText:bad,newText:good}},
+      null,...(mode==="exhausted"?[null]:[]),verify,done,null);
+  }
   const extra = "\n// concurrent edit to preserve\n";
-  const mock = await startMockOpenAiServer({nextTool:(_body,n)=>{
+  const mock = await startMockOpenAiServer({failureFor:n => {
+    if (native && (n===5 || (mode==="exhausted" && n===6))) return {status:503,message:"Service unavailable"};
+    if (!interrupt || n!==5) return;
+    if (mode==="crash") return "hold";
+    return {status:{auth:401,rate:429,network:408,provider:503}[mode],
+      message:({auth:"Unauthorized",rate:"Rate limit",network:"Request timeout",provider:"Service unavailable"})[mode]+" private-sentinel"};
+  },nextTool:(_body,n)=>{
     if (drift && n===7) writeFileSync(target,readFileSync(target,"utf8")+extra);
     return steps[n-1];
   }});
@@ -78,6 +108,7 @@ async function run([task,moduleName,good,bad,test],mode) {
       writeFileSync(join(agentDir,"trust.json"),JSON.stringify({[cwd]:true}));
     }
     writeFileSync(join(agentDir,"settings.json"),JSON.stringify({defaultProvider:"local-mock",defaultModel:"mock-gpt",
+      ...(interrupt?{retry:{enabled:native,baseDelayMs:20,maxRetries:1,provider:{maxRetries:0}}}:{}),
       ...(trust?{defaultTools:["read","plan_ready"]}:{})}));
     writeFileSync(join(agentDir,"models.json"),JSON.stringify({providers:{
       "local-mock":{baseUrl:mock.baseUrl,apiKey:"mock-local-key",api:"openai-completions",
@@ -121,7 +152,8 @@ async function run([task,moduleName,good,bad,test],mode) {
     const message = "/plan approve --rev "+state.revision+" --leaf "+state.leafId+" --session "+state.sessionId+
        (goal?" --goal":mode==="noRun"?" --no-run":"");
     await assert.rejects(rt.sendPrompt({message:message.replace("--rev 1","--rev 2")}),/方案版本/);
-    rt.configureExecution({...rt.executionView(),pool:["local-mock/mock-gpt"],allowPaid:false});
+    rt.configureExecution({...rt.executionView(),pool:["local-mock/mock-gpt"],allowPaid:false,
+      mode:mode==="economy-limit"?"economy":"balanced",taskUsd:mode==="budget-stop" ? 0.05 : null});
     if (mode==="noRun") {
       await rt.sendPrompt({message});
       assert.ok(!rt.getSnapshot().extensionStatuses["pi-studio-plan"]);
@@ -142,6 +174,91 @@ async function run([task,moduleName,good,bad,test],mode) {
     assert.ok(rt.getSnapshot().extensionStatuses["pi-studio-plan"]);
     assert.equal(execution.view().reservedUsd,0);
     await approve(true);
+    if (interrupt) {
+      const paused = () => JSON.parse(rt.getSnapshot().extensionStatuses["pi-studio-goal-recovery"] || "null");
+      await waitUntil(()=>mock.requests.length>=5);
+      assert.equal(readFileSync(target,"utf8"),clean);
+      if (mode==="crash") {
+        // Kill only this fixture's child, after its successful edit is journaled.
+        const child = rt.rpc?.child;
+        assert.ok(child?.pid && child.exitCode===null);
+        child.kill("SIGKILL");
+        await waitUntil(()=>rt.currentProcessState==="crashed");
+        await rt.recover();
+      }
+      if (mode==="auto") {
+        await waitUntil(()=>!rt.isBusy);
+        assert.ok(!paused());
+        assert.equal(mock.requests.length,steps.length);
+        const calls=rt.getSnapshot().turns.flatMap(t=>t.toolCalls);
+        assert.equal(calls.filter(c=>c.toolName==="edit").length,1);
+        const receipt=calls.at(-1).goalAcceptance;
+        assert.equal(receipt?.commands,1);
+        assert.equal(execution.view().reservedUsd,0);
+        assert.match(execFileSync(process.execPath,["verify.mjs"],{cwd,encoding:"utf8"}),/VERIFIED regression/);
+        return {task,mode,requests:mock.requests.length,edits:1,receipt};
+      }
+      await waitUntil(()=>paused() && !rt.isBusy);
+      const checkpoint=paused();
+      assert.equal(checkpoint.cause,mode==="crash"?"interrupted":native?"provider":mode);
+      assert.equal(checkpoint.edits,1);
+      assert.ok(!JSON.stringify(checkpoint).includes("private-sentinel"));
+      assert.equal(mock.requests.length,native?6:5);
+      assert.equal(execution.view().reservedUsd,0);
+      const resume="/goal resume --checkpoint "+checkpoint.checkpoint;
+      await assert.rejects(approve(false,resume),/取消/);
+      assert.equal(mock.requests.length,native?6:5);
+      await approve(true,resume);
+      await waitUntil(()=>mock.requests.length>=steps.length && !rt.isBusy);
+      assert.equal(mock.requests.length,steps.length);
+      assert.ok(!paused());
+      await assert.rejects(rt.sendPrompt({message:resume}),/暂停目标/);
+      const snapshot=rt.getSnapshot();
+      const calls=snapshot.turns.flatMap(t=>t.toolCalls);
+      assert.equal(calls.filter(c=>c.toolName==="edit").length,1);
+      assert.equal(calls.at(-1).goalAcceptance?.commands,1);
+      assert.equal(calls.at(-1).goalAcceptance?.reviewed,1);
+      assert.equal(readFileSync(target,"utf8"),clean);
+      assert.match(execFileSync(process.execPath,["verify.mjs"],{cwd,encoding:"utf8"}),/VERIFIED regression/);
+      assert.equal(execution.view().reservedUsd,0);
+      return {task,mode,requests:mock.requests.length,edits:checkpoint.edits,receipt:calls.at(-1).goalAcceptance};
+    }
+    if (quality) {
+      if (mode==="outside") {
+        const review=()=>rt.getSnapshot().pendingDialogs.find(d=>d.goalReview);
+        await waitUntil(()=>!!review());
+        assert.deepEqual(review().goalReview,["计划外改动 · notes.md"]);
+        assert.equal(review().goalReviewPath,"notes.md");
+        rt.respondExtensionDialog(review().id,{confirmed:true});
+      }
+      await waitUntil(()=>mock.requests.length>=steps.length && !rt.isBusy);
+      assert.equal(mock.requests.length,steps.length);
+      const snap=rt.getSnapshot();
+      const state=readFileSync(snap.sessionFile,"utf8").trim().split("\n").map(l=>JSON.parse(l))
+        .findLast(e=>e.customType==="pi-studio-goal-state").data;
+      if (mode==="review-fix" || mode==="outside") {
+        assert.equal(state.status,"completed");
+        assert.equal(state.acceptance.reviewed,2);
+        assert.equal(state.acceptance.partial,false);
+        assert.equal(state.acceptance.repairs,mode==="review-fix"?1:0);
+        assert.equal(state.acceptance.outside,mode==="outside"?1:0);
+        if (mode==="review-fix") {
+          assert.match(JSON.stringify(mock.requests[7].messages.at(-1)),/invalid JSON/);
+          assert.deepEqual(JSON.parse(readFileSync(join(cwd,"manifest.json"),"utf8")),{});
+        }
+        assert.equal(readFileSync(target,"utf8"),clean);
+        assert.match(execFileSync(process.execPath,["verify.mjs"],{cwd,encoding:"utf8"}),/VERIFIED regression/);
+      } else {
+        assert.equal(state.status,"blocked");
+        assert.match(state.reason,mode==="budget-stop"?/预算/:/修复上限/);
+        assert.equal(existsSync(join(cwd,"unexpected.txt")),false);
+        assert.equal(existsSync(join(cwd,"try-one.txt")),mode!=="budget-stop");
+        assert.equal(existsSync(join(cwd,"try-two.txt")),mode==="repair-limit");
+        assert.equal(readFileSync(target,"utf8"),broken);
+      }
+      assert.equal(execution.view().reservedUsd,0);
+      return {task,mode,outcome:state.status,requests:mock.requests.length,acceptance:state.acceptance};
+    }
     if (manual) {
       const review = () => rt.getSnapshot().pendingDialogs.find(d=>d.goalReview);
       await waitUntil(()=>!!review());
@@ -191,7 +308,7 @@ async function run([task,moduleName,good,bad,test],mode) {
       assert.match(JSON.stringify(mock.requests.at(-1).messages.at(-1)),/Goal already settled/);
     }
     if (mode==="accept" || drift) {
-      const receipt = {commands:1,manual:manual?1:0,requirements:1};
+      const receipt = {commands:1,manual:manual?1:0,requirements:1,repairs:1,reviewed:1,outside:0,partial:false};
       assert.deepEqual(entries.findLast(e=>e.customType==="pi-studio-goal-state").data.acceptance,receipt);
       assert.deepEqual(snapshot.turns.flatMap(t=>t.toolCalls).at(-1).goalAcceptance,receipt);
     }
@@ -213,7 +330,7 @@ async function run([task,moduleName,good,bad,test],mode) {
     if (mode==="accept" || drift) {
       assert.equal(await rt.reloadForConfigChange(),"reloaded");
       assert.deepEqual(rt.getSnapshot().turns.flatMap(t=>t.toolCalls).at(-1).goalAcceptance,
-        {commands:1,manual:manual?1:0,requirements:1});
+        {commands:1,manual:manual?1:0,requirements:1,repairs:1,reviewed:1,outside:0,partial:false});
     }
     const post=mock.requests.slice(recovery?9:3);
     const stable=post.every((r,i)=>i===0 || JSON.stringify(r.messages.slice(0,post[i-1].messages.length))===JSON.stringify(post[i-1].messages));
@@ -227,7 +344,7 @@ async function run([task,moduleName,good,bad,test],mode) {
   }
 }
 
-for(const mode of process.argv.includes("--trust") ? ["trust"] : process.argv.includes("--late") ? ["late"] : process.argv.includes("--resume") ? ["resume"] : process.argv.includes("--masked") ? ["masked"] : process.argv.includes("--audit") ? ["drift","accept","decline"] : ["goal","normal","premature","noRun","resume","masked","drift","accept","decline","late"]) {
+for(const mode of process.argv.includes("--interruptions") ? interruptions : process.argv.includes("--quality") ? qualityModes : process.argv.includes("--trust") ? ["trust"] : process.argv.includes("--late") ? ["late"] : process.argv.includes("--resume") ? ["resume"] : process.argv.includes("--masked") ? ["masked"] : process.argv.includes("--audit") ? ["drift","accept","decline"] : ["goal","normal","premature","noRun","resume","masked","drift","accept","decline","late"]) {
   for (const task of tasks.slice(0,process.argv.includes("--matrix")?tasks.length:1)) {
     console.log(JSON.stringify(await run(task,mode)));
   }

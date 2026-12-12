@@ -107,13 +107,27 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
     }
   };
 
+  // Keep a rejected completion visible in the history without counting a
+  // subsequently accepted check as a current execution error.
+  const resolved = new Set<string>();
+  let accepted = false;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.kind !== "tool" || item.block.toolName !== "goal_complete") continue;
+    const call = item.block;
+    if (call.goalAcceptance && !call.isError) accepted = true;
+    else if (accepted && call.isError && call.previewText.startsWith("Completion not recorded.")) {
+      resolved.add(call.toolCallId);
+    }
+  }
   const toolTones: ToolTone[] = [];
   let errorCount = 0;
   let unalignedDurationMs = 0;
   const timedIntervals: Array<[number, number]> = [];
   for (const item of items) {
     if (item.kind !== "tool") continue;
-    const { toolName, isError, durationMs, startedAt, completedAt } = item.block;
+    const { toolName, durationMs, startedAt, completedAt } = item.block;
+    const isError = item.block.isError && !resolved.has(item.block.toolCallId);
     toolTones.push(isError ? "error" : classifyTool(toolName));
     if (isError) errorCount++;
     if (
@@ -245,10 +259,16 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
             const tc = item.block;
             const key = tc.outputKey ?? tc.toolCallId;
             const cat = classifyTool(tc.toolName);
-            const preview = tc.toolName === "plan_ready"
+            const needsReview = tc.toolName === "goal_complete" && tc.isError &&
+              tc.previewText.startsWith("Completion not recorded.");
+            const rechecked = needsReview && resolved.has(tc.toolCallId);
+            const preview = needsReview ? uiText("验收未通过，展开查看原因")
+              : tc.toolName === "goal_complete" && !tc.isError
+                ? tc.argsPreview.replace(/^summary=/,"").split(" verification=")[0]
+              : tc.toolName === "plan_ready"
               ? tc.argsPreview.replace(/^title=/,"").split(/ (?:summary|steps|files|verification)=/)[0]
               : tc.argsPreview;
-            const defaultExpanded = Boolean(tc.askQuestion) || tc.isError;
+            const defaultExpanded = Boolean(tc.askQuestion) || (tc.isError && !needsReview);
             const isExpanded = expandedStepKeys[key] ?? defaultExpanded;
             const extra = expandedOutputs[key];
             const displayOutput = extra ? `${tc.previewText}${extra.text}` : tc.previewText;
@@ -260,14 +280,14 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
               tc.status === "running"
                 ? uiText("执行中…")
                 : tc.isError
-                  ? uiText("出错")
+                  ? (rechecked ? uiText("已复验") : needsReview ? uiText("需复验") : uiText("出错"))
                   : formatStepDuration(tc.durationMs);
 
             return (
               <div key={key} class="wt-step-block">
                 <div
                   class="wt-step"
-                  data-tool-tone={tc.isError ? "error" : cat}
+                  data-tool-tone={tc.isError && !rechecked ? "error" : cat}
                   role={hasDetail ? "button" : undefined}
                   tabIndex={hasDetail ? 0 : undefined}
                   aria-expanded={hasDetail ? isExpanded : undefined}
@@ -301,7 +321,7 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
                       </span>
                     )}
                   </span>
-                  <span class={`wt-step-time ${tc.isError ? "is-err" : ""}`}>{rightLabel}</span>
+                  <span class={`wt-step-time ${tc.isError && !rechecked ? "is-err" : ""}`}>{rightLabel}</span>
                 </div>
 
                 {isExpanded && hasDetail ? (

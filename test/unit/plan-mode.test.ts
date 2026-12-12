@@ -412,6 +412,54 @@ describe("plan-mode extension & invocation parsing", () => {
     expect((await finish()).isError).toBeFalsy();
   });
 
+  it("isolates the interrupted branch tail from subsequent chat and warns about a write without a result",async ()=>{
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:[],verification:["npm test"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    const result=(toolCallId:string)=>({type:"message",message:{role:"toolResult",toolName:"edit",toolCallId,isError:false}});
+    h.branch.push(result("a"),{type:"message",message:{role:"assistant",content:[{type:"toolCall",name:"write",id:"b"}]}});
+    await h.emit("session_start",{});
+    const paused=()=>JSON.parse(h.statuses.get("pi-studio-goal-recovery")!);
+    expect(paused()).toMatchObject({edits:1,cause:"uncertain"});
+    await h.emit("before_agent_start",{prompt:"Unrelated work"});
+    h.branch.push(result("other"));
+    await h.emit("session_start",{});
+    expect(paused()).toMatchObject({edits:1,cause:"uncertain"});
+  });
+
+  it.each([["EACCES","permission"],["MODULE_NOT_FOUND","dependency"],["1 failed","check"]])(
+    "distinguishes %s from model failures and does not reuse prior results",async (error,cause)=>{
+      const h=createPlanHarness({leafId:"start"});
+      h.branch.push({type:"message",id:"start"});
+      await h.commands.get("plan")!.handler("Verify",h.ctx);
+      await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+        files:[],verification:["npm test","node --test"]},undefined,undefined,h.ctx);
+      await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+      await h.emit("tool_result",{toolName:"bash",input:{command:"npm test"},isError:false});
+      await h.emit("tool_result",{toolName:"bash",input:{command:"node --test"},isError:true,
+        content:[{type:"text",text:error}]});
+      await h.tools.get("goal_blocked")!.execute("x",{reason:"Needs review"},undefined,undefined,h.ctx);
+      const recovery=JSON.parse(h.statuses.get("pi-studio-goal-recovery")!);
+      expect(recovery).toMatchObject({cause,progress:{passed:1,total:2,failed:2}});
+      await h.commands.get("goal")!.handler("resume",h.ctx);
+      expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({checkProgress:{passed:0,total:2}});
+    });
+
+  it.each(["bash","run_subagents"])("marks failed %s work as partial even without a direct edit",async toolName=>{
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:[],verification:["npm test"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    await h.emit("tool_result",{toolName,input:{command:"setup"},isError:true});
+    await h.tools.get("goal_blocked")!.execute("stop",{reason:"Check changes"},undefined,undefined,h.ctx);
+    expect(h.branch.at(-1)).toMatchObject({data:{partial:true}});
+  });
+
   it.each(["reason","file"])("pauses for repeated missing items even when %s evidence evolves",async variant => {
     const h=createPlanHarness({leafId:"start"});
     h.branch.push({type:"message",id:"start"});

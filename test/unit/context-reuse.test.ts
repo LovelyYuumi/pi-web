@@ -137,6 +137,25 @@ it("reuses interleaved windows only while the complete originals are still visib
   expect(fold(input,{reads:false})).toBeUndefined();
 });
 
+it("checks every intersecting window, retains gaps and never chains partial references",()=>{
+  const fold = createLogFolder();
+  const lines=Array.from({length:300},(_,i)=>("line "+(i+1)+" "+"x".repeat(42)));
+  const range=(offset:number,limit:number,changed=0) => read("sample.ts",
+    lines.slice(offset-1,offset+limit-1).map((line,i)=>offset+i===changed?"changed":line).join("\n"),{offset,limit});
+  const prefix=[...range(161,60),...range(21,60)];
+  const combined=[...prefix,...range(1,240)];
+  const result=fold(combined,{reads:true})!;
+  const text=result.messages[5].content[0].text;
+  expect(text.split("\n").filter((line:string)=>!line.startsWith("[Pi Studio:"))).toEqual([
+    ...lines.slice(0,20),...lines.slice(80,160),...lines.slice(220,240)]);
+  expect(text).toMatch(/lines 21-80[\s\S]+lines 161-220/);
+  for(const changed of [21,80,161,220]) expect(fold([...prefix,...range(1,240,changed)],{reads:true})).toBeUndefined();
+  const grown=fold([...combined,...range(1,240)],{reads:true})!;
+  expect(grown.readReferences).toBe(1);
+  expect(grown.messages.slice(0,6)).toEqual(result.messages);
+  expect(fold(combined.slice(4),{reads:true})).toBeUndefined();
+});
+
 it("never points past changes, failed reads, different ranges or mixed results", () => {
   const fold = createLogFolder();
   const bad = (fields:object) => [read()[0],{...read()[1],...fields}];

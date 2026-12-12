@@ -1,4 +1,5 @@
 import { GOAL_DEFAULT_MAX_ROUNDS, clampMaxRounds, parseGoalArgs } from "./goal-command.mjs";
+import { checkFailure, interruptedWork, modelFailure, trackEdit } from "./goal-recovery.mjs";
 import { auditFiles, failureReason, rejection } from "./goal-audit.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { PLAN_GOAL_EVENT, PLAN_STATE_CUSTOM_TYPE, planCheckIndexes, requirementLines } from "./plan-mode.mjs";
@@ -37,6 +38,8 @@ export function goalRecoveryPrompt(recovery) {
   return [
     "继续目标 · " + (recovery.title ? recovery.title + " · " : "") + recovery.goal,
     "先核对当前分支、工作区和已有进度。只做剩余工作，不重复已完成的操作。遇到结果不明的写入、发布或其他外部操作，先确认，不要自动重试。遵守当前权限和预算。",
+    ...(recovery.cause === "uncertain" ? ["上次工具调用缺少结果。先核对是否已经执行成功，未经确认不得重复写入或外部操作。"] : []),
+    ...(recovery.edits ? ["上次已记录 " + recovery.edits + " 次直接编辑，先检查已有变更。"] : []),
     ...requirementLines(recovery),
     ...(recovery.verification?.length ? ["重新验证已批准的清单，不沿用中断前的成功记录。",
       ...recovery.verification.map((item,i) => (i+1) + ". " + item)] : [])
@@ -89,6 +92,16 @@ const invalidatingTools = new Set([
   "delete","delete_file","run_subagent","run_subagents"
 ]);
 
+async function studioReview(ctx,state,request,signal) {
+  if (process.env.PI_STUDIO_GOAL_REVIEW !== "1") return;
+  try {
+    const raw = await ctx.ui.input("__PI_STUDIO_GOAL_REVIEW_V1__",JSON.stringify({
+      ...request,revision:state.planRevision,startedAt:state.startedAt
+    }),{signal,timeout:5000});
+    return JSON.parse(raw);
+  } catch { return; }
+}
+
 function createIdleGoalState() {
   return {
     active: false,
@@ -103,7 +116,8 @@ function createIdleGoalState() {
 
 export default function (pi) {
   let state = createIdleGoalState();
-  let consecutiveErrors = 0;
+  let pendingFailure;
+  let recoveredTail = false;
   const failures = [];
   let settledInCurrentRun = false;
   let pendingStart = null;
@@ -118,6 +132,14 @@ export default function (pi) {
     };
   };
   let missingReport;
+  let failedCheck;
+  let repairNeeded = false;
+  let repairPending = false;
+  let repairTools = 0;
+  let repairs = 0;
+  let repairLimit = 2;
+  let reviewCalls = [];
+  let partial = false;
   let reviewInFlight = false;
   let evidenceRevision = 0;
   const invalidate = () => {
@@ -133,6 +155,13 @@ export default function (pi) {
     evidenceRevision++;
     reviewInFlight = false;
     missingReport = undefined;
+    recoveredTail = false;
+    failedCheck = pendingFailure = undefined;
+    repairNeeded = repairPending = false;
+    repairTools = repairs = 0;
+    repairLimit = 2;
+    reviewCalls = [];
+    partial = false;
     const items = plan?.verification;
     if (!Array.isArray(items)) return;
     for (const i of planCheckIndexes(items)) checks.set(items[i], {number:i+1,passed:false});
@@ -151,6 +180,8 @@ export default function (pi) {
         (state.planRevision && !Array.isArray(approvedPlan?.verification))) return;
     recovery = {
       checkpoint: randomUUID(), goal: state.goal, round: state.round, maxRounds: state.maxRounds,
+      cause: state.cause ?? (state.status === "max_rounds" ? "limit" : state.status === "interrupted" ? "interrupted" : "blocked"),
+      edits:reviewCalls.length, progress:state.progress,
       reason: typeof state.reason === "string" ? state.reason.slice(0, 300) : "",
       ...(approvedPlan ? { title: approvedPlan.title, verification: approvedPlan.verification, requirements: approvedPlan.requirements } : {})
     };
@@ -163,14 +194,16 @@ export default function (pi) {
     }
     ctx?.ui?.setStatus?.(
       GOAL_STATUS_KEY,
-      state.active ? JSON.stringify({...state, ...(checks.size ? {
+      state.active ? JSON.stringify({...state, ...(repairs ? {repairs,repairLimit} : {}), ...(checks.size ? {
         checkProgress: {total:checks.size, passed:checks.size-outstanding().length}
       } : {})}) : undefined
     );
   };
 
   const persistState = () => {
-    pi.appendEntry(GOAL_STATE_CUSTOM_TYPE, { ...state });
+    pi.appendEntry(GOAL_STATE_CUSTOM_TYPE, { ...state,
+      ...(approvedPlan && (reviewCalls.length || partial) ? {reviewCalls:[...reviewCalls],partial} : {})
+    });
   };
 
   const activate = (goal, maxRounds, ctx, approved, round = 1) => {
@@ -183,8 +216,11 @@ export default function (pi) {
     recovery = undefined;
     approvedPlan = approved?.plan;
     loadChecks(approvedPlan);
+    if (approved?.reviewCalls) {
+      reviewCalls = approved.reviewCalls;
+      partial = approved.partial;
+    }
     pendingStart = null;
-    consecutiveErrors = 0;
     failures.length = 0;
     settledInCurrentRun = false;
     preserveNextAbort = false;
@@ -208,12 +244,47 @@ export default function (pi) {
     if (settledInCurrentRun) {
       return {block:true,reason:"Goal already settled. Stop calling tools and summarize the outcome. Wait for a new user request."};
     }
-    if (!state.active || !approvedPlan) return;
+    if (!state.active) return;
+    if (!approvedPlan) {
+      if (event.toolCallId && classifyTool(event).affectsEvidence) pendingTools.add(event.toolCallId);
+      return;
+    }
     if (reviewInFlight) {
       return {block:true,reason:"Wait for the current acceptance review to finish first."};
     }
     const {check,affectsEvidence} = classifyTool(event);
     if (!affectsEvidence) return;
+    // Count a corrective cycle only after a failed check or rejected review.
+    // Several related edits may share a cycle, but not an unlimited stream of writes.
+    const retry = check && ["failed","negative report","truncated"].includes(check.issue);
+    if ((repairNeeded && (!check || retry)) || (repairs && !check)) {
+      if (repairPending) return {block:true,reason:"Wait for the current repair authorization."};
+      const active = state;
+      repairPending = true;
+      const gate = await studioReview(ctx,state,{action:"repair"});
+      repairPending = false;
+      if (state !== active || !state.active) return {block:true,reason:"The goal changed."};
+      repairLimit = gate?.limit === 1 ? 1 : 2;
+      const unavailable = process.env.PI_STUDIO_GOAL_REVIEW === "1" && !gate?.limit;
+      let reason;
+      if (unavailable || gate?.stop === "authorization") reason = "无法确认修复授权，目标已暂停。";
+      else if (gate?.stop) reason = "修复费用已达预算或无法核算，目标已暂停。";
+      else if ((repairNeeded && repairs >= repairLimit) || (!repairNeeded && repairTools >= 6)) {
+        reason = "已达到自动修复上限，请核对当前改动后继续。";
+      }
+      if (reason) {
+        settledInCurrentRun = true;
+        deactivate("blocked",{reason,cause:unavailable || gate?.stop === "authorization" ? "authorization"
+          : gate?.stop ? "budget" : "repair"},ctx);
+        return {block:true,reason:reason+" Stop and report the unresolved issue."};
+      }
+      if (repairNeeded) {
+        repairs++;
+        repairTools = 0;
+        repairNeeded = false;
+      }
+      repairTools++;
+    }
     if (event.toolCallId) pendingTools.add(event.toolCallId);
     if (!check) {
       evidenceRevision++;
@@ -230,9 +301,9 @@ export default function (pi) {
   });
 
   pi.on("tool_result", async (event, ctx) => {
+    pendingTools.delete(event.toolCallId);
     if (!state.active || !approvedPlan) return;
     const {check,affectsEvidence} = classifyTool(event);
-    pendingTools.delete(event.toolCallId);
     if (check) {
       const group = checks;
       const revision = evidenceRevision;
@@ -246,7 +317,15 @@ export default function (pi) {
       check.issue = issue;
       check.stamp = stamp;
       check.passed = !issue;
+      if (issue) {
+        repairNeeded = true;
+        failedCheck = {number:check.number,cause:checkFailure(event)};
+      } else {
+        if (failedCheck?.number === check.number) failedCheck = undefined;
+        if (!outstanding().length) repairNeeded = false;
+      }
     } else if (affectsEvidence) {
+      if (!trackEdit(reviewCalls,event)) partial = true;
       evidenceRevision++;
       invalidate();
     } else return;
@@ -254,8 +333,11 @@ export default function (pi) {
   });
 
   const deactivate = (status, extra = {}, ctx) => {
+    const progress = checks.size ? {total:checks.size,passed:checks.size-outstanding().length,
+      failed:failedCheck?.number} : undefined;
     state = {
       ...state,
+      progress,
       active: false,
       status,
       updatedAt: Date.now(),
@@ -269,12 +351,16 @@ export default function (pi) {
   const restoreFromBranch = (ctx) => {
     const entries = ctx?.sessionManager?.getBranch?.() ?? [];
     let restored = createIdleGoalState();
-    for (const entry of entries) {
+    let tail = 0;
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
       if (entry?.type === "custom" && entry.customType === GOAL_STATE_CUSTOM_TYPE && entry.data && typeof entry.data === "object") {
         restored = {
           ...createIdleGoalState(),
           ...entry.data
         };
+        tail = i + 1;
+        break;
       }
     }
     const sessionId = ctx?.sessionManager?.getSessionId?.();
@@ -291,9 +377,19 @@ export default function (pi) {
       Array.isArray(approved.plan?.verification) && approved.plan.verification.every(item => typeof item === "string")
       ? approved.plan : undefined;
     loadChecks(approvedPlan);
+    if (approvedPlan) {
+      reviewCalls = Array.isArray(state.reviewCalls) ? state.reviewCalls.slice(0,128).filter(id => typeof id === "string") : [];
+      partial = !!state.partial;
+    }
+    if (restored.active) {
+      recoveredTail = !!approvedPlan;
+      const work = interruptedWork(entries,tail,reviewCalls,
+        name => invalidatingTools.has(name) || name === "bash" || name === "powershell");
+      partial ||= work.partial;
+      if (work.uncertain) state.cause = "uncertain";
+    }
     offerRecovery();
     failures.length = 0;
-    consecutiveErrors = 0;
     settledInCurrentRun = false;
     pendingStart = null;
     preserveNextAbort = false;
@@ -327,7 +423,7 @@ export default function (pi) {
         const prompt = goalRecoveryPrompt(recovery);
         const round = state.round >= state.maxRounds ? 1 : state.round + 1;
         activate(state.goal, state.maxRounds, ctx, approvedPlan && {
-          revision:state.planRevision, leafId:state.planLeaf, plan:approvedPlan
+          revision:state.planRevision, leafId:state.planLeaf, plan:approvedPlan, reviewCalls, partial
         }, round);
         void pi.sendUserMessage(prompt);
         return;
@@ -401,7 +497,7 @@ export default function (pi) {
           content: [{ type: "text", text: "Goal Mode is not currently active." }]
         };
       }
-      if (pendingTools.size) return {isError:true,content:[{type:"text",text:"Wait for pending tools before verification."}]};
+      if (pendingTools.size || repairPending) return {isError:true,content:[{type:"text",text:"Wait for pending tools before verification."}]};
       if (reviewInFlight) return {isError:true,content:[{type:"text",text:"Review is already in progress."}]};
       const active = state;
       const revision = evidenceRevision;
@@ -418,26 +514,39 @@ export default function (pi) {
             item.issue = "stale after changes";
           }
         }
-        const missing = rejection(approvedPlan,checks,files.conflicts);
+        let report;
+        if (approvedPlan && (reviewCalls.length || partial)) {
+          report = await studioReview(ctx,state,{
+            action:"review",calls:reviewCalls,partial,
+            paths:(approvedPlan.files ?? []).filter(file=>file.action!=="verify").slice(0,48).map(file=>file.path)
+          },_signal);
+          if (stale()) return changed;
+          if (!report || !Array.isArray(report.blockers) || !Array.isArray(report.manual)) {
+            report = {reviewed:0,outside:0,partial:true,blockers:[],manual:["本地复核不可用，请核对文件改动"]};
+          }
+        }
+        const missing = rejection(approvedPlan,checks,files.conflicts,report?.blockers);
         if (missing) {
           if (missing.key === missingReport) {
             const reason = "验收未通过，已暂停。" + missing.reason;
             settledInCurrentRun = true;
-            deactivate("blocked", {reason},ctx);
+            deactivate("blocked",{reason,cause:failedCheck?.cause ?? "review"},ctx);
             ctx?.ui?.notify?.(reason,"warning");
             return {isError:true,content:[{type:"text",text:reason}]};
           }
           missingReport = missing.key;
+          repairNeeded = true;
           publishStatus(ctx);
           return {isError:true,content:[{type:"text",text:missing.text}]};
         }
         const manual = (approvedPlan?.verification ?? []).flatMap((text,i) =>
           checks.has(text) ? [] : ["#" + (i+1) + " · " + text]);
-        manual.push(...files.manual);
+        manual.push(...files.manual,...(report?.manual ?? []));
         if (manual.length) {
           let confirmed = false;
           try {
-            confirmed = await ctx.ui.confirm(GOAL_REVIEW_TITLE, JSON.stringify(manual), {signal:_signal});
+            const payload = report?.focusPath ? {items:manual,focusPath:report.focusPath} : manual;
+            confirmed = await ctx.ui.confirm(GOAL_REVIEW_TITLE, JSON.stringify(payload), {signal:_signal});
           } catch { /* An unavailable UI cannot grant approval. */ }
           if (stale()) return changed;
           const after = await auditFiles(approvedPlan,ctx.cwd);
@@ -445,13 +554,14 @@ export default function (pi) {
           if (confirmed !== true || after.stamp !== files.stamp) {
             const reason = confirmed === true ? "核对期间文件已变化，请重新验证。" : "手动验收尚未确认，请核对后继续。";
             settledInCurrentRun = true;
-            deactivate("blocked",{reason},ctx);
+            deactivate("blocked",{reason,cause:failedCheck?.cause ?? "review"},ctx);
             return {isError:true,content:[{type:"text",text:reason}]};
           }
         }
         settledInCurrentRun = true;
         deactivate("completed", { summary, verification, ...(approvedPlan ? {
-          acceptance:{commands:checks.size,manual:manual.length,requirements:approvedPlan.requirements?.length ?? 0}
+          acceptance:{commands:checks.size,manual:manual.length,requirements:approvedPlan.requirements?.length ?? 0,
+            reviewed:report?.reviewed ?? 0,outside:report?.outside ?? 0,partial:!!report?.partial,repairs}
         } : {}) }, ctx);
       } finally {
         if (state === active || !state.active) reviewInFlight = false;
@@ -486,8 +596,8 @@ export default function (pi) {
       }
       settledInCurrentRun = true;
       const fullReason = needed ? `${reason} (${needed})` : reason;
-      deactivate("blocked", { reason: fullReason }, ctx);
-      ctx?.ui?.notify?.(`目标模式已暂停：${fullReason}`, "warning");
+      deactivate("blocked", { reason: fullReason, cause:failedCheck?.cause ?? "blocked" }, ctx);
+      if (process.env.PI_STUDIO_GOAL_REVIEW !== "1") ctx?.ui?.notify?.(`目标模式已暂停：${fullReason}`, "warning");
       return {
         content: [{ type: "text", text: `Goal paused due to blocker: ${fullReason}` }]
       };
@@ -497,6 +607,11 @@ export default function (pi) {
   pi.on("before_agent_start", (event, ctx) => {
     settledInCurrentRun = false;
     preserveNextAbort = false;
+    // Close the interrupted branch tail before unrelated chat adds more edits.
+    if (recoveredTail && !state.active && recovery) {
+      persistState();
+      recoveredTail = false;
+    }
     const promptText = typeof event?.prompt === "string" ? event.prompt : "";
     if (pendingStart && /^\s*\/goal(?=\s|$)/i.test(promptText)) {
       activate(pendingStart.goal, pendingStart.maxRounds, ctx);
@@ -510,9 +625,22 @@ export default function (pi) {
     };
   });
 
+  // Pi's extension agent_end can precede automatic retries and compaction.
+  // Only surface the last failure after Pi has exhausted its own policy.
+  pi.on("agent_settled", (event, ctx) => {
+    const cause = pendingFailure;
+    pendingFailure = undefined;
+    if (!cause || !state.active || settledInCurrentRun) return;
+    if (cause === "uncertain") partial = true;
+    const stopped = event?.aborted && cause !== "uncertain";
+    deactivate(stopped ? "interrupted" : "error", {cause:stopped ? "interrupted" : cause}, ctx);
+  });
+
   pi.on("agent_end", (event, ctx) => {
-    pendingTools.clear();
+    pendingFailure = undefined;
     if (!state.active || settledInCurrentRun || event?.willRetry === true) return;
+    const uncertain = pendingTools.size > 0;
+    pendingTools.clear();
 
     const messages = Array.isArray(event?.messages) ? event.messages : [];
     const lastAssistant = [...messages].reverse().find((m) => m && m.role === "assistant");
@@ -524,20 +652,17 @@ export default function (pi) {
         failures.length = 0;
         return;
       }
-      deactivate("interrupted", { reason: "任务被中断，目标模式已暂停" }, ctx);
+      if (uncertain) partial = true;
+      deactivate("interrupted", { reason: "任务被中断，目标模式已暂停",cause:uncertain ? "uncertain" : "interrupted" }, ctx);
       ctx?.ui?.notify?.("任务被中断，目标模式已暂停", "info");
       return;
     }
 
-    if (stopReason === "error") {
-      consecutiveErrors += 1;
-      if (consecutiveErrors >= 2) {
-        deactivate("error", { reason: "连续多轮执行失败，已自动停止" }, ctx);
-        ctx?.ui?.notify?.("连续执行出错，已自动停止目标模式。", "error");
-        return;
-      }
-    } else {
-      consecutiveErrors = 0;
+    if (stopReason === "error" || uncertain) {
+      // Pi owns transport retries. Do not start a second goal-level retry loop
+      // after a terminal provider failure or a tool whose outcome is unknown.
+      pendingFailure = uncertain ? "uncertain" : modelFailure(lastAssistant.errorMessage) ?? "provider";
+      return;
     }
 
     // Stop only identical, failed, tool-only attempts. Pure analysis and successful
@@ -557,7 +682,7 @@ export default function (pi) {
       const reason = alternating
         ? "连续六轮重复两种工具失败，目标已暂停。请检查失败详情或补充条件后重试。"
         : "连续三轮工具返回相同错误，目标已暂停。请检查失败详情或补充条件后重试。";
-      deactivate("blocked", { reason }, ctx);
+      deactivate("blocked", { reason,cause:failedCheck?.cause ?? "repeated" }, ctx);
       ctx?.ui?.notify?.(reason, "warning");
       return;
     }

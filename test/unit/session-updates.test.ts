@@ -3,7 +3,7 @@ import { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
 import { SessionRuntime } from "../../src/server/session-runtime.js";
 import type { SessionPermissionState, SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
-import { applySessionEvent, applySessionSnapshot } from "../../web/src/lib/session-updates.js";
+import { applySessionEvent, applySessionSnapshot, HistoryDeltaBuffer } from "../../web/src/lib/session-updates.js";
 import { SessionViewStore } from "../../web/src/lib/session-view-store.js";
 
 const current: SessionSnapshot = {
@@ -20,6 +20,39 @@ const current: SessionSnapshot = {
 };
 
 describe("session snapshots and ordered updates", () => {
+  it("merges only the unseen contiguous tail of a live history request",()=>{
+    const buf = new HistoryDeltaBuffer();
+    const delta = {type:"turn_delta",sessionKey:"a",turnId:"turn",field:"assistantText",seq:11,delta:"c"} as const;
+    buf.record(delta);
+    buf.record({...delta,seq:12,delta:"d"});
+    const mid = applySessionEvent(current,delta)!;
+    for (const start of [current,mid]) {
+      const result = buf.merge(start,12)!;
+      expect(result.turns[0]?.assistantText).toBe("abcd");
+      expect(buf.merge(result,12)).toBe(result);
+    }
+    expect(current.turns[0]?.assistantText).toBe("ab");
+    expect(buf.merge(current,13)).toBeUndefined();
+    buf.record({type:"state_patch",seq:13,sessionKey:"a",patch:{isStreaming:false}});
+    expect(buf.merge(current,13)).toBeUndefined();
+    for (const change of [{seq:12},{turnId:"other"},{sessionKey:"other"},{delta:"a".repeat(131073)}]) {
+      const other = new HistoryDeltaBuffer();
+      other.record({...delta,...change});
+      expect(other.merge(current,change.seq ?? 11)).toBeUndefined();
+    }
+  });
+
+  it("rejects missing thought blocks and oversized queues while preserving valid thinking text",()=>{
+    const buf = new HistoryDeltaBuffer();
+    const delta = {type:"thinking_delta",sessionKey:"a",turnId:"turn",blockIndex:0,seq:11,delta:"abc"} as const;
+    buf.record(delta);
+    expect(buf.merge(current,11)).toBeUndefined();
+    const withThought = {...current,turns:[{...current.turns[0]!,thinkingBlocks:[{index:0,text:"x"}]}]};
+    expect(buf.merge(withThought,11)?.turns[0]?.thinkingBlocks[0]?.text).toBe("xabc");
+    for(let seq=12;seq<=267;seq++) buf.record({...delta,seq});
+    expect(buf.merge(withThought,267)).toBeUndefined();
+  });
+
   it("applies a newer full snapshot before queued deltas without duplicating text", () => {
     const next = { ...current, seq: 12, turns: [{ ...current.turns[0]!, assistantText: "abcd" }] };
     const applied = applySessionSnapshot(current, next);

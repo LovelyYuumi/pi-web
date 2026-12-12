@@ -46,6 +46,7 @@ import {
 import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
+import { PausedGoal } from "./components/PausedGoal";
 import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
@@ -302,36 +303,6 @@ function readStoredWorkbenchWidth(): number {
   return 410;
 }
 
-function PausedGoal({raw, busy, send}: {
-  raw: string; busy: boolean; send: (params:{message:string}) => Promise<void>
-}) {
-  const [sending,setSending] = useState(false);
-  let item: {checkpoint:string; goal:string; title?:string; reason?:string; round:number; maxRounds:number};
-  try { item = JSON.parse(raw); } catch { return null; }
-  if (!item || !/^[a-f0-9-]{36}$/.test(item.checkpoint) || !item.goal) return null;
-  const run = async (action:"resume"|"dismiss") => {
-    if (busy || sending) return;
-    setSending(true);
-    try { await send({message:"/goal " + action + " --checkpoint " + item.checkpoint}); }
-    catch { /* handleSend shows errors and leaves the checkpoint available. */ }
-    finally { setSending(false); }
-  };
-  return <div class="goal-mode-banner goal-recovery" aria-label={uiText("目标已暂停")}>
-    <details>
-      <summary><strong>{uiText("目标已暂停")}</strong> · {item.title || item.goal}</summary>
-      <div>{uiText("第 {0}/{1} 轮",item.round,item.maxRounds)} · {item.reason ? serverText(item.reason) : item.goal}</div>
-      <div>{uiText("继续后先核对进度，已批准的检查需重新验证。搁置后不再提醒，历史记录仍保留。")}</div>
-    </details>
-    <div class="goal-mode-banner-meta">
-      <button type="button" class="btn-secondary goal-mode-stop-btn" disabled={busy || sending}
-        onClick={() => run("dismiss")}>{uiText("搁置")}</button>
-      <button type="button" class="btn-secondary goal-mode-stop-btn" disabled={busy || sending}
-        onClick={() => run("resume")}>{item.round >= item.maxRounds
-          ? uiText("再授权最多 {0} 轮",item.maxRounds) : uiText("继续目标")}</button>
-    </div>
-  </div>;
-}
-
 function parseGoalStatus(raw?: string): GoalModeState | null {
   if (!raw) return null;
   try {
@@ -340,6 +311,8 @@ function parseGoalStatus(raw?: string): GoalModeState | null {
     return {
       active: true,
       goal: parsed.goal,
+      repairs:Number.isSafeInteger(parsed.repairs) ? parsed.repairs : undefined,
+      repairLimit:parsed.repairLimit === 1 ? 1 : 2,
       checkProgress: parsed.checkProgress && Number.isSafeInteger(parsed.checkProgress.passed) &&
         Number.isSafeInteger(parsed.checkProgress.total) && parsed.checkProgress.total > 0 &&
         parsed.checkProgress.passed >= 0 && parsed.checkProgress.passed <= parsed.checkProgress.total
@@ -4196,6 +4169,9 @@ export function App() {
                   <span class="goal-mode-objective" data-tooltip={goalState.goal}>{goalState.goal}</span>
                 </div>
                 <div class="goal-mode-banner-meta">
+                  {!!goalState.repairs && <span class="goal-mode-round">
+                    {uiText("修复 {0}/{1}",goalState.repairs,goalState.repairLimit ?? 2)}
+                  </span>}
                   {goalState.checkProgress && <span class="goal-check-progress">
                     {uiText("命令成功 {0}/{1}",goalState.checkProgress.passed,goalState.checkProgress.total)}
                   </span>}
@@ -4244,6 +4220,12 @@ export function App() {
           onReorderFollowUps={handleReorderFollowUps}
           onDeleteFollowUp={handleDeleteFollowUp}
           onRespondDialog={handleRespondDialog}
+          onReviewChanges={snapshot.sessionFileChanges?.some(file=>!file.reverted)
+            ? path => {
+                const target = snapshot.sessionFileChanges?.find(file => !file.reverted && file.path === path);
+                if (target) openReviewInWorkbench(null,target.path);
+                else pushToast(uiText("找不到这次变更，请刷新会话后重试。"), "warning");
+              } : undefined}
           onChangeModel={(provider, modelId) => {
             const wasStreaming = snapshot.isStreaming;
             void changeModel(snapshot.sessionKey, provider, modelId)

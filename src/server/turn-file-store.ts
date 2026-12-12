@@ -1,3 +1,4 @@
+import { reviewChanges, type ReviewInput } from "./goal-review.js";
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import {
@@ -1474,6 +1475,46 @@ export class TurnFileStore {
       return mutated ? [] : null;
     }
     return mutated ? this.buildSummaries(record) : null;
+  }
+
+  reviewGoal(turns: readonly {id:string; paths:(string | undefined)[]}[], paths: string[], partial: boolean) {
+    const planned = new Set(paths.map(p=>this.confineAuthorizedPath(p)?.canonicalKey).filter(Boolean));
+    const changes = new Map<string,ReviewInput>();
+    const uncovered = new Set<string>();
+    for (const turn of turns) {
+      const record = this.turns.get(turn.id);
+      // A single turn can contain both tracked project files and external edits.
+      // Never read an external file or expose its name through the review dialog.
+      for (const path of turn.paths) {
+        const target = path && this.confineAuthorizedPath(path);
+        if (!target) {
+          uncovered.add(path || "");
+          partial = true;
+        } else if (!record?.files.has(target.canonicalKey)) {
+          partial = true;
+          if (!planned.has(target.canonicalKey)) uncovered.add(target.canonicalKey);
+        }
+      }
+      if (!record) continue;
+      for (const file of record.files.values()) {
+        if (file.reverted) continue;
+        if (changes.size >= 48 && !changes.has(file.canonicalKey)) { partial=true; continue; }
+        const prior = changes.get(file.canonicalKey);
+        const before = prior ? prior.before : file.before?.existed === false ? Buffer.alloc(0) : file.before?.bytes ?? null;
+        const after = file.after?.bytes ?? null;
+        if (before && after && before.equals(after)) { changes.delete(file.canonicalKey); continue; }
+        changes.set(file.canonicalKey,{
+          path:file.displayPath, before, after, planned:planned.has(file.canonicalKey),
+          sensitive:isBlockedSecretFile(file.absPath)
+        });
+      }
+    }
+    const report = reviewChanges(changes.values(),partial);
+    if (uncovered.size) {
+      report.outside += uncovered.size;
+      report.manual.push("未覆盖的计划外改动，请核对工作区和外部文件 · "+uncovered.size);
+    }
+    return report;
   }
 
   getTurnSummaries(turnId: string): TurnFileChangeSummary[] | undefined {

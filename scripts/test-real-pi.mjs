@@ -40,26 +40,28 @@ try {
   assert.equal(pi.version, MANAGED_PI_VERSION, "Official Pi executable version differs from the pin");
   console.log(`Verified official Pi ${pi.version} (${process.platform}-${process.arch})`);
 
-  const test = spawnSync(process.execPath, [path.join(repo, "node_modules/vitest/vitest.mjs"), "run",
-    "test/integration/real-pi-e2e.test.ts"], {
-    cwd: repo,
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      PI_WEB_PI_BIN: pi.path,
-      // The E2E suite also invokes `pi` directly for CLI and RPC tests.
-      [pathKey]: `${path.dirname(pi.path)}${path.delimiter}${process.env[pathKey]}`
-    }
-  });
-  if (test.error) throw test.error;
-  if (test.status !== 0) process.exitCode = test.status ?? 1;
-  else {
-    const replay = spawnSync(process.execPath,[path.join(repo,"test/context-replay.mjs")],{
-      cwd:repo,stdio:"inherit",
-      env:{...process.env,PI_WEB_PI_BIN:pi.path,[pathKey]:path.dirname(pi.path)+path.delimiter+process.env[pathKey]}
+  const env = {
+    ...process.env,
+    PI_WEB_PI_BIN: pi.path,
+    [pathKey]: path.dirname(pi.path) + path.delimiter + process.env[pathKey]
+  };
+  // Smoke one fixture per workflow on the pinned Pi. Keep the full matrix
+  // available for milestone verification without multiplying weekly CI time.
+  for (const [script,...args] of [
+    ["node_modules/vitest/vitest.mjs","run","test/integration/real-pi-e2e.test.ts"],
+    ["test/context-replay.mjs"],
+    ["test/read-replay.mjs"],
+    ["test/plan-replay.mjs","--quality"],
+    ["test/plan-replay.mjs","--interruptions"]
+  ]) {
+    const result = spawnSync(process.execPath,[path.join(repo,script),...args],{
+      cwd:repo,stdio:"inherit",env
     });
-    if (replay.error) throw replay.error;
-    if (replay.status !== 0) process.exitCode = replay.status ?? 1;
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      process.exitCode = result.status ?? 1;
+      break;
+    }
   }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });

@@ -36,6 +36,7 @@
     "extensions/ask-question.mjs",
     "extensions/code-review.mjs",
     "extensions/goal-mode.mjs",
+    "extensions/goal-recovery.mjs",
     "extensions/goal-command.mjs",
     "extensions/goal-audit.mjs",
     "extensions/check-report.mjs",

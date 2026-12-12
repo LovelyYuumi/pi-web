@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, stat } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
+import { pipeline } from "node:stream/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,8 +186,7 @@ function openingSnapshot(req: IncomingMessage, snapshot: SessionSnapshot): Sessi
   return { ...snapshot, pendingHistory: snapshot.turns.length - RECENT_TURN_COUNT, turns: snapshot.turns.slice(-RECENT_TURN_COUNT) };
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
-  const payload = JSON.stringify(body);
+function jsonHeaders(res: ServerResponse, status: number, extraHeaders?: Record<string, string>): void {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
@@ -194,7 +194,39 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extraHeade
     "Referrer-Policy": "no-referrer",
     ...extraHeaders
   });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
+  const payload = JSON.stringify(body);
+  jsonHeaders(res,status,extraHeaders);
   res.end(payload);
+}
+
+async function sendHistory(res: ServerResponse, snapshot: SessionSnapshot) {
+  const {turns,...metadata} = snapshot;
+  if (turns.length < DEFER_HISTORY_AT) return sendJson(res,200,{snapshot});
+
+  // Freeze a single revision before yielding. Encoding smaller strings avoids
+  // a second snapshot-sized UTF-8 allocation and respects socket backpressure.
+  const chunks = [];
+  let chunk = '{"snapshot":' + JSON.stringify(metadata).slice(0,-1) + ',"turns":[';
+  for (let i=0;i<turns.length;i++) {
+    if (i) chunk += ",";
+    chunk += JSON.stringify(turns[i]);
+    if (chunk.length >= 256 * 1024) {
+      chunks.push(chunk);
+      chunk = "";
+    }
+  }
+  if (!chunks.length) {
+    jsonHeaders(res,200);
+    res.end(chunk + "]}}");
+    return;
+  }
+  chunks.push(chunk + "]}}");
+  jsonHeaders(res,200);
+  // pipeline closes the response on a disconnect, including a tab switch.
+  await pipeline(chunks,res).catch(() => res.destroy());
 }
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -2984,7 +3016,7 @@ export class PiWebHttpServer {
           // Metadata (dialogs, state, quotas) is always fresh. No server-side per-tab cache.
           sendJson(res, 200, { snapshot: {...snapshot, turns:[]}, reusedTurns:snapshot.turns.length });
         } else {
-          sendJson(res, 200, { snapshot: openingSnapshot(req, snapshot) });
+          await sendHistory(res,openingSnapshot(req,snapshot));
         }
         return;
       }

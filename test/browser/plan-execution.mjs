@@ -39,10 +39,11 @@ try {
       {role:"reviewer",task:"复核排序测试",dependsOn:[1]},
       {role:"reviewer",task:"复核迁移结果",dependsOn:[2]}
     ]}}];
-  mock = await startMockOpenAiServer({toolReply:"方案已准备好。请核对修改范围和验证清单。",nextTool:async (_,n)=>{ if(n===4) await checkpoint; return tools[n-1]; }});
+  let rateLimitAt = 0;
+  mock = await startMockOpenAiServer({failureFor:n=>n===rateLimitAt ? {status:429,message:"Rate limit reached"} : undefined,toolReply:"方案已准备好。请核对修改范围和验证清单。",nextTool:async (_,n)=>{ if(n===4) await checkpoint; return tools[n-1]; }});
   await writeFile(join(cwd,"history.js"),"module.exports = values => values.slice().sort((a,b) => a-b);");
   await writeFile(join(cwd,"history.test.mjs"),"import {test} from 'node:test'; import assert from 'node:assert/strict'; import sort from './history.js'; test('sort',()=>assert.deepEqual(sort([3,1,2]),[1,2,3]));");
-  await writeFile(join(agent,"settings.json"),JSON.stringify({defaultProvider:"local-mock",defaultModel:"mock-gpt"}));
+  await writeFile(join(agent,"settings.json"),JSON.stringify({defaultProvider:"local-mock",defaultModel:"mock-gpt",retry:{enabled:false,provider:{maxRetries:0}}}));
   await writeFile(join(agent,"models.json"),JSON.stringify({providers:{
     "local-mock":{baseUrl:mock.baseUrl,apiKey:"mock-local-key",api:"openai-completions",
       models:[{id:"mock-gpt",name:"Mock GPT",input:["text"],contextWindow:128000,maxTokens:4096}]}
@@ -115,7 +116,10 @@ try {
     release();
     await page.locator(".goal-check-progress").waitFor({state:"detached"});
     const recovery=page.locator(".goal-recovery");
-    await recovery.locator("summary").click();
+    await recovery.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await recovery.getByText("暂停前命令通过 1/1 项",{exact:true}).waitFor();
+    assert.ok(await recovery.evaluate(el=>el.getBoundingClientRect().height<230));
     assert.match(await recovery.innerText(),/等待手动确认空会话/);
     assert.ok(await recovery.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await shot("paused-small");
@@ -186,10 +190,84 @@ try {
     assert.ok(await page.locator(".subagent-batch").last().evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await shot("dependencies-small");
     await page.setViewportSize({width:1250,height:860});
-    if (!await panel.isVisible()) await toggle.click();
+    const write=(path,content)=>({name:"write",args:{path,content}});
+    const verify={name:"bash",args:{command:"node --test"}};
+    const finish={name:"goal_complete",args:{summary:"已核对",verification:"node --test"}};
+    tools.length=mock.requests.length;
+    tools.push({name:"plan_ready",args:{...plan,title:"完善排序配置",files:[{path:"manifest.json",action:"create"}],
+      requirements:[{text:"保留排序行为",checks:[1]}],verification:["node --test"]}},null,
+      write("manifest.json","{bad"),write("review-notes.md","# 排序检查"),verify,finish,
+      write("manifest.json","{}"),verify,finish,null);
+    await session.sendPrompt({message:"/plan 完善排序配置"});
+    await approve.click();
+    await review.getByText("计划外改动 · review-notes.md",{exact:true}).waitFor();
+    assert.equal(await review.getByRole("checkbox").count(),0);
+    assert.match(await page.locator(".goal-mode-banner").innerText(),/修复 1\/2/);
+    await page.locator(".toast-message").first().waitFor({state:"hidden",timeout:12000});
+    await shot("quality");
+    await page.setViewportSize({width:360,height:720});
+    assert.ok(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await shot("quality-small");
+    await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"});
+    await page.setViewportSize({width:1440,height:900});
+    await review.getByRole("button",{name:"查看变更"}).click();
+    await page.locator(".wb-review-content").getByText("排序检查",{exact:false}).first().waitFor();
+    await shot("quality-diff");
+    const acceptOne=review.getByRole("button",{name:"已核对，通过"});
+    await acceptOne.click();
+    await review.waitFor({state:"detached"});
+    await page.getByText("已复核 2 个文件",{exact:true}).last().click();
+    await page.getByText("已确认 1 个计划外文件",{exact:true}).waitFor();
+    await page.getByText("自动修复 1 次",{exact:true}).waitFor();
+    assert.match(await editor.innerText(),/保留这个草稿/);
+    const receipt = page.locator(".task-result").filter({hasText:"已复核 2 个文件"}).last();
+    await receipt.getByText("历史记录 · 已重新测试",{exact:true}).waitFor();
+    assert.match(await receipt.locator("summary").innerText(),/测试报告显示 1 项通过/);
+    await page.locator(".toast-message").first().waitFor({state:"hidden",timeout:12000});
+    await receipt.evaluate(el=>el.scrollIntoView({block:"start"}));
+    await shot("quality-done");
+    console.log("PASS scoped review, corrective edit, direct diff, single decision, keyboard checklist and draft");
+    if (!await panel.isVisible() && await toggle.isVisible()) await toggle.click();
     await panel.getByRole("button",{name:"项目",exact:true}).click();
     await panel.getByText("README.md",{exact:true}).click();
     await page.getByText("Private readme text",{exact:true}).first().waitFor();
+    await page.waitForFunction(()=>!document.querySelector(".composer-circle-btn.is-stop"));
+    const workbenchToggle = page.locator("button[aria-controls=workspace-workbench]").first();
+    if (await workbenchToggle.getAttribute("aria-expanded")==="true") await workbenchToggle.click();
+    rateLimitAt = mock.requests.length + 1;
+    await session.sendPrompt({message:"/goal 核对历史记录排序，保留尚未发送的草稿"});
+    await recovery.getByText("模型请求受限",{exact:true}).waitFor();
+    const resumeLimited=recovery.getByRole("button",{name:"继续目标"});
+    await recovery.locator("button.btn-primary-sm:enabled").waitFor();
+    await page.locator(".toast-message").first().waitFor({state:"hidden",timeout:12000});
+    for (const width of [1440,768,390,320]) {
+      await page.setViewportSize({width,height:width===320?568:850});
+      await page.emulateMedia({colorScheme:width<700?"dark":"light",reducedMotion:"reduce"});
+      await recovery.locator("summary").focus();
+      await page.keyboard.press("Space");
+      await recovery.getByText(/请稍后继续/).waitFor();
+      assert.ok(await recovery.evaluate(el=>{
+        const [a,b] = [...el.querySelectorAll("button")].map(btn=>btn.getBoundingClientRect());
+        const hit = document.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
+        return hit?.closest("button")===el.querySelectorAll("button")[1] && a.height===b.height && b.right<=innerWidth && b.bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1;
+      }));
+      await shot("limited-"+width);
+      await page.keyboard.press("Enter");
+      assert.ok(await recovery.evaluate(el=>el.getBoundingClientRect().height<110));
+      await resumeLimited.focus();
+      assert.ok(await resumeLimited.isEnabled());
+      await shot("summary-"+width);
+    }
+    assert.equal(mock.requests.length,rateLimitAt);
+    tools.length=mock.requests.length;
+    tools.push(finish,null);
+    await page.keyboard.press("Enter");
+    await recovery.waitFor({state:"detached"});
+    assert.match(await editor.innerText(),/保留这个草稿/);
+    await page.waitForFunction(()=>!document.querySelector(".goal-mode-banner, .composer-circle-btn.is-stop"));
+    assert.equal(mock.requests.length,rateLimitAt+2);
+    assert.match(JSON.stringify(mock.requests[rateLimitAt].messages.at(-1)),/继续目标/);
+    console.log("PASS rate-limit pause, keyboard, button alignment and preserved draft at 320/390/768/1440");
     assert.deepEqual(errors,[]);
     console.log("PASS requirements, manual checklist, receipt, tracked vs manual checks, real goal progress, checkpoint resume and dismiss, draft retention, project file, dependency failure isolation and narrow layout");
   } catch(error) {

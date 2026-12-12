@@ -4,7 +4,7 @@ import http from "node:http";
  * Local 127.0.0.1 mock OpenAI-completions SSE server for offline real-Pi E2E verification.
  * Supports multi-turn tool call (`read`) followed by a final assistant answer.
  */
-export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, toolFor, nextTool, toolReply } = {}) {
+export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, toolFor, nextTool, toolReply, failureFor } = {}) {
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [];
 
@@ -24,6 +24,13 @@ export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, 
       const lastMsg = messages[messages.length - 1];
       const hasToolResult = lastMsg?.role === "tool";
 
+      const failure = failureFor?.(requests.length);
+      if (failure) {
+        if (failure === "hold") return; // The isolated client will exit mid-request.
+        res.writeHead(failure.status,{"Content-Type":"application/json"});
+        res.end(JSON.stringify({error:{message:failure.message,type:"fixture_error"}}));
+        return;
+      }
       if (responseDelayMs) await delay(responseDelayMs);
       res.writeHead(200, {
         "Content-Type": "text/event-stream",

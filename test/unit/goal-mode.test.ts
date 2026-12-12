@@ -189,7 +189,7 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
   });
 
-  it("stops on abort, stops on goal_blocked, enforces maxRounds & 2-error limit, and restores persisted branch state", async () => {
+  it("stops on abort, stops on goal_blocked, enforces maxRounds & error settlement, and restores persisted branch state", async () => {
     const h = createHarness();
     await h.commands.get("goal")!.handler("--max-rounds 2 Ship feature", h.ctx);
     await h.emit("before_agent_start", { systemPrompt: "BASE" });
@@ -225,14 +225,17 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     await h.tools.get("goal_blocked")!.execute("tc2", { reason: "Need API token" }, undefined, undefined, h.ctx);
     expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
 
-    // Consecutive errors deactivate after 2 errors
-    await h.commands.get("goal")!.handler("--max-rounds 4 Recoverable", h.ctx);
-    await h.emit("before_agent_start", { systemPrompt: "BASE" });
-    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
-    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
-    await h.emit("before_agent_start", { systemPrompt: "BASE" });
-    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
-    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    // Pi can end a failed request without providing an error string.
+    for (const errorMessage of [undefined,""]) {
+      const sent=h.customMessages.length;
+      await h.commands.get("goal")!.handler("--max-rounds 4 Recoverable", h.ctx);
+      await h.emit("before_agent_start", { systemPrompt: "BASE" });
+      await h.emit("agent_end", { messages: [{ role:"assistant", stopReason:"error",errorMessage }] });
+      expect(h.customMessages).toHaveLength(sent);
+      await h.emit("agent_settled",{});
+      expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+      expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({cause:"provider",round:1});
+    }
 
     // A revived session must not silently attach a goal to an unrelated turn.
     const restored = createHarness([
@@ -273,6 +276,46 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
       expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
       expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["401 Unauthorized","auth"],["429 insufficient_quota","quota"],["429 Too many requests","rate"],
+    ["ETIMEDOUT","network"],["503 Service unavailable","provider"],["context_length_exceeded","context"]
+  ])("waits for Pi settlement on %s and keeps raw provider details out of recovery",async (message,cause)=>{
+    const h=createHarness();
+    await h.commands.get("goal")!.handler("Verify",h.ctx);
+    const failed={messages:[{role:"assistant",stopReason:"error",errorMessage:message+" private-data"}]};
+    await h.emit("agent_end",failed);
+    expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
+    expect(h.customMessages).toHaveLength(0);
+    await h.emit("agent_settled",{});
+    expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({cause,round:1});
+    expect(JSON.stringify(h.appended)).not.toContain("private-data");
+    expect(h.customMessages).toHaveLength(0);
+  });
+
+  it("does not reopen an old failure after a successful native retry or cancellation", async ()=>{
+    const h=createHarness();
+    await h.commands.get("goal")!.handler("Verify",h.ctx);
+    const failed={messages:[{role:"assistant",stopReason:"error",errorMessage:"503"}]};
+    await h.emit("agent_end",failed);
+    await h.emit("agent_end",{messages:[{role:"assistant",stopReason:"stop"}]});
+    await h.emit("agent_settled",{});
+    expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
+    expect(h.customMessages).toHaveLength(1);
+    await h.emit("agent_end",failed);
+    await h.emit("agent_settled",{aborted:true});
+    expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({cause:"interrupted"});
+  });
+
+  it("asks to check an unfinished write before resumption, even for a standalone goal",async ()=>{
+    const h=createHarness();
+    await h.commands.get("goal")!.handler("Verify",h.ctx);
+    await h.emit("tool_call",{toolName:"edit",toolCallId:"pending"});
+    await h.emit("agent_end",{messages:[{role:"assistant",stopReason:"aborted"}]});
+    expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({cause:"uncertain"});
+    await h.commands.get("goal")!.handler("resume",h.ctx);
+    expect(h.userMessages.at(-1)?.text).toContain("上次工具调用缺少结果");
   });
 
   it("keeps recovery local on dismiss and renews a capped cycle only by request", async () => {

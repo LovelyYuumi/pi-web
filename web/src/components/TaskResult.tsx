@@ -81,12 +81,15 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
   if (!accepted && !checks.length && !usage && !cache?.cacheRead && !turn.contextReuse?.bytes && !turn.fileChanges?.length && !turn.inputWaitMs && !turn.retryCount) return null;
   const latest = primaryCheck(checks);
   const title = checkLabel(latest, turn);
+  const retestedCommand = latest?.status === "reported" && !turn.fileChanges?.some(f => f.reverted)
+    ? latest.command : undefined;
   const problem = latest?.status === "failed";
   return <div class="turn-assistant-wrap task-result">
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
         <ChevronRightIcon size={13} />
-        {accepted && <span class="task-acceptance">{uiText("方案验收记录")}</span>}
+        {accepted && <span class="task-acceptance">{accepted.partial ? uiText("部分复核") : accepted.reviewed
+          ? uiText("已复核 {0} 个文件",accepted.reviewed) : uiText("方案验收记录")}</span>}
         {checks.length || turn.fileChanges?.length ? <span class={problem ? "check-failed" : ""}>{title}</span> : null}
         {usage && <span>{strategyLabel(usage.strategy)} · {usage.unknown ? uiText("费用未知") :
           usage.subscription ? uiText("订阅额度") : uiText("预估 ${0}", usage.estimatedUsd.toFixed(4))}</span>}
@@ -99,6 +102,9 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
         {accepted && <div class="task-times">
           {!!accepted.requirements && <strong>{uiText("已关联 {0} 项需求",accepted.requirements)}</strong>}
           <span>{uiText("命令成功 {0} 项 · 手动确认 {1} 项",accepted.commands,accepted.manual)}</span>
+          {!!accepted.repairs && <span>{uiText("自动修复 {0} 次",accepted.repairs)}</span>}
+          {!!accepted.outside && <span>{uiText("已确认 {0} 个计划外文件",accepted.outside)}</span>}
+          {accepted.partial && <span>{uiText("已复核 {0} 个文件",accepted.reviewed ?? 0)} · {uiText("部分改动未纳入本地复核，请查看文件差异。")}</span>}
           <span>{uiText("仅反映当时的验收结果。")}</span>
         </div>}
         {problem && latest && onRepair && <button type="button" class="ui-btn ui-btn-secondary task-repair" onClick={() =>
@@ -109,7 +115,8 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
         {checks.length > 1 && <p>{uiText("优先显示尚未解决的失败，检查记录按时间倒序排列。")}</p>}
         {latest && [latest,...checks.filter(check => check !== latest).reverse()].map((check,i) => <div class="task-check" key={i}>
           <div class="task-times">
-            <strong class={check.status === "failed" ? "check-failed" : ""}>{checkLabel(check, turn)}</strong>
+            <strong class={check.status === "failed" ? "check-failed" : ""}>{check.status === "changed" && retestedCommand === check.command
+              ? uiText("历史记录 · 已重新测试") : checkLabel(check, turn)}</strong>
             {check.recordedAt && Number.isFinite(check.recordedAt) ? <span>{new Date(check.recordedAt).toLocaleString()}</span> : null}
             {check.durationMs !== undefined && check.durationMs >= 0 && <span>{duration(check.durationMs)}</span>}
           </div>

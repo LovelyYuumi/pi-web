@@ -52,6 +52,45 @@ describe("cost-aware execution", () => {
     expect(policy.decision(policy.route({...warm,lock:modelKey(a)}))).toBe("budget");
   });
 
+  it("does not charge the write premium twice when ranking a warm prefix, but reserves the full price",()=>{
+    const policy = new ExecutionPolicy();
+    const current = {...a,cost:{...price,cacheWrite:1.6}};
+    const alternative = {...b,cost:{...price,input:.65,cacheWrite:.65}};
+    const list = [current,alternative];
+    const pool = list.map(modelKey);
+    policy.update({...policy.view(),pool,allowPaid:true,mode:"economy"},list,endpoints);
+    const cold = {...request,current,models:list,context:48000};
+    const cache = {observedAt:Date.now(),endpoint:endpoints.get(modelKey(current))!,rate:.96,read:46080};
+    const warm = policy.route({...cold,cache});
+    expect(warm.model).toBe(current);
+    expect(policy.route(cold).model).toBe(alternative);
+    expect(policy.route({...cold,cache:{...cache,rate:.25}}).model).toBe(alternative);
+    const reservation = policy.reserve(warm);
+    expect(policy.view().reservedUsd).toBeCloseTo((49002*1.6+2048)/1e6,8);
+    policy.release(reservation);
+    policy.update({...policy.view(),taskUsd:.04},list,endpoints);
+    expect(policy.route({...cold,cache}).model).toBe(alternative);
+  });
+
+  it("blocks automatic repairs on exhausted or unknown capped costs and stale reservations",()=>{
+    const policy=new ExecutionPolicy();
+    policy.update({...policy.view(),pool:[modelKey(a)],allowPaid:true,taskUsd:1},models,endpoints);
+    const route=policy.route(request);
+    const task=policy.reserve(route);
+    expect(policy.repairStopReason(task)).toBeUndefined();
+    policy.record(task,{input:1000000});
+    expect(policy.repairStopReason(task)).toBe("budget");
+    policy.release(task);
+    expect(policy.repairStopReason(task)).toBe("authorization");
+    const unknown=policy.reserve(route);
+    policy.record(unknown,{});
+    expect(policy.repairStopReason(unknown)).toBe("unknown");
+    policy.update({...policy.view(),pool:[]},models,endpoints);
+    expect(policy.repairStopReason(unknown)).toBe("authorization");
+    expect(policy.repairStopReason()).toBeUndefined();
+    policy.release(unknown);
+  });
+
   it("subtracts the write premium and never applies the comparison to the spend ledger", () => {
     const policy = new ExecutionPolicy();
     const priced = {...a,cost:{...price,cacheWrite:1.5}};

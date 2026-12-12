@@ -37,11 +37,16 @@ try {
     thinkingBlocks:[],toolCalls:[],summaryLabel:"",liveStatusText:"",
     stats:{toolCallCount:0,toolErrorCount:0,thinkingBlockCount:0}
   }));
-  runtime.getSnapshot = () => ({...original(),turns});
+  const busy = process.env.PI_STUDIO_BUSY_HISTORY === "1";
+  if (busy) {
+    Object.defineProperty(runtime,"isBusy",{configurable:true,get:()=>true});
+    turns.at(-1).status="running";
+  }
+  runtime.getSnapshot = () => ({...original(),turns,isStreaming:busy});
   daemon.runtimes.openProjectDefaultSession = async () => runtime;
   for (let trial=0;trial<5;trial++) {
     const page=await context.newPage();
-    if (!trial) await page.addInitScript(() => {
+    if (busy || !trial) await page.addInitScript(() => {
       window.historyFrames=[];
       window.WebSocket=class extends WebSocket {
         constructor(...args) {
@@ -68,7 +73,9 @@ try {
     const historyMs=Math.round(performance.now()-start);
     const httpBytes=await page.evaluate(()=>performance.getEntriesByType("resource").find(r=>r.name.endsWith("/open"))?.decodedBodySize);
     const deferred=await page.locator("[data-deferred-turn]").count();
-    console.log(JSON.stringify({trial,httpBytes,firstInputMs,historyMs,deferred}));
+    const frame = busy ? await page.evaluate(()=>Math.max(0,...window.historyFrames)) : undefined;
+    console.log(JSON.stringify({trial,httpBytes,firstInputMs,historyMs,deferred,frame}));
+    if (busy && !process.argv[2]) assert.ok(frame<100000);
     assert.ok(deferred>900);
     assert.ok(httpBytes>0);
     if (!process.argv[2]) {
@@ -80,7 +87,7 @@ try {
     await page.locator(".conv-rail-tick").nth(500).evaluate(el=>el.click());
     await page.locator('[data-turn-id="history-500"]:not([data-deferred-turn])').waitFor();
     assert.ok((await page.locator('[data-turn-id="history-500"]').innerText()).includes("History 500"));
-    if (trial===0) {
+    if (!busy && trial===0) {
       for (const changed of [false,true]) {
         if (changed) {
           const previous = original();
@@ -119,9 +126,27 @@ try {
   }
   // Force both a failed fetch and a newer live revision while history is
   // pending. Neither case may strand the preview or replace a newer answer.
-  if (!process.argv[2]) for (const mode of ["offline","stale"]) {
+  if (busy) delete runtime.isBusy;
+  if (!process.argv[2] && !busy) {
+    const page = await context.newPage();
+    const {handoffCode}=daemon.auth.mintHandoff(projectId);
+    const snapshot = {...original(),turns:turns.slice(0,60).map((t,i)=>({...t,
+      assistantText:("中😊\n\"\\ "+i).repeat(2400)}))};
+    runtime.getSnapshot=()=>snapshot;
+    await page.goto(origin+"/#code="+handoffCode);
+    const body=await page.evaluate(async key=>{
+      const response=await fetch("/api/sessions/"+encodeURIComponent(key)+"/snapshot");
+      if (response.headers.get("cache-control")!=="no-store") throw new Error("snapshot is cacheable");
+      return response.json();
+    },snapshot.sessionKey);
+    assert.deepEqual(body.snapshot,JSON.parse(JSON.stringify(snapshot)));
+    await page.close();
+    console.log("PASS exact Unicode snapshot and cache headers");
+  }
+  if (!process.argv[2] && !busy) for (const mode of ["offline","stale","stream"]) {
     const page=await context.newPage();
     page.setDefaultTimeout(12000);
+    if (mode==="stream") Object.defineProperty(runtime,"isBusy",{configurable:true,get:()=>true});
     const small=turns.slice(-60).map(t=>({...t,assistantText:"before"}));
     const base=original();
     let snapshot={...base,turns:small};
@@ -129,6 +154,8 @@ try {
     let release;
     const gate=new Promise(resolve=>{release=resolve});
     let requested=false;
+    const frames=[];
+    page.on("websocket",ws=>ws.on("framereceived",({payload})=>frames.push(payload.length)));
     await page.route(url=>url.pathname.endsWith("/snapshot"),async route=>{
       requested=true;
       const earlier=snapshot;
@@ -146,11 +173,20 @@ try {
     assert.ok(requested);
     const end={...small.at(-1),assistantText:"after"};
     snapshot={...snapshot,seq:base.seq+1,turns:[...small.slice(0,-1),end]};
-    runtime.emit("broadcast",{type:"turn_upsert",turn:end,sessionKey:base.sessionKey,seq:snapshot.seq,
+    if (mode==="stream") {
+      snapshot.turns.at(-1).assistantText="beforeafter";
+      runtime.emit("broadcast",{type:"turn_delta",sessionKey:base.sessionKey,seq:snapshot.seq,
+        turnId:end.id,field:"assistantText",delta:"after"});
+    } else runtime.emit("broadcast",{type:"turn_upsert",turn:end,sessionKey:base.sessionKey,seq:snapshot.seq,
       statusLabel:base.statusLabel,isStreaming:false,isCompacting:false,isRetrying:false});
     await page.locator('[data-turn-id="history-999"]').getByText("after").first().waitFor();
     release();
     await page.locator('[data-turn-id="history-940"]').waitFor({state:"attached"});
+    if (mode==="stream") {
+      assert.equal(await page.locator('[data-turn-id="history-999"]').getByText("beforeafter",{exact:true}).count(),1);
+      assert.ok(Math.max(...frames)<8000,"ordered deltas should not force a full WS resync");
+      delete runtime.isBusy;
+    }
     assert.equal(await page.locator(".history-loading").count(),0);
     assert.equal(await page.locator("[data-turn-id]").count(),60);
     assert.ok((await page.locator('[data-turn-id="history-999"]').innerText()).includes("after"));

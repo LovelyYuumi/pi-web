@@ -46,24 +46,33 @@ function readLines(read) {
 }
 
 // Match by absolute line number, never by searching for a repeated code fragment.
-function overlapReference(previous, current) {
-  const oldLines = readLines(previous);
+function overlapReference(anchors, current) {
   const lines = readLines(current);
-  if (!oldLines || !lines) return;
-  const start = Math.max(current.offset,previous.offset);
-  const end = Math.min(current.offset + lines.length, previous.offset + oldLines.length);
-  if (end - start < 8) return;
-  let chars = 0;
-  for (let line=start; line<end; line++) {
-    const next = lines[line-current.offset];
-    if (next !== oldLines[line-previous.offset]) return;
-    chars += next.length;
+  if (!lines) return;
+  const matches = [];
+  for (const previous of anchors) {
+    const oldLines = readLines(previous);
+    if (!oldLines) return;
+    const start = Math.max(current.offset,previous.offset);
+    const end = Math.min(current.offset + lines.length, previous.offset + oldLines.length);
+    let chars = 0;
+    for (let line=start; line<end; line++) {
+      const next = lines[line-current.offset];
+      if (next !== oldLines[line-previous.offset]) return;
+      chars += next.length;
+    }
+    if (end-start < 8 || chars < 1024) continue;
+    const note = "[Pi Studio: lines " + start + "-" + (end-1) +
+      " match the earlier read of this path at offset " + previous.offset +
+      ", limit " + previous.limit + ". Only these lines are omitted.]";
+    matches.push({start,end,note});
   }
-  if (chars < 1024) return;
-  const note = "[Pi Studio: lines " + start + "-" + (end-1) +
-    " match the earlier read of this path at offset " + previous.offset +
-    ", limit " + previous.limit + ". Only these lines are omitted.]";
-  lines.splice(start-current.offset,end-start,note);
+  if (!matches.length) return;
+  // Validate all intersections before replacing any text. Working backwards
+  // preserves the source offsets even when the read spans several windows.
+  for (const {start,end,note} of matches.sort((a,b)=>b.start-a.start)) {
+    lines.splice(start-current.offset,end-start,note);
+  }
   return lines.join("\n") + current.continuation;
 }
 
@@ -91,10 +100,11 @@ function readReference(files, call, message, raw) {
   const continuation = /\n\n\[\d+ more lines? in file\. Use offset=\d+ to continue\.\]$/.exec(raw)?.[0] ?? "";
   if (!continuation && /Use offset=|more lines in file/i.test(raw)) return;
   const current = {raw,offset,limit,continuation};
-  const previous = anchors.find(item => !disjoint(item,current));
+  const overlaps = anchors.filter(item => !disjoint(item,current));
+  const previous = overlaps[0];
   const retained = anchors.filter(item => disjoint(item,current)).slice(0,3);
   if (previous && (previous.offset !== offset || previous.limit !== limit)) {
-    const text = overlapReference(previous,current);
+    const text = overlapReference(overlaps,current);
     // A partial projection cannot serve as the source for another reference.
     if (text) {
       if (retained.length) files.set(path,retained);

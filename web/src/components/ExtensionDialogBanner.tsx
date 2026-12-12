@@ -5,35 +5,46 @@ import { AskQuestionDialog } from "./AskQuestionDialog";
 
 interface ExtensionDialogBannerProps {
   dialogs: ExtensionDialogRequest[];
+  onReviewChanges?: (path:string) => void;
   onRespond: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
 }
 
-function GoalReview({items,busy,respond}:{
+function GoalReview({items,busy,respond,onReviewChanges}:{
+  onReviewChanges?: () => void;
   items:string[]; busy:boolean; respond:(confirmed:boolean)=>void
 }) {
   const [checked,setChecked] = useState<number[]>([]);
+  const single = items.length === 1;
+  const describe = (item:string) => {
+    const split = item.indexOf(" · ");
+    if (split < 0) return serverText(item);
+    const label = item.slice(0,split).split("、").map(flag=>serverText(flag)).join(" · ");
+    return label + " · " + item.slice(split+3);
+  };
   return <section class="ext-dialog-banner goal-review" role="group" aria-labelledby="goal-review-title">
     <div class="ext-dialog-head">
       <span id="goal-review-title">{uiText("交付前核对")}</span>
-      <span class="num">{checked.length} / {items.length}</span>
+      {onReviewChanges && <button type="button" class="btn-ghost-sm review-changes-link"
+        onClick={onReviewChanges}>{uiText("查看变更")}</button>}
+      {!single && <span class="num">{checked.length} / {items.length}</span>}
     </div>
     <div class="goal-review-items">
-      {items.map((item,i) => <label key={i}>
+      {single ? <div class="goal-review-single">{describe(items[0])}</div> : items.map((item,i) => <label key={i}>
         <input type="checkbox" checked={checked.includes(i)} disabled={busy}
           onChange={e => setChecked(e.currentTarget.checked ? [...checked,i] : checked.filter(n=>n!==i))}/>
-        <span>{item}</span>
+        <span>{describe(item)}</span>
       </label>)}
     </div>
     <div class="ext-dialog-actions">
       <button type="button" class="btn-secondary" disabled={busy}
         onClick={()=>respond(false)}>{uiText("暂不通过")}</button>
-      <button type="button" class="btn-primary" disabled={busy || checked.length!==items.length}
-        onClick={()=>respond(true)}>{uiText("确认验收")}</button>
+      <button type="button" class="btn-primary" disabled={busy || (!single && checked.length!==items.length)}
+        onClick={()=>respond(true)}>{uiText(single ? "已核对，通过" : "确认验收")}</button>
     </div>
   </section>;
 }
 
-export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBannerProps) {
+export function ExtensionDialogBanner({ dialogs, onRespond, onReviewChanges }: ExtensionDialogBannerProps) {
   const active = dialogs[0];
   const [textVal, setTextVal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,7 +95,9 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
   };
 
   if (active.method === "confirm" && active.goalReview?.length) {
-    return <GoalReview key={active.id} items={active.goalReview} busy={busy}
+    const path = active.goalReviewPath;
+    const review = path && onReviewChanges ? () => onReviewChanges(path) : undefined;
+    return <GoalReview onReviewChanges={review} key={active.id} items={active.goalReview} busy={busy}
       respond={confirmed => void submit({confirmed})}/>;
   }
   return (

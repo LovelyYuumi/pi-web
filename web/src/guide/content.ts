@@ -377,7 +377,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "先只读规划，审批后再改动",
           summary: "自动进入只读探索模式：AI 可以读代码、搜符号，但不能修改文件或跑破坏性命令，直到你点批准。",
           example: "/plan 给登录接口加上限流与审计日志，先列出改动文件和风险点",
-          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。选择「转入 /goal 执行」后会检查命令记录和计划文件状态，文件变化需复验。手动项请逐项核对，选「暂不通过」会暂停目标。展开任务明细可查看当时的方案验收记录。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
+          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。选择「转入 /goal 执行」后会检查命令记录和计划文件状态，文件变化需复验。系统会在本地复核已记录的直接编辑，发现问题后限制修复次数并要求复验。有记录的改动可点「查看变更」。项目外等未覆盖的改动请自行核对。单项可直接确认，多项请逐项核对，选「暂不通过」会暂停目标。部分复核时请自行检查遗漏的改动。展开任务明细可查看当时的方案验收记录。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
         },
         {
           cmd: "/grill-me",
@@ -396,7 +396,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/team",
           title: "多 Agent 并行协同与智能超时保护",
-          summary: "把复杂任务分给研究、实现和审查角色。独立任务可并行，声明了前置任务的工作会等它们全部完成。上游失败或取消时，跳过依赖它的任务。默认总时限 25 分钟，连续 5 分钟无活动会中止。",
+          summary: "把复杂任务分给研究、实现和审查角色。独立任务可并行，声明了前置任务的工作会等它们全部完成。并行名额有限时优先启动依赖链较长的前置任务。上游失败或取消时，跳过依赖它的任务。默认总时限 25 分钟，连续 5 分钟无活动会中止。",
           example: "/team 分别从前后端与测试三个角度审查并修复本次改动",
           outcome: "对话内按批次展示可折叠协同面板、明确拆分完成/失败状态与结论摘要，点开任意卡片即可在工作台实时查看完整输出流。"
         },
@@ -405,7 +405,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "多轮自主推进与验收",
           summary: "适合需要反复编译、测试、修错直到全绿的长任务，支持设定最大轮次与明确验收条件。",
           example: "/goal --max-rounds 6 修复所有 Vitest 失败用例并保证 typecheck 零警告",
-          outcome: "目标暂停后，展开输入框上方的提示查看原因。确认后点「继续目标」或输入 /goal resume，恢复后要重新验证。验证命令即使正常退出，报告中明确失败、未发现测试或输出被标记为截断时，也不会计入命令成功。轮次用尽时可明确授权下一组。点「搁置」或输入 /goal dismiss 保留历史并关闭提醒。"
+          outcome: "Pi 会按现有配置重试。目标暂停后，展开输入框上方的提示查看可能原因、已有进度和下一步。操作结果不明时先检查文件和外部状态，避免重复执行。确认后点「继续目标」或输入 /goal resume，恢复后要重新验证。验证命令即使正常退出，报告中明确失败、未发现测试或输出被标记为截断时，也不会计入命令成功。轮次用尽时可明确授权下一组。点「搁置」或输入 /goal dismiss 保留历史并关闭提醒。"
         },
         {
           cmd: "/generate-image",
@@ -451,7 +451,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "首次打开长会话时先显示最近六轮，再自动补齐历史。侧栏可筛选等你回复、未读异常或完成未读。设置中的「本地服务与通知」可开启等待五分钟提醒，也可运行环境自检，分别检查 Pi、模型目录、主目录权限和可选插件。点击项目会话右上角的「会话摘要」查看最近一轮测试、变更、产物和子任务。长会话重连时，若历史版本未变，会复用当前标签页已加载的记录。项目页列出当前目录的常见文件与候选命令，添加到草稿后可编辑，不自动执行。用量页可对照测试报告、耗时、估算费用和换模型前后的缓存命中率。文档与图片打开当前文件，点轮次跳回记录。指定可信的本地站点和宽度后，点「检查首屏并截图」查看隔离浏览器中的深浅首屏、横向溢出及疑似遮挡。受限资源可能影响显示。反馈和验收清单只追加草稿。看到写入重叠时请核对同批子任务的差异。交付前检查冲突和未提交文件。切到「时间线」后输入问题、文件名或 #3 定位轮次。侧栏和工作台支持拖拽调宽，双击分隔条恢复默认。切换窗口宽度时保留当前会话，小窗口会为对话留出空间。向上翻阅时，底部的消息会逐渐淡出。点击「回到最新」可完整查看最后一条回复。对话导航可用上下键、Home 和 End 选择，按 Enter 跳转。首次对话后自动生成简洁标题，左下角统一主题切换器提供 2 套标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃，智能明暗配对及动态 Favicon）；中间流式对话支持 `/` 命令、`@` 文件、多选 `$` 技能自由叠加与动态能量推理滑块，外部网址直接在新标签页打开并附带可选「工作台阅读器」图标；右侧统一单行工作台支持同屏分栏预览、可折叠目录树、IDEA 级分支对比、可视化 Git 提交日志与交互终端。点击下方任意主题胶囊可实时预览换肤效果。",
+      galleryCaption: "首次打开长会话时先显示最近六轮，再自动补齐历史。生成中的回复也能在加载时继续显示。侧栏可筛选等你回复、未读异常或完成未读。设置中的「本地服务与通知」可开启等待五分钟提醒，也可运行环境自检，分别检查 Pi、模型目录、主目录权限和可选插件。点击项目会话右上角的「会话摘要」查看最近一轮测试、变更、产物和子任务。长会话重连时，若历史版本未变，会复用当前标签页已加载的记录。项目页列出当前目录的常见文件与候选命令，添加到草稿后可编辑，不自动执行。用量页可对照测试报告、耗时、估算费用和换模型前后的缓存命中率。文档与图片打开当前文件，点轮次跳回记录。指定可信的本地站点和宽度后，点「检查首屏并截图」查看隔离浏览器中的深浅首屏、横向溢出及疑似遮挡。受限资源可能影响显示。反馈和验收清单只追加草稿。看到写入重叠时请核对同批子任务的差异。交付前检查冲突和未提交文件。切到「时间线」后输入问题、文件名或 #3 定位轮次。侧栏和工作台支持拖拽调宽，双击分隔条恢复默认。切换窗口宽度时保留当前会话，小窗口会为对话留出空间。向上翻阅时，底部的消息会逐渐淡出。点击「回到最新」可完整查看最后一条回复。对话导航可用上下键、Home 和 End 选择，按 Enter 跳转。首次对话后自动生成简洁标题，左下角统一主题切换器提供 2 套标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃，智能明暗配对及动态 Favicon）；中间流式对话支持 `/` 命令、`@` 文件、多选 `$` 技能自由叠加与动态能量推理滑块，外部网址直接在新标签页打开并附带可选「工作台阅读器」图标；右侧统一单行工作台支持同屏分栏预览、可折叠目录树、IDEA 级分支对比、可视化 Git 提交日志与交互终端。点击下方任意主题胶囊可实时预览换肤效果。",
       zoomHint: "点击查看大图"
     },
     controls: {
@@ -502,7 +502,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "纯本地模型用量与订阅每日消耗看板",
-        summary: "顶栏可按模型查看用量和订阅曲线。默认从首条消息本地提取标题。模型池留空时手动选模。勾选模型后可选智能均衡、省钱或极速，手动选择会锁定当前会话。无需填价，未知费用使用前按任务确认。预算按预估检查，并非硬上限。连续任务参考最近的缓存读取，换模型按冷启动比较，预算不依赖缓存优惠。缓存命中率按输入量加权，缓存净价差计入写入成本。执行策略默认开启「精简重复工具日志」，模型看到重复行和次数，原始工具记录仍可查看。需要逐行核对时可以关闭。「复用相同文件内容」默认开启，每次都实际读取文件。交错查看同一文件的不同区段时，可引用当前上下文内最近四个互不重叠的完整区段。同一文件的两次读取范围有重叠时，只有重叠部分逐行完全一致才会引用已有长文本，其余正文和续读提示保留。任务明细按请求累计引用次数和少传的文本字节，并提示系统指令、工具或模型变化。在「用量与额度」展开连续调用的缓存命中率，比较 5 分钟内沿用模型和切换后的记录。子任务在同一会话共享并发上限，省钱调度为 2，其他情况为 4。目标模式遇到两种工具失败交替重复三次时暂停。极速参考近期模型响应时间。任务明细在有记录时展示首次输出、模型、工具及确认和重试等待，各项可能重叠。在测试明细查看已记录的退出码和 Git 提交，有记录时可核对当前版本。复测和继续修复仅追加草稿。",
+        summary: "顶栏可按模型查看用量和订阅曲线。默认从首条消息本地提取标题。模型池留空时手动选模。勾选模型后可选智能均衡、省钱或极速，手动选择会锁定当前会话。无需填价，未知费用使用前按任务确认。预算按预估检查，并非硬上限。连续任务参考最近的缓存读取和写入单价，换模型按冷启动比较，预算不依赖缓存优惠。缓存命中率按输入量加权，缓存净价差计入写入成本。执行策略默认开启「精简重复工具日志」，模型看到重复行和次数，原始工具记录仍可查看。需要逐行核对时可以关闭。「复用相同文件内容」默认开启，每次都实际读取文件。交错查看同一文件的不同区段时，可引用当前上下文内最近四个互不重叠的完整区段。新读取范围横跨多个已有区段时，只有重叠部分逐行完全一致才会引用已有长文本，其余正文和续读提示保留。任务明细按请求累计引用次数和少传的文本字节，并提示系统指令、工具或模型变化。在「用量与额度」展开连续调用的缓存命中率，比较 5 分钟内沿用模型和切换后的记录。子任务在同一会话共享并发上限，省钱调度为 2，其他情况为 4。目标模式遇到两种工具失败交替重复三次时暂停。极速参考近期模型响应时间。任务明细在有记录时展示首次输出、模型、工具及确认和重试等待，各项可能重叠。在测试明细查看已记录的退出码和 Git 提交，有记录时可核对当前版本。复测和继续修复仅追加草稿。",
         previewBadge: "可视化示意",
         metrics: [
           { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
@@ -754,7 +754,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Read-only planning before edits",
           summary: "Switches tools to read-only so the AI maps files and trade-offs without touching disk until you approve.",
           example: "/plan Add rate limiting and audit logging to login; list touched files and risks first",
-          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve into /goal to validate command results and planned file metadata. Recheck after changes. Confirm manual items together or pause for changes. Expand task details for the historical record. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
+          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve into /goal to validate command results and planned file metadata. Recheck after changes. Recorded edits are reviewed locally. Retries are limited and need fresh checks. Open the diff for recorded changes. Check external or untracked edits separately. Confirm one item directly, tick multiple items individually, or pause. Check uncovered edits when the review is partial. Expand task details for the historical record. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
         },
         {
           cmd: "/grill-me",
@@ -773,7 +773,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/team",
           title: "Parallel subagents with smart timeout guard",
-          summary: "Independent tasks can run in parallel. Tasks with declared prerequisites wait for them all to finish successfully. A failed or cancelled prerequisite skips dependent work. The default limit is 25 minutes with a 5-minute inactivity timeout.",
+          summary: "Independent tasks can run in parallel. Tasks with declared prerequisites wait for them all to finish successfully. When capacity is limited, longer chains get priority. A failed or cancelled prerequisite skips dependent work. The default limit is 25 minutes with a 5-minute inactivity timeout.",
           example: "/team Audit frontend, backend, and tests for the current branch in parallel",
           outcome: "Displays a collapsible, batch-grouped swarm panel with clear status counts, concluding summaries, and full live inspection in the Workbench."
         },
@@ -782,7 +782,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Autonomous multi-round delivery",
           summary: "Iterates through edit, build, and test cycles until acceptance criteria pass, bounded by max rounds.",
           example: "/goal --max-rounds 6 Fix every failing Vitest case and keep typecheck clean",
-          outcome: "Expand the paused goal above the composer. Use Resume goal or /goal resume to continue with fresh checks. A successful exit does not count if the report indicates failure, no tests, or flagged truncation. At the limit, explicitly allow another bounded cycle. Dismiss or /goal dismiss keeps the history and closes the reminder."
+          outcome: "Pi follows your retry settings. Expand the pause summary above the composer for the likely cause, saved progress and next step. Check uncertain actions before resuming to avoid duplicate work. Use Resume goal or /goal resume to continue with fresh checks. A successful exit does not count if the report indicates failure, no tests, or flagged truncation. At the limit, explicitly allow another bounded cycle. Dismiss or /goal dismiss keeps the history and closes the reminder."
         },
         {
           cmd: "/generate-image",
@@ -828,7 +828,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Long chats open with the latest six turns while earlier history loads. Filter waiting chats, unread errors or unread completions. In Local service and notifications, enable optional five-minute reminders or check Pi, the model catalog, folder permissions and the optional plugin. Open Session summary to see recent checks, changes, outputs and subtasks. Reconnecting to a long chat reuses the loaded transcript when the revision is unchanged. Project lists common files and commands for the working directory and adds hints to a draft without running them. Usage compares historical tests, timing, cost estimates and cache hits after model changes. Open current files or use the turn number to return to their history. Specify a trusted local origin and widths to check light and dark viewports in an isolated browser. Inspect screenshots, overflow and possible obstructions. Blocked resources can affect rendering. Feedback and checklists append to the draft. Review shared write targets, conflicts and uncommitted files before delivery. In Timeline, search for a prompt, filename or #3 to jump to a turn. Resizing the window keeps the active conversation. Resize the sidebar and workbench with their dividers. Double-click to reset. When reading earlier messages, select Back to latest to see the last reply in full. Use Up, Down, Home or End to navigate a conversation, then Enter to jump. Enjoy automatic first-turn titles and the bottom-left Theme Switcher (2 standard palettes + 4 optical FX themes: Obsidian Prism, Solar Forge, Aurora Frost, and light-mode Sakura Glass with smart light/dark pairing & reactive Favicon); streaming chat in the center with `/` commands, `@` files, multi-select `$` skills, kinetic reasoning slider, and direct browser links with an optional Workbench Reader trigger; unified workbench on the right with split preview, IDEA-grade Branch Diff & Git Log, and terminal. Click any theme pill below to preview live.",
+      galleryCaption: "Long chats open with the latest six turns while older history loads, even during streaming. Filter waiting chats, unread errors or unread completions. In Local service and notifications, enable optional five-minute reminders or check Pi, the model catalog, folder permissions and the optional plugin. Open Session summary to see recent checks, changes, outputs and subtasks. Reconnecting to a long chat reuses the loaded transcript when the revision is unchanged. Project lists common files and commands for the working directory and adds hints to a draft without running them. Usage compares historical tests, timing, cost estimates and cache hits after model changes. Open current files or use the turn number to return to their history. Specify a trusted local origin and widths to check light and dark viewports in an isolated browser. Inspect screenshots, overflow and possible obstructions. Blocked resources can affect rendering. Feedback and checklists append to the draft. Review shared write targets, conflicts and uncommitted files before delivery. In Timeline, search for a prompt, filename or #3 to jump to a turn. Resizing the window keeps the active conversation. Resize the sidebar and workbench with their dividers. Double-click to reset. When reading earlier messages, select Back to latest to see the last reply in full. Use Up, Down, Home or End to navigate a conversation, then Enter to jump. Enjoy automatic first-turn titles and the bottom-left Theme Switcher (2 standard palettes + 4 optical FX themes: Obsidian Prism, Solar Forge, Aurora Frost, and light-mode Sakura Glass with smart light/dark pairing & reactive Favicon); streaming chat in the center with `/` commands, `@` files, multi-select `$` skills, kinetic reasoning slider, and direct browser links with an optional Workbench Reader trigger; unified workbench on the right with split preview, IDEA-grade Branch Diff & Git Log, and terminal. Click any theme pill below to preview live.",
       zoomHint: "Click to zoom"
     },
     controls: {
@@ -879,7 +879,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "Private Local Usage & Quota Burn Analytics",
-        summary: "Open Quota for model usage and subscription trends. Titles use the first message locally by default. An empty pool keeps manual selection. Approve models for Balanced, Economy or Speed. Picking a model manually locks it for this chat. No price entry is required. Unknown costs need one confirmation per task. Budgets use estimates and cannot guarantee a hard cap. Routing considers recent cache reads and assumes a cold cache after a switch. Budget reservations exclude discounts. Cache hits are weighted by input tokens. Savings estimates include cache writes. Execution strategy folds long runs of repeated log lines by default. Original tool records remain available. Turn this off for exact line references. By default, long overlapping reads of the same file reference earlier lines only if the entire overlap matches. New text and continuation offsets remain visible. Every read still runs. Up to four disjoint complete ranges per file can be referenced within the current request. Task details show reference counts and text bytes removed across requests and changes to instructions, tools or models. Expand consecutive cache hits in Usage to compare calls within five minutes with and without switching models. Batches in a chat share four slots, or two under Economy routing. Goal mode pauses after three cycles of alternating identical tool failures. Speed uses recent model response times. Task details show available timings for first output, model calls, tools, input and retries. Timings can overlap. View reported exit codes and compare recorded Git revisions with the current workspace when available. Retest and repair requests append to the draft.",
+        summary: "Open Quota for model usage and subscription trends. Titles use the first message locally by default. An empty pool keeps manual selection. Approve models for Balanced, Economy or Speed. Picking a model manually locks it for this chat. No price entry is required. Unknown costs need one confirmation per task. Budgets use estimates and cannot guarantee a hard cap. Routing considers recent cache reads and cache write prices and assumes a cold cache after a switch. Budget reservations exclude discounts. Cache hits are weighted by input tokens. Savings estimates include cache writes. Execution strategy folds long runs of repeated log lines by default. Original tool records remain available. Turn this off for exact line references. By default, long reads spanning multiple earlier ranges can reference matching lines only if the entire overlap matches. New text and continuation offsets remain visible. Every read still runs. Up to four disjoint complete ranges per file can be referenced within the current request. Task details show reference counts and text bytes removed across requests and changes to instructions, tools or models. Expand consecutive cache hits in Usage to compare calls within five minutes with and without switching models. Batches in a chat share four slots, or two under Economy routing. Goal mode pauses after three cycles of alternating identical tool failures. Speed uses recent model response times. Task details show available timings for first output, model calls, tools, input and retries. Timings can overlap. View reported exit codes and compare recorded Git revisions with the current workspace when available. Retest and repair requests append to the draft.",
         previewBadge: "Visual preview",
         metrics: [
           { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },

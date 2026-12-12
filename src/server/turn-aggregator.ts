@@ -427,6 +427,23 @@ export class TurnAggregator {
     return this.turns.at(-1)?.status;
   }
 
+  // Find the newest matching calls on this branch without cloning a long transcript.
+  goalMutationTurns(callIds: string[]) {
+    const calls = new Set(callIds);
+    const turns: {id:string; paths:(string | undefined)[]}[] = [];
+    for (let i=this.turns.length-1;i>=0 && calls.size;i--) {
+      const turn=this.turns[i];
+      const paths = [];
+      for (const tool of turn.toolCalls) {
+        if ((tool.toolName==="write" || tool.toolName==="edit") && calls.delete(tool.toolCallId)) {
+          paths.push(tool.fileChange?.groupPath ?? tool.filePath);
+        }
+      }
+      if (paths.length) turns.push({id:turn.id,paths});
+    }
+    return {turns:turns.reverse(), incomplete:calls.size>0};
+  }
+
   getTurns(): Turn[] {
     return this.turns.map((t) => ({
       ...t,
@@ -970,6 +987,9 @@ export class TurnAggregator {
       if (receipt && [receipt.commands,receipt.manual,receipt.requirements].every(n => Number.isSafeInteger(n) && n >= 0) &&
           receipt.commands + receipt.manual > 0) {
         tc.goalAcceptance = {commands:receipt.commands,manual:receipt.manual,requirements:receipt.requirements};
+        if ([receipt.reviewed,receipt.outside,receipt.repairs].every(n => typeof n==="number" && Number.isSafeInteger(n) && n>=0)) {
+          Object.assign(tc.goalAcceptance,{reviewed:receipt.reviewed,outside:receipt.outside,repairs:receipt.repairs,partial:receipt.partial===true});
+        }
       }
     }
     if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {

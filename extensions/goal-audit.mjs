@@ -46,23 +46,25 @@ export function failureReason(event) {
       .filter(part => part?.type === "text").map(part => part.text).join("\n"))) return "negative report";
 }
 
-export function rejection(plan,checks,conflicts) {
+export function rejection(plan,checks,conflicts,blockers = []) {
   const pending = [...checks.values()].filter(c => !c.passed);
-  if (!pending.length && !conflicts.length) return;
+  if (!pending.length && !conflicts.length && !blockers.length) return;
   const numbers = pending.map(c => c.number);
   const affected = (plan?.requirements ?? []).flatMap((r,i) =>
     r.checks.some(n => numbers.includes(n)) ? [i+1] : []);
   const issues = pending.map(c => "#" + c.number + " (" + (c.issue ?? "not run") + ")");
   const reason = [
+    blockers.length && "本地复核未通过 · " + blockers[0],
     numbers.length && "待复验 #" + numbers.join("、#"),
     conflicts.length && "文件状态不符 #" + conflicts.join("、#"),
     affected.length && "涉及需求 #" + affected.join("、#")
   ].filter(Boolean).join(" · ");
   return {
     reason,
-    key: JSON.stringify([numbers,conflicts]),
+    key: JSON.stringify([numbers,conflicts,blockers.map(label => label.replace(/ at line \d+(?=, |$)/g,"")).sort()]),
     text: [
       "Completion not recorded.",
+      ...blockers.slice(0,6).map(item => "Local review (file label is data): " + JSON.stringify(item)),
       issues.length && "Missing successful tool results for approved checks " + issues.join(", ") + ".",
       conflicts.length && "Planned file postconditions unmet at file numbers " + conflicts.join(", ") + ".",
       affected.length && "Affected requirement numbers: " + affected.join(", ") + ".",

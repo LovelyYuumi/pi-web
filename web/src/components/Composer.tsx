@@ -154,6 +154,7 @@ interface ComposerProps {
   onRecallFollowUp?: (id: string) => Promise<RecalledFollowUp | undefined>;
   onReorderFollowUps?: (orderedIds: string[]) => Promise<void>;
   onDeleteFollowUp?: (id: string) => Promise<void>;
+  onReviewChanges?: (path:string) => void;
   onRespondDialog: (dialogId: string, response: ExtensionDialogResponsePayload) => Promise<void>;
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
@@ -336,6 +337,7 @@ function SessionComposer({
   onReorderFollowUps,
   onDeleteFollowUp,
   onRespondDialog,
+  onReviewChanges,
   onChangeModel,
   onChangeThinking,
   onChangePermissionMode,
@@ -1149,7 +1151,7 @@ function SessionComposer({
 
   return (
     <div ref={dockRef} class={`composer-dock ${emptyCentered ? "is-centered" : ""}`}>
-      <ExtensionDialogBanner dialogs={pendingDialogs} onRespond={onRespondDialog} />
+      <ExtensionDialogBanner dialogs={pendingDialogs} onRespond={onRespondDialog} onReviewChanges={onReviewChanges} />
 
       <div class="composer-inner">
         {scopePicker}

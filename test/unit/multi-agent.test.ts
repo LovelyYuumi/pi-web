@@ -166,6 +166,24 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
     expect(starts).toBe(1);
   });
 
+  it("starts the long dependency chain in the first wave without renumbering the results",async ()=>{
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"pi-priority-"));
+    cleanups.push(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+    const starts:string[]=[];
+    const mgr=new SubagentManager({rpcFactory:opts=>new FakeSubagentRpc(opts) as any});
+    const tasks = ["a","b","c","d","e","root","middle","end"].map((task,i)=>({
+      task,role:"researcher",...(i>=6 ? {dependsOn:[i]} : {})
+    }));
+    const {runs}=await mgr.dispatchBatch({sessionKey:"priority",cwd:tmp,agentDir:tmp,piBin:"fake-pi",tasks,
+      onUpdate:r=>{if(r.status==="running" && !starts.includes(r.task)) starts.push(r.task);}});
+    expect(starts.slice(0,4)).toEqual(["root","a","b","c"]);
+    expect(starts[4]).toBe("middle");
+    expect(starts.indexOf("end")).toBeGreaterThan(starts.indexOf("middle"));
+    expect(runs.map(r=>r.summary.task)).toEqual(tasks.map(t=>t.task));
+    expect(runs.every(r=>r.summary.status==="completed")).toBe(true);
+    expect(runs[7].summary.dependsOn).toEqual([7]);
+  });
+
   it("cancels a blocked chain without launching dependent processes",async () => {
     const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pi-cancel-deps-"));
     cleanups.push(()=>fs.rmSync(tmp,{recursive:true,force:true}));

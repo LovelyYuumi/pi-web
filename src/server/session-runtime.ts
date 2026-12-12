@@ -652,6 +652,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       extraEnv: {
         PI_STUDIO_CODEX_FAST_FILE: this.fastFile,
         PI_STUDIO_ASK_QUESTION: "1",
+        PI_STUDIO_GOAL_REVIEW: "1",
         PI_STUDIO_SUBAGENT: "1",
         PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
         PI_STUDIO_PROJECT_ID: this.projectId,
@@ -1972,6 +1973,28 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
+  private goalReviewReply(raw:string) {
+    const status = this.extensionStatuses[GOAL_STATUS_KEY];
+    if (!status || raw.length > 96*1024) throw new Error("Invalid review request");
+    const goal = JSON.parse(status);
+    const request = JSON.parse(raw);
+    if (!goal.active || !goal.planRevision || request.revision !== goal.planRevision ||
+        request.startedAt !== goal.startedAt) throw new Error("Stale review request");
+    const policy = this.options.execution;
+    if (request.action === "repair") {
+      return {stop:policy?.repairStopReason(this.allocation),
+        limit:policy?.enabled && policy.settings.mode==="economy" ? 1 : 2};
+    }
+    const strings = (xs:unknown):xs is string[] =>
+      Array.isArray(xs) && xs.length<=128 && xs.every(x=>typeof x==="string" && x.length<=1024);
+    if (request.action !== "review" || !strings(request.calls) || !strings(request.paths)) {
+      throw new Error("Invalid review scope");
+    }
+    // Resolve IDs against this branch only. An old fork's files are never a review source.
+    const {turns,incomplete} = this.aggregator.goalMutationTurns(request.calls);
+    return this.turnFiles.reviewGoal(turns,request.paths,incomplete || !!request.partial);
+  }
+
   private handleExtensionUIRequest(req: RpcExtensionUIRequestRecord): void {
     this.touch();
     const method = req.method;
@@ -1994,11 +2017,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         };
       } else if (method === "confirm") {
         let goalReview: string[] | undefined;
+        let goalReviewPath: string | undefined;
         if (req.title === GOAL_REVIEW_TITLE) {
           try {
-            const items = JSON.parse(String(req.message));
+            const payload = JSON.parse(String(req.message));
+            const items = Array.isArray(payload) ? payload : payload?.items;
             if (Array.isArray(items) && items.length && items.every(item => typeof item === "string" && item.trim())) {
               goalReview = items;
+              if (typeof payload.focusPath === "string") goalReviewPath = payload.focusPath;
             }
           } catch { /* Ordinary extension confirmations keep their original message. */ }
         }
@@ -2007,11 +2033,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           method: "confirm",
           title: String(req.title || "请确认"),
           message: String(req.message || ""),
-          ...(goalReview ? {goalReview} : {}),
+          ...(goalReview ? {goalReview,goalReviewPath} : {}),
           timeout: typeof req.timeout === "number" ? req.timeout : undefined,
           createdAt: now
         };
       } else if (method === "input") {
+        if (req.title === "__PI_STUDIO_GOAL_REVIEW_V1__") {
+          try {
+            const result=this.goalReviewReply(String(req.placeholder));
+            this.rpc?.sendExtensionUIResponse({type:"extension_ui_response",id:req.id,value:JSON.stringify(result)});
+          } catch {
+            this.rpc?.sendExtensionUIResponse({type:"extension_ui_response",id:req.id,cancelled:true});
+          }
+          return;
+        }
         const subagentPayload = parseSubagentProtocol(req.placeholder);
         if (subagentPayload) {
           this.handleSubagentDispatchRequest(req.id, subagentPayload.tasks);

@@ -204,9 +204,11 @@
   color: var(--ink);
   min-width: 0;
 }
-.goal-review .ext-dialog-head { color: var(--ink); }
+.goal-review .ext-dialog-head { color: var(--ink); flex-wrap: wrap; gap: 4px 10px; }
+.goal-review .review-changes-link { margin-inline-start: auto; color: var(--accent); font-size: 12px; }
 .goal-review .num { color: var(--accent); font-size: 12px; }
 .goal-review-items { max-height: min(24dvh, 240px); overflow: auto; }
+.goal-review-single { font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .goal-review-items label {
   display: flex;
   align-items: flex-start;

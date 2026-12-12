@@ -226,8 +226,10 @@ export class ExecutionPolicy {
       const usd = subscription ? 0 : estimate(m, size, complex);
       const sample = this.samples.get(this.state.endpoints[key]);
       const warm = reusable && current && modelKey(current) === key;
+      // Replace the same cold unit price used by estimate() for the reusable
+      // portion only. A cache write premium is not due on a cache hit.
       const discount = warm && !subscription && usd !== undefined && m.cost
-        ? reusable * Math.max(0, m.cost.input - m.cost.cacheRead) / 1e6 : 0;
+        ? reusable * Math.max(0, Math.max(m.cost.input, m.cost.cacheWrite) - m.cost.cacheRead) / 1e6 : 0;
       return [{ key, m, subscription, usd, discount, speed: sample && sample.count >= 2 ? sample.latency : undefined,
         current: !!current && modelKey(current) === key }];
     });
@@ -344,6 +346,18 @@ export class ExecutionPolicy {
       }
       try { this.save(this.state); } catch { this.unavailable = true; }
     }
+  }
+
+  repairStopReason(allocation?: Allocation): string | undefined {
+    if (!this.enabled) return allocation ? "authorization" : undefined;
+    if (!allocation || !this.active.has(allocation.id) || !this.valid(allocation)) return "authorization";
+    if (allocation.task.subscription) return;
+    const {taskUsd,dailyUsd} = this.settings;
+    if (taskUsd === null && dailyUsd === null) return;
+    const daily = this.view();
+    if (allocation.task.unknown || (dailyUsd !== null && daily.unknown)) return "unknown";
+    if ((taskUsd !== null && allocation.task.estimatedUsd >= taskUsd) ||
+        (dailyUsd !== null && daily.spentUsd >= dailyUsd)) return "budget";
   }
 
   /** Validate the real process, not the requested name. Unattended jobs cannot approve charges. */

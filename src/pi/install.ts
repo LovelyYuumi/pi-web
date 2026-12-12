@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { archiveDigest, archiveSize, downloadParts } from "./archive-download.js";
+import { pipeline } from "node:stream/promises";
 import {
   accessSync,
   constants as fsConstants,
-  createReadStream,
   createWriteStream,
   existsSync,
   lstatSync,
@@ -70,14 +71,15 @@ export async function downloadHttpsToFile(
   url: string,
   destination: string,
   timeoutMs = 150_000,
-  redirectsLeft = MAX_REDIRECTS
+  redirectsLeft = MAX_REDIRECTS,
+  signal?: AbortSignal
 ): Promise<void> {
   const target = new URL(url);
   if (target.protocol !== "https:") throw new Error(`拒绝非 HTTPS 下载地址：${target.protocol}`);
   const proxy = await resolveOutboundProxyUrl(target);
   const agent = proxy ? createHttpsProxyAgent(new URL(proxy), target.hostname) : undefined;
   await new Promise<void>((resolve, reject) => {
-    const req = https.get(target, { agent, timeout: timeoutMs, headers: { "User-Agent": "pi-web" } }, (res) => {
+    const req = https.get(target, { agent, signal, timeout: timeoutMs, headers: { "User-Agent": "pi-web" } }, (res) => {
       const status = res.statusCode ?? 0;
       if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
         res.resume();
@@ -86,7 +88,7 @@ export async function downloadHttpsToFile(
           return;
         }
         const next = new URL(res.headers.location, target).toString();
-        downloadHttpsToFile(next, destination, timeoutMs, redirectsLeft - 1).then(resolve, reject);
+        downloadHttpsToFile(next, destination, timeoutMs, redirectsLeft - 1, signal).then(resolve, reject);
         return;
       }
       if (status !== 200) {
@@ -94,21 +96,11 @@ export async function downloadHttpsToFile(
         reject(new Error(`下载失败：HTTP ${status}`));
         return;
       }
-      const out = createWriteStream(destination);
-      res.pipe(out);
-      out.once("finish", () => out.close((err) => (err ? reject(err) : resolve())));
-      out.once("error", reject);
-      res.once("error", reject);
+      void pipeline(res,createWriteStream(destination,{mode:0o600}),{signal}).then(resolve,reject);
     });
     req.once("timeout", () => req.destroy(new Error("下载超时")));
     req.once("error", reject);
   });
-}
-
-async function sha256(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
 }
 
 /**
@@ -117,7 +109,7 @@ async function sha256(path: string): Promise<string> {
  */
 export async function installManagedPiBinary(
   stateDir: string,
-  options: { offline?: boolean; onInstall?: () => void } = {}
+  options: { offline?: boolean; onInstall?: () => void; onProgress?: (done:number,total:number) => void } = {}
 ): Promise<PiBinaryInfo> {
   const { platform, binary, windows } = currentPiPlatform();
   const checksum = SHA256[platform];
@@ -148,18 +140,37 @@ export async function installManagedPiBinary(
       mkdirSync(unpacked);
       const url = `https://github.com/earendil-works/pi/releases/download/v${VERSION}/${archive}`;
       const env = await resolveProxyEnvForChild(url);
-      const deadline = AbortSignal.timeout(180_000);
-      const downloaded = await runSetupProcess(windows ? "curl.exe" : "curl", [
-        "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https",
-        "--connect-timeout", "15", "--max-time", "150", "--output", download, url
-      ], staging, deadline, { env });
-      let archiveReady = downloaded;
-      if (!archiveReady) {
-        // curl may be missing (older Windows) or blocked; fall back to Node's HTTPS client.
-        archiveReady = await downloadHttpsToFile(url, download).then(() => true, () => false);
+      const signal = AbortSignal.timeout(480_000);
+      const cache = join(root,".parts-"+checksum);
+      const curl = async (args:string[]) => {
+        let output="";
+        const ok=await runSetupProcess(windows ? "curl.exe" : "curl",[
+          "--disable","--fail","--silent","--location","--max-redirs","5","--proto","=https","--proto-redir","=https",
+          "--connect-timeout","15",...args,url
+        ],staging,signal,{env,onStdout:chunk=>{output=(output+chunk.toString("latin1")).slice(-32768);}});
+        return {ok,output};
+      };
+      const probe=await curl(["--head","--max-time","20"]);
+      const bytes=probe.ok ? archiveSize(probe.output) : undefined;
+      let verified=false;
+      if (bytes) {
+        verified=await downloadParts({
+          cache,destination:download,expected:checksum,bytes,signal,progress:options.onProgress,
+          fetchPart:async (start,end,file)=>{
+            const {ok,output}=await curl(["--range",start+"-"+end,"--max-time","75",
+              "--max-filesize",String(end-start+1),"--output",file,"--write-out","%{http_code}"]);
+            return ok || output==="200" || output==="416" ? Number(output) : 0;
+          }
+        }).catch(()=>false);
       }
-      if (!archiveReady) throw new Error("下载 Pi CLI 失败。请检查网络，或使用 --pi-bin 指定已安装的 Pi。");
-      if (await sha256(download) !== checksum) throw new Error("Pi CLI 发布包校验失败，请重新运行 piw setup。");
+      if (!verified) {
+        const full=await curl(["--max-time","180","--output",download]);
+        const ready=full.ok || (!signal.aborted &&
+          await downloadHttpsToFile(url,download,150_000,MAX_REDIRECTS,signal).then(()=>true,()=>false));
+        if (!ready) throw new Error("Pi CLI 下载未完成。检查网络后运行 piw setup 重试，或用 --pi-bin 指定已安装的 Pi。");
+        if (await archiveDigest(download)!==checksum) throw new Error("Pi CLI 发布包校验失败，请重新运行 piw setup。");
+      }
+      const deadline = AbortSignal.timeout(45_000);
       let extracted = await runSetupProcess(windows ? "tar.exe" : "tar", ["-xf", download, "-C", unpacked], staging, deadline);
       if (!extracted && windows) {
         extracted = await runSetupProcess("powershell.exe", [
@@ -179,6 +190,7 @@ export async function installManagedPiBinary(
       // Windows AV/indexer can hold the freshly extracted binary for a while after
       // resolvePiBinary executed it; retry the move instead of failing outright.
       renameAtomicWithRetry(source, release, { maxAttempts: 12, baseDelayMs: 100 });
+      try { rmSync(cache,{recursive:true,force:true}); } catch { /* Reusable until the next install. */ }
       return resolvePiBinary(installed);
     } finally {
       try {
@@ -187,12 +199,12 @@ export async function installManagedPiBinary(
         // Cleanup must never mask the original error; leftovers are swept on the next run.
       }
     }
-  }, 200_000, 210_000);
+  }, 550_000, 570_000);
 }
 
 export async function ensurePiBinary(
   stateDir: string,
-  options: { piBin?: string; offline?: boolean; preferManaged?: boolean; onInstall?: () => void }
+  options: { piBin?: string; offline?: boolean; preferManaged?: boolean; onInstall?: () => void; onProgress?: (done:number,total:number) => void }
 ): Promise<PiBinaryInfo> {
   const hasExplicit = Boolean(options.piBin?.trim() || process.env.PI_WEB_PI_BIN?.trim());
   if (options.preferManaged && !hasExplicit) {

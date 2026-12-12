@@ -571,22 +571,6 @@ html[data-visual-mode] .wg-card {
   opacity: 0.9;
 }
 
-.wg-theme-tip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--ink-3);
-  min-width: 0;
-}
-
-/* Step 2: 3 spacious choice cards */
-.wg-choice-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
-}
-
 .wg-choice-card {
   display: flex;
   align-items: flex-start;
@@ -1303,22 +1287,65 @@ html[data-visual-mode] .wg-card {
   scroll-padding-block: 12px 68px;
 }
 .main-pane.is-onboarding .feed-column { width: 100%; }
-.wg-theme-next {
-  position: sticky;
-  bottom: -8px;
-  z-index: 1;
-  padding-block: 10px;
-  background: var(--surface);
-  box-shadow: 0 -8px 12px -8px var(--surface);
-}
-html[data-visual-mode] .wg-theme-next { background: var(--surface-popover); }
 .wg-foot { flex-wrap: wrap; }
 .wg-title:focus { outline: none; }
-
+.wg-start, .wg-appearance summary, .wg-ready {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wg-ready { flex-wrap: wrap; }
+.wg-start .brand-mark { flex: none; }
+.wg-start .wg-title { flex: 1; min-width: 0; }
+.wg-start .wg-skip-btn { margin-inline-end: -6px; }
+.wg-connect-list {
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.wg-connect-list .wg-choice-card {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  align-items: center;
+  padding: 14px 16px;
+  transform: none;
+}
+.wg-connect-list .wg-choice-card + .wg-choice-card { border-top: 1px solid var(--line); }
+.wg-connect-list .wg-choice-card:hover, .wg-appearance summary:hover { background: var(--accent-soft); }
+.wg-connect-list .wg-choice-text { flex: 1; }
+.wg-connect-list .wg-choice-text span, .wg-connect-list button > svg { color: var(--ink-2); }
+.wg-appearance summary {
+  list-style: none;
+  padding: 9px 8px;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--ink-2);
+}
+.wg-appearance summary::-webkit-details-marker { display: none; }
+.wg-current-theme { margin-inline-start: auto; color: var(--accent); }
+.wg-appearance[open] summary > svg:last-child { transform: rotate(90deg); }
+.wg-appearance .wg-theme-panel { margin-top: 10px; }
+.wg-connect-list button:focus-visible, .wg-appearance summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.wg-progress-seg {
+  height: 24px;
+  background-clip: content-box;
+  padding-block: 9px;
+}
+.wg-progress-seg:is(.is-active,.is-done) { background-clip: content-box; }
 @container conversation-pane (max-width: 540px) {
   .main-pane.is-onboarding .feed-scroll { padding-inline: 0; }
-  .wg-theme-next .wg-theme-tip { display: none; }
-  .wg-theme-next .btn-primary { flex: 1; }
+  .wg-connect-list .wg-choice-card { padding: 11px; gap: 9px; }
+  .wg-start { gap: 7px; }
+  .wg-start .wg-title { font-size: var(--text-lg); }
+  .wg-stage .wg-card { padding: 14px; gap: 10px; }
+  .wg-theme-std-grid,.wg-theme-fx-grid,.wg-oauth-grid,.wg-model-grid { grid-template-columns: minmax(0,1fr); }
 }
 
 @media (max-height: 840px) {
@@ -1363,7 +1390,6 @@ html[data-visual-mode] .wg-theme-next { background: var(--surface-popover); }
   }
   .wg-theme-std-grid,
   .wg-theme-fx-grid,
-  .wg-choice-grid,
   .wg-oauth-grid,
   .wg-model-grid {
     grid-template-columns: minmax(0, 1fr);

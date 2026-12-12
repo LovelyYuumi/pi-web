@@ -178,7 +178,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     pageTitle: "使用指南 | Pi Studio",
     brandSub: "本地 AI 工程工作台",
     nav: [
-      { id: "quickstart", label: "7 步上手" },
+      { id: "quickstart", label: "快速上手" },
       { id: "connect", label: "模型接入" },
       { id: "workflows", label: "核心工作流" },
       { id: "controls", label: "操控与生图" },
@@ -196,7 +196,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     hero: {
       headline: "一个本地窗口，\n驾驭全链路 AI 工程",
       subline: "基于官方 Pi CLI 的本机浏览器工作台——直连订阅、只读规划、差异审查、浏览器与桌面操控，全部运行在你自己的电脑上。",
-      primaryCta: "开始 7 步上手",
+      primaryCta: "开始使用",
       secondaryCta: "浏览斜杠命令",
       copied: "已复制",
       copy: "复制",
@@ -244,14 +244,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       }
     },
     quickstart: {
-      title: "首次打开，7 步点完即用",
-      subline: "不需要跳进密密麻麻的设置页。空白会话自带原位轻向导，每屏只做一件事，随时可跳过。",
+      title: "连接模型，开始第一次对话",
+      subline: "在欢迎页选择接入方式，也可稍后设置。项目空会话的快捷任务只会添加到草稿。网络中断后可重新运行 piw setup --managed，支持分段时会复用已完成的部分。",
       replayNote: "完成后随时可在「设置 → 本地服务与通知」一键重置并重走引导。",
       steps: [
         {
           step: 1,
-          title: "挑选外观主题",
-          summary: "点击主题即可预览。窄窗口会收起输入框旁的粒子开关，仍可在「外观与排版 → 语言与主题」关闭动效。",
+          title: "按需调整外观",
+          summary: "展开「个性化外观」，点击主题即可预览。窄窗口会收起输入框旁的粒子开关，仍可在「外观与排版 → 语言与主题」关闭动效。",
           detail: "内置 2 套双模标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃），同屏切换浅色 / 深色 / 跟随系统，智能记忆明暗配对。",
           highlight: "在「常用设置」调字号，按 / 搜索「行高」。进入「外观与排版 → 方案与备份」可同时开启多个内置方案。再点一次只取消该方案，也可连续点击「撤销外观变更」逐步回退。"
         },
@@ -555,7 +555,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     pageTitle: "User Guide | Pi Studio",
     brandSub: "Local AI Engineering Workbench",
     nav: [
-      { id: "quickstart", label: "7-Step Start" },
+      { id: "quickstart", label: "Quick start" },
       { id: "connect", label: "Connect" },
       { id: "workflows", label: "Workflows" },
       { id: "controls", label: "Controls & Art" },
@@ -573,7 +573,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     hero: {
       headline: "One local studio for every AI coding workflow",
       subline: "Pi Studio wraps the official Pi CLI in a fast local browser workbench: direct subscriptions, read-only planning, diff review, browser & desktop controls, and private usage analytics — all on your machine.",
-      primaryCta: "Start 7-Step Guide",
+      primaryCta: "Get started",
       secondaryCta: "Explore Commands",
       copied: "Copied",
       copy: "Copy",
@@ -621,14 +621,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       }
     },
     quickstart: {
-      title: "Ready in 7 calm, in-place steps",
-      subline: "Zero redirects into crowded settings screens. Your first empty chat walks you through one clear action per screen.",
+      title: "Connect a model and start chatting",
+      subline: "Connect on the welcome screen or defer setup. Project starters only append to drafts. Rerun piw setup --managed after interruptions to reuse completed chunks where supported.",
       replayNote: "Replay anytime from Settings → Local service & alerts → Reset & replay onboarding.",
       steps: [
         {
           step: 1,
           title: "Pick your look",
-          summary: "Click a theme to preview it. When the particle shortcut is hidden in narrow windows, turn off effects in Appearance & typography → Language & theme.",
+          summary: "Expand Appearance to preview a theme. When the particle shortcut is hidden in narrow windows, turn off effects in Appearance & typography → Language & theme.",
           detail: "Choose between 2 dual-mode standard palettes (Jade, Blueprint) and 4 flagship optical FX themes (Obsidian Prism, Molten Forge, Glacial Aurora, Sakura Glass) with instant Light / Dark / System switching and smart scheme pairing.",
           highlight: "Adjust text size in General or press / to search. Under Appearance & typography → Profiles & backup, combine built-in profiles. Click one again to turn it off, or use Undo repeatedly to step back."
         },

@@ -130,6 +130,35 @@
   color: var(--ink);
 }
 
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.empty-actions button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--ink-2);
+  background: var(--elevated);
+  cursor: pointer;
+}
+.empty-actions button:is(:hover,:focus-visible) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+@media (max-height: 480px) { .empty-actions { display: none; } }
+@container conversation-pane (max-width: 420px) {
+  .empty-actions button { padding-inline: 7px; }
+  .empty-actions button svg { display: none; }
+}
 .main-pane.is-empty-hero .empty-hero-title {
   min-inline-size: 0;
   max-inline-size: 100%;

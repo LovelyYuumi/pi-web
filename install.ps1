@@ -12,6 +12,18 @@ function Info($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 function Warn($Message) { Write-Host "[!] $Message" -ForegroundColor Yellow }
 function Fail($Message) { Write-Host "[x] $Message" -ForegroundColor Red; throw $Message }
 
+function Get-PiStudioArchive($Uri, $Destination) {
+    for ($Attempt = 1; $Attempt -le 3; $Attempt++) {
+        try {
+            Invoke-WebRequest -Uri $Uri -OutFile $Destination -UseBasicParsing -TimeoutSec 180
+            return
+        } catch {
+            if ($Attempt -eq 3) { throw }
+            Start-Sleep -Seconds $Attempt
+        }
+    }
+}
+
 $Repo = if ($env:PI_WEB_REPO) { $env:PI_WEB_REPO } else { 'LovelyYuumi/pi-web' }
 $Ref = if ($env:PI_WEB_REF) { $env:PI_WEB_REF } else { 'main' }
 $ReleaseTag = if ($env:PI_WEB_VERSION) { 'v' + $env:PI_WEB_VERSION.TrimStart('v') } else { '' }
@@ -126,7 +138,7 @@ try {
             try {
                 $TarballPath = Join-Path $TmpDir 'pi-web.tgz'
                 Info "Downloading release package from $TarballUrl..."
-                Invoke-WebRequest -Uri $TarballUrl -OutFile $TarballPath -UseBasicParsing
+                Get-PiStudioArchive $TarballUrl $TarballPath
             } catch {
                 Warn "Could not download the release package ($($_.Exception.Message)). Falling back to a source build."
                 $TarballPath = ''
@@ -155,7 +167,7 @@ try {
         $SrcExtract = Join-Path $TmpDir 'src'
         $Label = if ($ReleaseTag) { $ReleaseTag } else { $Ref }
         Info "Building Pi Studio from source ($Repo@$Label)..."
-        Invoke-WebRequest -Uri $SrcUrl -OutFile $SrcArchive -UseBasicParsing
+        Get-PiStudioArchive $SrcUrl $SrcArchive
         Expand-Archive -LiteralPath $SrcArchive -DestinationPath $SrcExtract -Force
         $Root = Get-ChildItem -LiteralPath $SrcExtract -Directory | Select-Object -First 1
         Push-Location $Root.FullName

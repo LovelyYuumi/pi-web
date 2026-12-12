@@ -50,6 +50,7 @@ const SERVER_FILES = [
   "pi/third-party-agents",
   "pi/setup-process",
   "pi/install",
+  "pi/archive-download",
   "pi/image-generation",
   "pi/session-store",
   "pi/web-tools",

@@ -43,6 +43,7 @@ import type {
 import {
   BookOpenIcon,
   CheckIcon,
+  ChevronRightIcon,
   CloseIcon,
   CodeIcon,
   CopyIcon,
@@ -58,6 +59,7 @@ import {
   StarIcon,
   SunIcon
 } from "./Icons";
+import { BrandMark } from "./BrandMark";
 import "../styles/welcome-guide.css";
 
 interface WelcomeGuideStageProps {
@@ -84,7 +86,7 @@ interface WelcomeGuideStageProps {
 const TOTAL_STEPS = 7;
 
 const STEP_LABELS: Record<WelcomeWizardStep, string> = {
-  1: "选择外观",
+  1: "欢迎页",
   2: "连接模型",
   3: "完成连接",
   4: "挑选模型",
@@ -821,9 +823,25 @@ export function WelcomeGuideStage({
     return qoderOnly.length > 0 ? qoderOnly : magpieStatus.models;
   }, [magpieStatus]);
 
+  const connectionChoices = (
+    <div class="wg-connect-list">
+      {([
+        ["oauth", GlobeIcon, "使用订阅账号", "OpenAI Codex、Claude、Copilot 等"],
+        ["magpie", SparklesIcon, "连接 Qoder", "通过 Magpie 使用已有订阅"],
+        ["apikey", KeyIcon, "API Key", "适用于已有服务商密钥的用户"]
+      ] as const).map(([id,Icon,label,hint]) =>
+        <button key={id} type="button" class="wg-choice-card" onClick={() => onChangeStep(3,id)}>
+          <span class="wg-choice-icon"><Icon size={17}/></span>
+          <span class="wg-choice-text"><strong>{uiText(label)}</strong><span>{uiText(hint)}</span></span>
+          <ChevronRightIcon size={15}/>
+        </button>)}
+    </div>
+  );
+
   return (
     <section ref={stageRef} class="wg-stage" aria-label={uiText("新手快速上手引导")}>
       <div class="wg-card">
+        {step !== 1 && <>
         {/* Minimalist Top Progress Bar */}
         <header class="wg-top">
           <div class="wg-progress-wrap">
@@ -856,22 +874,37 @@ export function WelcomeGuideStage({
           </button>
         </header>
 
+        </>}
         {stepErr ? (
           <div class="wg-error-banner" role="alert">
             <span>{stepErr}</span>
           </div>
         ) : null}
 
-        {/* STEP 1 / 7: Pick Appearance & Theme (Live instant preview) */}
         {step === 1 ? (
           <div key="step-1" class="wg-body">
-            <div class="wg-hero">
+            <div class="wg-start">
+              <BrandMark size={34}/>
               <h1 class="wg-title">{uiText("欢迎使用 Pi Studio")}</h1>
-              <p class="wg-sub">
-                {uiText("先挑一款顺眼的外观主题，点击即可实时预览整个工作台；随时都能再换。")}
-              </p>
+              <button type="button" class="btn-ghost-sm wg-skip-btn" onClick={onComplete}>
+                {uiText(modelReady ? "关闭" : "稍后设置")}
+              </button>
             </div>
-
+            <p class="wg-sub">{modelReady
+              ? uiText("已找到 {0} 个模型，可以直接开始对话。", effectiveModels.length)
+              : uiText("选择一种方式连接模型，就能开始对话。")}</p>
+            {modelReady ? <div class="wg-ready">
+              <button type="button" class="btn-primary" onClick={onComplete}>{uiText("开始对话")}</button>
+              <button type="button" class="btn-secondary" onClick={()=>onChangeStep(4)}>{uiText("挑选常用模型")}</button>
+              <button type="button" class="btn-ghost-sm" onClick={()=>onChangeStep(2)}>{uiText("连接其他账号")}</button>
+            </div> : connectionChoices}
+            <details class="wg-appearance">
+              <summary>
+                <PaletteIcon size={15}/>
+                <span>{uiText("个性化外观")}</span>
+                <span class="wg-current-theme">{uiText(activeAppearance.themeDef.label)}</span>
+                <ChevronRightIcon size={14}/>
+              </summary>
             <div class="wg-theme-panel">
               <div class="wg-theme-scheme-bar">
                 <div class="wg-theme-group-head">
@@ -1007,19 +1040,7 @@ export function WelcomeGuideStage({
               </div>
             </div>
 
-            <footer class="wg-foot wg-theme-next">
-              <span class="wg-theme-tip">
-                <PaletteIcon size={13} />
-                <span>{uiText("随时可在左下角主题按钮切换")}</span>
-              </span>
-              <button
-                type="button"
-                class="btn-primary btn-sm"
-                onClick={() => onChangeStep(2)}
-              >
-                {uiText("下一步：接入模型 →")}
-              </button>
-            </footer>
+            </details>
           </div>
         ) : step === 2 ? (
           /* STEP 2 / 7: Pick how to connect (3 clean choice cards) */
@@ -1033,47 +1054,11 @@ export function WelcomeGuideStage({
               </p>
             </div>
 
-            <div class="wg-choice-grid">
-              <button
-                type="button"
-                class="wg-choice-card"
-                onClick={() => onChangeStep(3, "oauth")}
-              >
-                <span class="wg-choice-icon"><KeyIcon size={16} /></span>
-                <span class="wg-choice-text">
-                  <strong>{uiText("订阅账号一键登录")}</strong>
-                  <span>{uiText("Google AI Ultra、OpenAI Codex、Claude、Copilot 等原生授权")}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="wg-choice-card"
-                onClick={() => onChangeStep(3, "magpie")}
-              >
-                <span class="wg-choice-icon"><SparklesIcon size={16} /></span>
-                <span class="wg-choice-text">
-                  <strong>{uiText("Qoder 订阅直连")}</strong>
-                  <span>{uiText("自动安装 Magpie 网关并一键登录 Qoder")}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="wg-choice-card"
-                onClick={() => onChangeStep(3, "apikey")}
-              >
-                <span class="wg-choice-icon"><KeyIcon size={16} /></span>
-                <span class="wg-choice-text">
-                  <strong>API Key</strong>
-                  <span>{uiText("DeepSeek、OpenAI、Google Gemini、智谱 GLM 等")}</span>
-                </span>
-              </button>
-            </div>
+            {connectionChoices}
 
             <footer class="wg-foot">
               <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(1)}>
-                {uiText("← 选择外观")}
+                {uiText("返回欢迎页")}
               </button>
               {modelReady ? (
                 <button
@@ -1503,13 +1488,14 @@ export function WelcomeGuideStage({
               <button type="button" class="btn-ghost-sm" onClick={() => onChangeStep(2)}>
                 {uiText("← 换一种方式")}
               </button>
+              {modelReady && <button type="button" class="btn-ghost-sm" onClick={()=>onChangeStep(4)}>{uiText("挑选常用模型")}</button>}
               <button
                 type="button"
                 class="btn-primary btn-sm"
                 disabled={!modelReady}
-                onClick={() => onChangeStep(4)}
+                onClick={onComplete}
               >
-                {uiText("下一步：挑选模型 →")}
+                {uiText("开始对话")}
               </button>
             </footer>
           </div>

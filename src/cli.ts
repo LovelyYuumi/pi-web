@@ -834,10 +834,15 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
   return 0;
 }
 
+function showPiDownloadProgress(done: number, total: number) {
+  if (done === 1 || done % 5 === 0 || done === total) process.stderr.write(`Pi CLI 下载进度 ${done}/${total}\n`);
+}
+
 async function preparePi(stateDir: string, { piBin, offline, preferManaged }: ParsedCli) {
   const info = await ensurePiBinary(stateDir, {
     piBin, offline, preferManaged,
-    onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`)
+    onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`),
+    onProgress: showPiDownloadProgress
   });
   if (isManagedPiBinaryPath(info.path, stateDir)) {
     exposeManagedPiOnPath(info.path, stateDir);
@@ -933,7 +938,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       piBin: parsed.piBin,
       offline: parsed.offline,
       preferManaged: parsed.preferManaged,
-      onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`)
+      onInstall: () => process.stderr.write(`正在下载并校验官方 Pi CLI v${MANAGED_PI_VERSION} 发布包…\n`),
+      onProgress: showPiDownloadProgress
     });
     const linkRes = isManagedPiBinaryPath(pi.path, stateDir)
       ? exposeManagedPiOnPath(pi.path, stateDir)

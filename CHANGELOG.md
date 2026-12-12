@@ -4,6 +4,11 @@
 
 ## 未发布
 
+## [0.26.0] - 2026-12-12
+
+- **首次使用**。欢迎页直接连接订阅、Qoder 或 API Key，外观按需展开。选择稍后设置即可进入工作台。项目空会话可一键将常用任务加入草稿，保留已输入内容，不自动发送。
+- **网络不稳定时安装**。支持分段的下载源可保留已完成的 Pi CLI 分段，重试时继续下载。解压前仍校验完整发布包。macOS、Linux 和 Windows 安装脚本增加下载重试。
+
 - **验收与恢复修复**。同轮项目外编辑也需核对。失败的命令或子任务可能留下改动，复核会标明覆盖范围。模型错误缺少说明时不再触发额外续跑。修复长路径定位与测试文件误判，后续释放的并发名额也会优先用于较长依赖链。
 
 - **长会话与任务效率**。正在生成的长会话也会先显示最近六轮，后台补齐历史时合并连续的回复片段。跨多个区段读取时可引用逐行一致的内容。模型比较考虑缓存写入溢价，预算仍按冷启动预留。并行名额不足时优先启动依赖链较长的前置任务。
@@ -54,6 +59,9 @@
 - **连续开发**。记忆与交接按分支取材，目标执行连续遇到相同工具失败时暂停。减少重复传输、长对话渲染及大目录排序开销，编译版将用量扫描移至后台线程。
 
 ### English
+
+- **First run.** Connect a subscription, Qoder or an API key directly, customize the theme on demand or defer setup. Project starters append to the current draft without sending.
+- **Installation on unstable connections.** Reuse completed Pi CLI chunks on supported servers. Verify the entire archive before extraction. Retry transient installer downloads on macOS, Linux and Windows.
 
 - **Review and recovery fixes.** Flag uncovered edits even alongside tracked changes. Failed commands and subtasks can leave partial changes. Empty model errors no longer trigger an extra goal request. Fix long diff targets and false test matches. Reconsider dependency priorities as slots open.
 

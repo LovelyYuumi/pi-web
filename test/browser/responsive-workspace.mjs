@@ -133,6 +133,7 @@ try {
   browser = await chromium.launch({channel:existsSync(chromium.executablePath()) ? "chromium" : "chrome"});
   await scenario("multiline-backdrop", async (page, editor) => {
     await resize(page,[1410,834]);
+    await page.locator(".wg-appearance summary").click();
     await page.locator('.wg-theme-fx-card[data-theme-card="prism"]').click();
     const dock = page.locator(".composer-dock");
     const single = await dock.evaluate(el => el.clientHeight);
@@ -162,9 +163,7 @@ try {
     assert.ok(await editor.evaluate(el => el.scrollHeight > el.clientHeight));
     await checkBackdrop(page, "prism");
     await page.locator(".wg-skip-btn").click();
-    await page.locator(".onboard-stage").waitFor();
-    await checkBackdrop(page, "prism");
-    await page.locator(".onboard-skip-btn").click();
+    assert.equal(await page.locator(".onboard-stage").count(),0);
     await page.locator(".empty-hero").waitFor();
     await checkBackdrop(page, "prism");
     assert.match(await editor.innerText(), /一行\s+第二行/);
@@ -219,29 +218,37 @@ try {
   }, {particles:true, dark:true});
   await scenario("first-run",async page => {
     await page.locator(".wg-stage").waitFor();
-    const next = page.locator(".wg-theme-next .btn-primary");
+    const connect = page.locator(".wg-choice-card");
+    assert.equal(await connect.count(),3);
+    assert.equal(await page.locator(".wg-appearance[open]").count(),0);
+    await capture(page,"welcome-wide");
     for (const size of [[1512,850],[1280,640],[820,480],[320,500],[390,640]]) {
       await resize(page,size);
-      await visible(next,"Welcome next " + size);
+      await visible(connect.first(),"First connection " + size);
+      assert.ok(await page.locator(".wg-stage").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     }
     await capture(page,"first-run-390");
+    const themeToggle=page.locator(".wg-appearance summary");
+    await themeToggle.focus();
+    await page.keyboard.press("Enter");
     const themes = page.locator(".wg-theme-std-card,.wg-theme-fx-card");
     assert.equal(await themes.count(),6);
     for (const i of [1,2,3,4,5,0]) {
       await themes.nth(i).click();
       await page.locator(".wg-stage button[aria-pressed='true'].is-active").first().waitFor();
       assert.equal(await themes.nth(i).getAttribute("aria-pressed"),"true");
-      await visible(next, "Next after theme " + i);
+      assert.ok(await page.locator(".wg-appearance").evaluate(el=>el.open));
     }
-    await page.locator(".feed-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
-    await next.click();
-    await page.locator(".wg-choice-card").first().waitFor();
+    await themeToggle.click();
+    await page.getByText("API Key",{exact:true}).first().click();
     assert.equal(await page.locator(".wg-title:focus").count(),1);
     assert.equal(await page.locator(".feed-scroll").evaluate(el => el.scrollTop),0);
-    await page.getByText("API Key",{exact:true}).first().click();
     await page.locator(".wg-apikey-box").waitFor();
     await page.locator(".wg-skip-btn").click();
     await page.locator(".wg-stage").waitFor({state:"hidden"});
+    await page.locator(".empty-hero").waitFor();
+    assert.equal(await page.locator(".onboard-stage").count(),0);
+    await page.locator(".composer-connect-model-pill").click();
     await page.locator(".onboard-stage").waitFor();
     await page.locator(".feed-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
     await page.locator(".composer-connect-model-pill").click();
@@ -256,6 +263,19 @@ try {
     await page.locator(".home-connection .btn-primary").click();
     await page.locator('[data-panel="providers"] .cfg-panel-inner').waitFor();
   },{zero:true,dpr:2});
+  await scenario("starter-actions",async (page,editor)=>{
+    const actions=page.locator(".empty-actions");
+    await actions.waitFor();
+    await capture(page,"starter-wide");
+    await editor.fill("保留草稿");
+    await actions.getByText("审查变更",{exact:true}).click();
+    await editor.filter({hasText:"未提交的改动"}).waitFor();
+    assert.match(await editor.innerText(),/保留草稿/);
+    await resize(page,[390,720]);
+    await capture(page,"starter-small");
+    assert.equal(await page.locator("[data-turn-id]").count(),0);
+    assert.ok(await actions.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  },{dark:true});
   await scenario("storage-disabled",async (page,editor) => {
     await editor.fill("Temporary draft");
     await page.locator("button[aria-controls=workspace-workbench]").first().click();

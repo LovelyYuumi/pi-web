@@ -1,5 +1,6 @@
 import type { ComponentChildren, ComponentProps } from "preact";
 import { flushSync, memo, useSyncExternalStore } from "preact/compat";
+import { BookOpenIcon, GitBranchIcon, SearchIcon } from "./Icons";
 import { uiText } from "../lib/i18n";
 import { prefersReducedMotion } from "../lib/appearance";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -25,6 +26,7 @@ function turnAtLine(cards: HTMLCollection, line: number) {
 }
 
 interface TurnListProps {
+  suggestProjectTasks?: boolean;
   searchJump?: { sessionKey: string; turnId: string; checks?: boolean } | null;
   sessionKey: string;
   pendingHistory?: number;
@@ -96,6 +98,7 @@ export const TurnList = memo(function TurnList({
   projectFolders,
   sessionView,
   emptySlot,
+  suggestProjectTasks,
   cancellingSubagentId,
   onOpenFile,
   onOpenTurnDiff,
@@ -506,6 +509,17 @@ export const TurnList = memo(function TurnList({
                   <span class="empty-hero-project" data-tooltip={cwd}>{projectName}</span>
                   {emptyPromptAfter}
                 </h1>
+                {suggestProjectTasks && onRepair && !sessionBusy &&
+                  <div class="empty-actions" role="group" aria-label={uiText("添加到草稿")}>
+                    {([
+                      [BookOpenIcon,"了解项目","请先只读查看项目，介绍主要入口、目录结构和本地运行方式。"],
+                      [GitBranchIcon,"审查变更","请只读审查当前未提交的改动，指出可能的回归和遗漏的测试。"],
+                      [SearchIcon,"排查问题","请先帮我定位下面的问题，列出可能原因和验证步骤，暂时不要修改代码。"]
+                    ] as const).map(([Icon,label,text]) =>
+                      <button key={label} type="button" title={uiText("添加到草稿")} onClick={()=>onRepair(sessionKey,uiText(text))}>
+                        <Icon size={14}/>{uiText(label)}
+                      </button>)}
+                  </div>}
               </section>
             )
           ) : (

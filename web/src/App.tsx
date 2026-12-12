@@ -514,8 +514,11 @@ export function App() {
     setWelcomeGuideState(markWelcomeGuideStep(step));
   }, []);
   const handleCompleteWelcomeGuide = useCallback(() => {
+    dismissOnboarding();
+    setGuideRequested(false);
     setWelcomeGuideState(completeWelcomeGuide());
-  }, []);
+    requestAnimationFrame(()=>shellRef.current?.querySelector<HTMLElement>(".composer-editor")?.focus());
+  }, [dismissOnboarding]);
   const wasShowingOnboardingRef = useRef(false);
   const activeSessionKeyForOnboardingRef = useRef("");
   const [subagentUpdateSeq, setSubagentUpdateSeq] = useState(0);
@@ -3987,11 +3990,12 @@ export function App() {
           cwd={snapshot.cwd}
           projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
+          suggestProjectTasks={Boolean(currentProject && !hasZeroModels && snapshot.projectId !== STANDALONE_SCOPE_ID)}
           emptySlot={showWelcomeGuide ? (
             <WelcomeGuideStage
               projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
               hasProject={snapshot.projectId !== STANDALONE_SCOPE_ID}
-              availableModels={snapshot.availableModels ?? globalAvailableModels}
+              availableModels={snapshot.availableModels.length ? snapshot.availableModels : globalAvailableModels}
               currentModel={snapshot.model}
               guideState={welcomeGuideState}
               appearance={appearance}
@@ -4007,7 +4011,7 @@ export function App() {
               onRefreshQuotas={(force) => void refreshQuotas(Boolean(force))}
               onOpenWorkbench={() => setWorkbenchOpen(true)}
               onInsertSamplePrompt={(prompt) => {
-                setExternalDraft({ sessionKey: snapshot.sessionKey, text: prompt, seq: ++draftSeqRef.current });
+                appendRepairDraft(snapshot.sessionKey,prompt);
               }}
               onOpenUserGuide={() => {
                 window.open("/guide.html", "_blank", "noopener,noreferrer");

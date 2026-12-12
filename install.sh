@@ -146,7 +146,7 @@ TARBALL_PATH=""
 if [ -n "$TARBALL_URL" ]; then
   TARBALL_PATH="${TMP_DIR}/pi-web.tgz"
   info "Downloading release package from ${TARBALL_URL}..."
-  if ! curl -fL --progress-bar "$TARBALL_URL" -o "$TARBALL_PATH"; then
+  if ! curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 180 --progress-bar "$TARBALL_URL" -o "$TARBALL_PATH"; then
     warn "Could not download the prebuilt release package. Falling back to a source build."
     TARBALL_PATH=""
   elif [ -z "$RELEASE_TAG" ] && ! tar -xOzf "$TARBALL_PATH" package/package.json | node -e '
@@ -174,7 +174,7 @@ else
   mkdir -p "$SRC_EXTRACT"
 
   info "Building Pi Studio from source (${PI_WEB_REPO}@${RELEASE_TAG:-$PI_WEB_REF})..."
-  curl -fL --progress-bar "$SRC_URL" -o "$SRC_ARCHIVE"
+  curl -fL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 180 --progress-bar "$SRC_URL" -o "$SRC_ARCHIVE"
   tar -xzf "$SRC_ARCHIVE" -C "$SRC_EXTRACT" --strip-components=1
 
   pushd "$SRC_EXTRACT" >/dev/null

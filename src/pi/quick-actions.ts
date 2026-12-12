@@ -154,6 +154,7 @@ function stripPreambleBeforeHeading(markdown: string): string {
  * (/btw, /recap, /init) never pollute or block the main conversation session.
  */
 export async function runStatelessPiPrompt(opts: {
+  execution?: import("../server/execution-policy.js").ExecutionPolicy;
   piBin: string;
   agentDir?: string;
   cwd: string;
@@ -200,15 +201,18 @@ export async function runStatelessPiPrompt(opts: {
           { type: "set_model", provider: preferred.provider, modelId: preferred.modelId },
           8_000
         )
-        .catch(() => {});
+        .catch(() => { throw new Error("无法使用指定的快捷任务模型。"); });
     }
-
+    await opts.execution?.prepareAuxiliary(rpc, opts.systemPrompt + opts.userPrompt, opts.modelSpec);
     const state = await rpc.sendCommand<{ model?: { provider?: string; id?: string; name?: string } }>(
       { type: "get_state" },
       8_000
     );
     if (!state?.model?.provider || !state?.model?.id) {
       throw new Error("未检测到可用的 Pi 模型，请先配置或登录模型。");
+    }
+    if (preferred && (state.model.provider !== preferred.provider || state.model.id !== preferred.modelId)) {
+      throw new Error("快捷任务模型与所选模型不匹配。");
     }
     const modelLabel = state.model.name || `${state.model.provider}/${state.model.id}`;
 

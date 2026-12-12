@@ -157,7 +157,9 @@ export async function generateAutoSessionTitle(options: AutoSessionTitleOptions)
           },
           6000
         )
-        .catch(() => {});
+        .catch(() => { throw new Error("无法使用指定的标题模型。"); });
+      const state = await rpc.sendCommand<{model?: { provider:string; id:string }}>({ type: "get_state" });
+      if (state.model?.provider !== options.model.provider || state.model.id !== options.model.modelId) return undefined;
     }
 
     // Turn off thinking so title generation uses minimal tokens and finishes fast.

@@ -513,6 +513,28 @@ describe("TurnAggregator", () => {
     expect(agg.getTurns()).toHaveLength(2);
   });
 
+  it("separates overlapping approvals, retry backoff and monotonic tool durations from wall time", () => {
+    let now = 20;
+    const agg = new TurnAggregator({nowMs: () => now});
+    const turn = agg.beginOptimisticTurn("timing");
+    agg.markWaitingInput(true);
+    now = 200;
+    agg.markWaitingInput(true);
+    now = 320;
+    agg.markWaitingInput(false);
+    now = 500;
+    agg.applyPiEvent({type:"auto_retry_start"});
+    now = 1250;
+    agg.applyPiEvent({type:"message_start",message:{role:"assistant",content:[]}});
+    agg.applyPiEvent({type:"tool_execution_start",toolName:"bash",toolCallId:"1",args:{command:"npm test"}});
+    now = 1450;
+    agg.applyPiEvent({type:"tool_execution_end",toolName:"bash",toolCallId:"1",result:{content:[]}});
+    agg.applyPiEvent({type:"agent_settled"});
+    expect(turn).toMatchObject({inputWaitMs:300,retryWaitMs:750,retryCount:1});
+    expect(turn.toolCalls[0]).toMatchObject({durationMs:200,completedAt:1450});
+    expect(turn.toolCalls[0]!.recordedAt).toBeGreaterThan(1e12);
+  });
+
   it("computes accurate decode TPS & E2E TPS excluding TTFT and tool execution duration without double-counting reasoning", () => {
     let now = 1000;
     const agg = new TurnAggregator({ nowMs: () => now });

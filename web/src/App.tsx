@@ -85,13 +85,14 @@ import type {
   TerminalSubMode
 } from "./components/TerminalPanel";
 import { TurnList } from "./components/TurnList";
-import { PrismBackdrop } from "./components/prism/PrismBackdrop";
+import { ParticleToggle, PrismBackdrop } from "./components/prism/PrismBackdrop";
 import { PrismEmptyDashboard } from "./components/prism/PrismEmptyDashboard";
 import {
   clampSidebarWidth,
   readSidebarWidth,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  WORKBENCH_MIN_DOCKED_WIDTH,
   computeSidebarMaxWidthForLayout,
   resolveEffectiveSidebarWidth,
   resolveEffectiveWorkbenchWidth,
@@ -114,16 +115,17 @@ import {
   type ThemeFxOptionKey,
   DEFAULT_APPEARANCE,
   applyAppearanceToDocument,
-  readStoredAppearance,
   resolveActiveTheme,
   resolveColorScheme,
   selectColorSchemePrefs,
   selectPalettePrefs,
   toggleQuickThemePrefs,
-  toggleThemeFxOptionPrefs,
-  writeStoredAppearance
+  toggleThemeFxOptionPrefs
 } from "./lib/appearance";
-import { applyAppearanceProfile, isAppearanceProfileApplied, sameAppearance } from "./lib/appearance-profiles";
+import {
+  ACTIVE_PROFILES_KEY, type AppearanceHistory, type AppearanceState, readAppearanceState,
+  recordAppearance, toggleProfile, undoAppearanceChange, writeAppearanceState
+} from "./lib/appearance-state";
 import { useMacAppearance } from "./lib/use-mac-appearance";
 import {
   ApiError,
@@ -183,9 +185,8 @@ import { workspaceFile } from "@shared/workspace-path";
 import { formatShortcutHint, matchAppShortcut } from "./lib/shortcuts";
 import { applySessionSnapshot } from "./lib/session-updates";
 import { SessionViewStore } from "./lib/session-view-store";
-import { deriveSessionFileChanges } from "./lib/turn-file-ui";
 import { useWorkspaceLayout } from "./lib/workspace-layout";
-import { notifyTask } from "./lib/task-notification";
+import { notifyTask, waitingReminders } from "./lib/task-notification";
 
 const WB_WIDTH_STORAGE_KEY = "pi-web-workbench-width";
 const TERM_DOCK_STORAGE_KEY = "pi-web-terminal-dock";
@@ -320,6 +321,27 @@ function parseGoalStatus(raw?: string): GoalModeState | null {
   }
 }
 
+function GoalTimer({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    let timer: number | undefined;
+    const tick = () => setNow(Date.now());
+    const resume = () => {
+      window.clearInterval(timer);
+      if (document.hidden) return;
+      tick();
+      timer = window.setInterval(tick, 1000);
+    };
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [startedAt]);
+  return <span role="timer" aria-live="off">{formatGoalElapsed(startedAt, now)}</span>;
+}
+
 function formatGoalElapsed(startedAt: number, nowMs: number): string {
   const sec = Math.max(0, Math.floor((nowMs - startedAt) / 1000));
   if (sec < 60) return `${sec}s`;
@@ -397,9 +419,11 @@ export function App() {
   workbenchOverlaysChatRef.current = workbenchOverlaysChat;
   const dockedWorkbenchWidth = workbenchOpen && !workbenchOverlaysChat ? workbenchWidth : 0;
   const effectiveSidebarWidth = resolveEffectiveSidebarWidth(sidebarWidth, viewportWidth, dockedWorkbenchWidth);
+  const reservedSidebarWidth = sidebarOpen && !sidebarIsDrawer ? effectiveSidebarWidth : 0;
+  const maxWorkbenchWidth = resolveEffectiveWorkbenchWidth(740, viewportWidth, reservedSidebarWidth ? SIDEBAR_MIN_WIDTH : 0);
   const effectiveWorkbenchWidth =
     workbenchOpen && !workbenchOverlaysChat
-      ? resolveEffectiveWorkbenchWidth(workbenchWidth, viewportWidth, effectiveSidebarWidth)
+      ? resolveEffectiveWorkbenchWidth(workbenchWidth, viewportWidth, reservedSidebarWidth)
       : workbenchWidth;
   const effectiveSidebarWidthRef = useRef(effectiveSidebarWidth);
   effectiveSidebarWidthRef.current = effectiveSidebarWidth;
@@ -431,7 +455,7 @@ export function App() {
   const [terminalModule, setTerminalModule] = useState<typeof import("./components/TerminalPanel")>();
   const [automationsModule, setAutomationsModule] = useState<typeof import("./components/AutomationsModal")>();
   const [commandPaletteModule, setCommandPaletteModule] = useState<typeof import("./components/CommandPalette")>();
-  const [configPanel, setConfigPanel] = useState<ConfigPanelId>(() => initialRoute.panel ?? "appearance");
+  const [configPanel, setConfigPanel] = useState<ConfigPanelId>(() => initialRoute.panel ?? "general");
   const [configScope, setConfigScope] = useState<ConfigScope>(() => initialRoute.scope ?? "global");
   const [configEditorMode, setConfigEditorMode] = useState<"form" | "json">(() => initialRoute.editorMode ?? "form");
   const [configTuiTab, setConfigTuiTab] = useState<TuiSubTab>(() => initialRoute.tuiTab ?? "tui");
@@ -474,6 +498,7 @@ export function App() {
       sessionStorage.removeItem("pi-studio:onboarding-dismissed:v1");
     } catch { /* optional */ }
   }, []);
+  const [guideRequested, setGuideRequested] = useState(false);
   const [welcomeGuideState, setWelcomeGuideState] = useState<WelcomeGuideState>(() => readWelcomeGuideState());
   const handleChangeWelcomeStep = useCallback((nextStep: WelcomeWizardStep, method?: WelcomeConnectMethod) => {
     setWelcomeGuideState(setWelcomeGuideActiveStep(nextStep, method));
@@ -523,15 +548,16 @@ export function App() {
   const [restoringArchive, setRestoringArchive] = useState<ReadonlySet<string>>(new Set());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [externalDraft, setExternalDraft] = useState<ComponentProps<typeof Composer>["externalDraftInjection"]>(null);
-  const [appearance, setAppearance] = useState<AppearancePrefs>(() => readStoredAppearance());
-  const [previousAppearance, setPreviousAppearance] = useState<AppearancePrefs>();
+  const [appearanceHistory, setAppearanceHistory] = useState<AppearanceHistory>(() => ({
+    current: readAppearanceState(), past: []
+  }));
+  const { appearance } = appearanceHistory.current;
   const [browserDark, setBrowserDark] = useState<boolean>(() => readBrowserDarkPreference());
   const macAppearance = useMacAppearance(authState === "authenticated", appearance.theme === "macos");
   const [extensionTitle, setExtensionTitle] = useState<string | null>(null);
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [stoppingGoal, setStoppingGoal] = useState(false);
-  const [goalNowMs, setGoalNowMs] = useState(() => Date.now());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const automationsOpen = workspaceView === "automations";
@@ -644,21 +670,24 @@ export function App() {
   const bootInstanceIdRef = useRef<string | null>(null);
   const isStreamingRef = useRef(false);
   const serviceReconnectingRef = useRef(false);
-  const quotasLoadingRef = useRef(false);
+  const pendingQuotaRequest = useRef<{ force: boolean } | null>(null);
   const prevStreamingRef = useRef(false);
 
   const refreshQuotas = useCallback(async (force = false) => {
-    if (quotasLoadingRef.current && !force) return;
-    quotasLoadingRef.current = true;
+    if (pendingQuotaRequest.current && (!force || pendingQuotaRequest.current.force)) return;
+    const request = { force };
+    pendingQuotaRequest.current = request;
     setQuotasLoading(true);
     try {
       const data = await fetchProviderQuotas(force);
-      setQuotas(data);
+      if (pendingQuotaRequest.current === request) setQuotas(data);
     } catch {
       // Ignore transient quota errors silently in background
     } finally {
-      quotasLoadingRef.current = false;
-      setQuotasLoading(false);
+      if (pendingQuotaRequest.current === request) {
+        pendingQuotaRequest.current = null;
+        setQuotasLoading(false);
+      }
     }
   }, []);
 
@@ -998,10 +1027,10 @@ export function App() {
   }, [appearance, browserDark, macAppearance?.scheme]);
 
   useEffect(() => {
-    const storageKeySet = new Set<string>(APPEARANCE_STORAGE_KEYS);
+    const storageKeySet = new Set<string>([...APPEARANCE_STORAGE_KEYS, ACTIVE_PROFILES_KEY]);
     const onStorage = (e: StorageEvent) => {
       if (e.key === null || storageKeySet.has(e.key)) {
-        setAppearance(readStoredAppearance());
+        setAppearanceHistory({ current: readAppearanceState(), past: [] });
       }
     };
     window.addEventListener("storage", onStorage);
@@ -1021,24 +1050,23 @@ export function App() {
     };
   }, []);
 
-  const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
-    setAppearance((prev) => {
-      const next: AppearancePrefs = { ...prev, ...patch };
-      writeStoredAppearance(next);
+  const changeAppearance = useCallback((change: (current: AppearanceState) => AppearanceState) => {
+    setAppearanceHistory(history => {
+      const next = recordAppearance(history, change(history.current));
+      if (next !== history) writeAppearanceState(next.current);
       return next;
     });
   }, []);
-
-  const replaceAppearance = (next: AppearancePrefs) => {
-    if (sameAppearance(appearance, next)) return;
-    setPreviousAppearance(appearance);
-    writeStoredAppearance(next);
-    setAppearance(next);
-  };
-  const undoAppearance = previousAppearance ? () => {
-    writeStoredAppearance(previousAppearance);
-    setAppearance(previousAppearance);
-    setPreviousAppearance(undefined);
+  const updateAppearance = useCallback((patch: Partial<AppearancePrefs>) => {
+    changeAppearance(state => ({ ...state, appearance: { ...state.appearance, ...patch } }));
+  }, [changeAppearance]);
+  const replaceAppearance = (next: AppearanceState) => changeAppearance(() => next);
+  const undoAppearance = appearanceHistory.past.length ? () => {
+    setAppearanceHistory(history => {
+      const next = undoAppearanceChange(history);
+      writeAppearanceState(next.current);
+      return next;
+    });
   } : undefined;
 
   const resolvedTheme = resolveColorScheme(appearance.theme, browserDark, macAppearance?.scheme);
@@ -1126,9 +1154,19 @@ export function App() {
     setSidebarOpen((open) => !open);
   }, [workbenchMaximized, sidebarOpen, sidebarIsDrawer, setSidebarOpen]);
 
-  const phoneWorkbenchShown = useRef(false);
+  const reviewTrigger = useRef<HTMLElement | null>(null);
+  const overlayWorkbenchShown = useRef(false);
   useLayoutEffect(() => {
-    const shown = phoneLayout && workbenchOpen;
+    if (!workbenchOpen && reviewTrigger.current) {
+      const prior = reviewTrigger.current;
+      reviewTrigger.current = null;
+      if (prior.isConnected) {
+        prior.focus({ preventScroll: true });
+        overlayWorkbenchShown.current = false;
+        return;
+      }
+    }
+    const shown = workbenchOverlaysChat && workbenchOpen && Boolean(workbenchModule);
     let focusTarget: string | undefined;
     if (workbenchOpenedFromSummary.current) {
       if (workbenchOpen) {
@@ -1137,47 +1175,37 @@ export function App() {
         workbenchOpenedFromSummary.current = false;
         if (document.activeElement === document.body) focusTarget = ".header-summary-trigger";
       }
-    } else if (shown !== phoneWorkbenchShown.current) {
+    } else if (shown !== overlayWorkbenchShown.current) {
       focusTarget = shown ? ".wb-pane-close" : "[aria-controls='workspace-workbench']";
     }
     if (focusTarget) shellRef.current?.querySelector<HTMLElement>(focusTarget)?.focus({ preventScroll: true });
-    phoneWorkbenchShown.current = shown;
-  }, [phoneLayout, workbenchOpen]);
+    overlayWorkbenchShown.current = shown;
+  }, [workbenchOverlaysChat, workbenchOpen, workbenchModule]);
 
   const activeTheme = resolveActiveTheme(appearance, resolvedTheme);
 
   const toggleQuickTheme = useCallback(() => {
-    setAppearance((prev) => {
-      const next = toggleQuickThemePrefs(prev, browserDark, macAppearance?.scheme);
-      writeStoredAppearance(next);
-      return next;
-    });
-  }, [browserDark, macAppearance?.scheme]);
+    changeAppearance(state => ({
+      ...state, appearance: toggleQuickThemePrefs(state.appearance, browserDark, macAppearance?.scheme)
+    }));
+  }, [changeAppearance, browserDark, macAppearance?.scheme]);
 
   const handleSelectPalette = useCallback((palette: PaletteId) => {
-    setAppearance((prev) => {
-      const currentResolved = resolveColorScheme(prev.theme, browserDark, macAppearance?.scheme);
-      const next = selectPalettePrefs(prev, currentResolved, palette);
-      writeStoredAppearance(next);
-      return next;
+    changeAppearance(state => {
+      const scheme = resolveColorScheme(state.appearance.theme, browserDark, macAppearance?.scheme);
+      return { ...state, appearance: selectPalettePrefs(state.appearance, scheme, palette) };
     });
-  }, [browserDark, macAppearance?.scheme]);
+  }, [changeAppearance, browserDark, macAppearance?.scheme]);
 
   const handleSelectColorScheme = useCallback((theme: ColorSchemePref) => {
-    setAppearance((prev) => {
-      const next = selectColorSchemePrefs(prev, theme, browserDark, macAppearance?.scheme);
-      writeStoredAppearance(next);
-      return next;
-    });
-  }, [browserDark, macAppearance?.scheme]);
+    changeAppearance(state => ({
+      ...state, appearance: selectColorSchemePrefs(state.appearance, theme, browserDark, macAppearance?.scheme)
+    }));
+  }, [changeAppearance, browserDark, macAppearance?.scheme]);
 
   const handleTogglePrismOption = useCallback((key: ThemeFxOptionKey, value: boolean) => {
-    setAppearance((prev) => {
-      const next = toggleThemeFxOptionPrefs(prev, key, value);
-      writeStoredAppearance(next);
-      return next;
-    });
-  }, []);
+    changeAppearance(state => ({ ...state, appearance: toggleThemeFxOptionPrefs(state.appearance, key, value) }));
+  }, [changeAppearance]);
 
   const togglePrismSnow = useCallback(() => {
     handleTogglePrismOption("prismSnow", !activeTheme.fx.prismSnow);
@@ -1189,7 +1217,9 @@ export function App() {
       const target = e.target as HTMLElement | null;
       const isInsideTerminal = Boolean(target?.closest(".terminal-host"));
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (workspaceView === "chat" && (phoneLayout || sidebarIsDrawer) && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
+      // CSS media queries switch before matchMedia's change event after a resize.
+      if (workspaceView === "chat" && workbenchOpen && e.key === "Escape" && !isInsideTerminal &&
+          (workbenchOverlaysChat || shellRef.current?.querySelector(".workbench-drawer-scrim")?.getClientRects().length) &&
           !document.querySelector("dialog[open]:not(.askq-dock)") && !target?.matches("input, textarea")) {
         e.preventDefault();
         if (confirmDiscardWorkbenchEdits()) setWorkbenchOpen(false);
@@ -1244,7 +1274,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phoneLayout, setWorkbenchOpen, toggleSidebar, toggleFullscreen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, sessionScopes, toggleQuickTheme, workspaceView, configPanel, closeConfigPanel]);
+  }, [phoneLayout, workbenchOverlaysChat, setWorkbenchOpen, toggleSidebar, toggleFullscreen, toggleWorkbenchMaximize, terminalDockMode, workbenchOpen, wbTerminalActive, currentProjectId, sessionScopes, toggleQuickTheme, workspaceView, configPanel, closeConfigPanel]);
 
   const workbenchDirtyRef = useRef(false);
   const handleWorkbenchDirtyChange = useCallback((dirty: boolean) => {
@@ -1384,7 +1414,8 @@ export function App() {
 
   const loadWorkspace = useCallback(
     async ({ projectId, session: preferredSession, requireSession }: WorkspaceLoadTarget) => {
-      const res = await fetchProjects();
+      // Open the target without waiting for every other project's JSONL directory.
+      const res = await fetchProjects({ firstProject: projectId || "__first__" });
       setProjects(res.projects);
       setStandalone(res.standalone);
       if (res.sessionsByProject) {
@@ -1456,6 +1487,16 @@ export function App() {
         pushToast(uiText("原会话已不存在或已归档，已为你打开当前项目"), "info");
       }
       if (!res.sessionsByProject) void refreshSessionsList(target.projectId);
+      const remaining = [...res.projects, ...(res.standalone ? [res.standalone] : [])]
+        .filter(p => !res.sessionsByProject?.[p.projectId] && p.projectId !== target.projectId);
+      if (remaining.length) {
+        void (async () => {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          for (let i = 0; i < remaining.length; i += 3) {
+            await Promise.all(remaining.slice(i, i + 3).map(p => refreshSessionsList(p.projectId)));
+          }
+        })();
+      }
 
       const pendingWb = pendingInitialWbRef.current;
       if (pendingWb) {
@@ -1786,7 +1827,7 @@ export function App() {
     if (foundModels) {
       void refreshQuotas(true);
       window.requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>(".composer-editor[contenteditable='true']")?.focus();
+        document.querySelector<HTMLElement>(".composer-editor[contenteditable='plaintext-only']")?.focus();
       });
     }
     return foundModels;
@@ -1817,7 +1858,7 @@ export function App() {
       wasShowingOnboardingRef.current = false;
       void refreshQuotas(true);
       window.requestAnimationFrame(() => {
-        document.querySelector<HTMLElement>(".composer-editor[contenteditable='true']")?.focus();
+        document.querySelector<HTMLElement>(".composer-editor[contenteditable='plaintext-only']")?.focus();
       });
     }
   }, [snapshot, globalAvailableModels, onboardingDismissed, refreshQuotas]);
@@ -1829,9 +1870,11 @@ export function App() {
     let reconnecting = false;
     const connection = new AbortController();
     let checkingSession = false;
+    const reminders = waitingReminders();
     const disconnect = connectSessionWs(wsSessionKey, {
       onConnectionChange: (st) => {
         setConnectionState(st);
+        if (st !== "connected") reminders.clear();
         if (st === "connected" && reconnecting) {
           reconnecting = false;
           void checkAuthSession(AbortSignal.timeout(2_000))
@@ -1959,6 +2002,11 @@ export function App() {
           return;
         }
         if (msg.type === "session_status") {
+          if (msg.activeStatus === "waiting_input") {
+            reminders.schedule(msg.sessionKey, () => {
+              if (msg.sessionKey !== displayedSessionKey.current) void handleResumeSession(msg.projectId,msg.sessionId);
+            });
+          } else reminders.cancel(msg.sessionKey);
           setSessionsByProject((current) => {
             const sessions = current[msg.projectId];
             const matches = (session: HistoricalSessionMeta) => msg.sessionFile
@@ -1972,6 +2020,7 @@ export function App() {
           return;
         }
         if (msg.type === "task_finished") {
+          reminders.cancel(msg.sessionKey);
           if (msg.sessionKey !== activeSessionKey) void refreshSessionsList(msg.projectId);
           notifyTask(msg, () => {
             if (msg.sessionKey !== displayedSessionKey.current && msg.sessionId) {
@@ -2004,6 +2053,7 @@ export function App() {
     });
 
     return () => {
+      reminders.clear();
       connection.abort();
       disconnect();
     };
@@ -2085,7 +2135,7 @@ export function App() {
       undefined, moveInput);
   };
 
-  const [searchJump, setSearchJump] = useState<{ sessionKey: string; turnId: string } | null>(null);
+  const [searchJump, setSearchJump] = useState<{ sessionKey: string; turnId: string; checks?: boolean } | null>(null);
   const handleResumeSession = (projectId: string, session: string | HistoricalSessionMeta, hit?: SessionTextMatch) =>
     navigateToSession(projectId, () => resumeProjectSession(projectId, session), uiText("恢复会话失败"), hit);
 
@@ -2390,7 +2440,9 @@ export function App() {
     try {
       await sendPrompt(snapshot.sessionKey, { ...params, clientRequestId });
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : uiText("发送失败"), "error");
+      if (!(err instanceof Error && err.message === uiText("已取消本次调用，草稿已保留。"))) {
+        pushToast(err instanceof Error ? err.message : uiText("发送失败"), "error");
+      }
       throw err;
     }
   };
@@ -2713,8 +2765,20 @@ export function App() {
     [currentProjectId, snapshot?.sessionKey, setWorkbenchOpen]
   );
 
+  const appendRepairDraft = useCallback((sessionKey: string, text: string) => {
+    if (displayedSessionKey.current !== sessionKey) return;
+    const seq = ++draftSeqRef.current;
+    setExternalDraft({ sessionKey, text, seq, append: true, onApplied: () => {
+      setExternalDraft(current => current?.seq === seq ? null : current);
+      pushToast(uiText("已添加到聊天输入框"), "info");
+    }});
+  }, [pushToast]);
+
   const handleReviewTurn = useCallback(
     (turnTarget: HistoricalTurnTarget, focusPath?: string) => {
+      if (document.activeElement instanceof HTMLElement && document.activeElement.closest(".turn-files")) {
+        reviewTrigger.current = document.activeElement;
+      }
       openReviewInWorkbench(turnTarget, focusPath);
     },
     [openReviewInWorkbench]
@@ -2728,17 +2792,26 @@ export function App() {
   const computeSidebarMaxWidth = useCallback(() => {
     const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440;
     const dockedWb =
-      workbenchOpenRef.current && !workbenchOverlaysChatRef.current ? workbenchWidthRef.current : 0;
+      workbenchOpenRef.current && !workbenchOverlaysChatRef.current ? WORKBENCH_MIN_DOCKED_WIDTH : 0;
     return computeSidebarMaxWidthForLayout(viewportW, dockedWb);
+  }, []);
+
+  const persistWorkbenchWidth = useCallback((width: number) => {
+    setWorkbenchWidth(width);
+    try { localStorage.setItem(WB_WIDTH_STORAGE_KEY, String(width)); } catch { /* optional */ }
   }, []);
 
   const commitSidebarWidth = useCallback(
     (nextRaw: number) => {
       const clamped = clampSidebarWidth(nextRaw, computeSidebarMaxWidth());
+      if (workbenchOpenRef.current && !workbenchOverlaysChatRef.current) {
+        const wb = resolveEffectiveWorkbenchWidth(workbenchWidthRef.current, window.innerWidth, clamped);
+        if (wb !== workbenchWidthRef.current) persistWorkbenchWidth(wb);
+      }
       setSidebarWidth(clamped);
       writeSidebarWidth(clamped);
     },
-    [computeSidebarMaxWidth]
+    [computeSidebarMaxWidth, persistWorkbenchWidth]
   );
 
   const resetSidebarWidth = useCallback(() => {
@@ -2770,6 +2843,10 @@ export function App() {
       const renderWidth = () => {
         frame = undefined;
         shell.style.setProperty("--sidebar-w", `${width}px`);
+        if (workbenchOpenRef.current && !workbenchOverlaysChatRef.current) {
+          const wb = resolveEffectiveWorkbenchWidth(workbenchWidthRef.current, window.innerWidth, width);
+          shell.style.setProperty("--wb-width", `${wb}px`);
+        }
       };
       handle.classList.add("is-resizing");
       handle.setPointerCapture(e.pointerId);
@@ -2785,13 +2862,12 @@ export function App() {
           cancelAnimationFrame(frame);
           renderWidth();
         }
-        setSidebarWidth(width);
-        writeSidebarWidth(width);
+        commitSidebarWidth(width);
       };
       handle.addEventListener("pointermove", onMove);
       handle.addEventListener("lostpointercapture", onEnd);
     },
-    [computeSidebarMaxWidth]
+    [computeSidebarMaxWidth, commitSidebarWidth]
   );
 
   useEffect(() => {
@@ -2802,6 +2878,10 @@ export function App() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  function saveWorkbenchWidth(value: number) {
+    persistWorkbenchWidth(Math.max(WORKBENCH_MIN_DOCKED_WIDTH, Math.min(maxWorkbenchWidth, value)));
+  }
 
   const startResizeWorkbench = (e: PointerEvent) => {
     e.preventDefault();
@@ -2815,10 +2895,14 @@ export function App() {
     const renderWidth = () => {
       frame = undefined;
       shell.style.setProperty("--wb-width", `${width}px`);
+      if (reservedSidebarWidth) {
+        const side = resolveEffectiveSidebarWidth(sidebarWidth, window.innerWidth, width);
+        shell.style.setProperty("--sidebar-w", `${side}px`);
+      }
     };
     handle.setPointerCapture(e.pointerId);
     const onMove = (ev: PointerEvent) => {
-      width = Math.round(Math.max(280, Math.min(740, startW + startX - ev.clientX)));
+      width = Math.round(Math.max(320, Math.min(maxWorkbenchWidth, startW + startX - ev.clientX)));
       frame ??= requestAnimationFrame(renderWidth);
     };
     const onEnd = () => {
@@ -2828,12 +2912,7 @@ export function App() {
         cancelAnimationFrame(frame);
         renderWidth();
       }
-      setWorkbenchWidth(width);
-      try {
-        localStorage.setItem(WB_WIDTH_STORAGE_KEY, String(width));
-      } catch {
-        // Ignore unavailable storage.
-      }
+      saveWorkbenchWidth(width);
     };
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("lostpointercapture", onEnd);
@@ -2974,7 +3053,7 @@ export function App() {
         return;
       }
       if (route.view === "config") {
-        setConfigPanel(route.panel ?? "appearance");
+        setConfigPanel(route.panel ?? "general");
         setConfigScope(route.scope ?? "global");
         setConfigEditorMode(route.editorMode ?? "form");
         setConfigTuiTab(route.tuiTab ?? "tui");
@@ -3231,12 +3310,6 @@ export function App() {
     [snapshot?.turns]
   );
 
-  useEffect(() => {
-    if (!goalState?.active) return;
-    setGoalNowMs(Date.now());
-    const id = window.setInterval(() => setGoalNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [goalState?.active, goalState?.startedAt]);
 
   if (authState === "checking") {
     return (
@@ -3367,7 +3440,7 @@ export function App() {
             tuiTab={configTuiTab}
             onTuiTabChange={setConfigTuiTab}
             onClose={closeConfigPanel}
-            appearance={appearance}
+            appearanceState={appearanceHistory.current}
             browserDark={browserDark}
             macAppearance={macAppearance}
             quotas={quotas}
@@ -3381,6 +3454,7 @@ export function App() {
             onInstallManagedPi={handleInstallManagedPi}
             welcomeGuideCompleted={welcomeGuideState.completed}
             onResetWelcomeGuide={() => {
+              setGuideRequested(true);
               setWelcomeGuideState(resetWelcomeGuide());
               reopenOnboarding();
               closeConfigPanel();
@@ -3475,7 +3549,6 @@ export function App() {
       key !== "pi-studio-review" &&
       (key !== "pi-studio-image" || !imageCommandRunning)
   );
-  const sessionChanges = deriveSessionFileChanges(snapshot, currentProject?.folders);
   const supportsImages = Boolean(snapshot.model?.input.includes("image"));
   const firstPromptSnippet = snapshot.turns[0]?.userMessage.text?.replace(/\s+/g, " ").trim();
   const histMatch = (sessionsByProject[currentProjectId] || []).find(
@@ -3520,9 +3593,6 @@ export function App() {
           visualMode={activeTheme.visualMode}
           showMatrix={activeTheme.fx.prismMatrix}
           showSnow={activeTheme.fx.prismSnow}
-          showSnowToggle={workspaceView === "chat" && !automationsOpen && !workbenchOpen}
-          hideParticleLabel={activeTheme.themeDef.particleToggleLabels?.hide}
-          onToggleSnow={togglePrismSnow}
         />
       ) : null}
       <Sidebar
@@ -3555,7 +3625,7 @@ export function App() {
         }}
         orphanWorktreesByProject={orphanWorktreesByProject}
         onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
-        onOpenSettings={(trigger) => openConfigPanel("appearance", trigger)}
+        onOpenSettings={(trigger) => openConfigPanel("general", trigger)}
         pageFullscreen={pageFullscreen}
         onToggleFullscreen={toggleFullscreen}
         appearance={appearance}
@@ -3571,6 +3641,7 @@ export function App() {
         onToggleSidebar={toggleSidebar}
         onCloseMobileSidebar={closeDrawer}
         sidebarWidth={effectiveSidebarWidth}
+        sidebarMaxWidth={computeSidebarMaxWidth()}
         onStartResizeSidebar={startResizeSidebar}
         onResetSidebarWidth={resetSidebarWidth}
         onNudgeSidebarWidth={nudgeSidebarWidth}
@@ -3625,6 +3696,7 @@ export function App() {
           globalAvailableModels.length === 0;
         const showWelcomeGuide =
           !welcomeGuideState.completed &&
+          (guideRequested || hasZeroModels || welcomeGuideState.activeStep > 1) &&
           snapshot.turns.length === 0 &&
           !snapshot.tuiTerminalId;
         const showModelOnboarding =
@@ -3638,7 +3710,18 @@ export function App() {
           id: summaryPanelId,
           branch: snapshot.worktree?.branchName,
           turnsCount: snapshot.turns.length,
-          sessionChanges,
+          overview: {
+            snapshot,
+            folders: effectiveWorkbenchProject?.folders ?? currentProject?.folders,
+            onJump: (turnId: string, checks = false) => {
+              setSearchJump({ sessionKey: snapshot.sessionKey, turnId, checks });
+            },
+            onReview: openReviewInWorkbench,
+            onInspect: handleInspectSubagent,
+            onDraft: appendRepairDraft,
+            onPreview: openImageLightbox,
+            onOpenFile: openFileInWorkbench
+          },
           terminalActive: terminalPtyRunning,
           onOpenReview: (path?: string) => openReviewInWorkbench(null, path),
           onOpenFiles: openFilesInWorkbench,
@@ -3656,7 +3739,7 @@ export function App() {
             />
           );
         return (
-      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide ? " is-empty-hero" : ""}${showWelcomeGuide ? " is-onboarding" : ""}`}>
+      <main class={`main-pane${snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide ? " is-empty-hero" : ""}${showWelcomeGuide || showModelOnboarding ? " is-onboarding" : ""}`}>
         <HeaderBar
           key={snapshot.sessionKey}
           project={currentProject}
@@ -3861,7 +3944,7 @@ export function App() {
 
         <div class={showPinnedSummary ? "conversation-layout has-summary" : "conversation-layout"}>
           {currentProject && !workbenchOpen ? (
-            <SessionOverviewCard {...summaryProps} open={showPinnedSummary}
+            <SessionOverviewCard key={snapshot.sessionKey} {...summaryProps} open={showPinnedSummary}
               onAction={() => { workbenchOpenedFromSummary.current = true; }} />
           ) : null}
           <div class="conversation-reading">
@@ -3934,6 +4017,7 @@ export function App() {
           onOpenFile={openFileInWorkbench}
           onOpenTurnDiff={openTurnDiffInWorkbench}
           onReviewTurn={handleReviewTurn}
+          onRepair={appendRepairDraft}
           onTurnFilesReverted={handleTurnFilesReverted}
           onInspectSubagent={handleInspectSubagent}
           onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
@@ -3972,6 +4056,8 @@ export function App() {
           supportsImages={supportsImages}
           model={snapshot.model}
           availableModels={snapshot.availableModels}
+          execution={snapshot.execution}
+          codexFast={snapshot.codexFast}
           enabledModels={snapshot.enabledModels}
           thinkingLevel={snapshot.thinkingLevel}
           availableThinkingLevels={snapshot.availableThinkingLevels}
@@ -4055,7 +4141,7 @@ export function App() {
                 </div>
                 <div class="goal-mode-banner-meta">
                   <span class="goal-mode-round">
-                    {uiText("第 {0}/{1} 轮", goalState.round, goalState.maxRounds)} · {formatGoalElapsed(goalState.startedAt, goalNowMs)}
+                    {uiText("第 {0}/{1} 轮", goalState.round, goalState.maxRounds)} · <GoalTimer startedAt={goalState.startedAt} />
                   </span>
                   <button
                     type="button"
@@ -4176,8 +4262,13 @@ export function App() {
           }}
           onOpenModelSettings={() => openConfigPanel("models")}
           onOpenOnboarding={hasZeroModels ? () => {
-            if (showModelOnboarding) {
-              document.querySelector<HTMLElement>(".onboard-stage")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            if (showWelcomeGuide) {
+              handleChangeWelcomeStep(2);
+            } else if (showModelOnboarding) {
+              const title = document.getElementById("onboard-title");
+              const feed = title?.closest(".feed-scroll");
+              if (feed) feed.scrollTop = 0;
+              title?.focus({ preventScroll: true });
             } else if (snapshot.turns.length === 0 && !snapshot.tuiTerminalId) {
               reopenOnboarding();
             } else {
@@ -4187,6 +4278,13 @@ export function App() {
           onPreviewImages={openImageLightbox}
           emptyCentered={snapshot.turns.length === 0 && !snapshot.tuiTerminalId && !showModelOnboarding && !showWelcomeGuide}
         />
+            {activeTheme.visualMode && activeTheme.fx.prismSnow && workspaceView === "chat" && !automationsOpen && !workbenchOpen && (
+              <ParticleToggle
+                mode={activeTheme.visualMode}
+                label={activeTheme.themeDef.particleToggleLabels?.hide ?? "隐藏飘雪"}
+                onHide={togglePrismSnow}
+              />
+            )}
           </div>
         </div>
       </main>
@@ -4205,6 +4303,20 @@ export function App() {
             role="separator"
             aria-orientation="vertical"
             aria-label={uiText("调整工作台宽度")}
+            tabIndex={workbenchOpen && !workbenchOverlaysChat ? 0 : -1}
+            aria-valuemin={320}
+            aria-valuemax={maxWorkbenchWidth}
+            aria-valuenow={effectiveWorkbenchWidth}
+            onDblClick={() => saveWorkbenchWidth(410)}
+            onKeyDown={e => {
+              const step = e.shiftKey ? 32 : 8;
+              const width = e.key === "ArrowLeft" ? effectiveWorkbenchWidth + step
+                : e.key === "ArrowRight" ? effectiveWorkbenchWidth - step
+                : e.key === "Home" ? 320 : e.key === "End" ? 740 : e.key === "Enter" ? 410 : undefined;
+              if (width === undefined) return;
+              e.preventDefault();
+              saveWorkbenchWidth(width);
+            }}
             onPointerDown={startResizeWorkbench}
           />
           {workbenchModule ? (
@@ -4402,7 +4514,7 @@ export function App() {
         tuiTab={configTuiTab}
         onTuiTabChange={setConfigTuiTab}
         onClose={closeConfigPanel}
-        appearance={appearance}
+        appearanceState={appearanceHistory.current}
         browserDark={browserDark}
         macAppearance={macAppearance}
         quotas={quotas}
@@ -4416,6 +4528,7 @@ export function App() {
         onInstallManagedPi={handleInstallManagedPi}
         welcomeGuideCompleted={welcomeGuideState.completed}
         onResetWelcomeGuide={() => {
+          setGuideRequested(true);
           setWelcomeGuideState(resetWelcomeGuide());
           reopenOnboarding();
           closeConfigPanel();
@@ -4543,9 +4656,9 @@ export function App() {
         }}
         onToggleTheme={toggleQuickTheme}
         onApplyAppearanceProfile={(profile) => {
-          if (!isAppearanceProfileApplied(appearance, resolvedTheme, profile)) {
-            replaceAppearance(applyAppearanceProfile(appearance, resolvedTheme, profile));
-          }
+          changeAppearance(state => "appearance" in profile
+            ? { appearance: profile.appearance, layers: [] }
+            : toggleProfile(state, profile, resolvedTheme));
         }}
         onOpenSettingsPanel={(panel) => openConfigPanel(panel)}
         onOpenAutomations={openScheduledTasks}

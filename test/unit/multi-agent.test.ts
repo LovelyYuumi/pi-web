@@ -118,6 +118,25 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
     expect(parseSubagentProtocol("other prompt")).toBeNull();
   });
 
+  it("tracks same-batch write attempts by full path without exporting parent directories", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"pi-writers-"));
+    cleanups.push(() => fs.rmSync(tmp,{recursive:true,force:true}));
+    const paths = ["one/src/a.ts","two/src/a.ts","one/src/./a.ts",".env",".env"];
+    class Writer extends FakeSubagentRpc {
+      async sendCommand(cmd: any) {
+        if (cmd.type === "prompt") {
+          this.emit("event", {type:"tool_execution_start",toolName:"edit",args:{path:paths.shift()}});
+          this.emit("event", {type:"tool_execution_start",toolName:"read",args:{path:"README.md"}});
+        }
+        return super.sendCommand(cmd);
+      }
+    }
+    const mgr = new SubagentManager({rpcFactory:opts => new Writer(opts) as any});
+    const batch = await mgr.dispatchBatch({sessionKey:"writers",turnId:"turn",cwd:tmp,agentDir:tmp,piBin:"fake-pi",
+      tasks:paths.map((_,i) => ({role:"coder",task:"task-"+i}))});
+    expect(batch.runs.map(r => r.summary.sharedWriteTarget)).toEqual(["src/a.ts",undefined,"src/a.ts",undefined,undefined]);
+  });
+
   it("caps parallel subagents at 4, sets non-recursive env, passes role flags, and supports cancellation", async () => {
     FakeSubagentRpc.instances = [];
     FakeSubagentRpc.activeCount = 0;
@@ -174,6 +193,43 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
     expect(cancelled).toBe(true);
     const res = await dispatchPromise;
     expect(res.runs[0]!.summary.status).toBe("cancelled");
+  });
+
+  it.each([["balanced",4],["economy",2]] as const)("shares %s capacity across parallel batches and releases queued cancellations", async (mode, limit) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"pi-web-cap-"));
+    const mgr = new SubagentManager({rpcFactory: opts => new FakeSubagentRpc(opts) as any});
+    FakeSubagentRpc.instances = [];
+    FakeSubagentRpc.activeCount = FakeSubagentRpc.peakActive = 0;
+    FakeSubagentRpc.holdUntilCancel = true;
+    const execution = {enabled:true,settings:{mode},prepareAuxiliary:async()=>undefined} as any;
+    const batch = (sessionKey:string, size:number) => mgr.dispatchBatch({
+      sessionKey, cwd:tmp, agentDir:tmp, piBin:"fake-pi", execution, parentAllocation:{} as any,
+      tasks:Array.from({length:size},(_,i)=>({role:"researcher",task:"part-"+i}))
+    });
+    try {
+      const running = batch("one",limit);
+      const waiting = batch("one",2);
+      expect(FakeSubagentRpc.activeCount).toBe(limit);
+      const queued = mgr.listSessionRuns("one").filter(r=>r.status==="queued");
+      expect(queued).toHaveLength(2);
+      await mgr.cancelRun("one",queued[0]!.runId);
+      const other = batch("other",1);
+      expect(FakeSubagentRpc.activeCount).toBe(limit+1);
+      await mgr.cancelSessionRuns("other");
+      await other;
+      FakeSubagentRpc.holdUntilCancel = false;
+      await mgr.cancelRun("one",mgr.listSessionRuns("one")[0]!.runId);
+      expect((await waiting).runs.map(r=>r.summary.status)).toEqual(["cancelled","completed"]);
+      expect(FakeSubagentRpc.instances).toHaveLength(limit+2);
+      await mgr.cancelSessionRuns("one");
+      await running;
+      expect(FakeSubagentRpc.activeCount).toBe(0);
+      expect((await batch("one",1)).runs[0]?.summary.status).toBe("completed");
+    } finally {
+      FakeSubagentRpc.holdUntilCancel = false;
+      await mgr.shutdownAll();
+      fs.rmSync(tmp,{recursive:true,force:true});
+    }
   });
 
   it("restores subagentRuns from historical JSONL toolResult details", () => {

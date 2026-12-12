@@ -47,7 +47,8 @@ export function useWorkspaceLayout() {
   const setWorkbenchOpen = useCallback((open: boolean, { preserveSidebarDrawer = false }: {
     preserveSidebarDrawer?: boolean;
   } = {}) => {
-    if (phoneLayout) {
+    // Route restoration depends on this callback. A layout change must not restart workspace boot.
+    if (window.matchMedia(PHONE_QUERY).matches) {
       setPhoneWorkbenchOpen(open);
     } else {
       setDesktopWorkbenchOpen(open);
@@ -58,7 +59,7 @@ export function useWorkspaceLayout() {
       }
     }
     if (open && !preserveSidebarDrawer) setDrawerOpen(false);
-  }, [phoneLayout]);
+  }, []);
 
   return {
     sidebarIsDrawer,

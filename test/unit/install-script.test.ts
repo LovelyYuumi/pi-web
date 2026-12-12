@@ -134,21 +134,27 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
+const blocked = process.env.TEST_BLOCKED_PATH;
+const prefix = blocked ? process.env.npm_config_prefix || blocked : ${JSON.stringify(npmPrefix)};
+const globalRoot = blocked ? path.join(prefix, "lib", "node_modules") : ${JSON.stringify(npmRoot)};
+if (args[0] === "config") { console.log(blocked || ""); process.exit(0); }
 if (args[0] === "root" && args[1] === "-g") {
-  console.log(${JSON.stringify(npmRoot)});
+  console.log(globalRoot);
   process.exit(0);
 }
 if (args[0] === "prefix" && args[1] === "-g") {
-  console.log(${JSON.stringify(npmPrefix)});
+  console.log(prefix);
   process.exit(0);
 }
 if (args[0] === "install" && args.includes("-g")) {
   const tgz = args.find((a) => a.endsWith(".tgz"));
-  const dest = path.join(${JSON.stringify(npmRoot)}, "pi-web");
+  if (blocked && !process.env.npm_config_cache?.endsWith("/npm-cache")) process.exit(3);
+  fs.mkdirSync(path.join(prefix, "bin"), { recursive: true });
+  const dest = path.join(globalRoot, "pi-web");
   fs.rmSync(dest, { recursive: true, force: true });
   fs.mkdirSync(dest, { recursive: true });
   execFileSync("tar", ["-xzf", tgz, "--strip-components=1", "-C", dest]);
-  fs.symlinkSync(path.join(dest, "dist", "cli.js"), path.join(${JSON.stringify(npmPrefix)}, "bin", "piw"));
+  fs.symlinkSync(path.join(dest, "dist", "cli.js"), path.join(prefix, "bin", "piw"));
   process.exit(0);
 }
 process.exit(0);
@@ -181,6 +187,54 @@ process.exit(0);
   return { tmp, env, readCurlLog };
 }
 
+it.runIf(process.platform === "win32")("uses npm.cmd and a private prefix with a blocked Windows cache and global root", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "piw installer "));
+  tempDirs.push(tmp);
+  const blocked = path.join(tmp, "blocked");
+  fs.writeFileSync(blocked, "keep");
+  fs.writeFileSync(path.join(tmp, "npm.ps1"), "throw 'wrong npm shim'");
+  fs.writeFileSync(path.join(tmp, "npm.cmd"), '@echo off\\r\\nnode "%~dp0npm.cjs" %*\\r\\n');
+  fs.writeFileSync(path.join(tmp, "npm.cjs"), `
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const prefix = process.env.npm_config_prefix;
+    const root = path.join(prefix, "node_modules");
+    switch (process.argv[2]) {
+      case "config": console.log(process.env.npm_config_cache); break;
+      case "prefix": console.log(prefix); break;
+      case "root": console.log(root); break;
+      case "install": {
+        if (prefix !== path.join(__dirname, "Pi Studio", "npm") ||
+            !process.env.npm_config_cache.endsWith("npm-cache")) process.exit(5);
+        const pkg = path.join(root, "pi-web");
+        fs.mkdirSync(path.join(pkg, "dist"), {recursive:true});
+        fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({bin:{piw:"dist/cli.js"}}));
+        fs.writeFileSync(path.join(pkg, "dist", "cli.js"), 'console.log("0.7.0")');
+        break;
+      }
+      default: process.exit(2);
+    }
+  `);
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $env:Path = $env:LOCALAPPDATA + ';' + $env:Path
+    if ((Get-Command npm -CommandType Application | Select-Object -First 1).Source -ne (Join-Path $env:LOCALAPPDATA 'npm.cmd')) { throw 'fixture not active' }
+    function Invoke-RestMethod { return @{ assets = @(@{name='pi-web-0.7.0.tgz';browser_download_url='https://example.invalid/package'}) } }
+    function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing) [IO.File]::WriteAllText($OutFile,'fixture') }
+    & ([scriptblock]::Create([IO.File]::ReadAllText($env:TEST_INSTALLER)))
+    if ($env:npm_config_prefix -ne $env:TEST_BLOCKED -or $env:npm_config_cache -ne $env:TEST_BLOCKED) { throw 'npm overrides leaked' }
+  `;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(npm_config_(cache|prefix)|LOCALAPPDATA|GITHUB_TOKEN|GH_TOKEN)$/i.test(key)));
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    env: {...env, LOCALAPPDATA:tmp, PI_WEB_STATE_DIR:path.join(tmp,"state"), PI_WEB_VERSION:"0.7.0",
+      PI_WEB_FORCE_SOURCE:"0", TEST_INSTALLER:path.join(REPO_ROOT,"install.ps1"), TEST_BLOCKED:blocked,
+      npm_config_prefix:blocked, npm_config_cache:blocked}, timeout:25000
+  });
+  expect(fs.existsSync(path.join(tmp,"Pi Studio","npm","node_modules","pi-web","dist","cli.js"))).toBe(true);
+  expect(fs.readFileSync(blocked,"utf8")).toBe("keep");
+}, 30000);
+
 describe.skipIf(process.platform === "win32")("install.sh Unix shell compatibility", () => {
   it("passes `bash -n` syntax validation", () => {
     execFileSync("/bin/bash", ["-n", INSTALL_SH], { encoding: "utf8" });
@@ -195,6 +249,23 @@ describe.skipIf(process.platform === "win32")("install.sh Unix shell compatibili
     expect(calls[0]?.url).toBe("https://api.github.com/repos/LovelyYuumi/pi-web/releases/latest");
     expect(calls[0]?.headers.some((h) => h.startsWith("Authorization:"))).toBe(false);
     expect(calls.some((c) => c.url.endsWith("/pi-web-0.7.0.tgz"))).toBe(true);
+  });
+
+  it("installs in a user prefix with a private cache when both npm targets are blocked", () => {
+    const { tmp, env } = setupMockInstallEnv("api_200");
+    const home = path.join(tmp, "用户 home");
+    fs.mkdirSync(home);
+    const blocked = path.join(tmp, "not a directory");
+    fs.writeFileSync(blocked, "keep");
+    delete env.npm_config_prefix;
+    const log = execFileSync("/bin/bash", [INSTALL_SH], {
+      env: { ...env, HOME:home, TEST_BLOCKED_PATH:blocked }, encoding:"utf8"
+    });
+    expect(log).toContain("private temporary cache");
+    expect(log).toContain(path.join(home, ".local", "bin", "piw"));
+    expect(fs.existsSync(path.join(home, ".local", "bin", "piw"))).toBe(true);
+    expect(fs.readFileSync(blocked,"utf8")).toBe("keep");
+    expect(fs.existsSync(path.join(home,".npmrc"))).toBe(false);
   });
 
   it("falls back to releases/latest redirect URL when GitHub API returns 403", () => {

@@ -659,6 +659,7 @@ interface CacheSlot {
 }
 
 export interface ProviderQuotaManagerOptions {
+  scanLocalUsage?: () => Promise<Map<string, ProviderLocalUsageSummary>>;
   piBin: string;
   agentDirOverride?: string;
   stateDir?: string;
@@ -759,7 +760,7 @@ export class ProviderQuotaManager {
   private readonly httpRequest: NonNullable<ProviderQuotaManagerOptions["httpRequest"]>;
   private readonly runQoderQuota: typeof readQoderQuota;
   private readonly runMagpieQuota: typeof readMagpieQuotas;
-  private readonly usageScanner: LocalPiUsageScanner;
+  private readonly scanLocalUsage: () => Promise<Map<string, ProviderLocalUsageSummary>>;
   private readonly quotaHistory: QuotaHistoryStore;
 
   private cache = new Map<string, CacheSlot>();
@@ -775,7 +776,8 @@ export class ProviderQuotaManager {
     this.httpRequest = options.httpRequest ?? httpsJsonRequest;
     this.runQoderQuota = options.runQoderQuota ?? readQoderQuota;
     this.runMagpieQuota = options.runMagpieQuota ?? readMagpieQuotas;
-    this.usageScanner = new LocalPiUsageScanner(options.agentDirOverride);
+    const scanner = new LocalPiUsageScanner(options.agentDirOverride);
+    this.scanLocalUsage = options.scanLocalUsage ?? (async () => scanner.scan());
     this.quotaHistory = new QuotaHistoryStore(options.stateDir);
   }
 
@@ -1324,7 +1326,7 @@ export class ProviderQuotaManager {
     const work = (async (): Promise<ProviderQuotasPayload> => {
       const [providers, usageMap] = await Promise.all([
         this.providerAuth.listProviders(availableModels, false),
-        Promise.resolve(this.usageScanner.scan())
+        this.scanLocalUsage()
       ]);
       const readyProviders = providers.filter((p) => p.status === "ready");
       const hasPiOpenAiOAuth = readyProviders.some(

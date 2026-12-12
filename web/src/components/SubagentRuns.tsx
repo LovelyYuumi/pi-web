@@ -151,6 +151,9 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
             </span>
           </div>
           <div class="subagent-task-line">{run.task}</div>
+          {run.sharedWriteTarget && <div class="subagent-live-line is-error">
+            {uiText("多个子任务尝试写入 {0}，请核对最终差异。",run.sharedWriteTarget)}
+          </div>}
           {active && run.wrappingUp ? (
             <div class="subagent-live-line is-wrapping">
               {uiText("临近时长上限，正在整理阶段结论…")}
@@ -209,6 +212,7 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
           <span>{uiText("子 Agent 协同")}</span>
         </span>
         <span class="subagent-summary-pills">
+          {runs.some(run => run.sharedWriteTarget) && <span class="subagent-count-pill is-error">{uiText("写入重叠")}</span>}
           {runningCount > 0 ? (
             <span class="subagent-count-pill is-running">{uiText("运行中 {0}", runningCount)}</span>
           ) : null}

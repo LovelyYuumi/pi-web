@@ -46,6 +46,45 @@ TMP_BASE="${TMPDIR:-/tmp}"
 TMP_DIR="$(mktemp -d "${TMP_BASE%/}/pi-studio-install.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# Probe the nearest existing parent without creating system directories.
+can_install_into() {
+  local dir="$1"
+  [[ "$dir" == /* ]] || return 1
+  while [ ! -e "$dir" ] && [ ! -L "$dir" ]; do
+    dir="${dir%/*}"
+    [ -n "$dir" ] || dir=/
+  done
+  [ -d "$dir" ] && [ -w "$dir" ] && [ -x "$dir" ]
+}
+
+USER_INSTALL=""
+TEMP_CACHE=""
+# Scope overrides to npm. The daemon started below must not inherit a temporary cache.
+studio_npm() (
+  if [ -n "$TEMP_CACHE" ]; then
+    unset NPM_CONFIG_CACHE
+    export npm_config_cache="$TEMP_CACHE"
+  fi
+  if [ -n "$USER_INSTALL" ]; then
+    unset NPM_CONFIG_PREFIX
+    export npm_config_prefix="$USER_INSTALL"
+  fi
+  command npm "$@"
+)
+NPM_CACHE="$(npm config get cache 2>/dev/null || true)"
+if [ -n "$NPM_CACHE" ] && ! can_install_into "$NPM_CACHE/_cacache"; then
+  TEMP_CACHE="$TMP_DIR/npm-cache"
+  warn "The npm cache is not writable. Using a private temporary cache for this install."
+fi
+NPM_GLOBAL_ROOT="$(studio_npm root -g)"
+NPM_GLOBAL_PREFIX="$(studio_npm prefix -g)"
+if ! can_install_into "$NPM_GLOBAL_ROOT" || ! can_install_into "$NPM_GLOBAL_PREFIX/bin"; then
+  USER_INSTALL="$HOME/.local"
+  can_install_into "$USER_INSTALL/lib/node_modules" && can_install_into "$USER_INSTALL/bin" ||
+    fail "Neither the npm global directory nor $USER_INSTALL is writable. Check your user directory permissions."
+  warn "The npm global directory is not writable. Installing Pi Studio under $USER_INSTALL for this user."
+fi
+
 fetch_github_api() {
   local api_url="$1"
   local out_file="$2"
@@ -123,7 +162,7 @@ fi
 
 if [ -n "$TARBALL_PATH" ]; then
   info "Installing Pi Studio globally via npm..."
-  npm install -g "$TARBALL_PATH" --no-audit --no-fund
+  studio_npm install -g "$TARBALL_PATH" --no-audit --no-fund
 else
   if [ -n "$RELEASE_TAG" ]; then
     SRC_URL="https://github.com/${PI_WEB_REPO}/archive/refs/tags/${RELEASE_TAG}.tar.gz"
@@ -140,15 +179,15 @@ else
 
   pushd "$SRC_EXTRACT" >/dev/null
   info "Installing build dependencies & compiling..."
-  npm ci --no-audit --no-fund
-  npm run build
-  PKG_FILE="$(npm pack --silent | tail -n 1)"
+  studio_npm ci --no-audit --no-fund
+  studio_npm run build
+  PKG_FILE="$(studio_npm pack --silent | tail -n 1)"
   info "Installing ${PKG_FILE} globally via npm..."
-  npm install -g "${SRC_EXTRACT}/${PKG_FILE}" --no-audit --no-fund
+  studio_npm install -g "${SRC_EXTRACT}/${PKG_FILE}" --no-audit --no-fund
   popd >/dev/null
 fi
 
-PACKAGE_DIR="$(npm root -g)/pi-web"
+PACKAGE_DIR="$(studio_npm root -g)/pi-web"
 CLI_NAME="$(node -p 'require(process.argv[1]).bin?.piw ? "piw" : "pi-web"' "${PACKAGE_DIR}/package.json")"
 CLI_ENTRY="${PACKAGE_DIR}/dist/cli.js"
 INSTALLED_VER="$(node "$CLI_ENTRY" --version)"
@@ -165,7 +204,11 @@ if [ -f "${STATE_DIR}/daemon.json" ] || { [ -z "${PI_WEB_STATE_DIR:-}" ] && [ -f
     warn "Could not restart the running daemon. Run '${CLI_NAME} restart' after active tasks finish."
   fi
 fi
-if ! command -v "$CLI_NAME" >/dev/null 2>&1; then
+if [ -n "$USER_INSTALL" ] && [ "$(command -v "$CLI_NAME" || true)" != "$USER_INSTALL/bin/$CLI_NAME" ]; then
+  warn 'To use this installation, prepend $HOME/.local/bin to PATH in your shell profile.'
+  warn 'For this terminal, run: export PATH="$HOME/.local/bin:$PATH"'
+  CLI_NAME="\"$USER_INSTALL/bin/$CLI_NAME\""
+elif ! command -v "$CLI_NAME" >/dev/null 2>&1; then
   warn "The '${CLI_NAME}' command is not on PATH."
   NPM_PREFIX="$(npm prefix -g 2>/dev/null || true)"
   if [ -n "$NPM_PREFIX" ]; then

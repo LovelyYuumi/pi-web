@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
 import { compareModelsByRank } from "@shared/types";
 import type {
@@ -165,6 +165,20 @@ export function WelcomeGuideStage({
   onNotify
 }: WelcomeGuideStageProps) {
   const step = guideState.activeStep;
+  const stageRef = useRef<HTMLElement>(null);
+  const previousStep = useRef(step);
+  useLayoutEffect(() => {
+    if (previousStep.current === step) return;
+    previousStep.current = step;
+    const stage = stageRef.current;
+    const feed = stage?.closest(".feed-scroll");
+    if (feed) feed.scrollTop = 0;
+    const title = stage?.querySelector<HTMLElement>(".wg-title");
+    if (title) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
+  }, [step]);
   const method: WelcomeConnectMethod = guideState.connectMethod ?? "magpie";
   const [stepErr, setStepErr] = useState("");
 
@@ -808,7 +822,7 @@ export function WelcomeGuideStage({
   }, [magpieStatus]);
 
   return (
-    <section class="wg-stage" aria-label={uiText("新手快速上手引导")}>
+    <section ref={stageRef} class="wg-stage" aria-label={uiText("新手快速上手引导")}>
       <div class="wg-card">
         {/* Minimalist Top Progress Bar */}
         <header class="wg-top">
@@ -993,7 +1007,7 @@ export function WelcomeGuideStage({
               </div>
             </div>
 
-            <footer class="wg-foot">
+            <footer class="wg-foot wg-theme-next">
               <span class="wg-theme-tip">
                 <PaletteIcon size={13} />
                 <span>{uiText("随时可在左下角主题按钮切换")}</span>
@@ -1714,7 +1728,7 @@ export function WelcomeGuideStage({
                 {ctrlStatus && (ctrlStatus.browserEnabled || ctrlStatus.browserConflict) ? (
                   <div class="wg-ctrl-detail">
                     {ctrlStatus.browserConflict ? (
-                      <p class="wg-ctrl-hint">{uiText("同名 MCP 配置已被自定义。请在设置 → MCP 服务中检查冲突。")}</p>
+                      <p class="wg-ctrl-hint">{uiText("同名 MCP 配置已被自定义。请在设置 → MCP 工具中检查冲突。")}</p>
                     ) : (
                       <>
                         <div class="wg-chip-row">
@@ -1816,7 +1830,7 @@ export function WelcomeGuideStage({
                 {ctrlStatus && (ctrlStatus.desktopEnabled || ctrlStatus.desktopConflict || !ctrlStatus.driverInstalled) ? (
                   <div class="wg-ctrl-detail">
                     {ctrlStatus.desktopConflict ? (
-                      <p class="wg-ctrl-hint">{uiText("同名 MCP 配置已被自定义。请在设置 → MCP 服务中检查冲突。")}</p>
+                      <p class="wg-ctrl-hint">{uiText("同名 MCP 配置已被自定义。请在设置 → MCP 工具中检查冲突。")}</p>
                     ) : !ctrlStatus.driverInstalled ? (
                       <p class="wg-ctrl-hint">{uiText("缺少平台驱动。请重新安装 Pi Studio，并保留 npm 可选依赖。")}</p>
                     ) : (

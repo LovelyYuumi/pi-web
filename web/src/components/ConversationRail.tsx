@@ -1,6 +1,6 @@
 import { uiText, useLanguage, serverText } from "../lib/i18n";
 import { memo, useSyncExternalStore } from "preact/compat";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Turn } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
 import { ChevronDownIcon } from "./Icons";
@@ -91,22 +91,22 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
     else if (tick.bottom > bottom) track.scrollTop += Math.ceil(tick.bottom - bottom);
   }, [activeTurnId, compactOpen, items.length]);
 
-  const cancelLeave = () => {
+  const cancelLeave = useCallback(() => {
     if (leaveTimerRef.current !== null) {
       window.clearTimeout(leaveTimerRef.current);
       leaveTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const scheduleLeave = () => {
+  const scheduleLeave = useCallback(() => {
     cancelLeave();
     leaveTimerRef.current = window.setTimeout(() => {
       setHoveredIdx(null);
       leaveTimerRef.current = null;
     }, 150);
-  };
+  }, [cancelLeave]);
 
-  const focusTick = (idx: number, targetEl?: HTMLElement | null) => {
+  const focusTick = useCallback((idx: number, targetEl?: HTMLElement | null) => {
     cancelLeave();
     setHoveredIdx(idx);
     if (targetEl && railRef.current) {
@@ -116,9 +116,9 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
       const maxTop = Math.max(0, railRect.height - 96);
       setCardTopPx(Math.max(0, Math.min(maxTop, rawTop)));
     }
-  };
+  }, [cancelLeave]);
 
-  const handleJump = (turnId: string) => {
+  const handleJump = useCallback((turnId: string) => {
     cancelLeave();
     setHoveredIdx(null);
     if (compactOpen && toggleRef.current?.getClientRects().length) {
@@ -126,7 +126,34 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
       toggleRef.current.focus({ preventScroll: true });
     }
     onJumpToTurn(turnId);
-  };
+  }, [cancelLeave, compactOpen, onJumpToTurn]);
+
+  // Moving across hundreds of entries should only update the preview card.
+  const track = useMemo(() => (
+    <div class="conv-rail-track" id={trackId} ref={trackRef}>
+      {items.map((item) => {
+        const isActive = item.turn.id === activeTurnId;
+        const isRunning = item.turn.status === "running";
+        return (
+          <button
+            key={item.turn.id}
+            type="button"
+            tabIndex={isActive ? 0 : -1}
+            aria-current={isActive ? "step" : undefined}
+            class={`conv-rail-tick ${isActive ? "is-active" : ""} ${isRunning ? "is-running" : ""}`}
+            aria-label={uiText("跳转到第 {0} 轮：{1}", item.index + 1, item.question)}
+            onMouseEnter={(e) => focusTick(item.index, e.currentTarget)}
+            onFocus={(e) => focusTick(item.index, e.currentTarget)}
+            onBlur={scheduleLeave}
+            onClick={() => handleJump(item.turn.id)}
+          >
+            <span class="conv-rail-bar" aria-hidden="true" />
+            <span class="conv-rail-tick-title" aria-hidden="true">{item.index + 1}. {item.question}</span>
+          </button>
+        );
+      })}
+    </div>
+  ), [items, trackId, activeTurnId, focusTick, scheduleLeave, handleJump]);
 
   const activeItem = hoveredIdx !== null ? items[hoveredIdx] : undefined;
 
@@ -138,6 +165,19 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
       onMouseEnter={cancelLeave}
       onMouseLeave={scheduleLeave}
       onKeyDown={(event) => {
+        const current = event.target as HTMLElement;
+        if (current.parentElement === trackRef.current && !event.altKey && !event.metaKey && !event.ctrlKey) {
+          const target = event.key === "ArrowDown" ? current.nextElementSibling
+            : event.key === "ArrowUp" ? current.previousElementSibling
+            : event.key === "Home" ? trackRef.current?.firstElementChild
+            : event.key === "End" ? trackRef.current?.lastElementChild : null;
+          if (target instanceof HTMLElement) {
+            event.preventDefault();
+            event.stopPropagation();
+            target.focus();
+            return;
+          }
+        }
         if (event.key !== "Escape" || !compactOpen || !toggleRef.current?.getClientRects().length) return;
         event.stopPropagation();
         setCompactOpen(false);
@@ -149,29 +189,7 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
         onClick={() => setCompactOpen((value) => !value)}>
         {uiText("对话快速导航")} <ChevronDownIcon size={13} />
       </button>
-      <div class="conv-rail-track" id={trackId} ref={trackRef}>
-        {items.map((item) => {
-          const isActive = item.turn.id === activeTurnId;
-          const isHovered = hoveredIdx === item.index;
-          const isRunning = item.turn.status === "running";
-          return (
-            <button
-              key={item.turn.id}
-              type="button"
-              aria-current={isActive ? "step" : undefined}
-              class={`conv-rail-tick ${isActive ? "is-active" : ""} ${isHovered ? "is-hovered" : ""} ${isRunning ? "is-running" : ""}`}
-              aria-label={uiText("跳转到第 {0} 轮：{1}", item.index + 1, item.question)}
-              onMouseEnter={(e) => focusTick(item.index, e.currentTarget)}
-              onFocus={(e) => focusTick(item.index, e.currentTarget)}
-              onBlur={scheduleLeave}
-              onClick={() => handleJump(item.turn.id)}
-            >
-              <span class="conv-rail-bar" aria-hidden="true" />
-              <span class="conv-rail-tick-title" aria-hidden="true">{item.index + 1}. {item.question}</span>
-            </button>
-          );
-        })}
-      </div>
+      {track}
 
       {activeItem ? (
         <button

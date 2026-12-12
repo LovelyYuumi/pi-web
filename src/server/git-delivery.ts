@@ -214,6 +214,7 @@ function cleanCommitMessageOutput(raw: string): string {
  * Never passes `--offline` so users are never misled into thinking cloud inference ran offline.
  */
 export async function generateAiCommitMessage(options: {
+  execution?: import("./execution-policy.js").ExecutionPolicy;
   folderPath: string;
   piBin: string;
   agentDirOverride?: string;
@@ -304,12 +305,14 @@ export async function generateAiCommitMessage(options: {
           },
           8000
         )
-        .catch(() => {});
+        .catch(() => { throw new Error("无法使用指定的提交说明模型。"); });
     }
-
+    const preferred = options.preferredModel;
+    await options.execution?.prepareAuxiliary(rpc, prompt, preferred && preferred.provider + "/" + preferred.modelId);
     const state = await rpc.sendCommand<{ model?: { provider?: string; id?: string } }>({ type: "get_state" }, 8000);
-    const provider = state?.model?.provider || options.preferredModel?.provider || "";
-    const modelId = state?.model?.id || options.preferredModel?.modelId || "";
+    if (preferred && (state?.model?.provider !== preferred.provider || state.model.id !== preferred.modelId)) throw new Error("提交说明模型与所选模型不匹配。");
+    const provider = state?.model?.provider || "";
+    const modelId = state?.model?.id || "";
     if (!provider || !modelId) {
       throw new Error("未检测到可用的 Pi 推理模型，请先在设置或会话中选择已认证的模型。");
     }

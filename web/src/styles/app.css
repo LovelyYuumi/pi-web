@@ -1037,6 +1037,34 @@ textarea.clean-input:focus-visible {
   cursor: not-allowed;
 }
 
+/* Keep standard and compact action rows aligned across button variants. */
+:is(.config-workspace, .dialog-footer, .modal-footer, .handoff-footer, .ext-dialog-actions,
+    .session-delete-actions, .askq-footer, .dir-path-bar) :is(.btn-primary, .btn-secondary, .btn-danger, .btn-ghost):where(:not(.btn-icon-xs)),
+.config-workspace .cfg-row-actions > .btn-ghost-sm:not(.btn-icon-xs) {
+  min-height: 32px;
+  height: auto;
+  max-width: 100%;
+  padding: 5px 11px;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  justify-content: center;
+}
+.config-workspace :is(.btn-primary, .btn-secondary, .btn-danger, .btn-ghost) > svg { flex: none; }
+:is(.config-workspace, .git-modal-footer, .turn-files-confirm-actions, .auto-item-actions, .modal-footer)
+    :is(.btn-primary-sm, .btn-ghost-sm, .btn-danger-sm):where(:not(.btn-icon-xs)) {
+  min-height: 28px;
+  height: auto;
+  padding: 4px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-radius: 7px;
+  justify-content: center;
+}
+
 .btn-xs {
   height: 24px;
   padding: 0 8px;
@@ -1456,7 +1484,6 @@ textarea.clean-input:focus-visible {
 }
 
 .conv-rail-tick:hover .conv-rail-bar,
-.conv-rail-tick.is-hovered .conv-rail-bar,
 .conv-rail-tick:focus-visible .conv-rail-bar {
   transform: scaleX(1) scaleY(1.25);
   background: var(--accent);
@@ -10512,7 +10539,7 @@ dialog.askq-dock[open] {
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 
 .subagent-batch-head:hover {
@@ -10651,7 +10678,7 @@ dialog.askq-dock[open] {
   border-radius: 10px;
   background: var(--bg-subtle);
   overflow: hidden;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: border-color 0.15s ease;
 }
 
 .subagent-card:hover {

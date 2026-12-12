@@ -41,17 +41,14 @@
   }
 
   .conversation-layout.has-summary .composer-editor {
-    max-block-size: clamp(44px, calc(40dvh - 4rem), 180px);
+    max-block-size: clamp(44px, calc(30dvh - 4rem), 180px);
   }
 
   @media (max-height: 32rem) {
     .conversation-layout.has-summary .feed-scroll {
       --feed-top-inset: var(--space-2);
+      --feed-fade-height: var(--space-3);
       padding-block: var(--feed-top-inset) var(--space-2);
-    }
-
-    .conversation-layout.has-summary .feed-fade-band {
-      height: var(--space-3);
     }
   }
 
@@ -133,6 +130,41 @@
   color: var(--ink);
 }
 
+.main-pane.is-empty-hero .empty-hero-title {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font-size: clamp(1.125rem, 4.5cqi, var(--text-2xl));
+}
+.main-pane.is-empty-hero .empty-hero-project {
+  vertical-align: middle;
+  max-inline-size: min(22em, 65cqi);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container conversation-pane (max-width: 540px) {
+  .conversation-reading .feed-column { width: 100%; }
+  .conversation-reading .feed-scroll { padding-inline: 16px; }
+  .main-pane.is-empty-hero .empty-hero-project { max-inline-size: 45cqi; }
+}
+@media (max-height: 540px) {
+  .main-pane.is-empty-hero .conversation-reading {
+    overflow-y: auto;
+    justify-content: safe center;
+  }
+  .main-pane.is-empty-hero .conversation-reading::after { display: none; }
+  .main-pane.is-empty-hero .feed-wrap { flex: none; }
+  .main-pane.is-empty-hero .feed-scroll { padding-block: 0; }
+  .main-pane.is-empty-hero .feed-column { padding-block: 8px 14px; }
+  .main-pane.is-empty-hero .empty-hero-title { font-size: 1.125rem; }
+  .conversation-reading .feed-scroll {
+    --feed-top-inset: 12px;
+    --feed-fade-height: 12px;
+    padding-block: 12px;
+  }
+}
+
 /* ---------- Active Conversation Stream ---------- */
 .feed-wrap {
   position: relative;
@@ -196,15 +228,11 @@
 .chat-prose > .turn-answer > :first-child { margin-block-start: 0; }
 .chat-prose > .turn-answer > :last-child { margin-block-end: 0; }
 
-.feed-fade-band {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2.5rem;
-  pointer-events: none;
-  background: linear-gradient(to bottom, transparent 0%, var(--canvas) 100%);
-  z-index: 2;
+/* Fade scrolled messages into the actual backdrop, including gradients and particles. */
+.feed-scroll.has-more-below {
+  --feed-mask: linear-gradient(to bottom, #000 calc(100% - var(--feed-fade-height, 2.5rem)), transparent);
+  -webkit-mask-image: var(--feed-mask);
+  mask-image: var(--feed-mask);
 }
 
 .scroll-latest-btn {

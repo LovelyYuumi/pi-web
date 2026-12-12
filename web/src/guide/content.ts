@@ -246,14 +246,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     quickstart: {
       title: "首次打开，7 步点完即用",
       subline: "不需要跳进密密麻麻的设置页。空白会话自带原位轻向导，每屏只做一件事，随时可跳过。",
-      replayNote: "完成后随时可在「设置 → 本地服务」一键重置并重走引导。",
+      replayNote: "完成后随时可在「设置 → 本地服务与通知」一键重置并重走引导。",
       steps: [
         {
           step: 1,
           title: "挑选外观主题",
-          summary: "点击即实时预览全站，先定好你最顺眼的工作台氛围。",
+          summary: "点击主题即可预览。窄窗口会收起输入框旁的粒子开关，仍可在「外观与排版 → 语言与主题」关闭动效。",
           detail: "内置 2 套双模标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃），同屏切换浅色 / 深色 / 跟随系统，智能记忆明暗配对。",
-          highlight: "后续随时可在左下角主题按钮或「设置 → 外观」一键切换，也能单独开关背景动效。"
+          highlight: "在「常用设置」调字号，按 / 搜索「行高」。进入「外观与排版 → 方案与备份」可同时开启多个内置方案。再点一次只取消该方案，也可连续点击「撤销外观变更」逐步回退。"
         },
         {
           step: 2,
@@ -314,7 +314,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "自动后台预热 Qoder 插件，缩短首次浏览器授权等待时间",
             "右上角状态栏直接聚合显示 Magpie 实时额度，同步后立刻可用"
           ],
-          actionHint: "路径：首次引导第 2 步，或「设置 → Provider 认证 → Magpie 本地网关」"
+          actionHint: "路径：首次引导第 2 步，或「设置 → 连接账号 → Magpie 本地网关」"
         },
         {
           id: "acp",
@@ -327,7 +327,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "顶栏额度弹窗独立展示本月累计 Token/轮次，触达月度上限时自动显示官方重置倒计时",
             "原生直连完整支持 Pi 工具链、权限守卫、真实 TPS 与上下文统计；用满后可随时切回 GEMINI_API_KEY"
           ],
-          actionHint: "路径：首次引导「订阅账号一键登录」，或「设置 → Provider 认证 → Google AI Ultra」"
+          actionHint: "路径：首次引导「订阅账号一键登录」，或「设置 → 连接账号 → Google AI Ultra」"
         },
         {
           id: "oauth",
@@ -340,7 +340,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "授权完成后自动刷新模型目录与顶栏额度胶囊",
             "凭证安全写入 ~/.pi/agent/auth.json（仅本机 600 权限）"
           ],
-          actionHint: "路径：首次引导第 2 步，或「设置 → Provider 认证」"
+          actionHint: "路径：首次引导第 2 步，或「设置 → 连接账号」"
         },
         {
           id: "apikey",
@@ -353,7 +353,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "支持自定义端点模型清单、上下文窗口与推理开关",
             "多 Provider 并行共存，随时在对话框底部无缝切换"
           ],
-          actionHint: "路径：「设置 → Provider 认证」或「设置 → 自定义端点」"
+          actionHint: "路径：「设置 → 连接账号」或「设置 → 自定义端点」"
         }
       ],
       flowLabels: {
@@ -451,7 +451,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "对话与代码，在同一个画面协同",
-      galleryCaption: "左侧项目管理支持拖拽调宽（220–400px，双击恢复默认），首次对话后自动生成简洁标题，左下角统一主题切换器提供 2 套标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃，智能明暗配对及动态 Favicon）；中间流式对话支持 `/` 命令、`@` 文件、多选 `$` 技能自由叠加与动态能量推理滑块，外部网址直接在新标签页打开并附带可选「工作台阅读器」图标；右侧统一单行工作台支持同屏分栏预览、可折叠目录树、IDEA 级分支对比、可视化 Git 提交日志与交互终端。点击下方任意主题胶囊可实时预览换肤效果。",
+      galleryCaption: "侧栏可筛选等你回复、未读异常或完成未读。设置中的「本地服务与通知」可开启等待五分钟提醒，也可运行环境自检，分别检查 Pi、模型目录、主目录权限和可选插件。点击项目会话右上角的「会话摘要」查看最近一轮测试、变更、产物和子任务。文档与图片打开当前文件，点轮次跳回记录。指定可信的本地站点和宽度后，点「检查首屏并截图」查看隔离浏览器中的深浅首屏、横向溢出及疑似遮挡。受限资源可能影响显示。反馈和验收清单只追加草稿。看到写入重叠时请核对同批子任务的差异。交付前检查冲突和未提交文件。切到「时间线」后输入问题、文件名或 #3 定位轮次。侧栏和工作台支持拖拽调宽，双击分隔条恢复默认。切换窗口宽度时保留当前会话，小窗口会为对话留出空间。向上翻阅时，底部的消息会逐渐淡出。点击「回到最新」可完整查看最后一条回复。对话导航可用上下键、Home 和 End 选择，按 Enter 跳转。首次对话后自动生成简洁标题，左下角统一主题切换器提供 2 套标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃，智能明暗配对及动态 Favicon）；中间流式对话支持 `/` 命令、`@` 文件、多选 `$` 技能自由叠加与动态能量推理滑块，外部网址直接在新标签页打开并附带可选「工作台阅读器」图标；右侧统一单行工作台支持同屏分栏预览、可折叠目录树、IDEA 级分支对比、可视化 Git 提交日志与交互终端。点击下方任意主题胶囊可实时预览换肤效果。",
       zoomHint: "点击查看大图"
     },
     controls: {
@@ -462,8 +462,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         summary: "内置公开网页搜索（Web Search）随服务启动默认开启；需要操作已登录网站时，可按需开启浏览器操控复用本机 Chrome / Edge 标签页。",
         channels: ["内置 Web Search（默认开启）", "OpenCLI · Browser Bridge", "Playwright · Chrome / Edge"],
         steps: [
-          "公开网页搜索与正文抓取开箱即用，可在「设置 → MCP 服务」随时停用",
-          "如需操控已登录标签页，在「设置 → 浏览器与 Computer Use」或引导第 5 步开启并安装官方扩展",
+          "公开网页搜索与正文抓取开箱即用，可在「设置 → MCP 工具」随时停用",
+          "如需操控已登录标签页，在「设置 → 浏览器与桌面」或引导第 5 步开启并安装官方扩展",
           "点击「测试连接」验证通过即可在对话中直接指挥浏览器"
         ]
       },
@@ -486,12 +486,12 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           { label: "3. Magpie 网关", detail: "自动发现 GPT Image / Grok / Qwen 生图" },
           { label: "4. Qoder ImageGen", detail: "装好 Qoder CLI 后可手动选用出图" }
         ],
-        qoderNote: "说明：Magpie 直连的 Qoder 插件仅提供对话模型；如需使用 Qoder ImageGen，请在「Provider 认证」连接 Qoder CLI。"
+        qoderNote: "说明：Magpie 直连的 Qoder 插件仅提供对话模型；如需使用 Qoder ImageGen，请在「连接账号」连接 Qoder CLI。"
       }
     },
     insights: {
       title: "精细掌控上下文、用量与本地数据",
-      subline: "所有设置点选即自动保存并做好并发冲突防御，数据 100% 留在本机。",
+      subline: "从输入框的模型菜单打开「执行策略」，在本机管理授权池、运行方式和预算。搜索 Fast，选择带闪电的 Codex 订阅模型，再打开思考强度上方的开关。Fast 仅加速本会话的当前模型，会消耗更多订阅额度，切换模型后关闭。",
       contextCard: {
         title: "全局 + 单模型上下文窗口与构成透视",
         summary: "可统一设置全局默认上下文上限或为任意模型单独覆写；底栏上下文圆环支持悬浮透视系统提示、MCP 工具定义、对话与工具输出的 Token 占比，并一键压缩或 /handoff 交接。",
@@ -502,14 +502,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "纯本地模型用量与订阅每日消耗看板",
-        summary: "顶栏「额度与用量」弹窗内可直接展开各 Provider 的「按模型」用量拆解并一键直达用量统计；统计页拆分「模型与 Token」与「订阅额度消耗」双视图，兼顾明细吞吐与 7/30 天订阅剩余曲线。",
+        summary: "顶栏可按模型查看用量和订阅曲线。默认从首条消息本地提取标题。模型池留空时手动选模。勾选模型后可选智能均衡、省钱或极速，手动选择会锁定当前会话。无需填价，未知费用使用前按任务确认。预算按预估检查，并非硬上限。连续任务参考最近的缓存读取，换模型按冷启动比较，预算不依赖缓存优惠。缓存命中率按输入量加权，缓存净价差计入写入成本。执行策略默认开启「精简重复工具日志」，模型看到重复行和次数，原始工具记录仍可查看。需要逐行核对时可以关闭。「复用相同文件内容」默认开启，每次都实际读取文件。同路径、同行段的长文本完全相同时，模型可引用对话中先前的正文，续读位置保留。任务明细按请求累计引用次数和少传的文本字节，并提示系统指令、工具或模型变化。在「用量与额度」展开连续调用的缓存命中率，比较 5 分钟内沿用模型和切换后的记录。子任务在同一会话共享并发上限，省钱调度为 2，其他情况为 4。目标模式遇到两种工具失败交替重复三次时暂停。极速参考近期模型响应时间。任务明细在有记录时展示首次输出、模型、工具及确认和重试等待，各项可能重叠。在测试明细查看已记录的退出码和 Git 提交，有记录时可核对当前版本。复测和继续修复仅追加草稿。",
         previewBadge: "可视化示意",
         metrics: [
           { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
           { label: "真实平均 TPS", desc: "基于 Pi 原生会话计时计算，悬浮或点击详情可完整查看并按 Esc 关闭" },
           { label: "24 小时节奏 & 排行", desc: "按用量、调用次数或生成速度一键排序模型" }
         ],
-        privacyNote: "入口：「设置 → 用量统计」。数据仅在你本机计算，不向任何外部服务器发送统计。"
+        privacyNote: "入口：「设置 → 用量与额度」。数据仅在你本机计算，不向任何外部服务器发送统计。"
       },
       storageCard: {
         title: "统一整洁的本机目录结构",
@@ -623,14 +623,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     quickstart: {
       title: "Ready in 7 calm, in-place steps",
       subline: "Zero redirects into crowded settings screens. Your first empty chat walks you through one clear action per screen.",
-      replayNote: "Replay anytime from Settings → Local service → Reset & replay onboarding.",
+      replayNote: "Replay anytime from Settings → Local service & alerts → Reset & replay onboarding.",
       steps: [
         {
           step: 1,
           title: "Pick your look",
-          summary: "Click any theme card to preview the entire workbench live.",
+          summary: "Click a theme to preview it. When the particle shortcut is hidden in narrow windows, turn off effects in Appearance & typography → Language & theme.",
           detail: "Choose between 2 dual-mode standard palettes (Jade, Blueprint) and 4 flagship optical FX themes (Obsidian Prism, Molten Forge, Glacial Aurora, Sakura Glass) with instant Light / Dark / System switching and smart scheme pairing.",
-          highlight: "Change themes or toggle background FX anytime via the bottom-left theme button or Settings → Appearance."
+          highlight: "Adjust text size in General or press / to search. Under Appearance & typography → Profiles & backup, combine built-in profiles. Click one again to turn it off, or use Undo repeatedly to step back."
         },
         {
           step: 2,
@@ -691,7 +691,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Pre-warms the Qoder plugin in the background to cut first-time sign-in wait",
             "Shows live Magpie quota directly in the top-right status pill"
           ],
-          actionHint: "Where: Onboarding Step 2, or Settings → Provider Auth → Local Magpie Gateway"
+          actionHint: "Where: Onboarding Step 2, or Settings → Connect account → Local Magpie Gateway"
         },
         {
           id: "acp",
@@ -704,7 +704,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Tracks local calendar-month tokens & turns in the Quota Popover and surfaces Google's reset countdown if a monthly 429 limit is hit",
             "Direct native API keeps Pi tool guards, real TPS, and context metrics intact; switch to a Gemini API key anytime"
           ],
-          actionHint: "Where: Onboarding → Subscription Account Sign-In, or Settings → Provider Auth → Google AI Ultra"
+          actionHint: "Where: Onboarding → Subscription Account Sign-In, or Settings → Connect account → Google AI Ultra"
         },
         {
           id: "oauth",
@@ -717,7 +717,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Instantly detects completion the moment you return to the tab",
             "Saved locally in ~/.pi/agent/auth.json with 0600 permissions"
           ],
-          actionHint: "Where: Onboarding Step 2, or Settings → Provider Auth"
+          actionHint: "Where: Onboarding Step 2, or Settings → Connect account"
         },
         {
           id: "apikey",
@@ -730,7 +730,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
             "Configure custom model lists, reasoning flags, and context sizes",
             "Mix multiple providers freely and switch mid-conversation"
           ],
-          actionHint: "Where: Settings → Provider Auth or Settings → Custom Endpoints"
+          actionHint: "Where: Settings → Connect account or Settings → Custom Endpoints"
         }
       ],
       flowLabels: {
@@ -828,7 +828,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         }
       ],
       galleryTitle: "Chat and code, unified in one workspace",
-      galleryCaption: "Projects on the left with a resizable sidebar (220–400px, double-click to reset), automatic first-turn titles, and the bottom-left Theme Switcher (2 standard palettes + 4 optical FX themes: Obsidian Prism, Solar Forge, Aurora Frost, and light-mode Sakura Glass with smart light/dark pairing & reactive Favicon); streaming chat in the center with `/` commands, `@` files, multi-select `$` skills, kinetic reasoning slider, and direct browser links with an optional Workbench Reader trigger; unified workbench on the right with split preview, IDEA-grade Branch Diff & Git Log, and terminal. Click any theme pill below to preview live.",
+      galleryCaption: "Filter waiting chats, unread errors or unread completions. In Local service and notifications, enable optional five-minute reminders or check Pi, the model catalog, folder permissions and the optional plugin. Open Session summary to see recent checks, changes, outputs and subtasks. Open current files or use the turn number to return to their history. Specify a trusted local origin and widths to check light and dark viewports in an isolated browser. Inspect screenshots, overflow and possible obstructions. Blocked resources can affect rendering. Feedback and checklists append to the draft. Review shared write targets, conflicts and uncommitted files before delivery. In Timeline, search for a prompt, filename or #3 to jump to a turn. Resizing the window keeps the active conversation. Resize the sidebar and workbench with their dividers. Double-click to reset. When reading earlier messages, select Back to latest to see the last reply in full. Use Up, Down, Home or End to navigate a conversation, then Enter to jump. Enjoy automatic first-turn titles and the bottom-left Theme Switcher (2 standard palettes + 4 optical FX themes: Obsidian Prism, Solar Forge, Aurora Frost, and light-mode Sakura Glass with smart light/dark pairing & reactive Favicon); streaming chat in the center with `/` commands, `@` files, multi-select `$` skills, kinetic reasoning slider, and direct browser links with an optional Workbench Reader trigger; unified workbench on the right with split preview, IDEA-grade Branch Diff & Git Log, and terminal. Click any theme pill below to preview live.",
       zoomHint: "Click to zoom"
     },
     controls: {
@@ -839,8 +839,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         summary: "Built-in public Web Search auto-enables on startup; when you need access to signed-in sites, enable browser control to reuse your local Chrome or Edge tabs.",
         channels: ["Built-in Web Search (default on)", "OpenCLI · Browser Bridge", "Playwright · Chrome / Edge"],
         steps: [
-          "Public web search and page fetching work out of the box (toggleable anytime under Settings → MCP)",
-          "For signed-in tabs, enable Browser Control in Onboarding Step 5 or Settings → Browser & Computer Use",
+          "Public web search and page fetching work out of the box (toggleable anytime under Settings → MCP tools)",
+          "For signed-in tabs, enable Browser Control in Onboarding Step 5 or Settings → Browser & desktop",
           "Click Test Connection once to verify live tab access"
         ]
       },
@@ -863,12 +863,12 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           { label: "3. Magpie Gateway", detail: "Auto-discovers GPT Image, Grok Imagine, Qwen Image, etc. from local Magpie" },
           { label: "4. Qoder ImageGen", detail: "Available for manual selection when Qoder CLI is installed and signed in" }
         ],
-        qoderNote: "Note: Qoder via Magpie exposes chat models only. Connect Qoder CLI under Provider Auth to use Qoder ImageGen."
+        qoderNote: "Note: Qoder via Magpie exposes chat models only. Connect Qoder CLI under Connect account to use Qoder ImageGen."
       }
     },
     insights: {
       title: "Precision context, local analytics & clean storage",
-      subline: "Every setting auto-saves with conflict protection, and every byte stays on your computer.",
+      subline: "Open Execution strategy in the model picker to manage approved models, routing and budgets on this device. Search for Fast, select a Codex subscription model marked with a bolt and turn on Codex Fast above reasoning effort. It uses more subscription allowance and turns off when you switch models.",
       contextCard: {
         title: "Context Window & Live Breakdown",
         summary: "Set one global default cap or override any model; hover the context ring to inspect token share across system prompts, MCP tool schemas, chat, and tool outputs, with one-click compact or /handoff.",
@@ -879,14 +879,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "Private Local Usage & Quota Burn Analytics",
-        summary: "Expand per-model token breakdowns right inside the top-right Quota popover or jump straight to Usage Analytics with two uncluttered views: Models & Tokens (trends, cache hit rate, measured TPS, 24h rhythm) and Subscription Quota Burn (7/30-day remaining curves, daily burn %, and Reset badges).",
+        summary: "Open Quota for model usage and subscription trends. Titles use the first message locally by default. An empty pool keeps manual selection. Approve models for Balanced, Economy or Speed. Picking a model manually locks it for this chat. No price entry is required. Unknown costs need one confirmation per task. Budgets use estimates and cannot guarantee a hard cap. Routing considers recent cache reads and assumes a cold cache after a switch. Budget reservations exclude discounts. Cache hits are weighted by input tokens. Savings estimates include cache writes. Execution strategy folds long runs of repeated log lines by default. Original tool records remain available. Turn this off for exact line references. By default, identical long reads of the same path and range reference the previous text in context and preserve continuation offsets. Every read still runs. Task details show reference counts and text bytes removed across requests and changes to instructions, tools or models. Expand consecutive cache hits in Usage to compare calls within five minutes with and without switching models. Batches in a chat share four slots, or two under Economy routing. Goal mode pauses after three cycles of alternating identical tool failures. Speed uses recent model response times. Task details show available timings for first output, model calls, tools, input and retries. Timings can overlap. View reported exit codes and compare recorded Git revisions with the current workspace when available. Retest and repair requests append to the draft.",
         previewBadge: "Visual preview",
         metrics: [
           { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },
           { label: "Measured TPS", desc: "Derived from native Pi session timing; hover or click the info button for details and press Esc to close" },
           { label: "24h rhythm & top models", desc: "Sort models by tokens, calls, or generation speed" }
         ],
-        privacyNote: "Find it in Settings → Usage Analytics. Computed strictly locally with zero cloud reporting."
+        privacyNote: "Find it in Settings → Usage & limits. Computed strictly locally with zero cloud reporting."
       },
       storageCard: {
         title: "Consolidated local layout",

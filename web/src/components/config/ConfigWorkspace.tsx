@@ -2,13 +2,16 @@ import "../../styles/config.css";
 import "../../styles/config-v3.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ConfigScope, ModelConfigPayload, ProjectTrustNotice, ProviderQuotasPayload, SafeModelInfo } from "@shared/types";
+import type { AppearanceState } from "../../lib/appearance-state";
 import type { AppearancePrefs } from "../../lib/appearance";
 import type { MacAppearance } from "../../lib/use-mac-appearance";
 import { fetchMcpServers, fetchProjectTrustAudit } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { ImageGenerationSettings } from "../ImageGenerationSettings";
 import { AgentsPanel } from "./AgentsPanel";
-import { CheckIcon } from "../Icons";
+import { PANEL_HELP, type AppearanceTab, type SettingLink } from "./settings-search";
+import "../../styles/settings.css";
+import { CheckIcon, HelpCircleIcon } from "../Icons";
 import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
@@ -44,13 +47,13 @@ interface ConfigWorkspaceProps {
   tuiTab?: "tui" | "keybindings" | "themes";
   onTuiTabChange?: (tab: "tui" | "keybindings" | "themes") => void;
   onClose: () => void;
-  appearance: AppearancePrefs;
+  appearanceState: AppearanceState;
   browserDark: boolean;
   macAppearance?: MacAppearance;
   quotas?: ProviderQuotasPayload | null;
   onRefreshQuotas?: (force?: boolean) => void;
   onChangeAppearance: (patch: Partial<AppearancePrefs>) => void;
-  onReplaceAppearance: (next: AppearancePrefs) => void;
+  onReplaceAppearance: (next: AppearanceState) => void;
   onUndoAppearance?: () => void;
   onConfigSynced: (payload?: ModelConfigPayload) => void;
   onServiceStopped: () => void;
@@ -69,6 +72,8 @@ interface ConfigWorkspaceProps {
 
 const PANELS_WITH_JSON_MODE = new Set<ConfigPanelId>(["core", "mcp", "custom", "tui"]);
 const WIDE_PANELS = new Set<ConfigPanelId>([
+  "general",
+  "appearance",
   "models",
   "providers",
   "custom",
@@ -95,7 +100,7 @@ export function ConfigWorkspace({
   tuiTab: controlledTuiTab,
   onTuiTabChange,
   onClose,
-  appearance,
+  appearanceState,
   browserDark,
   macAppearance,
   quotas,
@@ -180,10 +185,56 @@ export function ConfigWorkspace({
   const clearReceipt = () => setReceipt(null);
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const [appearanceTab, setAppearanceTab] = useState<AppearanceTab>("theme");
+  const [destination, setDestination] = useState<SettingLink>();
+  const [helpFor, setHelpFor] = useState<ConfigPanelId>();
+  const navigate = (id: ConfigPanelId, link?: SettingLink) => {
+    setHelpFor(undefined);
+    setDestination(link ? { ...link } : undefined);
+    if (id === "appearance") setAppearanceTab(link?.tab ?? "theme");
+    if (id === "tui" && link) onTuiTabChange?.("tui");
+    onSelectPanel(id);
+    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+  };
+
+  // A panel can resolve its data after navigation. Reveal the exact setting only once.
+  useLayoutEffect(() => {
+    const body = scrollBodyRef.current;
+    if (!destination) return;
+    if (!body || !open || destination.panel !== activePanel) {
+      setDestination(undefined);
+      return;
+    }
+    let marked: HTMLElement | undefined;
+    const reveal = () => {
+      const item = Array.from(body.querySelectorAll<HTMLElement>("[data-setting]"))
+        .find(el => el.dataset.setting === uiText(destination.label));
+      if (!item) return false;
+      for (let node = item.parentElement; node && node !== body; node = node.parentElement) {
+        if (node instanceof HTMLDetailsElement) node.open = true;
+      }
+      marked = item;
+      item.tabIndex = -1;
+      item.dataset.found = "true";
+      item.focus({ preventScroll: true });
+      item.scrollIntoView({ block:"center", inline:"nearest" });
+      return true;
+    };
+    const observer = new MutationObserver(() => { if (reveal()) observer.disconnect(); });
+    if (!reveal()) observer.observe(body, { childList:true, subtree:true });
+    const timer = window.setTimeout(() => setDestination(undefined), 3500);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      if (marked) { delete marked.dataset.found; marked.removeAttribute("tabindex"); }
+    };
+  }, [destination, activePanel, open]);
+
   const [openAcpPermissions, setOpenAcpPermissions] = useState(false);
   useLayoutEffect(() => {
-    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
-  }, [activePanel]);
+    if (helpFor !== activePanel) setHelpFor(undefined);
+    if (scrollBodyRef.current && destination?.panel !== activePanel) scrollBodyRef.current.scrollTop = 0;
+  }, [activePanel, appearanceTab]);
 
   const badgeSeqRef = useRef(0);
 
@@ -244,22 +295,25 @@ export function ConfigWorkspace({
       <div ref={workspaceRef} class="config-workspace" role="region" tabIndex={-1} aria-label={uiText("Pi Studio 配置中心")}>
       <ConfigNav
         activePanel={activePanel}
-        onSelectPanel={(id) => {
-          onSelectPanel(id);
-          setEditorMode("form");
-        }}
+        onSelectPanel={navigate}
         onBackToChat={onClose}
         projectUntrusted={projectUntrusted}
         mcpCount={mcpCount}
       />
 
-      <div class="cfg-main-col" onInput={clearReceipt} onClick={clearReceipt}
+      <div class="cfg-main-col" data-panel={activePanel} onInput={clearReceipt} onClick={clearReceipt}
         data-layout={WIDE_PANELS.has(activePanel) ? "wide" : "standard"}>
         <header class="cfg-header">
           <div class="cfg-header-inner">
             <div class="cfg-header-title-wrap">
               <div class="cfg-page-title-row">
                 <h1 class="cfg-header-title">{uiText(panelMeta.label)}</h1>
+                <button type="button" class="settings-about" aria-label={uiText("如何使用这一页")}
+                  aria-expanded={helpFor === activePanel} aria-controls="settings-help"
+                  onClick={() => {
+                    setHelpFor(helpFor === activePanel ? undefined : activePanel);
+                    if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+                  }}><HelpCircleIcon size={16} /></button>
                 <span class="cfg-save-receipt" role="status">
                   {receipt?.panel === activePanel && <>
                     <CheckIcon size={13} />
@@ -285,10 +339,19 @@ export function ConfigWorkspace({
         </header>
 
         <div class="cfg-scroll-body" ref={scrollBodyRef}>
+          <aside id="settings-help" class="settings-help" hidden={helpFor !== activePanel}>
+            {uiText(PANEL_HELP[activePanel])}
+          </aside>
           <PageSaveTarget.Provider value={saveTarget}>
-            {activePanel === "appearance" ? (
+            {activePanel === "appearance" || activePanel === "general" ? (
               <AppearancePanel
-                appearance={appearance}
+                key={activePanel}
+                general={activePanel === "general"}
+                models={availableModels}
+                tab={appearanceTab}
+                onTab={tab => { setDestination(undefined); setAppearanceTab(tab); }}
+                navigate={navigate}
+                appearanceState={appearanceState}
                 browserDark={browserDark}
                 macAppearance={macAppearance}
                 onChangeAppearance={onChangeAppearance}
@@ -299,6 +362,8 @@ export function ConfigWorkspace({
 
             {activePanel === "service" ? (
               <ServicePanel
+                projectId={activeProject?.projectId}
+                modelCount={availableModels.length}
                 serviceRestarting={serviceRestarting}
                 onRestartService={onRestartService}
                 onInstallManagedPi={onInstallManagedPi}

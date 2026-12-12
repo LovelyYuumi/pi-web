@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inspectProjectTrust, resolveAgentDir, resolvePiSessionDir } from "../pi/discovery.js";
 import { PiRpcProcess } from "../pi/rpc-process.js";
+import { ExecutionPolicy } from "./execution-policy.js";
 import { perfStart } from "./perf-log.js";
 import { applyGlobalDefaultContextWindowToModels } from "../pi/settings-store.js";
 import { listProjectSessions, moveSessionFile, sessionLocationPath } from "../pi/session-store.js";
@@ -119,12 +120,18 @@ export class RuntimeManager {
   private modelsProbeInFlight: Promise<SafeModelInfo[]> | null = null;
   private readonly sessionUiState: SessionUiStateStore;
   readonly worktreeStore: WorktreeStore;
+  readonly execution: ExecutionPolicy;
+
+  publishExecutionSettings() {
+    for (const runtime of this.runtimes.values()) runtime.emitExecution();
+  }
   readonly worktreesBaseDir: string;
   readonly options: RuntimeManagerOptions;
 
   constructor(options: RuntimeManagerOptions) {
     this.options = options;
     const stateDirFromProjects = options.projectsFilePath ? dirname(options.projectsFilePath) : undefined;
+    this.execution = new ExecutionPolicy(stateDirFromProjects);
     const uiStatePath =
       options.sessionUiStateFilePath ??
       (stateDirFromProjects ? join(stateDirFromProjects, "session-ui-state.json") : undefined);
@@ -1237,6 +1244,7 @@ export class RuntimeManager {
     const worktree = wtId ? this.worktreeStore.get(wtId) : undefined;
     const sessionKey = `${projectId}:${worktree ? `wt-${worktree.worktreeId}` : "draft"}-${Date.now()}-${++this.draftCounter}`;
     const runtime = new SessionRuntime({
+      execution: this.execution,
       sessionKey,
       projectId,
       cwd: targetFolder.folder.path,
@@ -1379,6 +1387,7 @@ export class RuntimeManager {
       ? `${baseKey}:${crypto.createHash("sha256").update(file).digest("hex").slice(0, 16)}`
       : baseKey;
     const runtime = new SessionRuntime({
+      execution: this.execution,
       sessionKey,
       projectId,
       cwd: ownerFolder.folder.path,
@@ -1768,12 +1777,12 @@ export class RuntimeManager {
 
     if (activeRt) {
       if (!forceRefresh && !activeRt.hasStaleModelsSignature()) {
-        return activeRt.getSnapshot().availableModels;
+        return activeRt.getModelCatalog();
       }
       if (activeRt.canMoveSession) {
         const outcome = await activeRt.reloadForConfigChange().catch(() => "skipped" as const);
         if (outcome === "reloaded") {
-          const models = activeRt.getSnapshot().availableModels;
+          const models = activeRt.getModelCatalog();
           this.modelsSnapshotCache = {
             sig: this.computeModelsDiskSignature(),
             models,

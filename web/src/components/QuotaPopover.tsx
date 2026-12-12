@@ -704,7 +704,7 @@ export function QuotaPopover({
                 setOpen(false);
                 onOpenProviderSettings();
               }}
-            >{uiText("管理 Provider 认证与自定义端点 →")}</button>
+            >{uiText("管理账号与自定义端点 →")}</button>
             {onOpenServiceDialog ? (
               <button
                 type="button"

@@ -1,3 +1,5 @@
+import { observeContext } from "./context-reuse.mjs";
+
 export const REPLY_TIMING_ENTRY = "pi-studio:reply-timing";
 
 function modelParameters(model) {
@@ -10,6 +12,7 @@ function modelParameters(model) {
 }
 
 export default function replyTiming(pi) {
+  const finishContext = observeContext(pi);
   let startedAt;
   let firstTokenAt;
   let selectedModel;
@@ -48,7 +51,9 @@ export default function replyTiming(pi) {
     const model = modelParameters(actualModel);
     const thinkingLevel = message.thinkingLevel ?? (sameModel ? selectedModel?.thinkingLevel : undefined);
     if (typeof thinkingLevel === "string") model.thinkingLevel = thinkingLevel;
+    const context = finishContext(message);
     pending = {
+      ...(context ? { context } : {}),
       llmMs,
       ...(firstTokenAt !== undefined ? { ttftMs: firstTokenAt - startedAt } : {}),
       ...(Object.keys(model).length ? { model } : {})

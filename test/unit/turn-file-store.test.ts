@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import turnFileTracker, {
   captureGitPreSnapshot,
+  captureCheckBase, takeCheckBase,
   captureToolPreSnapshot,
   isWithinAuthorizedRoots,
   MAX_SNAPSHOT_BYTES
@@ -26,6 +27,25 @@ function makeTmpDir(prefix: string): string {
   cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+it("binds a pre-test Git base to one process and call, without recording paths or test arguments", async () => {
+  const cwd = makeTmpDir("pi-base-");
+  const snapshots = makeTmpDir("pi-check-");
+  const git = (...args: string[]) => execFileSync("git",args,{cwd,encoding:"utf8"});
+  git("init","-q");
+  git("-c","user.name=Tester","-c","user.email=test@example.invalid","commit","--allow-empty","-qm","initial");
+  const head = git("rev-parse","HEAD").trim();
+  await captureCheckBase(snapshots,cwd,1,"a","npm test");
+  expect(takeCheckBase(snapshots,1,"a")).toEqual({head,dirty:false});
+  expect(takeCheckBase(snapshots,1,"a")).toBeUndefined();
+  fs.writeFileSync(path.join(cwd,"untracked"),"new");
+  await captureCheckBase(snapshots,cwd,1,"b","vitest run untracked");
+  expect(takeCheckBase(snapshots,1,"b")).toEqual({head,dirty:true});
+  await captureCheckBase(snapshots,cwd,1,"c","pytest");
+  expect(takeCheckBase(snapshots,2,"c")).toBeUndefined();
+  await captureCheckBase(snapshots,cwd,1,"d","echo test");
+  expect(fs.readdirSync(snapshots)).toEqual([]);
+});
 
 function makeProject(cwd: string, extraFolders: string[] = []): RegisteredProject {
   const all = [cwd, ...extraFolders];

@@ -947,6 +947,10 @@ function startOrJoinQoderPluginInstall(
         resolve();
         return;
       }
+      if (/EACCES|EPERM|EROFS|permission denied|access is denied|拒绝访问/i.test(stderr + stdout)) {
+        reject(new Error("安装 Qoder 插件时没有写入权限。请检查 Magpie 插件目录及缓存目录，或将 XDG_CACHE_HOME 设为可写的绝对路径后重启 Pi Studio。"));
+        return;
+      }
       const detail = stripAnsi(stderr || stdout).trim().split(/\r?\n/).pop() || `退出码 ${code}`;
       reject(new Error(`安装 Qoder 插件失败：${detail.slice(0, 160)}`));
     });
@@ -1210,7 +1214,7 @@ function sleep(ms: number): Promise<void> {
 function isWritableDir(dir: string): boolean {
   try {
     if (!statSync(dir).isDirectory()) return false;
-    accessSync(dir, constants.W_OK);
+    accessSync(dir, constants.W_OK | constants.X_OK);
     return true;
   } catch {
     return false;
@@ -1264,6 +1268,9 @@ export function resolveMagpieSpawnEnv(options?: {
   const configuredCache = typeof baseEnv.XDG_CACHE_HOME === "string" ? baseEnv.XDG_CACHE_HOME.trim() : "";
   const defaultCacheRoot =
     configuredCache && isAbsolute(configuredCache) ? configuredCache : join(home, ".cache");
+  // Never let a relative XDG override redirect plugin downloads into the open project.
+  if (configuredCache && isAbsolute(configuredCache)) baseEnv.XDG_CACHE_HOME = configuredCache;
+  else delete baseEnv.XDG_CACHE_HOME;
 
   if (canUseMagpieCacheRoot(defaultCacheRoot)) {
     return { env: baseEnv, usedFallback: false };
@@ -1271,6 +1278,8 @@ export function resolveMagpieSpawnEnv(options?: {
 
   const candidates = options?.fallbackCandidates ?? [
     ...(platform === "darwin" ? [join(home, "Library", "Caches")] : []),
+    ...(platform === "win32" && baseEnv.LOCALAPPDATA && isAbsolute(baseEnv.LOCALAPPDATA)
+      ? [join(baseEnv.LOCALAPPDATA, "Pi Studio", "Cache")] : []),
     join(home, ".pi", "studio", "cache"),
     join(tmpdir(), "pi-studio-cache")
   ];

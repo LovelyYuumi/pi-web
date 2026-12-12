@@ -122,7 +122,7 @@ export function ImageGenerationSettings({
 
       <ConfigGroup icon={ImageIcon}
         title={uiText("生图模型与接入状态")}
-        description={uiText("选择画图工具使用的默认模型，或在「Provider 认证」中补充可用凭据。")}
+        description={uiText("选择画图工具使用的默认模型，或在「连接账号」中补充可用凭据。")}
         actions={
           <>
             <button type="button" class="btn-secondary" disabled={pending} onClick={() => void refresh(true)}>
@@ -130,7 +130,7 @@ export function ImageGenerationSettings({
               <span>{uiText("重新检测")}</span>
             </button>
             <button type="button" class="btn-secondary" onClick={onOpenProviders}>
-              {uiText("Provider 认证")}
+              {uiText("连接账号")}
             </button>
           </>
         }
@@ -189,7 +189,7 @@ export function ImageGenerationSettings({
             {magpieStatus?.hasQoderModels && !settings?.models.some((model) => model.provider === "qoder") ? (
               <p class="cfg-setting-desc" style={{ marginTop: "6px" }}>
                 {uiText(
-                  "提示：Magpie 直连的 Qoder 暂不提供 ImageGen 接口；如需使用 Qoder 生图，可在「Provider 认证」连接 Qoder CLI，或直接使用上方其他可用生图模型。"
+                  "提示：Magpie 直连的 Qoder 暂不提供 ImageGen 接口；如需使用 Qoder 生图，可在「连接账号」连接 Qoder CLI，或直接使用上方其他可用生图模型。"
                 )}
               </p>
             ) : null}

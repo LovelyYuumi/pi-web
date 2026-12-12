@@ -132,6 +132,11 @@ html[data-visual-mode] .btw-drawer {
   box-shadow: var(--surface-popover-shadow);
 }
 
+/* Only the input surface should cover the backdrop as the full-width dock grows. */
+html[data-visual-mode] .composer-dock {
+  background: transparent;
+}
+
 html[data-visual-mode] .composer-box {
   position: relative;
   background: var(--composer-bg);
@@ -1253,12 +1258,23 @@ html[data-visual-mode="sakura"] .session-item:hover:not(.is-active) {
   text-decoration: underline;
 }
 
-/* Floating quick snow toggle chip when snow is enabled */
-.prism-snow-chip {
-  position: fixed;
+/* The side gutter varies with the sidebar, reading width and onboarding layout. */
+html[data-visual-mode] .conversation-reading {
+  position: relative;
+}
+.prism-particle-slot {
+  position: absolute;
   right: 16px;
   bottom: 14px;
-  z-index: 40;
+  width: max(0px, calc((100% - var(--onboarding-composer-width, var(--prose-max))) / 2 - 26px));
+  container: particle-slot / inline-size;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.prism-snow-chip {
+  pointer-events: auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1271,6 +1287,19 @@ html[data-visual-mode="sakura"] .session-item:hover:not(.is-active) {
   font-size: 11px;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+@container particle-slot (width < 120px) {
+  .prism-snow-chip span:last-child { display: none; }
+  .prism-snow-chip { width: 32px; height: 32px; padding: 0; justify-content: center; }
+}
+@container particle-slot (width < 32px) {
+  .prism-snow-chip { display: none; }
+}
+
+/* Keep model, permissions and send controls usable before showing extra metrics. */
+@container composer (width < max(570px, 36rem)) {
+  .prism-hud-bar { display: none; }
 }
 
 .prism-snow-chip:hover {

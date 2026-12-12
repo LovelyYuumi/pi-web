@@ -1,5 +1,6 @@
 // Existing Pi Studio wire messages with dynamic values. Raw provider output passes through.
 export const serverPatterns: Readonly<Record<string, string>> = {
+  "安装 Qoder 插件时没有写入权限。请检查 Magpie 插件目录及缓存目录，或将 XDG_CACHE_HOME 设为可写的绝对路径后重启 Pi Studio。": "Qoder plugin installation was denied write access. Check the Magpie plugin and cache folders, or set XDG_CACHE_HOME to a writable absolute path and restart Pi Studio.",
   "文件 {0} 不具备自动撤销条件，已阻止联合回退。": "Joint rewind blocked: {0} cannot be automatically reverted.",
   "文件 {0} 在待回退轮次间的快照不连续，已阻止联合回退以保护现有改动。": "Joint rewind blocked to protect current changes: snapshots for {0} do not match across the selected turns.",
   "{0}；已自动补偿恢复全部磁盘文件。": "{0}; all changed files were restored after the failure.",

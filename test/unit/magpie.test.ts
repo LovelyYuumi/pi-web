@@ -39,7 +39,10 @@ describe("magpie integration", () => {
       res.end(JSON.stringify(result.body));
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("failed to bind mock server");
     return `http://127.0.0.1:${addr.port}`;
@@ -393,6 +396,19 @@ describe("magpie integration", () => {
     const digest = await sha256File(sample);
     expect(digest).toMatch(/^[0-9a-f]{64}$/);
     expect(digest).toBe(createHash("sha256").update("magpie-sha-check").digest("hex"));
+  });
+
+  it("ignores a relative cache override and keeps Windows fallback in the user profile", () => {
+    const home = makeTempAgentDir();
+    const env = {XDG_CACHE_HOME:"relative-cache", LOCALAPPDATA:join(home,"Local AppData")};
+    expect(resolveMagpieSpawnEnv({env,home}).env.XDG_CACHE_HOME).toBeUndefined();
+    expect(env.XDG_CACHE_HOME).toBe("relative-cache");
+    mkdirSync(join(home,".cache","magpie"), {recursive:true});
+    writeFileSync(join(home,".cache","magpie","bun"), "unrelated file");
+    const result = resolveMagpieSpawnEnv({home,env,platform:"win32"});
+    expect(result.usedFallback).toBe(true);
+    expect(result.env.XDG_CACHE_HOME).toBe(join(env.LOCALAPPDATA,"Pi Studio","Cache"));
+    expect(readFileSync(join(home,".cache","magpie","bun"),"utf8")).toBe("unrelated file");
   });
 
   it("redirects XDG_CACHE_HOME to a writable fallback when ~/.cache cannot be written", () => {

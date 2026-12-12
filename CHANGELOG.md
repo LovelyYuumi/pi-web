@@ -4,6 +4,52 @@
 
 ## 未发布
 
+- **重复读文件**。执行策略默认开启「复用相同文件内容」。每次照常读盘，长文本与同路径同范围的上次读取一致时，在模型输入中引用原文，任务明细展示累计引用次数和减少的文本量。
+- **用量与额度**。可展开查看沿用模型和切换模型后各自的输入缓存命中率、样本数、首字延迟和估算费用。
+- **连续执行**。同一会话的多批子任务共享并发上限，排队中可取消。目标模式遇到两种完全相同的工具失败交替重复三次时暂停。
+
+- **上下文复用**。执行策略新增默认开启的「精简重复工具日志」。对受支持的直接构建和测试命令，只在模型输入中折叠长段重复行，保留原始工具记录。任务明细显示减少的文本量及相邻请求的系统提示词、工具定义和模型变化。优先呈现需要处理的测试证据。
+- **缓存稳定性**。规划修订沿用固定的系统指令，工具列表没有变化时免去重复设置。推理强度、只读范围或日志策略变化，以及切换至技能和特殊命令时，不再直接套用普通对话的缓存预估。
+- **缓存与费用**。对话内显示主对话输入缓存命中率、明显下降提醒及可计价任务的缓存读写净价差。均衡、省钱与极速模式参考同一会话近期命中情况，切换模型按冷启动比较。预算仍按无缓存优惠预留。
+- **测试与网页验收**。任务明细识别退出码、记录支持的测试执行前的 Git 基线，可按需核对当前版本。会话摘要可在独立浏览器中检查可信的本地站点首页，按宽度查看深浅截图、横向溢出与疑似遮挡，问题摘要可追加到草稿。
+- **任务跟进与交付**。按未读异常、完成未读筛选，可选等待五分钟提醒。会话摘要可追溯产物轮次、追加反馈和本地网页验收草稿。任务明细可添加复测请求，标记需复测的历史失败。提示同批子任务重复写入及 Git 交付风险。
+- **调整窗口**。跨过窄屏断点时保留当前工作区，避免重复加载项目和误报会话丢失。
+- **响应与诊断**。长历史在空白首帧后也可按需展开。任务明细区分模型、工具、确认和重试等待。极速策略按每次模型响应采样。设置新增环境自检，独立报告项目权限和可选插件状态。
+- **回到任务**。有会话需要输入时，侧栏提供「等你回复」入口。项目会话摘要新增时间线、最近一轮审查、测试详情跳转、文档与图片入口以及本轮子任务。减少长会话键盘跳转时的位置读取和折叠日志的渲染开销，保留输入框内的系统编辑快捷键。
+- **外观方案与按钮**。内置方案支持再次点击取消，多个方案可按任意顺序关闭。外观设置支持连续撤销。统一设置页和常用弹窗同组操作按钮的高度、圆角和对齐，窄窗口的服务操作分行显示。
+- **多行输入**。修复特效主题下输入框两侧的背景断层。翻阅历史时仅淡出消息内容，回到底部后完整显示最后一条消息。窄窗口按可用空间收起粒子开关和附加统计，避免挡住发送与模型选择。
+- **设置页**。从「常用设置」连接模型、切换主题和调整阅读字号。按 `/` 搜索「字太小」或 `retry.maxRetries` 等关键词，按回车展开并定位。外观分四页，窄屏可按需展开预览。每页标题旁的问号提供使用建议。
+
+- **小窗口与长会话**。修复大字号下工作台关闭按钮出屏、长输入挤占阅读区、窄屏模型名消失和设置页项目作用域被截断。优化首启向导、侧栏与工作台拖拽，支持方向键和 Home / End 快速定位历史对话，减少悬停预览重绘。
+- **首次安装与使用**。浏览器禁用存储时保留内存中的会话界面。安装脚本在 npm 全局目录受限时改用个人目录，缓存受限时使用临时目录。Windows 优先选用原生 npm 启动器。修正 Magpie 相对缓存路径，补充插件写入失败提示。
+- **Codex Fast**。从模型菜单搜索 Fast，选择带闪电标记的 Codex 订阅模型即可切换。保持思考强度不变，开启后会消耗更多额度。仅对当前会话和模型生效。
+- **模型与费用**。新增智能均衡、省钱、极速三种策略。按授权池选择模型，支持手动锁定、付费授权、单任务与每日预估预算。未知费用在需要时按任务确认，无需手填单价。默认从首条消息生成本地标题。详见[范围与限制](PI-INTEGRATION.md#执行策略任务回执与预算)。
+- **对话与审查**。在回复下展开用量、选模理由与测试证据，失败后可将修复请求加入草稿。优化首次连接、等待筛选、窄屏工作台与键盘操作。修正缓存命中率和部分定时任务成本统计。
+- **连续开发**。记忆与交接按分支取材，目标执行连续遇到相同工具失败时暂停。减少重复传输、长对话渲染及大目录排序开销，编译版将用量扫描移至后台线程。
+
+### English
+
+- **Repeated reads.** Every file read still runs. By default, identical long text can reference a previous read of the same path and range in model context. Toggle this in Execution strategy and inspect counts and bytes in task details.
+- **Usage.** Compare input cache hits, sample counts, time to first token and estimated costs for consecutive calls with and without a model switch.
+- **Execution.** Concurrent batches share a per-chat limit. Queued tasks can be cancelled. Goal mode pauses after three cycles of two alternating identical tool failures.
+- **Context reuse.** The new execution preference folds long runs of identical build and test log lines in model inputs by default. Original tool records remain intact. Task details prioritize test evidence and show the text reduction and changes to system instructions, tools and models.
+- **Cache stability.** Plan revisions keep a stable system directive. Unchanged tool lists no longer trigger redundant updates. Changes to reasoning, read-only access or log preferences, skills and special commands suppress the previous plain chat's cache estimate.
+- **Caching and cost.** See the main chat’s token-weighted cache hit rate, significant drops and estimated input cost differences including cache writes when priced. Balanced, Economy and Speed consider recent same-chat reads. Switching assumes a cold cache. Budget reservations exclude discounts.
+- **Verification.** Inspect reported exit codes and compare available pre-test Git revisions. Use Session summary to capture light and dark viewports of a trusted local homepage in an isolated browser. Review possible obstructions and overflow, then draft feedback.
+- **Follow-up and delivery.** Filter unread errors and completions and opt into five-minute reminders. Jump to the turn behind an output, draft feedback, local browser checks and retest requests. Highlight stale failures, shared write targets and delivery risks.
+- **Window resizing.** Keep the current workspace across narrow and wide layouts without reopening the project or showing a false missing-chat warning.
+- **Responsiveness and diagnostics.** Defer older turns even after an empty first frame. Separate model, tool, approval and retry timing. Speed uses per-response measurements. Check environment, project access and optional plugins from Settings.
+- **Resume work.** Filter chats waiting for input and search a project chat’s timeline. Review the latest turn or session, inspect checks and subtasks, and preview changed documents and images. Reduce layout reads on keyboard navigation, defer hidden logs and preserve editor shortcuts.
+- **Appearance profiles and buttons.** Click a built-in profile again to turn it off. Remove combined profiles in any order or undo multiple changes. Align button groups in Settings and common dialogs and stack service actions on narrow screens.
+- **Multiline input.** Keep animated backgrounds continuous beside the composer. Fade only message content when reading history and show the latest reply in full at the bottom. Collapse particle controls and extra metrics when space is tight so the send button and model picker stay usable.
+- **Settings.** Start in General to connect a model, choose a theme and change text size. Press `/` and search by task or key, then Enter to reveal the setting. Appearance has four sections with a collapsible preview on narrow screens. Open the question mark by each page title for guidance.
+- **Small windows and long chats.** Keep reading space and controls visible with large text or long drafts. Improve onboarding, resizing and settings. Use arrow keys, Home and End in chat navigation with lighter previews.
+- **First run.** Keep the interface usable with blocked browser storage. Fall back to a user installation or temporary npm cache when needed, use a native npm launcher on Windows, and handle Magpie cache and plugin permission issues.
+- **Codex Fast.** Search for Fast in the model picker and select a supported Codex subscription model. The lightning switch applies to this session and model, uses more allowance and preserves reasoning effort.
+- **Models and costs.** Choose Balanced, Economy or Speed with an approved model pool, session locks, paid opt-in and estimated task and daily budgets. Unknown prices prompt once per task when needed. Titles are local by default.
+- **Chat and review.** Expand task usage, routing reasons and test evidence. Add a repair request to the draft after a failure. Improved onboarding, waiting filters, keyboard and narrow-screen review. Corrected cache ratios and scheduled cost reporting.
+- **Long sessions.** Use branch-aware memory and handoffs, pause repeated identical tool failures, reduce redundant rendering and broadcasts, and move usage scans off the main thread in compiled builds.
+
 ## [0.25.6] - 2026-12-12
 
 - **修复 Windows 路径大小写导致的「记住目录写入」重复弹窗**：在 [`extensions/permission-guard.mjs`](extensions/permission-guard.mjs) 计算版本化 SHA-256 范围指纹时，对 Windows 下的 `cwd`、授权根目录与 `write-directory` 路径统一做大小写规范化（保留弹窗文案中的原始大小写显示，且在 macOS/Linux 上保持区分大小写），避免盘符或未创建目录大小写差异引起多余的二次确认。

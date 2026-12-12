@@ -44,6 +44,7 @@
   gap: var(--space-3);
 }
 
+.appearance-disclosure-actions form.cfg-toolbar > .cfg-input { flex: 1 1 12rem; min-width: 0; height: 32px; }
 .appearance-saved-profiles {
   list-style: none;
   padding: 0;
@@ -60,6 +61,23 @@
   text-overflow: ellipsis;
 }
 
+.appearance-profile-button[aria-pressed] .appearance-profile-check {
+  order: -1;
+  visibility: visible;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+}
+.appearance-profile-button[aria-pressed="false"] .appearance-profile-check svg { visibility: hidden; }
+.appearance-profile-button[aria-pressed="true"] .appearance-profile-check {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.appearance-profile-button[aria-pressed] .appearance-profile-check svg { width: 12px; height: 12px; }
 .appearance-profile-check {
   display: inline-flex;
   flex: none;

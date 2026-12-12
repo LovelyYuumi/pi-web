@@ -1298,6 +1298,29 @@ html[data-visual-mode] .wg-card {
   justify-content: flex-end;
 }
 
+.main-pane.is-onboarding .feed-scroll {
+  padding-block: 8px;
+  scroll-padding-block: 12px 68px;
+}
+.main-pane.is-onboarding .feed-column { width: 100%; }
+.wg-theme-next {
+  position: sticky;
+  bottom: -8px;
+  z-index: 1;
+  padding-block: 10px;
+  background: var(--surface);
+  box-shadow: 0 -8px 12px -8px var(--surface);
+}
+html[data-visual-mode] .wg-theme-next { background: var(--surface-popover); }
+.wg-foot { flex-wrap: wrap; }
+.wg-title:focus { outline: none; }
+
+@container conversation-pane (max-width: 540px) {
+  .main-pane.is-onboarding .feed-scroll { padding-inline: 0; }
+  .wg-theme-next .wg-theme-tip { display: none; }
+  .wg-theme-next .btn-primary { flex: 1; }
+}
+
 @media (max-height: 840px) {
   .wg-stage {
     padding: 10px 16px 6px;

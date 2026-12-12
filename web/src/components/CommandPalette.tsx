@@ -471,7 +471,8 @@ export function CommandPalette({
         },
         ...(open && queryLower ? [...BUILTIN_PROFILES, ...readAppearanceProfiles()].map((profile, index) => ({
           id: `appearance-profile:${index}`,
-          title: uiText("应用外观方案 {0}", "appearance" in profile ? profile.name : uiText(profile.name)),
+          title: "appearance" in profile ? uiText("应用外观方案 {0}", profile.name)
+            : uiText("切换外观方案 {0}", uiText(profile.name)),
           subtitle: uiText("外观与排版"),
           keywords: "appearance profile theme reading 外观 方案 主题 排版",
           run: () => {

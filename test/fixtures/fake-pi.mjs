@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { StringDecoder } from "node:string_decoder";
-import { captureGitPreSnapshot, captureToolPreSnapshot } from "../../extensions/turn-file-tracker.mjs";
+import { captureCheckBase, captureGitPreSnapshot, captureToolPreSnapshot } from "../../extensions/turn-file-tracker.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -25,9 +25,11 @@ const getArg = (flag) => {
 };
 
 const agentDir = getArg("--agent-dir") || process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
+const emptyCatalog = fs.existsSync(path.join(agentDir, '.fake-no-models'));
 const fakeAuthPath = path.join(agentDir, ".fake-auth.json");
 
 function readFakeAuth() {
+  if (emptyCatalog) return {};
   const base = {
     "fake-anthropic": { status: "ready", authType: "oauth" },
     "fake-openai": { status: "ready", authType: "api_key" }
@@ -687,10 +689,11 @@ async function runAgentLoop(initialUserText, images) {
         toolResults = [];
         blockIdx = 0;
         out({ type: "message_start", message: { ...pendingAssistant, content: [], stopReason: "pending" } });
-      } else if (currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
+      } else if (currentText.includes("[TEST_FAIL]") || currentText.includes("[TOOL]") || currentText.includes("[LONG_TOOL]") || currentText.includes("[CONFIRM]") || currentText.includes("[SELECT]") || currentText.includes("[INPUT]") || currentText.includes("[EDITOR]") || currentText.includes("[UNKNOWN_UI]")) {
         const toolCallId = `call_${crypto.randomUUID().slice(0, 6)}`;
-        const toolName = currentText.includes("[LONG_TOOL]") ? "bash" : "read";
-        const toolArgs = toolName === "bash" ? { command: "seq 1 5000" } : { path: "README.md" };
+        const failedCheck = currentText.includes("[TEST_FAIL]");
+        const toolName = failedCheck || currentText.includes("[LONG_TOOL]") ? "bash" : "read";
+        const toolArgs = toolName === "bash" ? { command: failedCheck ? "vitest run composer-drafts.test.ts" : "seq 1 5000" } : { path: "README.md" };
 
         out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_start", contentIndex: blockIdx, id: toolCallId, toolName } });
         out({ type: "message_update", usage: pendingAssistant.usage, assistantMessageEvent: { type: "toolcall_delta", contentIndex: blockIdx, delta: JSON.stringify(toolArgs) } });
@@ -728,7 +731,10 @@ async function runAgentLoop(initialUserText, images) {
         await delay(currentText.includes("[SLOW]") ? 300 : 25, controller.signal);
         if (controller.signal.aborted) throw new Error("ABORTED");
 
-        const resultText = currentText.includes("[LONG_TOOL]")
+        if (failedCheck) await captureCheckBase(process.env.PI_STUDIO_TURN_SNAPSHOT_DIR,cwd,Number(process.env.PI_STUDIO_RUN_EPOCH),toolCallId,toolArgs.command);
+        const resultText = failedCheck
+          ? "FAIL composer-drafts.test.ts > restore text\nTests  1 failed | 7 passed (8)"
+          : currentText.includes("[LONG_TOOL]")
           ? Array.from({ length: 12000 }, (_, i) => `line-${i}: payload-data-for-testing-chunking-and-scroll-discipline`).join("\n")
           : `Read README.md in ${path.basename(cwd)} ok`;
 
@@ -745,7 +751,8 @@ async function runAgentLoop(initialUserText, images) {
           toolCallId,
           toolName,
           content: [{ type: "text", text: resultText }],
-          isError: false,
+          isError: failedCheck,
+          ...(failedCheck ? {details:{exitCode:1}} : {}),
           timestamp: Date.now()
         };
         messages.push(toolResultMsg);
@@ -756,8 +763,8 @@ async function runAgentLoop(initialUserText, images) {
           type: "tool_execution_end",
           toolCallId,
           toolName,
-          result: { content: [{ type: "text", text: resultText }], details: {} },
-          isError: false,
+          result: { content: [{ type: "text", text: resultText }], details: failedCheck ? {exitCode:1} : {} },
+          isError: failedCheck,
           durationMs: 25
         });
 
@@ -827,6 +834,9 @@ async function runAgentLoop(initialUserText, images) {
         ].join("\n");
       }
 
+      if (currentText.includes("[CACHE_HIT]")) {
+        Object.assign(pendingAssistant.usage,{ input:10, cacheRead:80, cacheWrite:10 });
+      }
       if (currentText.includes("[TPS]")) {
         pendingAssistant.usage = {
           input: 240,
@@ -916,7 +926,7 @@ async function handleCommand(cmd) {
   switch (cmd.type) {
     case "get_state":
       return ok({
-        model: currentModel,
+        model: emptyCatalog ? undefined : currentModel,
         thinkingLevel,
         isStreaming,
         isCompacting,
@@ -930,7 +940,7 @@ async function handleCommand(cmd) {
         pendingMessageCount: steeringQueue.length + followUpQueue.length
       });
     case "get_available_models":
-      return ok({ models });
+      return ok({ models: emptyCatalog ? [] : models });
     case "set_model": {
       const m = models.find((x) => x.provider === cmd.provider && x.id === cmd.modelId);
       if (!m) return fail(`Model not found: ${cmd.provider}/${cmd.modelId}`);

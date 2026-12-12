@@ -34,6 +34,19 @@ function mkAgentDir(): string {
 }
 
 describe("settings-store safety & modelOverrides separation", () => {
+  it("retains model pricing on same-endpoint compact edits only", () => {
+    const agentDir = mkAgentDir();
+    const file = path.join(agentDir, "models.json");
+    const baseUrl = "https://example.invalid";
+    const cost = { input: 0.5, output: 1, tiers: [{ inputTokensAbove: 10000, input: 2 }] };
+    fs.writeFileSync(file, JSON.stringify({ providers: { demo: { baseUrl, models: [{ id: "a", cost }] } } }));
+    const saved = () => JSON.parse(fs.readFileSync(file, "utf8")).providers.demo.models[0];
+    upsertCustomProvider("demo", { baseUrl, models: [{ id: "a", name: "New name" }] }, agentDir);
+    expect(saved().cost).toEqual(cost);
+    upsertCustomProvider("demo", { baseUrl: baseUrl + "/other", models: [{ id: "a" }] }, agentDir);
+    expect(saved().cost).toBeUndefined();
+  });
+
   it("excludes modelOverrides-only providers from readCustomProvidersSafe and preserves overrides when deleting a custom endpoint", () => {
     const agentDir = mkAgentDir();
     setModelContextWindowOverride("openai", "gpt-5", 500_000, agentDir);

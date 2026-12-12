@@ -17,9 +17,11 @@ import { join } from "node:path";
 import { toolPath, windowsShellPath, workspacePathKey, workspaceRelative } from "../shared/workspace-path.js";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { addCacheUsage } from "../shared/execution.js";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AskQuestionSummary,
+  ContextReuse,
   ImageContent,
   SafeModelInfo,
   SubagentRunSummary,
@@ -66,7 +68,19 @@ function extractUsageNumbers(rawUsage: unknown): { output: number; reasoning: nu
 
 type ReplyTiming = { llmMs: number; ttftMs?: number };
 type ReplyModelParameters = Omit<TurnModelInfo, "provider" | "id">;
-type ReplyDetails = ReplyTiming & { model?: ReplyModelParameters };
+type ReplyDetails = ReplyTiming & { model?: ReplyModelParameters; context?: ContextReuse };
+
+function readContext(raw: unknown): ContextReuse | undefined {
+  if (!raw || typeof raw !== "object") return;
+  const {bytes = 0,repeats = 0,readReferences = 0,systemChanged,toolsChanged,modelChanged} = raw as Record<string,unknown>;
+  if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > 1e9 ||
+      typeof repeats !== "number" || !Number.isSafeInteger(repeats) || repeats < 0 || repeats > bytes ||
+      typeof readReferences !== "number" || !Number.isSafeInteger(readReferences) || readReferences < 0 || readReferences > bytes) return;
+  const compared = [systemChanged,toolsChanged,modelChanged].every(flag => typeof flag === "boolean");
+  if (!compared && !repeats && !readReferences) return;
+  return { bytes,repeats,...(readReferences ? {readReferences} : {}),comparisons:compared ? 1 : 0, systemChanged:compared && systemChanged === true,
+    toolsChanged:compared && toolsChanged === true, modelChanged:compared && modelChanged === true };
+}
 type TrackedReply = { key?: string; output: number; reasoning: number; model?: TurnModelInfo };
 type TimingTotals = { decodeDurationMs: number; llmDurationMs: number; ttftMs?: number };
 
@@ -334,6 +348,18 @@ function recomputeStats(turn: Turn): void {
  */
 export class TurnAggregator {
   private readonly nowMs: () => number;
+  private readonly waits = new WeakMap<Turn, { key: "inputWaitMs" | "retryWaitMs"; start: number }>();
+
+  private timeWait(turn: Turn, key?: "inputWaitMs" | "retryWaitMs") {
+    const previous = this.waits.get(turn);
+    if (previous?.key === key) return;
+    const now = this.nowMs();
+    if (previous) {
+      turn[previous.key] = (turn[previous.key] ?? 0) + Math.max(0,Math.round(now-previous.start));
+      this.waits.delete(turn);
+    }
+    if (key) this.waits.set(turn,{key,start:now});
+  }
   private turns: Turn[] = [];
   private toolOutputs = new Map<string, { fullBuffered: string; totalBytes: number; truncated: boolean }>();
   private readonly pathsByTarget = new WeakMap<Turn, Map<string, string>>();
@@ -392,6 +418,14 @@ export class TurnAggregator {
       && imageCommandPrompt(turn.userMessage.text) !== undefined;
   }
 
+  get lastTurn() {
+    return this.turns.at(-1);
+  }
+
+  get lastStatus(): TurnStatus | undefined {
+    return this.turns.at(-1)?.status;
+  }
+
   getTurns(): Turn[] {
     return this.turns.map((t) => ({
       ...t,
@@ -409,7 +443,7 @@ export class TurnAggregator {
   }
 
   setTurnFileChanges(turnId: string, changes: TurnFileChangeSummary[] | undefined): Turn | undefined {
-    const turn = this.turns.find((t) => t.id === turnId);
+    const turn = this.getTurnById(turnId);
     if (!turn) return undefined;
     turn.fileChanges = changes !== undefined ? changes.map((c) => ({ ...c })) : undefined;
     return turn;
@@ -426,7 +460,7 @@ export class TurnAggregator {
 
   getActiveTurn(): Turn | undefined {
     if (!this.activeTurnId) return undefined;
-    return this.turns.find((t) => t.id === this.activeTurnId);
+    return this.getTurnById(this.activeTurnId);
   }
 
   hasActiveTurn(): boolean {
@@ -737,7 +771,8 @@ export class TurnAggregator {
         }
         const toolCallId = `bash_${ts}_${current.toolCalls.length}`;
         const rawOut = typeof msg.output === "string" ? msg.output : "";
-        this.storeToolResult(current, toolCallId, "bash", { command: msg.command }, rawOut, Boolean(msg.exitCode && msg.exitCode !== 0));
+        this.storeToolResult(current, toolCallId, "bash", { command: msg.command }, rawOut, Boolean(msg.cancelled || (msg.exitCode && msg.exitCode !== 0)),
+          undefined, {exitCode:msg.exitCode, truncated:msg.truncated}, typeof msg.timestamp === "number" ? msg.timestamp : -Infinity);
         recomputeStats(current);
         continue;
       }
@@ -814,6 +849,8 @@ export class TurnAggregator {
     const model = replyModelInfo(message, configured);
     if (!model && output <= 0) return;
     const replies = this.repliesByTurn.get(turn) ?? [];
+    // One missing input breakdown makes the whole turn's percentage unknown.
+    if (!replies.length || turn.cacheUsage) turn.cacheUsage = addCacheUsage(turn.cacheUsage,message.usage);
     replies.push({ key: replyTimingKey(message, output), output, reasoning, model });
     this.repliesByTurn.set(turn, replies);
     if (model) {
@@ -906,6 +943,10 @@ export class TurnAggregator {
     tc.bufferedBytes = Buffer.byteLength(buffered.text, "utf8");
     tc.truncated = buffered.truncated;
     tc.isError = isError;
+    if ((toolName === "bash" || toolName === "powershell") && details && typeof details === "object") {
+      if ("exitCode" in details && typeof details.exitCode === "number" && Number.isSafeInteger(details.exitCode)) tc.exitCode = details.exitCode;
+      if ("truncated" in details && details.truncated === true) tc.truncated = true;
+    }
     if (toolName === "write" && !this.writePreviews.has(tc) && args && typeof args === "object"
       && typeof (args as Record<string, unknown>).content === "string") {
       const content = (args as Record<string, unknown>).content as string;
@@ -962,9 +1003,11 @@ export class TurnAggregator {
           ...(typeof r.endedAt === "number" ? { endedAt: r.endedAt } : {}),
           ...(() => {
             const safeTool = typeof r.lastTool === "string" && r.lastTool.trim() ? r.lastTool.trim().slice(0, 48) : undefined;
+            const shared = sanitizeSubagentToolTarget("write",r.sharedWriteTarget);
             const safeTarget = safeTool ? sanitizeSubagentToolTarget(safeTool, r.lastToolTarget) : undefined;
             return {
               ...(safeTool ? { lastTool: safeTool } : {}),
+              ...(shared ? { sharedWriteTarget: shared } : {}),
               ...(safeTarget ? { lastToolTarget: safeTarget } : {})
             };
           })(),
@@ -986,6 +1029,8 @@ export class TurnAggregator {
       }
     }
     if (durationMs !== undefined) tc.durationMs = durationMs;
+    if (recordedAt === undefined) tc.recordedAt = Date.now();
+    else if (Number.isFinite(recordedAt) && recordedAt > 0) tc.recordedAt = recordedAt;
     if (recordedAt === undefined) {
       const completedAt = this.nowMs();
       tc.completedAt = completedAt;
@@ -1102,9 +1147,11 @@ export class TurnAggregator {
     const turn = this.getActiveTurn();
     if (!turn) return undefined;
     if (waiting) {
+      this.timeWait(turn,"inputWaitMs");
       turn.status = "waiting_input";
       turn.liveStatusText = title ? `等待确认：${title}` : "等待确认输入";
     } else if (turn.status === "waiting_input") {
+      this.timeWait(turn);
       turn.status = "running";
       turn.liveStatusText = "继续执行中";
     }
@@ -1115,6 +1162,7 @@ export class TurnAggregator {
   markProcessCrashed(message: string): Turn | undefined {
     const turn = this.getActiveTurn();
     if (!turn) return undefined;
+    this.timeWait(turn);
     turn.status = "interrupted";
     turn.errorMessage = message;
     turn.liveStatusText = "";
@@ -1224,6 +1272,7 @@ export class TurnAggregator {
       if (msg.role === "assistant") {
         const turn = this.getActiveTurn() ?? this.beginOptimisticTurn("(恢复的运行)");
         this.awaitingOptimisticUserMessage = false;
+        if (this.waits.get(turn)?.key === "retryWaitMs") this.timeWait(turn);
         this.activeStepTiming = {
           startMs: this.nowMs(),
           firstTokenMs: null,
@@ -1523,6 +1572,8 @@ export class TurnAggregator {
     if (type === "auto_retry_start") {
       const turn = this.getActiveTurn();
       if (!turn) return {};
+      this.timeWait(turn,"retryWaitMs");
+      turn.retryCount = (turn.retryCount ?? 0) + 1;
       const attempt = Number(event.attempt || 1);
       const maxAttempts = Number(event.maxAttempts || 3);
       turn.status = "running";
@@ -1545,6 +1596,7 @@ export class TurnAggregator {
       this.activeStepTiming = null;
       const turn = this.getActiveTurn();
       if (!turn) return {};
+      this.timeWait(turn);
       const aborted = Boolean(event.aborted);
       if (aborted) {
         turn.status = "interrupted";
@@ -1638,7 +1690,8 @@ export class TurnAggregator {
   syncBranchEntries(
     entries: Array<Record<string, unknown>>,
     leafId: string | null,
-    restoreFileChange?: (data: Record<string, unknown>) => TurnFileChangeSummary | undefined
+    restoreFileChange?: (data: Record<string, unknown>) => TurnFileChangeSummary | undefined,
+    syncUsage?: (entryId: string, usage?: Turn["taskUsage"]) => Turn["taskUsage"]
   ): boolean {
     if (!Array.isArray(entries) || entries.length === 0 || !leafId) {
       return false;
@@ -1651,11 +1704,11 @@ export class TurnAggregator {
       }
       if (entry?.type !== "custom" || entry.customType !== REPLY_TIMING_ENTRY ||
           !entry.data || typeof entry.data !== "object") continue;
-      const { version, messageEntryId, llmMs, ttftMs, model } = entry.data as Record<string, unknown>;
+      const { version, messageEntryId, llmMs, ttftMs, model, context } = entry.data as Record<string, unknown>;
       if (version !== 1 || typeof messageEntryId !== "string" || detailsByReplyId.has(messageEntryId) ||
           typeof llmMs !== "number" || !Number.isFinite(llmMs) || llmMs < 0 ||
           (ttftMs !== undefined && (typeof ttftMs !== "number" || !Number.isFinite(ttftMs) || ttftMs < 0 || ttftMs > llmMs))) continue;
-      detailsByReplyId.set(messageEntryId, { llmMs, ttftMs, model: readReplyModelParameters(model) });
+      detailsByReplyId.set(messageEntryId, { llmMs, ttftMs, model: readReplyModelParameters(model), context: readContext(context) });
     }
 
     const branch: Array<Record<string, unknown>> = [];
@@ -1768,6 +1821,7 @@ export class TurnAggregator {
         if (!replies?.length || turn.status === "running" || turn.status === "waiting_input") continue;
         const totals: TimingTotals = { decodeDurationMs: 0, llmDurationMs: 0 };
         const models: TurnModelInfo[] = [];
+        let context: ContextReuse | undefined;
         let matched = 0;
         let removed = false;
         let outputTokens = 0;
@@ -1779,6 +1833,19 @@ export class TurnAggregator {
             continue;
           }
           const details = reply.key === undefined ? undefined : branchReplyDetails.get(reply.key);
+          if (details?.context) {
+            const sample = details.context;
+            if (!context) context = {...sample};
+            else {
+              context.bytes += sample.bytes;
+              context.repeats += sample.repeats;
+              if (sample.readReferences) context.readReferences = (context.readReferences ?? 0) + sample.readReferences;
+              context.comparisons += sample.comparisons;
+              context.systemChanged ||= sample.systemChanged;
+              context.toolsChanged ||= sample.toolsChanged;
+              context.modelChanged ||= sample.modelChanged;
+            }
+          }
           if (reply.model) addDistinctModel(models, { ...reply.model, ...details?.model });
           if (reply.output <= 0) continue;
           outputTokens += reply.output;
@@ -1788,6 +1855,14 @@ export class TurnAggregator {
             accumulateReplyTiming(totals, details);
             matched++;
           }
+        }
+        if (removed && turn.cacheUsage) {
+          delete turn.cacheUsage;
+          changed = true;
+        }
+        if (!isDeepStrictEqual(turn.contextReuse,context)) {
+          turn.contextReuse = context;
+          changed = true;
         }
         const restoredModels = models.length ? models : undefined;
         if (!isDeepStrictEqual(turn.modelsUsed, restoredModels)) {
@@ -1826,9 +1901,17 @@ export class TurnAggregator {
       const turn = userTurns[turnOffset + i]!;
       const group = userGroups[groupOffset + i]!;
       if (turn.userEntryId !== group.userEntryId || turn.assistantLeafEntryId !== group.lastEntryId) {
+        if (turn.assistantLeafEntryId && turn.assistantLeafEntryId !== group.lastEntryId) delete turn.taskUsage;
         turn.userEntryId = group.userEntryId;
         turn.assistantLeafEntryId = group.lastEntryId;
         changed = true;
+      }
+      if (syncUsage && group.lastEntryId && turn.status !== "running" && turn.status !== "waiting_input") {
+        const usage = syncUsage(group.lastEntryId, turn.taskUsage);
+        if (usage && !turn.taskUsage) {
+          turn.taskUsage = { ...usage };
+          changed = true;
+        }
       }
       restoreTiming(turn, group);
       if (!turn.fileChanges?.length && group.fileChanges?.size) {

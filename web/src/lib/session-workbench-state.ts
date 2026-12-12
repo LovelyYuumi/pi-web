@@ -53,7 +53,6 @@ let hydratedFromStorage = false;
 function hydrateFromSessionStorage(): void {
   if (hydratedFromStorage) return;
   hydratedFromStorage = true;
-  if (typeof sessionStorage === "undefined") return;
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return;
@@ -70,7 +69,6 @@ function hydrateFromSessionStorage(): void {
 }
 
 function persistToSessionStorage(): void {
-  if (typeof sessionStorage === "undefined") return;
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(stateMap.entries())));
   } catch {
@@ -137,6 +135,7 @@ export function saveSessionWorkbenchPane(key: string, pane: SessionWorkbenchPane
   if (!key) return;
   hydrateFromSessionStorage();
   const prev = stateMap.get(key) ?? {};
+  if (prev.pane && prev.pane.open === pane.open && prev.pane.maximized === pane.maximized) return;
   touch(key, {
     ...prev,
     pane: { open: Boolean(pane.open), maximized: Boolean(pane.maximized) }
@@ -174,11 +173,5 @@ function copyTabState(state: SessionWorkbenchTabState): SessionWorkbenchTabState
 export function clearSessionWorkbenchState(): void {
   stateMap.clear();
   hydratedFromStorage = true;
-  if (typeof sessionStorage !== "undefined") {
-    try {
-      sessionStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // ignore
-    }
-  }
+  try { sessionStorage.removeItem(STORAGE_KEY); } catch { /* Storage can be blocked. */ }
 }

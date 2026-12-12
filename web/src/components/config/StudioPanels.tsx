@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
 import type { DaemonStatusPayload } from "@shared/types";
-import { fetchServiceStatus, stopService } from "../../lib/api";
+import { apiFetch, fetchMagpieStatus, fetchServiceStatus, stopService } from "../../lib/api";
 import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
 import { InfoIcon, MonitorIcon, RefreshIcon, ServerIcon, SparklesIcon } from "../Icons";
@@ -9,6 +9,8 @@ import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingCon
 export { AppearancePanel } from "./AppearancePanel";
 
 interface ServicePanelProps {
+  projectId?: string;
+  modelCount: number;
   serviceRestarting?: boolean;
   onRestartService?: (force: boolean) => Promise<void>;
   onInstallManagedPi?: (force: boolean) => Promise<void>;
@@ -17,7 +19,53 @@ interface ServicePanelProps {
   onServiceStopped: () => void;
 }
 
+function EnvironmentCheck({ projectId, modelCount, service }: Pick<ServicePanelProps,"projectId"|"modelCount"> & {service: DaemonStatusPayload}) {
+  const [access,setAccess] = useState<string>();
+  const [plugin,setPlugin] = useState<"ready"|"missing"|"offline"|"unknown">();
+  const [running,setRunning] = useState(false);
+  const [copyState,setCopyState] = useState("");
+  async function check() {
+    setRunning(true);
+    setCopyState("");
+    const signal = AbortSignal.timeout(8000);
+    const [project,magpie] = await Promise.allSettled([
+      projectId ? apiFetch<{ result:string }>("/api/service/project-access?projectId=" + encodeURIComponent(projectId), { signal }) : undefined,
+      fetchMagpieStatus(undefined,signal)
+    ]);
+    setAccess(project.status === "fulfilled" ? project.value?.result ?? "none" : "unknown");
+    const status = magpie.status === "fulfilled" ? magpie.value.status : undefined;
+    setPlugin(!status ? "unknown" : !status.running ? "offline" : status.qoderPluginInstalled ? "ready" : "missing");
+    setRunning(false);
+  }
+  const rows = [
+    ["Pi CLI", service.piVersion && service.piVersion !== "unknown" ? uiText("启动时检测到 Pi {0}",service.piVersion) : uiText("版本未知，请在终端检查 pi --version。")],
+    [uiText("模型目录"),modelCount ? uiText("发现 {0} 个模型，未发起推理。",modelCount) : uiText("尚未发现模型，请先连接账号或刷新模型目录。")],
+    [uiText("项目主目录"),access === "accessible" ? uiText("已通过系统权限预检，未写入文件。") :
+      access === "restricted" ? uiText("权限不足，请检查目录读写权限或选择个人目录。") :
+      access === "missing" ? uiText("找不到目录，请重新选择项目。") :
+      access === "none" ? uiText("选择项目后可检查目录权限。") : uiText("无法判断，请检查目录是否可访问。")],
+    [uiText("Qoder 插件（可选）"),plugin === "ready" ? uiText("已检测到插件，未验证登录。") :
+      plugin === "missing" ? uiText("未检测到插件，可在连接账号页安装。") :
+      plugin === "offline" ? uiText("Magpie 未运行，其他模型仍可使用。") : uiText("检测失败，可稍后重试。")]
+  ];
+  return <ConfigGroup title={uiText("环境自检")} icon={MonitorIcon} collapsible
+    description={uiText("按需检查项目权限和 Magpie，不调用模型。")}>
+    <SettingRow label={uiText("本机检测")} control={<button type="button" class="btn-secondary" disabled={running}
+      onClick={check}>{running ? uiText("检测中…") : uiText("开始检测")}</button>} />
+    {access && !running && <>
+      {rows.map(([label,description]) => <SettingRow key={label} label={label} control={<span>{description}</span>} />)}
+      <SettingRow label={uiText("仅复制检测摘要，不含路径或账号")} control={<button type="button" class="btn-secondary" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(rows.map(row => row.join(" · ")).join("\n"));
+          setCopyState(uiText("已复制"));
+        } catch { setCopyState(uiText("复制失败")); }
+      }}>{copyState || uiText("复制摘要")}</button>}/>
+    </>}
+  </ConfigGroup>;
+}
+
 export function ServicePanel({
+  projectId, modelCount,
   serviceRestarting = false,
   onRestartService,
   onInstallManagedPi,
@@ -26,6 +74,7 @@ export function ServicePanel({
   onServiceStopped
 }: ServicePanelProps) {
   const [taskAlerts, setTaskAlerts] = useState(taskNotificationsEnabled);
+  const [waitAlerts,setWaitAlerts] = useState(() => taskNotificationsEnabled("waiting"));
   const [taskAlertError, setTaskAlertError] = useState(false);
   const [serviceStatus, setServiceStatus] = useState<DaemonStatusPayload | null>(null);
   const [serviceLoading, setServiceLoading] = useState(false);
@@ -210,6 +259,7 @@ export function ServicePanel({
         </ConfigBlock>
       ) : null}
 
+      {serviceStatus && !serviceLoading && <EnvironmentCheck key={projectId} projectId={projectId} modelCount={modelCount} service={serviceStatus}/>}
       {serviceStatus?.platform?.pty.reason ? (
         <div class="cfg-banner is-warn" role="status">
           <span>{serverText(serviceStatus.platform.pty.reason)}</span>
@@ -240,6 +290,16 @@ export function ServicePanel({
               />
             }
           />
+          <SettingRow label={uiText("等待回复提醒")}
+            description={uiText("新任务等待确认满 5 分钟时，如果此标签页持续连接且在后台，提醒一次。")}
+            control={<ToggleSwitch checked={waitAlerts} ariaLabel={uiText("等待回复提醒")}
+              onChange={async requested => {
+                try {
+                  const enabled = await setTaskNotifications(requested,"waiting");
+                  setWaitAlerts(enabled);
+                  setTaskAlertError(requested && !enabled);
+                } catch { setTaskAlertError(true); }
+              }}/>} />
           {taskAlertError ? (
             <div class="cfg-setting-row">
               <span class="cfg-field-error" role="alert">

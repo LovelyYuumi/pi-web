@@ -249,6 +249,9 @@ async function treeChildren(folderId: string, root: string, directory: string, s
   return entries;
 }
 
+// Reuse ICU state across comparisons in large directories. Names still come from a fresh, confined scan.
+const treeNameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+
 export async function listFolderTreePage(
   folderId: string,
   folderRoot: string,
@@ -267,7 +270,7 @@ export async function listFolderTreePage(
   const revision = [directory.dev, directory.ino, directory.mtimeNs, directory.ctimeNs].join(":");
   const entries = await treeChildren(folderId, rootReal, targetReal, showHidden);
   entries.sort((a, b) => a.kind !== b.kind ? (a.kind === "dir" ? -1 : 1) :
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.name.localeCompare(b.name));
+    treeNameCollator.compare(a.name, b.name) || a.name.localeCompare(b.name));
   const start = previousRevision && revision !== previousRevision ? 0 : offset;
   const page = entries.slice(start, start + TREE_PAGE_SIZE);
   // Read sizes for the displayed page only. Names and kinds normally come directly from readdir.
@@ -801,7 +804,15 @@ export async function computeGitIndexFingerprint(repoRoot: string, headHash: str
 }
 
 export async function getProjectGitStatus(folders: ProjectFolder[]): Promise<GitFolderStatus[]> {
-  return Promise.all(folders.map((f) => inspectFolderGitStatus(f)));
+  const results: GitFolderStatus[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, folders.length) }, async () => {
+    while (next < folders.length) {
+      const index = next++;
+      results[index] = await inspectFolderGitStatus(folders[index]!);
+    }
+  }));
+  return results;
 }
 
 const UNMERGED_STATUS_CODES = new Set(["UU", "AA", "DD", "AU", "UA", "DU", "UD"]);

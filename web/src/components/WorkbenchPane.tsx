@@ -1,3 +1,4 @@
+import { formatShortcutHint } from "../lib/shortcuts";
 import { useDiffComments, type ReviewComment } from "./DiffComments";
 import { DiffViewer, readStoredDiffFullContext } from "./diff/DiffViewer";
 import { parseDiffLines } from "./diff/diff-parse";
@@ -2898,6 +2899,18 @@ export function WorkbenchPane({
                   aria-label={isBuiltin ? uiText(tab.label) : tab.label}
                   aria-selected={isActive}
                   class="wb-dyn-tab-btn"
+                  tabIndex={isActive ? 0 : -1}
+                  onKeyDown={event => {
+                    if (!["Home", "End", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+                    const tabs = Array.from(openStripRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
+                    const current = tabs.indexOf(event.currentTarget);
+                    if (current < 0) return;
+                    event.preventDefault();
+                    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+                      : (current + (event.key === "ArrowLeft" ? -1 : 1) + tabs.length) % tabs.length;
+                    tabs[next]?.focus();
+                    tabs[next]?.click();
+                  }}
                   onClick={() => {
                     setActiveTabId(tab.id);
                     if (tab.kind === "changes" && project) void refreshGit(project.projectId);
@@ -3000,7 +3013,7 @@ export function WorkbenchPane({
               class={`wb-pane-action ${maximized ? "is-active" : ""}`}
               onClick={onToggleMaximize}
               aria-pressed={maximized}
-              data-tooltip={maximized ? uiText("还原工作台分栏 (⌥⌘M)") : uiText("最大化工作台 (⌥⌘M)")}
+              data-tooltip={(maximized ? uiText("还原工作台分栏") : uiText("最大化工作台")) + " (" + formatShortcutHint("maximize_workbench") + ")"}
               aria-label={maximized ? uiText("还原工作台分栏") : uiText("最大化工作台")}
             >
               {maximized ? <RestorePaneIcon size={14} /> : <MaximizePaneIcon size={14} />}
@@ -3010,7 +3023,8 @@ export function WorkbenchPane({
             type="button"
             class="wb-pane-close"
             onClick={onClosePane}
-            data-tooltip={uiText("收起工作台 (⌥⌘B)")}
+            data-escape-closes-panel=""
+            data-tooltip={uiText("收起工作台") + " (" + formatShortcutHint("toggle_workbench") + ")"}
             aria-label={uiText("收起工作台")}
           >
             <CloseIcon size={14} />

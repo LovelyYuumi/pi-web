@@ -1,3 +1,8 @@
+import { filterModelsByEnabledPatterns, modelKey } from "../shared/model-scope.js";
+import { redactExportSecrets } from "../shared/export-redact.js";
+import { cacheRate, type ExecutionView, type TaskUsage } from "../shared/execution.js";
+import { endpointStamp, type CacheHint, type Allocation, type CostDecision, type ExecutionPolicy, type Route } from "./execution-policy.js";
+import { activeBranch } from "../shared/active-branch.js";
 import type { RecordedEditTarget } from "./workspace-inspector.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -9,7 +14,7 @@ import {
   parseAskQuestionProtocol,
   parseAskQuestionResponseValue
 } from "../../extensions/ask-question.mjs";
-import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg } from "../../extensions/turn-file-tracker.mjs";
+import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg, takeCheckBase } from "../../extensions/turn-file-tracker.mjs";
 import { isPathInsideDir } from "../platform/paths.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { perfStart } from "./perf-log.js";
@@ -118,7 +123,7 @@ import {
 } from "./turn-file-store.js";
 import { FileConflictError, ForbiddenPathError, recordedEditTarget } from "./workspace-inspector.js";
 import { imageGenerationExtension } from "../pi/image-generation.js";
-import { generateAutoSessionTitle } from "../pi/session-title.js";
+import { generateAutoSessionTitle, normalizeGeneratedSessionTitle } from "../pi/session-title.js";
 import {
   classifyAcpPermissionDialog,
   isAcpProviderId,
@@ -127,6 +132,7 @@ import {
 } from "../../extensions/acp-permissions.mjs";
 
 export interface SessionRuntimeOptions {
+  execution?: ExecutionPolicy;
   sessionKey: string;
   projectId: string;
   cwd: string;
@@ -317,6 +323,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private draftPermissionOverride?: SessionPermissionMode;
   private defaultPermissionSync?: Promise<void>;
   private hasAcceptedFirstTurn = false;
+  private readonly endpoints = new Map<string, string>();
+  private modelLock?: string;
+  private allocation?: Allocation;
+  private lastUsage?: TaskUsage;
+  private foldingMode?: string;
+  private previousCache?: { turn: Turn; sessionId: string; scope: string; hint: CacheHint };
+  private pendingCacheScope?: string;
+
+  private preflighting = false;
+  private readonly costDecisions = new Map<string, (approved: boolean) => void>();
   private autoTitleAttempted = false;
   private manualSessionNameSet = false;
   private autoTitleController: AbortController | null = null;
@@ -327,6 +343,41 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private seq = 0;
   private runEpoch = 0;
   private processEpoch = 0;
+  private codexFastModels = new Set<string>();
+  private codexFastId?: string;
+
+  private get fastFile() {
+    return join(this.ensureSnapDir(), "codex-fast-" + this.processEpoch);
+  }
+
+  private get codexFast(): boolean | null {
+    if (this.model?.provider !== "openai-codex" || !this.codexFastModels.has(this.model.id)) return null;
+    return this.codexFastId === this.model.id;
+  }
+
+  private clearCodexFast() {
+    if (!this.codexFastId) return;
+    writeAtomicSecure(this.fastFile, "");
+    this.codexFastId = undefined;
+  }
+
+  setCodexFast(modelId: string, enabled: boolean) {
+    if (!this.canMoveSession || this.preflighting || this.pendingConfigReload || this.hasStaleModelsSignature() ||
+        !this.rpc?.isAlive || !this.model || this.model.id !== modelId || this.codexFast === null) {
+      throw new Error("请在会话空闲时为当前 Codex 订阅模型设置 Fast。");
+    }
+    const policy = this.options.execution;
+    const key = modelKey(this.model);
+    if (enabled && policy?.enabled && (!policy.settings.pool.includes(key) || (this.modelLock && this.modelLock !== key))) {
+      throw new Error("请先将当前模型加入授权池并检查会话锁定。");
+    }
+    if (enabled) {
+      writeAtomicSecure(this.fastFile, modelId);
+      this.codexFastId = modelId;
+    } else this.clearCodexFast();
+    this.emitWs({ type: "state_patch", sessionKey: this.sessionKey, seq: this.nextSeq(), patch: { codexFast: this.codexFast } });
+    return this.codexFast;
+  }
   private startPromise: Promise<void> | null = null;
   private stopPromise: Promise<void> | null = null;
   private subagentCleanup: Promise<void> | null = null;
@@ -372,6 +423,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.followUps.size > 0 ||
       this.aborting
     );
+  }
+
+  getModelCatalog(): SafeModelInfo[] {
+    return this.availableModels;
   }
 
   getEffectiveProject(): RegisteredProject | undefined {
@@ -490,7 +545,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!this.snapDir || !existsSync(this.snapDir)) return;
     try {
       for (const name of readdirSync(this.snapDir)) {
-        if (/^(call-|git-pre-|acp-file-).*\.json$/.test(name)) {
+        if (/^(check-call-|call-|git-pre-|acp-file-).*\.json$/.test(name)) {
           try { unlinkSync(join(this.snapDir, name)); } catch {}
         }
       }
@@ -516,6 +571,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private async spawnAndSync(): Promise<void> {
     this.runEpoch++;
     this.processEpoch++;
+    this.codexFastModels.clear();
+    this.codexFastId = undefined;
     this.processState = "starting";
     this.processError = undefined;
     this.isStreaming = false;
@@ -533,6 +590,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.processPermissionMode = draftMode ?? this.defaultPermissionMode;
 
     const snapDir = this.ensureSnapDir();
+    this.foldingMode = undefined;
+    this.syncContextPolicy();
     const subagentRolesFile = this.writeSubagentRoleSummary(snapDir);
     this.clearSnapDirTransientFiles();
     const pinnedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
@@ -575,6 +634,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         "--extension",
         contextWindowPolicyExtension,
         "--extension",
+        fileURLToPath(new URL("../../extensions/codex-fast.mjs", import.meta.url)),
+        "--extension",
         contextInspectExtension,
         "--extension",
         handoffExtension,
@@ -585,6 +646,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
       ],
       extraEnv: {
+        PI_STUDIO_CODEX_FAST_FILE: this.fastFile,
         PI_STUDIO_ASK_QUESTION: "1",
         PI_STUDIO_SUBAGENT: "1",
         PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
@@ -594,6 +656,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_INITIAL_PERMISSION_MODE: this.defaultPermissionMode,
         PI_STUDIO_DRAFT_PERMISSION_MODE: draftMode ?? "",
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
+        PI_STUDIO_LOG_FOLDING: join(snapDir,"fold-tool-logs"),
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch),
         ...(this.options.memoryDir ? { PI_STUDIO_MEMORY_DIR: this.options.memoryDir } : {})
@@ -650,9 +713,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     ]);
 
     if (modelsRes.status === "fulfilled" && Array.isArray(modelsRes.value?.models)) {
+      this.endpoints.clear();
+      for (const m of modelsRes.value.models) {
+        if (m?.provider && m.id) this.endpoints.set(modelKey(m), endpointStamp(m));
+      }
       const sanitized = modelsRes.value.models
         .map((m) => sanitizeModelInfo(m))
         .filter((m): m is SafeModelInfo => Boolean(m));
+      for (const model of sanitized) {
+        if (model.provider === "openai-codex" && this.codexFastModels.has(model.id)) model.supportsCodexFast = true;
+      }
       this.availableModels = applyGlobalDefaultContextWindowToModels(sanitized, this.options.agentDir);
     }
     if (levelsRes.status === "fulfilled" && Array.isArray(levelsRes.value?.levels)) {
@@ -849,6 +919,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (state.model && typeof state.model === "object") {
       this.model = sanitizeModelInfo(state.model as RawPiModel);
     }
+    if (this.codexFastId && !this.codexFast) this.clearCodexFast();
     if (typeof state.thinkingLevel === "string") {
       this.thinkingLevel = state.thinkingLevel as ThinkingLevel;
     }
@@ -861,12 +932,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.pendingDialogs.size > 0) return "等待输入";
     if (this.isStreaming || this.isCompacting || this.isRetrying || this.extensionStatuses["pi-studio-image"]
       || this.aggregator.isImageCommandRunning) return "运行中";
-    const turns = this.aggregator.getTurns();
-    const last = turns[turns.length - 1];
-    if (!last) return "空闲";
-    if (last.status === "interrupted") return "已中断";
-    if (last.status === "error") return "出错";
-    if (last.status === "completed") return "已完成";
+    const status = this.aggregator.lastStatus;
+    if (status === "interrupted") return "已中断";
+    if (status === "error") return "出错";
+    if (status === "completed") return "已完成";
     return "空闲";
   }
 
@@ -892,6 +961,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   getSnapshot(): SessionSnapshot {
+    const turns = this.aggregator.getTurns();
     const worktree = this.options.getWorktreeContext?.();
     return {
       sessionKey: this.sessionKey,
@@ -904,6 +974,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       processState: this.processState,
       processError: this.processError,
       model: this.model,
+      codexFast: this.codexFast,
       availableModels: this.availableModels,
       enabledModels: [...this.enabledModels],
       thinkingLevel: this.thinkingLevel,
@@ -913,10 +984,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       isCompacting: this.isCompacting,
       isRetrying: this.isRetrying,
       statusLabel: this.computeStatusLabel(),
-      turns: this.aggregator.getTurns(),
-      sessionFileChanges: this.computeSessionFileChanges(),
+      turns,
+      sessionFileChanges: this.computeSessionFileChanges(turns),
       queue: this.getQueue(),
       pendingDialogs: Array.from(this.pendingDialogs.values()),
+      execution: this.executionView(),
       acpSessionAutoApprove: [...this.acpSessionAutoApprove],
       permission: this.getPermissionState(),
       extensionStatuses: { ...this.extensionStatuses },
@@ -970,7 +1042,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         isBinary: data.isBinary === true, tooLarge: data.tooLarge === true, statsUnavailable: lines === undefined,
         revertible: false
       };
-    });
+    }, (entryId, usage) => this.options.execution?.receipt(this.sessionId, entryId, usage));
   }
 
   getTurnUpdate(turnId: string, seq: number): Extract<WsServerMessage, { type: "turn_upsert" }> | undefined {
@@ -1059,8 +1131,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
    * turns with historical JSONL turns loaded prior to this daemon process and out-of-root
    * summary-only write/edit calls.
    */
-  computeSessionFileChanges(): SessionFileChangeSummary[] {
-    const turns = this.aggregator.getTurns();
+  computeSessionFileChanges(turns = this.aggregator.getTurns()): SessionFileChangeSummary[] {
     const orderedIds = turns.map((t) => t.id);
     const liveList = this.turnFiles.getSessionFileSummaries(orderedIds);
     const liveByKey = new Map<string, SessionFileChangeSummary>();
@@ -1499,6 +1570,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isRetrying = false;
       void this.refreshStateAndStatsAfterSettle();
     } else if (type === "compaction_start") {
+      this.previousCache = undefined;
       this.isCompacting = true;
     } else if (type === "compaction_end") {
       this.isCompacting = false;
@@ -1540,7 +1612,25 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.pushNotification(errText, "error");
     }
 
+    if (this.allocation && type === "message_end") {
+      const message = event.message as { role?: string; usage?: import("../shared/types.js").UsageInfo };
+      if (message?.role === "assistant") this.options.execution!.record(this.allocation, message.usage);
+    }
     const res = this.aggregator.applyPiEvent(event, this.model);
+    if (type === "agent_settled" && this.allocation) {
+      if (res.updatedTurn) res.updatedTurn.taskUsage = { ...this.allocation.task };
+      const last = res.updatedTurn;
+      const endpoint = this.endpoints.get(this.allocation.task.model);
+      this.previousCache = this.pendingCacheScope && this.pendingCacheScope === this.cacheScope() &&
+        last?.status === "completed" && last.cacheUsage?.lastRead && endpoint &&
+        !this.allocation.codexFast && !last.retryCount && !last.stats.toolErrorCount &&
+        last.modelsUsed?.length === 1 && modelKey(last.modelsUsed[0]) === this.allocation.task.model
+        ? { turn:last, sessionId:this.sessionId, scope:this.pendingCacheScope, hint:{ endpoint, read:last.cacheUsage.lastRead, rate:cacheRate(last.cacheUsage) ?? 0, observedAt:Date.now() } }
+        : undefined;
+      this.finishAllocation(res.updatedTurn?.status === "completed" && !res.updatedTurn.stats.toolErrorCount && !res.updatedTurn.retryCount && !res.updatedTurn.inputWaitMs
+        ? res.updatedTurn.metrics : undefined);
+      this.emitExecution();
+    }
     if ((type === "tool_execution_start" || type === "tool_execution_end") && res.updatedTurn) {
       const toolName = typeof event.toolName === "string" ? event.toolName.toLowerCase() : "";
       if (toolName === "bash" || toolName === "powershell") {
@@ -1551,6 +1641,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
             : typeof argsObj?.script === "string"
               ? argsObj.script
               : "";
+        if (type === "tool_execution_end" && this.snapDir && typeof event.toolCallId === "string") {
+          const base = takeCheckBase(this.snapDir,this.processEpoch,event.toolCallId);
+          const call = base && [...res.updatedTurn.toolCalls].reverse().find(c => c.toolCallId === event.toolCallId);
+          if (call) call.checkBase = base;
+        }
         const trimmed = cmd.trim().slice(0, 1024);
         if (trimmed) {
           const list = this.turnShellCommands.get(res.updatedTurn.id) ?? [];
@@ -1823,12 +1918,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ? this.applyEntriesMeta(entriesRes.entries ?? [], entriesRes.leafId ?? null)
         : false;
       if (turnsUpdated) {
+        const turns = this.aggregator.getTurns();
         this.emitWs({
           type: "turns_sync",
           sessionKey: this.sessionKey,
           seq: this.nextSeq(),
-          turns: this.aggregator.getTurns(),
-          sessionFileChanges: this.computeSessionFileChanges(),
+          turns,
+          sessionFileChanges: this.computeSessionFileChanges(turns),
           statusLabel: this.computeStatusLabel(),
           isStreaming: this.isStreaming,
           isCompacting: this.isCompacting,
@@ -1844,6 +1940,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           sessionFile: this.sessionFile,
           sessionName: this.sessionName,
           model: this.model,
+          codexFast: this.codexFast,
           thinkingLevel: this.thinkingLevel,
           isStreaming: this.isStreaming,
           isCompacting: this.isCompacting,
@@ -2007,6 +2104,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         );
       } else if (method === "setStatus") {
         const key = String(req.statusKey || "ext");
+        if (key === "pi-studio-codex-fast") {
+          try {
+            const ids = JSON.parse(String(req.statusText));
+            if (Array.isArray(ids)) this.codexFastModels = new Set(ids.filter(id => typeof id === "string" && /^gpt-[a-z0-9.-]{1,80}$/.test(id)));
+          } catch { this.codexFastModels.clear(); }
+          return;
+        }
         if (key === TREE_NAV_STATUS_KEY && typeof req.statusText === "string" && req.statusText) {
           try {
             const parsed = JSON.parse(req.statusText) as { reqId?: string; leafId?: string | null; cancelled?: boolean; error?: string };
@@ -2252,7 +2356,132 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.broadcastQueue();
   }
 
+  executionView() {
+    return this.options.execution?.view(this.modelLock, this.lastUsage);
+  }
+
+  private cacheScope() {
+    return JSON.stringify([this.thinkingLevel, this.getPermissionState().effectiveReadOnly,
+      this.isPlanModeActive(), Boolean(this.extensionStatuses[GOAL_STATUS_KEY]), this.foldingMode]);
+  }
+
+  private syncContextPolicy() {
+    const settings = this.options.execution?.settings;
+    const logs = settings?.foldToolLogs ?? true;
+    const reads = settings?.reuseFileReads ?? true;
+    const mode = reads ? (logs ? "both" : "reads") : (logs ? "1" : "0");
+    if (!this.snapDir || mode === this.foldingMode) return;
+    this.previousCache = undefined;
+    const file = join(this.snapDir,"fold-tool-logs");
+    try {
+      writeAtomicSecure(file,mode);
+      this.foldingMode = mode;
+    } catch {
+      // A missing switch leaves the model context untouched. Retry at the next sync.
+      try { unlinkSync(file); } catch { /* Already unavailable. */ }
+      this.foldingMode = undefined;
+    }
+  }
+
+  emitExecution() {
+    this.syncContextPolicy();
+    if (this.modelLock && !this.options.execution?.settings.pool.includes(this.modelLock)) this.modelLock = undefined;
+    if (this.codexFast && this.model && this.options.execution?.enabled) {
+      const key = modelKey(this.model);
+      if (!this.options.execution.settings.pool.includes(key) || (this.modelLock && this.modelLock !== key)) this.clearCodexFast();
+    }
+    this.emitWs({ type: "state_patch", sessionKey: this.sessionKey, seq: this.nextSeq(),
+      patch: { execution: this.executionView(), codexFast: this.codexFast } });
+  }
+
+  configureExecution(settings: ExecutionView) {
+    if (this.preflighting || this.isBusy || this.inFlightRequests.size || this.mutatingRpcCount) throw new Error("请在任务结束后更改执行策略。");
+    if (!this.options.execution) throw new Error("执行策略不可用。");
+    this.options.execution.update(settings, this.availableModels, this.endpoints);
+    this.modelLock = settings.locked ?? undefined;
+    this.syncContextPolicy();
+  }
+
+  private finishAllocation(timing?: import("../shared/types.js").TurnMetrics) {
+    if (!this.allocation) return;
+    this.options.execution?.release(this.allocation, timing);
+    this.pendingCacheScope = undefined;
+    this.allocation = undefined;
+  }
+
+  private confirmCost(route: Route, decision: CostDecision): Promise<boolean> {
+    const id = "cost-" + crypto.randomUUID();
+    const estimate = route.estimate === undefined ? "" : "预估 $" + route.estimate.toFixed(4) + "。";
+    const reason = decision === "unknown" ? "费用未知，无法保证实际花费在预算内。" :
+      decision === "budget" ? "预计超出已设预算。" : "尚未授权自动付费。";
+    const dialog: ExtensionDialogRequest = {
+      id, method: "confirm", title: "仅允许本次任务使用？", createdAt: Date.now(),
+      executionCost: { model: modelKey(route.model), decision, estimate: route.estimate },
+      message: modelKey(route.model) + " · " + estimate + reason + " 取消将保留草稿。"
+    };
+    return new Promise(resolve => {
+      this.costDecisions.set(id, resolve);
+      this.pendingDialogs.set(id, dialog);
+      this.emitWs({ type: "dialog_request", sessionKey: this.sessionKey, seq: this.nextSeq(), dialog });
+      this.emitStatusPatch();
+    });
+  }
+
+  private async prepareExecution(params: PromptRequest, stablePrompt: boolean) {
+    const policy = this.options.execution!;
+    if (this.preflighting || this.allocation || this.mutatingRpcCount) throw new Error("正在处理另一个任务，请稍后重试。");
+    this.preflighting = true;
+    const rpc = this.rpc;
+    const epoch = this.runEpoch;
+    let reserved: Allocation | undefined;
+    try {
+      const scope = stablePrompt ? this.cacheScope() : undefined;
+      const prior = this.previousCache;
+      const route = policy.route({
+        cache: prior && prior.scope === scope && prior.sessionId === this.sessionId && prior.turn === this.aggregator.lastTurn &&
+          prior.turn.cacheUsage && !this.codexFast ? prior.hint : undefined,
+        models: filterModelsByEnabledPatterns(this.availableModels, this.enabledModels),
+        current: this.model, endpoints: this.endpoints,
+        lock: this.codexFast && this.model ? modelKey(this.model) : this.modelLock,
+        text: params.message, images: params.images?.length ?? 0,
+        context: this.stats?.contextUsage?.tokens ?? (this.aggregator.hasTurns ? 4096 : 0),
+        complex: params.message.length >= 600 || /(?:重构|迁移|多模块|refactor|architectur|migration|^\/(?:goal|plan|review|team)\b)/i.test(params.message)
+      });
+      // Standard token prices are not reliable for a priority request.
+      if (this.codexFast) {
+        route.codexFast = true;
+        if (!route.subscription) route.estimate = undefined;
+      }
+      const decision = policy.decision(route);
+      if (decision && !(await this.confirmCost(route, decision))) throw new Error("已取消本次调用，草稿已保留。");
+      if (epoch !== this.runEpoch || rpc !== this.rpc || !rpc?.isAlive || this.aborting || this.disposed || this.pendingConfigReload || this.hasStaleModelsSignature()) {
+        throw new Error("会话状态已更改，请重新发送。");
+      }
+      reserved = policy.reserve(route, decision);
+      const { provider, id } = route.model;
+      if (this.model?.provider !== provider || this.model.id !== id) await this.setModel(provider, id);
+      const state = await rpc.sendCommand<{model?: RawPiModel; thinkingLevel?: ThinkingLevel}>({ type: "get_state" });
+      if (!policy.valid(route) || this.pendingConfigReload || rpc !== this.rpc || epoch !== this.runEpoch ||
+          !state?.model || !supportsPiToolGuard(state.model.provider, state.model.api) ||
+          endpointStamp(state.model) !== this.endpoints.get(modelKey(route.model))) {
+        throw new Error("实际模型与授权范围不一致，已停止发送。");
+      }
+      this.pendingCacheScope = scope;
+      this.allocation = reserved;
+      this.lastUsage = reserved.task;
+      this.emitExecution();
+    } catch (error) {
+      if (reserved) policy.release(reserved);
+      throw error;
+    } finally {
+      this.preflighting = false;
+    }
+  }
+
   private clearAllDialogs(): void {
+    this.finishAllocation();
+    for (const resolve of this.costDecisions.values()) resolve(false);
+    this.costDecisions.clear();
     for (const timer of this.dialogTimers.values()) {
       clearTimeout(timer);
     }
@@ -2427,6 +2656,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new SteeringWindowClosed();
     }
 
+    if (this.preflighting) throw new Error("请先完成当前任务的费用确认。");
     const goalModeActive = Boolean(this.extensionStatuses[GOAL_STATUS_KEY]);
     // Workflow LLM commands (/plan, /review, /goal, /grill-me, /agent, /team, /export) rely on
     // a fresh `before_agent_start` (bound skills, reload badges, read-only locks). Pi's native
@@ -2503,6 +2733,22 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       effectiveBehavior = "followUp";
     }
 
+    const managed = this.options.execution?.enabled && !imageCommand && !isLocalPermissionCommand() && !isLocalPlanCommand()
+      && (!isSlash || isExtensionLlmTrigger) && !this.isStreaming && steerRun === undefined;
+    if (managed) {
+      try {
+        if (needsInterrupt) {
+          this.finishAllocation();
+          this.aborting = false;
+        }
+        await this.prepareExecution(params, !hasSkills && !hasWorkflowCmd && !isSlash && !params.images?.length);
+      } catch (err) {
+        if (needsInterrupt) this.aborting = false;
+        if (reviewBundleFile) { try { unlinkSync(reviewBundleFile); } catch {} }
+        throw err;
+      }
+    }
+
     const beforeNotifications = this.notifications.length;
     const beforeStreaming = this.isStreaming;
 
@@ -2559,6 +2805,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         await prepareDraftDefaultPermission();
       }
       assertDispatchAllowed();
+      if (managed && (!this.allocation || !this.options.execution!.valid(this.allocation) || this.pendingConfigReload)) {
+        throw new Error("执行策略已变更，请重新发送。");
+      }
       const data = await rpc.sendCommand<{ disposition: "started" | "queued" | "handled" }>({
         type: steerRun === undefined ? "prompt" : "steer",
         message: msg,
@@ -2576,6 +2825,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
       if (disposition === "handled" && !isExtensionLlmTrigger && !exportInvocation?.raw) {
+        if (managed) this.finishAllocation();
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
         const feedback = newNotes.length > 0 ? newNotes.join("\n") : isSlash ? `已执行扩展命令 ${msg.trim()}` : "消息已由扩展处理。";
@@ -2596,6 +2846,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       return { disposition };
     } catch (err) {
       sendFailed = true;
+      if (managed) this.finishAllocation();
       if (reviewBundleFile) {
         try { unlinkSync(reviewBundleFile); } catch {}
       }
@@ -2905,11 +3156,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.dialogTimers.delete(dialogId);
     this.pendingDialogs.delete(dialogId);
 
-    this.rpc.sendExtensionUIResponse({
-      type: "extension_ui_response",
-      id: dialogId,
-      ...normalizedResponse
-    });
+    const decision = this.costDecisions.get(dialogId);
+    if (decision) {
+      this.costDecisions.delete(dialogId);
+      decision("confirmed" in normalizedResponse && normalizedResponse.confirmed === true);
+    } else {
+      this.rpc.sendExtensionUIResponse({
+        type: "extension_ui_response",
+        id: dialogId,
+        ...normalizedResponse
+      });
+    }
 
     const updatedTurn = this.aggregator.markWaitingInput(this.pendingDialogs.size > 0);
     this.emitWs({
@@ -2975,6 +3232,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         approveMode: this.options.approveMode,
         extraSystemPrompt: this.options.extraSystemPrompt,
         parentModel,
+        execution: this.options.execution,
+        parentAllocation: this.allocation,
+        lock: this.modelLock,
         readOnlyOnly,
         tasks: tasks.map((t) => ({
           role: t.role,
@@ -3028,7 +3288,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.subagents.cancelRun(this.sessionKey, runId);
   }
 
-  async setModel(provider: string, modelId: string): Promise<SafeModelInfo> {
+  async setModel(provider: string, modelId: string, manual = false): Promise<SafeModelInfo> {
+    if (this.codexFast && (!this.canMoveSession || this.preflighting)) {
+      throw new Error("请在任务结束后切换 Fast 模型。");
+    }
+    const managed = manual && this.options.execution?.enabled;
+    if (managed && (this.preflighting || this.isBusy || this.inFlightRequests.size)) {
+      throw new Error("请在当前任务结束后再锁定模型。");
+    }
+    if (managed && !this.options.execution!.settings.pool.includes(modelKey({ provider, id: modelId }))) {
+      throw new Error("请先将该模型加入授权池，或关闭智能调度。");
+    }
     this.touch();
     if (this.pendingConfigReload && this.processState === "ready" && this.canMoveSession) {
       await this.reloadForConfigChange();
@@ -3036,6 +3306,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.mutatingRpcCount++;
     try {
       await this.ensureStarted();
+      this.previousCache = undefined;
       const currentProvider = this.model?.provider?.trim().toLowerCase();
       const nextProvider = provider.trim().toLowerCase();
       // ACP permission dialogs are attributed to the current provider. Keep that provider
@@ -3050,6 +3321,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         );
       }
       const raw = await this.rpc!.sendCommand<RawPiModel>({ type: "set_model", provider, modelId });
+      if (raw.provider !== "openai-codex" || this.codexFastId !== raw.id) this.clearCodexFast();
       this.model = sanitizeModelInfo(raw);
       const levelsRes = await this.rpc!.sendCommand<{ levels?: ThinkingLevel[] }>({
         type: "get_available_thinking_levels"
@@ -3080,6 +3352,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         seq: this.nextSeq(),
         patch: {
           model: this.model,
+          codexFast: this.codexFast,
           thinkingLevel: this.thinkingLevel,
           availableThinkingLevels: this.availableThinkingLevels,
           stats: this.stats
@@ -3092,6 +3365,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         );
       }
       if (!this.model) throw new Error("切换模型失败");
+      if (managed) {
+        this.modelLock = modelKey(this.model);
+        this.emitExecution();
+      }
       return this.model;
     } finally {
       this.mutatingRpcCount = Math.max(0, this.mutatingRpcCount - 1);
@@ -3355,7 +3632,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const controller = new AbortController();
     this.autoTitleController = controller;
 
-    this.autoTitleTask = generateAutoSessionTitle({
+    const policy = this.options.execution;
+    const local = policy && (policy.settings.localTitles || policy.enabled);
+    const titleResult = local
+      ? Promise.resolve(normalizeGeneratedSessionTitle(redactExportSecrets(userPrompt.slice(0, 512)).split(/\r?\n/, 1)[0]))
+      : generateAutoSessionTitle({
       piBin: this.options.piBin,
       cwd: this.cwd,
       agentDir: this.options.agentDir,
@@ -3363,7 +3644,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       assistantReply: finishedTurn.assistantText,
       model: { provider: activeModel.provider, modelId: activeModel.id },
       signal: controller.signal
-    })
+    });
+    this.autoTitleTask = titleResult
       .then(async (title) => {
         if (
           !title ||
@@ -3564,14 +3846,15 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           language,
           ...(sourceSessionTitle ? { sourceSessionTitle } : {})
         })}`
-      });
+      }, 80_000);
     } catch (err) {
       const pending = this.handoffWaiters.get(reqId);
       if (pending) {
         clearTimeout(pending.timer);
         this.handoffWaiters.delete(reqId);
+        pending.resolve({ error: "__timeout__" });
       }
-      throw err;
+      if (!(err instanceof Error && err.message.includes("超时"))) throw err;
     }
 
     const res = await waitResult;
@@ -3592,10 +3875,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     // Fallback: build deterministic brief from active RPC entries if extension timed out.
     let entries: Array<Record<string, unknown>> = [];
     try {
-      const entriesRes = await this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>> }>({
+      const entriesRes = await this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({
         type: "get_entries"
       });
-      if (Array.isArray(entriesRes?.entries)) entries = entriesRes.entries;
+      if (Array.isArray(entriesRes?.entries)) entries = activeBranch(entriesRes.entries, entriesRes.leafId);
     } catch {
       // use empty entries fallback
     }

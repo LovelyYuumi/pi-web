@@ -421,7 +421,7 @@ export function ModelsPanel({
 
       <ConfigGroup icon={SlidersIcon}
         title={uiText("默认配置与常用清单")}
-        description={uiText("设置新会话默认模型、思考强度与 Bottom Bar 展示的 enabledModels 范围。")}
+        description={uiText("先为新会话选一个模型。常用清单只影响模型菜单里的优先展示。")}
         actions={
           <button type="button" class="btn-secondary" disabled={modelsLoading} onClick={() => void loadModels(true)}>
             <RefreshIcon size={13} />
@@ -790,9 +790,9 @@ export function ModelsPanel({
           <div class="wb-empty-note">{uiText("正在读取可用模型目录…")}</div>
         ) : filteredCatalog.length === 0 ? (
           <div class="cfg-banner">
-            <span>{uiText("没有找到匹配的模型；如需配置新供应商请前往「Provider 认证」。")}</span>
+            <span>{uiText("没有找到匹配的模型。可以先连接账号，再回来选择模型。")}</span>
             <button type="button" class="btn-secondary" onClick={onOpenProviders}>
-              {uiText("前往 Provider 认证")}
+              {uiText("连接账号")}
             </button>
           </div>
         ) : (

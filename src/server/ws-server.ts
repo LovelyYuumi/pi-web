@@ -158,6 +158,7 @@ export class PiWebWsServer {
 
   broadcast(msg: WsServerMessage): void {
     let legacyThinkingUpdate: WsServerMessage | undefined;
+    let encoded: string | undefined;
     for (const conn of this.clients) {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
       if (
@@ -193,13 +194,19 @@ export class PiWebWsServer {
           if (!legacyThinkingUpdate) continue;
         }
         this.sendRaw(conn, legacyThinkingUpdate);
-      } else this.sendRaw(conn, msg);
+      } else {
+        // Serialize a broadcast only once even when several tabs observe the same session.
+        try { conn.ws.send(encoded ??= JSON.stringify(msg)); } catch { /* Closed during broadcast. */ }
+      }
     }
   }
 
   private resync(conn: ClientConn): void {
     conn.needsResync = false;
-    if (conn.sessionKey === "__global__") return;
+    if (conn.sessionKey === "__global__") {
+      this.sendRaw(conn, { type: "sessions_changed" });
+      return;
+    }
     const runtime = this.runtimes.getRuntime(conn.sessionKey);
     if (!runtime) {
       this.sendRaw(conn, { type: "session_closed", sessionKey: conn.sessionKey });
@@ -258,12 +265,23 @@ export class PiWebWsServer {
         replayBase64: mgr.getReplayBase64(terminalId)
       });
 
+      let dropped = false;
+      const reportGap = () => {
+        if (!dropped) return;
+        sendTerm({ type: "terminal_gap", terminalId });
+        dropped = false;
+      };
       const onData = (dataBase64: string) => {
         if (ws.readyState !== WebSocket.OPEN) return;
-        if (ws.bufferedAmount > HIGH_WATER_BYTES) return;
+        if (ws.bufferedAmount > HIGH_WATER_BYTES) {
+          dropped = true;
+          return;
+        }
+        reportGap();
         sendTerm({ type: "terminal_data", terminalId, dataBase64 });
       };
       const onExit = (exitCode: number | null) => {
+        reportGap();
         sendTerm({ type: "terminal_exit", terminalId, exitCode });
       };
 
@@ -274,6 +292,7 @@ export class PiWebWsServer {
         try {
           const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
           if (parsed.type === "ping") {
+            if (ws.bufferedAmount <= HIGH_WATER_BYTES) reportGap();
             sendTerm({ type: "pong" });
           } else if (parsed.type === "input" && typeof parsed.dataBase64 === "string") {
             mgr.writeInput(terminalId, parsed.dataBase64);

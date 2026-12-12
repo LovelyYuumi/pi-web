@@ -1,9 +1,13 @@
+import { apiFetch } from "../lib/api";
+import { ExecutionDialog, strategyLabel } from "./ExecutionDialog";
+import type { ExecutionView } from "@shared/execution";
 import { thinkingLevelText, uiText } from "../lib/i18n";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
 import { compareModelsByRank, type SafeModelInfo, type ThinkingLevel } from "@shared/types";
 import {
+  BoltIcon,
   CheckIcon,
   ChevronDownIcon,
   SearchIcon,
@@ -69,6 +73,7 @@ const CONTEXT_PRESETS: Array<{ label: string; value: number | null }> = [
 ];
 
 export function ModelControlPicker({
+  sessionKey, execution, codexFast,
   model,
   availableModels,
   enabledModels,
@@ -84,6 +89,9 @@ export function ModelControlPicker({
   onChangeContextWindow,
   onOpenModelSettings
 }: {
+  sessionKey: string;
+  execution?: ExecutionView;
+  codexFast?: boolean | null;
   model?: SafeModelInfo;
   availableModels: SafeModelInfo[];
   enabledModels?: string[];
@@ -99,6 +107,28 @@ export function ModelControlPicker({
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
   onOpenModelSettings?: () => void;
 }) {
+  const [fastPending, setFastPending] = useState(false);
+  const [fastError, setFastError] = useState("");
+  const canUseFast = model?.provider === "openai-codex" && typeof codexFast === "boolean";
+  const fastOn = canUseFast && codexFast;
+  useEffect(() => setFastError(""), [sessionKey, model?.provider, model?.id]);
+
+  async function toggleFast() {
+    if (!canUseFast || !model || fastPending) return;
+    setFastPending(true);
+    setFastError("");
+    try {
+      await apiFetch("/api/sessions/" + encodeURIComponent(sessionKey) + "/codex-fast", {
+        method: "POST", body: JSON.stringify({ modelId: model.id, enabled: !codexFast })
+      });
+    } catch (error) {
+      setFastError(error instanceof Error ? error.message : uiText("保存失败"));
+    } finally {
+      setFastPending(false);
+    }
+  }
+
+  const [editStrategy, setEditStrategy] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -154,6 +184,7 @@ export function ModelControlPicker({
     const filtered = sourcePool.filter((m) => {
       if (!q) return true;
       return (
+        (m.supportsCodexFast && (q === "fast" || q === "codex fast")) ||
         m.name.toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
         m.provider.toLowerCase().includes(q) ||
@@ -184,7 +215,7 @@ export function ModelControlPicker({
     setCustomCtxK("");
   };
 
-  return (
+  return (<>
     <PopoverFrame
       open={open}
       onClose={() => setOpen(false)}
@@ -197,14 +228,16 @@ export function ModelControlPicker({
           class={`composer-pill picker-trigger picker-trigger-unified ${open ? "is-open" : ""}`}
           disabled={disabled || (availableModels.length === 0 && !model)}
           aria-expanded={open}
-          aria-label={uiText("模型、思考强度与上下文窗口设置")}
+          aria-label={uiText("模型、思考强度与上下文窗口设置") + (fastOn ? " · Codex Fast" : "")}
           onClick={() => setOpen((v) => !v)}
           data-tooltip={
             model
-              ? `${model.provider}/${model.id}${showThinking ? uiText(" · 思考：{0}", thinkingLevelText(thinkingLevel)) : ""}${ctxText ? uiText(" · 窗口：{0}", ctxText) : ""}`
+              ? `${model.provider}/${model.id}${fastOn ? " · Codex Fast" : ""}${showThinking ? uiText(" · 思考：{0}", thinkingLevelText(thinkingLevel)) : ""}${ctxText ? uiText(" · 窗口：{0}", ctxText) : ""}`
               : uiText("选择模型与参数")
           }
         >
+          {execution?.pool.length ? <span class="exec-active">{execution.locked ? uiText("锁定") : strategyLabel(execution.mode)}</span> : null}
+          {fastOn && <span class="codex-fast-indicator" aria-hidden="true"><BoltIcon size={15}/></span>}
           <span class="picker-trigger-label">{modelLabel}</span>
           {showThinking ? (
             <span class="picker-trigger-thinking">{thinkingLevelText(thinkingLevel)}</span>
@@ -213,6 +246,14 @@ export function ModelControlPicker({
         </button>
       }
     >
+      {execution && <button type="button" class="exec-launch" disabled={isStreaming} onClick={() => {
+        setOpen(false);
+        setEditStrategy(true);
+      }}>
+        <SlidersIcon /><span>{uiText("执行策略")}</span>
+        <small>{execution.pool.length ? strategyLabel(execution.mode) : uiText("手动选模")}</small>
+        <ChevronDownIcon />
+      </button>}
       <div class="picker-search-row">
         <SearchIcon class="picker-search-icon" />
         <input
@@ -247,6 +288,7 @@ export function ModelControlPicker({
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    disabled={fastPending || (!!fastOn && isStreaming) || (!!execution?.pool.length && (isStreaming || !execution.pool.includes(modelKey(m))))}
                     class={`picker-option ${isSelected ? "is-selected" : ""}`}
                     onClick={() => {
                       onSelectModel(m.provider, m.id);
@@ -257,7 +299,9 @@ export function ModelControlPicker({
                       <span class="picker-option-title">{m.name}</span>
                       <span class="picker-option-meta">
                         {isScoped && (showAll || query.trim()) ? <span class="mini-tag is-accent">{uiText("常用")}</span> : null}
+                        {m.supportsCodexFast && <span class="mini-tag codex-fast-tag"><BoltIcon size={11}/>Fast</span>}
                         {m.label ? <span class="mini-tag">{m.label}</span> : null}
+                        {execution?.pool.includes(modelKey(m)) ? <span class="mini-tag is-accent">{uiText("已授权")}</span> : null}
                         {m.reasoning ? <span class="mini-tag">{uiText("思考")}</span> : null}
                         {m.input.includes("image") ? <span class="mini-tag">{uiText("图像")}</span> : null}
                         {m.contextWindow ? <span>{formatContextWindow(m.contextWindow)}</span> : null}
@@ -274,6 +318,22 @@ export function ModelControlPicker({
 
       {model ? (
         <div class="picker-config-tray">
+          {canUseFast && <>
+            <button type="button" class="codex-fast" role="switch" aria-checked={!!fastOn}
+              aria-label="Codex Fast" aria-describedby="codex-fast-hint"
+              disabled={disabled || isStreaming || fastPending} aria-busy={fastPending}
+              onClick={() => void toggleFast()}>
+              <span class="codex-fast-mark"><BoltIcon size={17}/></span>
+              <span class="codex-fast-copy">
+                <strong>Codex Fast</strong>
+                <span id="codex-fast-hint">{isStreaming ? uiText("任务结束后可切换") :
+                  execution?.pool.length ? uiText("锁定并加速当前模型，消耗更多订阅额度") :
+                  uiText("加速当前模型，消耗更多订阅额度")}</span>
+              </span>
+              <span aria-hidden="true" class="codex-fast-track"/>
+            </button>
+            {fastError && <div role="alert" class="codex-fast-error">{fastError}</div>}
+          </>}
           {showThinking ? (
             prismMode ? (
               <NebulaThinkingSlider
@@ -420,5 +480,6 @@ export function ModelControlPicker({
         </div>
       ) : null}
     </PopoverFrame>
-  );
+    {editStrategy && execution && <ExecutionDialog sessionKey={sessionKey} initial={execution} models={scopedModels} onClose={() => setEditStrategy(false)} />}
+  </>);
 }

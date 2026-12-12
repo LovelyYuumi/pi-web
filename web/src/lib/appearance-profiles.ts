@@ -3,7 +3,7 @@ import { changeAppearanceStyle, parseAppearance, resolveAppearanceStyle, type Ap
 export const PROFILES_KEY = "pi-studio-appearance-profiles:v1";
 export const PROFILE_LIMIT = 12;
 
-interface BuiltinProfile { name: string; details: AppearanceDetails }
+export interface BuiltinProfile { name: string; details: AppearanceDetails }
 export interface SavedProfile { name: string; appearance: AppearancePrefs }
 export type AppearanceProfile = BuiltinProfile | SavedProfile;
 

@@ -965,7 +965,7 @@ export function McpPanel({
       </ConfigBlock>
 
       <ConfigBlock icon={SearchIcon} title={uiText("公开网页搜索与抓取")}
-        actions={<button type="button" class="btn-secondary" onClick={onOpenControls}>{uiText("浏览器与 Computer Use")}</button>}>
+        actions={<button type="button" class="btn-secondary" onClick={onOpenControls}>{uiText("浏览器与桌面")}</button>}>
         <WebToolsSettings />
       </ConfigBlock>
 

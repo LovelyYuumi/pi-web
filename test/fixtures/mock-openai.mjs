@@ -4,7 +4,7 @@ import http from "node:http";
  * Local 127.0.0.1 mock OpenAI-completions SSE server for offline real-Pi E2E verification.
  * Supports multi-turn tool call (`read`) followed by a final assistant answer.
  */
-export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0 } = {}) {
+export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, toolFor } = {}) {
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [];
 
@@ -54,7 +54,7 @@ export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0 }
         ? rawUserContent.map((p) => (p && typeof p.text === "string" ? p.text : "")).join(" ")
         : String(rawUserContent ?? "");
 
-      const requestedTool = userPrompt.includes("USE_READ_TOOL")
+      const requestedTool = toolFor ? toolFor(userPrompt) : userPrompt.includes("USE_READ_TOOL")
         ? { name: "read", args: { path: "hello.txt" } }
         : userPrompt === "Generate an image of a red kite on a white background"
             || userPrompt.endsWith("</skill>\n\n/generate-image Draw an origami boat")
@@ -83,7 +83,7 @@ export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0 }
       }
 
       const toolText = hasToolResult ? String(lastMsg.content ?? "") : "";
-      const replyText = hasToolResult
+      const replyText = toolFor && hasToolResult ? "Fixture received tool output" : hasToolResult
         ? `Mock provider confirmed ${requestedTool?.name === "generate_image" ? "image generation" : "file content"}: ${toolText.trim()}`
         : `Mock provider reply to: ${userPrompt.trim()}`;
 

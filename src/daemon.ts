@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerShutdownSignals } from "./platform/process.js";
 import { resolvePiBinary } from "./pi/discovery.js";
 import { isPiStudioManagedPath, resolveDaemonPiBinary } from "./pi/install.js";
+import { UsageQueries } from "./pi/usage-queries.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
 import {
   ProviderQuotaManager,
@@ -87,7 +88,9 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     piBin: piInfo.path,
     agentDirOverride: options.agentDirOverride
   });
+  const usageQueries = new UsageQueries(options.agentDirOverride);
   const providerQuota = new ProviderQuotaManager({
+    scanLocalUsage: () => usageQueries.local(),
     piBin: piInfo.path,
     agentDirOverride: options.agentDirOverride,
     stateDir: resolvedStateDir,
@@ -155,6 +158,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     runtimes,
     providerAuth,
     providerQuota,
+    usageQueries,
     terminals,
     webDistDir: options.webDistDir,
     onRequestStop: async (stopOptions) => {

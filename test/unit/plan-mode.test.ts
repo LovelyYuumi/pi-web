@@ -229,6 +229,7 @@ describe("plan-mode extension & invocation parsing", () => {
   it("reverts awaiting_approval to planning on user follow-up and restores state on session_tree", async () => {
     const h = createPlanHarness();
     await h.commands.get("plan")!.handler("设计缓存失效", h.ctx);
+    const initial = await h.emit("before_agent_start",{systemPrompt:"BASE",prompt:"/plan 设计缓存失效"});
     await h.tools.get("plan_ready")!.execute(
       "tc-1",
       {
@@ -245,7 +246,10 @@ describe("plan-mode extension & invocation parsing", () => {
     expect(JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!).status).toBe("awaiting_approval");
 
     // Follow-up revision prompt puts state back to planning so stale v1 card cannot be clicked
-    await h.emit("before_agent_start", { systemPrompt: "BASE", prompt: "请补充 Windows 边界情况" });
+    const revision = await h.emit("before_agent_start", { systemPrompt: "BASE", prompt: "请补充 Windows 边界情况" });
+    const next = JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!);
+    expect(next.revision).toBe(1);
+    expect(revision).toEqual(initial);
     expect(JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!).status).toBe("planning");
 
     // Simulate navigating back to a branch where plan was stopped

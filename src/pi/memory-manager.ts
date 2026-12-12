@@ -1,4 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { activeBranch } from "../shared/active-branch.js";
 import { basename, join } from "node:path";
 import { PiRpcProcess } from "./rpc-process.js";
 import { resolveAgentDir } from "./discovery.js";
@@ -91,6 +93,7 @@ export type MemoryCompleteFn = (opts: {
 }) => Promise<string>;
 
 export interface MemoryManagerOptions {
+  execution?: import("../server/execution-policy.js").ExecutionPolicy;
   stateDir: string;
   piBin: string;
   agentDirOverride?: string;
@@ -147,6 +150,7 @@ export function parseSessionJsonlForMemory(filePath: string): ParsedSessionCandi
   let usedExternalTools = false;
   let userTurnCount = 0;
   const blocks: string[] = [];
+  const entries: Record<string, unknown>[] = [];
 
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -157,11 +161,19 @@ export function parseSessionJsonlForMemory(filePath: string): ParsedSessionCandi
     } catch {
       continue;
     }
+    if (!entry || typeof entry !== "object") continue;
     if (entry.type === "session") {
       if (typeof entry.id === "string" && entry.id.trim()) sessionId = entry.id.trim();
       if (typeof entry.cwd === "string" && entry.cwd.trim()) cwd = entry.cwd.trim();
       continue;
     }
+    if (entry && typeof entry === "object") entries.push(entry);
+  }
+  // Legacy flat files have no parent references. A branching log ends at its newest leaf.
+  const leaf = entries.at(-1)?.id;
+  const branch = typeof leaf === "string" && entries.some(e => "parentId" in e)
+    ? activeBranch(entries, leaf) : entries;
+  for (const entry of branch) {
     if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim()) {
       blocks.push(`[Compaction Summary]\n${entry.summary.trim()}`);
       continue;
@@ -541,14 +553,17 @@ export class MemoryManager {
             { type: "set_model", provider: preferred.provider, modelId: preferred.modelId },
             8_000
           )
-          .catch(() => {});
+          .catch(() => { throw new Error("无法使用指定的记忆模型。"); });
       }
-
+      await this.options.execution?.prepareAuxiliary(rpc, opts.systemPrompt + opts.userPrompt, opts.modelSpec);
       const state = await rpc.sendCommand<{ model?: { provider?: string; id?: string } }>({ type: "get_state" }, 8_000);
       if (!state?.model?.provider || !state?.model?.id) {
         throw new Error("未检测到可用的 Pi 模型，请先配置或登录模型后再整理记忆。");
       }
 
+      if (preferred && (state.model.provider !== preferred.provider || state.model.id !== preferred.modelId)) {
+        throw new Error("记忆模型与所选模型不匹配。");
+      }
       const settled = new Promise<void>((resolveDone, rejectDone) => {
         const timer = setTimeout(() => {
           cleanup();
@@ -644,7 +659,7 @@ export class MemoryManager {
     }
 
     for (const candidate of batch) {
-      if (signal.aborted) return;
+      if (signal.aborted || (!manual && this.options.canRunBackground?.() === false)) return;
 
       // Codex-style external tool security guard against indirect prompt injection
       if (candidate.usedExternalTools && !settings.allowToolSessions) {
@@ -665,6 +680,17 @@ export class MemoryManager {
       }
 
       try {
+        const sourceDigest = createHash("sha256").update(JSON.stringify([
+          candidate.cwd, candidate.transcript, candidate.usedExternalTools
+        ])).digest("hex");
+        const known = index.records[candidate.sessionId];
+        if (known?.sourceDigest === sourceDigest && (known.status === "empty" ||
+          (known.status === "succeeded" && known.summaryFile && existsSync(join(this.memoryRoot, known.summaryFile))))) {
+          known.sourceMtimeMs = candidate.mtimeMs;
+          known.sourceSize = candidate.size;
+          writeMemoryIndex(this.memoryRoot, index);
+          continue;
+        }
         const userPrompt = [
           `Project: ${candidate.projectName}`,
           candidate.cwd ? `Working directory: ${candidate.cwd}` : "",
@@ -694,6 +720,7 @@ export class MemoryManager {
             cwd: candidate.cwd,
             sourceMtimeMs: candidate.mtimeMs,
             sourceSize: candidate.size,
+            sourceDigest,
             status: "empty",
             slug: sanitizeSlug(rolloutSlug || candidate.projectName),
             generatedAt: nowMs,
@@ -715,6 +742,7 @@ export class MemoryManager {
             cwd: candidate.cwd,
             sourceMtimeMs: candidate.mtimeMs,
             sourceSize: candidate.size,
+            sourceDigest,
             status: "succeeded",
             slug,
             summaryFile,
@@ -749,7 +777,7 @@ export class MemoryManager {
       }
     }
 
-    if (signal.aborted) return;
+    if (signal.aborted || (!manual && this.options.canRunBackground?.() === false)) return;
 
     // --- Phase 2: Global Consolidation ---
     const selected = selectRolloutsForPhase2(index.records, settings, nowMs);

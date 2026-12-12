@@ -49,6 +49,9 @@ export interface SubagentDispatchOptions {
   approveMode?: "approve" | "no-approve";
   extraSystemPrompt?: string;
   parentModel?: { provider: string; id: string };
+  execution?: import("./execution-policy.js").ExecutionPolicy;
+  parentAllocation?: import("./execution-policy.js").Allocation;
+  lock?: string;
   readOnlyOnly?: boolean;
   tasks: SubagentDispatchTask[];
   onUpdate?: (summary: SubagentRunSummary) => void;
@@ -62,6 +65,7 @@ interface InternalRunRecord {
   wrapUpTimer?: NodeJS.Timeout;
   hardTimer?: NodeJS.Timeout;
   resolveDone?: () => void;
+  cancelQueued?: () => void;
   onUpdate?: SubagentDispatchOptions["onUpdate"];
   stopping?: Promise<void>;
 }
@@ -304,6 +308,7 @@ function toSummary(detail: SubagentRunDetail): SubagentRunSummary {
     ...(detail.endedAt !== undefined ? { endedAt: detail.endedAt } : {}),
     ...(detail.currentTool ? { currentTool: detail.currentTool } : {}),
     ...(detail.lastTool ? { lastTool: detail.lastTool } : {}),
+    ...(detail.sharedWriteTarget ? { sharedWriteTarget: detail.sharedWriteTarget } : {}),
     ...(detail.lastToolTarget ? { lastToolTarget: detail.lastToolTarget } : {}),
     ...(detail.wrappingUp ? { wrappingUp: true } : {}),
     ...(detail.timeoutMinutes !== undefined ? { timeoutMinutes: detail.timeoutMinutes } : {}),
@@ -345,7 +350,13 @@ export interface SubagentManagerOptions {
   wrapUpLeadMs?: number;
 }
 
+interface SessionQueue {
+  active: number;
+  pending: Map<InternalRunRecord, () => void>;
+}
+
 export class SubagentManager {
+  private readonly queues = new Map<string, SessionQueue>();
   private readonly runsBySession = new Map<string, Map<string, InternalRunRecord>>();
   private readonly sessionOrder = new Map<string, string[]>();
   private readonly rpcFactory: (opts: PiRpcProcessOptions) => PiRpcProcess;
@@ -405,6 +416,8 @@ export class SubagentManager {
   private finishRun(rec: InternalRunRecord, status: FinishedRunStatus, errorMessage?: string, abort = false): Promise<void> {
     if (rec.stopping) return rec.stopping;
     if (!isActiveRun(rec)) return Promise.resolve();
+    rec.cancelQueued?.();
+    rec.cancelQueued = undefined;
     rec.detail.status = status;
     rec.detail.endedAt = Date.now();
     rec.detail.currentTool = undefined;
@@ -455,6 +468,42 @@ export class SubagentManager {
     this.sessionOrder.clear();
   }
 
+  // Pi can dispatch multiple tool calls concurrently. Hold each session slot
+  // through child shutdown, including cancellation, without blocking other chats.
+  private schedule(session: string, record: InternalRunRecord, limit: number, run: () => Promise<void>) {
+    let queue = this.queues.get(session);
+    if (!queue) {
+      queue = {active:0, pending:new Map()};
+      this.queues.set(session,queue);
+    }
+    const slots = queue;
+    return new Promise<void>((resolve, reject) => {
+      const start = () => {
+        record.cancelQueued = undefined;
+        if (record.detail.status !== "queued") return resolve();
+        slots.active++;
+        void run().catch(async () => {
+          await this.finishRun(record, "error", "无法启动子 Agent", true);
+        }).finally(() => {
+          slots.active--;
+          const next = slots.pending.entries().next().value;
+          if (next) {
+            slots.pending.delete(next[0]);
+            next[1]();
+          } else if (!slots.active) {
+            this.queues.delete(session);
+          }
+        }).then(resolve, reject);
+      };
+      if (slots.active < limit) return start();
+      slots.pending.set(record,start);
+      record.cancelQueued = () => {
+        slots.pending.delete(record);
+        resolve();
+      };
+    });
+  }
+
   async dispatchBatch(opts: SubagentDispatchOptions): Promise<{
     batchId: string;
     runs: Array<{ summary: SubagentRunSummary; outputText: string }>;
@@ -464,10 +513,12 @@ export class SubagentManager {
     const batchId = crypto.randomUUID().slice(0, 10);
     const tasks = opts.tasks.slice(0, MAX_BATCH_TASKS);
 
+    // Compare complete paths in memory. The UI and history receive only the existing sanitized hint.
+    const firstWriter = new Map<string, SubagentRunDetail>();
     const records: InternalRunRecord[] = tasks.map((taskSpec) => {
       const matchedRole = resolveRole(taskSpec.role, activeRoles);
       const runId = crypto.randomUUID().slice(0, 12);
-      const effectiveModel =
+      const effectiveModel = opts.lock ||
         taskSpec.model?.trim() ||
         matchedRole?.model?.trim() ||
         (opts.parentModel ? `${opts.parentModel.provider}/${opts.parentModel.id}` : undefined);
@@ -528,8 +579,7 @@ export class SubagentManager {
           Boolean(item.matchedRole) && item.rec.detail.status === "queued"
       );
 
-    let nextIdx = 0;
-    const workerCount = Math.min(MAX_CONCURRENT_SUBAGENTS, Math.max(1, queue.length));
+    const maxWorkers = opts.execution?.enabled && opts.execution.settings.mode === "economy" ? 2 : MAX_CONCURRENT_SUBAGENTS;
 
     const runSingle = async (record: InternalRunRecord, role: AgentRoleEntry): Promise<void> => {
       if (record.detail.status !== "queued") return;
@@ -698,6 +748,20 @@ export class SubagentManager {
             const toolCallId = String(event.toolCallId || `tc-${record.detail.toolCalls.length + 1}`);
             const toolName = String(event.toolName || "tool");
             const targetHint = extractSafeSubagentToolTarget(toolName, event.args, opts.cwd);
+            if (targetHint && (toolName === "edit" || toolName === "write")) {
+              const args = event.args as {path?: unknown; filePath?: string};
+              const absolute = resolve(opts.cwd, typeof args.path === "string" ? args.path : args.filePath!);
+              const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+              const previous = firstWriter.get(key);
+              if (!previous) firstWriter.set(key,record.detail);
+              else if (previous !== record.detail) {
+                record.detail.sharedWriteTarget ??= targetHint;
+                if (!previous.sharedWriteTarget) {
+                  previous.sharedWriteTarget = targetHint;
+                  opts.onUpdate?.(toSummary(previous));
+                }
+              }
+            }
             const rawArgs =
               event.args && typeof event.args === "object"
                 ? JSON.stringify(event.args).slice(0, 140)
@@ -774,7 +838,14 @@ export class SubagentManager {
         if (!isActiveRun(record)) return;
         void rpc
           .start()
-          .then(() => {
+          .then(async () => {
+            if (!isActiveRun(record)) return;
+            if (opts.execution?.enabled && !opts.parentAllocation) throw new Error("子任务缺少有效的父任务授权。");
+            const requested = opts.lock || role.model?.trim();
+            const key = requested && !requested.includes("/") && opts.parentModel
+              ? opts.parentModel.provider + "/" + requested : requested;
+            const route = await opts.execution?.prepareAuxiliary(rpc, record.detail.task, key, opts.parentAllocation);
+            if (route) record.detail.model = route.model.provider + "/" + route.model.id;
             if (!isActiveRun(record)) return;
             return rpc.sendCommand({ type: "prompt", message: record.detail.task }, 15_000);
           })
@@ -784,20 +855,17 @@ export class SubagentManager {
       });
     };
 
-    const workers = Array.from({ length: workerCount }, async () => {
-      while (nextIdx < queue.length) {
-        const idx = nextIdx++;
-        const item = queue[idx]!;
-        await runSingle(item.rec, item.matchedRole);
-      }
-    });
-    await Promise.all(workers);
+    await Promise.all(queue.map(({rec, matchedRole}) =>
+      this.schedule(opts.sessionKey, rec, maxWorkers, () => runSingle(rec, matchedRole))
+    ));
 
     return {
       batchId,
       runs: records.map((rec) => ({
         summary: toSummary(rec.detail),
-        outputText: rec.detail.outputText
+        outputText: opts.execution?.enabled && rec.detail.status === "completed" && rec.detail.outputText.length > 12000
+          ? rec.detail.outputText.slice(0, 5000) + "\n[… middle omitted · full output in subagent details …]\n" + rec.detail.outputText.slice(-6500)
+          : rec.detail.outputText
       }))
     };
   }

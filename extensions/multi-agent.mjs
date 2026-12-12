@@ -231,7 +231,7 @@ export default function (pi) {
     const sections = [
       "[Pi Studio · Multi-Agent Orchestration]",
       "You can delegate independent research, review, or bounded implementation subtasks to specialized subagents using `run_subagent` or `run_subagents` (max 4 concurrent).",
-      "Use parallel subagents when a task spans multiple independent files/modules, research angles, or read+review passes; keep simple single-file edits direct.",
+      "Handle focused edits directly. Delegate only independent tasks when the expected time saved outweighs startup and repeated context; avoid duplicating reads or work already in progress.",
       "When dispatching multiple `coder` subagents into the same workspace, assign strictly disjoint file scopes and tell them to run targeted checks (specific tests/typecheck) instead of concurrent full-repo builds (`npm run build` / `vite build`), leaving final full-repo verification to you after the batch completes.",
       "Available roles:",
       rolesLines

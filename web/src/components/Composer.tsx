@@ -123,6 +123,8 @@ interface ComposerProps {
   smartPunctuation?: boolean;
   model?: SafeModelInfo;
   availableModels: SafeModelInfo[];
+  execution?: import("@shared/execution").ExecutionView;
+  codexFast?: boolean | null;
   enabledModels?: string[];
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
@@ -309,6 +311,8 @@ function SessionComposer({
   smartPunctuation,
   model,
   availableModels,
+  execution,
+  codexFast,
   enabledModels,
   thinkingLevel,
   availableThinkingLevels,
@@ -1671,6 +1675,9 @@ function SessionComposer({
                 </button>
               ) : (
                 <ModelControlPicker
+                  sessionKey={sessionKey}
+                  execution={execution}
+                  codexFast={codexFast}
                   model={model}
                   availableModels={availableModels}
                   enabledModels={enabledModels}
@@ -1805,6 +1812,7 @@ function SessionComposer({
                     <button
                       type="button"
                       class={capsuleClass}
+                      aria-label={permLabel}
                       disabled={permDisabled}
                       aria-expanded={permMenuOpen}
                       aria-haspopup="dialog"

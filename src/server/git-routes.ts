@@ -281,6 +281,7 @@ export async function handleGitRoute(
           : undefined;
       const language = body.language === "en" ? "en" : "zh-CN";
       const result = await generateAiCommitMessage({
+        execution: ctx.runtimes.execution,
         folderPath: resolvedFolderPath,
         piBin: ctx.runtimes.options.piBin,
         agentDirOverride: ctx.runtimes.options.agentDirOverride,

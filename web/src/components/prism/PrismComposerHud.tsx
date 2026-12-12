@@ -55,7 +55,7 @@ export function PrismComposerHud({
   const tps = rawTps !== undefined && Number.isFinite(rawTps) && rawTps > 0 ? rawTps : undefined;
 
   const cacheRead = stats?.tokens.cacheRead ?? 0;
-  const rawInput = stats?.tokens.input ?? 0;
+  const rawInput = (stats?.tokens.input ?? 0) + (stats?.tokens.cacheWrite ?? 0);
   const cacheBase = cacheRead + rawInput;
   const cachePct = cacheBase > 0 ? Math.round((cacheRead / cacheBase) * 100) : undefined;
 

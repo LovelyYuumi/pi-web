@@ -234,8 +234,12 @@ export function TooltipLayer() {
       if (event.key !== "Escape" || event.isComposing) return;
       if (anchor) {
         dismissedAt = { x: pointerX, y: pointerY };
-        event.preventDefault();
-        event.stopPropagation();
+        // A drawer's auto-focused close control may also show a passive tooltip.
+        // Let its Escape reach the drawer instead of requiring a second key press.
+        if (!(event.target instanceof Element && event.target.closest("[data-escape-closes-panel]"))) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         close();
       } else if (pendingAnchor) {
         dismissedAt = { x: pointerX, y: pointerY };

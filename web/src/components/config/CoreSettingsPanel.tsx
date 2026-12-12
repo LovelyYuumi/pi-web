@@ -447,9 +447,9 @@ function CoreSettingsForm({
         onDismiss={dismissExternalUpdate}
       />
 
-      <ConfigGroup icon={CodeIcon}
+      <ConfigGroup collapsible icon={CodeIcon}
         title={uiText("内置工具集与 Codemode")}
-        description={uiText("控制默认向 Agent 暴露的内置工具与脚本编排沙箱。")}
+        description={uiText("选择 AI 可以使用的工具，以及是否允许它组合调用。")}
         badge={renderOriginBadge("defaultTools")}
       >
         <SettingRow
@@ -519,9 +519,9 @@ function CoreSettingsForm({
         ) : null}
       </ConfigGroup>
 
-      <ConfigGroup icon={CompressIcon}
+      <ConfigGroup collapsible icon={CompressIcon}
         title={uiText("上下文压缩与呈现")}
-        description={uiText("自动压缩长对话、分支摘要保留 Token 与图像/思考块显示。")}
+        description={uiText("对话太长时如何保留上下文，以及怎样处理图片和思考过程。")}
         badge={renderOriginBadge("compaction")}
       >
         <SettingRow
@@ -606,9 +606,9 @@ function CoreSettingsForm({
         />
       </ConfigGroup>
 
-      <ConfigGroup icon={GlobeIcon}
+      <ConfigGroup collapsible icon={GlobeIcon}
         title={uiText("网络、代理与重试")}
-        description={uiText("传输协议、代理地址、命令与请求超时及失败退避策略。")}
+        description={uiText("连接失败、请求超时或需要网络代理时在这里调整。")}
         badge={renderOriginBadge("retry")}
       >
         <SettingRow
@@ -735,7 +735,7 @@ function CoreSettingsForm({
         />
       </ConfigGroup>
 
-      <ConfigGroup icon={ArchiveIcon}
+      <ConfigGroup collapsible icon={ArchiveIcon}
         title={uiText("会话队列与存储")}
         description={uiText("控制运行中发送消息的默认队列行为与全局会话目录。")}
       >
@@ -746,8 +746,8 @@ function CoreSettingsForm({
             <div class="cfg-tristate" role="radiogroup" aria-label={uiText("运行中发送默认行为")}>
               {([
                 ["", inheritOrDefault],
-                ["steer", "steer"],
-                ["followUp", "followUp"]
+                ["steer", uiText("插队补充")],
+                ["followUp", uiText("轮后追问")]
               ] as const).map(([val, label]) => (
                 <button
                   key={val || "default"}

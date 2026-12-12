@@ -54,7 +54,7 @@ import {
 } from "./Icons";
 import "../styles/sidebar-filters.css";
 
-const filterLabels = { all: "全部", active: "进行中", unread: "未读", pinned: "已置顶" } as const;
+const filterLabels = { all: "全部", active: "进行中", waiting: "等待输入", unread: "未读", error: "未读异常", completed: "完成未读", pinned: "已置顶" } as const;
 type SidebarFilter = keyof typeof filterLabels;
 
 interface SidebarProps {
@@ -97,6 +97,7 @@ interface SidebarProps {
   onToggleSidebar?: () => void;
   onCloseMobileSidebar: () => void;
   sidebarWidth?: number;
+  sidebarMaxWidth?: number;
   onStartResizeSidebar?: (e: PointerEvent) => void;
   onResetSidebarWidth?: () => void;
   onNudgeSidebarWidth?: (action: number | "min" | "max" | "reset") => void;
@@ -164,6 +165,7 @@ export const Sidebar = memo(function Sidebar({
   onToggleSidebar,
   onCloseMobileSidebar,
   sidebarWidth,
+  sidebarMaxWidth = SIDEBAR_MAX_WIDTH,
   onStartResizeSidebar,
   onResetSidebarWidth,
   onNudgeSidebarWidth
@@ -236,7 +238,9 @@ export const Sidebar = memo(function Sidebar({
     (prev[id] ?? 0) > shown ? prev : { ...prev, [id]: shown + 64 });
 
   const sessionScopes = useMemo(() => standalone ? [...projects, standalone] : projects, [projects, standalone]);
+  const searching = !!trimmedQuery && (!drawer || open);
   const searchRevision = useMemo(() => {
+    if (!searching) return "";
     return sessionScopes
       .map((p) => {
         const list = sessionsByProject[p.projectId] || [];
@@ -246,11 +250,24 @@ export const Sidebar = memo(function Sidebar({
         return `${p.projectId}=${sig}`;
       })
       .join(";");
-  }, [sessionScopes, sessionsByProject]);
+  }, [sessionScopes, sessionsByProject, searching]);
 
   const bodyResults = useSessionSearch(sessionScopes.map(p => p.projectId), drawer && !open ? "" : trimmedQuery, searchRevision);
+  const matchesByFile = useMemo(() => {
+    const index = new Map<string, Map<string, SessionTextMatch[]>>();
+    for (const [id, hits] of bodyResults?.byProject ?? []) {
+      const files = new Map<string, SessionTextMatch[]>();
+      for (const hit of hits) {
+        const list = files.get(hit.filePath);
+        if (list) list.push(hit);
+        else files.set(hit.filePath, [hit]);
+      }
+      index.set(id, files);
+    }
+    return index;
+  }, [bodyResults]);
   const matchesFor = (projectId: string, session: HistoricalSessionMeta) =>
-    bodyResults?.byProject.get(projectId)?.filter(hit => hit.filePath === session.filePath);
+    matchesByFile.get(projectId)?.get(session.filePath);
 
   const pinnedSet = useMemo(() => new Set(sessionUiState?.pinned ?? []), [sessionUiState?.pinned]);
 
@@ -261,7 +278,7 @@ export const Sidebar = memo(function Sidebar({
   };
 
   const filterCounts = useMemo(() => {
-    const counts = { all: 0, active: 0, unread: 0, pinned: 0 };
+    const counts = { all: 0, active: 0, waiting: 0, unread: 0, error: 0, completed: 0, pinned: 0 };
     for (const project of sessionScopes) {
       for (const s of sessionsByProject[project.projectId] || []) {
         const isCurrent = project.projectId === currentProjectId && (activeSessionFile
@@ -269,10 +286,13 @@ export const Sidebar = memo(function Sidebar({
         const st = isCurrent ? activeSessionStatus : s.activeStatus;
         counts.all++;
         if (st === "running" || st === "waiting_input") counts.active++;
+        if (st === "waiting_input") counts.waiting++;
         const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
         if (uiId && pinnedSet.has(uiId)) counts.pinned++;
         if (isUnreadSession(project.projectId, s, isCurrent)) {
           counts.unread++;
+          const reason = uiId && sessionUiState?.activityReason[uiId];
+          if (st !== "running" && st !== "waiting_input" && (reason === "error" || reason === "completed")) counts[reason]++;
         }
       }
     }
@@ -314,9 +334,11 @@ export const Sidebar = memo(function Sidebar({
             ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
           const st = isCurrent ? activeSessionStatus : s.activeStatus;
           const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+          if (statusFilter === "waiting") return st === "waiting_input";
           if (statusFilter === "active") return st === "running" || st === "waiting_input";
           if (statusFilter === "pinned") return Boolean(uiId && pinnedSet.has(uiId));
-          return isUnreadSession(project.projectId, s, isCurrent);
+          if (!isUnreadSession(project.projectId, s, isCurrent)) return false;
+          return statusFilter === "unread" || Boolean(st !== "running" && st !== "waiting_input" && uiId && sessionUiState?.activityReason[uiId] === statusFilter);
         };
 
         const ordered = (orderedSessionsByProject[project.projectId]?.all ?? []).filter(matchesStatusFilter);
@@ -520,6 +542,14 @@ export const Sidebar = memo(function Sidebar({
           </a>
         ) : null}
 
+        {!trimmedQuery && (filterCounts.waiting > 0 || statusFilter === "waiting") && (
+          <button type="button" class="sidebar-attention" aria-pressed={statusFilter === "waiting"}
+            onClick={() => setStatusFilter(statusFilter === "waiting" ? "all" : "waiting")}>
+            <span class="ui-dot ui-dot-wait" aria-hidden="true" />
+            <span>{statusFilter === "waiting" ? uiText("返回全部会话") : uiText("等你回复")}</span>
+            {statusFilter === "waiting" ? <CloseIcon size={14} /> : <b class="num">{filterCounts.waiting}</b>}
+          </button>
+        )}
         {searchOpen && <div class="sidebar-search-box" id="sidebar-search-field">
           <SearchIcon class="sidebar-search-icon" />
           <input ref={searchInputRef} type="text" class="sidebar-search-input clean-input"
@@ -545,11 +575,11 @@ export const Sidebar = memo(function Sidebar({
         </span>
         <div class="sidebar-head-actions">
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={Boolean(trimmedQuery) || projectsOpen === projects.length}
+            disabled={!canReorder || projectsOpen === projects.length}
             aria-label={uiText("展开所有项目")} data-tooltip={uiText("展开所有项目")}
             onClick={() => setAllProjectsExpanded(true)}><ProjectDisclosureIcon /></button>
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={Boolean(trimmedQuery) || projectsOpen === 0}
+            disabled={!canReorder || projectsOpen === 0}
             aria-label={uiText("收起所有项目")} data-tooltip={uiText("收起所有项目")}
             onClick={() => setAllProjectsExpanded(false)}><ProjectDisclosureIcon collapse /></button>
           <button
@@ -602,7 +632,7 @@ export const Sidebar = memo(function Sidebar({
             const isActiveProject = project.projectId === currentProjectId;
             const activeIndex = isActiveProject ? sessions.findIndex(s => activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey) : -1;
             const shown = sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
-            const isOpen = trimmedQuery ? true : (expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
+            const isOpen = !canReorder || (expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
             const isMultiFolder = project.folders.length > 1;
             const hasActiveHistoryChild =
               isActiveProject &&
@@ -646,9 +676,9 @@ export const Sidebar = memo(function Sidebar({
                     aria-label={isStandalone ? uiText(isOpen ? "收起无项目会话" : "展开无项目会话")
                       : uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), name)}
                     aria-expanded={isOpen}
-                    data-tooltip={isOpen ? uiText("收起 {0}", name) : uiText("展开 {0}", name)}
+                    data-tooltip={canReorder ? (isOpen ? uiText("收起 {0}", name) : uiText("展开 {0}", name)) : undefined}
                     data-tooltip-placement="right"
-                    disabled={Boolean(trimmedQuery)}
+                    disabled={!canReorder}
                     onClick={() => toggleProjectExpand(project.projectId)}
                   >
                     {isStandalone ? <FileTextIcon size={16} /> : <ProjectFolderIcon open={isOpen} size={16} />}
@@ -660,7 +690,7 @@ export const Sidebar = memo(function Sidebar({
                     aria-expanded={isOpen}
                     onClick={() => {
                       if (reorder.shouldSuppressClick()) return;
-                      if (trimmedQuery) {
+                      if (!canReorder) {
                         if (!isStandalone) onSelectProject(project.projectId);
                         return;
                       }
@@ -875,8 +905,9 @@ export const Sidebar = memo(function Sidebar({
         <button
           type="button"
           class="ui-btn ui-btn-ghost ui-btn-sm sidebar-settings-btn"
+          aria-label={uiText("设置")}
           onClick={(event) => onOpenSettings(event.currentTarget)}
-          data-tooltip={uiText("外观与排版、模型管理、Provider 认证、自定义端点与本地服务 ({0})", settingsHint)}
+          data-tooltip={uiText("常用设置、账号与模型 ({0})", settingsHint)}
         >
           <SlidersIcon size={14} />
           <span>{uiText("设置")}</span>
@@ -931,7 +962,7 @@ export const Sidebar = memo(function Sidebar({
           aria-orientation="vertical"
           tabIndex={0}
           aria-valuemin={SIDEBAR_MIN_WIDTH}
-          aria-valuemax={SIDEBAR_MAX_WIDTH}
+          aria-valuemax={sidebarMaxWidth}
           aria-valuenow={sidebarWidth}
           aria-label={uiText("调整侧边栏宽度")}
           title={uiText("拖动调整侧边栏宽度（双击恢复默认）")}

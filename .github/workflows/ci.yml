@@ -69,6 +69,15 @@ jobs:
             npm exec --no -- playwright install --no-shell chromium
           fi
 
+      - name: Check first run, display scaling and keyboard navigation
+        env:
+          PI_STUDIO_REVIEW_E2E: ${{ runner.os == 'macOS' && '1' || '' }}
+        if: matrix.node-version == 22
+        timeout-minutes: 5
+        run: |
+          node test/browser/responsive-workspace.mjs
+          node test/browser/session-overview.mjs
+
       - name: Smoke-test the built workspace in Chromium
         if: runner.os == 'Linux' && matrix.node-version == 22
         timeout-minutes: 5

@@ -2,24 +2,55 @@ import type { WsServerMessage } from "@shared/types";
 import { uiText } from "./i18n";
 
 const STORAGE_KEY = "pi-web-notify-completion";
+const WAITING_KEY = "pi-web-notify-waiting";
 const RECENT_KEY = "pi-web-notified-tasks";
 
 export function canShowTaskNotifications(): boolean {
   return typeof window !== "undefined" && "Notification" in window && window.isSecureContext;
 }
 
-export function taskNotificationsEnabled(): boolean {
+export function taskNotificationsEnabled(kind: "completion" | "waiting" = "completion"): boolean {
   try {
-    return canShowTaskNotifications() && Notification.permission === "granted" && localStorage.getItem(STORAGE_KEY) === "1";
+    return canShowTaskNotifications() && Notification.permission === "granted" && localStorage.getItem(kind === "waiting" ? WAITING_KEY : STORAGE_KEY) === "1";
   } catch {
     return false;
   }
 }
 
-export async function setTaskNotifications(enabled: boolean): Promise<boolean> {
+export async function setTaskNotifications(enabled: boolean, kind: "completion" | "waiting" = "completion"): Promise<boolean> {
   if (enabled && (!canShowTaskNotifications() || await Notification.requestPermission() !== "granted")) return false;
-  localStorage.setItem(STORAGE_KEY, enabled ? "1" : "0");
+  localStorage.setItem(kind === "waiting" ? WAITING_KEY : STORAGE_KEY, enabled ? "1" : "0");
   return enabled;
+}
+
+// A disconnected socket can no longer confirm that a question is still open.
+export function waitingReminders() {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  function cancel(key: string) {
+    clearTimeout(timers.get(key));
+    timers.delete(key);
+  }
+  return {
+    cancel,
+    clear() { for (const key of timers.keys()) cancel(key); },
+    schedule(key: string, openChat: () => void) {
+      if (timers.has(key) || !taskNotificationsEnabled("waiting")) return;
+      const timer = setTimeout(() => {
+        if (!taskNotificationsEnabled("waiting") || document.visibilityState !== "hidden") return;
+        try {
+          const notice = new Notification(uiText("Pi Studio 有任务等你回复"), {
+            tag: "pi-studio:waiting:" + key, silent: true
+          });
+          notice.onclick = () => {
+            window.focus();
+            notice.close();
+            if (timers.get(key) === timer) openChat();
+          };
+        } catch { /* System notification settings can change while waiting. */ }
+      }, 5 * 60_000);
+      timers.set(key,timer);
+    }
+  };
 }
 
 export function notifyTask(event: Extract<WsServerMessage, { type: "task_finished" }>, openChat: () => void): void {

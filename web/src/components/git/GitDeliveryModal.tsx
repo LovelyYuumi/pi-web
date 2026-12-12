@@ -57,8 +57,12 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, pushing, creatingPr]);
 
+  const branchChanged = !!status && status.branch !== folder.branch;
+  const conflicts = folder.conflictFiles ?? [];
+  const reviewRequired = branchChanged || conflicts.length > 0 || !!folder.inProgressOp;
+
   const handlePush = async () => {
-    if (!status || status.detached || pushing || creatingPr) return;
+    if (reviewRequired || !status || status.detached || pushing || creatingPr) return;
     setPushing(true);
     setErrorText(null);
     setPushLog(null);
@@ -81,7 +85,7 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
   };
 
   const handleCreatePr = async () => {
-    if (!status || status.detached || creatingPr || pushing || !prTitle.trim()) return;
+    if (reviewRequired || !status || status.detached || creatingPr || pushing || !prTitle.trim()) return;
     setCreatingPr(true);
     setErrorText(null);
     try {
@@ -108,7 +112,7 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
   const needsPush = Boolean(status && !status.detached && (!status.upstream || status.ahead > 0));
   const canCreatePr = Boolean(
     status &&
-      !status.detached &&
+      !reviewRequired && !status.detached &&
       status.ghAvailable &&
       status.ghAuthenticated &&
       !status.existingPr &&
@@ -147,6 +151,13 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
               </span>
             </div>
 
+            {reviewRequired ? <div class="wt-modal-warn-box" role="alert">
+              {branchChanged ? uiText("分支已变化，请关闭并重新核对工作区。") :
+                conflicts.length ? uiText("有 {0} 个文件冲突，请先解决再交付。",conflicts.length) :
+                uiText("请先完成或中止当前 Git 操作。")}
+            </div> : folder.changes.length > 0 ? <div class="wt-modal-warn-box">
+              {uiText("工作区还有 {0} 个文件未提交。推送只包含已有提交。", folder.changes.length)}
+            </div> : null}
             {status.detached ? (
               <div class="wt-modal-warn-box">
                 <span>{uiText("当前处于分离 HEAD 状态，请先切换到本地分支后再执行推送或创建 PR。")}</span>
@@ -174,7 +185,7 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
                   ) : (
                     <div class="git-delivery-push-row">
                       <span class="git-ai-hint">
-                        {needsPush
+                        {status.behind > 0 && !needsPush ? uiText("当前分支落后上游 {0} 个提交。",status.behind) : needsPush
                           ? status.upstream
                             ? uiText("有 {0} 个本地提交等待推送到 {1}", status.ahead, status.upstream)
                             : uiText("将首次推送并绑定上游 {0}/{1}", selectedRemote || "origin", status.branch)
@@ -183,7 +194,7 @@ export function GitDeliveryModal({ projectId, folder, onClose, onNotify }: GitDe
                       <button
                         type="button"
                         class="btn-primary-sm"
-                        disabled={busy || !needsPush}
+                        disabled={busy || reviewRequired || !needsPush}
                         onClick={() => void handlePush()}
                       >
                         {pushing ? uiText("推送中…") : uiText("推送到远端")}

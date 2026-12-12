@@ -1,0 +1,472 @@
+// Local fixtures only. Run after build with node test/browser/responsive-workspace.mjs.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { startPiWebServer } from "../../dist/daemon.js";
+
+const require = createRequire(import.meta.url);
+const { chromium } = createRequire(require.resolve("@playwright/mcp/package.json"))("playwright");
+const piBin = fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url));
+const root = await realpath(await mkdtemp(join(tmpdir(),"pi-studio-layout-")));
+const shots = process.env.PI_STUDIO_TEST_SHOTS;
+const sizes = [
+  [1512,850], [1440,794], [1366,650], [1280,680], [1229,650], [1228,650],
+  [1101,610], [1100,610], [1024,576], [761,500], [760,500], [640,400],
+  [390,700], [320,510], [844,310], [1920,990], [2560,1340]
+];
+let browser;
+const errors = [];
+async function resize(page, [width,height]) {
+  await page.setViewportSize({width,height});
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+}
+async function visible(locator, label) {
+  await locator.waitFor();
+  const ok = await locator.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 &&
+      el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+  });
+  assert.ok(ok, label + " is clipped or obscured");
+}
+async function capture(page, name) {
+  if (shots) await page.screenshot({path:join(shots, name + ".png"),scale:"css"});
+}
+async function checkBackdrop(page, mode) {
+  await page.locator(`html[data-visual-mode="${mode}"]`).waitFor();
+  const colors = await page.locator(".composer-dock").evaluate(dock => {
+    const style = getComputedStyle(dock);
+    return [style.backgroundColor, style.backgroundImage, getComputedStyle(dock.querySelector(".composer-box")).backgroundColor];
+  });
+  assert.equal(colors[0], "rgba(0, 0, 0, 0)", mode + " dock masks the backdrop");
+  assert.equal(colors[1], "none");
+  assert.notEqual(colors[2], "rgba(0, 0, 0, 0)", mode + " input lost its own surface");
+}
+async function checkFeedSeam(page, label) {
+  const {left, right, top} = await page.locator(".composer-dock").evaluate(el => el.getBoundingClientRect().toJSON());
+  // Compare both gutters to the same frame without the feed and composer.
+  // Suppress only moving particles and glyphs, keeping the actual theme gradients.
+  const still = ".prism-backdrop-canvas { visibility: hidden !important; }";
+  for (const x of [Math.ceil(left)+62, Math.floor(right)-100]) {
+    const clip = {x, y:Math.floor(top)-48, width:32, height:80};
+    const actual = await page.screenshot({clip, style:still});
+    const reference = await page.screenshot({clip, style:still + ".conversation-reading { visibility: hidden !important; }"});
+    if (actual.equals(reference)) continue;
+    // Compositing the live feed can round individual channels by one level.
+    const delta = await page.evaluate(async images => {
+      const [a,b] = await Promise.all(images.map(async data => {
+        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], {type:"image/png"}));
+        const {width,height} = bitmap;
+        const ctx = new OffscreenCanvas(width,height).getContext("2d");
+        ctx.drawImage(bitmap,0,0);
+        bitmap.close();
+        return ctx.getImageData(0,0,width,height).data;
+      }));
+      return a.reduce((max, channel, i) => Math.max(max, Math.abs(channel - b[i])), 0);
+    }, [actual.toString("base64"),reference.toString("base64")]);
+    assert.ok(delta <= 2, label + " masks the backdrop at x=" + x + ", max channel delta " + delta);
+  }
+}
+async function scenario(name, test, options = {}) {
+  const base = join(root, name);
+  const cwd = join(base, "工作区 Long-Project-Name-Example-Workspace-特别长的项目名");
+  const agent = join(base, "agent");
+  await mkdir(cwd,{recursive:true});
+  await mkdir(agent);
+  if (options.zero) await writeFile(join(agent,".fake-no-models"),"");
+  await writeFile(join(cwd,"example.ts"),"const value = 3;");
+  const service = await startPiWebServer({
+    stateDir:join(base,"state"), preferredPort:0, strictPort:true, offline:true, writeStateFiles:false,
+    agentDirOverride:agent, sessionDirOverride:join(base,"sessions"), piBin,
+    onRequestRestart: async () => { throw new Error("Service controls are for layout checks only"); }
+  });
+  const context = await browser.newContext({viewport:{width:1512,height:850},deviceScaleFactor:options.dpr || 1,
+    colorScheme:options.dark ? "dark" : "light", reducedMotion:"reduce", serviceWorkers:"block"});
+  const page = await context.newPage();
+  try {
+    await context.route(/^https?:/, r => new URL(r.request().url()).origin === service.url ? r.continue() : r.abort());
+    await page.route("**/api/magpie/status*", route => route.fulfill({json:{running:false,models:[]}}));
+    await page.addInitScript(p => {
+      if (p.blocked) {
+        for (const k of ["localStorage","sessionStorage"]) {
+          Object.defineProperty(window,k,{ get() { throw new DOMException("Storage disabled","SecurityError"); } });
+        }
+      }
+      if (p.particles) {
+        localStorage.setItem("pi-web-palette","prism");
+        localStorage.setItem("pi-studio-appearance-details:v1",JSON.stringify({prismSnow:true}));
+      }
+      if (p.large) {
+        localStorage.setItem("pi-web-sidebar-width:v1","400");
+        localStorage.setItem("pi-web-workbench-width","760");
+        localStorage.setItem("pi-web-language","en");
+        document.addEventListener("DOMContentLoaded", () => { document.documentElement.style.fontSize="20px"; });
+      }
+    },options);
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(12000);
+    const {projectId} = service.runtimes.registerProject(cwd);
+    const {handoffCode} = service.auth.mintHandoff(projectId);
+    await page.goto(service.url + "/#code=" + handoffCode);
+    const editor = page.locator(".composer-editor");
+    await editor.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await test(page,editor);
+    assert.deepEqual(errors, []);
+    console.log("PASS", name);
+  } catch (error) {
+    await capture(page,"failed-" + name);
+    if (errors.length) console.error(errors);
+    throw error;
+  } finally {
+    await context.close();
+    await service.stop();
+  }
+}
+
+try {
+  browser = await chromium.launch({channel:existsSync(chromium.executablePath()) ? "chromium" : "chrome"});
+  await scenario("multiline-backdrop", async (page, editor) => {
+    await resize(page,[1410,834]);
+    await page.locator('.wg-theme-fx-card[data-theme-card="prism"]').click();
+    const dock = page.locator(".composer-dock");
+    const single = await dock.evaluate(el => el.clientHeight);
+    await editor.click();
+    for (const line of ["12312","123123","123123","123123"]) {
+      await page.keyboard.insertText(line);
+      await page.keyboard.press("Shift+Enter");
+    }
+    assert.ok(await dock.evaluate(el => el.clientHeight) > single + 40);
+    await capture(page, "multiline-prism");
+    await checkBackdrop(page, "prism");
+    for (const mode of ["forge","aurora","sakura","prism"]) {
+      await page.locator(`.wg-theme-fx-card[data-theme-card="${mode}"]`).click();
+      await checkBackdrop(page, mode);
+    }
+    await editor.focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.insertText("一行");
+    assert.equal(await dock.evaluate(el => el.clientHeight), single);
+    await editor.evaluate(el => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "\r\n第二行\r\n".repeat(24));
+      el.dispatchEvent(new ClipboardEvent("paste", {bubbles:true, cancelable:true, clipboardData}));
+    });
+    await resize(page,[1024,576]);
+    assert.ok(await editor.evaluate(el => el.scrollHeight > el.clientHeight));
+    await checkBackdrop(page, "prism");
+    await page.locator(".wg-skip-btn").click();
+    await page.locator(".onboard-stage").waitFor();
+    await checkBackdrop(page, "prism");
+    await page.locator(".onboard-skip-btn").click();
+    await page.locator(".empty-hero").waitFor();
+    await checkBackdrop(page, "prism");
+    assert.match(await editor.innerText(), /一行\s+第二行/);
+  }, {zero:true, dark:true, dpr:2});
+  await scenario("conversation-background", async (page, editor) => {
+    await resize(page,[1411,836]);
+    for (let i=1; i<=3; i++) {
+      await editor.fill("第 " + i + " 轮\n" + "检查会话区和多行输入框之间的主题背景。\n".repeat(6));
+      await page.locator(".composer-circle-btn.is-send").click();
+      await page.locator(".composer-circle-btn.is-idle").waitFor();
+    }
+    await editor.click();
+    for (const line of ["1","12","1231","123"]) {
+      await page.keyboard.insertText(line);
+      await page.keyboard.press("Shift+Enter");
+    }
+    const feed = page.locator(".feed-scroll");
+    await feed.evaluate(el => { el.scrollTop=el.scrollHeight; });
+    await resize(page,[1411,836]);
+    assert.ok(await feed.evaluate(el => el.scrollHeight > el.clientHeight + 200));
+    await capture(page,"conversation-seam");
+    await checkFeedSeam(page, "Latest turn");
+    await feed.hover();
+    await page.mouse.wheel(0,-320);
+    await page.locator(".scroll-latest-btn").waitFor();
+    await checkFeedSeam(page, "History");
+    await page.locator(".scroll-latest-btn").click();
+    await page.locator(".scroll-latest-btn").waitFor({state:"hidden"});
+    await checkFeedSeam(page, "Back to latest");
+  }, {particles:true, dark:true, dpr:2});
+  await scenario("particle-controls", async (page, editor) => {
+    await editor.fill("先建立会话");
+    await page.locator(".composer-circle-btn.is-send").click();
+    await page.locator(".composer-circle-btn.is-idle").waitFor();
+    await editor.fill("多行输入测试\n".repeat(12));
+    await checkBackdrop(page, "prism");
+    const chip = page.locator(".prism-snow-chip");
+    for (const size of [[320,560],[390,700],[900,600],[1024,576],[1150,650],[1410,834]]) {
+      await resize(page,size);
+      await visible(page.locator(".composer-circle-btn.is-send"), "Send with particles " + size);
+      await visible(page.locator(".picker-trigger-label"), "Model with particles " + size);
+      if (await chip.isVisible()) {
+        const gap = await chip.evaluate(el => el.getBoundingClientRect().left -
+          document.querySelector(".composer-box").getBoundingClientRect().right);
+        assert.ok(gap >= 0, "Particle control covers composer at " + size);
+      }
+    }
+    await visible(chip,"Hide particles in wide layout");
+    await chip.click();
+    await chip.waitFor({state:"hidden"});
+    assert.match(await editor.innerText(), /多行输入测试/);
+  }, {particles:true, dark:true});
+  await scenario("first-run",async page => {
+    await page.locator(".wg-stage").waitFor();
+    const next = page.locator(".wg-theme-next .btn-primary");
+    for (const size of [[1512,850],[1280,640],[820,480],[320,500],[390,640]]) {
+      await resize(page,size);
+      await visible(next,"Welcome next " + size);
+    }
+    await capture(page,"first-run-390");
+    const themes = page.locator(".wg-theme-std-card,.wg-theme-fx-card");
+    assert.equal(await themes.count(),6);
+    for (const i of [1,2,3,4,5,0]) {
+      await themes.nth(i).click();
+      await page.locator(".wg-stage button[aria-pressed='true'].is-active").first().waitFor();
+      assert.equal(await themes.nth(i).getAttribute("aria-pressed"),"true");
+      await visible(next, "Next after theme " + i);
+    }
+    await page.locator(".feed-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await next.click();
+    await page.locator(".wg-choice-card").first().waitFor();
+    assert.equal(await page.locator(".wg-title:focus").count(),1);
+    assert.equal(await page.locator(".feed-scroll").evaluate(el => el.scrollTop),0);
+    await page.getByText("API Key",{exact:true}).first().click();
+    await page.locator(".wg-apikey-box").waitFor();
+    await page.locator(".wg-skip-btn").click();
+    await page.locator(".wg-stage").waitFor({state:"hidden"});
+    await page.locator(".onboard-stage").waitFor();
+    await page.locator(".feed-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await page.locator(".composer-connect-model-pill").click();
+    await visible(page.locator("#onboard-title"), "Connection heading");
+    await page.locator(".onboard-skip-btn").click();
+    await page.locator(".empty-hero").waitFor();
+    await page.locator(".composer-connect-model-pill").click();
+    await visible(page.locator("#onboard-title"), "Reopened connection heading");
+    await resize(page,[1280,720]);
+    await page.locator(".sidebar-settings-btn").click();
+    await page.locator(".home-connection").filter({hasText:"连接第一个模型"}).waitFor();
+    await page.locator(".home-connection .btn-primary").click();
+    await page.locator('[data-panel="providers"] .cfg-panel-inner').waitFor();
+  },{zero:true,dpr:2});
+  await scenario("storage-disabled",async (page,editor) => {
+    await editor.fill("Temporary draft");
+    await page.locator("button[aria-controls=workspace-workbench]").first().click();
+    await page.locator(".wb-pane-close").first().click();
+    assert.equal(await editor.innerText(),"Temporary draft");
+  },{blocked:true});
+  await scenario("reading-space",async (page,editor) => {
+    for (const size of [[390,700],[844,310]]) {
+      await resize(page,size);
+      await visible(page.locator(".empty-hero-title"),"Greeting " + size);
+    }
+    await resize(page,sizes[0]);
+    for (const text of ["检查输入区交互和滚动位置","请保留附件并补充回归测试"]) {
+      await editor.fill(text);
+      await page.locator(".composer-circle-btn.is-send").click();
+      await page.locator(".composer-circle-btn.is-idle").waitFor();
+    }
+    const ticks = page.locator(".conv-rail-tick");
+    await ticks.nth(1).waitFor();
+    assert.equal(await page.locator(".conv-rail-tick[tabindex='0']").count(),1);
+    await ticks.nth(1).focus();
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await ticks.first().evaluate(el => document.activeElement === el),true);
+    await page.keyboard.press("End");
+    assert.equal(await ticks.nth(1).evaluate(el => document.activeElement === el),true);
+    await editor.fill("请保留草稿，分析浏览器窗口的可读空间。\n".repeat(18));
+    for (const size of sizes) {
+      await resize(page,size);
+      const [width,height] = size;
+      const m = await page.evaluate(() => ({
+        feed:document.querySelector(".feed-scroll").clientHeight,
+        label:document.querySelector(".picker-trigger-label").clientWidth,
+        overflow:document.querySelector(".app-shell").scrollWidth - innerWidth
+      }));
+      assert.ok(m.feed >= height * .43 && m.label >= 40 && m.overflow <= 1, size + " " + JSON.stringify(m));
+      await visible(page.locator(".composer-circle-btn.is-send"), "Send " + width);
+      if (width === 844 || width === 1512) await capture(page, "chat-" + width);
+    }
+    assert.match(await editor.innerText(),/保留草稿/);
+  },{dpr:2});
+  await scenario("settings-navigation", async (page,editor) => {
+    await editor.fill("保留草稿");
+    await page.getByRole("button",{name:"新增项目",exact:true}).click();
+    const projectActions = page.locator("dialog[open] .modal-footer-right");
+    await projectActions.waitFor();
+    const heights = await projectActions.locator("button").evaluateAll(buttons => buttons.map(b => b.offsetHeight));
+    assert.equal(heights.length,2);
+    assert.equal(heights[0],heights[1]);
+    await projectActions.getByRole("button",{name:"取消"}).click();
+    await page.locator(".sidebar-settings-btn").click();
+    await page.locator(".settings-home").waitFor();
+    const choose = page.locator(".home-connection .btn-primary");
+    await choose.filter({hasText:"选择默认模型"}).waitFor();
+    await choose.click();
+    const found = page.locator('[data-found="true"]');
+    await found.filter({hasText:"新会话默认模型"}).waitFor();
+    await page.locator(".cfg-nav-btn").first().click();
+    const themes = page.locator(".theme-option");
+    assert.equal(await themes.count(),6);
+    await themes.nth(2).click();
+    assert.ok(await themes.nth(2).locator("input").isChecked());
+    const stepper = page.locator(".home-stepper button");
+    const original = await stepper.nth(1).innerText();
+    await stepper.nth(2).click();
+    assert.notEqual(await stepper.nth(1).innerText(),original);
+    await stepper.nth(1).click();
+    assert.equal(await stepper.nth(1).innerText(),original);
+    await page.locator(".settings-about").click();
+    await visible(page.locator(".settings-help"),"Page help");
+    await page.keyboard.press("/");
+    const search = page.locator(".cfg-nav-search input");
+    await page.locator(".cfg-nav-search input:focus").waitFor();
+    await search.fill("行高");
+    await search.press("ArrowDown");
+    await page.locator(".cfg-result:focus").press("Enter");
+    await visible(found.filter({hasText:"正文行高"}),"Line spacing");
+    await search.fill("retry.maxRetries");
+    await search.press("Enter");
+    await visible(page.locator('details.cfg-fold[open] [data-found="true"]').filter({hasText:"最大重试次数"}),"Retries");
+    await search.fill("找不到的设置");
+    await page.locator(".cfg-nav-groups .wb-empty-note").waitFor();
+    await search.press("Escape");
+    assert.equal(await search.inputValue(),"");
+    await resize(page,[390,725]);
+    await page.locator(".cfg-category-chooser").click();
+    await page.locator(".cfg-nav-btn").filter({hasText:"外观与排版"}).click();
+    await page.locator(".preview-toggle").click();
+    await visible(page.locator(".appearance-preview-toolbar"),"Preview toolbar");
+    await page.locator(".preview-toggle").click();
+    assert.equal(await page.locator(".appearance-preview-toolbar").isVisible(),false);
+    await page.locator(".cfg-back-btn").click();
+    await editor.waitFor();
+    assert.equal(await editor.innerText(),"保留草稿");
+  });
+  await scenario("appearance-profiles", async page => {
+    await page.goto(new URL("/settings/appearance",page.url()).href);
+    const tab = page.locator(".settings-tabs button").last();
+    await tab.click();
+    const presets = page.locator(".appearance-profile-button[aria-pressed]");
+    const undo = page.getByRole("button",{name:"撤销外观变更"});
+    const active = () => page.locator('.appearance-profile-button[aria-pressed="true"]').allTextContents();
+    assert.ok(await undo.isDisabled());
+    await presets.nth(1).click();
+    await presets.nth(2).click();
+    assert.deepEqual(await active(),["代码审查","高对比"]);
+    await undo.click();
+    assert.deepEqual(await active(),["代码审查"]);
+    await undo.click();
+    assert.deepEqual(await active(),[]);
+    assert.ok(await undo.isDisabled());
+    await presets.first().press("Space");
+    await presets.first().press("Space");
+    assert.deepEqual(await active(),[]);
+    await presets.nth(1).click();
+    await presets.nth(2).click();
+    await page.reload();
+    await tab.click();
+    assert.deepEqual(await active(),["代码审查","高对比"]);
+    await presets.nth(1).click();
+    assert.deepEqual(await active(),["高对比"]);
+    await page.locator(".settings-tabs button").nth(1).click();
+    const size = page.getByRole("spinbutton",{name:"内容字号"});
+    await size.fill("21");
+    await size.press("Enter");
+    await tab.click();
+    await presets.nth(2).click();
+    assert.deepEqual(await active(),[]);
+    await page.locator(".settings-tabs button").nth(1).click();
+    assert.equal(await size.inputValue(),"21");
+  }, {dark:true});
+  await scenario("settings",async page => {
+    const origin = new URL(page.url()).origin;
+    const panels = ["general","appearance","agents","models","providers","usage","core","mcp","context","custom",
+      "memory","computer-use","service","images","trust","packages","skills","prompts","tui"];
+    const overflow = [];
+    for (const panel of panels) {
+      await page.goto(origin + "/settings/" + panel);
+      await page.locator(".cfg-header-title").first().waitFor();
+      await page.locator(".cfg-panel-inner").first().waitFor();
+      for (const size of [[1280,650],[900,580],[760,610],[540,500],[390,700],[320,560]]) {
+        await resize(page,size);
+        if (panel === "appearance") {
+          for (const tab of await page.locator(".settings-tabs button").all()) {
+            await tab.click();
+            const tooWide = await page.locator(".cfg-scroll-body").evaluate(el => el.scrollWidth > el.clientWidth+1);
+            if (tooWide) overflow.push({panel,size,tab:await tab.innerText()});
+          }
+        }
+        const badRows = await page.evaluate(() => {
+          const groups = document.querySelectorAll(".cfg-service-actions,.cfg-toolbar,.cfg-banner-actions,.cfg-row-actions,.cfg-section-actions,.memory-empty-actions");
+          return [...groups].filter(group => {
+            const actions = [...group.querySelectorAll(':scope > button[class*="btn-"]')]
+              .filter(b => b.clientWidth && b.textContent.trim());
+            return actions.some(a => actions.some(b => Math.abs(a.offsetTop - b.offsetTop) < 8 && a.offsetHeight !== b.offsetHeight));
+          }).map(group => group.className);
+        });
+        assert.deepEqual(badRows,[],panel + " action rows " + size);
+        if (panel === "service") {
+          const dims = await page.locator(".cfg-service-actions > button").evaluateAll(buttons =>
+            buttons.map(b => [b.offsetHeight, getComputedStyle(b).borderRadius]));
+          assert.equal(dims.length,3);
+          assert.equal(new Set(dims.map(d => d.join())).size,1);
+        }
+        const clipped = await page.evaluate(() =>
+          [...document.querySelectorAll(".cfg-scroll-body,.cfg-main-col,.cfg-header,.cfg-panel-inner")]
+            .filter(el => el.scrollWidth > el.clientWidth+1).map(el => el.className));
+        if (clipped.length) {
+          overflow.push({panel,size,clipped});
+          if (size[0] === 320) await capture(page,"overflow-" + panel);
+        }
+        if (panel === "agents" && size[0] === 320) await capture(page, "roles-320");
+      }
+    }
+    assert.deepEqual(overflow,[]);
+  },{dark:true, large:true});
+  await scenario("large-type",async page => {
+    await page.locator("button[aria-controls=workspace-workbench]").first().click();
+    const close = page.locator(".wb-pane-close").first();
+    await close.waitFor();
+    for (const size of [[1536,760],[1280,650],[1229,650],[1228,650],[1101,620],[1100,620]]) {
+      await resize(page,size);
+      await visible(close, "Workbench close " + size);
+      assert.ok(await page.locator(".app-shell").evaluate(el => el.scrollWidth <= innerWidth + 1));
+    }
+    await page.keyboard.press("Escape");
+    await close.waitFor({state:"hidden"});
+    await resize(page,[1280,680]);
+    await page.locator("button[aria-controls=workspace-workbench]").first().click();
+    await close.waitFor();
+    const handle = page.locator(".workbench-resizer");
+    const rect = await handle.boundingBox();
+    await page.mouse.move(rect.x + 2, rect.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(100,rect.y+100,{steps:5});
+    await resize(page,[1280,680]);
+    await visible(close,"Workbench close while dragging");
+    await page.mouse.up();
+    await handle.focus();
+    await page.keyboard.press("Home");
+    await page.locator(".workbench-resizer[aria-valuenow='320']").waitFor();
+    await page.keyboard.press("End");
+    await page.locator(".workbench-resizer[aria-valuenow='507']").waitFor();
+    await visible(close,"Workbench maximum");
+    const sidebar = page.locator(".sidebar-resizer");
+    await sidebar.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.locator(".sidebar-resizer[aria-valuenow='224']").waitFor();
+    await visible(close,"Both separators remain adjustable");
+    await capture(page,"large-type");
+  },{large:true,dark:true,dpr:1.25});
+} finally {
+  await browser?.close();
+  await rm(root,{recursive:true,force:true});
+}

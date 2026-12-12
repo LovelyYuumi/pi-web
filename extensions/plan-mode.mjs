@@ -105,7 +105,7 @@ export function buildPlanSystemDirective(state) {
   return [
     "[Pi Studio · Read-Only Plan Mode (/plan)]",
     state.topic ? `Planning Objective: ${state.topic}` : "Planning Objective: Inspect codebase and propose an implementation plan.",
-    `Current Revision: v${state.revision || 0}`,
+    "Use the revision returned by `plan_ready`; do not guess the version number.",
     "",
     "Mandatory read-only planning rules:",
     "1. You are in STRICT READ-ONLY planning mode. Do NOT modify files, write patches, or execute shell/write tools — they are hard-blocked.",

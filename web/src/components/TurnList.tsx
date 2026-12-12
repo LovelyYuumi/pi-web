@@ -11,8 +11,21 @@ import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import type { AnswerLink } from "../lib/answer-links";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 
+// Both scrolling and keyboard jumps use the same ordered list, including
+// placeholders for turns whose contents have not yet been hydrated.
+function turnAtLine(cards: HTMLCollection, line: number) {
+  let low = 0;
+  let high = cards.length - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (cards[mid]!.getBoundingClientRect().top <= line) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 interface TurnListProps {
-  searchJump?: { sessionKey: string; turnId: string } | null;
+  searchJump?: { sessionKey: string; turnId: string; checks?: boolean } | null;
   sessionKey: string;
   scrollToBottomSeq?: number;
   projectName: string;
@@ -24,6 +37,7 @@ interface TurnListProps {
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: ComponentProps<typeof TurnItem>["onOpenTurnDiff"];
   onReviewTurn?: ComponentProps<typeof TurnItem>["onReviewTurn"];
+  onRepair?: ComponentProps<typeof TurnItem>["onRepair"];
   onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
   onInspectSubagent?: (run: SubagentRunSummary) => void;
   onCancelSubagent?: (runId: string) => void;
@@ -84,6 +98,7 @@ export const TurnList = memo(function TurnList({
   onOpenFile,
   onOpenTurnDiff,
   onReviewTurn,
+  onRepair,
   onTurnFilesReverted,
   onInspectSubagent,
   onCancelSubagent,
@@ -100,10 +115,10 @@ export const TurnList = memo(function TurnList({
   const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
-  const startedUnderDeferThresholdRef = useRef(turns.length < 48);
-  if (turns.length < 48) {
-    startedUnderDeferThresholdRef.current = true;
-  }
+  // The socket may deliver a large history after the initial empty frame.
+  // Never replace already rendered turns when a live chat grows past the threshold.
+  const startedUnderDeferThresholdRef = useRef(false);
+  if (turns.length < 48) startedUnderDeferThresholdRef.current = turns.length > 0;
   const deferHistory =
     turns.length >= 48 &&
     !startedUnderDeferThresholdRef.current &&
@@ -165,18 +180,9 @@ export const TurnList = memo(function TurnList({
   const syncActiveTurn = useCallback((scroller: HTMLElement, nearBottom = nearBottomRef.current) => {
     const cards = scroller.firstElementChild?.children;
     if (!cards || cards.length < 2) return;
-    let high = cards.length - 1;
-    if (!nearBottom) {
-      const readingLine = scroller.getBoundingClientRect().top + Math.min(180, scroller.clientHeight * 0.35);
-      let low = 0;
-      // Cards are ordered vertically. A binary search avoids measuring the entire history on scroll.
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        if (cards[mid]!.getBoundingClientRect().top <= readingLine) low = mid;
-        else high = mid - 1;
-      }
-    }
-    const id = (cards[high] as HTMLElement).dataset.turnId;
+    const index = nearBottom ? cards.length - 1
+      : turnAtLine(cards, scroller.getBoundingClientRect().top + Math.min(180, scroller.clientHeight * 0.35));
+    const id = (cards[index] as HTMLElement).dataset.turnId;
     if (id) setActiveTurnId(id);
   }, []);
 
@@ -349,20 +355,26 @@ export const TurnList = memo(function TurnList({
     checkNearBottom();
   };
 
-  const jumpToTurn = useCallback(async (turnId: string) => {
+  const jumpToTurn = useCallback(async (turnId: string, checks = false) => {
     const el = scrollRef.current;
     if (!el) return;
     const findTarget = () => el.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`);
-    const column = el.firstElementChild;
     const anchor = findTarget();
-    if (column && anchor && column.querySelector("[data-deferred-turn]")) {
-      // Resolve neighbouring heights before measuring the destination of a long jump.
-      const siblings = Array.from(column.children) as HTMLElement[];
-      const index = siblings.indexOf(anchor);
-      flushSync(() => hydrate(siblings.slice(Math.max(0, index - 12), index + 13).map(row => row.dataset.turnId!)));
+    if (anchor?.hasAttribute("data-deferred-turn")) {
+      // Reveal only the target and adjacent placeholders. Visible turns are already hydrated.
+      const ids = [anchor.previousElementSibling,anchor,anchor.nextElementSibling]
+        .filter(node => node?.hasAttribute("data-deferred-turn"))
+        .map(node => node!.getAttribute("data-turn-id")!);
+      flushSync(() => hydrate(ids));
     }
-    const target = findTarget();
-    if (!target) return;
+    const card = findTarget();
+    if (!card) return;
+    const details = checks ? card.querySelector<HTMLDetailsElement>(".task-result details") : null;
+    if (details) {
+      details.open = true;
+      details.querySelector("summary")?.focus({ preventScroll: true });
+    }
+    const target = details ?? card;
 
     const seq = ++jumpSeqRef.current;
     programmaticScrollRef.current = true;
@@ -383,7 +395,7 @@ export const TurnList = memo(function TurnList({
     if (seq !== jumpSeqRef.current) return;
 
     // Re-check once after settle in case `content-visibility: auto` changed intrinsic height mid-scroll
-    const settledTarget = findTarget();
+    const settledTarget = details?.isConnected ? details : findTarget();
     if (settledTarget) {
       const elRect = el.getBoundingClientRect();
       const tRect = settledTarget.getBoundingClientRect();
@@ -412,7 +424,7 @@ export const TurnList = memo(function TurnList({
 
   useEffect(() => {
     if (searchJump?.sessionKey === sessionKey) {
-      void jumpToTurn(searchJump.turnId);
+      void jumpToTurn(searchJump.turnId, searchJump.checks);
       onSearchJumpConsumed?.();
     }
   }, [searchJump, sessionKey, jumpToTurn, onSearchJumpConsumed]);
@@ -421,23 +433,20 @@ export const TurnList = memo(function TurnList({
   useEffect(() => {
     if (turns.length < 2) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.isComposing || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
       const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, [contenteditable='true'], .terminal-host, dialog[open]")) return;
+      if (target?.isContentEditable || target?.closest?.("input, textarea, select, .terminal-host, dialog[open]")) return;
       const el = scrollRef.current;
       if (!el?.getClientRects().length) return;
       const anchorY = el.getBoundingClientRect().top + 96;
-      const cards = Array.from(el.querySelectorAll<HTMLElement>("[data-turn-id]"));
-      if (cards.length === 0) return;
-      let currentIdx = 0;
-      for (let i = 0; i < cards.length; i++) {
-        if (cards[i]!.getBoundingClientRect().top <= anchorY) currentIdx = i;
-      }
+      const cards = el.firstElementChild?.children;
+      if (!cards?.length) return;
+      const currentIdx = turnAtLine(cards, anchorY);
       const nextIdx = e.key === "ArrowUp"
         ? Math.max(0, currentIdx - 1)
         : Math.min(cards.length - 1, currentIdx + 1);
-      const nextId = cards[nextIdx]?.dataset.turnId;
+      const nextId = cards[nextIdx]?.getAttribute("data-turn-id");
       if (nextId) {
         e.preventDefault();
         void jumpToTurn(nextId);
@@ -465,7 +474,7 @@ export const TurnList = memo(function TurnList({
       ) : null}
       <div
         ref={scrollRef}
-        class={`feed-scroll ${turns.length ? "" : "is-empty"}`}
+        class={`feed-scroll${!turns.length ? " is-empty" : showJumpBtn ? " has-more-below" : ""}`}
         onScroll={checkNearBottom}
         onWheel={(e) => {
           if (e.deltaY < 0) {
@@ -520,6 +529,7 @@ export const TurnList = memo(function TurnList({
                 preserveTracePosition={preserveTracePosition}
                 onOpenTurnDiff={onOpenTurnDiff}
                 onReviewTurn={onReviewTurn}
+                onRepair={onRepair}
                 onTurnFilesReverted={onTurnFilesReverted}
                 onInspectSubagent={onInspectSubagent}
                 onCancelSubagent={onCancelSubagent}
@@ -536,8 +546,6 @@ export const TurnList = memo(function TurnList({
           )}
         </div>
       </div>
-
-      {turns.length > 0 ? <div class="feed-fade-band" aria-hidden="true" /> : null}
 
       {showJumpBtn ? (
         <button type="button" class="scroll-latest-btn" onClick={scrollToLatest}>{uiText("↓ 回到最新")}</button>

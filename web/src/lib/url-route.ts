@@ -35,8 +35,8 @@ const SETTINGS_PANEL_ALIASES: Record<string, ConfigPanelId> = {
 
 export function normalizeSettingsPanelSegment(raw: string | null | undefined): ConfigPanelId {
   const clean = (raw || "").trim().toLowerCase();
-  if (!clean) return "appearance";
-  if (clean in SETTINGS_PANEL_ALIASES) return SETTINGS_PANEL_ALIASES[clean]!;
+  if (!clean) return "general";
+  if (Object.hasOwn(SETTINGS_PANEL_ALIASES, clean)) return SETTINGS_PANEL_ALIASES[clean]!;
   if (VALID_CONFIG_PANELS.has(clean as ConfigPanelId)) return clean as ConfigPanelId;
   return "appearance";
 }
@@ -175,7 +175,7 @@ export function serializeStudioRoute(route: StudioRoute): string {
 
   if (route.view === "config") {
     params.set("view", "config");
-    const panel = route.panel && VALID_CONFIG_PANELS.has(route.panel) ? route.panel : "appearance";
+    const panel = normalizeSettingsPanelSegment(route.panel);
     params.set("panel", panel);
     if (route.scope === "project") params.set("scope", "project");
     if (route.editorMode === "json") params.set("mode", "json");
@@ -219,7 +219,7 @@ export function serializeStudioLocation(route: StudioRoute): string {
     return "/automations?" + params.toString();
   }
   if (route.view === "config") {
-    const panel = route.panel && VALID_CONFIG_PANELS.has(route.panel) ? route.panel : "appearance";
+    const panel = normalizeSettingsPanelSegment(route.panel);
     const params = new URLSearchParams();
     if (route.projectId) params.set("project", route.projectId);
     if (route.scope === "project") params.set("scope", "project");

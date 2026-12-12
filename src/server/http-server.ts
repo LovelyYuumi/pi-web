@@ -1,7 +1,11 @@
+import { currentCheckBase } from "../../extensions/turn-file-tracker.mjs";
+import { reviewRequest } from "../shared/local-review.js";
+import { runLocalReview } from "./local-review.js";
 import { searchSessionText } from "../pi/session-search.js";
 import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { access, constants, stat } from "node:fs/promises";
 import { gzipSync } from "node:zlib";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, dirname, extname, join, normalize, resolve } from "node:path";
@@ -28,7 +32,8 @@ import { ProviderAuthManager } from "../pi/provider-auth.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
 import { canInstallManagedPi, exposeManagedPiOnPath, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
-import { LocalUsageAnalyticsScanner, normalizeUsageRange } from "../pi/usage-analytics.js";
+import { UsageQueries } from "../pi/usage-queries.js";
+import { normalizeUsageRange } from "../pi/usage-analytics.js";
 import {
   disconnectMagpieFromPi,
   inspectMagpieStatus,
@@ -163,6 +168,7 @@ export interface HttpServerOptions {
   runtimes: RuntimeManager;
   providerAuth?: ProviderAuthManager;
   providerQuota?: ProviderQuotaManager;
+  usageQueries?: UsageQueries;
   terminals?: TerminalManager;
   webDistDir?: string;
   onRequestStop: (opts?: { restarting?: boolean; revokeSessions?: boolean }) => Promise<void>;
@@ -232,6 +238,7 @@ export class PiWebHttpServer {
   private readonly fileIndex: WorkspaceFileIndex;
   private readonly automations: AutomationScheduler;
   private pendingMutations = 0;
+  private reviewRunning = false;
   private restartPending = false;
   private shuttingDown = false;
 
@@ -251,7 +258,7 @@ export class PiWebHttpServer {
   >();
   private readonly startupBuildId: string;
   private readonly studioUpdate: StudioUpdate;
-  private readonly usageAnalytics: LocalUsageAnalyticsScanner;
+  private readonly usageAnalytics: UsageQueries;
   private readonly staticAssetCache = new Map<
     string,
     { mtimeMs: number; size: number; raw: Buffer; gzip?: Buffer }
@@ -281,16 +288,18 @@ export class PiWebHttpServer {
         piBin: options.piBin,
         agentDirOverride: options.runtimes.options.agentDirOverride
       });
+    this.usageAnalytics = options.usageQueries ?? new UsageQueries(options.runtimes.options.agentDirOverride);
     this.providerQuota =
       options.providerQuota ??
       new ProviderQuotaManager({
+        scanLocalUsage: () => this.usageAnalytics.local(),
         piBin: options.piBin,
         agentDirOverride: options.runtimes.options.agentDirOverride,
         stateDir: options.stateDir,
         offline: options.runtimes.options.offline,
         providerAuth: this.providerAuth
       });
-    this.usageAnalytics = new LocalUsageAnalyticsScanner(options.runtimes.options.agentDirOverride);
+
     this.agents = new ThirdPartyAgentManager({
       piBin: options.piBin,
       agentDirOverride: options.runtimes.options.agentDirOverride,
@@ -319,6 +328,7 @@ export class PiWebHttpServer {
       refreshRuntimes: () => options.runtimes.refreshAfterAuthOrModelsChange()
     });
     this.memories = new MemoryManager({
+      execution: options.runtimes.execution,
       stateDir: options.stateDir || join(resolveAgentDir(options.runtimes.options.agentDirOverride), ".pi-studio-state"),
       piBin: options.piBin,
       agentDirOverride: options.runtimes.options.agentDirOverride,
@@ -387,13 +397,26 @@ export class PiWebHttpServer {
     this.memories.startBackgroundScheduler();
   }
 
+  private invalidateProviderQuota(): void {
+    this.providerQuota.invalidateCache();
+    this.options.runtimes.execution.observeQuotas();
+  }
+
+  private async readProviderQuota(models: Parameters<ProviderQuotaManager["getQuotas"]>[0], force: boolean) {
+    const quotas = await this.providerQuota.getQuotas(models, force);
+    // A custom endpoint can reuse a built-in provider ID without sharing its subscription.
+    const custom = new Set(readCustomProvidersSafe(this.options.runtimes.options.agentDirOverride).map(p => p.providerId));
+    this.options.runtimes.execution.observeQuotas({ ...quotas, live: quotas.live.filter(q => !custom.has(q.providerId)) });
+    return quotas;
+  }
+
   startQuotaHistorySampler(): void {
     if (this.options.offline) return;
     if (this.quotaSampleStartupTimer || this.quotaSampleInterval) return;
     const sampleOnce = () => {
       void this.options.runtimes
         .getAvailableModelsSnapshot({ forceRefresh: false })
-        .then((models) => this.providerQuota.getQuotas(models, false))
+        .then((models) => this.readProviderQuota(models, false))
         .catch(() => {
           // Background quota sampling is strictly best-effort.
         });
@@ -449,6 +472,7 @@ export class PiWebHttpServer {
     this.unsubscribeProjectFolders();
     this.configWatcher.close();
     this.fileIndex.dispose();
+    this.usageAnalytics.close();
     await this.automations.stop();
     this.agents.cancel();
     this.webTools.cancel();
@@ -794,6 +818,22 @@ export class PiWebHttpServer {
     const authResult = this.authenticateBrowser(req, method);
     if ("error" in authResult) {
       sendJson(res, authResult.status, { error: authResult.error });
+      return;
+    }
+
+    if (path === "/api/service/project-access" && method === "GET") {
+      const cwd = this.options.runtimes.getProject(url.searchParams.get("projectId") ?? "")?.project.cwd;
+      if (!cwd) { sendJson(res, 404, { error: "找不到项目。" }); return; }
+      try {
+        if (!(await stat(cwd)).isDirectory()) { sendJson(res, 200, { result: "missing" }); return; }
+        await access(cwd, constants.R_OK | constants.W_OK | constants.X_OK);
+        sendJson(res, 200, { result: "accessible" });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const result = code === "ENOENT" || code === "ENOTDIR" ? "missing"
+          : code === "EACCES" || code === "EPERM" || code === "EROFS" ? "restricted" : "unknown";
+        sendJson(res, 200, { result });
+      }
       return;
     }
 
@@ -1334,7 +1374,7 @@ export class PiWebHttpServer {
         this.configWatcher.markInternalWrite("settings");
         await this.agents.uninstallLegacyAntigravity();
         this.getProviderAuth().invalidateCache();
-        this.providerQuota.invalidateCache();
+        this.invalidateProviderQuota();
         this.images.invalidateCache();
         const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
         this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1363,7 +1403,7 @@ export class PiWebHttpServer {
           this.configWatcher.markInternalWrite("settings");
           const agents = await this.agents.uninstall(id);
           this.getProviderAuth().invalidateCache();
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1497,6 +1537,23 @@ export class PiWebHttpServer {
       return;
     }
 
+    if (path === "/api/workbench/local-review" && method === "POST") {
+      const target = reviewRequest(await readJsonBody(req),this.boundPort);
+      if (!target) { sendJson(res,400,{error:"请选择本地站点和窗口宽度。"}); return; }
+      if (this.reviewRunning) { sendJson(res,409,{error:"已有本地验收正在运行。"}); return; }
+      this.reviewRunning = true;
+      const abort = new AbortController();
+      res.once("close",() => abort.abort());
+      const signal = AbortSignal.any([abort.signal,AbortSignal.timeout(45000)]);
+      try {
+        const results = await runLocalReview(target.origin,target.widths,signal);
+        if (!res.destroyed) sendJson(res,200,{results});
+      } catch {
+        if (!res.destroyed) sendJson(res,503,{error:signal.aborted ? "本地验收超时，请减少窗口数量后重试。" : "无法启动隔离浏览器，请检查本机的 Chrome 或 Edge。"});
+      } finally { this.reviewRunning = false; }
+      return;
+    }
+
     if (path === "/api/workbench/page-preview" && method === "POST") {
       if (this.options.runtimes.options.offline) {
         sendJson(res, 200, { status: "offline" });
@@ -1542,14 +1599,14 @@ export class PiWebHttpServer {
     if (path === "/api/providers/quotas" && method === "GET") {
       const force = url.searchParams.get("refresh") === "1";
       const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: force });
-      const quotas = await this.providerQuota.getQuotas(availableModels, force);
+      const quotas = await this.readProviderQuota(availableModels, force);
       sendJson(res, 200, quotas);
       return;
     }
 
     if (path === "/api/usage/analytics" && method === "GET") {
       const range = normalizeUsageRange(url.searchParams.get("range"));
-      const data = this.usageAnalytics.query(range);
+      const data = await this.usageAnalytics.query(range);
       sendJson(res, 200, data);
       return;
     }
@@ -1561,7 +1618,7 @@ export class PiWebHttpServer {
       if (!this.options.offline && (force || !this.providerQuota.hasQuotaHistory())) {
         try {
           const availableModels = await this.options.runtimes.getAvailableModelsSnapshot({ forceRefresh: force });
-          await this.providerQuota.getQuotas(availableModels, force);
+          await this.readProviderQuota(availableModels, force);
         } catch {
           // Fall back to whatever history already exists locally.
         }
@@ -1688,7 +1745,7 @@ export class PiWebHttpServer {
         this.configWatcher.markInternalWrite("settings");
         const result = await syncMagpieToPi(agentDir, gatewayUrl, modelIds, addToEnabledModels);
         this.getProviderAuth().invalidateCache();
-        this.providerQuota.invalidateCache();
+        this.invalidateProviderQuota();
         this.images.invalidateCache();
         const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
         this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1712,7 +1769,7 @@ export class PiWebHttpServer {
         this.configWatcher.markInternalWrite("settings");
         disconnectMagpieFromPi(agentDir);
         this.getProviderAuth().invalidateCache();
-        this.providerQuota.invalidateCache();
+        this.invalidateProviderQuota();
         this.images.invalidateCache();
         const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
         this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1759,7 +1816,7 @@ export class PiWebHttpServer {
           this.configWatcher.markInternalWrite("settings");
           const result = await uninstallMagpieFromHost(agentDir, gatewayUrl);
           this.getProviderAuth().invalidateCache();
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1807,7 +1864,7 @@ export class PiWebHttpServer {
           this.configWatcher.markInternalWrite("models");
           const customProviders = upsertCustomProvider(providerId, input, agentDir);
           this.getProviderAuth().invalidateCache();
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1822,7 +1879,7 @@ export class PiWebHttpServer {
           this.configWatcher.markInternalWrite("models");
           const customProviders = deleteCustomProvider(providerId, agentDir);
           this.getProviderAuth().invalidateCache();
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "models", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1878,7 +1935,7 @@ export class PiWebHttpServer {
         try {
           this.configWatcher.markInternalWrite("auth");
           const result = await mgr.saveProviderApiKey(providerId, apiKey);
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1895,7 +1952,7 @@ export class PiWebHttpServer {
           const loopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
           const flow = mgr.startAccountLoginFlow(providerId, async () => {
             this.configWatcher.markInternalWrite("auth");
-            this.providerQuota.invalidateCache();
+            this.invalidateProviderQuota();
             this.images.invalidateCache();
             const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
             this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1911,7 +1968,7 @@ export class PiWebHttpServer {
         try {
           this.configWatcher.markInternalWrite("auth");
           const result = await mgr.logoutProvider(providerId);
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
           this.broadcastConfigUpdated("global", "auth", "ui", reloadStats.reloaded, reloadStats.deferred);
@@ -1949,7 +2006,10 @@ export class PiWebHttpServer {
         return;
       }
       const sessionsByProject: Record<string, HistoricalSessionMeta[]> = {};
-      for (const p of standalone ? [...projects, standalone] : projects) {
+      const first = url.searchParams.get("firstProject");
+      const scopes = standalone ? [...projects, standalone] : projects;
+      const initial = scopes.find(p => p.projectId === first) ?? scopes[0];
+      for (const p of first && initial ? [initial] : scopes) {
         try {
           sessionsByProject[p.projectId] = this.options.runtimes.listSessionsForProject(p.projectId);
         } catch {
@@ -2412,7 +2472,7 @@ export class PiWebHttpServer {
         const updated = writeExternalFile(targetPath, content, { expectedMtimeMs, expectedSize, force });
         const agentDir = resolveAgentDir(this.options.runtimes.options.agentDirOverride);
         if (updated.absPath && isPathInsideDir(agentDir, updated.absPath)) {
-          this.providerQuota.invalidateCache();
+          this.invalidateProviderQuota();
           this.getProviderAuth().invalidateCache();
           this.images.invalidateCache();
           const reloadStats = await this.options.runtimes.refreshAfterAuthOrModelsChange();
@@ -2896,6 +2956,11 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "check-version" && method === "GET") {
+        sendJson(res,200,{base:await currentCheckBase(runtime.cwd)});
+        return;
+      }
+
       if (action === "snapshot" && method === "GET") {
         await runtime.attachViewer(false).catch(() => {});
         sendJson(res, 200, { snapshot: runtime.getSnapshot() });
@@ -3158,12 +3223,34 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "execution" && method === "GET") {
+        sendJson(res, 200, runtime.executionView());
+        return;
+      }
+      if (action === "execution" && method === "PUT") {
+        const input = await readJsonBody(req);
+        runtime.configureExecution(input as unknown as import("../shared/execution.js").ExecutionView);
+        this.options.runtimes.publishExecutionSettings();
+        sendJson(res, 200, runtime.executionView());
+        return;
+      }
+
       if (action === "model" && method === "POST") {
         const body = await readJsonBody(req);
         const provider = typeof body.provider === "string" ? body.provider : "";
         const modelId = typeof body.modelId === "string" ? body.modelId : "";
-        const model = await runtime.setModel(provider, modelId);
+        const model = await runtime.setModel(provider, modelId, true);
         sendJson(res, 200, { model });
+        return;
+      }
+
+      if (action === "codex-fast" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.enabled !== "boolean" || typeof body.modelId !== "string") {
+          sendJson(res, 400, { error: "Invalid Codex Fast setting" });
+          return;
+        }
+        sendJson(res, 200, { codexFast: runtime.setCodexFast(body.modelId, body.enabled) });
         return;
       }
 
@@ -3239,6 +3326,7 @@ export class PiWebHttpServer {
             signal: ac.signal,
             complete: (opts) =>
               runStatelessPiPrompt({
+                execution: this.options.runtimes.execution,
                 piBin: this.options.runtimes.options.piBin,
                 agentDir: this.options.runtimes.options.agentDirOverride,
                 ...opts
@@ -3275,6 +3363,7 @@ export class PiWebHttpServer {
               ? undefined
               : (opts) =>
                   runStatelessPiPrompt({
+                execution: this.options.runtimes.execution,
                     piBin: this.options.runtimes.options.piBin,
                     agentDir: this.options.runtimes.options.agentDirOverride,
                     ...opts
@@ -3315,6 +3404,7 @@ export class PiWebHttpServer {
               ? undefined
               : (opts) =>
                   runStatelessPiPrompt({
+                execution: this.options.runtimes.execution,
                     piBin: this.options.runtimes.options.piBin,
                     agentDir: this.options.runtimes.options.agentDirOverride,
                     ...opts
@@ -3902,7 +3992,7 @@ export class PiWebHttpServer {
     const { scope, resource } = event;
     if (resource === "models" || resource === "auth" || resource === "settings" || resource === "packages") {
       this.getProviderAuth().invalidateCache();
-      this.providerQuota.invalidateCache();
+      this.invalidateProviderQuota();
       this.images.invalidateCache();
     }
     let reloaded = 0;

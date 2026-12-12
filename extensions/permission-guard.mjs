@@ -617,7 +617,11 @@ export default function (pi) {
         effectiveReadOnly,
         baseActiveTools: standardBaselineTools
       });
-      pi.setActiveTools(nextTools);
+      // Reapplying an identical ordered list rebuilds the prompt on every turn.
+      const current = readActiveTools();
+      if (!current || current.length !== nextTools.length || current.some((name,i) => name !== nextTools[i])) {
+        pi.setActiveTools(nextTools);
+      }
       lastReadOnlyTools = effectiveReadOnly ? readActiveTools() : null;
     }
     publishStatus(ctx);

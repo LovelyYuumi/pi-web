@@ -8,6 +8,7 @@ import { computerControlsStatus } from "../../src/pi/computer-controls.js";
 import { managedWebTools } from "../../extensions/qoder/web-tools.mjs";
 import { startPiWebServer } from "../../src/daemon.js";
 import { resolvePiInvocation } from "../../src/platform/pi-spawn.js";
+import { SessionRuntime } from "../../src/server/session-runtime.js";
 import { PiRpcProcess } from "../../src/pi/rpc-process.js";
 import { startMockOpenAiServer } from "../fixtures/mock-openai.mjs";
 
@@ -344,6 +345,66 @@ it("connects Qoder through real Pi, forwards web tools, and preserves an image r
   trace("body done");
 }, 70_000);
 
+it("requests Codex priority on the wire only for an opted-in subscription session", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-fast-test-"));
+  const agentDir = path.join(root, "agent");
+  fs.mkdirSync(path.join(agentDir, "extensions"), {recursive:true});
+  cleanups.push(() => fs.promises.rm(root, {recursive:true,force:true,maxRetries:4}));
+  vi.stubEnv("CODEX_HOME", root);
+  cleanups.push(() => vi.unstubAllEnvs());
+  const claims = Buffer.from(JSON.stringify({"https://api.openai.com/auth":{chatgpt_account_id:"fixture"}})).toString("base64url");
+  fs.writeFileSync(path.join(agentDir,"auth.json"), JSON.stringify({
+    "openai-codex":{ type:"oauth", access:"mock." + claims + ".mock", refresh:"fixture", expires:4102444800000 }
+  }));
+  fs.writeFileSync(path.join(agentDir,"settings.json"), JSON.stringify({
+    defaultProvider:"openai-codex", defaultModel:"gpt-6.2-sol", transport:"sse", retry:{enabled:false}
+  }));
+  // Intercept the serialized request inside this isolated Pi child, before any network access.
+  fs.writeFileSync(path.join(agentDir,"extensions","offline-capture.js"), `
+    import { appendFileSync } from "node:fs";
+    import * as zlib from "node:zlib";
+    export default function capture(pi) {
+      appendFileSync("installed", "ok");
+      globalThis.WebSocket = class { constructor() { throw new Error("offline"); } };
+      globalThis.fetch = async (_, init) => {
+        const data = init?.body;
+        if (data) {
+          const encoding = new Headers(init.headers).get("content-encoding");
+          const bytes = encoding === "zstd" ? (globalThis.Bun ?? zlib).zstdDecompressSync(data) : data;
+          const body = JSON.parse(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes));
+          if (body.model) appendFileSync("wire.jsonl", JSON.stringify([body.model, body.service_tier ?? null]) + "\\n");
+        }
+        return new Response('{"error":{"message":"offline fixture"}}',{status:400,headers:{"content-type":"application/json"}});
+      };
+    }
+  `);
+  const create = async (sessionKey: string) => {
+    const rt = new SessionRuntime({sessionKey, projectId:"p", projectName:"test", cwd:root, agentDir,
+      sessionDir:path.join(root,sessionKey), piBin:"pi", offline:true});
+    cleanups.push(() => rt.shutdown());
+    await rt.ensureStarted();
+    return rt;
+  };
+  const first = await create("first");
+  expect(fs.existsSync(path.join(root,"installed"))).toBe(true);
+  const second = await create("second");
+  const id = "gpt-6.2-sol";
+  expect(first.getSnapshot().codexFast).toBe(false);
+  expect(() => first.setCodexFast("wrong-model",true)).toThrow();
+  expect(first.setCodexFast(id,true)).toBe(true);
+  expect(second.getSnapshot().codexFast).toBe(false);
+  for (const [index, rt] of [first, second, first].entries()) {
+    if (index === 2) first.setCodexFast(id,false);
+    const pending = rt.sendPrompt({message:"offline test"});
+    expect(() => rt.setCodexFast(id,false)).toThrow();
+    await pending;
+    await vi.waitFor(() => expect(rt.isBusy).toBe(false), {timeout:6000});
+    expect(rt.getSnapshot().turns.at(-1)?.errorMessage).toContain("offline fixture");
+  }
+  const wire = fs.readFileSync(path.join(root, "wire.jsonl"), "utf8").trim().split("\n").map(s => JSON.parse(s));
+  expect(wire).toEqual([[id,"priority"],[id,null],[id,null]]);
+}, 30000);
+
 describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
   it("runs tool-call turn through real pi --mode rpc and resumes a CLI-created session without touching ~/.pi/agent", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-pi-"));
@@ -458,8 +519,14 @@ describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
     expect(rt.getSnapshot().turns).toHaveLength(1);
     expect(rt.getSnapshot().turns[0]!.userMessage.text).toBe("First CLI turn");
 
-    // 3. Continue conversation with a real tool call (`read` on hello.txt)
-    await rt.sendPrompt({ message: "Please USE_READ_TOOL on hello.txt", clientRequestId: "real-tool-1" });
+    // Confirm only once for an unknown price, even though the tool requires two completions.
+    rt.configureExecution({ ...rt.executionView()!, pool: ["local-mock/mock-gpt"] });
+    const before = mockProvider.requests.length;
+    const submit = rt.sendPrompt({ message: "Please USE_READ_TOOL on hello.txt", clientRequestId: "real-tool-1" });
+    await vi.waitFor(() => expect(rt.getSnapshot().pendingDialogs).toHaveLength(1));
+    expect(mockProvider.requests).toHaveLength(before);
+    rt.respondExtensionDialog(rt.getSnapshot().pendingDialogs[0]!.id, { confirmed: true });
+    await submit;
     await new Promise<void>((resolve, reject) => {
       const deadline = Date.now() + 15_000;
       const iv = setInterval(() => {
@@ -476,6 +543,8 @@ describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
 
     const finalSnap = rt.getSnapshot();
     expect(finalSnap.turns).toHaveLength(2);
+    expect(finalSnap.turns[1]!.taskUsage?.calls).toBe(2);
+    expect(mockProvider.requests).toHaveLength(before + 2);
     expect(finalSnap.turns[1]!.toolCalls.length).toBeGreaterThanOrEqual(1);
     expect(finalSnap.turns[1]!.assistantText).toContain("HELLO_FROM_REAL_PI_WORKSPACE");
 

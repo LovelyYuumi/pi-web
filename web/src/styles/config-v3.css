@@ -220,6 +220,17 @@
   .cfg-page-save-slot { flex-basis: 100%; }
   .cfg-save-actions { gap: var(--space-1-5); }
 }
+/* Keep the global scope fully readable and truncate only long project names. */
+.cfg-scope-slot, .cfg-scope-segmented { min-inline-size: 0; max-inline-size: 100%; }
+.cfg-scope-slot { flex-wrap: wrap; }
+.cfg-scope-seg-btn:first-child, .cfg-scope-seg-btn svg { flex: none; }
+.cfg-scope-seg-btn:last-child { min-inline-size: 0; }
+@container cfg-main (max-width: 420px) {
+  .cfg-header { padding-block: 10px 4px; }
+  .cfg-header-inner, .cfg-scope-slot { gap: 7px; }
+  .cfg-scope-seg-btn { padding-inline: 7px; }
+  .cfg-header-title { font-size: var(--text-lg); overflow-wrap: anywhere; }
+}
 /* ScopeBar & mode toggles -> v3 Segmented */
 .cfg-scope-seg,
 .cfg-mode-toggle,

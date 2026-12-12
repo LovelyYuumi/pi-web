@@ -129,7 +129,7 @@ function safeMtimeKey(p) {
   try {
     const st = lstatSync(p);
     if (st.isSymbolicLink()) return "sym";
-    return `${Math.round(st.mtimeMs)}:${st.size}`;
+    return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
   } catch {
     return "0";
   }
@@ -139,12 +139,22 @@ function safeMtimeKey(p) {
  * Builds the read-path memory directive + bounded MEMORY_SUMMARY + recent notes block.
  * Cached by file mtime/size so repeated turns skip redundant synchronous file reads.
  */
-export function buildMemoryDirective(memoryDir) {
+export function buildMemoryDirective(memoryDir, cwd) {
   if (!memoryDir) return "";
   const cfgPath = join(memoryDir, "config.json");
   const summaryPath = join(memoryDir, "memory_summary.md");
   const notesDir = join(memoryDir, "notes");
-  const cacheKey = `${memoryDir}|${safeMtimeKey(cfgPath)}|${safeMtimeKey(summaryPath)}|${safeMtimeKey(notesDir)}`;
+  // Editing an existing note does not necessarily change its directory mtime.
+  let files = [];
+  try {
+    const st = lstatSync(notesDir);
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      files = readdirSync(notesDir).filter(f => f.endsWith(".md")).sort().reverse().slice(0, 6);
+    }
+  } catch { /* No notes yet. */ }
+  const indexPath = join(memoryDir, "index.json");
+  const cacheKey = JSON.stringify([memoryDir, cwd, safeMtimeKey(indexPath), safeMtimeKey(cfgPath), safeMtimeKey(summaryPath),
+    files.map(name => [name, safeMtimeKey(join(notesDir, name))])]);
   if (cacheKey === cachedDirectiveKey) return cachedDirectiveValue;
 
   if (!isMemoryUseEnabled(memoryDir)) {
@@ -163,14 +173,29 @@ export function buildMemoryDirective(memoryDir) {
     }
   }
 
+  // Keep explicit user preferences, but only preload indexed project evidence from this cwd.
+  // The full archive is still searchable when the user asks about another project.
+  const catalog = /^## What's in Memory\s*$/im.exec(summary);
+  if (catalog && cwd) {
+    const body = summary.slice(catalog.index + catalog[0].length);
+    summary = summary.slice(0, catalog.index).trimEnd();
+    try {
+      if (lstatSync(indexPath).isFile()) {
+        const { records } = JSON.parse(readFileSync(indexPath, "utf8"));
+        const local = new Set(Object.values(records).filter(r => r?.cwd && resolve(r.cwd) === resolve(cwd)
+          && r.status === "succeeded" && r.summaryFile).map(r => r.summaryFile));
+        const pointers = body.split(/\r?\n/).filter(line => {
+          const path = line.match(/rollout_summaries\/[\w.-]+\.md\b/)?.[0];
+          return path && local.has(path);
+        });
+        if (pointers.length) summary += "\n\n## What's in Memory\n" + pointers.join("\n");
+      }
+    } catch { /* An incomplete index should not mix unrelated projects. */ }
+  }
+
   const recentNotes = [];
   if (existsSync(notesDir)) {
     try {
-      const files = readdirSync(notesDir)
-        .filter((f) => f.endsWith(".md"))
-        .sort()
-        .reverse()
-        .slice(0, 6);
       let usedBytes = 0;
       for (const name of files) {
         const full = join(notesDir, name);
@@ -180,7 +205,7 @@ export function buildMemoryDirective(memoryDir) {
         if (!text) continue;
         const entry = `- [${name}] ${text.replace(/\s+/g, " ")}`;
         const bytes = Buffer.byteLength(entry, "utf8");
-        if (usedBytes + bytes > MAX_RECENT_NOTES_INJECT_BYTES) break;
+        if (usedBytes + bytes > MAX_RECENT_NOTES_INJECT_BYTES) continue;
         recentNotes.push(entry);
         usedBytes += bytes;
       }
@@ -267,10 +292,10 @@ function searchFiles(memoryDir, query, maxResults = 12) {
 export default function (pi) {
   const getMemoryDir = () => (process.env.PI_STUDIO_MEMORY_DIR || "").trim();
 
-  pi.on("before_agent_start", (event) => {
+  pi.on("before_agent_start", (event, ctx) => {
     const memoryDir = getMemoryDir();
     if (!memoryDir) return undefined;
-    const directive = buildMemoryDirective(memoryDir);
+    const directive = buildMemoryDirective(memoryDir, ctx?.cwd);
     if (!directive) return undefined;
     const current = typeof event?.systemPrompt === "string" ? event.systemPrompt : "";
     return {

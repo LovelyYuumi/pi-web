@@ -289,6 +289,25 @@ describe("permission-guard & provider capabilities", () => {
     ).toEqual(["read", "grep"]);
   });
 
+  it("keeps a stable ordered loadout, but repairs drift while read-only", async () => {
+    vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE","standard");
+    vi.stubEnv("PI_STUDIO_DRAFT_PERMISSION_MODE",undefined);
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY",undefined);
+    const h = createPermissionHarness([],{activeTools:["write","read"]});
+    await h.emit("session_start",{});
+    await h.emit("before_agent_start",{});
+    expect(h.setActiveTools).not.toHaveBeenCalled();
+    await h.runCommand(PERMISSION_COMMAND,"read-only");
+    const safe = h.getActiveTools();
+    expect(safe).not.toContain("write");
+    h.pi.setActiveTools([...safe,"write"]);
+    await h.emit("before_agent_start",{});
+    expect(h.getActiveTools()).toEqual(safe);
+    h.setActiveTools.mockClear();
+    await h.emit("before_agent_start",{});
+    expect(h.setActiveTools).not.toHaveBeenCalled();
+  });
+
   it.each(["inherited", "draft", "persisted"])("restores the exact active loadout after %s read-only startup", async (source) => {
     vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY", undefined);
     vi.stubEnv("PI_STUDIO_AGENT_DIR", source === "draft" ? os.tmpdir() : undefined);

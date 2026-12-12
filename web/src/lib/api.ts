@@ -216,11 +216,12 @@ export async function exchangeAuthCode(code: string, signal?: AbortSignal): Prom
   return res;
 }
 
-export function fetchProjects(options?: { includeSessions?: boolean }): Promise<{
+export function fetchProjects(options?: { includeSessions?: boolean; firstProject?: string }): Promise<{
   projects: RegisteredProject[];
   standalone?: RegisteredProject;
   sessionsByProject?: Record<string, HistoricalSessionMeta[]>;
 }> {
+  if (options?.firstProject) return apiFetch("/api/projects?firstProject=" + encodeURIComponent(options.firstProject));
   return apiFetch(options?.includeSessions === false ? "/api/projects?includeSessions=0" : "/api/projects");
 }
 

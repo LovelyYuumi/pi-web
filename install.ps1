@@ -26,6 +26,26 @@ foreach ($Tool in 'node', 'npm') {
     }
 }
 
+# Prefer the native shim over npm.ps1 on machines with restricted script execution.
+$NpmCommand = (Get-Command npm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1)
+if (-not $NpmCommand) { Fail "Cannot find npm.cmd or npm.exe on PATH. Repair the Node.js installation and try again." }
+$NpmCommand = $NpmCommand.Source
+function Test-InstallDirectory([string]$Folder) {
+    if (-not $Folder -or -not [IO.Path]::IsPathRooted($Folder)) { return $false }
+    try {
+        $Parent = [IO.DirectoryInfo]::new($Folder)
+        while ($Parent -and -not $Parent.Exists) {
+            if ([IO.File]::Exists($Parent.FullName)) { return $false }
+            $Parent = $Parent.Parent
+        }
+        if (-not $Parent) { return $false }
+        $Probe = Join-Path $Parent.FullName (".pi-write-" + [Guid]::NewGuid().ToString("N"))
+        [IO.Directory]::CreateDirectory($Probe) | Out-Null
+        [IO.Directory]::Delete($Probe)
+        return $true
+    } catch { return $false }
+}
+
 $NodeVersion = (& node -p 'process.versions.node').Trim()
 $NodeOk = (& node -e "const [a,b]=process.versions.node.split('.').map(Number);process.stdout.write(a>20||(a===20&&b>=11)?'1':'0')").Trim()
 if ($NodeOk -ne '1') { Fail "Node.js v$NodeVersion detected, but Pi Studio requires Node.js >= 20.11.0." }
@@ -34,7 +54,25 @@ Info "Node.js v$NodeVersion detected."
 $TmpDir = Join-Path ([IO.Path]::GetTempPath()) ("pi-studio-install-" + [Guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $TmpDir | Out-Null
 
+$OriginalNpmPrefix = $env:npm_config_prefix
+$OriginalNpmCache = $env:npm_config_cache
+$UserInstall = $null
 try {
+    $NpmCache = (& $NpmCommand config get cache | Select-Object -Last 1)
+    if ($NpmCache -and -not (Test-InstallDirectory (Join-Path $NpmCache '_cacache'))) {
+        $env:npm_config_cache = Join-Path $TmpDir 'npm-cache'
+        Warn 'Using a private temporary cache because the npm cache is not writable.'
+    }
+    $GlobalRoot = (& $NpmCommand root -g | Select-Object -Last 1)
+    $GlobalBin = (& $NpmCommand prefix -g | Select-Object -Last 1)
+    if (-not (Test-InstallDirectory $GlobalRoot) -or -not (Test-InstallDirectory $GlobalBin)) {
+        $UserInstall = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Pi Studio\npm' } else { Join-Path $HOME '.pi\studio\npm' }
+        if (-not (Test-InstallDirectory (Join-Path $UserInstall 'node_modules'))) {
+            Fail "Cannot write to the global npm directory or $UserInstall. Check your user folder permissions."
+        }
+        $env:npm_config_prefix = $UserInstall
+        Warn "The global npm directory is not writable. Installing under $UserInstall for this user."
+    }
     $TarballPath = ''
     if (-not $ForceSource -and ($ReleaseTag -or $Ref -eq 'main')) {
         $ApiUrl = if ($ReleaseTag) { "https://api.github.com/repos/$Repo/releases/tags/$ReleaseTag" } else { "https://api.github.com/repos/$Repo/releases/latest" }
@@ -109,7 +147,7 @@ try {
 
     if ($TarballPath) {
         Info 'Installing Pi Studio globally via npm...'
-        & npm install -g $TarballPath --no-audit --no-fund
+        & $NpmCommand install -g $TarballPath --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { Fail 'npm install failed.' }
     } else {
         $SrcUrl = if ($ReleaseTag) { "https://github.com/$Repo/archive/refs/tags/$ReleaseTag.zip" } else { "https://github.com/$Repo/archive/refs/heads/$Ref.zip" }
@@ -123,20 +161,22 @@ try {
         Push-Location $Root.FullName
         try {
             Info 'Installing build dependencies & compiling...'
-            & npm ci --no-audit --no-fund
+            & $NpmCommand ci --no-audit --no-fund
             if ($LASTEXITCODE -ne 0) { Fail 'npm ci failed.' }
-            & npm run build
+            & $NpmCommand run build
             if ($LASTEXITCODE -ne 0) { Fail 'npm run build failed.' }
-            $PkgFile = (& npm pack --silent | Select-Object -Last 1).Trim()
+            $PkgFile = (& $NpmCommand pack --silent | Select-Object -Last 1).Trim()
             Info "Installing $PkgFile globally via npm..."
-            & npm install -g (Join-Path $Root.FullName $PkgFile) --no-audit --no-fund
+            & $NpmCommand install -g (Join-Path $Root.FullName $PkgFile) --no-audit --no-fund
             if ($LASTEXITCODE -ne 0) { Fail 'npm install failed.' }
         } finally {
             Pop-Location
         }
     }
 
-    $NpmRoot = (& npm root -g).Trim()
+    $NpmRoot = (& $NpmCommand root -g).Trim()
+    $env:npm_config_prefix = $OriginalNpmPrefix
+    $env:npm_config_cache = $OriginalNpmCache
     $PackageDir = Join-Path $NpmRoot 'pi-web'
     $CliEntry = Join-Path $PackageDir 'dist\cli.js'
     $CliName = if ((& node -p "require(process.argv[1]).bin?.piw ? 'piw' : 'pi-web'" (Join-Path $PackageDir 'package.json')).Trim() -eq 'piw') { 'piw' } else { 'pi-web' }
@@ -158,9 +198,12 @@ try {
         }
     }
 
-    if (-not (Get-Command $CliName -ErrorAction SilentlyContinue)) {
+    if ($UserInstall) {
+        Warn "Add the folder $UserInstall to the front of your user PATH to use this installation."
+        $CliName = '& "' + (Join-Path $UserInstall ($CliName + '.cmd')) + '"'
+    } elseif (-not (Get-Command $CliName -ErrorAction SilentlyContinue)) {
         Warn "The '$CliName' command is not on PATH."
-        $NpmPrefix = (& npm prefix -g).Trim()
+        $NpmPrefix = (& $NpmCommand prefix -g).Trim()
         Warn "Add `"$NpmPrefix`" to your PATH and re-open your terminal."
     }
 
@@ -169,5 +212,7 @@ try {
     Write-Host '  cd C:\path\to\your-project'
     Write-Host "  $CliName"
 } finally {
+    $env:npm_config_prefix = $OriginalNpmPrefix
+    $env:npm_config_cache = $OriginalNpmCache
     Remove-Item -LiteralPath $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

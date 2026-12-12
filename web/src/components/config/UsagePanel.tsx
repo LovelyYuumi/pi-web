@@ -47,9 +47,38 @@ function formatLatency(ms?: number): string {
 
 function formatCost(cost: number): string {
   if (!Number.isFinite(cost) || cost <= 0) return "";
+  if (cost < 0.0001) return "<$0.0001";
   if (cost >= 1) return `$${cost.toFixed(2)}`;
   if (cost >= 0.01) return `$${cost.toFixed(3)}`;
   return `$${cost.toFixed(4)}`;
+}
+
+function FollowUpComparison({groups}: {groups: NonNullable<UsageAnalyticsPayload["followUps"]>}) {
+  return <details class="usage-follow-ups">
+    <summary>{uiText("连续调用的缓存命中率")}</summary>
+    <div class="usage-follow-grid">
+      {(["same","switched"] as const).map(key => {
+        const group = groups[key];
+        const rate = group.inputTokens ? group.cacheReadTokens * 100 / group.inputTokens : undefined;
+        return <div class="usage-follow-group" key={key}>
+          <div class="usage-card-head">
+            <strong>{key === "same" ? uiText("沿用模型") : uiText("切换模型后")}</strong>
+            {rate !== undefined && <b>{rate.toFixed(1)}%</b>}
+          </div>
+          {rate === undefined ? <span>{uiText("所选时间内暂无可比较的记录")}</span> : <>
+            <div class="usage-follow-track" aria-hidden="true"><div style={{width:rate+"%"}} /></div>
+            <span>{uiText("{0} 次调用 · 读取缓存 {1} / 总输入 {2}",group.calls,
+              formatCompactTokens(group.cacheReadTokens),formatCompactTokens(group.inputTokens))}</span>
+            {group.timedCalls > 0 && <span>{uiText("平均首字延迟 {0}（{1} 次）",
+              formatLatency(group.totalTtftMs / group.timedCalls),group.timedCalls)}</span>}
+            {group.pricedCalls > 0 && <span>{uiText("平均估算费用 {0}（{1} 次）",
+              formatCost(group.estimatedCost / group.pricedCalls),group.pricedCalls)}</span>}
+          </>}
+        </div>;
+      })}
+    </div>
+    <p>{uiText("仅比较同一分支内间隔不超过 5 分钟、输入记录完整的相邻调用。按后一次的总输入加权，含缓存写入。任务内容和间隔也会影响结果。费用只统计有正额估算的调用，实际扣费以账单为准。")}</p>
+  </details>;
 }
 
 export function UsagePanel({ active = true }: UsagePanelProps) {
@@ -333,10 +362,12 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                   ? summary!.avgTtftMs !== undefined
                     ? uiText("平均首字延迟 {0}", formatLatency(summary!.avgTtftMs))
                     : uiText("基于 {0} 次带计时调用", summary!.timedCalls)
-                  : uiText("来自 Pi 原生会话计时")}
+                  : summary!.totalCost > 0 ? uiText("Pi 记录的估算值，实际扣费以账单为准") : uiText("来自 Pi 原生会话计时")}
               </span>
             </article>
           </div>
+
+          {data?.followUps && <FollowUpComparison groups={data.followUps} />}
 
           {/* Layer 2: Trend Bar Chart + Provider Donut */}
           <div class="usage-charts-grid">

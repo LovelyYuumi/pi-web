@@ -114,7 +114,7 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
       systemPrompt: string;
     };
     expect(startRes.systemPrompt).toContain("Active Objective: Fix lint and tests");
-    expect(startRes.systemPrompt).toContain("Current Round: 1 / 5");
+    expect(startRes.systemPrompt).toContain("Round limit: 5");
 
     // Agent stops without calling goal_complete -> triggers round 2 continuation
     await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
@@ -131,6 +131,61 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     // agent_end after goal_complete must NOT trigger another round
     await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
     expect(h.customMessages).toHaveLength(1);
+  });
+
+  it("keeps the fixed goal prefix stable and pauses three identical failed tool rounds", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 5 Fix tests", h.ctx);
+    const prompts: string[] = [];
+    for (let i=0; i<3; i++) {
+      const e = await h.emit("before_agent_start", {systemPrompt:"BASE"});
+      prompts.push((e as { systemPrompt: string }).systemPrompt);
+      await h.emit("agent_end", {messages:[
+        {role:"toolResult",toolName:"bash",isError:true,content:[{type:"text",text:"missing project"}]},
+        {role:"assistant",stopReason:"stop"}
+      ]});
+    }
+    expect(new Set(prompts).size).toBe(1);
+    expect(h.customMessages).toHaveLength(2);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+  });
+
+  it("pauses after three exact two-round failure cycles and resets on progress or new input", async () => {
+    const h = createHarness();
+    const attempt = async (command:string) => {
+      await h.emit("before_agent_start", {systemPrompt:"BASE"});
+      await h.emit("agent_end", {messages:[
+        ...(command === "input" ? [{role:"user",content:"try again"}] : []),
+        {role:"assistant",content:[{type:"toolCall",name:"bash",arguments:{command}}]},
+        {role:"toolResult",toolName:"bash",isError:command !== "success",content:[{type:"text",text:"tool result"}]},
+        {role:"assistant",stopReason:"stop"}
+      ]});
+    };
+    await h.commands.get("goal")!.handler("--max-rounds 30 Fix tests",h.ctx);
+    for (const change of ["success","input"]) {
+      for (const cmd of ["a","b","a","b","a",change]) await attempt(cmd);
+    }
+    for (const cmd of ["a","b","a","b","a"]) await attempt(cmd);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
+    await attempt("b");
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    await h.commands.get("goal")!.handler("--max-rounds 30 Another goal",h.ctx);
+    await attempt("a");
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
+  });
+
+  it("keeps working when different commands return the same error", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 5 Find tests", h.ctx);
+    for (const command of ["test a", "test b", "test c"]) {
+      await h.emit("before_agent_start", {systemPrompt:"BASE"});
+      await h.emit("agent_end", {messages:[
+        {role:"assistant",content:[{type:"toolCall",name:"bash",arguments:{command}}]},
+        {role:"toolResult",toolName:"bash",isError:true,content:[{type:"text",text:"missing"}]},
+        {role:"assistant",stopReason:"stop"}
+      ]});
+    }
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeTruthy();
   });
 
   it("stops on abort, stops on goal_blocked, enforces maxRounds & 2-error limit, and restores persisted branch state", async () => {

@@ -54,6 +54,7 @@ export interface SafeModelInfo {
   reasoning: boolean;
   thinkingLevels?: ThinkingLevel[];
   supportsPiToolGuard?: boolean;
+  supportsCodexFast?: boolean;
   input: Array<"text" | "image">;
   contextWindow: number;
   maxTokens: number;
@@ -216,7 +217,8 @@ export function sanitizeModelInfo(model: RawPiModel | undefined | null): SafeMod
     input: inputs,
     contextWindow: Number(model.contextWindow || 0),
     maxTokens: Number(model.maxTokens || 0),
-    cost: model.cost
+    cost: model.cost && [model.cost.input, model.cost.output, model.cost.cacheRead, model.cost.cacheWrite]
+      .every(v => typeof v === "number" && Number.isFinite(v) && v >= 0)
       ? {
           input: Number(model.cost.input || 0),
           output: Number(model.cost.output || 0),
@@ -407,6 +409,10 @@ export interface TurnToolCall {
   truncated: boolean;
   isError: boolean;
   durationMs?: number;
+  /** Wall clock time for display. startedAt/completedAt are monotonic process timers. */
+  recordedAt?: number;
+  exitCode?: number;
+  checkBase?: { head: string; dirty: boolean };
   startedAt?: number;
   completedAt?: number;
   position?: TurnActivityPosition;
@@ -422,6 +428,16 @@ export interface TurnStats {
   toolCallCount: number;
   toolErrorCount: number;
   thinkingBlockCount: number;
+}
+
+export interface ContextReuse {
+  bytes: number;
+  repeats: number;
+  readReferences?: number;
+  comparisons: number;
+  systemChanged: boolean;
+  toolsChanged: boolean;
+  modelChanged: boolean;
 }
 
 export interface TurnMetrics {
@@ -575,6 +591,8 @@ export interface SubagentRunSummary {
   currentTool?: string;
   lastTool?: string;
   lastToolTarget?: string;
+  /** First sanitized hint for an edit/write path shared by multiple tasks in this batch. */
+  sharedWriteTarget?: string;
   wrappingUp?: boolean;
   timeoutMinutes?: number;
   toolCount: number;
@@ -616,7 +634,13 @@ export interface Turn {
   completedAt?: number;
   stats: TurnStats;
   metrics?: TurnMetrics;
+  cacheUsage?: import("./execution.js").CacheUsage;
+  contextReuse?: ContextReuse;
+  inputWaitMs?: number;
+  retryWaitMs?: number;
+  retryCount?: number;
   modelsUsed?: TurnModelInfo[];
+  taskUsage?: import("./execution.js").TaskUsage;
 }
 
 export type ExtensionDialogRequest =
@@ -634,6 +658,7 @@ export type ExtensionDialogRequest =
       method: "confirm";
       title: string;
       message: string;
+      executionCost?: { model: string; decision: "unknown" | "budget" | "paid"; estimate?: number };
       timeout?: number;
       createdAt: number;
       acpPermission?: { provider: string };
@@ -897,6 +922,8 @@ export function isSessionLoaded(processState: SessionProcessState, tuiTerminalId
 }
 
 export interface SessionSnapshot {
+  codexFast?: boolean | null;
+  execution?: import("./execution.js").ExecutionView;
   sessionKey: string;
   projectId: string;
   cwd: string;
@@ -942,7 +969,7 @@ export type WsServerMessage =
   | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "codexFast" | "execution" | "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -1627,7 +1654,18 @@ export interface UsageHourlyBucket {
   calls: number;
 }
 
+export interface CacheFollowUps {
+  calls: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  pricedCalls: number;
+  estimatedCost: number;
+  timedCalls: number;
+  totalTtftMs: number;
+}
+
 export interface UsageAnalyticsPayload {
+  followUps?: { same: CacheFollowUps; switched: CacheFollowUps };
   range: UsageAnalyticsRange;
   granularity: "hour" | "day";
   generatedAt: number;
@@ -1686,6 +1724,7 @@ export interface TerminalSessionInfo {
 export type WsTerminalServerMessage =
   | { type: "terminal_init"; terminal: TerminalSessionInfo; replayBase64: string }
   | { type: "terminal_data"; terminalId: string; dataBase64: string }
+  | { type: "terminal_gap"; terminalId: string }
   | { type: "terminal_exit"; terminalId: string; exitCode: number | null }
   | { type: "pong" };
 

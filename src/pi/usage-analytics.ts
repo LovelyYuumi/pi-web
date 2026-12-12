@@ -9,10 +9,17 @@ import type {
   UsageProviderBreakdown,
   UsageTimelineBucket
 } from "../shared/types.js";
+import { addCacheUsage } from "../shared/execution.js";
 import { resolveAgentDir } from "./discovery.js";
 import { listEphemeralUsageFiles } from "./ephemeral-usage.js";
 
+interface FollowUp {
+  previousAt: number;
+  group: "same" | "switched";
+}
+
 interface ParsedUsageEvent {
+  followUp?: FollowUp;
   entryId?: string;
   tsMs: number;
   provider: string;
@@ -170,7 +177,12 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
   }
 
   const timingByEntryId = new Map<string, { decodeMs?: number; ttftMs?: number; modelName?: string }>();
+  // Compare only adjacent calls on a continuous parent chain. A fork,
+  // compaction, gap or incomplete usage starts a new observation window.
+  let tip: string | undefined;
+  let last: {tsMs:number; provider:string; modelId:string} | undefined;
   const rawAssistants: Array<{
+    followUp?: FollowUp;
     entryId?: string;
     tsMs: number;
     provider: string;
@@ -191,14 +203,24 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
     const line = text.slice(lineStart, lineStart + lineLen);
     const isAssistantHint = line.includes('"assistant"');
     const isTimingHint = line.includes(REPLY_TIMING_ENTRY);
-    if (!isAssistantHint && !isTimingHint) continue;
+    if (!isAssistantHint && !isTimingHint) {
+      // Skip tool bodies, which may contain MB of text or image data.
+      const header = /^\{"type":"([\w_-]+)","id":"([\w-]+)","parentId":"([\w-]+)"/.exec(line.slice(0,256));
+      if (!header || header[3] !== tip || header[1] === "compaction" || header[1] === "branch_summary") last = undefined;
+      tip = header?.[2];
+      continue;
+    }
 
     let obj: Record<string, unknown>;
     try {
       obj = JSON.parse(line) as Record<string, unknown>;
     } catch {
+      last = undefined;
       continue;
     }
+    if (!obj || typeof obj !== "object") { last = undefined; continue; }
+    if (!tip || obj.parentId !== tip || obj.type === "compaction" || obj.type === "branch_summary") last = undefined;
+    tip = typeof obj.id === "string" ? obj.id : undefined;
 
     if (isTimingHint && obj.type === "custom" && obj.customType === REPLY_TIMING_ENTRY) {
       const data = obj.data && typeof obj.data === "object" ? (obj.data as Record<string, unknown>) : undefined;
@@ -223,7 +245,10 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
 
     if (isAssistantHint && obj.type === "message" && obj.message && typeof obj.message === "object") {
       const msg = obj.message as Record<string, unknown>;
-      if (msg.role !== "assistant" || typeof msg.provider !== "string" || !msg.provider.trim()) continue;
+      if (msg.role !== "assistant") continue;
+      const previous = last;
+      last = undefined;
+      if (typeof msg.provider !== "string" || !msg.provider.trim()) continue;
       const tsMs = parseTimestampMs(msg.timestamp) || parseTimestampMs(obj.timestamp);
       if (!tsMs) continue;
       const modelId = typeof msg.model === "string" && msg.model.trim() ? msg.model.trim() : "unknown";
@@ -233,7 +258,18 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
       if ((stopReason === "error" || stopReason === "aborted") && usage.totalTokens === 0) {
         continue;
       }
+      let followUp: FollowUp | undefined;
+      if (tip && modelId !== "unknown" && (stopReason === "stop" || stopReason === "toolUse") &&
+          addCacheUsage(undefined,msg.usage)) {
+        const provider = msg.provider.trim();
+        if (previous && tsMs >= previous.tsMs && tsMs - previous.tsMs <= 300_000) {
+          followUp = { previousAt: previous.tsMs,
+            group: previous.provider === provider && previous.modelId === modelId ? "same" : "switched" };
+        }
+        last = {tsMs, provider, modelId};
+      }
       rawAssistants.push({
+        followUp,
         entryId: typeof obj.id === "string" ? obj.id : undefined,
         tsMs,
         provider: msg.provider.trim(),
@@ -246,6 +282,7 @@ function parseSessionFile(filePath: string): ParsedUsageEvent[] {
   return rawAssistants.map((item) => {
     const timing = item.entryId ? timingByEntryId.get(item.entryId) : undefined;
     return {
+      followUp: item.followUp,
       entryId: item.entryId,
       tsMs: item.tsMs,
       provider: item.provider,
@@ -467,6 +504,9 @@ export class LocalUsageAnalyticsScanner {
       }
     >();
 
+    const emptyGroup = () => ({calls:0, inputTokens:0, cacheReadTokens:0, pricedCalls:0, estimatedCost:0,
+      timedCalls:0, totalTtftMs:0});
+    const followUps = {same:emptyGroup(), switched:emptyGroup()};
     const modelAcc = new Map<
       string,
       {
@@ -501,6 +541,20 @@ export class LocalUsageAnalyticsScanner {
         }
 
         const uncachedInput = ev.inputTokens + ev.cacheWriteTokens;
+        if (ev.followUp && ev.followUp.previousAt >= minTsMs) {
+          const group = followUps[ev.followUp.group];
+          group.calls++;
+          group.inputTokens += uncachedInput + ev.cacheReadTokens;
+          group.cacheReadTokens += ev.cacheReadTokens;
+          if (ev.cost > 0) {
+            group.pricedCalls++;
+            group.estimatedCost += ev.cost;
+          }
+          if (ev.ttftMs !== undefined) {
+            group.timedCalls++;
+            group.totalTtftMs += ev.ttftMs;
+          }
+        }
 
         activeSessions.add(filePath);
         calls += 1;
@@ -674,6 +728,7 @@ export class LocalUsageAnalyticsScanner {
 
     const totalCacheBase = inputTokens + cacheReadTokens + cacheWriteTokens;
     const payload: UsageAnalyticsPayload = {
+      ...(followUps.same.calls || followUps.switched.calls ? {followUps} : {}),
       range,
       granularity,
       generatedAt: nowMs,

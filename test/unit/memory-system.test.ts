@@ -210,6 +210,10 @@ describe("MemoryManager two-phase pipeline and extension read path", () => {
     await manager.runPipeline({ manual: true });
     expect(completePrompt).toHaveBeenCalledTimes(2);
 
+    fs.appendFileSync(normalSession, JSON.stringify({ type: "session_info", name: "Renamed" }) + "\n");
+    await manager.runPipeline({ manual: true });
+    expect(completePrompt).toHaveBeenCalledTimes(2);
+
     // Enable allowToolSessions -> now sess-mcp-2 is extracted and Phase 2 re-consolidates
     manager.updateSettings({ allowToolSessions: true });
     const afterAllow = await manager.runPipeline({ manual: true });
@@ -226,6 +230,27 @@ describe("MemoryManager two-phase pipeline and extension read path", () => {
     expect(afterReset.settings.allowToolSessions).toBe(true);
     expect(fs.existsSync(normalSession)).toBe(true);
     expect(fs.existsSync(mcpSession)).toBe(true);
+  });
+
+  it("keeps user preferences and scopes rollout pointers by actual path, not folder name", () => {
+    const root = mkTemp("pi-web-mem-isolate-");
+    fs.writeFileSync(path.join(root,"memory_summary.md"),"## User preferences\nConcise\n## What's in Memory\n- rollout_summaries/a.md A\n- rollout_summaries/b.md B");
+    fs.writeFileSync(path.join(root,"index.json"),JSON.stringify({records:{
+      a:{cwd:"/alpha/app",status:"succeeded",summaryFile:"rollout_summaries/a.md"},
+      b:{cwd:"/beta/app",status:"succeeded",summaryFile:"rollout_summaries/b.md"}
+    }}));
+    fs.mkdirSync(path.join(root,"notes"));
+    fs.writeFileSync(path.join(root,"notes","z.md"),"x".repeat(3000));
+    fs.writeFileSync(path.join(root,"notes","a.md"),"Keep me");
+    const first = buildMemoryDirective(root,"/alpha/app");
+    expect(first).toContain("Concise");
+    expect(first).toContain("Keep me");
+    expect(first).toContain("a.md A");
+    expect(first).not.toContain("b.md B");
+    fs.writeFileSync(path.join(root,"notes","a.md"),"Corrected note");
+    expect(buildMemoryDirective(root,"/alpha/app")).toContain("Corrected note");
+    expect(buildMemoryDirective(root,"/beta/app")).not.toContain("a.md A");
+    expect(buildMemoryDirective(root,"/beta/app")).toContain("b.md B");
   });
 
   it("injects memory directive via before_agent_start and tracks usage on memory_read + redacts on memory_add_note", async () => {

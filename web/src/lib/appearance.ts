@@ -737,13 +737,15 @@ export function computeQuickThemeToggle(
   return target === osTheme ? "system" : target;
 }
 
+function appearanceStorage(): Storage | undefined {
+  try { return globalThis.localStorage; } catch { return undefined; }
+}
+
 /**
  * Reads appearance preferences from storage, validating each entry and falling back cleanly.
  */
 export function readStoredAppearance(
-  storage: Pick<Storage, "getItem"> | undefined = typeof localStorage !== "undefined"
-    ? localStorage
-    : undefined
+  storage: Pick<Storage, "getItem"> | undefined = appearanceStorage()
 ): AppearancePrefs {
   if (!storage) return { ...DEFAULT_APPEARANCE };
   try {
@@ -774,9 +776,7 @@ export function readStoredAppearance(
  */
 export function writeStoredAppearance(
   prefs: AppearancePrefs,
-  storage: Pick<Storage, "setItem" | "removeItem"> | undefined = typeof localStorage !== "undefined"
-    ? localStorage
-    : undefined
+  storage: Pick<Storage, "setItem" | "removeItem"> | undefined = appearanceStorage()
 ): void {
   if (!storage) return;
   try {

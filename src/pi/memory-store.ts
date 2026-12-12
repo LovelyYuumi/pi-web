@@ -35,6 +35,7 @@ export interface MemoryRolloutRecord {
   cwd: string;
   sourceMtimeMs: number;
   sourceSize: number;
+  sourceDigest?: string;
   status: "succeeded" | "empty" | "skipped_tools" | "failed";
   slug: string;
   summaryFile?: string;

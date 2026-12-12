@@ -10,9 +10,6 @@ interface PrismBackdropProps {
   visualMode?: SpecialVisualMode;
   showMatrix: boolean;
   showSnow: boolean;
-  showSnowToggle?: boolean;
-  hideParticleLabel?: string;
-  onToggleSnow?: () => void;
 }
 
 const MATRIX_TOKENS = [
@@ -102,10 +99,7 @@ const PARTICLE_CHIP_ICON: Record<SpecialVisualMode, string> = {
 export function PrismBackdrop({
   visualMode = "prism",
   showMatrix,
-  showSnow,
-  showSnowToggle = true,
-  hideParticleLabel,
-  onToggleSnow
+  showSnow
 }: PrismBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -610,24 +604,23 @@ export function PrismBackdrop({
     };
   }, [visualMode, showMatrix, showSnow]);
 
-  const hideText = hideParticleLabel || "隐藏飘雪";
+  return showMatrix || showSnow ? (
+    <canvas ref={canvasRef} class="prism-backdrop-canvas" aria-hidden="true" />
+  ) : null;
+}
 
+export function ParticleToggle({ mode, label, onHide }: {
+  mode: SpecialVisualMode;
+  label: string;
+  onHide: () => void;
+}) {
+  const text = uiText(label);
   return (
-    <>
-      {showMatrix || showSnow ? (
-        <canvas ref={canvasRef} class="prism-backdrop-canvas" aria-hidden="true" />
-      ) : null}
-      {showSnow && showSnowToggle && onToggleSnow ? (
-        <button
-          type="button"
-          class="prism-snow-chip"
-          onClick={onToggleSnow}
-          data-tooltip={uiText(hideText)}
-        >
-          <span aria-hidden="true">{PARTICLE_CHIP_ICON[visualMode] ?? "✦"}</span>
-          <span>{uiText(hideText)}</span>
-        </button>
-      ) : null}
-    </>
+    <div class="prism-particle-slot">
+      <button type="button" class="prism-snow-chip" onClick={onHide} aria-label={text} data-tooltip={text}>
+        <span aria-hidden="true">{PARTICLE_CHIP_ICON[mode]}</span>
+        <span>{text}</span>
+      </button>
+    </div>
   );
 }

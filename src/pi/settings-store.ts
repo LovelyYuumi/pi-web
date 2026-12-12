@@ -413,6 +413,7 @@ export function upsertCustomProvider(
       ? ({ ...(providers[cleanId] as Record<string, unknown>) })
       : {};
 
+  const sameEndpoint = existing.baseUrl === rawBaseUrl;
   existing.baseUrl = rawBaseUrl;
   if (input.name?.trim()) {
     existing.name = input.name.trim();
@@ -446,10 +447,19 @@ export function upsertCustomProvider(
   }
 
   if (Array.isArray(input.models)) {
+    // The compact editor does not expose pricing tiers or all Pi model fields.
+    const previous = new Map<string, Record<string, unknown>>();
+    if (sameEndpoint && Array.isArray(existing.models)) {
+      for (const model of existing.models) {
+        if (model && typeof model.id === "string") previous.set(model.id, model);
+      }
+    }
     const cleanModels: Array<Record<string, unknown>> = [];
     for (const m of input.models) {
       if (!m || typeof m.id !== "string" || !m.id.trim()) continue;
       const entry: Record<string, unknown> = { id: m.id.trim() };
+      const prev = previous.get(m.id.trim());
+      if (prev?.cost && (prev.baseUrl ?? rawBaseUrl) === (m.baseUrl?.trim() || rawBaseUrl)) entry.cost = prev.cost;
       if (m.name?.trim()) entry.name = m.name.trim();
       if (m.api?.trim()) entry.api = m.api.trim();
       if (m.baseUrl?.trim()) entry.baseUrl = m.baseUrl.trim();

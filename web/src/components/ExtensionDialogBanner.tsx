@@ -47,6 +47,7 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
     return <AskQuestionDialog dialog={active} queueRemaining={dialogs.length - 1} onRespond={onRespond} />;
   }
 
+  const cost = active.method === "confirm" ? active.executionCost : undefined;
   const submit = async (payload: ExtensionDialogResponsePayload) => {
     if (busy) return;
     setBusy(true);
@@ -60,7 +61,7 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
   return (
     <section class="ext-dialog-banner" role="alertdialog" aria-labelledby="ext-dialog-title">
       <div class="ext-dialog-head">
-        <span id="ext-dialog-title">{uiText("扩展交互请求 · ")}{active.title}</span>
+        <span id="ext-dialog-title">{cost ? uiText("仅允许本次任务使用？") : <>{uiText("扩展交互请求 · ")}{active.title}</>}</span>
         <div style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
           {remainingSec !== null ? (
             <span class="ext-dialog-timeout">{uiText("剩余 {0}s · 超时默认拒绝", remainingSec)}</span>
@@ -71,9 +72,14 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
 
       {active.method === "confirm" ? (
         <>
-          {active.message ? <div class="ext-dialog-body">{active.message}</div> : null}
+          {cost ? <div class="ext-dialog-body">
+            <strong>{cost.model}</strong>
+            {cost.estimate !== undefined && <> · {uiText("预估 ${0}",cost.estimate.toFixed(4))}</>}
+            <div>{cost.decision === "unknown" ? uiText("费用未知，无法保证实际花费在预算内。") :
+              cost.decision === "budget" ? uiText("预计超出已设预算。") : uiText("尚未授权自动付费。")}</div>
+          </div> : active.message ? <div class="ext-dialog-body">{active.message}</div> : null}
           <div class="ext-dialog-actions">
-            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>{uiText("确认同意")}</button>
+            <button type="button" class="btn-primary" disabled={busy} onClick={() => void submit({ confirmed: true })}>{cost ? uiText("仅本次任务使用") : uiText("确认同意")}</button>
             {active.acpPermission ? (
               <>
                 <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: true, acpRemember: "session" })}>
@@ -85,7 +91,7 @@ export function ExtensionDialogBanner({ dialogs, onRespond }: ExtensionDialogBan
               </>
             ) : null}
             <button type="button" class="btn-secondary" disabled={busy} onClick={() => void submit({ confirmed: false })}>{uiText("拒绝")}</button>
-            <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>
+            {!cost && <button type="button" class="btn-ghost" disabled={busy} onClick={() => void submit({ cancelled: true })}>{uiText("取消")}</button>}
           </div>
         </>
       ) : null}

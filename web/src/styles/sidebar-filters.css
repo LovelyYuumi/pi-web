@@ -433,6 +433,8 @@
   background: color-mix(in oklab, var(--accent) 14%, var(--surface));
 }
 
+.tree-session-row.is-current .tree-session-time { color: var(--ink-2); }
+
 .tree-session-time {
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;

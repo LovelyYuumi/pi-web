@@ -44,6 +44,7 @@ export function ScopeBar({
           <button
             type="button"
             class={`cfg-mode-btn ${editorMode === "form" ? "is-active" : ""}`}
+            aria-pressed={editorMode === "form"}
             onClick={() => onChangeEditorMode("form")}
           >
             <span>{uiText("表单视图")}</span>
@@ -51,6 +52,7 @@ export function ScopeBar({
           <button
             type="button"
             class={`cfg-mode-btn ${editorMode === "json" ? "is-active" : ""}`}
+            aria-pressed={editorMode === "json"}
             onClick={() => onChangeEditorMode("json")}
           >
             <CodeIcon size={12} />
@@ -74,6 +76,7 @@ export function ScopeBar({
           <button
             type="button"
             class={`cfg-scope-seg-btn ${scope === "global" ? "is-active" : ""}`}
+            aria-pressed={scope === "global"}
             onClick={() => onChangeScope("global")}
           >
             {uiText("全局 ~/.pi")}
@@ -82,6 +85,7 @@ export function ScopeBar({
             type="button"
             class={`cfg-scope-seg-btn ${scope === "project" ? "is-active" : ""}`}
             disabled={!project}
+            aria-pressed={scope === "project"}
             onClick={() => onChangeScope("project")}
             title={project ? project.cwd : uiText("请先在左侧打开或选择一个项目")}
           >

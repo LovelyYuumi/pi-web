@@ -45,7 +45,9 @@
     "extensions/session-tree.mjs",
     "extensions/turn-file-tracker.mjs",
     "extensions/reply-timing.mjs",
+    "extensions/context-reuse.mjs",
     "extensions/context-window-policy.mjs",
+    "extensions/codex-fast.mjs",
     "extensions/context-inspect.mjs",
     "extensions/handoff.mjs",
     "extensions/memory.mjs",
@@ -92,6 +94,7 @@
     "@mozilla/readability": "0.6.0",
     "@playwright/mcp": "0.0.86",
     "linkedom": "0.18.12",
+    "playwright": "1.66.0-alpha-2026-11-18",
     "proper-lockfile": "4.1.2",
     "ws": "^8.18.1"
   },

@@ -1,4 +1,5 @@
 import { serverText, thinkingLevelText, uiText, useLanguage, type Language } from "../lib/i18n";
+import { TaskResult } from "./TaskResult";
 import { TurnFiles } from "./TurnFiles";
 import type { ComponentProps } from "preact";
 import { memo } from "preact/compat";
@@ -46,6 +47,7 @@ interface TurnItemProps {
   onOpenFile?: (filePath: string, type?: "file" | "diff", line?: number, override?: { folderId?: string; relPath?: string }) => void;
   onOpenTurnDiff?: ComponentProps<typeof TurnFiles>["onOpenTurnDiff"];
   onReviewTurn?: ComponentProps<typeof TurnFiles>["onReviewTurn"];
+  onRepair?: (sessionKey: string, text: string) => void;
   onTurnFilesReverted?: (turnId: string, revertedPaths: string[]) => void;
   onInspectSubagent?: (run: SubagentRunSummary) => void;
   onCancelSubagent?: (runId: string) => void;
@@ -374,6 +376,7 @@ export const TurnItem = memo(function TurnItem({
   onOpenFile,
   onOpenTurnDiff,
   onReviewTurn,
+  onRepair,
   onTurnFilesReverted,
   onInspectSubagent,
   onCancelSubagent,
@@ -713,9 +716,15 @@ export const TurnItem = memo(function TurnItem({
     };
   }, [onOpenFile, projectFolders]);
 
+  const previousImages = useRef<ReturnType<typeof extractMarkdownWorkspaceImages>>([]);
   const workspaceImageRefs = useMemo(() => {
     const excluded = turn.generatedImages?.length ? new Set(turn.generatedImages) : undefined;
-    return extractMarkdownWorkspaceImages(turn.assistantText, excluded);
+    const refs = extractMarkdownWorkspaceImages(turn.assistantText, excluded);
+    // Preserve the render context when streaming only changes the surrounding text.
+    const prev = previousImages.current;
+    if (prev.length === refs.length && refs.every((ref, i) => ref.path === prev[i].path && ref.alt === prev[i].alt)) return prev;
+    previousImages.current = refs;
+    return refs;
   }, [turn.assistantText, turn.generatedImages]);
 
   const workspaceLightboxItems = useMemo<LightboxImageItem[]>(
@@ -1269,6 +1278,7 @@ export const TurnItem = memo(function TurnItem({
           ) : null}
         </div>
       ) : null}
+      {settled && <TaskResult turn={turn} sessionKey={sessionKey} onRepair={onRepair} />}
       {turn.status !== "running" && turn.status !== "waiting_input" && (
         <TurnFiles
           sessionKey={sessionKey}

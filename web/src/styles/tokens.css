@@ -89,7 +89,7 @@
   --sidebar-w: 14.25rem;        /* 228 */
   --sidebar-w-min: 13rem;       /* 208 */
   --workbench-w: 26rem;         /* 416 */
-  --main-min: 35rem;            /* 560 */
+  --main-min: 560px;            /* Shared with SIDEBAR_MAIN_MIN_WIDTH, independent of text scale. */
   --config-nav-w: 13.75rem;     /* 220 */
   --config-content-max: 60rem;  /* 960 */
 

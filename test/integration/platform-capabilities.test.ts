@@ -16,7 +16,7 @@ afterEach(async () => {
 describe("platform capabilities API", () => {
   it("requires authentication and reports host capabilities without secrets", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-platform-"));
-    const proj = path.join(tmp, "proj");
+    const proj = path.join(tmp, "项目 folder");
     fs.mkdirSync(proj, { recursive: true });
     const server = await startPiWebServer({
       preferredPort: 0,
@@ -55,5 +55,11 @@ describe("platform capabilities API", () => {
 
     const status = (await (await fetch(`${server.url}/api/service/status`, { headers })).json()) as DaemonStatusPayload;
     expect(status.platform?.fileManager.kind).toBe(caps.fileManager.kind);
+    const probe = server.url + "/api/service/project-access?projectId=";
+    expect((await fetch(probe + reg.projectId)).status).toBe(401);
+    expect((await fetch(probe + encodeURIComponent(tmp), {headers})).status).toBe(404);
+    expect(await (await fetch(probe + reg.projectId,{headers})).json()).toEqual({result:"accessible"});
+    fs.renameSync(proj, path.join(tmp,"moved"));
+    expect(await (await fetch(probe + reg.projectId,{headers})).json()).toEqual({result:"missing"});
   });
 });

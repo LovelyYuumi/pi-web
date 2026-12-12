@@ -26,7 +26,8 @@
 .composer-editor {
   inline-size: 100%;
   min-block-size: 34px;
-  max-block-size: 180px;
+  /* Leave the answer readable when the window is short or the keyboard is open. */
+  max-block-size: clamp(44px, calc(30dvh - 64px), 180px);
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -46,9 +47,13 @@
   padding: 4px 16px 10px;
 }
 
+.main-pane.is-onboarding {
+  --onboarding-composer-width: 608px;
+}
+
 .main-pane.is-onboarding .composer-inner {
-  width: min(608px, 100%);
-  max-width: 608px;
+  width: min(var(--onboarding-composer-width), 100%);
+  max-width: var(--onboarding-composer-width);
 }
 
 .main-pane.is-onboarding .composer-inner .composer-box {
@@ -357,6 +362,26 @@
   .composer-actions {
     justify-self: end;
   }
+}
+
+@container composer (max-width: 22rem) {
+  .composer-inner .composer-toolbar { gap: 4px; }
+  .composer-inner .composer-left-tools { gap: 3px; }
+  .composer-pill.perm-capsule-btn { padding-inline: 8px; }
+  .perm-capsule-btn > span:not(.perm-lock-dot) { display: none; }
+  .composer-left-tools .picker-trigger-unified { padding-inline: 6px; gap: 3px; }
+  .composer-left-tools .picker-chevron { display: none; }
+}
+
+@media (max-height: 540px) {
+  .composer-inner .composer-box,
+  .composer-dock.is-centered .composer-inner .composer-box {
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 13px;
+  }
+  .composer-dock .composer-keyboard-hint { display: none; }
+  .composer-editor:empty::before { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 }
 
 @media (pointer: coarse) {

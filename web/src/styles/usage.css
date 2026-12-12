@@ -103,6 +103,38 @@
   text-overflow: ellipsis;
 }
 
+/* Adjacent requests in the same branch */
+.usage-follow-ups {
+  border-block: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.usage-follow-ups summary {
+  padding: 12px 2px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.usage-follow-ups summary::marker { color: var(--accent); }
+.usage-follow-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px 28px;
+}
+.usage-follow-group { display: grid; gap: 3px; align-content: start; }
+.usage-follow-group .usage-card-head { color: var(--ink); font-size: 13px; }
+.usage-follow-track {
+  height: 5px;
+  border-radius: 8px;
+  background: var(--line);
+  margin-block: 4px;
+}
+.usage-follow-track > div { height: 100%; background: var(--accent); border-radius: inherit; }
+.usage-follow-ups p { margin: 12px 0; }
+
 /* Main Charts Row */
 .usage-charts-grid {
   display: grid;

@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import crypto from "node:crypto";
 import {
   closeSync,
@@ -201,6 +202,38 @@ export function cleanToolPathArg(rawPath) {
     }
   }
   return process.platform === "win32" ? windowsShellPath(cleaned) : cleaned;
+}
+
+// Keep only the Git base and dirty bit. Status output can contain private filenames.
+export async function currentCheckBase(cwd) {
+  try {
+    const {stdout} = await promisify(execFile)("git", ["--no-optional-locks","status","--porcelain=v2","--branch","-z","-unormal","--","."],
+      {cwd, timeout:750, maxBuffer:256*1024, windowsHide:true, encoding:"utf8"});
+    const head = /^# branch\.oid ([0-9a-f]{40}|[0-9a-f]{64})\x00/.exec(stdout)?.[1];
+    if (head) return {head,dirty:stdout.split("\0").some(row => row && !row.startsWith("# "))};
+  } catch { /* Git evidence is optional. */ }
+}
+
+export async function captureCheckBase(snapDir, cwd, runEpoch, id, command) {
+  if (!snapDir || !id || typeof command !== "string" ||
+      !/^(?:(?:npx|pnpm exec|bunx) )?(?:vitest|jest|pytest|python3? -m (?:pytest|unittest)|go test|cargo test|node --test|(?:npm|pnpm|yarn|bun) (?:run )?test)(?: |$)/.test(command)) return;
+  try {
+    const base = await currentCheckBase(cwd);
+    if (base) atomicWriteJson(join(snapDir,"check-"+callSnapshotFileName(id)), {runEpoch,...base});
+  } catch { /* Missing Git or a slow repository must not block a test. */ }
+}
+
+export function takeCheckBase(snapDir, runEpoch, id) {
+  if (!snapDir || !id) return;
+  const path = join(snapDir,"check-"+callSnapshotFileName(id));
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.size > 512) return;
+    const data = JSON.parse(readFileSync(path,"utf8"));
+    if (data.runEpoch === runEpoch && typeof data.head === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(data.head)
+        && typeof data.dirty === "boolean") return { head:data.head, dirty:data.dirty };
+  } catch { /* Only recognized checks have a snapshot. */ }
+  finally { try { unlinkSync(path); } catch {} }
 }
 
 export function callSnapshotFileName(toolCallId) {
@@ -740,6 +773,10 @@ export default function turnFileTracker(pi) {
         return;
       }
 
+      if (toolName === "bash" || toolName === "powershell") {
+        const input = event.input ?? event.args;
+        await captureCheckBase(snapDir,cwd,runEpoch,event.toolCallId,input?.command ?? input?.script);
+      }
       if ((toolName === "bash" || toolName === "powershell") && !gitCapturedForRun) {
         gitCapturedForRun = true;
         captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch });

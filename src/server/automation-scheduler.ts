@@ -22,6 +22,11 @@ import type { RuntimeManager } from "./runtime-manager.js";
 import { writeAtomicSecure } from "./state-files.js";
 import { createIsolatedWorktree } from "./worktree-manager.js";
 
+export function sessionCostUsd(cost: unknown): number | undefined {
+  const value = cost && typeof cost === "object" && "total" in cost ? cost.total : cost;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
 const MAX_STORED_RUNS = 60;
 const MAX_CONCURRENT_RUNS = 2;
@@ -903,6 +908,7 @@ export class AutomationScheduler {
         return;
       }
 
+      await this.runtimes.execution?.prepareAuxiliary(rpc, def.prompt, actualModel.provider + "/" + actualModel.id);
       let cumulativeTurnCost = 0;
       const settled = new Promise<void>((resolveDone, rejectDone) => {
         const onEvent = (evt: Record<string, unknown>) => {
@@ -918,9 +924,9 @@ export class AutomationScheduler {
               }
             }
             void rpc
-              .sendCommand<{ cost?: { total?: number } }>({ type: "get_session_stats" }, 4000)
+              .sendCommand<{ cost?: unknown }>({ type: "get_session_stats" }, 4000)
               .then((stats) => {
-                if (enforceCostCap(stats?.cost?.total)) {
+                if (enforceCostCap(sessionCostUsd(stats?.cost))) {
                   cleanup();
                   resolveDone();
                 }
@@ -970,10 +976,10 @@ export class AutomationScheduler {
       } else {
         const [msgRes, statsRes] = await Promise.allSettled([
           rpc.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }, 8000),
-          rpc.sendCommand<{ cost?: { total?: number } }>({ type: "get_session_stats" }, 5000)
+          rpc.sendCommand<{ cost?: unknown }>({ type: "get_session_stats" }, 5000)
         ]);
-        if (statsRes.status === "fulfilled" && typeof statsRes.value?.cost?.total === "number") {
-          record.costUsd = statsRes.value.cost.total;
+        if (statsRes.status === "fulfilled" && enforceCostCap(sessionCostUsd(statsRes.value?.cost))) {
+          throw new Error("预算已用尽");
         }
         if (msgRes.status === "rejected") throw msgRes.reason;
         const messages = msgRes.value?.messages ?? [];

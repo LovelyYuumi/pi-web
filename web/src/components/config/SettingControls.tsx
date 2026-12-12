@@ -1,8 +1,9 @@
+import { FIELD_HINTS } from "./settings-search";
 import { createContext, type ComponentChildren, type ComponentType } from "preact";
 import { createPortal } from "preact/compat";
 import { useContext, useEffect, useId, useRef } from "preact/hooks";
 import { uiText } from "../../lib/i18n";
-import { CheckIcon, HelpCircleIcon, WarningIcon } from "../Icons";
+import { ChevronDownIcon, CheckIcon, HelpCircleIcon, WarningIcon } from "../Icons";
 import { PathText } from "../ui";
 import type { AutoSaveStatus } from "./useAutoSave";
 
@@ -37,7 +38,7 @@ function SectionHeading({ title, icon, description, badge, actions, level: Headi
 
 export function ConfigBlock({ icon: Icon, children, ...heading }: ConfigBlockProps) {
   return (
-    <section class="cfg-section">
+    <section class="cfg-section" data-setting={heading.title}>
       <SectionHeading {...heading} icon={<Icon size={21} />} />
       {children && <div class="cfg-section-body">{children}</div>}
     </section>
@@ -46,9 +47,21 @@ export function ConfigBlock({ icon: Icon, children, ...heading }: ConfigBlockPro
 
 interface ConfigGroupProps extends ConfigBlockProps {
   bare?: boolean;
+  collapsible?: boolean;
 }
 
-export function ConfigGroup({ bare = false, children, ...heading }: ConfigGroupProps) {
+export function ConfigGroup({ bare = false, collapsible, children, ...heading }: ConfigGroupProps) {
+  if (collapsible) {
+    const Icon = heading.icon;
+    return <details class="cfg-fold" data-setting={heading.title}>
+      <summary>
+        <Icon size={18} />
+        <span><strong>{heading.title}</strong>{heading.description && <small>{heading.description}</small>}</span>
+        {heading.badge}<ChevronDownIcon size={15} class="cfg-fold-chevron" />
+      </summary>
+      <div class="cfg-section-body"><div class="cfg-inset-list">{children}</div></div>
+    </details>;
+  }
   return (
     <ConfigBlock {...heading}>
       <div class={bare ? "cfg-group-body is-bare" : "cfg-inset-list"}>{children}</div>
@@ -74,16 +87,19 @@ export function SettingHelp({ label, text }: { label: string; text: string }) {
 }
 
 export function SettingRow({ label, keyName, description, help, badge, control, vertical = false }: SettingRowProps) {
+  const id = useId();
+  const hint = description || (keyName && FIELD_HINTS[keyName] ? uiText(FIELD_HINTS[keyName]) : undefined);
   return (
-    <div class={`cfg-setting-row ${vertical ? "is-vertical" : ""}`}>
+    <div data-setting={label} role="group" aria-labelledby={id} aria-describedby={hint ? id + "-hint" : undefined}
+      class={`cfg-setting-row ${vertical ? "is-vertical" : ""}`}>
       <div class="cfg-setting-info">
         <div class="cfg-setting-label-line">
-          <span class="cfg-setting-label">{label}</span>
+          <span id={id} class="cfg-setting-label">{label}</span>
           {help ? <SettingHelp label={label} text={help} /> : null}
           {keyName ? <code class="cfg-key-chip">{keyName}</code> : null}
           {badge}
         </div>
-        {description ? <p class="cfg-setting-desc">{description}</p> : null}
+        {hint && <p id={id + "-hint"} class="cfg-setting-desc">{hint}</p>}
       </div>
       <div class="cfg-setting-control">{control}</div>
     </div>

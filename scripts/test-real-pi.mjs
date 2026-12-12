@@ -53,6 +53,14 @@ try {
   });
   if (test.error) throw test.error;
   if (test.status !== 0) process.exitCode = test.status ?? 1;
+  else {
+    const replay = spawnSync(process.execPath,[path.join(repo,"test/context-replay.mjs")],{
+      cwd:repo,stdio:"inherit",
+      env:{...process.env,PI_WEB_PI_BIN:pi.path,[pathKey]:path.dirname(pi.path)+path.delimiter+process.env[pathKey]}
+    });
+    if (replay.error) throw replay.error;
+    if (replay.status !== 0) process.exitCode = replay.status ?? 1;
+  }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 }

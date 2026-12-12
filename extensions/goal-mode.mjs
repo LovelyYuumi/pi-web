@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const GOAL_COMMAND = "/goal";
@@ -45,7 +46,7 @@ export function buildGoalSystemDirective(state) {
   return [
     "[Pi Studio · Autonomous Goal Mode (/goal)]",
     `Active Objective: ${state.goal}`,
-    `Current Round: ${state.round} / ${state.maxRounds}`,
+    `Round limit: ${state.maxRounds}`,
     "",
     "Mandatory execution rules until the objective is verified complete:",
     "1. Work autonomously end-to-end toward the objective above. Do NOT stop early with only a plan, partial edits, or unverified claims.",
@@ -59,7 +60,6 @@ export function buildGoalSystemDirective(state) {
 function buildContinuationMessage(state) {
   return [
     `[Goal Mode Auto-Continuation · Round ${state.round}/${state.maxRounds}]`,
-    `Active objective: ${state.goal}`,
     "Continue executing the next remaining steps and verify with real commands/tests.",
     "Call `goal_complete` once all requirements are verified done, or `goal_blocked` if you cannot proceed without user action."
   ].join("\n");
@@ -112,6 +112,7 @@ function createIdleGoalState() {
 export default function (pi) {
   let state = createIdleGoalState();
   let consecutiveErrors = 0;
+  const failures = [];
   let settledInCurrentRun = false;
   let pendingStart = null;
   let preserveNextAbort = false;
@@ -151,6 +152,7 @@ export default function (pi) {
       }
     }
     state = restored;
+    failures.length = 0;
     consecutiveErrors = 0;
     settledInCurrentRun = false;
     pendingStart = null;
@@ -332,6 +334,7 @@ export default function (pi) {
     if (stopReason === "aborted") {
       if (preserveNextAbort) {
         preserveNextAbort = false;
+        failures.length = 0;
         return;
       }
       deactivate("stopped", { reason: "任务被中断，目标模式已停止" }, ctx);
@@ -348,6 +351,28 @@ export default function (pi) {
       }
     } else {
       consecutiveErrors = 0;
+    }
+
+    // Stop only identical, failed, tool-only attempts. Pure analysis and successful
+    // reads/edits are not stalls, even when the working tree did not change.
+    const results = messages.filter(m => m?.role === "toolResult");
+    const calls = messages.flatMap(m => m?.role === "assistant" && Array.isArray(m.content)
+      ? m.content.filter(block => block?.type === "toolCall").map(block => [block.name, block.arguments]) : []);
+    const failure = results.length && results.every(m => m.isError === true) && !messages.some(m => m?.role === "user")
+      ? createHash("sha256").update(JSON.stringify([calls, results.map(m => [m.toolName, m.content])])).digest("hex")
+      : "";
+    if (!failure || state.round === 1) failures.length = 0;
+    if (failure) failures.push(failure);
+    if (failures.length > 6) failures.shift();
+    const repeated = failures.length >= 3 && failures.at(-2) === failure && failures.at(-3) === failure;
+    const alternating = failures.length === 6 && failures.every((item, i) => item === failures[i % 2]);
+    if (repeated || alternating) {
+      const reason = alternating
+        ? "连续六轮重复两种工具失败，目标已暂停。请检查失败详情或补充条件后重试。"
+        : "连续三轮工具返回相同错误，目标已暂停。请检查失败详情或补充条件后重试。";
+      deactivate("blocked", { reason }, ctx);
+      ctx?.ui?.notify?.(reason, "warning");
+      return;
     }
 
     if (state.round >= state.maxRounds) {

@@ -381,6 +381,8 @@ function SessionTerminal({
           if (termRef.current && msg.terminal.running) {
             ctrl.sendResize(termRef.current.cols, termRef.current.rows);
           }
+        } else if (msg.type === "terminal_gap") {
+          termRef.current?.write("\r\n[" + uiText("连接积压，部分终端输出未显示") + "]\r\n");
         } else if (msg.type === "terminal_data") {
           termRef.current?.write(decodeBase64ToBytes(msg.dataBase64));
         } else if (msg.type === "terminal_exit") {

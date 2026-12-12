@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type {
   AgentSetupAction,
   AgentSetupError,
@@ -357,6 +357,14 @@ export function ModelOnboardingStage({
   );
   const activePreset = API_KEY_PRESETS.find((p) => p.id === selectedPreset) ?? API_KEY_PRESETS[0]!;
 
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const title = titleRef.current;
+    const feed = title?.closest(".feed-scroll");
+    if (feed) feed.scrollTop = 0;
+    title?.focus({ preventScroll: true });
+  }, []);
+
   return (
     <section class="onboard-stage" aria-labelledby="onboard-title">
       <div class="onboard-head">
@@ -367,7 +375,7 @@ export function ModelOnboardingStage({
             </svg>
           </span>
           <div>
-            <h1 id="onboard-title" class="onboard-title">{uiText("连接你的第一个 AI 模型")}</h1>
+            <h1 tabIndex={-1} ref={titleRef} id="onboard-title" class="onboard-title">{uiText("连接你的第一个 AI 模型")}</h1>
             <p class="onboard-sub">
               {uiText("选择任一你已有额度的账号直接登录，连上即可在「{0}」开始对话。", projectName)}
             </p>

@@ -30,6 +30,31 @@ describe("LocalUsageAnalyticsScanner", () => {
     expect(normalizeUsageRange(undefined)).toBe("7d");
   });
 
+  it("compares adjacent calls by provider and model, excluding gaps, incomplete usage, forks and compaction", () => {
+    const agentDir = makeAgentDir();
+    const dir = join(agentDir,"sessions");
+    mkdirSync(dir);
+    const start = Date.now()-600_000;
+    const reply = (id:string,parentId:string,ms:number,provider="p",model="m",usage:object={},stopReason="stop") =>
+      ({type:"message",id,parentId,message:{role:"assistant",model,provider,timestamp:start+ms,stopReason,
+        usage:{input:10,cacheRead:70,cacheWrite:20,output:1,...usage}}});
+    const rows = [
+      reply("a","root",1),{type:"message",id:"user",parentId:"a",message:{role:"user",content:"x"}},
+      reply("b","user",300001,"p","m",{cost:{total:0.3}}),
+      {type:"custom",id:"time",parentId:"b",customType:REPLY_TIMING_ENTRY,data:{version:1,messageEntryId:"b",ttftMs:420,llmMs:600}},
+      reply("c","time",300002,"q"),reply("d","c",300003,"q","n",{cacheRead:0}),
+      reply("fork","a",300004),reply("e","fork",300005,"p","m",{cacheRead:undefined}),
+      reply("f","e",300006),{type:"compaction",id:"compact",parentId:"f"},
+      reply("g","compact",300007),reply("h","g",300008,"p","m",{},"error"),
+      reply("i","h",300009),reply("j","i",600010)
+    ];
+    for (const file of ["a","b"]) writeFileSync(join(dir,file+".jsonl"),rows.map(r=>JSON.stringify(r)).join("\n"));
+    const result = new LocalUsageAnalyticsScanner(agentDir).query("all",new Date(start+700000));
+    expect(result.followUps?.same).toEqual({calls:1,inputTokens:100,cacheReadTokens:70,
+      estimatedCost:0.3,pricedCalls:1,timedCalls:1,totalTtftMs:420});
+    expect(result.followUps?.switched).toMatchObject({calls:2,inputTokens:130,cacheReadTokens:70,pricedCalls:0});
+  });
+
   it("returns clean empty timelines when sessions directory is absent", () => {
     const agentDir = makeAgentDir();
     const scanner = new LocalUsageAnalyticsScanner(agentDir);

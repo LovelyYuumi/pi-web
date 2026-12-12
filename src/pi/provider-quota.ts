@@ -345,7 +345,7 @@ export function readLocalCodexSessionRateLimits(
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
 
   let reserveFallback: { plan?: string; balanceText?: string; windows: ProviderQuotaWindow[] } | null = null;
-  for (const { file } of files.slice(0, 6)) {
+  for (const { file, mtimeMs: fileTime } of files.slice(0, 6)) {
     try {
       const lines = readFileSync(file, "utf8").split("\n");
       for (let i = lines.length - 1; i >= 0; i--) {
@@ -362,8 +362,11 @@ export function readLocalCodexSessionRateLimits(
               ? (payload.rate_limits as Record<string, unknown>)
               : null;
           if (!rl) continue;
-          const norm = normalizeCodexQuota(rl, nowMs);
+          const timestamp = typeof obj.timestamp === "string" ? Date.parse(obj.timestamp) : NaN;
+          const norm = normalizeCodexQuota(rl, Number.isFinite(timestamp) ? timestamp : fileTime);
           if (!norm) continue;
+          norm.windows = norm.windows.filter(w => !w.resetAt || Date.parse(w.resetAt) > nowMs);
+          if (!norm.windows.length) continue;
           const limitName = typeof rl.limit_name === "string" ? rl.limit_name.trim().toLowerCase() : "";
           if (limitName === "gpt-reserve") {
             if (!reserveFallback) reserveFallback = norm;

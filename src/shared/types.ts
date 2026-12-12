@@ -2336,12 +2336,15 @@ export interface ProjectAgentsWriteResponse {
 // === Subscription Quota Burn History ===
 
 export interface QuotaHistorySample {
+  breakBefore?: boolean;
   ts: number;
   remainingPercent: number;
   resetAt?: string;
 }
 
 export interface QuotaHistoryDailyBurn {
+  parts?: number[];
+  unassigned?: number;
   dateKey: string;
   label: string;
   consumedPercent: number;

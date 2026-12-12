@@ -801,6 +801,14 @@
   gap: 10px;
 }
 
+.qburn-day-note {
+  grid-column: 2 / -1;
+  margin-top: -6px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
 .qburn-day-label {
   font-size: 12px;
   color: var(--ink-3);
@@ -836,6 +844,8 @@
 
 .qburn-day-right {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: min(56vw, 240px);
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
@@ -877,6 +887,16 @@
 }
 
 @media (max-width: 560px) {
+  .qburn-card-head {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .qburn-head-right {
+    margin-left: auto;
+    max-width: 100%;
+  }
+
   .qburn-spark {
     display: none;
   }

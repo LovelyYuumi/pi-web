@@ -54,6 +54,39 @@ it("uses only a recent main conversation cache observation for a follow-up", asy
   expect(rt.executionView()?.last?.cacheDecision).toBeUndefined();
 });
 
+it("keeps a newer thinking choice when a previous history refresh finishes late", async () => {
+  const rt = await setup();
+  rt.configureExecution({...rt.executionView()!,allowPaid:true,pool:["fake-anthropic/fake-sonnet","fake-openai/fake-fast"]});
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  const original = PiRpcProcess.prototype.sendCommand;
+  const command = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementation(async function (
+    this: PiRpcProcess, request, timeout
+  ) {
+    const result = await original.call(this, request, timeout);
+    if (request.type === "get_entries") {
+      waiting = true;
+      await blocked;
+    }
+    return result;
+  });
+  try {
+    await rt.sendPrompt({message:"[CACHE_HIT] refactor"});
+    await vi.waitFor(() => expect(waiting && !rt.isBusy).toBe(true));
+    await rt.setThinkingLevel("high");
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(rt.getSnapshot().thinkingLevel).toBe("high");
+    await rt.sendPrompt({message:"continue"});
+    await vi.waitFor(() => expect(rt.isBusy).toBe(false));
+    expect(rt.executionView()?.last?.priorCacheRate).toBeUndefined();
+  } finally {
+    release();
+    command.mockRestore();
+  }
+});
+
 it("discards the warm route when reasoning, log or file reuse policy changes", async () => {
   const rt = await setup();
   rt.configureExecution({...rt.executionView()!,allowPaid:true,pool:["fake-anthropic/fake-sonnet","fake-openai/fake-fast"]});

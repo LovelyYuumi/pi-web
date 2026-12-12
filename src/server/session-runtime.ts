@@ -1609,6 +1609,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
     } else if (type === "thinking_level_changed") {
       if (typeof event.level === "string") {
+        if (this.thinkingLevel !== event.level) this.previousCache = undefined;
         this.thinkingLevel = event.level as ThinkingLevel;
         this.emitWs({
           type: "state_patch",
@@ -1915,6 +1916,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private async refreshStateAndStatsAfterSettle(): Promise<void> {
     if (!this.rpc?.isAlive) return;
     const epoch = this.runEpoch;
+    const thinkingAtRequest = this.thinkingLevel;
     try {
       const [state, stats, entriesRes] = await Promise.all([
         this.rpc.sendCommand<Record<string, unknown>>({ type: "get_state" }),
@@ -1922,7 +1924,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         this.rpc.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }).catch(() => null)
       ]);
       if (epoch !== this.runEpoch) return;
-      if (state) this.applyRpcState(state);
+      // History can finish after a newer thinking-level acknowledgement.
+      // An older snapshot must not restore the previous cache scope.
+      if (state) this.applyRpcState(this.thinkingLevel === thinkingAtRequest
+        ? state : { ...state, thinkingLevel: this.thinkingLevel });
       if (stats) this.stats = stats;
       const changed = new Set<Turn>();
       if (entriesRes) this.applyEntriesMeta(entriesRes.entries ?? [], entriesRes.leafId ?? null, changed);
@@ -3685,6 +3690,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.touch();
     await this.ensureStarted();
     await this.rpc!.sendCommand({ type: "set_thinking_level", level });
+    if (this.thinkingLevel !== level) this.previousCache = undefined;
     this.thinkingLevel = level;
     this.emitWs({
       type: "state_patch",

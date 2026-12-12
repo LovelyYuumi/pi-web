@@ -14,8 +14,7 @@ const RETENTION_DAYS = 35;
 const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
 const HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000;
 const COMPACT_SIZE_THRESHOLD_BYTES = 512 * 1024;
-const REFILL_JUMP_THRESHOLD = 15;
-const RESET_ADVANCE_THRESHOLD_MS = 30 * 60 * 1000;
+const REFILL_JUMP_THRESHOLD = 10;
 const MAX_CURVE_POINTS = 160;
 
 interface StoredQuotaRecord {
@@ -66,49 +65,120 @@ function windowPriorityScore(windowId: string, windowLabel: string): number {
   return 40;
 }
 
-function isRefillTransition(prev: QuotaHistorySample, curr: QuotaHistorySample): boolean {
-  const rise = curr.remainingPercent - prev.remainingPercent;
-  if (rise <= 0) return false;
-  if (rise >= REFILL_JUMP_THRESHOLD) return true;
-  if (prev.resetAt && curr.resetAt && prev.resetAt !== curr.resetAt) {
-    const prevReset = Date.parse(prev.resetAt);
-    const currReset = Date.parse(curr.resetAt);
-    if (Number.isFinite(prevReset) && Number.isFinite(currReset) && currReset - prevReset >= RESET_ADVANCE_THRESHOLD_MS) {
-      return true;
+const RESET_DRIFT_MS = 120_000;
+const MIDNIGHT_TOLERANCE_MS = 2 * 60 * 60_000;
+
+function resetMs(value?: string): number | undefined {
+  const ms = value ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function unassignableDrop(from: number, to: number): boolean {
+  const today = startOfLocalDayMs(to);
+  if (from >= today) return false;
+  const boundary = new Date(from);
+  boundary.setHours(24, 0, 0, 0);
+  return boundary.getTime() < today ||
+    (today - from > MIDNIGHT_TOLERANCE_MS && to - today > MIDNIGHT_TOLERANCE_MS);
+}
+
+interface Cycle {
+  reset?: number;
+  last: StoredQuotaRecord;
+}
+
+interface DailyBucket {
+  parts: Map<Cycle, number>;
+  unassigned: number;
+  resets: number;
+  samples: number;
+}
+
+// Two quota sources can briefly alternate between different active cycles.
+// A returning cycle must compare against its own last reading.
+function summarizeWindow(records: StoredQuotaRecord[], dayKeys: string[], start: number) {
+  const days = new Map<string, DailyBucket>();
+  for (const day of dayKeys) days.set(day, { parts: new Map(), unassigned: 0, resets: 0, samples: 0 });
+  const cycles = new Map<number, Cycle>();
+  const curve: QuotaHistorySample[] = [];
+  let active: Cycle | undefined;
+  const key = (reset: number) => Math.floor(reset / RESET_DRIFT_MS);
+  for (const r of records) {
+    const reset = resetMs(r.resetAt);
+    if (active && (active.last.plan !== r.plan || active.last.windowLabel !== r.windowLabel)) {
+      active = undefined;
+      cycles.clear();
     }
+    const expired = active?.reset !== undefined && active.reset <= r.ts;
+    let cycle = active;
+    if (reset !== undefined && cycle?.reset !== undefined && Math.abs(reset - cycle.reset) > RESET_DRIFT_MS) {
+      const k = key(reset);
+      cycle = [k, k - 1, k + 1].map(i => cycles.get(i)).find(c =>
+        c?.reset !== undefined && c.reset > r.ts && Math.abs(c.reset - reset) <= RESET_DRIFT_MS);
+    } else if (expired) {
+      cycle = undefined;
+    }
+    const previous = cycle?.last;
+    const changed = cycle !== active || !cycle;
+    if (!cycle) cycle = { last: r };
+    if (reset !== undefined && cycle.reset === undefined) {
+      cycle.reset = reset;
+      cycles.set(key(reset), cycle);
+    }
+
+    if (r.ts >= start) {
+      const bucket = days.get(localDateKey(r.ts));
+      if (bucket) {
+        bucket.samples++;
+        if (!bucket.parts.has(cycle)) bucket.parts.set(cycle, 0);
+        if (previous) {
+          const drop = previous.remainingPercent - r.remainingPercent;
+          if (drop > 0) {
+            if (unassignableDrop(previous.ts, r.ts)) bucket.unassigned += drop;
+            else bucket.parts.set(cycle, bucket.parts.get(cycle)! + drop);
+          } else if (-drop >= REFILL_JUMP_THRESHOLD) bucket.resets++;
+        } else if (expired && active && r.remainingPercent - active.last.remainingPercent >= REFILL_JUMP_THRESHOLD) {
+          bucket.resets++;
+        }
+      }
+      if (!curve.length && previous && previous.ts < start && !unassignableDrop(previous.ts, r.ts)) {
+        curve.push({ ts: start, remainingPercent: previous.remainingPercent, resetAt: previous.resetAt });
+      }
+      curve.push({ ts: r.ts, remainingPercent: r.remainingPercent, resetAt: r.resetAt,
+        ...(changed && curve.length > 0 ? { breakBefore: true } : {}) });
+    }
+    cycle.last = r;
+    active = cycle;
   }
-  return false;
+
+  const daily: QuotaHistoryDailyBurn[] = dayKeys.map((dateKey, i) => {
+    const b = days.get(dateKey)!;
+    const parts = Array.from(b.parts.values(), roundTenth);
+    return {
+      dateKey, label: i === 0 ? "今天" : shortMonthDay(dateKey),
+      consumedPercent: roundTenth(parts.reduce((sum, n) => sum + n, 0)),
+      resetCount: b.resets, sampleCount: b.samples,
+      ...(parts.length > 1 ? { parts } : {}),
+      ...(b.unassigned > 0 ? { unassigned: roundTenth(b.unassigned) } : {})
+    };
+  });
+  return { daily, curve };
 }
 
 function downsampleCurve(samples: readonly QuotaHistorySample[], maxPoints: number): QuotaHistorySample[] {
   if (samples.length <= maxPoints) return [...samples];
-  const result: QuotaHistorySample[] = [];
   const step = (samples.length - 1) / (maxPoints - 1);
-  let lastAddedIdx = -1;
-
-  for (let i = 0; i < maxPoints; i++) {
-    const idx = i === maxPoints - 1 ? samples.length - 1 : Math.round(i * step);
-    if (idx === lastAddedIdx) continue;
-    // Preserve sharp jumps (refills/drops) inside skipped intervals so step curves stay faithful.
-    if (lastAddedIdx >= 0 && idx - lastAddedIdx > 1) {
-      let sharpestIdx = -1;
-      let sharpestDelta = 0;
-      for (let k = lastAddedIdx + 1; k < idx; k++) {
-        const delta = Math.abs(samples[k]!.remainingPercent - samples[k - 1]!.remainingPercent);
-        if (delta > sharpestDelta) {
-          sharpestDelta = delta;
-          sharpestIdx = k;
-        }
-      }
-      if (sharpestIdx !== -1 && sharpestDelta >= REFILL_JUMP_THRESHOLD) {
-        result.push(samples[sharpestIdx - 1]!);
-        result.push(samples[sharpestIdx]!);
-      }
-    }
-    result.push(samples[idx]!);
-    lastAddedIdx = idx;
-  }
-  return result;
+  // Keep both sides of each discontinuity and never repeat an index.
+  let next = 0;
+  return samples.filter((sample, i) => {
+    const scheduled = i === Math.round(next * step);
+    if (scheduled) next++;
+    const before = samples[i - 1];
+    const after = samples[i + 1];
+    return scheduled || !before || !after || sample.breakBefore || after.breakBefore ||
+      Math.abs(sample.remainingPercent - before.remainingPercent) >= REFILL_JUMP_THRESHOLD ||
+      Math.abs(after.remainingPercent - sample.remainingPercent) >= REFILL_JUMP_THRESHOLD;
+  });
 }
 
 /**
@@ -212,18 +282,24 @@ export class QuotaHistoryStore {
     const toAppend: StoredQuotaRecord[] = [];
 
     for (const entry of entries) {
-      if (entry.status !== "ok" || entry.windows.length === 0) continue;
+      if (entry.status !== "ok" || entry.stale || entry.windows.length === 0) continue;
       for (const win of entry.windows) {
         if (typeof win.remainingPercent !== "number" || !Number.isFinite(win.remainingPercent)) continue;
+        if ((resetMs(win.resetAt) ?? Infinity) <= nowMs) continue;
         const remainingPercent = clampPercentTenth(win.remainingPercent);
         const key = `${entry.providerId}\0${win.id}`;
         const prev = this.lastByKey.get(key);
 
-        const changedPct = !prev || Math.abs(remainingPercent - prev.remainingPercent) >= 0.1;
-        const changedReset = Boolean(prev && (win.resetAt || "") !== (prev.resetAt || ""));
+        const changedPct = !prev || remainingPercent !== prev.remainingPercent;
+        const lastReset = resetMs(prev?.resetAt);
+        const nextReset = resetMs(win.resetAt);
+        const changedReset = lastReset === undefined || nextReset === undefined
+          ? lastReset !== nextReset
+          : lastReset <= nowMs || Math.abs(lastReset - nextReset) > RESET_DRIFT_MS;
+        const changedPlan = prev && (entry.plan !== prev.plan || (win.label || win.id) !== prev.windowLabel);
         const heartbeatDue = !prev || nowMs - prev.ts >= HEARTBEAT_INTERVAL_MS;
 
-        if (!changedPct && !changedReset && !heartbeatDue) {
+        if (!changedPct && !changedReset && !changedPlan && !heartbeatDue) {
           continue;
         }
 
@@ -269,19 +345,18 @@ export class QuotaHistoryStore {
   }
 
   /**
-   * Computes remaining-% step curves, daily quota consumption, and refill (`回满`) counts
+   * Computes remaining-% step curves, daily quota consumption, and observed recovery counts
    * over the requested local calendar day range (7 or 30 days).
    */
   query(days: 7 | 30 = 7, nowMs = Date.now()): QuotaHistoryPayload {
     this.ensureLoaded(nowMs);
-    const todayStart = startOfLocalDayMs(nowMs);
+    const start = new Date(startOfLocalDayMs(nowMs));
     const dayKeys: string[] = [];
-    for (let offset = 0; offset < days; offset++) {
-      dayKeys.push(localDateKey(todayStart - offset * 24 * 60 * 60 * 1000));
+    for (let i = 0; i < days; i++) {
+      if (i) start.setDate(start.getDate() - 1);
+      dayKeys.push(localDateKey(start.getTime()));
     }
-    const todayKey = dayKeys[0]!;
-    const dayKeySet = new Set(dayKeys);
-    const rangeStartMs = todayStart - (days - 1) * 24 * 60 * 60 * 1000;
+    const rangeStartMs = start.getTime();
 
     // Group records by provider -> window.
     const byProvider = new Map<
@@ -294,7 +369,9 @@ export class QuotaHistoryStore {
     >();
 
     for (const rec of this.records) {
-      if (rec.ts > nowMs + 60_000) continue;
+      // Older versions appended expired fallback readings with a fresh timestamp.
+      // Filter on read so existing history is corrected without rewriting it.
+      if (rec.ts > nowMs || (resetMs(rec.resetAt) ?? Infinity) <= rec.ts) continue;
       let prov = byProvider.get(rec.providerId);
       if (!prov) {
         prov = { label: rec.label, plan: rec.plan, windows: new Map() };
@@ -323,84 +400,13 @@ export class QuotaHistoryStore {
         const recs = win.records;
         if (recs.length === 0) continue;
 
-        // Keep at most one anchor sample right before rangeStartMs so first in-range transition is accurate.
-        let anchorBefore: StoredQuotaRecord | null = null;
-        const inRange: StoredQuotaRecord[] = [];
-        for (const r of recs) {
-          if (r.ts < rangeStartMs) {
-            anchorBefore = r;
-          } else {
-            inRange.push(r);
-          }
-        }
-        if (inRange.length === 0) continue;
-
-        totalSamplesInRange += inRange.length;
-
-        const dailyMap = new Map<string, { consumed: number; resets: number; samples: number }>();
-        for (const dk of dayKeys) {
-          dailyMap.set(dk, { consumed: 0, resets: 0, samples: 0 });
-        }
-
-        let prevSample: QuotaHistorySample | null = anchorBefore
-          ? {
-              ts: anchorBefore.ts,
-              remainingPercent: anchorBefore.remainingPercent,
-              ...(anchorBefore.resetAt ? { resetAt: anchorBefore.resetAt } : {})
-            }
-          : null;
-
-        for (const r of inRange) {
-          const dk = localDateKey(r.ts);
-          const bucket = dailyMap.get(dk);
-          const currSample: QuotaHistorySample = {
-            ts: r.ts,
-            remainingPercent: r.remainingPercent,
-            ...(r.resetAt ? { resetAt: r.resetAt } : {})
-          };
-          if (bucket && dayKeySet.has(dk)) {
-            bucket.samples += 1;
-            if (prevSample) {
-              const drop = prevSample.remainingPercent - currSample.remainingPercent;
-              if (drop > 0) {
-                bucket.consumed += drop;
-              } else if (isRefillTransition(prevSample, currSample)) {
-                bucket.resets += 1;
-              }
-            }
-          }
-          prevSample = currSample;
-        }
-
-        const daily: QuotaHistoryDailyBurn[] = dayKeys.map((dk) => {
-          const b = dailyMap.get(dk)!;
-          return {
-            dateKey: dk,
-            label: dk === todayKey ? "今天" : shortMonthDay(dk),
-            consumedPercent: roundTenth(b.consumed),
-            resetCount: b.resets,
-            sampleCount: b.samples
-          };
-        });
-
+        const latest = recs[recs.length - 1]!;
+        if (latest.ts < rangeStartMs) continue;
+        const { daily, curve } = summarizeWindow(recs, dayKeys, rangeStartMs);
+        totalSamplesInRange += daily.reduce((sum, d) => sum + d.sampleCount, 0);
         const todayConsumedPercent = daily[0]?.consumedPercent ?? 0;
         const periodConsumedPercent = roundTenth(daily.reduce((sum, d) => sum + d.consumedPercent, 0));
         const resetCount = daily.reduce((sum, d) => sum + d.resetCount, 0);
-        const latest = inRange[inRange.length - 1]!;
-
-        const rawCurve: QuotaHistorySample[] = inRange.map((r) => ({
-          ts: r.ts,
-          remainingPercent: r.remainingPercent,
-          ...(r.resetAt ? { resetAt: r.resetAt } : {})
-        }));
-        if (anchorBefore) {
-          rawCurve.unshift({
-            ts: rangeStartMs,
-            remainingPercent: anchorBefore.remainingPercent,
-            ...(anchorBefore.resetAt ? { resetAt: anchorBefore.resetAt } : {})
-          });
-        }
-
         windowSeries.push({
           windowId,
           windowLabel: win.label,
@@ -410,7 +416,7 @@ export class QuotaHistoryStore {
           periodConsumedPercent,
           resetCount,
           daily,
-          samples: downsampleCurve(rawCurve, MAX_CURVE_POINTS)
+          samples: downsampleCurve(curve, MAX_CURVE_POINTS)
         });
       }
 

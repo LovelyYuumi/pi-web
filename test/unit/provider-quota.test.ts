@@ -393,6 +393,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
       accountId: "acct-jwt-777"
     });
 
+    const futureReset = Math.floor(Date.now() / 1000) + 86_400;
     // Reserve limits are ignored in favor of main codex limit when both exist
     fs.writeFileSync(
       path.join(sessDir, "rollout-1.jsonl"),
@@ -402,7 +403,7 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
             rate_limits: {
               limit_id: "codex",
               limit_name: null,
-              primary: { used_percent: 9, window_minutes: 10080, resets_at: 1800500000 },
+              primary: { used_percent: 9, window_minutes: 10080, resets_at: futureReset },
               credits: { has_credits: true, balance: "12.34" },
               plan_type: "prolite"
             }
@@ -413,13 +414,19 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
             rate_limits: {
               limit_id: "codex",
               limit_name: "gpt-reserve",
-              primary: { used_percent: 50, window_minutes: 300, resets_at: 1800000000 }
+              primary: { used_percent: 50, window_minutes: 300, resets_at: futureReset }
             }
           }
         })
       ].join("\n") + "\n"
     );
 
+    fs.appendFileSync(path.join(sessDir, "rollout-1.jsonl"), JSON.stringify({
+      payload: { rate_limits: { limit_id: "codex", primary: {
+        used_percent: 87, window_minutes: 10080, resets_at: futureReset - 90_000
+      } } }
+    }) + "\n");
+    expect(readLocalCodexSessionRateLimits(codexHome, futureReset * 1000)).toBeNull();
     const parsedLocal = readLocalCodexSessionRateLimits(codexHome);
     expect(parsedLocal?.plan).toBe("prolite");
     expect(parsedLocal?.balanceText).toBe("Credits $12.34");

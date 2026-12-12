@@ -29,9 +29,8 @@ function colorForProvider(providerId: string, idx: number): string {
   return PROVIDER_PALETTE[providerId] ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!;
 }
 
-function formatPct(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "0.0%";
-  return `${value.toFixed(1)}%`;
+function formatBurn(value: number): string {
+  return uiText("约 {0} 个百分点", Number(value.toFixed(1)));
 }
 
 function formatSampleTime(ts: number): string {
@@ -74,7 +73,7 @@ const StepAreaChart = memo(function StepAreaChart({
     const latest = samples.length > 0 ? Math.max(Date.now(), samples[samples.length - 1]!.ts) : Date.now();
     const d = new Date(latest);
     d.setHours(0, 0, 0, 0);
-    const s = d.getTime() - (days - 1) * 24 * 60 * 60 * 1000;
+    const s = d.setDate(d.getDate() - days + 1);
     return { nowMs: Math.max(latest, s + 60_000), startMs: s };
   }, [samples, days]);
 
@@ -101,21 +100,27 @@ const StepAreaChart = memo(function StepAreaChart({
   const { linePath, areaPath } = useMemo(() => {
     if (points.length === 0) return { linePath: "", areaPath: "" };
     const baselineY = padT + plotH;
-    const first = points[0]!;
-    const last = points[points.length - 1]!;
-    const rightX = padL + plotW;
-
-    let d = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
-    for (let i = 1; i < points.length; i++) {
+    const lines: string[] = [];
+    const areas: string[] = [];
+    let start = points[0]!;
+    let path = "";
+    for (let i = 0; i < points.length; i++) {
       const p = points[i]!;
-      d += ` H ${p.x.toFixed(1)} V ${p.y.toFixed(1)}`;
+      if (!path) {
+        start = p;
+        path = "M " + p.x.toFixed(1) + " " + p.y.toFixed(1);
+      } else {
+        path += " H " + p.x.toFixed(1) + " V " + p.y.toFixed(1);
+      }
+      const next = points[i + 1];
+      if (next && !next.breakBefore) continue;
+      const end = next ? p.x : padL + plotW;
+      if (end > p.x) path += " H " + end.toFixed(1);
+      lines.push(path);
+      areas.push(path + " L " + end.toFixed(1) + " " + baselineY + " L " + start.x.toFixed(1) + " " + baselineY + " Z");
+      path = "";
     }
-    if (rightX - last.x > 1) {
-      d += ` H ${rightX.toFixed(1)}`;
-    }
-    const endX = Math.max(last.x, rightX);
-    const area = `${d} L ${endX.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
-    return { linePath: d, areaPath: area };
+    return { linePath: lines.join(" "), areaPath: areas.join(" ") };
   }, [points, padL, padT, plotW, plotH]);
 
   const activePoint = hoverIdx !== null ? points[hoverIdx] : null;
@@ -286,7 +291,7 @@ const ProviderBurnCard = memo(function ProviderBurnCard({
 
         <div class="qburn-head-right">
           <span class="qburn-today-val mono" style={activeWindow.todayConsumedPercent > 0 ? { color } : undefined}>
-            {uiText("今日")} {formatPct(activeWindow.todayConsumedPercent)}
+            {uiText("今日")} {activeWindow.daily[0]?.sampleCount ? formatBurn(activeWindow.todayConsumedPercent) : "—"}
           </span>
           <span class="qburn-spark" aria-hidden="true">
             {sparkDays.map((d) => {
@@ -297,7 +302,7 @@ const ProviderBurnCard = memo(function ProviderBurnCard({
                   style={{
                     height: `${hPct}%`,
                     background: d.consumedPercent > 0 ? color : "var(--border-strong)",
-                    opacity: d.consumedPercent > 0 ? 0.9 : 0.45
+                    opacity: !d.sampleCount ? 0 : d.consumedPercent > 0 ? 0.9 : 0.45
                   }}
                 />
               );
@@ -325,16 +330,16 @@ const ProviderBurnCard = memo(function ProviderBurnCard({
                 className="studio-select-sm"
               />
               <span class="qburn-period-sum mono">
-                {uiText("{0} 天累计消耗 {1}", days, formatPct(activeWindow.periodConsumedPercent))}
-                {activeWindow.resetCount > 0 ? ` · ${uiText("回满 ×{0}", activeWindow.resetCount)}` : ""}
+                {uiText("{0} 天累计消耗 {1}", days, formatBurn(activeWindow.periodConsumedPercent))}
+                {activeWindow.resetCount > 0 ? ` · ${uiText("回升 ×{0}", activeWindow.resetCount)}` : ""}
               </span>
             </div>
           ) : (
             <div class="qburn-win-bar">
               <span class="qburn-win-single">{serverText(activeWindow.windowLabel)}</span>
               <span class="qburn-period-sum mono">
-                {uiText("{0} 天累计消耗 {1}", days, formatPct(activeWindow.periodConsumedPercent))}
-                {activeWindow.resetCount > 0 ? ` · ${uiText("回满 ×{0}", activeWindow.resetCount)}` : ""}
+                {uiText("{0} 天累计消耗 {1}", days, formatBurn(activeWindow.periodConsumedPercent))}
+                {activeWindow.resetCount > 0 ? ` · ${uiText("回升 ×{0}", activeWindow.resetCount)}` : ""}
               </span>
             </div>
           )}
@@ -361,18 +366,28 @@ const ProviderBurnCard = memo(function ProviderBurnCard({
                   <div class="qburn-day-track" aria-hidden="true">
                     {barPct > 0 ? (
                       <div class="qburn-day-fill" style={{ width: `${barPct}%`, background: color }} />
-                    ) : (
+                    ) : day.sampleCount ? (
                       <div class="qburn-day-zero" style={{ background: color }} />
-                    )}
+                    ) : null}
                   </div>
                   <div class="qburn-day-right mono">
                     <span class={day.consumedPercent > 0 ? "is-nonzero" : "is-zero"}>
-                      {formatPct(day.consumedPercent)}
+                      {day.sampleCount ? formatBurn(day.consumedPercent) : "—"}
                     </span>
                     {day.resetCount > 0 ? (
-                      <span class="qburn-reset-tag">{uiText("回满 ×{0}", day.resetCount)}</span>
+                      <span class="qburn-reset-tag">{uiText("回升 ×{0}", day.resetCount)}</span>
                     ) : null}
                   </div>
+                  {day.parts && (
+                    <small class="qburn-day-note">
+                      {uiText("分段累计 {0} 个百分点", day.parts.join(" + "))}
+                    </small>
+                  )}
+                  {!!day.unassigned && (
+                    <small class="qburn-day-note">
+                      {uiText("另有 {0} 个百分点跨日，未计入", day.unassigned)}
+                    </small>
+                  )}
                 </div>
               );
             })}
@@ -500,7 +515,7 @@ export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
       )}
 
       <p class="qburn-footer-note">
-        {uiText("仅基于本机 ~/.pi/studio/quota-history.jsonl 增量快照计算；单日消耗为剩余额度下降累加值，窗口重置或重置卡恢复时标记为「回满」。")}
+        {uiText("仅累计同一周期内采样到的下降。回升不抵扣消耗，短时波动可能影响估算。切换周期和无法归属的跨日变化不计入。横线表示当天没有有效采样。")}
       </p>
     </div>
   );

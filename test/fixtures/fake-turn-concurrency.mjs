@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 import { captureGitPreSnapshot, captureToolPreSnapshot } from "../../extensions/turn-file-tracker.mjs";
 
 if (process.argv.includes("--version")) {
-  process.stdout.write("1.9.0\n");
+  process.stdout.write("1.10.0\n");
   process.exit(0);
 }
 

@@ -1,3 +1,21 @@
+.sidebar {
+  --sidebar-label: color-mix(in srgb, var(--ink) 77%, var(--ink-2));
+}
+
+.sidebar :is(.sidebar-new-btn, .sidebar-scheduled-link) {
+  min-block-size: 34px;
+  padding-inline: 8px;
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  color: var(--sidebar-label);
+}
+
+.sidebar :is(.sidebar-new-btn, .sidebar-scheduled-link) svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
 /* Keep navigation actions on one line. Only an active filter needs a label. */
 .sidebar-command-row,
 .sidebar-find-tools {
@@ -33,33 +51,16 @@
   .sidebar .sidebar-find-button { min-inline-size: 44px; min-block-size: 44px; }
 }
 .sidebar-section-head {
-  padding: 6px 12px 4px;
+  padding: 10px 10px 4px 16px;
 }
 
 .sidebar-project-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--ink-3);
 }
 
-.sidebar-project-count > .sidebar-project-count-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
+.sidebar-head-actions .btn-icon-xs { color: var(--ink-3); }
 
 /* ---------- Borderless Architectural Folder Tree ---------- */
 .project-tree-scroll,
@@ -69,8 +70,8 @@
 
 .project-tree-scroll {
   scroll-behavior: auto;
-  padding: 4px 10px 14px 10px;
-  gap: 2px;
+  padding: 4px 8px 14px;
+  gap: 0;
 }
 
 .project-tree-scroll > .tree-project-group:last-child {
@@ -78,14 +79,13 @@
 }
 
 .tree-project-group {
-  --proj-row-bg: var(--rail);
-  --tree-branch-inset: 15px;
-  --tree-branch-gap: 8px;
-  --tree-row-end: 8px;
+  --folder-width: 24px;
+  --title-inset: calc(4px + var(--folder-width) + 4px);
+  --tree-row-end: 9px;
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0;
   padding: 0;
   border-radius: 8px;
   border: 0;
@@ -93,16 +93,15 @@
   scroll-margin: 14px;
 }
 
-.tree-project-group.is-open {
-  margin-block-end: 6px;
-}
-
-.tree-project-group.is-open:not(:first-child) {
-  margin-block-start: 2px;
+.tree-project-group.is-open:has(.tree-session-entry) {
+  margin-block-end: 8px;
 }
 
 .tree-standalone-group:not(:first-child) {
   margin-block-start: var(--space-3);
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--line);
+  border-radius: 0;
 }
 
 /* Project Header Row — seamless on the sidebar rail, zero boxed cards */
@@ -110,10 +109,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 2px var(--tree-row-end) 2px 4px;
-  border-radius: 8px;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 var(--tree-row-end) 0 4px;
+  border-radius: 9px;
   transition: background-color 0.12s ease;
 }
 
@@ -134,16 +133,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
+  width: var(--folder-width);
+  height: 26px;
+  min-width: var(--folder-width);
+  min-height: 26px;
   padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: color-mix(in oklab, var(--ink-3) 82%, var(--ink-2));
-  opacity: 0.92;
+  color: var(--sidebar-label);
   flex-shrink: 0;
   transition:
     color 0.14s ease,
@@ -159,9 +157,8 @@
   transform: scale(0.92);
 }
 
-.sidebar .tree-chevron-btn.is-open {
-  color: var(--ink-2);
-  opacity: 1;
+.tree-folder-toggle svg [fill="currentColor"] {
+  fill-opacity: 0;
 }
 
 .sidebar .tree-project-row:hover .tree-chevron-btn {
@@ -193,21 +190,20 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 2px 4px 0;
+  min-height: 30px;
+  padding: 3px 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   text-align: left;
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   font-weight: var(--weight-regular);
   letter-spacing: normal;
-  color: var(--ink-2);
+  color: var(--sidebar-label);
   transition: color 0.12s ease;
 }
 
-.tree-project-group.is-open > .tree-project-row .tree-project-main,
-.tree-project-row:hover .tree-project-main,
-.tree-project-row.is-current .tree-project-main {
+.sidebar .tree-project-row:hover .tree-project-main {
   color: var(--ink);
 }
 
@@ -218,55 +214,26 @@
   min-inline-size: 0;
 }
 
-/* Right-side quiet metadata at rest (session count + subtle multi-folder chip) */
-.tree-project-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
-  transition: opacity 0.12s ease;
-}
-
 .tree-folder-badge {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   height: 16px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--surface);
-  color: var(--ink-3);
+  padding: 0 2px;
+  background: transparent;
+  color: var(--ink-2);
   font-size: 10px;
-  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  opacity: 0.9;
 }
 
-.tree-project-session-count {
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-  min-width: 14px;
-  text-align: right;
-}
-
-/* Zero-truncation hover overlay for project action icons */
+/* Swap the folder badge for actions without painting over a long project name. */
 @media (hover: hover) {
   .tree-project-actions {
     position: absolute;
     inset-inline-end: 3px;
     top: 50%;
     transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    gap: 1px;
-    padding-inline-start: 18px;
-    border-radius: 0 7px 7px 0;
-    background: linear-gradient(90deg, transparent 0%, var(--proj-row-bg) 18px, var(--proj-row-bg) 100%);
-    opacity: 0;
     pointer-events: none;
-    transition: opacity 0.12s ease;
   }
 
   .tree-project-row:hover .tree-project-actions,
@@ -276,18 +243,17 @@
     pointer-events: auto;
   }
 
-  .tree-project-row:hover .tree-project-meta,
-  .tree-project-row:focus-within .tree-project-meta,
-  .tree-project-row:has([aria-haspopup="menu"][aria-expanded="true"]) .tree-project-meta {
-    opacity: 0;
+  .tree-project-row:is(:hover, :focus-within, :has([aria-haspopup="menu"][aria-expanded="true"])) {
+    padding-inline-end: 52px;
+  }
+
+  .tree-project-row:is(:hover, :focus-within, :has([aria-haspopup="menu"][aria-expanded="true"])) .tree-folder-badge {
+    display: none;
   }
 }
 
-/* On touch devices where actions stay visible in flow, hide redundant right meta so project name stays legible */
 @media (hover: none) {
-  .tree-project-meta {
-    display: none;
-  }
+  .tree-folder-badge { display: none; }
 }
 
 .tree-action-btn {
@@ -307,10 +273,9 @@
 .tree-sessions-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-inline-start: var(--tree-branch-inset);
-  padding-block: 2px;
-  padding-inline-start: var(--tree-branch-gap);
+  gap: 0;
+  margin-inline-start: 0;
+  padding: 0;
   opacity: 1;
   /* IMPORTANT: must be `none` at rest so `position: fixed` drag drop markers stay viewport-anchored */
   translate: none;
@@ -338,18 +303,12 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   transition: background-color var(--dur-micro) ease;
 }
 
 .tree-session-row:hover {
   background: var(--surface-hover, var(--hover-tint));
-}
-
-.tree-session-row.is-current::before {
-  inset-inline-start: calc(-1 * var(--tree-branch-gap) - 1px);
-  inset-block: 7px;
-  inline-size: 3px;
 }
 
 .tree-session-row.is-current {
@@ -363,9 +322,9 @@
 .tree-session-item {
   position: relative;
   min-block-size: 32px;
-  padding: 4px var(--tree-row-end) 4px 13px;
+  padding: 3px var(--tree-row-end) 3px var(--title-inset);
   gap: 6px;
-  border-radius: 7px;
+  border-radius: 10px;
 }
 
 .tree-session-left {
@@ -373,25 +332,16 @@
   min-inline-size: 0;
 }
 
-/* Keep room for live status without moving the session title. */
-.tree-session-dot {
-  position: absolute;
-  inset-inline-start: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 50%;
-}
-
-.tree-session-dot[data-status="idle"] {
-  display: none;
+.tree-session-left :is(.tree-session-wt-tag, .tree-session-folder-tag) {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 35%;
 }
 
 .tree-session-title {
-  font-size: var(--text-sm);
+  font-size: var(--text-md);
   font-weight: var(--weight-regular);
-  color: var(--ink-2);
+  color: var(--sidebar-label);
 }
 
 .tree-session-row:hover .tree-session-title {
@@ -408,7 +358,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  flex-shrink: 0;
+  max-width: 35%;
+  min-width: 0;
 }
 
 .tree-session-cmd-badge {
@@ -426,19 +377,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 84px;
+  max-width: min(84px, 100%);
 }
 
 .tree-session-row.is-current .tree-session-cmd-badge {
   background: color-mix(in oklab, var(--accent) 14%, var(--surface));
-}
-
-.tree-session-row.is-current .tree-session-time { color: var(--ink-2); }
-
-.tree-session-time {
-  font-size: var(--text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
 }
 
 /* Live session state: a moving ring instead of a text pill, so the row keeps its
@@ -453,7 +396,7 @@
 }
 
 .tree-session-live[data-status="running"] {
-  border: 1.5px solid color-mix(in oklab, var(--accent) 26%, transparent);
+  border: 1.5px solid color-mix(in oklab, var(--accent) 45%, transparent);
   border-block-start-color: var(--accent);
   border-radius: var(--radius-full);
   animation: spin-rotate 0.9s linear infinite;
@@ -518,40 +461,25 @@
 }
 
 .tree-session-empty {
-  font-size: 11.5px;
   color: var(--ink-3);
-  padding: 5px var(--tree-row-end) 5px 13px;
-  opacity: 0.8;
+  font-size: var(--text-xs);
+  padding: 3px var(--tree-row-end) 3px var(--title-inset);
 }
 
-/* Preserve comfortable touch target inside mobile navigation drawer */
 @media (max-width: 1100px) {
-  .navigation-drawer .sidebar .tree-chevron-btn {
-    width: 32px;
-    height: 38px;
-    min-width: 32px;
-    min-height: 38px;
-  }
-
-  .navigation-drawer .tree-project-group {
-    --tree-branch-inset: 20px;
-  }
+  .navigation-drawer .tree-project-group { --folder-width: 32px; }
 }
 
-@media (hover: none) and (pointer: coarse) {
-  .navigation-drawer .tree-project-group:has(> .tree-project-row > .tree-drag-handle) {
-    --tree-branch-inset: 43px;
-  }
-
-  .tree-session-item {
+@media (pointer: coarse) {
+  .sidebar :is(.sidebar-new-btn, .sidebar-scheduled-link, .tree-project-main, .tree-chevron-btn, .tree-session-item) {
     min-block-size: 40px;
   }
 }
 
 @media (forced-colors: active) {
-  .tree-session-row.is-current::before {
-    forced-color-adjust: none;
-    background: Highlight;
+  .tree-session-row.is-current {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
 
@@ -597,7 +525,7 @@ html.is-sidebar-dragging * {
 
 .tree-drag-handle:focus-visible,
 .tree-drag-handle[aria-pressed="true"] {
-  inset-inline-start: -11px;
+  inset-inline-start: -6px;
   top: 50%;
   transform: translateY(-50%);
   display: inline-flex;
@@ -618,7 +546,7 @@ html.is-sidebar-dragging * {
 
 .tree-drag-handle-session:focus-visible,
 .tree-drag-handle-session[aria-pressed="true"] {
-  inset-inline-start: -15px;
+  inset-inline-start: 0;
 }
 
 /* Coarse touch screens keep a compact tappable grip since touch row drag requires [data-drag-handle] */
@@ -638,10 +566,20 @@ html.is-sidebar-dragging * {
     touch-action: none;
   }
 
+  .tree-project-group:has(> .tree-project-row > .tree-drag-handle) .tree-sessions-list {
+    margin-inline-start: 22px;
+  }
+
+  .tree-project-group:has(> .tree-project-row > .tree-drag-handle) .tree-drag-handle-session {
+    inset-inline-start: -20px;
+  }
+
   .tree-drag-handle-session {
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: 0;
     width: 16px;
-    height: 22px;
-    margin-inline-end: -2px;
+    height: 32px;
   }
 }
 

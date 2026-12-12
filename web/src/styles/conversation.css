@@ -212,6 +212,10 @@
   color: var(--prose-body);
 }
 
+.chat-prose > .turn-answer .md-code-block pre {
+  line-height: 1.65;
+}
+
 .chat-prose > .turn-answer strong:not(:is(h1, h2, h3, h4, h5, h6, th) *) {
   font-weight: var(--weight-medium);
 }

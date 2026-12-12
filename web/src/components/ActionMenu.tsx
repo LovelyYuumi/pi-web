@@ -11,7 +11,8 @@ interface MenuItem {
 const hasAnchorPositioning = typeof CSS !== "undefined" && CSS.supports("position-area", "block-end span-inline-start");
 const hasCommandInvoker = typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
 
-export function ActionMenu({ label, triggerClass, entries }: {
+export function ActionMenu({ label, triggerClass, caption, entries }: {
+  caption?: string;
   label: string;
   triggerClass: string;
   entries: () => MenuItem[];
@@ -114,6 +115,7 @@ export function ActionMenu({ label, triggerClass, entries }: {
         if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)
           && event.relatedTarget !== trigger.current) event.currentTarget.hidePopover();
       }}>
+      {open && caption && <div class="action-menu-caption" role="presentation">{caption}</div>}
       {open && entries().map(item => (
         <button key={item.label} type="button" role="menuitem" tabIndex={-1} class={item.danger ? "danger" : undefined}
           onClick={() => {

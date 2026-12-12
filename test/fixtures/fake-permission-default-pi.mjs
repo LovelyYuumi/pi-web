@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  process.stdout.write("1.9.0\n");
+  process.stdout.write("1.10.0\n");
   process.exit(0);
 }
 if (!args.includes("--mode") || args[args.indexOf("--mode") + 1] !== "rpc") {

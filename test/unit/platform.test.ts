@@ -7,6 +7,7 @@ import { killPidTree } from "../../src/platform/process.js";
 import { parseNativePickedPaths } from "../../src/platform/fs-ui.js";
 import { getPtyCapability, resetPtyCapabilityCache, spawnPtyProcess } from "../../src/platform/pty.js";
 import { resolveInteractiveShell, resolvePosixShell } from "../../src/platform/shell.js";
+import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "../../src/pi/discovery.js";
 import { MANAGED_PI_SHA256, MANAGED_PI_VERSION } from "../../src/pi/install.js";
 import { parseWindowsRegProxy } from "../../src/pi/net-proxy.js";
 import { renameAtomicWithRetry } from "../../src/server/state-files.js";
@@ -298,8 +299,8 @@ describe("platform capabilities and managed Pi release", () => {
     expect(JSON.stringify(caps)).not.toMatch(/token|secret|password/i);
   });
 
-  it("pins the managed Pi release to 1.9.0 with a digest for every supported platform", () => {
-    expect(MANAGED_PI_VERSION).toBe("1.9.0");
+  it("pins the managed Pi release to 1.10.0 with a digest for every supported platform", () => {
+    expect(MANAGED_PI_VERSION).toBe("1.10.0");
     expect(Object.keys(MANAGED_PI_SHA256).sort()).toEqual([
       "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"
     ]);

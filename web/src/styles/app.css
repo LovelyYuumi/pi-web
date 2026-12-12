@@ -470,7 +470,6 @@ textarea.clean-input:focus-visible {
   align-items: center;
   gap: 1px;
   opacity: 0;
-  transition: opacity 0.12s ease;
 }
 
 .tree-project-row:hover .tree-project-actions,
@@ -550,44 +549,6 @@ textarea.clean-input:focus-visible {
   background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
 }
 
-.tree-session-row.is-current::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  top: 5px;
-  bottom: 5px;
-  width: 2.5px;
-  border-radius: 999px;
-  background: var(--accent);
-  pointer-events: none;
-}
-
-.tree-session-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-}
-
-.tree-session-dot[data-status="loaded"] {
-  background: var(--accent);
-}
-
-.tree-session-dot[data-status="running"] {
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-  animation: pulse-dot 1.8s ease-in-out infinite;
-}
-
-.tree-session-dot[data-status="waiting_input"] {
-  background: var(--warn);
-  box-shadow: 0 0 0 2px var(--warn-soft);
-}
-
-.tree-session-dot[data-status="unloaded"] {
-  display: none;
-}
-
 .tree-session-menu {
   flex: none;
   display: grid;
@@ -602,7 +563,7 @@ textarea.clean-input:focus-visible {
   background: transparent;
   color: var(--text-muted);
   line-height: 1;
-  transition: opacity var(--dur-micro) ease, background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+  transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
 }
 
 @media (hover: hover) {
@@ -625,10 +586,8 @@ textarea.clean-input:focus-visible {
     box-shadow: none;
   }
 
-  .tree-session-row:hover .tree-session-meta,
-  .tree-session-row:focus-within .tree-session-meta,
-  .tree-session-row:has(.tree-session-menu[aria-expanded="true"]) .tree-session-meta {
-    opacity: 0;
+  .tree-session-row:is(:hover, :focus-within, :has(.tree-session-menu[aria-expanded="true"])) .tree-session-item {
+    padding-inline-end: 30px;
   }
 }
 
@@ -744,15 +703,13 @@ textarea.clean-input:focus-visible {
   justify-content: flex-end;
   gap: 6px;
   flex: none;
-  min-inline-size: 24px;
-  transition: opacity var(--dur-micro) ease;
 }
 
-.tree-session-time {
-  font-size: 11px;
-  line-height: 1.2;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
+.action-menu-caption {
+  padding: 5px 10px;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  border-block-end: 1px solid var(--line);
 }
 
 .sidebar-footer {
@@ -9422,7 +9379,6 @@ dialog.settings-modal[open] {
 
 @media (prefers-reduced-motion: reduce) {
   .status-dot.running,
-  .tree-session-dot[data-status="running"],
   .conv-rail-card {
     animation: none;
   }

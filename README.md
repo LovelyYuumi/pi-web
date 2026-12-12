@@ -6,13 +6,13 @@
 
 ![概念插图：Pi 终端与带项目列表、对话和文件预览的浏览器工作台。](docs/images/pi-studio-workbench.jpg)
 
-Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
+Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-**v0.26.0** 支持任务中断恢复、交付前复核和长会话分批加载。空会话可直接接入模型或选择常用任务。网络中断后重新运行 `piw setup --managed`，支持分段的官方源会复用已下载的完整分段。[版本说明](CHANGELOG.md)
+**v0.26.1** 让侧栏的项目和会话标题左对齐。打开项目旁的「⋯」查看会话数，打开会话旁的「⋯」查看更新时间。空项目的首条会话会自动显示。[版本说明](CHANGELOG.md)
 
 ## 安装与启动
 
-需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.9.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
+需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.10.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
 
 ### macOS / Linux
 

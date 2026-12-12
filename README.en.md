@@ -6,13 +6,13 @@
 
 ![Concept illustration of a Pi terminal in front of a browser workbench with projects, chat, and file previews.](docs/images/pi-studio-workbench.jpg)
 
-Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.9.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
+Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
 
-**v0.26.0** adds goal recovery, local change review, progressive history loading and quick starts for project chats. After an interrupted download, rerun `piw setup --managed` to reuse completed chunks when the official host supports byte ranges. [Release notes](CHANGELOG.md)
+**v0.26.1** keeps project and chat titles aligned. Open a project's ⋯ menu for the chat count or a chat's ⋯ menu for its last update. The first chat in a previously empty project now stays visible. [Release notes](CHANGELOG.md)
 
 ## Install and open
 
-Requires **Node.js 20.11+** and npm. Pi Studio supports macOS, Linux, and Windows. The managed and tested baseline is **Pi CLI 1.9.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
+Requires **Node.js 20.11+** and npm. Pi Studio supports macOS, Linux, and Windows. The managed and tested baseline is **Pi CLI 1.10.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
 
 ### macOS / Linux
 

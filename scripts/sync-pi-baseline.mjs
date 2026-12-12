@@ -4,7 +4,7 @@
  *
  * Usage:
  *   node scripts/sync-pi-baseline.mjs <version>
- *   node scripts/sync-pi-baseline.mjs 1.9.0
+ *   node scripts/sync-pi-baseline.mjs 1.10.0
  *
  * Only updates pinned digests & schemas from official `earendil-works/pi` GitHub Releases.
  */

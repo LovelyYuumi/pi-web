@@ -405,7 +405,7 @@ it("requests Codex priority on the wire only for an opted-in subscription sessio
   expect(wire).toEqual([[id,"priority"],[id,null],[id,null]]);
 }, 30000);
 
-describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
+describe("Real Pi 1.10.0 offline E2E via local mock OpenAI provider", () => {
   it("runs tool-call turn through real pi --mode rpc and resumes a CLI-created session without touching ~/.pi/agent", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-pi-"));
     const projDir = path.join(tmp, "sample-project");
@@ -493,7 +493,7 @@ describe("Real Pi 1.9.0 offline E2E via local mock OpenAI provider", () => {
       else process.env.PI_CODING_AGENT_SESSION_DIR = prevSessionDir;
     });
 
-    // 2. Start pi-web server driving real Pi 1.8.0
+    // 2. Start pi-web server driving the pinned Pi CLI
     const startServer = () => startPiWebServer({
       preferredPort: 0,
       strictPort: true,
@@ -784,7 +784,7 @@ it("retries Codex setup without resubmitting an image and reports upstream failu
   }
 }, 35_000);
 
-it("discovers native google-ai-ultra and preserves Pi 1.9.0 model label and rank metadata", async () => {
+it("discovers native google-ai-ultra and preserves Pi 1.10.0 model label and rank metadata", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-pi19-models-"));
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const agentDir = path.join(tmp, "agent");

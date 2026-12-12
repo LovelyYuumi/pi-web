@@ -1,4 +1,4 @@
-// Run after npm run build with Pi 1.9.0 on PATH. Uses a loopback scripted model and an isolated project.
+// Run after npm run build with Pi 1.10.0 on PATH. Uses a loopback scripted model and an isolated project.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";

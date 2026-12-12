@@ -28,7 +28,7 @@ export interface SchemaValidationResult {
 }
 
 const VALID_KINDS = new Set<PiSchemaKind>(["settings", "mcp", "models", "keybindings", "theme"]);
-const BUNDLED_SCHEMA_VERSION = "1.9.0";
+const BUNDLED_SCHEMA_VERSION = "1.10.0";
 
 const adjacentSchemaRootCache = new Map<string, { schemasDir: string; version: string } | null>();
 const resolvedSchemaCache = new Map<string, SchemaResolution>();

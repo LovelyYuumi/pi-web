@@ -170,6 +170,7 @@ export const Sidebar = memo(function Sidebar({
   onResetSidebarWidth,
   onNudgeSidebarWidth
 }: SidebarProps) {
+  const [emptyProject, setEmptyProject] = useState<string>();
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readSidebarExpanded());
   const [projectOrder, setProjectOrder] = useState<string[]>(() => readProjectOrder());
   const [sessionOrderByProject, setSessionOrderByProject] = useState<Record<string, string[]>>(() => readSessionOrderByProject());
@@ -222,16 +223,22 @@ export const Sidebar = memo(function Sidebar({
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  // Auto-expand the active project ONLY if the user has never explicitly toggled it.
+  // An empty project can have a stale collapsed preference. Reveal its first
+  // chat without expanding an existing group on subsequent refreshes.
+  const previouslyEmpty = useRef<string>();
+  const chatCount = sessionsByProject[currentProjectId]?.length;
   useEffect(() => {
+    const firstChat = previouslyEmpty.current === currentProjectId && Boolean(chatCount);
+    previouslyEmpty.current = chatCount === 0 ? currentProjectId : undefined;
     if (!currentProjectId) return;
+    if (firstChat) setEmptyProject(undefined);
     setExpanded((prev) => {
-      if (prev[currentProjectId] !== undefined) return prev;
+      if (prev[currentProjectId] === true || (prev[currentProjectId] === false && !firstChat)) return prev;
       const next = { ...prev, [currentProjectId]: true };
       writeSidebarExpanded(next);
       return next;
     });
-  }, [currentProjectId]);
+  }, [currentProjectId, chatCount]);
 
   const trimmedQuery = query.trim().toLowerCase();
   const extend = (id: string, shown: number) => setLimits(prev =>
@@ -447,7 +454,16 @@ export const Sidebar = memo(function Sidebar({
     return () => observer.disconnect();
   }, [filteredTree, limits, expanded, currentProjectId, open]);
 
+  // An empty hint is shown only after an explicit click, never restored or expanded in bulk.
+  const isLoading = (id: string) => loadingSessions && !sessionsByProject[id];
+  const isEmpty = (id: string) => !isLoading(id) && !sessionsByProject[id]?.length &&
+    !(onOpenOrphanWorktrees && orphanWorktreesByProject?.[id]?.length);
+
   const toggleProjectExpand = (projectId: string) => {
+    if (isEmpty(projectId)) {
+      setEmptyProject(prev => prev === projectId ? undefined : projectId);
+      return;
+    }
     setExpanded((prev) => {
       const hasStandaloneHistory = projectId === standalone?.projectId && Boolean(sessionsByProject[projectId]?.length);
       const currentlyOpen = prev[projectId] ?? (hasStandaloneHistory || projectId === currentProjectId);
@@ -458,14 +474,21 @@ export const Sidebar = memo(function Sidebar({
   };
 
   const setAllProjectsExpanded = (open: boolean) => {
+    setEmptyProject(undefined);
     setExpanded((prev) => {
       const next = { ...prev };
-      for (const { projectId } of projects) next[projectId] = open;
+      for (const { projectId } of projects) {
+        if (!isEmpty(projectId)) next[projectId] = open;
+      }
       writeSidebarExpanded(next);
       return next;
     });
   };
-  const projectsOpen = projects.filter(({ projectId }) => expanded[projectId] ?? projectId === currentProjectId).length;
+  const canExpandAll = projects.some(({ projectId }) =>
+    !isEmpty(projectId) && !(expanded[projectId] ?? projectId === currentProjectId));
+  const canCollapseAll = projects.some(({ projectId }) =>
+    isEmpty(projectId) ? emptyProject === projectId : (expanded[projectId] ?? projectId === currentProjectId));
+  const projectCount = uiText("项目数 {0}", filteredTree.filter(({ project }) => project !== standalone).length);
 
   const newSessionHint = formatShortcutHint("new_session");
   const searchHint = formatShortcutHint("focus_search");
@@ -570,16 +593,16 @@ export const Sidebar = memo(function Sidebar({
       </div>
 
       <div class="sidebar-section-head">
-        <span class="sidebar-project-count" aria-live="polite">
-          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sidebar-project-count-pill">{filteredTree.filter(({ project }) => project !== standalone).length}</span>
+        <span class="sidebar-project-count" aria-live="polite" data-tooltip={projectCount}>
+          {trimmedQuery ? uiText("匹配的项目") : uiText("项目")} <span class="sr-only">{projectCount}</span>
         </span>
         <div class="sidebar-head-actions">
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={!canReorder || projectsOpen === projects.length}
+            disabled={!canReorder || !canExpandAll}
             aria-label={uiText("展开所有项目")} data-tooltip={uiText("展开所有项目")}
             onClick={() => setAllProjectsExpanded(true)}><ProjectDisclosureIcon /></button>
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={!canReorder || projectsOpen === 0}
+            disabled={!canReorder || !canCollapseAll}
             aria-label={uiText("收起所有项目")} data-tooltip={uiText("收起所有项目")}
             onClick={() => setAllProjectsExpanded(false)}><ProjectDisclosureIcon collapse /></button>
           <button
@@ -632,7 +655,9 @@ export const Sidebar = memo(function Sidebar({
             const isActiveProject = project.projectId === currentProjectId;
             const activeIndex = isActiveProject ? sessions.findIndex(s => activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey) : -1;
             const shown = sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
-            const isOpen = !canReorder || (expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
+            const isOpen = !canReorder || (isEmpty(project.projectId)
+              ? emptyProject === project.projectId
+              : expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
             const isMultiFolder = project.folders.length > 1;
             const hasActiveHistoryChild =
               isActiveProject &&
@@ -642,7 +667,8 @@ export const Sidebar = memo(function Sidebar({
             const projectMeta: ReorderMeta = { kind: "project", key: project.projectId, label: project.name };
             const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
             const projectCanDrag = !isStandalone && canReorder && orderedProjects.length > 1;
-            const visibleSessionCount = sessions.length;
+            const sessionCount = isLoading(project.projectId) ? uiText("读取会话中…")
+              : uiText(canReorder ? "会话数 {0}" : "匹配的会话数 {0}", sessions.length);
 
             return (
               <div
@@ -703,18 +729,12 @@ export const Sidebar = memo(function Sidebar({
                     <span class="tree-project-name">{name}</span>
                   </button>
 
-                  <span class="tree-project-meta" aria-hidden="true">
-                    {isMultiFolder ? (
-                      <span class="tree-folder-badge">
-                        <FolderTreeIcon size={10} />
-                        {project.folders.length}
-                      </span>
-                    ) : null}
-                    {visibleSessionCount > 0 ? (
-                      <span class="tree-project-session-count">{visibleSessionCount}</span>
-                    ) : null}
-                  </span>
-
+                  {isMultiFolder && (
+                    <span class="tree-folder-badge" role="img" aria-label={uiText("共 {0} 个目录", project.folders.length)}>
+                      <FolderTreeIcon size={10} />
+                      {project.folders.length}
+                    </span>
+                  )}
                   <div class="tree-project-actions">
                     <button
                       type="button"
@@ -728,7 +748,7 @@ export const Sidebar = memo(function Sidebar({
                     >
                       <PlusIcon size={14} />
                     </button>
-                    <ActionMenu label={isStandalone ? uiText("无项目会话操作") : uiText("{0} 的项目操作", name)} triggerClass="tree-action-btn"
+                    <ActionMenu label={isStandalone ? uiText("无项目会话操作") : uiText("{0} 的项目操作", name)} triggerClass="tree-action-btn" caption={sessionCount}
                       entries={() => [
                         ...(!isStandalone && onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
                         ...(!isStandalone ? [{ label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) }] : []),
@@ -748,7 +768,7 @@ export const Sidebar = memo(function Sidebar({
                         {uiText("检测到 {0} 个孤儿 Worktree，点击核对清理", orphanWorktreesByProject![project.projectId]!.length)}
                       </button>
                     ) : null}
-                    {loadingSessions && sessions.length === 0 ? (
+                    {isLoading(project.projectId) && sessions.length === 0 ? (
                       <div class="tree-session-empty">{uiText("读取会话中…")}</div>
                     ) : sessions.length === 0 ? (
                       <div class="tree-session-empty">{uiText("尚无历史会话")}</div>
@@ -758,6 +778,7 @@ export const Sidebar = memo(function Sidebar({
                           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
                         const title = s.name || s.firstMessage || uiText("未命名会话");
                         const parsedTitle = parseSessionDisplayTitle(title);
+                        const updated = uiText("上次更新 {0}", formatCompactTime(s.modifiedAt));
                         const status = isCurrentSession ? activeSessionStatus : s.activeStatus;
                         const rowStatus = status === "running" || status === "waiting_input" ? status : "idle";
                         const statusLabel = rowStatus === "idle" ? "" : uiText(sessionStatusLabels[rowStatus]);
@@ -827,16 +848,11 @@ export const Sidebar = memo(function Sidebar({
                                 onResumeSession(project.projectId, s, hits?.[0]);
                               }}
                               aria-current={isCurrentSession ? "page" : undefined}
-                              data-tooltip={`${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}`}
+                              data-tooltip={`${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}\n${updated}`}
                               data-tooltip-placement="right"
                               data-tooltip-if-truncated={!statusLabel && !hasUnread && parsedTitle.badges.length === 0 ? "true" : undefined}
                             >
                               <span class="tree-session-left">
-                                <span
-                                  class="tree-session-dot"
-                                  data-status={rowStatus}
-                                  aria-hidden="true"
-                                />
                                 {isPinned ? (
                                   <span class="tree-session-pin-badge" aria-label={uiText("已置顶")}><PinIcon size={11} /></span>
                                 ) : null}
@@ -861,23 +877,22 @@ export const Sidebar = memo(function Sidebar({
                                   <span class="tree-session-folder-tag">{s.folderName}</span>
                                 ) : null}
                               </span>
-                              <span class="tree-session-meta">
-                                {hasUnread ? (
-                                  <span
-                                    class={`tree-session-unread-dot${unreadReason === "error" ? " is-error" : unreadReason === "waiting_input" ? " is-waiting" : ""}`}
-                                    aria-label={unreadTooltip}
-                                  />
-                                ) : null}
-                                {rowStatus === "running" || rowStatus === "waiting_input" ? (
-                                  <span class="tree-session-live" data-status={rowStatus} aria-hidden="true" />
-                                ) : (
-                                  <time class="tree-session-time" dateTime={s.modifiedAt}
-                                    aria-label={uiText("上次更新 {0}", formatCompactTime(s.modifiedAt))}
-                                  >{formatCompactTime(s.modifiedAt)}</time>
-                                )}
-                              </span>
+                              <time class="sr-only" dateTime={s.modifiedAt}>{updated}</time>
+                              {(hasUnread || rowStatus !== "idle") && (
+                                <span class="tree-session-meta">
+                                  {hasUnread ? (
+                                    <span
+                                      class={`tree-session-unread-dot${unreadReason === "error" ? " is-error" : unreadReason === "waiting_input" ? " is-waiting" : ""}`}
+                                      aria-label={unreadTooltip}
+                                    />
+                                  ) : null}
+                                  {rowStatus !== "idle" && (
+                                    <span class="tree-session-live" data-status={rowStatus} aria-hidden="true" />
+                                  )}
+                                </span>
+                              )}
                             </button>
-                            <SessionActionMenu title={title}
+                            <SessionActionMenu title={title} updated={updated}
                               pinned={isPinned}
                               onAction={(action) => onSessionAction(project, s, action)} />
                           </div>

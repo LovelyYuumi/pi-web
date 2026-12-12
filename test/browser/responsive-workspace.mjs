@@ -111,6 +111,11 @@ async function scenario(name, test, options = {}) {
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(12000);
     const {projectId} = service.runtimes.registerProject(cwd);
+    if (options.previouslyCollapsed) {
+      await page.addInitScript(id => {
+        localStorage.setItem("pi-web-sidebar-expanded:v1", JSON.stringify({[id]:false}));
+      }, projectId);
+    }
     const {handoffCode} = service.auth.mintHandoff(projectId);
     await page.goto(service.url + "/#code=" + handoffCode);
     const editor = page.locator(".composer-editor");
@@ -276,6 +281,51 @@ try {
     assert.equal(await page.locator("[data-turn-id]").count(),0);
     assert.ok(await actions.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   },{dark:true});
+  await scenario("sidebar-hierarchy", async (page, editor) => {
+    const group = page.locator(".tree-project-group:has(.tree-project-row.is-current)");
+    const project = group.locator(".tree-project-main");
+    const empty = group.locator(".tree-session-empty");
+    await page.locator(".empty-actions").waitFor();
+    await empty.waitFor({state:"hidden"});
+    await project.click();
+    await empty.filter({hasText:"尚无历史会话"}).waitFor();
+
+    await editor.fill("检查侧栏会话标题的对齐与超长名称截断".repeat(3));
+    await page.locator(".composer-circle-btn.is-send").click();
+    await page.locator(".composer-circle-btn.is-idle").waitFor();
+    const row = group.locator(".tree-session-row.is-current");
+    await row.waitFor();
+    const divider = page.locator(".sidebar-resizer");
+    await divider.focus();
+    await page.keyboard.press("Home");
+    await resize(page,[1280,720]);
+    assert.ok(await group.evaluate(el => {
+      const box = selector => el.querySelector(selector).getBoundingClientRect();
+      return Math.abs(box(".tree-project-name").left - box(".tree-session-title").left) < 1;
+    }), "Project and session labels should align at minimum width");
+
+    for (const [container, label, expected] of [
+      [row,".tree-session-title","上次更新"],
+      [group.locator(".tree-project-row"),".tree-project-name","会话数 1"]
+    ]) {
+      const trigger = container.locator('[aria-haspopup="menu"]');
+      await trigger.focus();
+      assert.ok(await container.evaluate((el, selector) =>
+        el.querySelector(selector).getBoundingClientRect().right <=
+        el.querySelector('[aria-haspopup="menu"]').getBoundingClientRect().left, label));
+      await page.keyboard.press("Enter");
+      const caption = container.locator(".action-menu-caption");
+      await caption.filter({hasText:expected}).waitFor();
+      await page.keyboard.press("Escape");
+      await caption.waitFor({state:"hidden"});
+    }
+    await project.click();
+    await row.waitFor({state:"hidden"});
+    await page.reload();
+    await page.locator(".tree-project-row.is-current .tree-project-main[aria-expanded=false]").waitFor();
+    await project.click();
+    await group.locator(".tree-session-row").first().waitFor();
+  }, {previouslyCollapsed:true});
   await scenario("storage-disabled",async (page,editor) => {
     await editor.fill("Temporary draft");
     await page.locator("button[aria-controls=workspace-workbench]").first().click();

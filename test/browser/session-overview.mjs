@@ -245,6 +245,14 @@ try {
     const attention=page.locator(".sidebar-attention");
     await attention.click();
     await page.locator(".tree-session-entry").filter({hasText:waiting.name}).first().waitFor();
+    const waitingRow = page.locator(".tree-session-row").filter({hasText:waiting.name}).first();
+    await waitingRow.hover();
+    assert.ok(await waitingRow.evaluate(row => {
+      const live = row.querySelector(".tree-session-live");
+      const menu = row.querySelector(".tree-session-menu");
+      return live.checkVisibility({opacityProperty:true}) &&
+        live.getBoundingClientRect().right <= menu.getBoundingClientRect().left;
+    }), "Waiting indicator should remain visible alongside the session menu");
     await attention.click();
     assert.equal(await attention.getAttribute("aria-pressed"),"false");
     for (const [i,label] of ["未读异常","完成未读"].entries()) {

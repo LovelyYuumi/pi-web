@@ -193,7 +193,7 @@ it.runIf(process.platform === "win32")("uses npm.cmd and a private prefix with a
   const blocked = path.join(tmp, "blocked");
   fs.writeFileSync(blocked, "keep");
   fs.writeFileSync(path.join(tmp, "npm.ps1"), "throw 'wrong npm shim'");
-  fs.writeFileSync(path.join(tmp, "npm.cmd"), '@echo off\\r\\nnode "%~dp0npm.cjs" %*\\r\\n');
+  fs.writeFileSync(path.join(tmp, "npm.cmd"), '@echo off\r\nnode "%~dp0npm.cjs" %*\r\n');
   fs.writeFileSync(path.join(tmp, "npm.cjs"), `
     const fs = require("node:fs");
     const path = require("node:path");
@@ -204,6 +204,7 @@ it.runIf(process.platform === "win32")("uses npm.cmd and a private prefix with a
       case "prefix": console.log(prefix); break;
       case "root": console.log(root); break;
       case "install": {
+        if (fs.readFileSync(process.argv[4], "utf8") !== "fixture") process.exit(6);
         if (prefix !== path.join(__dirname, "Pi Studio", "npm") ||
             !process.env.npm_config_cache.endsWith("npm-cache")) process.exit(5);
         const pkg = path.join(root, "pi-web");
@@ -220,8 +221,19 @@ it.runIf(process.platform === "win32")("uses npm.cmd and a private prefix with a
     $env:Path = $env:LOCALAPPDATA + ';' + $env:Path
     if ((Get-Command npm -CommandType Application | Select-Object -First 1).Source -ne (Join-Path $env:LOCALAPPDATA 'npm.cmd')) { throw 'fixture not active' }
     function Invoke-RestMethod { return @{ assets = @(@{name='pi-web-0.7.0.tgz';browser_download_url='https://example.invalid/package'}) } }
-    function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing) [IO.File]::WriteAllText($OutFile,'fixture') }
+    $env:TEST_DOWNLOADS = '0'
+    function Invoke-WebRequest {
+      param($Uri, $OutFile, [switch]$UseBasicParsing, [int]$TimeoutSec)
+      if ($Uri -ne 'https://example.invalid/package' -or $TimeoutSec -le 0) { throw 'unexpected download' }
+      $env:TEST_DOWNLOADS = [int]$env:TEST_DOWNLOADS + 1
+      if ($env:TEST_DOWNLOADS -eq '1') {
+        [IO.File]::WriteAllText($OutFile,'partial')
+        throw 'interrupted download'
+      }
+      [IO.File]::WriteAllText($OutFile,'fixture')
+    }
     & ([scriptblock]::Create([IO.File]::ReadAllText($env:TEST_INSTALLER)))
+    if ($env:TEST_DOWNLOADS -ne '2') { throw 'expected one retry' }
     if ($env:npm_config_prefix -ne $env:TEST_BLOCKED -or $env:npm_config_cache -ne $env:TEST_BLOCKED) { throw 'npm overrides leaked' }
   `;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>

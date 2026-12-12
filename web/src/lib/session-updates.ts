@@ -7,6 +7,7 @@ function indexOfTurn(turns: Turn[], id: string) {
 
 /** A full snapshot can enrich the current revision. A delta must advance it. */
 export function applySessionSnapshot(current: SessionSnapshot | null, next: SessionSnapshot) {
+  if (next.pendingHistory && !current?.pendingHistory) return current;
   return current && current.sessionKey === next.sessionKey && current.seq <= next.seq ? next : current;
 }
 
@@ -69,6 +70,7 @@ export function applySessionEvent(current: SessionSnapshot | null, event: WsServ
       }
       return {
         ...current, seq, turns,
+        ...(event.type === "turns_sync" && current.pendingHistory ? { pendingHistory: undefined } : {}),
         ...(event.sessionFileChanges !== undefined ? { sessionFileChanges: event.sessionFileChanges } : {}),
         statusLabel: event.statusLabel,
         isStreaming: event.isStreaming,

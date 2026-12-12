@@ -3,7 +3,7 @@ import { flushSync, memo, useSyncExternalStore } from "preact/compat";
 import { uiText } from "../lib/i18n";
 import { prefersReducedMotion } from "../lib/appearance";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { SubagentRunSummary } from "@shared/types";
+import { DEFER_HISTORY_AT, RECENT_TURN_COUNT, type SubagentRunSummary } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
 import { ConversationRail } from "./ConversationRail";
 import { TurnItem } from "./TurnItem";
@@ -27,6 +27,7 @@ function turnAtLine(cards: HTMLCollection, line: number) {
 interface TurnListProps {
   searchJump?: { sessionKey: string; turnId: string; checks?: boolean } | null;
   sessionKey: string;
+  pendingHistory?: number;
   scrollToBottomSeq?: number;
   projectName: string;
   cwd: string;
@@ -88,6 +89,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
 export const TurnList = memo(function TurnList({
   searchJump,
   sessionKey,
+  pendingHistory,
   scrollToBottomSeq = 0,
   projectName,
   cwd,
@@ -118,9 +120,9 @@ export const TurnList = memo(function TurnList({
   // The socket may deliver a large history after the initial empty frame.
   // Never replace already rendered turns when a live chat grows past the threshold.
   const startedUnderDeferThresholdRef = useRef(false);
-  if (turns.length < 48) startedUnderDeferThresholdRef.current = turns.length > 0;
+  if (turns.length < DEFER_HISTORY_AT) startedUnderDeferThresholdRef.current = !pendingHistory && turns.length > 0;
   const deferHistory =
-    turns.length >= 48 &&
+    turns.length >= DEFER_HISTORY_AT &&
     !startedUnderDeferThresholdRef.current &&
     typeof IntersectionObserver !== "undefined";
   const hydrate = useCallback((ids: string[]) => {
@@ -461,12 +463,13 @@ export const TurnList = memo(function TurnList({
     focusCard(id);
   };
 
-  const deferCutoff = Math.max(0, turns.length - 6);
-  const hasRail = turns.length >= 2;
+  const deferCutoff = Math.max(0, turns.length - RECENT_TURN_COUNT);
+  const hasRail = !pendingHistory && turns.length >= 2;
   const [emptyPromptBefore = "", emptyPromptAfter = ""] = uiText("在 {0} 中，想做点什么？", "\u0000").split("\u0000");
 
   return (
     <div class={hasRail ? "feed-wrap has-conv-rail" : "feed-wrap"}>
+      {!!pendingHistory && <div class="history-loading" role="status">{uiText("正在加载较早的 {0} 轮对话…",pendingHistory)}</div>}
       {hasRail ? (
         <ConversationRail key={sessionKey} sessionView={sessionView}
           activeTurnId={turns.some((turn) => turn.id === activeTurnId) ? activeTurnId : lastTurn?.id ?? ""}

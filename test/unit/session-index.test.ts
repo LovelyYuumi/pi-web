@@ -1,3 +1,4 @@
+import { sessionCost } from "../../web/src/lib/session-cost.js";
 import { reviewRequest, localReviewOrigin } from "../../src/shared/local-review.js";
 import { describe, expect, it } from "vitest";
 import type { SessionFileChangeSummary, Turn } from "../../src/shared/types.js";
@@ -17,6 +18,24 @@ function file(path: string, folderId = "main"): SessionFileChangeSummary {
 }
 
 describe("session overview", () => {
+  it("weights input by volume, separates model transitions and rejects incomplete prices", () => {
+    const sample = (id:string, model:string, input:number, cacheRead:number):Turn => ({
+      ...turn(id,""), modelsUsed:[{provider:"test",id:model}],
+      cacheUsage:{input,cacheRead,cacheWrite:10,lastRead:cacheRead}
+    });
+    const first = sample("a","one",80,910), second = sample("b","one",0,90), third = sample("c","two",90,0);
+    first.taskUsage = {calls:2,estimatedUsd:0.25,unknown:0,subscription:false} as Turn["taskUsage"];
+    second.taskUsage = {...first.taskUsage!,subscription:true};
+    third.taskUsage = {...first.taskUsage!,unknown:1};
+    const command = turn("local","/goal status");
+    command.userMessage.kind = "command";
+    const data = sessionCost([first,second,third,{...first,status:"running"},command]);
+    expect(data).toMatchObject({total:3,estimate:.25,priced:1,subscription:1,
+      all:{input:170,cacheRead:1000,cacheWrite:30}, same:{count:1,cacheRead:90},
+      switched:{count:1,cacheRead:0},drop:{number:3,points:.9,switched:true}});
+    expect(sessionCost([first,{...second,modelsUsed:undefined},third]).switched.count).toBe(0);
+  });
+
   it("validates origin and a bounded viewport set again on the server", () => {
     const target = {address:"http://localhost:5173",widths:[390,1366]};
     expect(reviewRequest(target,4721)).toEqual({origin:target.address,widths:target.widths});

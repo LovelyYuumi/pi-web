@@ -196,6 +196,31 @@ describe("cost-aware execution", () => {
     expect(policy.route(request)).toMatchObject({model:b, reason:"speed"});
   });
 
+  it("reads the auxiliary model only once when already selected and verifies the actual endpoint after a switch", async () => {
+    const policy = new ExecutionPolicy();
+    policy.update({...policy.view(),pool:[modelKey(a),modelKey(b)],allowPaid:true},models,endpoints);
+    for (const mode of ["current","switch","stale","wrongEndpoint"]) {
+      const commands:string[]=[];
+      let changed = false;
+      const rpc = Object.assign(new EventEmitter(), {
+        async sendCommand({type}: {type:string}) {
+          commands.push(type);
+          if (type === "get_available_models") return {models};
+          if (type === "set_model") { changed=true; return {}; }
+          const selected = mode==="current" || mode==="wrongEndpoint" || (changed && mode!=="stale") ? b : a;
+          return {model: mode==="wrongEndpoint" ? {...selected,baseUrl:"https://other.invalid"} : selected};
+        }
+      }) as unknown as PiRpcProcess;
+      const route = policy.prepareAuxiliary(rpc,"test",modelKey(b));
+      if (mode==="stale" || mode==="wrongEndpoint") await expect(route).rejects.toThrow("校验失败");
+      else expect((await route)?.model.id).toBe(b.id);
+      expect(commands).toEqual(["get_available_models","get_state",
+        ...(mode==="switch" || mode==="stale" ? ["set_model","get_state"] : [])]);
+      rpc.emit("exit");
+      expect(policy.view().reservedUsd).toBe(0);
+    }
+  });
+
   it("counts paid children under a subscription parent and expires their permission with the parent", async () => {
     const policy = new ExecutionPolicy();
     const sub = {...a,provider:"openai-codex"};

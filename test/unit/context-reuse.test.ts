@@ -93,6 +93,50 @@ it("preserves Pi continuation offsets and rejects ambiguous calls and different 
   expect(fold([...range(),range()[0],...range()],{reads:true})).toBeUndefined();
 });
 
+it("references only verified overlapping lines, retaining adjacent text, offsets and the unmodified prefix", () => {
+  const fold = createLogFolder();
+  const lines = Array.from({length:300},(_,i)=>"code "+(i+1)+" x".repeat(30));
+  const segment = (offset:number,limit:number,change=false) => {
+    const text = lines.slice(offset-1,offset-1+limit).join("\n");
+    return read("source",change?text.replace("code 90 ","code XX "):text,{offset,limit});
+  };
+  const first=segment(51,100);
+  const next=segment(1,200);
+  const result=fold([...first,...next],{reads:true})!;
+  const text = JSON.stringify(result.messages[3]);
+  expect(text).toContain("lines 51-150");
+  expect(text).toContain("code 50 ");
+  expect(text).toContain("code 151 ");
+  expect(text).not.toContain("code 90 ");
+  expect(result.bytes).toBeGreaterThan(1024);
+  expect(fold([...first,...segment(1,200,true)],{reads:true})).toBeUndefined();
+  expect(fold([...first,...segment(150,100)],{reads:true})).toBeUndefined();
+  const grown=fold([...first,...next,...segment(101,100)],{reads:true})!;
+  expect(grown.readReferences).toBe(1);
+  expect(grown.messages.slice(0,4)).toEqual(result.messages);
+  expect(fold([...next,...first],{reads:true})?.readReferences).toBe(1);
+  expect(fold([...first,...next])).toBeUndefined();
+});
+
+it("reuses interleaved windows only while the complete originals are still visible", () => {
+  const fold = createLogFolder();
+  const window = (offset:number,label="original") => read("a.ts",
+    Array.from({length:100},(_,i)=>label+" "+(offset+i)+" "+ "x".repeat(30)).join("\n"),{offset,limit:100});
+  const a=window(1), b=window(101), c=window(201);
+  const enabled={reads:true,logs:false};
+  const input=[...a,...b,...c,...a,...b];
+  const result=fold(input,enabled)!;
+  expect(result.readReferences).toBe(2);
+  expect(result.messages.slice(0,6)).toEqual(input.slice(0,6));
+  expect(fold(input.slice(4),enabled)).toBeUndefined();
+  expect(fold([...a,...b,...window(1,"edited"),...a],enabled)).toBeUndefined();
+  expect(fold([...a,...b,...window(51,"edited"),...a],enabled)).toBeUndefined();
+  expect(fold([...a,...b,...c,...window(301),...window(401),...a],enabled)).toBeUndefined();
+  const failed=[c[0],{...c[1],isError:true}];
+  expect(fold([...a,...b,...failed,...a],enabled)).toBeUndefined();
+  expect(fold(input,{reads:false})).toBeUndefined();
+});
+
 it("never points past changes, failed reads, different ranges or mixed results", () => {
   const fold = createLogFolder();
   const bad = (fields:object) => [read()[0],{...read()[1],...fields}];

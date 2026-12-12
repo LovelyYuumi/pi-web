@@ -25,6 +25,10 @@ function classifyTool(toolName: string): ToolCategory {
 }
 
 function stepVerb(category: ToolCategory, toolName: string): string {
+  if (toolName === "plan_ready") return uiText("提交方案");
+  if (toolName === "goal_complete") return uiText("目标验收");
+  if (toolName === "goal_blocked") return uiText("暂停目标");
+  if (toolName === "powershell") return uiText("命令");
   if (category === "write") return uiText("编辑");
   if (category === "exec") return /^(?:bash|shell|exec|terminal)$/i.test(toolName) ? uiText("命令") : toolName;
   return uiText("读取");
@@ -241,6 +245,9 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
             const tc = item.block;
             const key = tc.outputKey ?? tc.toolCallId;
             const cat = classifyTool(tc.toolName);
+            const preview = tc.toolName === "plan_ready"
+              ? tc.argsPreview.replace(/^title=/,"").split(/ (?:summary|steps|files|verification)=/)[0]
+              : tc.argsPreview;
             const defaultExpanded = Boolean(tc.askQuestion) || tc.isError;
             const isExpanded = expandedStepKeys[key] ?? defaultExpanded;
             const extra = expandedOutputs[key];
@@ -289,8 +296,8 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
                         {tc.filePath}
                       </button>
                     ) : (
-                      <span class="wt-obj" data-tooltip={tc.argsPreview || tc.toolName}>
-                        {tc.argsPreview || tc.toolName}
+                      <span class="wt-obj" data-tooltip={preview || tc.toolName}>
+                        {preview || tc.toolName}
                       </span>
                     )}
                   </span>

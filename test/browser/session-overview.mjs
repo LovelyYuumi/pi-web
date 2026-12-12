@@ -104,7 +104,7 @@ try {
           assistantText:i===2?"已更新 `review.md`，记录了复现步骤。\n\n当前还有一项测试失败，切换项目后搜索框仍然保留旧内容。":
             "已完成检索逻辑调整。\n\n"+"- 确认文件范围和相对路径。\n".repeat(12),
           taskUsage:i===2?{strategy:"economy",model:"demo/local",calls:1,children:0,reason:"current",input:1200,
-            cacheRead:8400,cacheWrite:400,output:100,estimatedUsd:.0017,cacheDeltaUsd:.00746,cacheDecision:"reuse"}:undefined,
+            cacheRead:8400,cacheWrite:400,output:100,unknown:0,subscription:false,estimatedUsd:.0017,cacheDeltaUsd:.00746,cacheDecision:"reuse"}:undefined,
           contextReuse:i===2?{bytes:22200,readReferences:3,repeats:639,comparisons:1,systemChanged:false,modelChanged:false,toolsChanged:false}:undefined,
           cacheUsage:i===2?{input:1200,cacheRead:8400,cacheWrite:400,lastRead:8400}:undefined,
           metrics:i===2?{ttftMs:260,llmDurationMs:3000,outputTokens:100,llmCallCount:1}:undefined,
@@ -158,7 +158,14 @@ try {
     await page.waitForFunction(()=>document.querySelector(".composer-editor").innerText.includes("vitest run search.test.ts"));
     assert.match(await editor.innerText(),/待补充的草稿/);
     await editor.fill("待补充的草稿");
-    await panel.locator(".overview-tabs button").last().click();
+    await panel.getByRole("button",{name:"用量",exact:true}).click();
+    const usage=panel.locator(".overview-insights");
+    assert.match(await usage.innerText(),/84.0%/);
+    assert.match(await usage.innerText(),/\$0.0017/);
+    assert.match(await usage.innerText(),/0 \/ 1/);
+    await page.locator(".toast-message").filter({hasText:"已添加到聊天输入框"}).waitFor({state:"hidden"});
+    await shot("session-cost");
+    await panel.getByRole("button",{name:"时间线",exact:true}).click();
     const search=panel.locator("input");
     await search.fill("search.ts");
     assert.equal(await panel.locator(".overview-event").count(),1);

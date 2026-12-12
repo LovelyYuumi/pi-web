@@ -402,6 +402,7 @@ export interface TurnToolCall {
   fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
   /** Structured interactive questionnaire result for the built-in ask_question tool. */
   askQuestion?: AskQuestionSummary;
+  goalAcceptance?: {commands:number; manual:number; requirements:number};
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;
@@ -530,6 +531,7 @@ export interface TurnExportMeta {
 }
 
 export interface GoalModeState {
+  checkProgress?: { passed: number; total: number };
   active: boolean;
   goal: string;
   round: number;
@@ -559,10 +561,12 @@ export interface StructuredPlanPayload {
   steps: PlanModeStep[];
   files: PlanModeFileRef[];
   verification: string[];
+  requirements?: { text: string; checks: number[] }[];
   risks: string[];
 }
 
 export interface PlanModeState {
+  checkIndexes?: number[];
   active: boolean;
   status: "planning" | "awaiting_approval" | "approved" | "stopped";
   topic: string;
@@ -593,6 +597,9 @@ export interface SubagentRunSummary {
   lastToolTarget?: string;
   /** First sanitized hint for an edit/write path shared by multiple tasks in this batch. */
   sharedWriteTarget?: string;
+  taskNumber?: number;
+  dependsOn?: number[];
+  skipped?: true;
   wrappingUp?: boolean;
   timeoutMinutes?: number;
   toolCount: number;
@@ -605,6 +612,13 @@ export interface SubagentRunDetail extends SubagentRunSummary {
   thinkingText: string;
   outputText: string;
   toolCalls: TurnToolCall[];
+}
+
+export interface ProjectBrief {
+  stack: string[];
+  files: string[];
+  checks: string[];
+  ambiguousManager: boolean;
 }
 
 export interface Turn {
@@ -658,6 +672,7 @@ export type ExtensionDialogRequest =
       method: "confirm";
       title: string;
       message: string;
+      goalReview?: string[];
       executionCost?: { model: string; decision: "unknown" | "budget" | "paid"; estimate?: number };
       timeout?: number;
       createdAt: number;
@@ -921,7 +936,14 @@ export function isSessionLoaded(processState: SessionProcessState, tuiTerminalId
   return processState === "ready" || processState === "starting" || Boolean(tuiTerminalId);
 }
 
+export const DEFER_HISTORY_AT = 48;
+export const RECENT_TURN_COUNT = 6;
+
 export interface SessionSnapshot {
+  /** Only set on the initial HTTP preview. Removed when the complete branch arrives. */
+  pendingHistory?: number;
+  /** Opaque identity of a complete branch at this runtime revision. */
+  historyVersion?: string;
   codexFast?: boolean | null;
   execution?: import("./execution.js").ExecutionView;
   sessionKey: string;

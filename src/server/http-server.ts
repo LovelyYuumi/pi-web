@@ -1,3 +1,5 @@
+import { DEFER_HISTORY_AT, RECENT_TURN_COUNT } from "../shared/types.js";
+import { projectBrief } from "../pi/project-brief.js";
 import { currentCheckBase } from "../../extensions/turn-file-tracker.mjs";
 import { reviewRequest } from "../shared/local-review.js";
 import { runLocalReview } from "./local-review.js";
@@ -17,6 +19,7 @@ import type {
   DriverRevealResult,
   ExtensionDialogResponsePayload,
   HistoricalSessionMeta,
+  SessionSnapshot,
   ImageContent,
   ThinkingLevel
 } from "../shared/types.js";
@@ -173,6 +176,13 @@ export interface HttpServerOptions {
   webDistDir?: string;
   onRequestStop: (opts?: { restarting?: boolean; revokeSessions?: boolean }) => Promise<void>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
+}
+
+function openingSnapshot(req: IncomingMessage, snapshot: SessionSnapshot): SessionSnapshot {
+  if (req.headers["x-pi-web-history"] !== "recent" || snapshot.turns.length < DEFER_HISTORY_AT) return snapshot;
+  // Match the eagerly rendered turns. Keep the entire current turn,
+  // dialogs, queue and branch state while the live socket attaches.
+  return { ...snapshot, pendingHistory: snapshot.turns.length - RECENT_TURN_COUNT, turns: snapshot.turns.slice(-RECENT_TURN_COUNT) };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, extraHeaders?: Record<string, string>): void {
@@ -2731,7 +2741,7 @@ export class PiWebHttpServer {
       }
       this.configWatcher.setActiveProject(projectId);
       const runtime = await this.options.runtimes.openProjectDefaultSession(projectId, draftKeys);
-      sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+      sendJson(res, 200, { snapshot: openingSnapshot(req, runtime.getSnapshot()) });
       return;
     }
 
@@ -2773,7 +2783,7 @@ export class PiWebHttpServer {
         const runtime = projectResumeMatch[2] === "clone"
           ? await this.options.runtimes.cloneSession(projectId, folderId, sessionId, fileName)
           : await this.options.runtimes.resumeSession(projectId, sessionId, fileName ? { folderId, fileName } : undefined);
-        sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        sendJson(res, 200, { snapshot: openingSnapshot(req, runtime.getSnapshot()) });
       } catch (err) {
         sendJson(res, 404, { error: err instanceof Error ? err.message : "恢复会话失败" });
       }
@@ -2956,6 +2966,11 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "project-brief" && method === "GET" && !subId) {
+        sendJson(res, 200, await projectBrief(runtime.cwd));
+        return;
+      }
+
       if (action === "check-version" && method === "GET") {
         sendJson(res,200,{base:await currentCheckBase(runtime.cwd)});
         return;
@@ -2963,7 +2978,14 @@ export class PiWebHttpServer {
 
       if (action === "snapshot" && method === "GET") {
         await runtime.attachViewer(false).catch(() => {});
-        sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        const snapshot = runtime.getSnapshot();
+        if (!runtime.isBusy && snapshot.historyVersion && snapshot.turns.length >= DEFER_HISTORY_AT &&
+            req.headers["x-pi-web-history-version"] === snapshot.historyVersion) {
+          // Metadata (dialogs, state, quotas) is always fresh. No server-side per-tab cache.
+          sendJson(res, 200, { snapshot: {...snapshot, turns:[]}, reusedTurns:snapshot.turns.length });
+        } else {
+          sendJson(res, 200, { snapshot: openingSnapshot(req, snapshot) });
+        }
         return;
       }
 

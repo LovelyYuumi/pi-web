@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import goalModeExtension, {
   GOAL_CONTINUE_CUSTOM_TYPE,
   GOAL_DEFAULT_MAX_ROUNDS,
+  GOAL_RECOVERY_KEY,
   GOAL_STATE_CUSTOM_TYPE,
   GOAL_STATUS_KEY,
   parseGoalArgs
@@ -233,7 +234,7 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "error" }] });
     expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
 
-    // Branch persistence restores active goal on session_start
+    // A revived session must not silently attach a goal to an unrelated turn.
     const restored = createHarness([
       {
         type: "custom",
@@ -242,9 +243,54 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
       }
     ]);
     await restored.emit("session_start", {});
+    expect(restored.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    expect(await restored.emit("before_agent_start", {prompt:"unrelated"})).toBeUndefined();
+    await restored.emit("agent_end", {messages:[]});
+    const command = (args:string) => restored.commands.get("goal")!.handler(args, restored.ctx);
+    const stale = JSON.parse(restored.statuses.get(GOAL_RECOVERY_KEY)!).checkpoint;
+    await restored.emit("session_tree", {});
+    await command("resume --checkpoint " + stale);
+    await command("dismiss --checkpoint " + stale);
+    expect(restored.userMessages).toEqual([]);
+    expect(restored.appended).toEqual([]);
+    await command("resume");
+    await command("resume");
+    expect(restored.userMessages).toHaveLength(1);
+    expect(JSON.parse(restored.statuses.get(GOAL_STATUS_KEY)!).round).toBe(4);
+    expect(restored.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
     expect(restored.statuses.get(GOAL_STATUS_KEY)).toContain('"goal":"Resume me"');
     await restored.commands.get("goal")!.handler("stop", restored.ctx);
     expect(restored.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+  });
+
+  it("does not resume copied goals or silently drop missing approval requirements",async () => {
+    for (const extra of [{sessionId:"another-session"},{planRevision:2,planLeaf:"missing"}]) {
+      const h = createHarness([{type:"custom",customType:GOAL_STATE_CUSTOM_TYPE,
+        data:{active:true,goal:"repair",round:1,maxRounds:3,...extra}}]);
+      await h.emit("session_start",{});
+      await h.commands.get("goal")!.handler("resume",h.ctx);
+      expect(h.userMessages).toEqual([]);
+      expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+      expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
+    }
+  });
+
+  it("keeps recovery local on dismiss and renews a capped cycle only by request", async () => {
+    for (const input of ["resume","dismiss","resume --checkpoint foo", "resume work"]) {
+      expect(parseGoalInvocation("/goal "+input)).toEqual(parseGoalArgs(input));
+    }
+    const h = createHarness();
+    const run = (args:string) => h.commands.get("goal")!.handler(args,h.ctx);
+    await run("--max-rounds 1 finish");
+    await h.emit("agent_end",{messages:[]});
+    await run("resume");
+    expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({round:1,maxRounds:1});
+    await h.emit("agent_end",{messages:[]});
+    await run("dismiss");
+    await run("resume");
+    expect(h.userMessages).toHaveLength(2);
+    expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
+    expect(h.appended.at(-1)?.data).toMatchObject({status:"stopped"});
   });
 
   it("renders pi-studio-goal-continue as goal_continue turn in live and rebuilt TurnAggregator", () => {

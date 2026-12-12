@@ -26,10 +26,10 @@ import {
   readDefaultPermissionMode,
   readPiModelSettings
 } from "../pi/settings-store.js";
-import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
+import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY, GOAL_RECOVERY_KEY, GOAL_REVIEW_TITLE, goalRecoveryPrompt } from "../../extensions/goal-mode.mjs";
 import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
-import { PLAN_STATUS_KEY } from "../../extensions/plan-mode.mjs";
+import { PLAN_STATUS_KEY, planExecutionPrompt, type PlanModeState } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
 import {
   CONTEXT_INSPECT_COMMAND,
@@ -71,6 +71,7 @@ import {
 } from "../shared/prompt-invocations.js";
 import { writeAtomicSecure } from "./state-files.js";
 import {
+  DEFER_HISTORY_AT,
   isSessionLoaded,
   sanitizeModelInfo,
   type ActiveSessionSummary,
@@ -341,6 +342,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
   private seq = 0;
+  private historyEpoch = crypto.randomUUID();
   private runEpoch = 0;
   private processEpoch = 0;
   private codexFastModels = new Set<string>();
@@ -581,6 +583,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.nativeQueue = { steering: [], followUp: [] };
     this.commands = [];
     delete this.extensionStatuses["pi-studio-image"];
+    delete this.extensionStatuses[GOAL_STATUS_KEY];
+    delete this.extensionStatuses[GOAL_RECOVERY_KEY];
     delete this.extensionStatuses[PERMISSION_STATUS_KEY];
     this.clearAllDialogs();
     this.defaultPermissionMode = readDefaultPermissionMode(this.options.agentDir);
@@ -653,6 +657,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_NODE_BIN: process.execPath,
         PI_STUDIO_AGENT_DIR: resolveAgentDir(this.options.agentDir),
+        PI_STUDIO_PLAN_TRUST: this.options.approveMode ?? inspectProjectTrust(this.cwd,this.options.agentDir).status,
         PI_STUDIO_INITIAL_PERMISSION_MODE: this.defaultPermissionMode,
         PI_STUDIO_DRAFT_PERMISSION_MODE: draftMode ?? "",
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
@@ -1001,11 +1006,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       diskTailEntryId: this.diskTailEntryId,
       treeBranchCount: this.treeBranchCount,
       ...(worktree ? { worktree } : {}),
+      historyVersion: this.historyEpoch + "." + this.seq,
       seq: this.seq
     };
   }
 
-  private applyEntriesMeta(entries: Array<Record<string, unknown>>, leafId: string | null): boolean {
+  private applyEntriesMeta(entries: Array<Record<string, unknown>>, leafId: string | null, changed?: Set<Turn>): boolean {
     const safeEntries = Array.isArray(entries) ? entries : [];
     const safeLeaf = typeof leafId === "string" && leafId ? leafId : null;
     this.activeLeafId = safeLeaf;
@@ -1042,7 +1048,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         isBinary: data.isBinary === true, tooLarge: data.tooLarge === true, statsUnavailable: lines === undefined,
         revertible: false
       };
-    }, (entryId, usage) => this.options.execution?.receipt(this.sessionId, entryId, usage));
+    }, (entryId, usage) => this.options.execution?.receipt(this.sessionId, entryId, usage), changed);
   }
 
   getTurnUpdate(turnId: string, seq: number): Extract<WsServerMessage, { type: "turn_upsert" }> | undefined {
@@ -1524,10 +1530,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private emitWs(msg: WsServerMessage): void {
+    // Subagent updates do not increment the session sequence.
+    if (msg.type === "subagent_update") this.historyEpoch = crypto.randomUUID();
     this.emit("broadcast", msg);
   }
 
   private broadcastSnapshot(): void {
+    this.historyEpoch = crypto.randomUUID();
     this.emitWs({
       type: "snapshot",
       sessionKey: this.sessionKey,
@@ -1914,16 +1923,18 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       if (epoch !== this.runEpoch) return;
       if (state) this.applyRpcState(state);
       if (stats) this.stats = stats;
-      const turnsUpdated = entriesRes
-        ? this.applyEntriesMeta(entriesRes.entries ?? [], entriesRes.leafId ?? null)
-        : false;
-      if (turnsUpdated) {
+      const changed = new Set<Turn>();
+      if (entriesRes) this.applyEntriesMeta(entriesRes.entries ?? [], entriesRes.leafId ?? null, changed);
+      if (changed.size) {
         const turns = this.aggregator.getTurns();
+        const last = this.aggregator.lastTurn;
+        const latestOnly = turns.length >= DEFER_HISTORY_AT && changed.size === 1 && last && changed.has(last);
         this.emitWs({
-          type: "turns_sync",
+          ...(latestOnly
+            ? { type: "turn_upsert" as const, turn: turns.at(-1)! }
+            : { type: "turns_sync" as const, turns }),
           sessionKey: this.sessionKey,
           seq: this.nextSeq(),
-          turns,
           sessionFileChanges: this.computeSessionFileChanges(turns),
           statusLabel: this.computeStatusLabel(),
           isStreaming: this.isStreaming,
@@ -1982,11 +1993,21 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           createdAt: now
         };
       } else if (method === "confirm") {
+        let goalReview: string[] | undefined;
+        if (req.title === GOAL_REVIEW_TITLE) {
+          try {
+            const items = JSON.parse(String(req.message));
+            if (Array.isArray(items) && items.length && items.every(item => typeof item === "string" && item.trim())) {
+              goalReview = items;
+            }
+          } catch { /* Ordinary extension confirmations keep their original message. */ }
+        }
         dialog = {
           id: req.id,
           method: "confirm",
           title: String(req.title || "请确认"),
           message: String(req.message || ""),
+          ...(goalReview ? {goalReview} : {}),
           timeout: typeof req.timeout === "number" ? req.timeout : undefined,
           createdAt: now
         };
@@ -2026,7 +2047,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         };
       }
 
-      if (dialog.method === "confirm") {
+      if (dialog.method === "confirm" && !dialog.goalReview) {
         const activeProvider = this.model?.provider?.trim().toLowerCase();
         if (activeProvider && isAcpProviderId(activeProvider)) {
           const classified = classifyAcpPermissionDialog(dialog, activeProvider);
@@ -2545,6 +2566,19 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ? parsePlanInvocation(cleanCommandText)
         : undefined;
     const planStartCommand = Boolean(planInvocation && planInvocation.action === "start");
+    const executingPlan = planInvocation?.action === "approve" && !planInvocation.noRun;
+    const approvalPrompt = () => {
+      if (planInvocation?.action !== "approve") return;
+      const raw = this.extensionStatuses[PLAN_STATUS_KEY];
+      const state = raw ? JSON.parse(raw) as PlanModeState : undefined;
+      if (!state?.active || state.status !== "awaiting_approval" || !state.plan ||
+          state.revision !== planInvocation.revision ||
+          (state.leafId && state.leafId !== planInvocation.leafId) ||
+          (state.sessionId && state.sessionId !== planInvocation.sessionId)) {
+        throw new Error("方案版本已变更，请确认最新方案。");
+      }
+      return executingPlan ? planExecutionPrompt(state, planInvocation.goal) : undefined;
+    };
     const reviewPrompt =
       !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation
         ? reviewCommandPrompt(cleanCommandText)
@@ -2644,6 +2678,31 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (this.treeNavInFlight || this.treeNavWaiters.size > 0) {
       throw new TurnBusyError("正在切换会话分支，请稍后重试。");
     }
+    if (planInvocation?.action === "approve" && planInvocation.goal && planInvocation.noRun) {
+      throw new Error("不能同时选择仅批准和转入目标模式。");
+    }
+    if (executingPlan && (this.isBusy || steerRun !== undefined || params.images?.length || this.extensionStatuses[GOAL_STATUS_KEY])) {
+      throw new Error("请等待当前任务结束后再批准执行。");
+    }
+    const resumingGoal = goalInvocation?.action === "resume";
+    const recoveryStatus = this.extensionStatuses[GOAL_RECOVERY_KEY];
+    const checkRecovery = () => {
+      if (!resumingGoal && goalInvocation?.action !== "dismiss") return;
+      if (this.isBusy || steerRun !== undefined || params.images?.length || hasSkills ||
+          this.isPlanModeActive() || this.extensionStatuses[GOAL_STATUS_KEY] ||
+          this.treeNavInFlight || this.treeNavWaiters.size) {
+        throw new Error("请先结束当前工作流，再处理暂停目标。");
+      }
+      const recovery = recoveryStatus && JSON.parse(recoveryStatus);
+      if (!recovery?.checkpoint || this.extensionStatuses[GOAL_RECOVERY_KEY] !== recoveryStatus ||
+          (goalInvocation?.checkpoint !== undefined && goalInvocation.checkpoint !== recovery.checkpoint)) {
+        throw new Error("暂停目标已变化，请刷新后重试。");
+      }
+      // Bind even a typed command to the exact checkpoint checked before authorization.
+      msg = "/goal " + goalInvocation!.action + " --checkpoint " + recovery.checkpoint;
+      return resumingGoal ? goalRecoveryPrompt(recovery) : undefined;
+    };
+    const approvedPrompt = approvalPrompt() ?? checkRecovery();
     if (goalStartCommand && this.isPlanModeActive()) {
       throw new Error("当前处于只读规划模式，请先批准方案转入 /goal 或退出规划后再启动目标模式。");
     }
@@ -2734,14 +2793,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const managed = this.options.execution?.enabled && !imageCommand && !isLocalPermissionCommand() && !isLocalPlanCommand()
-      && (!isSlash || isExtensionLlmTrigger) && !this.isStreaming && steerRun === undefined;
+      && (!isSlash || isExtensionLlmTrigger || executingPlan || resumingGoal) && !this.isStreaming && steerRun === undefined;
     if (managed) {
       try {
         if (needsInterrupt) {
           this.finishAllocation();
           this.aborting = false;
         }
-        await this.prepareExecution(params, !hasSkills && !hasWorkflowCmd && !isSlash && !params.images?.length);
+        // Approval is a local command that starts a separate model request.
+        // Estimate the actual handoff, not the short approval flags.
+        await this.prepareExecution(approvedPrompt ? {...params,message:approvedPrompt} : params,
+          !hasSkills && !hasWorkflowCmd && !isSlash && !params.images?.length);
       } catch (err) {
         if (needsInterrupt) this.aborting = false;
         if (reviewBundleFile) { try { unlinkSync(reviewBundleFile); } catch {} }
@@ -2805,6 +2867,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         await prepareDraftDefaultPermission();
       }
       assertDispatchAllowed();
+      checkRecovery();
+      if (executingPlan && (approvalPrompt() !== approvedPrompt || this.isBusy)) {
+        throw new Error("方案版本已变更，请确认最新方案。");
+      }
       if (managed && (!this.allocation || !this.options.execution!.valid(this.allocation) || this.pendingConfigReload)) {
         throw new Error("执行策略已变更，请重新发送。");
       }
@@ -2824,8 +2890,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
       this.rememberPrompt(params.clientRequestId, disposition, optimisticTurnId);
 
-      if (disposition === "handled" && !isExtensionLlmTrigger && !exportInvocation?.raw) {
+      const approvalStarted = (executingPlan && !this.isPlanModeActive()) ||
+        (resumingGoal && !this.extensionStatuses[GOAL_RECOVERY_KEY]);
+      if (disposition === "handled" && !isExtensionLlmTrigger && !approvalStarted && !exportInvocation?.raw) {
         if (managed) this.finishAllocation();
+        // A checkpoint is transient UI state, never a synthetic chat turn.
+        if (resumingGoal || goalInvocation?.action === "dismiss") return { disposition };
         // Extension command handled locally with no LLM run: do NOT wait for agent_settled
         const newNotes = this.notifications.slice(beforeNotifications).map((n) => n.message);
         const feedback = newNotes.length > 0 ? newNotes.join("\n") : isSlash ? `已执行扩展命令 ${msg.trim()}` : "消息已由扩展处理。";
@@ -3210,7 +3280,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private handleSubagentDispatchRequest(
     reqId: string | undefined,
-    tasks: Array<{ role: string; task: string; model?: string; thinking?: string; timeoutMinutes?: number }>
+    tasks: Array<{ role: string; task: string; model?: string; thinking?: string; timeoutMinutes?: number; dependsOn?: number[] }>
   ): void {
     if (!reqId) return;
     if (this.aborting || this.disposed || this.startPromise || this.stopPromise || this.subagentCleanup || !this.rpc?.isAlive || this.processState !== "ready") {
@@ -3241,6 +3311,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           task: t.task,
           ...(t.model ? { model: t.model } : {}),
           ...(t.thinking ? { thinking: t.thinking as ThinkingLevel } : {}),
+          ...(t.dependsOn ? { dependsOn:t.dependsOn } : {}),
           ...(t.timeoutMinutes !== undefined ? { timeoutMinutes: t.timeoutMinutes } : {})
         })),
         onUpdate: (summary) => {

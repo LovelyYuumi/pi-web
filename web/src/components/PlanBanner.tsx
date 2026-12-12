@@ -26,6 +26,7 @@ export function parsePlanStatus(raw?: string): PlanModeState | null {
         parsed.status === "stopped"
           ? parsed.status
           : "planning",
+      checkIndexes: Array.isArray(parsed.checkIndexes) ? parsed.checkIndexes.filter(Number.isSafeInteger) : [],
       topic: typeof parsed.topic === "string" ? parsed.topic : "",
       revision: typeof parsed.revision === "number" ? parsed.revision : 0,
       leafId: typeof parsed.leafId === "string" ? parsed.leafId : null,
@@ -37,6 +38,8 @@ export function parsePlanStatus(raw?: string): PlanModeState | null {
               summary: typeof parsed.plan.summary === "string" ? parsed.plan.summary : "",
               steps: Array.isArray(parsed.plan.steps) ? parsed.plan.steps : [],
               files: Array.isArray(parsed.plan.files) ? parsed.plan.files : [],
+              requirements: Array.isArray(parsed.plan.requirements) ? parsed.plan.requirements.filter(
+                r => typeof r?.text === "string" && Array.isArray(r.checks) && r.checks.every(Number.isSafeInteger)) : undefined,
               verification: Array.isArray(parsed.plan.verification) ? parsed.plan.verification : [],
               risks: Array.isArray(parsed.plan.risks) ? parsed.plan.risks : []
             }
@@ -83,6 +86,8 @@ export function PlanBanner({
     setPendingAction(kind);
     try {
       await fn();
+    } catch {
+      // The send handler reports failures. Leave the current revision available for retry.
     } finally {
       setPendingAction(null);
     }
@@ -136,6 +141,7 @@ export function PlanBanner({
       ) : null}
 
       {isAwaiting && state.plan && !collapsed ? (
+        <>
         <div class="plan-mode-card-body">
           {state.plan.summary ? <p class="plan-mode-summary">{state.plan.summary}</p> : null}
 
@@ -173,14 +179,33 @@ export function PlanBanner({
             </div>
           ) : null}
 
+          {!!state.plan.requirements?.length && (
+            <div class="plan-mode-section">
+              <span class="plan-mode-section-label">{uiText("需求与验收项")}</span>
+              <ul class="plan-coverage">
+                {state.plan.requirements.map((row,i) => <li key={i}>
+                  <span>{row.text}</span>
+                  <span>{row.checks.map(n => "#" + n).join(" · ")}</span>
+                </li>)}
+              </ul>
+            </div>
+          )}
+
           {state.plan.verification.length > 0 ? (
             <div class="plan-mode-section">
               <span class="plan-mode-section-label">{uiText("验证清单")}</span>
-              <ul class="plan-mode-list">
-                {state.plan.verification.map((item, i) => (
-                  <li key={i}>{item}</li>
-                ))}
+              <ul class="plan-mode-checks">
+                {state.plan.verification.map((item, i) => {
+                  const tracked = state.checkIndexes?.includes(i);
+                  return <li key={i}>
+                    <span class={tracked ? "plan-check-command" : ""}><span>{tracked ? uiText("命令") : uiText("手动核对")}</span> #{i+1}</span>
+                    {tracked ? <code>{item}</code> : <span>{item}</span>}
+                  </li>;
+                })}
               </ul>
+              <span class="plan-check-note">
+                {uiText("转入目标模式后会核对命令结果。手动项在交付前一次确认。")}
+              </span>
             </div>
           ) : null}
 
@@ -195,7 +220,8 @@ export function PlanBanner({
             </div>
           ) : null}
 
-          <div class="plan-mode-actions">
+        </div>
+        <div class="plan-mode-actions">
             <button
               type="button"
               class="btn-primary plan-mode-action-btn"
@@ -223,8 +249,8 @@ export function PlanBanner({
               <PencilIcon size={12} />
               <span>{uiText("提出修改意见")}</span>
             </button>
-          </div>
         </div>
+        </>
       ) : null}
     </section>
   );

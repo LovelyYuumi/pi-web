@@ -118,7 +118,7 @@ export function ExecutionDialog({ initial, models, sessionKey, onClose }: {
           <label class="exec-row">{uiText("复用相同文件内容")}
             <input type="checkbox" checked={settings.reuseFileReads} onChange={e => update({reuseFileReads:e.currentTarget.checked})}/>
           </label>
-          <p>{uiText("每次都读取文件。长文本与上次完全一致时，引用对话中已有的正文。")}</p>
+          <p>{uiText("每次都读取文件。重复的长段落可引用上次读取的相同行，保留新增和变更内容。")}</p>
           <label class="exec-row">{uiText("精简重复工具日志")}
             <input type="checkbox" checked={settings.foldToolLogs} onChange={e => update({foldToolLogs:e.currentTarget.checked})}/>
           </label>

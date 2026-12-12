@@ -752,8 +752,6 @@ export default function turnFileTracker(pi) {
     try {
       const toolName = String(event?.toolName || "");
       const cwd = (ctx && typeof ctx.cwd === "string" && ctx.cwd) || process.cwd();
-      const authorizedRoots = resolveCurrentAuthorizedRoots(snapDir, cwd);
-
       if (toolName === "write" || toolName === "edit") {
         const input = event?.input && typeof event.input === "object"
           ? event.input
@@ -766,7 +764,7 @@ export default function turnFileTracker(pi) {
             toolName,
             rawPath,
             cwd,
-            authorizedRoots,
+            authorizedRoots: resolveCurrentAuthorizedRoots(snapDir, cwd),
             runEpoch
           });
         }
@@ -779,7 +777,7 @@ export default function turnFileTracker(pi) {
       }
       if ((toolName === "bash" || toolName === "powershell") && !gitCapturedForRun) {
         gitCapturedForRun = true;
-        captureGitPreSnapshot({ snapDir, cwd, authorizedRoots, runEpoch });
+        captureGitPreSnapshot({ snapDir, cwd, authorizedRoots: resolveCurrentAuthorizedRoots(snapDir, cwd), runEpoch });
       }
     } catch {
       // Never block or break Pi tool execution on snapshot failures

@@ -5,6 +5,7 @@ import {
 } from "./permission-guard.mjs";
 import { bindWorkflowSkills } from "./multi-skill.mjs";
 
+export const PLAN_GOAL_EVENT = "pi-studio:approved-plan-goal";
 export const PLAN_COMMAND = "/plan";
 export const PLAN_STATUS_KEY = "pi-studio-plan";
 export const PLAN_STATE_CUSTOM_TYPE = "pi-studio-plan-state";
@@ -109,9 +110,9 @@ export function buildPlanSystemDirective(state) {
     "",
     "Mandatory read-only planning rules:",
     "1. You are in STRICT READ-ONLY planning mode. Do NOT modify files, write patches, or execute shell/write tools — they are hard-blocked.",
-    "2. Explore the relevant code thoroughly using read-only tools (`read`, `grep`, `find`, `ls`) first.",
+    "2. Reuse relevant evidence in this conversation. Inspect only missing or stale facts with targeted read-only tools. Group independent lookups. Check project scripts before proposing commands.",
     "3. If a critical requirement or design trade-off is ambiguous, call `ask_question` with concrete recommended options before finalizing.",
-    "4. When your design is ready, call `plan_ready({ title, summary, steps, files, verification, risks })` ONCE with exact file paths, concrete implementation steps, and real verification commands.",
+    "4. When your design is ready, call `plan_ready({ title, summary, steps, files, verification, requirements, risks })` ONCE with exact file paths, concrete implementation steps, and real verification commands. Map each distinct user requirement to one or more numbered checks. Include constraints and regression cases. Use manual checks only for outcomes that cannot be tested directly.",
     "5. After `plan_ready` succeeds, summarize concisely and STOP to wait for the user's explicit approval before making any edits."
   ].join("\n");
 }
@@ -137,12 +138,61 @@ function normalizePlanPayload(raw) {
         }))
     : [];
   const verification = Array.isArray(raw?.verification)
-    ? raw.verification.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim())
+    ? [...new Set(raw.verification.filter(v => typeof v === "string" && v.trim()).map(v => v.trim()))]
     : [];
   const risks = Array.isArray(raw?.risks)
     ? raw.risks.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim())
     : [];
   return { title, summary, steps, files, verification, risks };
+}
+
+// Check numbers refer to the exact list the user will approve. Never silently
+// shift references when blank or duplicate checks were normalized away.
+function requirementsFor(raw, plan) {
+  if (!Array.isArray(raw.requirements) || !raw.requirements.length ||
+      raw.verification.length !== plan.verification.length) return;
+  const seen = new Set();
+  const rows = [];
+  for (const item of raw.requirements) {
+    const text = typeof item?.text === "string" ? item.text.trim() : "";
+    const checks = item?.checks;
+    if (!text || seen.has(text) || !Array.isArray(checks) || !checks.length ||
+        new Set(checks).size !== checks.length ||
+        checks.some(n => !Number.isSafeInteger(n) || n < 1 || n > plan.verification.length)) return;
+    rows.push({text,checks:[...checks]});
+    seen.add(text);
+  }
+  return rows;
+}
+
+export function requirementLines(plan) {
+  return plan?.requirements?.length ? ["需求与验收项",
+    ...plan.requirements.map((r,i) => (i+1) + ". " + r.text + " → " + r.checks.map(n => "#" + n).join(", "))] : [];
+}
+
+// Only direct invocations are eligible for matching. Never execute the plan text.
+export function planCheckIndexes(verification) {
+  const direct = /^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:test|build|lint|typecheck|check)|(?:npx |pnpm exec |bunx )?(?:vitest|jest|pytest)|python3? -m (?:pytest|unittest)|cargo (?:test|check|build)|go test|node --test)(?: [a-zA-Z0-9_@./:=+-]+)*$/;
+  return verification.flatMap((v,i) => typeof v === "string" && v.length <= 512 && direct.test(v) &&
+    !/(?:^| )(?:--(?:watch|help|version|dry-run|listTests|collect-only|co|no-run|list)|-list|-co|-h)(?: |$|=)/.test(v) &&
+    !/^(?:(?:npx|pnpm exec|bunx) )?vitest list(?: |$)/.test(v) ? [i] : []);
+}
+
+export function planExecutionPrompt(state, goal) {
+  const {plan,revision} = state;
+  const lines = [
+    (goal ? "/goal " : "") + "[已批准方案 · v" + revision + "] " + plan.title,
+    plan.summary,
+    "实施步骤",
+    ...plan.steps.map((step,i) => (i+1) + ". " + step.title + (step.detail ? " · " + step.detail : "")),
+    ...plan.files.map(f => f.action + " " + f.path + (f.reason ? " · " + f.reason : "")),
+    ...requirementLines(plan),
+    "验证清单",
+    ...plan.verification.map((item,i) => (i+1) + ". " + item),
+    ...plan.risks.map(r => "风险 · " + r),
+    "沿用仍有效的调研结果。按方案实施，修改后验证。逐项说明结果与未验证的原因，遵守当前权限和预算。"
+  ];
+  return lines.join("\n");
 }
 
 const PLAN_READY_SCHEMA = {
@@ -179,11 +229,22 @@ const PLAN_READY_SCHEMA = {
       },
       description: "Affected files with concrete paths and intended actions."
     },
+    requirements: {
+      type: "array", minItems: 1,
+      description: "Distinct requested outcomes and constraints, each linked to 1-based verification numbers.",
+      items: {
+        type:"object", additionalProperties:false, required:["text","checks"],
+        properties:{
+          text:{type:"string",minLength:1},
+          checks:{type:"array",minItems:1,items:{type:"integer",minimum:1}}
+        }
+      }
+    },
     verification: {
       type: "array",
       minItems: 1,
       items: { type: "string" },
-      description: "Exact commands, tests, and checks to prove correctness after implementation."
+      description: "One exact check per item. Use the smallest relevant project commands and observable acceptance criteria. Include a regression case for a bug. Do not chain commands."
     },
     risks: {
       type: "array",
@@ -203,7 +264,7 @@ export default function (pi) {
   const publishStatus = (ctx) => {
     ctx?.ui?.setStatus?.(
       PLAN_STATUS_KEY,
-      state.active ? JSON.stringify(state) : undefined
+      state.active ? JSON.stringify({...state,toolSelection:undefined}) : undefined
     );
   };
 
@@ -211,6 +272,8 @@ export default function (pi) {
     bus?.emit?.(PERMISSION_LOCK_EVENT, {
       owner: "plan",
       active: Boolean(active),
+      toolSelection: state.toolSelection,
+      capture: selection => { state = {...state,toolSelection:selection}; },
       ctx
     });
   };
@@ -321,9 +384,24 @@ export default function (pi) {
           ctx?.ui?.notify?.("该方案已批准执行，无需重复操作。", "info");
           return;
         }
+        if (parsed.goal && parsed.noRun) {
+          ctx?.ui?.notify?.("不能同时选择仅批准和转入目标模式。", "warning");
+          return;
+        }
+        if (!parsed.noRun && ctx?.isIdle && !ctx.isIdle()) {
+          ctx?.ui?.notify?.("请等待当前任务结束后再批准执行。", "warning");
+          return;
+        }
+        let startGoal;
+        if (parsed.goal) {
+          bus?.emit(PLAN_GOAL_EVENT, start => { startGoal = start; });
+          if (!startGoal) {
+            ctx?.ui?.notify?.("目标模式未就绪，方案仍待批准。", "warning");
+            return;
+          }
+        }
+        const executionPrompt = parsed.noRun ? undefined : planExecutionPrompt(state, parsed.goal);
         lastBranchApprovedKey = approvalKey;
-
-        const approvedPlan = state.plan;
         state = {
           ...state,
           active: false,
@@ -334,26 +412,11 @@ export default function (pi) {
         syncReadOnlyLock(false, ctx);
         publishStatus(ctx);
 
-        if (parsed.goal) {
-          const goalPrompt = `/goal 严格按已批准方案「${approvedPlan.title || state.topic || "已批准方案"}」执行并完成验证`;
-          void pi.sendUserMessage(
-            goalPrompt,
-            ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined
-          );
-        } else if (!parsed.noRun) {
-          const stepsSummary = approvedPlan.steps.map((s, idx) => `${idx + 1}. ${s.title}`).join("\n");
-          const executionPrompt = [
-            `[已批准方案 · v${state.revision}] ${approvedPlan.title}`,
-            approvedPlan.summary ? `方案摘要：${approvedPlan.summary}` : "",
-            stepsSummary ? `实施步骤：\n${stepsSummary}` : "",
-            "请立即开始按上述已批准方案实施并运行对应验证命令。"
-          ]
-            .filter(Boolean)
-            .join("\n\n");
-          void pi.sendUserMessage(
-            executionPrompt,
-            ctx?.isIdle && !ctx.isIdle() ? { deliverAs: "followUp" } : undefined
-          );
+        if (executionPrompt) {
+          // sendUserMessage does not dispatch slash commands in Pi RPC mode.
+          startGoal?.(state, ctx);
+          bindWorkflowSkills(pi, executionPrompt);
+          void pi.sendUserMessage(executionPrompt);
         }
         return;
       }
@@ -382,14 +445,15 @@ export default function (pi) {
         active: true,
         status: "planning",
         topic,
+        toolSelection: state.active ? state.toolSelection : undefined,
         plan: null,
         leafId: ctx?.sessionManager?.getLeafId?.() ?? null,
         sessionId: ctx?.sessionManager?.getSessionId?.() ?? null,
         updatedAt: Date.now()
       };
       pendingStart = null;
-      persistState();
       syncReadOnlyLock(true, ctx);
+      persistState();
       publishStatus(ctx);
       bindWorkflowSkills(pi, userPrompt);
       void pi.sendUserMessage(userPrompt);
@@ -409,12 +473,23 @@ export default function (pi) {
           content: [{ type: "text", text: "Plan Mode is not currently active. Start /plan before calling plan_ready." }]
         };
       }
+      if (state.status === "awaiting_approval" && state.plan) {
+        return {content:[{type:"text",text:"Plan v" + state.revision +
+          " is already awaiting approval. Wait for user feedback before submitting a revision."}]};
+      }
       const normalized = normalizePlanPayload(params);
-      if (!normalized.title || !normalized.summary || normalized.steps.length === 0) {
+      if (!normalized.title || !normalized.summary || !normalized.steps.length || !normalized.verification.length) {
         return {
           isError: true,
-          content: [{ type: "text", text: "plan_ready requires `title`, `summary`, and at least one step." }]
+          content: [{ type: "text", text: "plan_ready requires `title`, `summary`, at least one step and a non-empty verification checklist." }]
         };
+      }
+
+      if (params.requirements !== undefined) {
+        normalized.requirements = requirementsFor(params, normalized);
+        if (!normalized.requirements) {
+          return {isError:true, content:[{type:"text",text:"Plan not recorded. Use unique non-empty requirements and verification entries. Each requirement needs distinct valid 1-based check numbers."}]};
+        }
       }
 
       const nextRevision = (Number.isInteger(state.revision) ? state.revision : 0) + 1;
@@ -429,6 +504,7 @@ export default function (pi) {
         leafId,
         sessionId,
         plan: normalized,
+        checkIndexes: planCheckIndexes(normalized.verification),
         updatedAt: Date.now()
       };
       persistState();
@@ -454,12 +530,14 @@ export default function (pi) {
         active: true,
         status: "planning",
         topic: pendingStart.topic,
+        toolSelection: state.active ? state.toolSelection : undefined,
         plan: null,
         leafId: ctx?.sessionManager?.getLeafId?.() ?? null,
         sessionId: ctx?.sessionManager?.getSessionId?.() ?? null,
         updatedAt: Date.now()
       };
       pendingStart = null;
+      syncReadOnlyLock(true, ctx);
       persistState();
     }
 

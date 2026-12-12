@@ -36,6 +36,7 @@ export class SessionViewStore {
   private readonly listeners = new Set<() => void>();
   private frame?: number;
 
+  getSnapshot = () => this.current;
   getWorkspace = () => this.workspace;
   getWorkspaceTurns = () => this.workspace?.turns ?? emptyTurns;
   getTurns = () => this.current?.turns ?? emptyTurns;

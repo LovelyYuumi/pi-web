@@ -551,6 +551,7 @@ export const TurnItem = memo(function TurnItem({
       </div>
     ) : null;
   const userText = imageWithSkill ?? afterSkillsText;
+  const planHeader = isUserLike && /^\[已批准方案 · v\d+\] [^\n]+\n/.exec(userText)?.[0];
   const isGoalContinue = kind === "goal_continue";
   const parsedExportCmd = parseExportInvocation(turn.userMessage.text);
   const effectiveExportMeta =
@@ -845,7 +846,11 @@ export const TurnItem = memo(function TurnItem({
           ) : null}
           {userText ? (
             <div class={`turn-user-bubble${promptTag ? " has-prompt-tag" : ""}`}>
-              {promptTag}{promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
+              {promptTag}
+              {planHeader ? <details class="approved-plan">
+                <summary>{planHeader.trim()}</summary>
+                {reviewText(userText.slice(planHeader.length), onOpenFile)}
+              </details> : promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
           {(canShowUserCopy || sentTimeText || showCheckpointRevert || (turn.userEntryId && (onEditAndResendTurn || onForkTurn))) ? (

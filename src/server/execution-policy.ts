@@ -361,11 +361,11 @@ export class ExecutionPolicy {
     });
     if (this.decision(route, parent?.task) && !parent?.exception) throw new Error("后台任务需要费用授权，已暂停调用。");
     const {provider, id} = route.model;
-    const current = await rpc.sendCommand<{ model?: RawPiModel }>({ type: "get_state" });
-    if (!current.model || modelKey(current.model) !== modelKey(route.model)) {
+    let { model } = await rpc.sendCommand<{ model?: RawPiModel }>({ type: "get_state" });
+    if (!model || modelKey(model) !== modelKey(route.model)) {
       await rpc.sendCommand({ type: "set_model", provider, modelId: id });
+      ({ model } = await rpc.sendCommand<{ model?: RawPiModel }>({ type: "get_state" }));
     }
-    const { model } = await rpc.sendCommand<{model?:RawPiModel}>({type:"get_state"});
     if (!model || endpointStamp(model) !== endpoints.get(modelKey(route.model)) || !this.valid(route)
         || (parent && !this.active.has(parent.id))) throw new Error("后台模型校验失败。");
     // An exception never transfers to another endpoint or a different charge type.

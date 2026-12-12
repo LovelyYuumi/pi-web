@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { validPredecessors } from "../../extensions/multi-agent.mjs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
@@ -37,6 +38,7 @@ export interface SubagentDispatchTask {
   model?: string;
   thinking?: ThinkingLevel;
   timeoutMinutes?: number;
+  dependsOn?: number[];
 }
 
 export interface SubagentDispatchOptions {
@@ -256,6 +258,7 @@ export function sanitizeRestoredSubagentError(raw: unknown): string | undefined 
   if (typeof raw !== "string") return undefined;
   const text = raw.trim();
   if (!text) return undefined;
+  if (text === "前置任务未完成，已跳过此任务。" || text === "子任务输出未完成，请核对后重试。") return text;
   if (SAFE_SUBAGENT_LOCAL_ERROR_RE.test(text) && text.length <= 160 && !/[\r\n]/.test(text)) {
     return text;
   }
@@ -300,6 +303,8 @@ function toSummary(detail: SubagentRunDetail): SubagentRunSummary {
     role: detail.role,
     ...(detail.roleDescription ? { roleDescription: detail.roleDescription } : {}),
     task: detail.task,
+    ...(detail.skipped ? {skipped:true} : {}),
+    ...(detail.taskNumber ? {taskNumber:detail.taskNumber, dependsOn:detail.dependsOn} : {}),
     ...(detail.model ? { model: detail.model } : {}),
     ...(detail.thinking ? { thinking: detail.thinking } : {}),
     tools: [...detail.tools],
@@ -511,11 +516,16 @@ export class SubagentManager {
     const rolesPayload = listAgentRoles(opts.agentDir, opts.cwd, opts.approveMode);
     const activeRoles = rolesPayload.activeRoles;
     const batchId = crypto.randomUUID().slice(0, 10);
+    const linked = opts.tasks.some(task => task.dependsOn !== undefined);
+    if (linked && (opts.tasks.length > MAX_BATCH_TASKS ||
+        opts.tasks.some((task,i) => task.dependsOn !== undefined && !validPredecessors(task.dependsOn,i)))) {
+      throw new Error("子任务依赖无效。");
+    }
     const tasks = opts.tasks.slice(0, MAX_BATCH_TASKS);
 
     // Compare complete paths in memory. The UI and history receive only the existing sanitized hint.
     const firstWriter = new Map<string, SubagentRunDetail>();
-    const records: InternalRunRecord[] = tasks.map((taskSpec) => {
+    const records: InternalRunRecord[] = tasks.map((taskSpec, index) => {
       const matchedRole = resolveRole(taskSpec.role, activeRoles);
       const runId = crypto.randomUUID().slice(0, 12);
       const effectiveModel = opts.lock ||
@@ -547,6 +557,7 @@ export class SubagentManager {
         role: matchedRole?.name ?? taskSpec.role.trim(),
         roleDescription: matchedRole?.description,
         task: taskSpec.task,
+        ...(linked ? {taskNumber:index+1, dependsOn:taskSpec.dependsOn?.slice()} : {}),
         ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(effectiveThinking ? { thinking: effectiveThinking } : {}),
         ...(clampTimeoutMinutes(taskSpec.timeoutMinutes) !== undefined
@@ -571,13 +582,6 @@ export class SubagentManager {
       opts.onUpdate?.(toSummary(detail));
       return record;
     });
-
-    const queue = records
-      .map((rec, idx) => ({ rec, matchedRole: resolveRole(tasks[idx]!.role, activeRoles) }))
-      .filter(
-        (item): item is { rec: InternalRunRecord; matchedRole: AgentRoleEntry } =>
-          Boolean(item.matchedRole) && item.rec.detail.status === "queued"
-      );
 
     const maxWorkers = opts.execution?.enabled && opts.execution.settings.mode === "economy" ? 2 : MAX_CONCURRENT_SUBAGENTS;
 
@@ -810,9 +814,14 @@ export class SubagentManager {
           }
 
           if (type === "agent_settled") {
-            if (event.aborted) {
+            const final = Array.isArray(event.messages)
+              ? [...event.messages].reverse().find(m => m?.role === "assistant") : undefined;
+            const stop = final?.stopReason ?? lastAssistantStopReason;
+            if (event.aborted || stop === "aborted") {
               finish("cancelled", "子 Agent 已中断");
-            } else if (lastAssistantStopReason === "error" || lastAssistantError) {
+            } else if (stop === "length" || stop === "toolUse") {
+              finish("error", "子任务输出未完成，请核对后重试。");
+            } else if (stop === "error" || lastAssistantError) {
               finish("error", lastAssistantError || "子 Agent 请求失败");
             } else {
               finish("completed");
@@ -855,9 +864,24 @@ export class SubagentManager {
       });
     };
 
-    await Promise.all(queue.map(({rec, matchedRole}) =>
-      this.schedule(opts.sessionKey, rec, maxWorkers, () => runSingle(rec, matchedRole))
-    ));
+    // Waiting on prerequisites must not occupy a worker or reserve a model budget.
+    const jobs: Promise<void>[] = [];
+    const dispatch = async (rec: InternalRunRecord, index: number) => {
+      if (rec.detail.status !== "queued") return;
+      const parents = rec.detail.dependsOn;
+      if (parents?.length) {
+        await Promise.all(parents.map(n => jobs[n-1]));
+        if (rec.detail.status !== "queued") return;
+        if (parents.some(n => records[n-1]!.detail.status !== "completed")) {
+          rec.detail.skipped = true;
+          return this.finishRun(rec, "cancelled", "前置任务未完成，已跳过此任务。");
+        }
+      }
+      const role = resolveRole(tasks[index]!.role, activeRoles)!;
+      await this.schedule(opts.sessionKey, rec, maxWorkers, () => runSingle(rec,role));
+    };
+    records.forEach((rec,index) => jobs.push(dispatch(rec,index)));
+    await Promise.all(jobs);
 
     return {
       batchId,

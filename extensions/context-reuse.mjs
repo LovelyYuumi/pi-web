@@ -35,25 +35,75 @@ export function foldLog(text) {
   return {text:folded, repeats, bytes:Buffer.byteLength(text)-Buffer.byteLength(folded)};
 }
 
-// Only compare successful text reads of the same range still present in this request.
+function readLines(read) {
+  if (!read.offset || !read.limit) return;
+  const body = read.raw.slice(0,read.raw.length - read.continuation.length);
+  const lines = body.split("\n");
+  if (lines.length > read.limit || lines.length > 2000 ||
+      !Number.isSafeInteger(read.offset + lines.length)) return;
+  if (read.continuation && !read.continuation.endsWith("Use offset=" + (read.offset + lines.length) + " to continue.]")) return;
+  return lines;
+}
+
+// Match by absolute line number, never by searching for a repeated code fragment.
+function overlapReference(previous, current) {
+  const oldLines = readLines(previous);
+  const lines = readLines(current);
+  if (!oldLines || !lines) return;
+  const start = Math.max(current.offset,previous.offset);
+  const end = Math.min(current.offset + lines.length, previous.offset + oldLines.length);
+  if (end - start < 8) return;
+  let chars = 0;
+  for (let line=start; line<end; line++) {
+    const next = lines[line-current.offset];
+    if (next !== oldLines[line-previous.offset]) return;
+    chars += next.length;
+  }
+  if (chars < 1024) return;
+  const note = "[Pi Studio: lines " + start + "-" + (end-1) +
+    " match the earlier read of this path at offset " + previous.offset +
+    ", limit " + previous.limit + ". Only these lines are omitted.]";
+  lines.splice(start-current.offset,end-start,note);
+  return lines.join("\n") + current.continuation;
+}
+
+// Retain only explicit, non-overlapping windows. A new read invalidates every
+// intersecting anchor even when only a single line changed.
+function disjoint(a, b) {
+  return a.offset && b.offset && a.limit && b.limit &&
+    (a.offset - b.offset >= b.limit || b.offset - a.offset >= a.limit);
+}
+
+// Only compare successful text reads still present in this request.
 // Keep the first complete copy in place so appending messages cannot rewrite a warm prefix.
 function readReference(files, call, message, raw) {
   const args = call.arguments;
   const path = args?.path;
   if (typeof path !== "string" || !path || path.length > 4096) return;
-  const previous = files.get(path);
+  const anchors = files.get(path) ?? [];
   files.delete(path);
   const {offset,limit} = args;
   if (Object.keys(args).some(key => !["path","offset","limit"].includes(key)) ||
       [offset,limit].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 1)) ||
       message.isError !== false || message.details != null ||
-      typeof raw !== "string" || raw.length < 2048 || raw.length > 51200 ||
-      raw.includes("[Pi Studio: identical read") || /truncated/i.test(raw)) return;
-  if (files.size >= 64) files.delete(files.keys().next().value);
-  files.set(path,{raw,offset,limit});
-  if (previous?.raw !== raw || previous.offset !== offset || previous.limit !== limit) return;
+      typeof raw !== "string" || raw.length < 1024 || raw.length > 51200 ||
+      raw.includes("[Pi Studio:") || /truncated/i.test(raw)) return;
   const continuation = /\n\n\[\d+ more lines? in file\. Use offset=\d+ to continue\.\]$/.exec(raw)?.[0] ?? "";
   if (!continuation && /Use offset=|more lines in file/i.test(raw)) return;
+  const current = {raw,offset,limit,continuation};
+  const previous = anchors.find(item => !disjoint(item,current));
+  const retained = anchors.filter(item => disjoint(item,current)).slice(0,3);
+  if (previous && (previous.offset !== offset || previous.limit !== limit)) {
+    const text = overlapReference(previous,current);
+    // A partial projection cannot serve as the source for another reference.
+    if (text) {
+      if (retained.length) files.set(path,retained);
+      return {text,bytes:Buffer.byteLength(raw)-Buffer.byteLength(text),repeats:0};
+    }
+  }
+  if (files.size >= 64) files.delete(files.keys().next().value);
+  files.set(path,[current,...retained]);
+  if (raw.length < 2048 || previous?.raw !== raw || previous.offset !== offset || previous.limit !== limit) return;
   const text = "[Pi Studio: identical read. This read returned the same text as the last complete result for this path and range above.]" + continuation;
   return {text,bytes:Buffer.byteLength(raw)-Buffer.byteLength(text),repeats:0};
 }

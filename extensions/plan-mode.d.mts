@@ -19,10 +19,12 @@ export interface StructuredPlanPayload {
   steps: PlanModeStep[];
   files: PlanModeFileRef[];
   verification: string[];
+  requirements?: { text: string; checks: number[] }[];
   risks: string[];
 }
 
 export interface PlanModeState {
+  checkIndexes?: number[];
   active: boolean;
   status: "planning" | "awaiting_approval" | "approved" | "stopped";
   topic: string;
@@ -32,6 +34,9 @@ export interface PlanModeState {
   plan: StructuredPlanPayload | null;
   updatedAt: number;
 }
+
+export declare function planExecutionPrompt(state: PlanModeState, goal?: boolean): string;
+export declare function planCheckIndexes(verification: string[]): number[];
 
 export declare function parsePlanArgs(rawArgs: string): {
   action: "start" | "stop" | "status" | "approve";

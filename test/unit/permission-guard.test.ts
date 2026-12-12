@@ -289,6 +289,44 @@ describe("permission-guard & provider capabilities", () => {
     ).toEqual(["read", "grep"]);
   });
 
+  it("restores only the native tools active before planning in the same session and tool configuration", async () => {
+    const cwd=fs.mkdtempSync(path.join(os.tmpdir(),"pi-plan-guard-"));
+    cleanups.push(()=>fs.rmSync(cwd,{recursive:true,force:true}));
+    vi.stubEnv("PI_STUDIO_AGENT_DIR",cwd);
+    vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE","standard");
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY",undefined);
+    const start = async (sessionId:string,activeTools:string[])=>{
+      const h=createPermissionHarness([],{sessionId,activeTools,cwd});
+      await h.emit("session_start",{});
+      return h;
+    };
+    vi.stubEnv("PI_STUDIO_PLAN_TRUST","saved_approved");
+    const initial=await start("s",["read","bash","edit","custom_mcp_write"]);
+    let saved:unknown;
+    initial.pi.events.emit(PERMISSION_LOCK_EVENT,{owner:"plan",active:true,ctx:initial.ctx,
+      capture:(data:unknown)=>{saved=data;}});
+    expect(saved).toMatchObject({names:["bash","edit"]});
+    const restore=async (sessionId:string)=>{
+      const h=await start(sessionId,["read"]);
+      h.pi.events.emit(PERMISSION_LOCK_EVENT,{owner:"plan",active:true,ctx:h.ctx,toolSelection:saved});
+      expect(h.getActiveTools()).not.toContain("bash");
+      h.pi.events.emit(PERMISSION_LOCK_EVENT,{owner:"plan",active:false,ctx:h.ctx});
+      return h.getActiveTools();
+    };
+    expect(await restore("s")).toEqual(["read","bash","edit"]);
+    expect(await restore("fork")).toEqual(["read"]);
+    for (const trust of ["saved_denied","no-approve","untrusted_skipped",undefined]) {
+      vi.stubEnv("PI_STUDIO_PLAN_TRUST",trust);
+      expect(await restore("s")).toEqual(["read"]);
+    }
+    vi.stubEnv("PI_STUDIO_PLAN_TRUST","saved_approved");
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY","1");
+    expect(await restore("s")).not.toContain("bash");
+    vi.stubEnv("PI_STUDIO_FORCE_READ_ONLY",undefined);
+    fs.writeFileSync(path.join(cwd,"settings.json"),JSON.stringify({defaultTools:["read"]}));
+    expect(await restore("s")).toEqual(["read"]);
+  });
+
   it("keeps a stable ordered loadout, but repairs drift while read-only", async () => {
     vi.stubEnv("PI_STUDIO_INITIAL_PERMISSION_MODE","standard");
     vi.stubEnv("PI_STUDIO_DRAFT_PERMISSION_MODE",undefined);

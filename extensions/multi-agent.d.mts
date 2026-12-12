@@ -11,9 +11,11 @@ export interface ParsedSubagentProtocolTask {
   model?: string;
   thinking?: string;
   timeoutMinutes?: number;
+  dependsOn?: number[];
 }
 
 export function parseSubagentProtocol(placeholder: unknown): { tasks: ParsedSubagentProtocolTask[] } | null;
+export function validPredecessors(list: unknown, index: number): list is number[];
 export function normalizeSubagentTasks(rawTasks: unknown): ParsedSubagentProtocolTask[];
 export default function multiAgentExtension(pi: unknown): void;
 

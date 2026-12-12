@@ -1,9 +1,10 @@
+import { parseGoalArgs, type ParsedGoalInvocation } from "../../extensions/goal-command.mjs";
+export { GOAL_DEFAULT_MAX_ROUNDS, GOAL_MAX_ROUNDS_LIMIT, type ParsedGoalInvocation } from "../../extensions/goal-command.mjs";
+
 export const IMAGE_COMMAND = "/generate-image";
 export const GRILL_ME_COMMAND = "/grill-me";
 export const GRILL_ME_IMAGE_PREFIX = "[grill-me]";
 export const GOAL_COMMAND = "/goal";
-export const GOAL_DEFAULT_MAX_ROUNDS = 20;
-export const GOAL_MAX_ROUNDS_LIMIT = 100;
 export const EXPORT_COMMAND = "/export";
 export const AGENT_COMMAND = "/agent";
 export const TEAM_COMMAND = "/team";
@@ -47,46 +48,9 @@ export function goalCommandPrompt(text: string): string | undefined {
   return command ? text.slice(command.argumentsStart).trim() : undefined;
 }
 
-export interface ParsedGoalInvocation {
-  action: "start" | "stop" | "status";
-  objective: string;
-  maxRounds: number;
-}
-
-function clampMaxRounds(value: number): number {
-  if (!Number.isFinite(value)) return GOAL_DEFAULT_MAX_ROUNDS;
-  return Math.max(1, Math.min(GOAL_MAX_ROUNDS_LIMIT, Math.trunc(value)));
-}
-
-/**
- * Parses `/goal [--max-rounds N] <objective>` or `/goal stop` / `/goal status`.
- * Returns undefined if the input does not invoke `/goal`.
- */
 export function parseGoalInvocation(text: string): ParsedGoalInvocation | undefined {
   const args = goalCommandPrompt(text);
-  if (args === undefined) return undefined;
-
-  const trimmed = args.trim();
-  if (/^(?:stop|cancel)$/i.test(trimmed)) {
-    return { action: "stop", objective: "", maxRounds: GOAL_DEFAULT_MAX_ROUNDS };
-  }
-  if (/^status$/i.test(trimmed)) {
-    return { action: "status", objective: "", maxRounds: GOAL_DEFAULT_MAX_ROUNDS };
-  }
-
-  let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
-  let rest = trimmed;
-  const flagRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
-  rest = rest.replace(flagRe, (_full, digits: string) => {
-    maxRounds = clampMaxRounds(Number(digits));
-    return " ";
-  });
-  const objective = rest.replace(/\s+/g, " ").trim();
-  return {
-    action: "start",
-    objective,
-    maxRounds
-  };
+  return args === undefined ? undefined : parseGoalArgs(args);
 }
 
 export function exportCommand(text: string): { argumentsStart: number } | undefined {

@@ -91,14 +91,15 @@ export function subagentStatusLabel(status: SubagentRunSummary["status"]): strin
 export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: SubagentRunsProps) {
   const hasLive = runs.some((r) => r.status === "queued" || r.status === "running");
   const errorCount = runs.filter((r) => r.status === "error").length;
-  const cancelledCount = runs.filter((r) => r.status === "cancelled").length;
+  const skippedCount = runs.filter(r => r.skipped).length;
+  const cancelledCount = runs.filter(r => r.status === "cancelled" && !r.skipped).length;
   const doneCount = runs.filter((r) => r.status === "completed").length;
   const runningCount = runs.filter((r) => r.status === "running").length;
   const queuedCount = runs.filter((r) => r.status === "queued").length;
 
   // Large historical settled batches (4+ runs with zero failures) collapse neatly by default;
   // live batches or batches containing errors stay expanded for immediate visibility.
-  const [collapsed, setCollapsed] = useState(() => !hasLive && errorCount === 0 && runs.length >= 4);
+  const [collapsed, setCollapsed] = useState(() => !hasLive && errorCount === 0 && cancelledCount === 0 && skippedCount === 0 && runs.length >= 4);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -142,15 +143,18 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
                 <WarningIcon size={10} />
               ) : null}
             </span>
-            <span class="subagent-role-badge">{run.role}</span>
+            <span class="subagent-role-badge">{run.taskNumber ? "#" + run.taskNumber + " " : ""}{run.role}</span>
             <span class="subagent-meta-right">
-              <span>{run.wrappingUp && active ? uiText("收尾中") : subagentStatusLabel(run.status)}</span>
+              <span>{run.skipped ? uiText("已跳过") : run.wrappingUp && active ? uiText("收尾中") : subagentStatusLabel(run.status)}</span>
               <span>· {formatElapsed(run.startedAt, run.endedAt, nowMs)}</span>
               {run.toolCount > 0 ? <span>· {uiText("{0} 工具", run.toolCount)}</span> : null}
               <ChevronRightIcon size={12} />
             </span>
           </div>
           <div class="subagent-task-line">{run.task}</div>
+          {!!run.dependsOn?.length && <div class="subagent-live-line">
+            {uiText("前置任务 {0}",run.dependsOn.map(n=>"#"+n).join(" · "))}
+          </div>}
           {run.sharedWriteTarget && <div class="subagent-live-line is-error">
             {uiText("多个子任务尝试写入 {0}，请核对最终差异。",run.sharedWriteTarget)}
           </div>}
@@ -225,6 +229,9 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
           {errorCount > 0 ? (
             <span class="subagent-count-pill is-error">{uiText("失败 {0}", errorCount)}</span>
           ) : null}
+          {skippedCount > 0 && (
+            <span class="subagent-count-pill is-cancelled">{uiText("已跳过 {0}",skippedCount)}</span>
+          )}
           {cancelledCount > 0 ? (
             <span class="subagent-count-pill is-cancelled">{uiText("已取消 {0}", cancelledCount)}</span>
           ) : null}

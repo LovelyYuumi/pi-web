@@ -1721,6 +1721,13 @@ textarea.clean-input:focus-visible {
   z-index: 1;
 }
 
+.history-loading {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+  text-align: center;
+  padding-block: 6px;
+}
+
 .turn-deferred {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
@@ -1766,6 +1773,10 @@ textarea.clean-input:focus-visible {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.approved-plan { max-width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.approved-plan summary { cursor: pointer; font-weight: 550; }
+.approved-plan[open] summary { margin-bottom: 8px; }
 
 .turn-user-meta {
   display: flex;
@@ -10306,6 +10317,7 @@ dialog.askq-dock[open] {
 
 .goal-mode-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -10319,12 +10331,20 @@ dialog.askq-dock[open] {
   font-size: 13px;
 }
 
+.goal-recovery details { flex: 1 1 230px; min-width: 0; overflow-wrap: anywhere; }
+.goal-recovery summary { cursor: pointer; line-height: 1.7; }
+.goal-recovery details:not([open]) summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goal-recovery details[open] { max-height: 22vh; max-height: min(22dvh, 10rem); overflow: auto; }
+.goal-recovery details div { color: var(--text-muted); margin-top: 4px; line-height: 1.5; }
+.goal-recovery strong, .goal-recovery button:last-child { color: var(--accent); }
+.goal-recovery .goal-mode-banner-meta { margin-inline-start: auto; }
+
 .goal-mode-banner-main {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 190px;
 }
 
 .goal-mode-pill {
@@ -10355,14 +10375,23 @@ dialog.askq-dock[open] {
 }
 
 .goal-mode-objective {
+  min-width: 0;
   color: var(--text-ink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.goal-check-progress {
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .goal-mode-banner-meta {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
@@ -10509,10 +10538,11 @@ dialog.askq-dock[open] {
 
 @media (max-width: 600px) {
   .goal-mode-banner {
-    flex-direction: column;
+    flex-flow: column nowrap;
     align-items: stretch;
     gap: 8px;
   }
+  .goal-mode-banner-main { flex: 0 1 auto; max-width: 100%; }
   .goal-mode-banner-meta {
     justify-content: space-between;
   }

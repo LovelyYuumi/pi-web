@@ -1,3 +1,4 @@
+import { inspectCheckReport } from "../../../extensions/check-report.mjs";
 import { uiText } from "./i18n";
 import type { Turn, TurnToolCall } from "@shared/types";
 
@@ -65,7 +66,7 @@ export function checkEvidence(calls: TurnToolCall[]): CheckEvidence[] {
     const shell = call.toolName === "bash" || call.toolName === "powershell";
     const command = shell ? call.argsPreview.match(/^(?:command|script)=(.+)$/)?.[1] : undefined;
     if (!command || !runner.test(command) || /[;&|`<>$…]/.test(command) || call.status === "running") {
-      if (call.fileChange || shell || ["edit","write","apply_patch"].includes(call.toolName)) {
+      if (call.fileChange || shell || ["edit","write","apply_patch","multi_edit","patch","delete","delete_file","exec","shell","run_command","run_subagent","run_subagents"].includes(call.toolName)) {
         while (invalidated < checks.length) checks[invalidated++]!.status = "changed";
       }
       continue;
@@ -74,12 +75,18 @@ export function checkEvidence(calls: TurnToolCall[]): CheckEvidence[] {
     const summaries = output.split(/\r?\n/).filter(line =>
       /^\s*(?:Tests:?\s+|test result:\s+|(?:=+\s*)?\d+ (?:passed|failed)(?:,| in ))/i.test(line) &&
       /\b\d+ (?:failed|passed)\b/.test(line));
-    const passed = Number(summaries.at(-1)?.match(/(\d+) passed\b/i)?.[1] ?? 0);
-    const failed = summaries.reduce((sum,line) => sum + Number(line.match(/(\d+) failed\b/i)?.[1] ?? 0), 0);
-    const errors = /\b[1-9]\d* errors?\b/i.test(output) || /^FAILED \((?:errors|failures)=/m.test(output);
+    const nodeCounts = [...output.matchAll(/^(?:ℹ|#) (tests|pass|fail|cancelled|skipped|todo) (\d+)\s*$/gm)];
+    const node = new Map(nodeCounts.map(([,key,count])=>[key,Number(count)]));
+    const nodeComplete = nodeCounts.length === 6 && node.size === 6 &&
+      node.get("tests") === nodeCounts.slice(1).reduce((sum,[,,n])=>sum+Number(n),0) && nodeCounts[0]?.[1] === "tests";
+    const report = inspectCheckReport(output);
+    const onlyCargo = report.cargoSuites > 0 && report.cargoSuites === summaries.length && !nodeCounts.length;
+    const passed = onlyCargo ? report.cargoPassed : nodeComplete ? node.get("pass")! : Number(summaries.at(-1)?.match(/(\d+) passed\b/i)?.[1] ?? 0);
+    const failed = nodeCounts.reduce((n,[,key,count])=>key === "fail" ? n+Number(count) : n,0) + summaries.reduce((sum,line) => sum + Number(line.match(/(\d+) failed\b/i)?.[1] ?? 0), 0);
+    const errors = nodeCounts.some(([,key,n])=>key==="cancelled" && Number(n)>0) || /\b[1-9]\d* errors?\b/i.test(output) || /^FAILED \((?:errors|failures)=/m.test(output);
     const partial = call.truncated || call.bufferedBytes > 4096;
-    const status = (call.exitCode !== undefined && call.exitCode !== 0) || call.isError || call.status === "error" || failed > 0 || errors ? "failed"
-      : passed && summaries.length === 1 && !partial ? "reported" : "unknown";
+    const status = (call.exitCode !== undefined && call.exitCode !== 0) || call.isError || call.status === "error" || failed > 0 || errors || report.failed ? "failed"
+      : passed && (nodeCounts.length ? nodeComplete && !summaries.length : onlyCargo || summaries.length === 1) && !partial ? "reported" : "unknown";
     checks.push({ command, passed, failed, output, partial, status, failedAtRun: status === "failed",
       exitCode: call.exitCode, checkBase: call.checkBase, recordedAt: call.recordedAt, durationMs: call.durationMs });
   }

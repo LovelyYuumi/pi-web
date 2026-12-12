@@ -118,6 +118,69 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
     expect(parseSubagentProtocol("other prompt")).toBeNull();
   });
 
+  it("rejects invalid prerequisite graphs instead of dropping or renumbering tasks", () => {
+    const spec = {role:"researcher",task:"inspect"};
+    const parse = (tasks:unknown[]) => parseSubagentProtocol("__PI_STUDIO_SUBAGENT_V1__:"+JSON.stringify({tasks}));
+    for (const dependsOn of [[0],[-1],[2],[3],[1,1],["1"],[.5],null,1]) {
+      expect(parse([spec,{...spec,dependsOn}])).toBeNull();
+    }
+    expect(parse([{},spec,{...spec,dependsOn:[1]}])).toBeNull();
+    expect(parse([...Array(8).fill(spec),{...spec,dependsOn:[1]}])).toBeNull();
+    expect(parse([spec,{...spec,dependsOn:[1]}])?.tasks[1].dependsOn).toEqual([1]);
+  });
+
+  it("waits for all prerequisites, skips failed chains and starts independent work immediately",async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"pi-dependencies-"));
+    cleanups.push(() => fs.rmSync(tmp,{recursive:true,force:true}));
+    FakeSubagentRpc.holdUntilCancel=false;
+    const events:string[]=[];
+    const mgr=new SubagentManager({rpcFactory:opts=>new FakeSubagentRpc(opts) as any});
+    const task=(task:string,dependsOn?:number[],role="researcher")=>({task,role,dependsOn});
+    const batch=await mgr.dispatchBatch({sessionKey:"deps",cwd:tmp,agentDir:tmp,piBin:"fake-pi",
+      tasks:[task("a"),task("b",[1]),task("c"),task("d",[2,3]),task("e",[],"unknown-role"),
+        task("f",[5]),task("g",[6])],
+      onUpdate:r=>events.push(r.task+":"+r.status)});
+    expect(batch.runs.map(r=>r.summary.status)).toEqual(["completed","completed","completed","completed","error","cancelled","cancelled"]);
+    expect(events.indexOf("c:running")).toBeLessThan(events.indexOf("a:completed"));
+    expect(events.indexOf("b:running")).toBeGreaterThan(events.indexOf("a:completed"));
+    expect(events.indexOf("d:running")).toBeGreaterThan(events.indexOf("b:completed"));
+    expect(events).not.toContain("g:running");
+    expect(batch.runs[3].summary).toMatchObject({taskNumber:4,dependsOn:[2,3]});
+    expect(batch.runs[5].summary.errorMessage).toContain("前置任务");
+  });
+
+  it.each(["length","toolUse","error","aborted"])("does not release dependents on a child ending with %s", async stopReason => {
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pi-short-deps-"));
+    cleanups.push(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+    let starts=0;
+    class Short extends FakeSubagentRpc {
+      async sendCommand(cmd:any) {
+        if (cmd.type === "prompt") this.emit("event",{type:"agent_settled",messages:[{role:"assistant",stopReason}]});
+        return {success:true};
+      }
+    }
+    const mgr=new SubagentManager({rpcFactory:opts=>{starts++;return new Short(opts) as any;}});
+    const {runs}=await mgr.dispatchBatch({sessionKey:"short",cwd:tmp,agentDir:tmp,piBin:"fake-pi",
+      tasks:[{role:"researcher",task:"a"},{role:"researcher",task:"b",dependsOn:[1]}]});
+    expect(runs[1].summary).toMatchObject({status:"cancelled",skipped:true,toolCount:0});
+    expect(starts).toBe(1);
+  });
+
+  it("cancels a blocked chain without launching dependent processes",async () => {
+    const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pi-cancel-deps-"));
+    cleanups.push(()=>fs.rmSync(tmp,{recursive:true,force:true}));
+    FakeSubagentRpc.holdUntilCancel=true;
+    let starts=0;
+    const mgr=new SubagentManager({rpcFactory:opts=>{starts++;return new FakeSubagentRpc(opts) as any;}});
+    try {
+      const promise=mgr.dispatchBatch({sessionKey:"blocked",cwd:tmp,agentDir:tmp,piBin:"fake-pi",
+        tasks:[{role:"researcher",task:"a"},{role:"researcher",task:"b",dependsOn:[1]}]});
+      await mgr.cancelRun("blocked",mgr.listSessionRuns("blocked")[0].runId);
+      expect((await promise).runs.map(r=>r.summary.status)).toEqual(["cancelled","cancelled"]);
+      expect(starts).toBe(1);
+    } finally { FakeSubagentRpc.holdUntilCancel=false; }
+  });
+
   it("tracks same-batch write attempts by full path without exporting parent directories", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(),"pi-writers-"));
     cleanups.push(() => fs.rmSync(tmp,{recursive:true,force:true}));

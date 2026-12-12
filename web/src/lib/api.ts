@@ -1,3 +1,4 @@
+import { DEFER_HISTORY_AT } from "@shared/types";
 import { uiText, serverText } from "./i18n";
 import type {
   AcpPermissionMode,
@@ -770,9 +771,12 @@ export function fetchProjectSessions(projectId: string): Promise<{ project: Regi
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions`);
 }
 
-export function openProjectDefault(projectId: string, draftKeysByFolder?: Record<string, string>): Promise<{ snapshot: SessionSnapshot }> {
+const recentHistory = { "x-pi-web-history": "recent" };
+
+export function openProjectDefault(projectId: string, draftKeysByFolder?: Record<string, string>, preview = false): Promise<{ snapshot: SessionSnapshot }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/open`, {
     method: "POST",
+    headers: preview ? recentHistory : undefined,
     body: JSON.stringify({ draftKeysByFolder })
   });
 }
@@ -784,17 +788,18 @@ export function createNewSession(projectId: string, folderId?: string, previousD
   });
 }
 
-export function resumeProjectSession(projectId: string, session: string | HistoricalSessionMeta): Promise<{ snapshot: SessionSnapshot }> {
+export function resumeProjectSession(projectId: string, session: string | HistoricalSessionMeta, preview = false): Promise<{ snapshot: SessionSnapshot }> {
   const selection = typeof session === "string" ? { sessionId: session }
     : { sessionId: session.sessionId, folderId: session.folderId, fileName: session.fileName };
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/resume`, {
     method: "POST",
+    headers: preview ? recentHistory : undefined,
     body: JSON.stringify(selection)
   });
 }
 
-export function fetchSessionSnapshot(sessionKey: string, signal?: AbortSignal): Promise<{ snapshot: SessionSnapshot }> {
-  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/snapshot`, { signal });
+export function fetchSessionSnapshot(sessionKey: string, signal?: AbortSignal, preview = false): Promise<{ snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/snapshot`, { signal, headers: preview ? recentHistory : undefined });
 }
 
 export function forkSession(sessionKey: string, payload: ForkSessionRequest): Promise<ForkSessionResponse> {
@@ -1482,6 +1487,8 @@ export function runMagpieActionApi(
 export function connectSessionWs(
   sessionKey: string,
   handlers: {
+    initialHistory?: boolean;
+    currentSnapshot?: () => SessionSnapshot | null;
     onMessage: (msg: WsServerMessage) => void;
     onConnectionChange: (state: "connecting" | "connected" | "disconnected") => void;
   }
@@ -1496,7 +1503,13 @@ export function connectSessionWs(
     if (closedByCaller) return;
     handlers.onConnectionChange("connecting");
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    ws = new WebSocket(`${proto}//${location.host}/ws?sessionKey=${encodeURIComponent(sessionKey)}&thinkingDelta=1`);
+    const current = handlers.currentSnapshot?.();
+    const reconnectHistory = ws && current?.sessionKey === sessionKey &&
+      (current.pendingHistory || current.turns.length >= DEFER_HISTORY_AT);
+    const history = ((!ws && handlers.initialHistory) || reconnectHistory) ? "&historyHttp=1" : "";
+    const socket = new WebSocket(`${proto}//${location.host}/ws?sessionKey=${encodeURIComponent(sessionKey)}&thinkingDelta=1${history}`);
+    ws = socket;
+    let historyRequest: AbortController | undefined;
     let revision: number | undefined;
     let awaitingSnapshot = false;
 
@@ -1513,7 +1526,42 @@ export function connectSessionWs(
     ws.onmessage = (ev) => {
       try {
         const msg = JSON.parse(String(ev.data)) as WsServerMessage;
+        if (msg.type === "resync_required" && msg.reason === "initial_history" && history && msg.sessionKey === sessionKey) {
+          // Accept a full response only if it covers all updates received in
+          // the meantime. A racing stream or failed fetch uses ordered WS resync.
+          if (historyRequest) return;
+          const loading = new AbortController();
+          historyRequest = loading;
+          const recover = () => {
+            if (loading.signal.aborted || closedByCaller || socket.readyState !== WebSocket.OPEN) return;
+            awaitingSnapshot = true;
+            socket.send(JSON.stringify({type:"resync"}));
+          };
+          const known = handlers.currentSnapshot?.();
+          const version = reconnectHistory && known?.sessionKey === sessionKey && !known.pendingHistory &&
+            known.historyVersion?.endsWith("." + known.seq) ? known.historyVersion : undefined;
+          void apiFetch<{snapshot:SessionSnapshot; reusedTurns?:number}>(
+            "/api/sessions/" + encodeURIComponent(sessionKey) + "/snapshot", {
+              signal:loading.signal,
+              headers:version ? {"x-pi-web-history-version":version} : undefined
+            }).then(({snapshot,reusedTurns}) => {
+            if (loading.signal.aborted || closedByCaller || awaitingSnapshot) return;
+            if (snapshot.sessionKey !== sessionKey || snapshot.pendingHistory || snapshot.seq < (revision ?? 0)) return recover();
+            if (reusedTurns !== undefined) {
+              if (!version || !known || snapshot.historyVersion !== version || snapshot.seq !== known.seq ||
+                  known !== handlers.currentSnapshot?.() || known.sessionId !== snapshot.sessionId ||
+                  known.activeLeafId !== snapshot.activeLeafId || known.turns.length !== reusedTurns) return recover();
+              snapshot.turns = known.turns;
+            }
+            revision = snapshot.seq;
+            handlers.onMessage({type:"snapshot",sessionKey,snapshot});
+          }).catch(recover).finally(() => {
+            if (historyRequest === loading) historyRequest = undefined;
+          });
+          return;
+        }
         if (msg.type === "snapshot") {
+          historyRequest?.abort();
           revision = msg.snapshot.seq;
           awaitingSnapshot = false;
         } else if ("seq" in msg && msg.sessionKey === sessionKey) {
@@ -1532,6 +1580,7 @@ export function connectSessionWs(
     };
 
     ws.onclose = () => {
+      historyRequest?.abort();
       if (pingTimer) window.clearInterval(pingTimer);
       if (closedByCaller) return;
       handlers.onConnectionChange("disconnected");

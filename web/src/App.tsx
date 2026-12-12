@@ -302,6 +302,36 @@ function readStoredWorkbenchWidth(): number {
   return 410;
 }
 
+function PausedGoal({raw, busy, send}: {
+  raw: string; busy: boolean; send: (params:{message:string}) => Promise<void>
+}) {
+  const [sending,setSending] = useState(false);
+  let item: {checkpoint:string; goal:string; title?:string; reason?:string; round:number; maxRounds:number};
+  try { item = JSON.parse(raw); } catch { return null; }
+  if (!item || !/^[a-f0-9-]{36}$/.test(item.checkpoint) || !item.goal) return null;
+  const run = async (action:"resume"|"dismiss") => {
+    if (busy || sending) return;
+    setSending(true);
+    try { await send({message:"/goal " + action + " --checkpoint " + item.checkpoint}); }
+    catch { /* handleSend shows errors and leaves the checkpoint available. */ }
+    finally { setSending(false); }
+  };
+  return <div class="goal-mode-banner goal-recovery" aria-label={uiText("目标已暂停")}>
+    <details>
+      <summary><strong>{uiText("目标已暂停")}</strong> · {item.title || item.goal}</summary>
+      <div>{uiText("第 {0}/{1} 轮",item.round,item.maxRounds)} · {item.reason ? serverText(item.reason) : item.goal}</div>
+      <div>{uiText("继续后先核对进度，已批准的检查需重新验证。搁置后不再提醒，历史记录仍保留。")}</div>
+    </details>
+    <div class="goal-mode-banner-meta">
+      <button type="button" class="btn-secondary goal-mode-stop-btn" disabled={busy || sending}
+        onClick={() => run("dismiss")}>{uiText("搁置")}</button>
+      <button type="button" class="btn-secondary goal-mode-stop-btn" disabled={busy || sending}
+        onClick={() => run("resume")}>{item.round >= item.maxRounds
+          ? uiText("再授权最多 {0} 轮",item.maxRounds) : uiText("继续目标")}</button>
+    </div>
+  </div>;
+}
+
 function parseGoalStatus(raw?: string): GoalModeState | null {
   if (!raw) return null;
   try {
@@ -310,6 +340,10 @@ function parseGoalStatus(raw?: string): GoalModeState | null {
     return {
       active: true,
       goal: parsed.goal,
+      checkProgress: parsed.checkProgress && Number.isSafeInteger(parsed.checkProgress.passed) &&
+        Number.isSafeInteger(parsed.checkProgress.total) && parsed.checkProgress.total > 0 &&
+        parsed.checkProgress.passed >= 0 && parsed.checkProgress.passed <= parsed.checkProgress.total
+        ? parsed.checkProgress : undefined,
       round: typeof parsed.round === "number" ? parsed.round : 1,
       maxRounds: typeof parsed.maxRounds === "number" ? parsed.maxRounds : 20,
       startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : Date.now(),
@@ -1356,7 +1390,7 @@ export function App() {
     }
   }, [refreshSessionsList, refreshAllProjectsAndSessions]);
 
-  const openProjectForTab = useCallback((project: RegisteredProject) => {
+  const openProjectForTab = useCallback((project: RegisteredProject, preview = false) => {
     const draftKeysByFolder: Record<string, string> = {};
     for (const folder of project.folders) {
       const folderKey = JSON.stringify([project.projectId, folder.path]);
@@ -1364,7 +1398,7 @@ export function App() {
       try { key ??= sessionStorage.getItem("pi-studio:unfinished:" + folderKey) ?? undefined; } catch { /* optional */ }
       if (key) draftKeysByFolder[folder.folderId] = key;
     }
-    return openProjectDefault(project.projectId, draftKeysByFolder);
+    return openProjectDefault(project.projectId, draftKeysByFolder, preview);
   }, []);
 
   const applyPendingWorkbenchRoute = useCallback(
@@ -1432,6 +1466,9 @@ export function App() {
         return;
       }
 
+      // Only cold opens are guaranteed to attach a new socket. Search jumps,
+      // active tab navigation and explicit resyncs always request full history.
+      const preview = !sessionView.getWorkspace();
       let openedSnapshot: SessionSnapshot | null = null;
       let fellBackFromMissingSession = false;
       if (preferredSession && !missingRequestedProject) {
@@ -1445,7 +1482,7 @@ export function App() {
         let resumeError: unknown;
         if (match) {
           try {
-            const resumed = await resumeProjectSession(target.projectId, match);
+            const resumed = await resumeProjectSession(target.projectId, match, preview);
             openedSnapshot = resumed.snapshot;
           } catch (err) {
             resumeError = err;
@@ -1453,7 +1490,7 @@ export function App() {
         }
         if (!openedSnapshot && preferredSession.includes(":")) {
           try {
-            const fetched = await fetchSessionSnapshot(preferredSession);
+            const fetched = await fetchSessionSnapshot(preferredSession, undefined, preview);
             if (fetched.snapshot.projectId === target.projectId) {
               openedSnapshot = fetched.snapshot;
             }
@@ -1465,7 +1502,7 @@ export function App() {
           if (match) throw resumeError ?? new Error(uiText("恢复会话失败"));
           // A saved ID or file path can be resumed even when it isn't in the initial list.
           try {
-            openedSnapshot = (await resumeProjectSession(target.projectId, preferredSession)).snapshot;
+            openedSnapshot = (await resumeProjectSession(target.projectId, preferredSession, preview)).snapshot;
           } catch (err) {
             if (err instanceof ApiError && err.status === 404 && !err.isRouteNotFound) {
               fellBackFromMissingSession = true;
@@ -1477,7 +1514,7 @@ export function App() {
       }
 
       if (!openedSnapshot) {
-        const opened = await openProjectForTab(target);
+        const opened = await openProjectForTab(target, preview);
         openedSnapshot = opened.snapshot;
       }
       showSession(openedSnapshot);
@@ -1778,6 +1815,21 @@ export function App() {
   useLayoutEffect(() => {
     setCheckpointTarget(target => target && (target.sessionKey !== activeSessionKey || workspaceView !== "chat") ? null : target);
   }, [activeSessionKey, workspaceView]);
+  const pendingHistory = snapshot?.pendingHistory;
+  useEffect(() => {
+    if (!pendingHistory || !activeSessionKey || serviceStopped) return;
+    const abort = new AbortController();
+    // A disconnected socket must not leave the transcript permanently incomplete.
+    const timer = window.setTimeout(async () => {
+      try {
+        const {snapshot:full} = await fetchSessionSnapshot(activeSessionKey,abort.signal);
+        if (!abort.signal.aborted) setSnapshot(current => current?.pendingHistory ? applySessionSnapshot(current,full) : current);
+      } catch {
+        if (!abort.signal.aborted) pushToast(uiText("较早的对话加载失败，将在重新连接后恢复。"),"error");
+      }
+    }, 5000);
+    return () => { abort.abort(); window.clearTimeout(timer); };
+  }, [activeSessionKey,pendingHistory,serviceStopped,pushToast,setSnapshot]);
   const draftFolder = snapshot ? JSON.stringify([snapshot.projectId, snapshot.cwd]) : "";
   const hasTurns = Boolean(snapshot?.turns.length);
   useLayoutEffect(() => {
@@ -1872,6 +1924,8 @@ export function App() {
     let checkingSession = false;
     const reminders = waitingReminders();
     const disconnect = connectSessionWs(wsSessionKey, {
+      initialHistory: Boolean(sessionView.getWorkspace()?.pendingHistory),
+      currentSnapshot: sessionView.getSnapshot,
       onConnectionChange: (st) => {
         setConnectionState(st);
         if (st !== "connected") reminders.clear();
@@ -1903,7 +1957,7 @@ export function App() {
           checkingSession = true;
           // The socket cannot reconnect if another tab removed the viewed chat.
           const signal = AbortSignal.any([connection.signal, AbortSignal.timeout(4000)]);
-          void fetchSessionSnapshot(wsSessionKey, signal).catch(async (error: unknown) => {
+          void fetchSessionSnapshot(wsSessionKey, signal, true).catch(async (error: unknown) => {
             if (!restartingRef.current && !serviceReconnectingRef.current && !connection.signal.aborted && error instanceof ApiError && error.status === 404 && !error.isRouteNotFound) {
               // If the daemon restarted while this tab missed `service_stopping`, runtime keys reset
               // while the saved JSONL session still exists — reload instead of replacing it with a draft.
@@ -3544,6 +3598,7 @@ export function App() {
   const extEntries = Object.entries(snapshot.extensionStatuses).filter(
     ([key]) =>
       key !== "pi-studio-goal" &&
+      key !== "pi-studio-goal-recovery" &&
       key !== "pi-studio-plan" &&
       key !== "pi-studio-permission" &&
       key !== "pi-studio-review" &&
@@ -3953,6 +4008,7 @@ export function App() {
           onSearchJumpConsumed={() => setSearchJump(null)}
           key={snapshot.sessionKey}
           sessionKey={snapshot.sessionKey}
+          pendingHistory={pendingHistory}
           scrollToBottomSeq={sendScrollSeq}
           projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
           cwd={snapshot.cwd}
@@ -4140,6 +4196,9 @@ export function App() {
                   <span class="goal-mode-objective" data-tooltip={goalState.goal}>{goalState.goal}</span>
                 </div>
                 <div class="goal-mode-banner-meta">
+                  {goalState.checkProgress && <span class="goal-check-progress">
+                    {uiText("命令成功 {0}/{1}",goalState.checkProgress.passed,goalState.checkProgress.total)}
+                  </span>}
                   <span class="goal-mode-round">
                     {uiText("第 {0}/{1} 轮", goalState.round, goalState.maxRounds)} · <GoalTimer startedAt={goalState.startedAt} />
                   </span>
@@ -4166,6 +4225,11 @@ export function App() {
                   </button>
                 </div>
               </div>
+            ) : !planState?.active && snapshot.extensionStatuses["pi-studio-goal-recovery"] ? (
+              <PausedGoal key={snapshot.sessionKey} raw={snapshot.extensionStatuses["pi-studio-goal-recovery"]}
+                busy={snapshot.isStreaming || snapshot.isCompacting || snapshot.isRetrying ||
+                  snapshot.processState === "crashed" || snapshot.processState === "stopped" || !!snapshot.tuiTerminalId}
+                send={handleSend} />
             ) : null
           }
           disabled={

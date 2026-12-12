@@ -1,3 +1,4 @@
+import { validPredecessors, MAX_SUBAGENT_TASKS } from "../../extensions/multi-agent.mjs";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE } from "../../extensions/goal-mode.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { ACP_FILE_CHANGES_ENTRY } from "../../extensions/turn-file-tracker.mjs";
@@ -964,6 +965,13 @@ export class TurnAggregator {
         this.rebuildTurnGeneratedImages(turn);
       }
     }
+    if (toolName === "goal_complete" && !isError && details && typeof details === "object" && "goalAcceptance" in details) {
+      const receipt = details.goalAcceptance as TurnToolCall["goalAcceptance"];
+      if (receipt && [receipt.commands,receipt.manual,receipt.requirements].every(n => Number.isSafeInteger(n) && n >= 0) &&
+          receipt.commands + receipt.manual > 0) {
+        tc.goalAcceptance = {commands:receipt.commands,manual:receipt.manual,requirements:receipt.requirements};
+      }
+    }
     if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {
       const aq = normalizeAskQuestionSummary((details as Record<string, unknown>).askQuestion);
       if (aq) tc.askQuestion = aq;
@@ -975,7 +983,7 @@ export class TurnAggregator {
       Array.isArray((details as Record<string, unknown>).runs)
     ) {
       const rawRuns = (details as Record<string, unknown>).runs as unknown[];
-      for (const item of rawRuns) {
+      for (const [index,item] of rawRuns.entries()) {
         if (!item || typeof item !== "object") continue;
         const r = item as Record<string, unknown>;
         if (typeof r.runId !== "string" || typeof r.role !== "string") continue;
@@ -984,6 +992,10 @@ export class TurnAggregator {
           batchId: typeof r.batchId === "string" ? r.batchId : "batch",
           turnId: turn.id,
           role: r.role,
+          ...(r.status === "cancelled" && r.skipped === true ? {skipped:true} : {}),
+          ...(r.taskNumber === index+1 && index < MAX_SUBAGENT_TASKS ? {taskNumber:index+1,
+            ...(validPredecessors(r.dependsOn,index) ? {dependsOn:r.dependsOn} : {})
+          } : {}),
           ...(typeof r.roleDescription === "string" ? { roleDescription: r.roleDescription } : {}),
           task: typeof r.task === "string" ? r.task : "",
           ...(typeof r.model === "string" ? { model: r.model } : {}),
@@ -1691,7 +1703,8 @@ export class TurnAggregator {
     entries: Array<Record<string, unknown>>,
     leafId: string | null,
     restoreFileChange?: (data: Record<string, unknown>) => TurnFileChangeSummary | undefined,
-    syncUsage?: (entryId: string, usage?: Turn["taskUsage"]) => Turn["taskUsage"]
+    syncUsage?: (entryId: string, usage?: Turn["taskUsage"]) => Turn["taskUsage"],
+    changedTurns: Set<Turn> = new Set()
   ): boolean {
     if (!Array.isArray(entries) || entries.length === 0 || !leafId) {
       return false;
@@ -1814,7 +1827,6 @@ export class TurnAggregator {
       return k === undefined || k === "user";
     });
 
-    let changed = false;
     if (branchReplyDetails.size > 0 || omittedReplyKeys.size > 0) {
       for (const turn of this.turns) {
         const replies = this.repliesByTurn.get(turn);
@@ -1858,16 +1870,16 @@ export class TurnAggregator {
         }
         if (removed && turn.cacheUsage) {
           delete turn.cacheUsage;
-          changed = true;
+          changedTurns.add(turn);
         }
         if (!isDeepStrictEqual(turn.contextReuse,context)) {
           turn.contextReuse = context;
-          changed = true;
+          changedTurns.add(turn);
         }
         const restoredModels = models.length ? models : undefined;
         if (!isDeepStrictEqual(turn.modelsUsed, restoredModels)) {
           turn.modelsUsed = restoredModels;
-          changed = true;
+          changedTurns.add(turn);
         }
         // Keep live timing when no attempt was discarded and the stored timing is
         // incomplete. Never divide all output tokens by a subset of the call times.
@@ -1879,7 +1891,7 @@ export class TurnAggregator {
         };
         if (!isDeepStrictEqual(turn.metrics, restored)) {
           turn.metrics = restored;
-          changed = true;
+          changedTurns.add(turn);
         }
       }
     }
@@ -1888,7 +1900,7 @@ export class TurnAggregator {
         timing.startedAt !== turn.userMessage.timestamp || timing.completedAt === undefined ||
         timing.completedAt === turn.completedAt) return;
       turn.completedAt = timing.completedAt;
-      changed = true;
+      changedTurns.add(turn);
     };
     const goalTurns = this.turns.filter(turn => turn.userMessage.kind === "goal_continue");
     if (goalTurns.length === goalTimings.length) {
@@ -1904,25 +1916,25 @@ export class TurnAggregator {
         if (turn.assistantLeafEntryId && turn.assistantLeafEntryId !== group.lastEntryId) delete turn.taskUsage;
         turn.userEntryId = group.userEntryId;
         turn.assistantLeafEntryId = group.lastEntryId;
-        changed = true;
+        changedTurns.add(turn);
       }
       if (syncUsage && group.lastEntryId && turn.status !== "running" && turn.status !== "waiting_input") {
         const usage = syncUsage(group.lastEntryId, turn.taskUsage);
         if (usage && !turn.taskUsage) {
           turn.taskUsage = { ...usage };
-          changed = true;
+          changedTurns.add(turn);
         }
       }
       restoreTiming(turn, group);
       if (!turn.fileChanges?.length && group.fileChanges?.size) {
         turn.fileChanges = [...group.fileChanges.values()];
-        changed = true;
+        changedTurns.add(turn);
       }
       if (group.invokedSkills?.length && !isDeepStrictEqual(turn.userMessage.invokedSkills, group.invokedSkills)) {
         turn.userMessage.invokedSkills = group.invokedSkills;
-        changed = true;
+        changedTurns.add(turn);
       }
     }
-    return changed;
+    return changedTurns.size > 0;
   }
 }

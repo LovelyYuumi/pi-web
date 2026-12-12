@@ -4,6 +4,24 @@
 
 ## 未发布
 
+- **验收与权限修复**。按整次命令判断 Go 空测试和 Rust 空文档测试，测试收集与只编译选项留给人工核对。写入进行中不能确认完成。连续两次缺少相同验收项会暂停，即使失败原因发生变化。规划期间撤销项目信任后，重载不会恢复旧的项目工具列表。
+
+- **方案验收**。方案可以把需求关联到编号检查。转入目标模式后，验收会核对命令结果和计划文件的状态，指出仍需复验的项目。文件变化会使已有记录失效。
+- **交付前核对**。手动项集中展示，由用户逐项确认。暂不通过时暂停目标。完成或主动暂停后拦截本轮后续工具调用。任务明细保留当次命令、人工确认和关联需求的数量。
+
+- **任务依赖**。同批子任务可以声明前置任务。只在全部前置任务成功结束后启动，失败、取消和输出超限会阻止依赖它的工作。会话卡片区分跳过与手动取消。
+- **验收与复测**。测试命令即使正常退出，报告中可识别的失败、零测试或标记截断也不会计入目标的成功命令。子任务执行后会提示复测之前的结果。
+- **长会话与上下文**。重连时复用当前标签页中版本相同的完整历史。文件分段交错阅读时，保留更多可核对的引用来源，不更改原始记录。
+
+- **继续暂停目标**。历史记录中未结束的目标不再接管普通提问。展开输入框上方的提醒可查看原因，选择继续或搁置。继续前重新核对调度授权，恢复后重新收集方案命令的成功记录。
+- **会话摘要**。项目页按需识别当前目录的常见入口与候选命令，可添加到草稿。用量页对照测试报告、耗时、可估费用及沿用和切换模型后的缓存命中率。
+
+- **方案审批与目标验收**。批准后保留步骤细节、文件、验证清单和风险，点击对话摘要即可展开。修复转入目标模式未实际启动、进程重载后执行工具缺失的问题。启用调度时按实际方案核对预算与授权。
+- **验证记录**。目标模式区分命令和手动项，显示已成功执行的命令数。修改后需要复测，缺少成功记录时不会直接确认完成。支持识别 Node 测试汇总，减少只读工具触发的磁盘读取。
+
+- **长会话**。首次打开时先显示最近六轮，再自动补齐历史。只有最后一轮更新时减少重复发送。历史补载失败或遇到更新时自动重新同步。
+- **上下文与调度**。读取同一文件的重叠行段时，可引用逐行一致的长文本。辅助进程已选中目标模型时省去一次重复状态查询，切换后仍校验模型和端点。
+
 - **重复读文件**。执行策略默认开启「复用相同文件内容」。每次照常读盘，长文本与同路径同范围的上次读取一致时，在模型输入中引用原文，任务明细展示累计引用次数和减少的文本量。
 - **用量与额度**。可展开查看沿用模型和切换模型后各自的输入缓存命中率、样本数、首字延迟和估算费用。
 - **连续执行**。同一会话的多批子任务共享并发上限，排队中可取消。目标模式遇到两种完全相同的工具失败交替重复三次时暂停。
@@ -29,6 +47,22 @@
 
 ### English
 
+- **Verification and permissions.** Handle empty Go packages and Rust doc tests across the whole report. Listing or compiling tests calls for manual review. Pending writes prevent completion. Repeated missing checks pause the goal even if their failure messages change. Reloads no longer restore project tools from an earlier trust decision.
+
+- **Plan verification.** Requirements can link to numbered checks. Approving into goal mode checks command evidence and planned file metadata. Changed files require fresh checks.
+- **Manual review.** Confirm manual items together or pause the goal. Block further tool calls in the same run after completion or a pause. Task details preserve counts of linked requirements, successful commands and manual confirmations.
+
+- **Task dependencies.** Declared prerequisites must finish successfully before dependent subtasks start. Skipped tasks and cancellations have separate labels.
+- **Verification.** Recognized failure and empty-test summaries or flagged truncation override a successful command exit in goal mode. Subagent runs invalidate earlier test results.
+- **History and context.** Reconnects reuse complete, unchanged long transcripts in the same tab. Interleaved file reads can reference multiple verified ranges without modifying stored results.
+
+- **Paused goals.** Restored goals wait for explicit confirmation and leave unrelated messages alone. Review the reason, resume with fresh routing checks and verification, or dismiss.
+- **Session summary.** Inspect project files and suggested commands locally. Compare recorded test outcomes, duration, pricing coverage and input cache hits for same-model and switched turns.
+
+- **Plans and goals.** Approval carries the complete plan into an expandable message. Fixed goal activation and missing execution tools after a planning reload. Routing checks the handoff against spending permissions.
+- **Verification.** Goal mode tracks direct checks separately from manual items and requires current execution evidence after edits. Added Node test summary recognition and reduced disk reads during exploration.
+- **Long chats.** Show the latest six turns first, load earlier history automatically and recover from interrupted loads or racing updates. Send just the last turn when it alone changes at settlement.
+- **Context and routing.** Reuse verified overlaps between file reads. Avoid one redundant state query when an auxiliary process already has the requested model. Verify the actual model and endpoint after switching.
 - **Repeated reads.** Every file read still runs. By default, identical long text can reference a previous read of the same path and range in model context. Toggle this in Execution strategy and inspect counts and bytes in task details.
 - **Usage.** Compare input cache hits, sample counts, time to first token and estimated costs for consecutive calls with and without a model switch.
 - **Execution.** Concurrent batches share a per-chat limit. Queued tasks can be cancelled. Goal mode pauses after three cycles of two alternating identical tool failures.

@@ -485,6 +485,13 @@
 .sidebar-attention > :last-child { margin-inline-start: auto; }
 .sidebar-attention:is(:hover,[aria-pressed="true"]) { background: var(--accent-soft); color: var(--accent); }
 
+.overview-insights dl { margin: 4px 0; }
+.overview-insights dl div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 5px 0; }
+.overview-insights dt { color: var(--ink-2); }
+.overview-insights dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 550; }
+.overview-insights code { display: block; padding: 4px 0; font-size: var(--text-sm); color: var(--ink); }
+.overview-insights .overview-caption { margin: 6px 0; line-height: 1.55; }
+.overview-insights :is(dl,button,p) + h3 { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
 .overview-tabs, .overview-filters { display: flex; align-items: center; gap: 2px; }
 .overview-tabs {
   margin-block: 0 12px;

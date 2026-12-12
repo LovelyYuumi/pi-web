@@ -1,9 +1,14 @@
+import { mkdtemp, writeFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import goalModeExtension, { GOAL_STATUS_KEY } from "../../extensions/goal-mode.mjs";
 import permissionGuardExtension, { PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import planModeExtension, {
   PLAN_STATE_CUSTOM_TYPE,
   PLAN_STATUS_KEY,
-  parsePlanArgs
+  parsePlanArgs,
+  planCheckIndexes
 } from "../../extensions/plan-mode.mjs";
 import { parsePlanInvocation } from "../../src/shared/prompt-invocations.js";
 
@@ -79,6 +84,7 @@ function createPlanHarness(opts: {
       getSessionId: () => opts.sessionId ?? "sess-1"
     },
     ui: {
+      confirm: vi.fn(async () => true),
       setStatus(key: string, text?: string) {
         statuses.set(key, text);
       },
@@ -90,6 +96,7 @@ function createPlanHarness(opts: {
 
   permissionGuardExtension(pi);
   planModeExtension(pi);
+  goalModeExtension(pi);
 
   return {
     ctx,
@@ -106,7 +113,7 @@ function createPlanHarness(opts: {
     async emit(eventName: string, event: unknown) {
       let last: unknown;
       for (const fn of handlers.get(eventName) ?? []) {
-        last = await fn(event, ctx);
+        last = (await fn(event, ctx)) ?? last;
       }
       return last;
     }
@@ -224,6 +231,216 @@ describe("plan-mode extension & invocation parsing", () => {
     await h.commands.get("plan")!.handler("approve --rev 1 --leaf L2 --session sess-g --goal", h.ctx);
     expect(h.userMessages).toHaveLength(beforeCount + 1);
     expect(h.userMessages.at(-1)!.text).toContain("/goal ");
+    expect(h.userMessages.at(-1)!.text).toContain("npm test");
+    expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({
+      active:true,round:1,planRevision:1,checkProgress:{passed:0,total:1}
+    });
+  });
+
+  it("keeps direct checks separate from manual items and rejects an empty checklist", async () => {
+    const h = createPlanHarness();
+    await h.commands.get("plan")!.handler("Verify", h.ctx);
+    const params={title:"Plan",summary:"Changes",steps:[{title:"Check"}],files:[]};
+    const submit=(verification:string[])=>h.tools.get("plan_ready")!.execute("id",{...params,verification},undefined,undefined,h.ctx);
+    expect((await submit([" "])).isError).toBe(true);
+    const list=["npm test","node --test","npm test && echo ok","pytest --help","inspect screen","npm run build"];
+    expect(planCheckIndexes(list)).toEqual([0,1,5]);
+    expect(planCheckIndexes(["pytest --collect-only","go test -list .","cargo test --no-run",
+      "npx vitest list","node --test --help","pytest -q"])).toEqual([5]);
+    await submit([...list," npm test "]);
+    const current=JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!);
+    expect(current.plan.verification).toEqual(list);
+    expect(current.revision).toBe(1);
+    expect(current.checkIndexes).toEqual([0,1,5]);
+    await submit(["npm test"]);
+    expect(JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!)).toEqual(current);
+  });
+
+  it("requires current evidence for each approved command and drops proofs on edits, shell changes and restore", async () => {
+    const h = createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],files:[],
+      verification:["npm test","node --test","Check colors"]},undefined,undefined,h.ctx);
+    const approve = (flags:string)=>h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 "+flags,h.ctx);
+    await approve("--no-run --goal");
+    expect(h.statuses.has(PLAN_STATUS_KEY)).toBe(true);
+    await approve("--goal");
+    const run=(command:string,isError=false)=>h.emit("tool_result",{toolName:"bash",input:{command},isError});
+    const progress=()=>JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!).checkProgress;
+    const finish=()=>h.tools.get("goal_complete")!.execute("finish",{summary:"done",verification:"ok"},undefined,undefined,h.ctx);
+    await run("npm test");
+    await h.emit("tool_result",{toolName:"bash",input:{command:"node --test"},isError:false,
+      content:[{type:"text",text:"ℹ tests 0\nℹ pass 0\nℹ fail 0"}]});
+    expect(progress().passed).toBe(1);
+    for (const text of ["Tests 4 passed, 1 failed", "test result: FAILED. 3 passed; 1 failed",
+        "4 passed, 1 error in 1s", "FAILED (failures=1)", "No test files found",
+        "ℹ tests 3\nℹ pass 0\nℹ skipped 3", "FAIL\texample.com/pkg\t0.001s"]) {
+      await h.emit("tool_result",{toolName:"bash",input:{command:"node --test"},isError:false,
+        content:[{type:"text",text}]});
+      expect(progress().passed,text).toBe(1);
+    }
+    await h.emit("tool_result",{toolName:"bash",input:{command:"node --test"},isError:false,
+      details:{truncation:{truncated:true}}});
+    expect(progress().passed).toBe(1);
+    await run("node --test",true);
+    expect(progress()).toEqual({passed:1,total:2});
+    expect((await finish()).isError).toBe(true);
+    await run("node --test");
+    expect(progress().passed).toBe(2);
+    await h.emit("tool_result",{toolName:"edit",isError:false});
+    expect(progress().passed).toBe(0);
+    await run("npm test");
+    await run("npm test; echo yes");
+    expect(progress().passed).toBe(0);
+    await run("npm test");
+    await h.emit("session_tree",{});
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    await h.commands.get("goal")!.handler("resume",h.ctx);
+    expect(progress().passed).toBe(0);
+    await run("npm test");
+    await run("node --test");
+    expect((await finish()).isError).toBeFalsy();
+    expect(h.ctx.ui.confirm).toHaveBeenCalledOnce();
+    expect(h.branch.at(-1)).toMatchObject({data:{status:"completed",acceptance:{commands:2,manual:1}}});
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+  });
+
+  it("rejects uncovered requirements, invalid references and ambiguous renumbering",async () => {
+    const h=createPlanHarness();
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    const submit=(checks:number[],verification=["npm test"])=>h.tools.get("plan_ready")!.execute(
+      "plan",{title:"Plan",summary:"Scope",steps:[{title:"Implement"}],files:[],
+        verification,requirements:[{text:"Only the current branch",checks}]},undefined,undefined,h.ctx);
+    for (const checks of [[],[2],[0],[1,1],[1.2]]) expect((await submit(checks)).isError).toBe(true);
+    expect((await submit([1],["npm test"," npm test "])).isError).toBe(true);
+    await submit([1]);
+    expect(JSON.parse(h.statuses.get(PLAN_STATUS_KEY)!).plan.requirements).toEqual([{text:"Only the current branch",checks:[1]}]);
+  });
+
+  it("never accepts a model assertion in place of a manual review",async () => {
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:[],verification:["Confirm keyboard navigation"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    const confirm = vi.fn(async()=>false);
+    const result=await h.tools.get("goal_complete")!.execute("done",{summary:"done",verification:"checked"},
+      undefined,undefined,{...h.ctx,ui:{...h.ctx.ui,confirm}});
+    expect(result.isError).toBe(true);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const lateWrite = {toolName:"write",input:{path:"late.txt",content:"unexpected"}};
+    expect(await h.emit("tool_call",lateWrite)).toMatchObject({block:true});
+    await h.emit("before_agent_start",{prompt:"new request",systemPrompt:"base"});
+    expect(await h.emit("tool_call",lateWrite)).toBeUndefined();
+    expect(h.branch.at(-1)).toMatchObject({data:{status:"blocked"}});
+  });
+
+  it("checks file postconditions without writing files or following links",async () => {
+    const cwd = await mkdtemp(join(tmpdir(),"goal-files-"));
+    try {
+      const {auditFiles}=await import("../../extensions/goal-audit.mjs");
+      await writeFile(join(cwd,"old.ts"),"preserve");
+      const files = [{path:"new.ts",action:"create"},{path:"old.ts",action:"delete"},
+        {path:"../outside",action:"modify"},{path:"*.md",action:"verify"}];
+      const first = await auditFiles({files},cwd);
+      expect(first.conflicts).toEqual([1,2]);
+      expect(first.manual).toHaveLength(2);
+      await writeFile(join(cwd,"new.ts"),"created");
+      await rm(join(cwd,"old.ts"));
+      const second = await auditFiles({files},cwd);
+      expect(second.conflicts).toEqual([]);
+      expect(second.stamp).not.toBe(first.stamp);
+      if (process.platform!=="win32") {
+        await symlink(tmpdir(),join(cwd,"link"));
+        expect((await auditFiles({files:[{path:"link/file",action:"create"}]},cwd)).manual).toHaveLength(1);
+      }
+    } finally { await rm(cwd,{recursive:true,force:true}); }
+  });
+
+  it("rejects changes during a check and during manual signoff without borrowing another run's evidence",async () => {
+    const cwd = await mkdtemp(join(tmpdir(),"goal-audit-"));
+    try {
+      const target=join(cwd,"a.ts");
+      await writeFile(target,"first");
+      const h=createPlanHarness({leafId:"start"});
+      Object.assign(h.ctx,{cwd});
+      h.branch.push({type:"message",id:"start"});
+      await h.commands.get("plan")!.handler("Verify",h.ctx);
+      await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+        files:[{path:"a.ts",action:"modify"}],verification:["npm test","Inspect UI","npm run lint"],
+        requirements:[{text:"behavior",checks:[1,2]},{text:"style",checks:[3]}]},undefined,undefined,h.ctx);
+      await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+      const finish=()=>h.tools.get("goal_complete")!.execute("finish",{summary:"done",verification:"ok"},undefined,undefined,h.ctx);
+      const test={toolName:"bash",input:{command:"npm test"},toolCallId:"test",isError:false};
+      await h.emit("tool_call",test);
+      await writeFile(target,"concurrent change");
+      await h.emit("tool_result",test);
+      await h.emit("tool_result",{...test,input:{command:"npm run lint"}});
+      const failed=await finish();
+      expect(failed.content[0].text).toContain("#1 (changed during check)");
+      expect(failed.content[0].text).toContain("Affected requirement numbers: 1.");
+      expect(h.ctx.ui.confirm).not.toHaveBeenCalled();
+      await h.emit("tool_call",test);
+      await h.emit("tool_result",test);
+      h.ctx.ui.confirm.mockImplementationOnce(async()=>{
+        expect((await finish()).isError).toBe(true);
+        await writeFile(target,"changed again");
+        return true;
+      });
+      expect((await finish()).isError).toBe(true);
+      expect(h.branch.at(-1)).toMatchObject({data:{status:"blocked",reason:"核对期间文件已变化，请重新验证。"}});
+      expect(h.ctx.ui.confirm).toHaveBeenCalledOnce();
+    } finally { await rm(cwd,{recursive:true,force:true}); }
+  });
+
+  it("invalidates prior evidence when a write starts before the completion claim",async () => {
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:[],verification:["npm test"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    await h.emit("tool_result",{toolName:"bash",input:{command:"npm test"},isError:false});
+    await h.emit("tool_call",{toolName:"edit",toolCallId:"pending",input:{path:"src/a.ts"}});
+    const finish=()=>h.tools.get("goal_complete")!.execute("done",{summary:"ok",verification:"ok"},undefined,undefined,h.ctx);
+    expect((await finish()).isError).toBe(true);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeDefined();
+    await h.emit("tool_result",{toolName:"edit",toolCallId:"pending",isError:false});
+    await h.emit("tool_result",{toolName:"bash",input:{command:"npm test"},isError:false});
+    expect((await finish()).isError).toBeFalsy();
+  });
+
+  it.each(["reason","file"])("pauses for repeated missing items even when %s evidence evolves",async variant => {
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    Object.assign(h.ctx,{cwd:tmpdir()});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:variant==="file"?[{action:"create",path:"pi-studio-absent-"+crypto.randomUUID()}]:[],
+      verification:["npm test"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    const finish=()=>h.tools.get("goal_complete")!.execute("done",{summary:"ok",verification:"ok"},undefined,undefined,h.ctx);
+    const result=()=>h.emit("tool_result",{toolName:"bash",input:{command:"npm test"},isError:variant==="reason"});
+    if (variant==="file") await result();
+    expect((await finish()).isError).toBe(true);
+    await result();
+    expect((await finish()).isError).toBe(true);
+    expect(h.branch.at(-1)).toMatchObject({data:{status:"blocked"}});
+  });
+
+  it("pauses a goal after a second unsupported completion claim without launching checks itself", async () => {
+    const h=createPlanHarness({leafId:"start"});
+    h.branch.push({type:"message",id:"start"});
+    await h.commands.get("plan")!.handler("Verify",h.ctx);
+    await h.tools.get("plan_ready")!.execute("x",{title:"Plan",summary:"Scope",steps:[{title:"step"}],
+      files:[],verification:["npm test"]},undefined,undefined,h.ctx);
+    await h.commands.get("plan")!.handler("approve --rev 1 --leaf start --session sess-1 --goal",h.ctx);
+    for(let i=0;i<2;i++) await h.tools.get("goal_complete")!.execute("done",{summary:"done",verification:"ok"},undefined,undefined,h.ctx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    expect(h.branch.at(-1)).toMatchObject({customType:"pi-studio-goal-state",data:{status:"blocked"}});
+    expect(h.userMessages).toHaveLength(2);
   });
 
   it("reverts awaiting_approval to planning on user follow-up and restores state on session_tree", async () => {

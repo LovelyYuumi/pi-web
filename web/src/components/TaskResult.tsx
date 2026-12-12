@@ -77,7 +77,8 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
   const cache = turn.cacheUsage;
   const rate = cache && cacheRate(cache);
   const cacheText = rate !== undefined ? uiText("主对话缓存命中 {0}%", (rate*100).toFixed(1)) : undefined;
-  if (!checks.length && !usage && !cache?.cacheRead && !turn.contextReuse?.bytes && !turn.fileChanges?.length && !turn.inputWaitMs && !turn.retryCount) return null;
+  const accepted = turn.toolCalls.find(call => call.goalAcceptance)?.goalAcceptance;
+  if (!accepted && !checks.length && !usage && !cache?.cacheRead && !turn.contextReuse?.bytes && !turn.fileChanges?.length && !turn.inputWaitMs && !turn.retryCount) return null;
   const latest = primaryCheck(checks);
   const title = checkLabel(latest, turn);
   const problem = latest?.status === "failed";
@@ -85,6 +86,7 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
     <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
         <ChevronRightIcon size={13} />
+        {accepted && <span class="task-acceptance">{uiText("方案验收记录")}</span>}
         {checks.length || turn.fileChanges?.length ? <span class={problem ? "check-failed" : ""}>{title}</span> : null}
         {usage && <span>{strategyLabel(usage.strategy)} · {usage.unknown ? uiText("费用未知") :
           usage.subscription ? uiText("订阅额度") : uiText("预估 ${0}", usage.estimatedUsd.toFixed(4))}</span>}
@@ -94,6 +96,11 @@ export function TaskResult({ turn, sessionKey, onRepair }: {
       </summary>
       {expanded && <>
         <TaskTimings turn={turn} />
+        {accepted && <div class="task-times">
+          {!!accepted.requirements && <strong>{uiText("已关联 {0} 项需求",accepted.requirements)}</strong>}
+          <span>{uiText("命令成功 {0} 项 · 手动确认 {1} 项",accepted.commands,accepted.manual)}</span>
+          <span>{uiText("仅反映当时的验收结果。")}</span>
+        </div>}
         {problem && latest && onRepair && <button type="button" class="ui-btn ui-btn-secondary task-repair" onClick={() =>
           onRepair(sessionKey, uiText("请根据本轮失败记录继续修复，并重新验证 {0}。", redactExportSecrets(latest.command)))}>
           {uiText("继续修复")}

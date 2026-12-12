@@ -32,6 +32,44 @@ describe("session snapshots and ordered updates", () => {
     expect(applySessionEvent(latest, { type: "snapshot", sessionKey: "a", snapshot: next })).toBe(latest);
   });
 
+  it("retains the initial preview marker across deltas and clears it only on complete history", () => {
+    const preview={...current,pendingHistory:94};
+    const streamed=applySessionEvent(preview,{type:"turn_delta",sessionKey:"a",seq:11,turnId:"turn",field:"assistantText",delta:"c"});
+    expect(streamed?.pendingHistory).toBe(94);
+    expect(applySessionSnapshot(streamed,current)).toBe(streamed);
+    const full={...current,seq:11,turns:[{...current.turns[0]!,id:"older"},streamed!.turns[0]!]};
+    expect(applySessionSnapshot(streamed,full)).toBe(full);
+    expect(applySessionSnapshot(full,streamed!)).toBe(full);
+    const synced=applySessionEvent(streamed,{type:"turns_sync",sessionKey:"a",seq:12,turns:full.turns,
+      statusLabel:"运行中",isStreaming:true,isCompacting:false,isRetrying:false});
+    expect(synced?.pendingHistory).toBeUndefined();
+    expect(synced?.turns.at(-1)?.assistantText).toBe("abc");
+  });
+
+  it("publishes only the latest settled turn on long branches and resyncs a multi-turn revision", async () => {
+    const rt = new SessionRuntime({sessionKey:"a",projectId:"p",projectName:"project",cwd:process.cwd(),piBin:"unused"});
+    const entries = Array.from({length:60},(_,i)=>({
+      type:"message",id:"user-"+i,parentId:i ? "user-"+(i-1) : null,
+      message:{role:"user",timestamp:100+i,content:"Question "+i}
+    }));
+    const agg=rt["aggregator"];
+    agg.loadFromAgentMessages(entries.map(e=>e.message));
+    expect(agg.getTurns()).toHaveLength(60);
+    rt["applyEntriesMeta"](entries.slice(0,-1),entries.at(-2)!.id);
+    const events:WsServerMessage[]=[];
+    rt.on("broadcast",event=>events.push(event));
+    rt["rpc"]={isAlive:true,sendCommand: async ({type}:{type:string}) =>
+      type==="get_entries" ? {entries,leafId:entries.at(-1)!.id} : undefined} as any;
+    await rt["refreshStateAndStatsAfterSettle"]();
+    expect(events[0]).toMatchObject({type:"turn_upsert",turn:{userEntryId:"user-59"}});
+    events.length=0;
+    entries[1]!.id="revised";
+    entries[2]!.parentId="revised";
+    entries[59]!.id="revised-end";
+    await rt["refreshStateAndStatsAfterSettle"]();
+    expect(events[0]?.type).toBe("turns_sync");
+  });
+
   it("isolates sessions and accepts a full snapshot enriching the same revision", () => {
     const other = { ...current, sessionKey: "b", seq: 99 };
     expect(applySessionSnapshot(current, other)).toBe(current);

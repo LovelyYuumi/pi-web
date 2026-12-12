@@ -8,6 +8,7 @@ const SERVER_FILES = [
   "platform/fs-ui",
   "platform/pi-spawn",
   "server/http-server",
+  "server/ws-server",
   "server/config-routes",
   "server/config-watcher",
   "server/perf-log",
@@ -44,6 +45,7 @@ const SERVER_FILES = [
   "pi/magpie",
   "pi/ephemeral-usage",
   "pi/usage-analytics",
+  "pi/project-brief",
   "pi/third-party-agents",
   "pi/setup-process",
   "pi/install",
@@ -92,7 +94,7 @@ export function computeServerBuildId(): string {
   }
 
   for (const relative of [
-    "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/ask-question.mjs", "extensions/code-review.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/turn-file-tracker.mjs",
+    "extensions/goal-command.mjs", "extensions/goal-audit.mjs", "extensions/check-report.mjs", "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/ask-question.mjs", "extensions/code-review.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/multi-agent.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/turn-file-tracker.mjs",
     "extensions/mac-desktop-proxy.mjs", "extensions/reply-timing.mjs", "extensions/context-reuse.mjs", "extensions/context-window-policy.mjs", "extensions/codex-fast.mjs",
     "extensions/context-inspect.mjs", "extensions/handoff.mjs", "extensions/memory.mjs", "extensions/multi-skill.mjs",
     "extensions/browser-mcp.mjs", "extensions/opencli-browser.mjs", "extensions/desktop-runtime.mjs", "extensions/computer-use.mjs",

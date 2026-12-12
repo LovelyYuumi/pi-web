@@ -7,23 +7,25 @@ import { setTimeout as wait } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { startMockOpenAiServer } from "./fixtures/mock-openai.mjs";
 
-const dist = resolve("dist");
+const baseline = process.argv[2];
+const dist = resolve(baseline || "dist");
 const {SessionRuntime} = await import(pathToFileURL(join(dist,"server/session-runtime.js")).href);
 const {ExecutionPolicy} = await import(pathToFileURL(join(dist,"server/execution-policy.js")).href);
 
 const original = "START\n" + "export const sample = '中文';\n".repeat(480) + "END";
 const updated = original.replace("START","FRESH");
 const marker = "[Pi Studio: identical read";
-async function replay(reuseFileReads, {goal = false, range = false} = {}) {
+async function replay(reuseFileReads, {goal = false, range = false, overlap = false, interleaved = false} = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(),"pi-reads-")));
   const cwd = join(root,"fixture");
   const agentDir = join(root,"agent");
   const sessionDir = join(root,"sessions");
   const file = join(cwd,"data.txt");
+  const offsetAt = i => interleaved && i===1 ? 201 : overlap && i===1 ? 101 : 1;
   const mock = await startMockOpenAiServer({toolFor:() => {
     const step = Math.floor((mock.requests.length-1)/2);
     return {name:"read",args:{path:goal ? "absent-"+(step%2)+".txt" : "data.txt",
-      ...(range ? {offset:1,limit:200} : {})}};
+      ...(range ? {offset:offsetAt(step),limit:200} : {})}};
   }});
   const execution = new ExecutionPolicy();
   const rt = new SessionRuntime({sessionKey:"test",projectId:"fixture",projectName:"fixture",
@@ -56,8 +58,10 @@ async function replay(reuseFileReads, {goal = false, range = false} = {}) {
       }
       throw new Error("Goal did not pause. Calls: " + mock.requests.length);
     }
+    const source = overlap || interleaved ? Array.from({length:482},(_,i)=>"export const line"+i+" = 'visible text';").join("\n") : original;
+    const edited = overlap || interleaved ? source.replace("line110","lineXXX") : updated;
     const started=performance.now();
-    for (const [index,text] of [original,original,original,updated,updated,original,null,original].entries()) {
+    for (const [index,text] of [source,source,source,edited,edited,source,null,source].entries()) {
       if (text) writeFileSync(file,text);
       else rmSync(file);
       const message = "Inspect " + index;
@@ -81,18 +85,25 @@ async function replay(reuseFileReads, {goal = false, range = false} = {}) {
       prefixStable:requests.slice(1).every((r,i)=>JSON.stringify(r.messages.slice(0,requests[i].messages.length))===JSON.stringify(requests[i].messages))};
     assert.equal(requests.length,16);
     assert.ok(summary.sameTools && summary.sameSystem && summary.prefixStable);
-    const expected = reuseFileReads ? [1,2,4] : [];
+    const expected = !reuseFileReads ? [] : interleaved ? (baseline ? [4] : [2,4]) : overlap ? [1,4] : [1,2,4];
     const native = readFileSync(rt.getSnapshot().sessionFile,"utf8").trim().split("\n")
       .map(line=>JSON.parse(line).message).filter(m=>m?.role==="toolResult");
     assert.equal(native.length,8);
     assert.equal(native[6].isError,true);
     for (const i of [0,1,2,3,4,5,7]) {
-      const contents = i===3 || i===4 ? updated : original;
+      const contents = i===3 || i===4 ? edited : source;
       const full = native[i].content[0].text;
       if (range) {
-        assert.ok(full.startsWith(contents.split("\n").slice(0,200).join("\n")));
-        assert.ok(full.endsWith("[282 more lines in file. Use offset=201 to continue.]"));
-        assert.ok(records[i].endsWith("[282 more lines in file. Use offset=201 to continue.]"));
+        const start = offsetAt(i)-1;
+        const note = "["+(282-start)+" more lines in file. Use offset="+(201+start)+" to continue.]";
+        const lines = contents.split("\n").slice(start,start+200);
+        assert.ok(full.startsWith(lines.join("\n")));
+        assert.ok(full.endsWith(note) && records[i].endsWith(note));
+        if (overlap && start && reuseFileReads) {
+          assert.ok(records[i].startsWith("[Pi Studio: lines 101-200 "));
+          assert.equal(records[i].split("\n").slice(1,101).join("\n"),lines.slice(100).join("\n"));
+          continue;
+        }
       } else assert.equal(full,contents);
       if (expected.includes(i)) assert.ok(records[i].startsWith(marker), "missing marker at " + i);
       else assert.equal(records[i]===full,true,"changed file at " + i);
@@ -104,7 +115,7 @@ async function replay(reuseFileReads, {goal = false, range = false} = {}) {
     assert.equal(turns[6].toolCalls[0].status,"error");
     const references=turns.reduce((n,t)=>n+(t.contextReuse?.readReferences??0),0);
     const bytes=turns.reduce((n,t)=>n+(t.contextReuse?.bytes??0),0);
-    assert.equal(references,payloads.flat().filter(s=>s.startsWith(marker)).length);
+    assert.equal(references,payloads.flat().filter(s=>s.startsWith("[Pi Studio:")).length);
     return {...summary,reuseFileReads,references,bytes};
   } finally {
     await rt.shutdown();
@@ -118,5 +129,10 @@ const after=await replay(true);
 assert.equal(before.toolBytesAcrossRequests-after.toolBytesAcrossRequests,after.bytes);
 const range = {before:await replay(false,{range:true}),after:await replay(true,{range:true})};
 assert.equal(range.before.toolBytesAcrossRequests-range.after.toolBytesAcrossRequests,range.after.bytes);
+const overlap = {before:await replay(false,{range:true,overlap:true}),after:await replay(true,{range:true,overlap:true})};
+assert.equal(overlap.before.toolBytesAcrossRequests-overlap.after.toolBytesAcrossRequests,overlap.after.bytes);
+const options = {range:true,interleaved:true};
+const interleaved = {before:await replay(false,options),after:await replay(true,options)};
+assert.equal(interleaved.before.toolBytesAcrossRequests-interleaved.after.toolBytesAcrossRequests,interleaved.after.bytes);
 const goal = await replay(true,{goal:true});
-console.log(JSON.stringify({before,after,range,goal}));
+console.log(JSON.stringify({before,after,range,overlap,interleaved,goal}));

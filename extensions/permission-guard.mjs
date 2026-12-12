@@ -549,6 +549,29 @@ function readStudioDefaultMode(agentDir) {
   }
 }
 
+// Pi restores the tools declared in the last model request. During /plan
+// that is a temporary read-only list. Carry only previously active native
+// tools across a reload, never extension names, grants or credentials.
+const PLAN_NATIVE_TOOLS = ["bash","powershell","edit","write"];
+function toolSelectionKey(agentDir, ctx) {
+  const session = ctx?.sessionManager?.getSessionId?.();
+  if (!agentDir || !session || !ctx?.cwd) return;
+  const trust = process.env.PI_STUDIO_PLAN_TRUST;
+  if (!trust) return;
+  const settings = [trust];
+  const files = [join(agentDir,"settings.json")];
+  if (["approve","saved_approved","global_always"].includes(trust)) files.push(join(ctx.cwd,".pi","settings.json"));
+  for (const file of files) {
+    try {
+      settings.push(JSON.parse(readFileSync(file,"utf8")).defaultTools ?? null);
+    } catch (error) {
+      if (error?.code !== "ENOENT") return;
+      settings.push(null);
+    }
+  }
+  return createHash("sha256").update(JSON.stringify([session,agentDir,ctx.cwd,settings])).digest("hex");
+}
+
 export default function (pi) {
   const forcedReadOnly = process.env.PI_STUDIO_FORCE_READ_ONLY === "1";
   const studioAgentDir = process.env.PI_STUDIO_AGENT_DIR;
@@ -697,6 +720,19 @@ export default function (pi) {
     const owner = typeof payload?.owner === "string" ? payload.owner.trim() : "";
     if (!owner) return;
     if (payload.active) {
+      if (owner === "plan" && !readOnlyLocks.has(owner) && !forcedReadOnly && standardBaselineTools) {
+        const key = toolSelectionKey(studioAgentDir,payload.ctx);
+        const prior = payload.toolSelection;
+        if (key && prior?.key === key && Array.isArray(prior.names)) {
+          const available = new Set(getAllToolNames());
+          for (const name of PLAN_NATIVE_TOOLS) {
+            if (prior.names.includes(name) && available.has(name) && !standardBaselineTools.includes(name)) {
+              standardBaselineTools.push(name);
+            }
+          }
+        }
+        if (key && !prior) payload.capture?.({key,names:standardBaselineTools.filter(t=>PLAN_NATIVE_TOOLS.includes(t))});
+      }
       readOnlyLocks.add(owner);
     } else {
       readOnlyLocks.delete(owner);

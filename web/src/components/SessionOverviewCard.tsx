@@ -3,6 +3,7 @@ import type { JSX, Ref } from "preact";
 import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../lib/i18n";
 import { captureHistoricalTurn, type HistoricalTurnTarget } from "../lib/session-workbench-state";
+import { ProjectOverview, UsageOverview } from "./SessionInsights";
 import { LocalReview } from "./LocalReview";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { findTurns, sessionOutputs, type TimelineFilter } from "../lib/session-index";
@@ -135,7 +136,7 @@ function LatestTurn({ turn, jump }: { turn: Turn; jump: (checks: boolean) => voi
 }
 
 function OverviewBody({ overview, sessionChanges, branch, terminalActive, onAction, onDismiss, onOpenFiles, onOpenTerminal, onOpenReview }: SessionOverviewCardProps) {
-  const [timeline, setTimeline] = useState(false);
+  const [tab,setTab] = useState<"overview"|"timeline"|"project"|"usage">("overview");
   const [reviewId, setReviewId] = useState<string>();
   const [more, setMore] = useState(false);
   const turns = overview?.snapshot.turns;
@@ -170,11 +171,17 @@ function OverviewBody({ overview, sessionChanges, branch, terminalActive, onActi
   };
 
   return <>
-    {last && turns && <div class="overview-tabs" role="group" aria-label={uiText("会话摘要")}>
-      <button type="button" aria-pressed={!timeline} onClick={() => setTimeline(false)}>{uiText("概览")}</button>
-      <button type="button" aria-pressed={timeline} onClick={() => setTimeline(true)}>{uiText("时间线")}</button>
+    {overview && <div class="overview-tabs" role="group" aria-label={uiText("会话摘要")}>
+      <button type="button" aria-pressed={tab==="overview"} onClick={() => setTab("overview")}>{uiText("概览")}</button>
+      {last && <button type="button" aria-pressed={tab==="timeline"} onClick={() => setTab("timeline")}>{uiText("时间线")}</button>}
+      <button type="button" aria-pressed={tab==="project"} onClick={() => setTab("project")}>{uiText("项目")}</button>
+      {last && <button type="button" aria-pressed={tab==="usage"} onClick={() => setTab("usage")}>{uiText("用量")}</button>}
     </div>}
-    {timeline && last && turns ? <Timeline turns={turns} jump={jump} /> : <>
+    {tab==="project" && overview ? <ProjectOverview key={overview.snapshot.sessionKey}
+      sessionKey={overview.snapshot.sessionKey} draft={draft}
+      open={name => runAction(() => overview.onOpenFile(name,"file"))} /> :
+      tab==="usage" && last && turns ? <UsageOverview turns={turns} jump={jump} /> :
+      tab==="timeline" && last && turns ? <Timeline turns={turns} jump={jump} /> : <>
       {last && <LatestTurn turn={last} jump={checks => jump(last.id,checks)} />}
       <div class="header-summary-section">
         {canReviewLast && <div class="overview-filters">

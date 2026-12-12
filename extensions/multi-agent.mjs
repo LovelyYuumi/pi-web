@@ -23,14 +23,29 @@ export function parseSubagentProtocol(placeholder) {
   }
 }
 
+// One-based predecessors keep the graph acyclic and the numbering stable across RPC.
+export function validPredecessors(list, index) {
+  return Array.isArray(list) && list.length <= index && new Set(list).size === list.length &&
+    list.every(n => Number.isSafeInteger(n) && n > 0 && n <= index);
+}
+
 export function normalizeSubagentTasks(rawTasks) {
   if (!Array.isArray(rawTasks)) return [];
+  const linked = rawTasks.some(item => item?.dependsOn !== undefined);
+  if (linked && rawTasks.length > MAX_SUBAGENT_TASKS) return [];
   const tasks = [];
   for (const item of rawTasks) {
-    if (!item || typeof item !== "object") continue;
+    if (!item || typeof item !== "object") {
+      if (linked) return [];
+      continue;
+    }
+    if (item.dependsOn !== undefined && !validPredecessors(item.dependsOn, tasks.length)) return [];
     const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : "";
     const task = typeof item.task === "string" ? item.task.trim() : "";
-    if (!role || !task) continue;
+    if (!role || !task) {
+      if (linked) return [];
+      continue;
+    }
     const model = typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined;
     const thinkingRaw = typeof item.thinking === "string" ? item.thinking.trim().toLowerCase() : "";
     const thinking = VALID_THINKING.has(thinkingRaw) ? thinkingRaw : undefined;
@@ -40,6 +55,7 @@ export function normalizeSubagentTasks(rawTasks) {
     tasks.push({
       role,
       task,
+      ...(item.dependsOn?.length ? {dependsOn:[...item.dependsOn]} : {}),
       ...(model ? { model } : {}),
       ...(thinking ? { thinking } : {}),
       ...(rawTimeout !== undefined ? { timeoutMinutes: rawTimeout } : {})
@@ -88,7 +104,16 @@ const MULTI_SUBAGENT_SCHEMA = {
       type: "array",
       minItems: 1,
       maxItems: MAX_SUBAGENT_TASKS,
-      items: SINGLE_SUBAGENT_SCHEMA,
+      items: {
+        ...SINGLE_SUBAGENT_SCHEMA,
+        properties: {
+          ...SINGLE_SUBAGENT_SCHEMA.properties,
+          dependsOn: {
+            type:"array", items:{type:"integer",minimum:1,maximum:MAX_SUBAGENT_TASKS-1},
+            description:"Optional earlier task numbers (1-based). Wait for all to succeed. Use for workspace prerequisites. Outputs are not forwarded."
+          }
+        }
+      },
       description: "要并行派发的子 Agent 任务列表（最多 4 并发）。"
     }
   },
@@ -124,7 +149,7 @@ async function executeDispatch(tasks, ctx) {
   if (normalized.length === 0) {
     return {
       isError: true,
-      content: [{ type: "text", text: "请提供至少一个有效的子 Agent 任务（包含 role 与 task）。" }]
+      content: [{ type: "text", text: "请检查角色和任务。依赖项只能填写本批次中排在前面的任务编号，从 1 开始且不能重复。" }]
     };
   }
 
@@ -150,10 +175,12 @@ async function executeDispatch(tasks, ctx) {
   }
 
   const runs = Array.isArray(parsed?.runs) ? parsed.runs : [];
+  const incomplete = runs.length !== normalized.length || runs.some(r => r?.summary?.status !== "completed");
   const markdown = formatBatchMarkdown(runs);
   const compactRuns = runs.map((r) => r.summary).filter(Boolean);
   return {
-    content: [{ type: "text", text: markdown || "子 Agent 已完成。" }],
+    ...(incomplete ? {isError:true} : {}),
+    content: [{ type:"text", text: (incomplete ? "Batch incomplete. Check failures and skipped tasks before continuing.\n" : "") + markdown }],
     details: { runs: compactRuns }
   };
 }
@@ -176,7 +203,7 @@ export default function (pi) {
   pi.registerTool({
     name: "run_subagents",
     label: "Run Subagents (Parallel)",
-    description: "Dispatch multiple independent tasks to parallel subagents (up to 4 concurrent) and gather results.",
+    description: "Run independent tasks in parallel. Use dependsOn for prerequisites. Verify results in the parent.",
     promptSnippet: "Fan out independent subtasks across multiple subagents in parallel",
     parameters: MULTI_SUBAGENT_SCHEMA,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -251,7 +278,7 @@ export default function (pi) {
     } else if (cmd?.mode === "team" || isTeamPrompt) {
       sections.push(
         "",
-        "[Explicit /team Directive] The user explicitly requested multi-agent team collaboration. Decompose the request into clear independent subtasks and dispatch them in parallel via `run_subagents`, then synthesize the verified findings."
+        "[Explicit /team Directive] The user explicitly requested multi-agent team collaboration. Separate prerequisites from independent work. Declare dependencies with one-based dependsOn in `run_subagents`, then synthesize the verified findings."
       );
     }
 

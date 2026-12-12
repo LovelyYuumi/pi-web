@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import turnFileTracker, {
   captureGitPreSnapshot,
   captureCheckBase, takeCheckBase,
@@ -178,6 +178,21 @@ describe("turn-file-tracker extension & TurnFileStore", () => {
     });
 
     turnFileTracker(fakePi);
+    const manifest = JSON.stringify({roots:[repo]});
+    fs.writeFileSync(path.join(snapDir,"authorized-roots.json"),manifest);
+    const parse=vi.spyOn(JSON,"parse");
+    try {
+      for (const hook of handlers.tool_call || []) {
+        for (const name of ["read","grep","find","ls","plan_ready"]) {
+          await hook({toolName:name,input:{}},{cwd:repo});
+        }
+        expect(parse.mock.calls.filter(([s])=>s===manifest)).toHaveLength(0);
+        await hook({toolName:"edit",toolCallId:"pre",input:{path:"dirty.txt"}},{cwd:repo});
+        expect(parse.mock.calls.filter(([s])=>s===manifest)).toHaveLength(1);
+      }
+    } finally {
+      parse.mockRestore();
+    }
     const store = new TurnFileStore({ cwd: repo, getProject: () => makeProject(repo) });
 
     // Turn 1: Read-only bash must yield ZERO changes and ignore pre-existing dirty files

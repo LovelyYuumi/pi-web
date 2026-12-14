@@ -820,6 +820,10 @@ export function setSessionPermissionMode(
   });
 }
 
+export function fetchDefaultPermissionMode(signal?: AbortSignal): Promise<{ defaultMode: SessionPermissionMode }> {
+  return apiFetch("/api/settings/default-permission", { signal });
+}
+
 export function setDefaultPermissionMode(
   defaultMode: SessionPermissionMode
 ): Promise<{ defaultMode: SessionPermissionMode }> {

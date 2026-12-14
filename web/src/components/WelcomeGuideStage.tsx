@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
+import { defaultThinkingOptions, filterModelsByEnabledPatterns, modelKey } from "@shared/model-scope";
 import { compareModelsByRank } from "@shared/types";
 import type {
   ComputerControlsStatus,
@@ -1633,7 +1633,8 @@ export function WelcomeGuideStage({
               <div class="wg-pref-block">
                 <span class="wg-pref-label">{uiText("默认思考强度")}</span>
                 <div class="wg-chip-row">
-                  {QUICK_THINKING_OPTIONS.map((opt) => {
+                  {defaultThinkingOptions(QUICK_THINKING_OPTIONS, effectiveModels,
+                    modelCfg?.settings.defaultProvider, modelCfg?.settings.defaultModel).map((opt) => {
                     const active = (modelCfg?.settings.defaultThinkingLevel || "") === opt.value;
                     return (
                       <button

@@ -15,3 +15,4 @@ Sora was created by The Sora Project Authors and is distributed under the SIL Op
 Bricolage Grotesque was created by The Bricolage Grotesque Project Authors and is distributed under the SIL Open Font License 1.1. See licenses/Bricolage-Grotesque-OFL.txt.
 Inter was created by The Inter Project Authors and is distributed under the SIL Open Font License 1.1. See licenses/Inter-OFL.txt.
 JetBrains Mono was created by The JetBrains Mono Project Authors and is distributed under the SIL Open Font License 1.1. See licenses/JetBrains-Mono-OFL.txt.
+The Markdown renderer includes entities by Felix Böhm. See licenses/entities-BSD-2-Clause.txt for the BSD 2-Clause license.

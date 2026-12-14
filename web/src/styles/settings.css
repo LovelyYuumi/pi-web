@@ -119,6 +119,12 @@
 .home-connection-actions { margin-inline-start:auto; flex:none; max-width:100%; flex-wrap:wrap; }
 .home-connection-actions .btn-primary { display:inline-flex; align-items:center; gap:6px; padding: 8px 13px; border-radius:8px; }
 .home-heading { justify-content:space-between; margin-bottom:13px; }
+.home-permission .home-heading { margin-bottom: 0; gap: 6px 12px; flex-wrap: wrap; }
+.home-permission h2 { display: flex; gap: 7px; align-items: center; }
+.home-permission h2 svg { color: var(--accent); }
+.home-permission .home-heading > span { color: var(--ink-2); font-size: var(--text-xs); }
+.home-permission .cfg-setting-row { padding: 12px 0 0; border: 0; }
+.home-permission .studio-select { width: min(100%, 13rem); min-width: min(12rem, 100%); }
 .home-columns { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(0,1fr); gap:4%; padding-top:23px; border-block-start:1px solid var(--line); }
 .home-columns h2 { margin-bottom:8px; }
 .home-columns .cfg-setting-row { padding:13px 0; gap:10px; }

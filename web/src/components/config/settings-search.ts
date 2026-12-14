@@ -11,7 +11,7 @@ export interface SettingLink {
 }
 
 export const PANEL_HELP: Record<ConfigPanelId, string> = {
-  "general": "这里的界面偏好只影响当前浏览器。连接账号和更换默认模型会打开对应的设置页。",
+  "general": "默认权限适用于当前 Pi 配置下的所有项目。界面偏好只保存在当前浏览器。",
   "appearance": "只想把回答放大？在「字体与阅读」调整内容字号。主题和输入习惯都保存在当前浏览器。",
   "providers": "有订阅可以先选择账号登录。有 API Key 才需要填写密钥。连接后去默认模型页选择新会话使用的模型。",
   "models": "默认模型用于新会话。常用清单决定菜单优先展示什么。当前对话临时换模型，直接使用输入框下方的菜单。",
@@ -79,6 +79,7 @@ export const FIELD_HINTS: Readonly<Record<string, string>> = {
 
 // Index only static labels and aliases, never user-entered paths or credentials.
 export const SETTING_LINKS: SettingLink[] = [
+  { panel: "general", label: "新会话默认权限", terms: "权限与执行 本地权限模式 全局默认 敏感确认 完全放行 只读 审批 自动执行 permission permissions approval turbo full access read only ask sensitive" },
   { panel: "appearance", label: "色彩主题", tab: "theme", terms: "theme palette 主题 换肤 颜色 深色 青瓷 蓝晒 黑曜棱镜 熔金锻炉 极光冰川 樱雾琉璃" },
   { panel: "appearance", label: "明暗模式", tab: "theme", terms: "dark light 深色 浅色 夜间 跟随系统" },
   { panel: "appearance", label: "界面语言", tab: "theme", terms: "language english 中文 英文 切换语言" },

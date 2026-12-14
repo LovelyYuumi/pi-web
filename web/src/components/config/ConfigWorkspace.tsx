@@ -32,12 +32,14 @@ import {
   CONFIG_PANELS,
   type ActiveProjectSummary,
   type ConfigPanelId,
+  type SaveDefaultPermission,
   type NoticeLevel,
   type NotifyFn
 } from "./types";
 
 interface ConfigWorkspaceProps {
   open: boolean;
+  onSaveDefaultPermission: SaveDefaultPermission;
   activePanel: ConfigPanelId;
   onSelectPanel: (panel: ConfigPanelId) => void;
   scope?: ConfigScope;
@@ -91,6 +93,7 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
 
 export function ConfigWorkspace({
   open,
+  onSaveDefaultPermission,
   activePanel,
   onSelectPanel,
   scope: controlledScope,
@@ -347,6 +350,7 @@ export function ConfigWorkspace({
               <AppearancePanel
                 key={activePanel}
                 general={activePanel === "general"}
+                onSaveDefaultPermission={onSaveDefaultPermission}
                 models={availableModels}
                 tab={appearanceTab}
                 onTab={tab => { setDestination(undefined); setAppearanceTab(tab); }}

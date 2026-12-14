@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterModelsByEnabledPatterns } from "../../src/shared/model-scope.js";
+import { defaultThinkingOptions, filterModelsByEnabledPatterns } from "../../src/shared/model-scope.js";
 import type { SafeModelInfo } from "../../src/shared/types.js";
 
 const SAMPLE_MODELS: SafeModelInfo[] = [
@@ -9,6 +9,25 @@ const SAMPLE_MODELS: SafeModelInfo[] = [
   { id: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", provider: "qwen-token-plan-individual-cn", reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 8192 },
   { id: "qwen4-max", name: "Qwen4 Max", provider: "qwen-token-plan-individual-cn", reasoning: true, input: ["text"], contextWindow: 256000, maxTokens: 16384 }
 ];
+
+describe("defaultThinkingOptions", () => {
+  const options = [{value:""}, {value:"off"}, {value:"low"}, {value:"medium"}, {value:"high"}, {value:"xhigh"}] as const;
+  it("uses the selected provider's advertised levels, including sparse llama.cpp effort maps", () => {
+    const models: SafeModelInfo[] = [
+      ...SAMPLE_MODELS,
+      { ...SAMPLE_MODELS[1]!, provider:"llama.cpp", thinkingLevels:["low", "medium", "xhigh"] }
+    ];
+    expect(defaultThinkingOptions(options, models, "llama.cpp", models.at(-1)!.id).map(o => o.value))
+      .toEqual(["", "low", "medium", "xhigh"]);
+    expect(defaultThinkingOptions(options, models, "openai", "gpt-4o").map(o => o.value)).toEqual(["", "off"]);
+  });
+
+  it("leaves global preferences available before model selection or without capability metadata", () => {
+    expect(defaultThinkingOptions(options, SAMPLE_MODELS)).toBe(options);
+    expect(defaultThinkingOptions(options, SAMPLE_MODELS, "openai", "unavailable")).toBe(options);
+    expect(defaultThinkingOptions(options, SAMPLE_MODELS, "openai", "gpt-6.2-astra")).toBe(options);
+  });
+});
 
 describe("filterModelsByEnabledPatterns", () => {
   it("returns all models when enabledModels is empty or undefined", () => {

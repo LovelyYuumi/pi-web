@@ -3,7 +3,9 @@ import { resolveGeneratedImageRef } from "../../../src/shared/generated-images.j
 import { isPublicPreviewUrlCandidate } from "../../../src/shared/public-url.js";
 import { uiText, useLanguage, type Language } from "./i18n";
 import { inlineFileAnswerLink, workspaceAnswerLink, type AnswerLink } from "./answer-links";
-import { marked, type Token, type Tokens } from "marked";
+import { decodeHTMLStrict } from "entities/lib/decode.js";
+import type { Token, Tokens } from "marked";
+import { lexMarkdown } from "./markdown-lexer";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -328,7 +330,7 @@ export function extractMarkdownWorkspaceImages(
     }
   };
 
-  walk(marked.lexer(markdown, { gfm: true, breaks: true }));
+  walk(lexMarkdown(markdown));
   return out;
 }
 
@@ -364,7 +366,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
     switch (tok.type) {
       case "text": {
         const t = tok as Tokens.Text;
-        return t.tokens ? renderInline(t.tokens, key, options) : t.text;
+        return t.tokens ? renderInline(t.tokens, key, options) : decodeHTMLStrict(t.text);
       }
       case "escape":
         return (tok as Tokens.Escape).text;
@@ -387,13 +389,14 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
       case "link": {
         const link = tok as Tokens.Link;
         const children = renderInline(link.tokens, key, { imageSource });
-        const file = onOpenLink && workspaceAnswerLink(link.href);
+        const href = decodeHTMLStrict(link.href);
+        const file = onOpenLink && workspaceAnswerLink(href);
         if (file) {
           return <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>
             {children}
           </button>;
         }
-        const safe = isSafeHref(link.href);
+        const safe = isSafeHref(href);
         if (!safe) {
           return (
             <span key={key} data-tooltip={uiText("已屏蔽不安全链接")}>
@@ -422,7 +425,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                onOpenLink?.({ type: "page", url: safe, label: link.text });
+                onOpenLink?.({ type: "page", url: safe, label: decodeHTMLStrict(link.text) });
               }}
             >
               <FileTextIcon size={12} />
@@ -451,7 +454,8 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
         return <MarkdownPreviewImage key={`${key}:${src}`} src={src} alt={img.text} />;
       }
       case "html":
-        // Treat raw HTML strictly as untrusted literal text
+        // Render only a plain line break as a fixed VDOM node, never attributes or arbitrary HTML.
+        if (/^<br[ \t]*\/?>$/i.test(tok.raw)) return <br key={key} />;
         return (tok as Tokens.HTML).raw;
       default:
         return "raw" in tok && typeof tok.raw === "string" ? tok.raw : null;
@@ -469,17 +473,20 @@ function tryExtractCallout(bq: Tokens.Blockquote): {
   const first = bq.tokens[0];
   if (!first || first.type !== "paragraph") return null;
   const p = first as Tokens.Paragraph;
-  const m = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s*\n?|\s+)/i.exec(p.text || "");
+  // Keep the original inline tokens so references resolved elsewhere in
+  // the document survive removing the alert marker.
+  const marker = p.tokens[0];
+  if (marker?.type !== "text") return null;
+  const m = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?=\s|$)[ \t]*/i.exec(p.text);
   if (!m) return null;
   const meta = CALLOUT_LABELS[m[1]!.toUpperCase()];
   if (!meta) return null;
-
-  const strippedText = (p.text || "").slice(m[0].length);
-  const restTokens: Token[] = [];
-  if (strippedText.trim()) {
-    restTokens.push(...marked.lexer(strippedText, { gfm: true, breaks: true }));
-  }
-  restTokens.push(...bq.tokens.slice(1));
+  const restTokens = bq.tokens.slice(1);
+  const tokens = p.tokens.slice(1);
+  const remaining = marker.raw.slice(m[0].length);
+  if (remaining) tokens.unshift({ ...marker, raw: remaining, text: remaining });
+  else if (tokens[0]?.type === "br") tokens.shift();
+  if (tokens.length) restTokens.unshift({ ...p, tokens });
   return {
     ...meta,
     restTokens
@@ -490,7 +497,7 @@ function renderBlockInline(tokens: Token[], key: string, options: MarkdownRender
   const pending = streaming ? splitPendingMarkdownLink(tokens) : undefined;
   return <>
     {renderInline(pending?.tokens ?? tokens, key, options)}
-    {pending ? <span class="md-streaming-tail">{pending.label}</span> : null}
+    {pending ? <span class="md-streaming-tail">{decodeHTMLStrict(pending.label)}</span> : null}
   </>;
 }
 
@@ -622,7 +629,7 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
                         key={`${key}-td-${ri}-${ci}`}
                         style={align ? { textAlign: align } : undefined}
                       >
-                        {renderInline(cell.tokens, `${key}-td-${ri}-${ci}`, options)}
+                        {renderBlockInline(cell.tokens, `${key}-td-${ri}-${ci}`, options, live && ri === t.rows.length - 1 && ci === row.length - 1)}
                       </td>
                     );
                   })}
@@ -661,11 +668,11 @@ interface MarkdownProps {
 
 /**
  * Render untrusted Markdown safely into Preact VDOM via `marked.lexer` + `lowlight` HAST.
- * Zero `innerHTML` / `dangerouslySetInnerHTML`. Raw HTML is rendered as literal text.
+ * Zero `innerHTML` / `dangerouslySetInnerHTML`. Only attribute-free inline breaks become fixed br nodes. All other HTML stays literal.
  */
 function renderMarkdown({ text, nested = false, streaming = false, ...options }: MarkdownProps) {
   if (!text) return null;
-  const tokens = marked.lexer(text, { gfm: true, breaks: true });
+  const tokens = lexMarkdown(text);
   return <div class={nested ? "turn-markdown is-nested" : "turn-markdown turn-answer"}>
     {renderBlocks(tokens, "md", options, 0, streaming)}
   </div>;

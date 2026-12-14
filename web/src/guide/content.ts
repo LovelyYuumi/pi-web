@@ -253,7 +253,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "按需调整外观",
           summary: "展开「个性化外观」，点击主题即可预览。窄窗口会收起输入框旁的粒子开关，仍可在「外观与排版 → 语言与主题」关闭动效。",
           detail: "内置 2 套双模标准色板（青瓷 / 蓝晒）与 4 套旗舰光学特效主题（黑曜棱镜、熔金锻炉、极光冰川、樱雾琉璃），同屏切换浅色 / 深色 / 跟随系统，智能记忆明暗配对。",
-          highlight: "在「常用设置」调字号，按 / 搜索「行高」。进入「外观与排版 → 方案与备份」可同时开启多个内置方案。再点一次只取消该方案，也可连续点击「撤销外观变更」逐步回退。"
+          highlight: "对话和文档预览支持中文粗体、斜体和表格内换行。如果网址本身含中文逗号或句号，请使用 Markdown 链接或用尖括号包住网址。在「常用设置」调字号，按 / 搜索「行高」。进入「外观与排版 → 方案与备份」可同时开启多个内置方案。再点一次只取消该方案，也可连续点击「撤销外观变更」逐步回退。"
         },
         {
           step: 2,
@@ -280,7 +280,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 5,
           title: "设置默认偏好",
           summary: "一键定好默认思考强度与全局上下文窗口。",
-          detail: "提供低/中/高/极高思考档位，以及 128K 到 1M 的全局上下文预设，后续对话中也能随时切换。",
+          detail: "选定默认模型后，引导页和模型设置会按模型能力显示思考档位。GPT-6.3 Astra 从「低」起步。还可设置 128K 到 1M 的全局上下文窗口。",
           highlight: "点选即写入配置，不再需要到处找保存按钮。"
         },
         {
@@ -288,7 +288,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "浏览器与桌面",
           summary: "按需开启已登录网页操控与 Computer Use 桌面能力（可选）。",
           detail: "默认收起零干扰；打开开关后就地完成扩展安装、连接测试与 macOS 系统权限检查，不需要时 1 秒点「暂不开启，继续」跳过。",
-          highlight: "对话底部可切换权限，未设置偏好时默认「敏感确认」（本会话记住的授权按精确/目录范围持久化，可用 /permission clear-rules 随时清空）。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
+          highlight: "在「常用设置 → 权限与执行」设置所有项目的新会话默认权限。初始为「敏感确认」，设为「完全放行」前会请你确认。输入框下方可单独切换当前会话权限（本会话记住的授权按精确/目录范围持久化，可用 /permission clear-rules 随时清空）。ACP 要求此会话设为「完全放行」，审批仍由 ACP 单独管理；这不是系统沙箱。"
         },
         {
           step: 7,
@@ -377,7 +377,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "先只读规划，审批后再改动",
           summary: "自动进入只读探索模式：AI 可以读代码、搜符号，但不能修改文件或跑破坏性命令，直到你点批准。",
           example: "/plan 给登录接口加上限流与审计日志，先列出改动文件和风险点",
-          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。选择「转入 /goal 执行」后会检查命令记录和计划文件状态，文件变化需复验。系统会在本地复核已记录的直接编辑，发现问题后限制修复次数并要求复验。有记录的改动可点「查看变更」。项目外等未覆盖的改动请自行核对。单项可直接确认，多项请逐项核对，选「暂不通过」会暂停目标。部分复核时请自行检查遗漏的改动。展开任务明细可查看当时的方案验收记录。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
+          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。选择「转入 /goal 执行」后会检查命令记录和计划文件状态，文件变化需复验。系统会在本地复核已记录的直接编辑，发现问题后限制修复次数并要求复验。有记录的改动可点「查看变更」。项目外等未覆盖的改动请自行核对。单项可直接确认，多项请逐项核对，选「暂不通过」会暂停目标。部分复核时请自行检查遗漏的改动。展开「查看验收记录」可核对当时的结果。失败时点「继续修复」只会追加草稿。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
         },
         {
           cmd: "/grill-me",
@@ -502,7 +502,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "纯本地模型用量与订阅每日消耗看板",
-        summary: "顶栏可按模型查看用量和订阅曲线。每日消耗仅累计同一周期内采样到的下降，用百分点表示。过期读数和无法归属的跨日变化不计入。回升不抵扣，短时波动可能影响估算。默认从首条消息本地提取标题。模型池留空时手动选模。勾选模型后可选智能均衡、省钱或极速，手动选择会锁定当前会话。无需填价，未知费用使用前按任务确认。预算按预估检查，并非硬上限。连续任务参考最近的缓存读取和写入单价，换模型按冷启动比较，预算不依赖缓存优惠。缓存命中率按输入量加权，缓存净价差计入写入成本。执行策略默认开启「精简重复工具日志」，模型看到重复行和次数，原始工具记录仍可查看。需要逐行核对时可以关闭。「复用相同文件内容」默认开启，每次都实际读取文件。交错查看同一文件的不同区段时，可引用当前上下文内最近四个互不重叠的完整区段。新读取范围横跨多个已有区段时，只有重叠部分逐行完全一致才会引用已有长文本，其余正文和续读提示保留。任务明细按请求累计引用次数和少传的文本字节，并提示系统指令、工具或模型变化。在「用量与额度」展开连续调用的缓存命中率，比较 5 分钟内沿用模型和切换后的记录。子任务在同一会话共享并发上限，省钱调度为 2，其他情况为 4。目标模式遇到两种工具失败交替重复三次时暂停。极速参考近期模型响应时间。任务明细在有记录时展示首次输出、模型、工具及确认和重试等待，各项可能重叠。在测试明细查看已记录的退出码和 Git 提交，有记录时可核对当前版本。复测和继续修复仅追加草稿。",
+        summary: "顶栏可按模型查看用量和订阅曲线。每日消耗仅累计同一周期内采样到的下降，用百分点表示。过期读数和无法归属的跨日变化不计入。回升不抵扣，短时波动可能影响估算。默认从首条消息本地提取标题。模型池留空时手动选模。勾选模型后可选智能均衡、省钱或极速，手动选择会锁定当前会话。无需填价，未知费用使用前按任务确认。预算按预估检查，并非硬上限。连续任务参考最近的缓存读取和写入单价，换模型按冷启动比较，预算不依赖缓存优惠。缓存命中率按输入量加权，缓存净价差计入写入成本。执行策略默认开启「精简重复工具日志」，模型看到重复行和次数，原始工具记录仍可查看。需要逐行核对时可以关闭。「复用相同文件内容」默认开启，每次都实际读取文件。交错查看同一文件的不同区段时，可引用当前上下文内最近四个互不重叠的完整区段。新读取范围横跨多个已有区段时，只有重叠部分逐行完全一致才会引用已有长文本，其余正文和续读提示保留。「本轮详情 → Token 与费用」按请求累计引用次数和少传的文本字节，并提示系统指令、工具或模型变化。在「用量与额度」展开连续调用的缓存命中率，比较 5 分钟内沿用模型和切换后的记录。子任务在同一会话共享并发上限，省钱调度为 2，其他情况为 4。目标模式遇到两种工具失败交替重复三次时暂停。极速参考近期模型响应时间。点击回复底部的速度查看首字延迟、模型、工具和等待耗时，各项可能重叠。点缓存直接查看用量，点 ⓘ 可切换到模型参数。方向键切换页签，Esc 关闭。在测试明细查看已记录的退出码和 Git 提交，有记录时可核对当前版本。复测和继续修复仅追加草稿。",
         previewBadge: "可视化示意",
         metrics: [
           { label: "总 Token 与构成", desc: "清晰拆解输出、新输入、缓存读取与缓存写入" },
@@ -630,7 +630,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Pick your look",
           summary: "Expand Appearance to preview a theme. When the particle shortcut is hidden in narrow windows, turn off effects in Appearance & typography → Language & theme.",
           detail: "Choose between 2 dual-mode standard palettes (Jade, Blueprint) and 4 flagship optical FX themes (Obsidian Prism, Molten Forge, Glacial Aurora, Sakura Glass) with instant Light / Dark / System switching and smart scheme pairing.",
-          highlight: "Adjust text size in General or press / to search. Under Appearance & typography → Profiles & backup, combine built-in profiles. Click one again to turn it off, or use Undo repeatedly to step back."
+          highlight: "Chats and previews support Chinese emphasis and line breaks in tables. For URLs containing Chinese commas or full stops, use a Markdown link or wrap the URL in angle brackets. Adjust text size in General or press / to search. Under Appearance & typography → Profiles & backup, combine built-in profiles. Click one again to turn it off, or use Undo repeatedly to step back."
         },
         {
           step: 2,
@@ -657,14 +657,14 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 5,
           title: "Set default preferences",
           summary: "Choose default thinking effort and global context window.",
-          detail: "Pick Low/Medium/High/XHigh thinking effort plus 128K–1M context presets. You can override both per chat anytime.",
+          detail: "Once a default model is selected, setup and model settings show compatible thinking levels. GPT-6.3 Astra starts at Low. Global context presets range from 128K to 1M.",
           highlight: "Every click auto-saves cleanly — no Save button hunt."
         },
         {
           step: 6,
           title: "Browser & Desktop",
           summary: "Optionally enable signed-in browser automation and Computer Use.",
-          detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. The default chat guard is Ask on risk (remembered session grants persist by exact arguments or ordinary write directory and clear across branches via /permission clear-rules). ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
+          detail: "Toggle either on to install extensions, test connectivity, or verify macOS permissions. In General → Permissions and execution, choose the default for new chats in all projects. Ask Sensitive is the initial setting. Full Access requires confirmation when set as the default. Use the composer to override it for one chat (remembered session grants persist by exact arguments or ordinary write directory and clear across branches via /permission clear-rules). ACP requires Full access for the session and follows its own approval policy; the chat guard is not an OS sandbox.",
           highlight: "Don't need it yet? One click skips straight to Finish."
         },
         {
@@ -754,7 +754,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Read-only planning before edits",
           summary: "Switches tools to read-only so the AI maps files and trade-offs without touching disk until you approve.",
           example: "/plan Add rate limiting and audit logging to login; list touched files and risks first",
-          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve into /goal to validate command results and planned file metadata. Recheck after changes. Recorded edits are reviewed locally. Retries are limited and need fresh checks. Open the diff for recorded changes. Check external or untracked edits separately. Confirm one item directly, tick multiple items individually, or pause. Check uncovered edits when the review is partial. Expand task details for the historical record. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
+          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve into /goal to validate command results and planned file metadata. Recheck after changes. Recorded edits are reviewed locally. Retries are limited and need fresh checks. Open the diff for recorded changes. Check external or untracked edits separately. Confirm one item directly, tick multiple items individually, or pause. Check uncovered edits when the review is partial. Select View checks for the historical record. Continue repair only adds a request to the draft. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
         },
         {
           cmd: "/grill-me",
@@ -879,7 +879,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       },
       usageCard: {
         title: "Private Local Usage & Quota Burn Analytics",
-        summary: "Open Quota for model usage and subscription trends. Daily estimates sum observed drops within each cycle in percentage points. Expired readings and ambiguous overnight changes are excluded. Recoveries do not offset usage, so brief fluctuations can affect estimates. Titles use the first message locally by default. An empty pool keeps manual selection. Approve models for Balanced, Economy or Speed. Picking a model manually locks it for this chat. No price entry is required. Unknown costs need one confirmation per task. Budgets use estimates and cannot guarantee a hard cap. Routing considers recent cache reads and cache write prices and assumes a cold cache after a switch. Budget reservations exclude discounts. Cache hits are weighted by input tokens. Savings estimates include cache writes. Execution strategy folds long runs of repeated log lines by default. Original tool records remain available. Turn this off for exact line references. By default, long reads spanning multiple earlier ranges can reference matching lines only if the entire overlap matches. New text and continuation offsets remain visible. Every read still runs. Up to four disjoint complete ranges per file can be referenced within the current request. Task details show reference counts and text bytes removed across requests and changes to instructions, tools or models. Expand consecutive cache hits in Usage to compare calls within five minutes with and without switching models. Batches in a chat share four slots, or two under Economy routing. Goal mode pauses after three cycles of alternating identical tool failures. Speed uses recent model response times. Task details show available timings for first output, model calls, tools, input and retries. Timings can overlap. View reported exit codes and compare recorded Git revisions with the current workspace when available. Retest and repair requests append to the draft.",
+        summary: "Open Quota for model usage and subscription trends. Daily estimates sum observed drops within each cycle in percentage points. Expired readings and ambiguous overnight changes are excluded. Recoveries do not offset usage, so brief fluctuations can affect estimates. Titles use the first message locally by default. An empty pool keeps manual selection. Approve models for Balanced, Economy or Speed. Picking a model manually locks it for this chat. No price entry is required. Unknown costs need one confirmation per task. Budgets use estimates and cannot guarantee a hard cap. Routing considers recent cache reads and cache write prices and assumes a cold cache after a switch. Budget reservations exclude discounts. Cache hits are weighted by input tokens. Savings estimates include cache writes. Execution strategy folds long runs of repeated log lines by default. Original tool records remain available. Turn this off for exact line references. By default, long reads spanning multiple earlier ranges can reference matching lines only if the entire overlap matches. New text and continuation offsets remain visible. Every read still runs. Up to four disjoint complete ranges per file can be referenced within the current request. Turn details → Tokens & cost shows reference counts and text bytes removed across requests and changes to instructions, tools or models. Expand consecutive cache hits in Usage to compare calls within five minutes with and without switching models. Batches in a chat share four slots, or two under Economy routing. Goal mode pauses after three cycles of alternating identical tool failures. Speed uses recent model response times. Select speed to see latency, generation, tools and waits. Select cache to see usage, or ⓘ to view model settings. Use arrow keys to change tabs and Esc to close. Timings can overlap. View reported exit codes and compare recorded Git revisions with the current workspace when available. Retest and repair requests append to the draft.",
         previewBadge: "Visual preview",
         metrics: [
           { label: "Token breakdown", desc: "Output, new input, cache reads, and cache writes separated cleanly" },

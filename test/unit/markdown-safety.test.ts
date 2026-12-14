@@ -283,6 +283,129 @@ describe("Markdown untrusted rendering safety", () => {
 
 });
 
+describe("Chinese Markdown emphasis boundaries", () => {
+  const reply = "- **功能与稳定性：**修复了部分 Codex 问题。\n- **发布校验：**四处版本号必须一致。";
+  const render = (text: string) => serializeVNode(SafeMarkdown({ text }));
+
+  it("keeps the colon in each bold label and leaves the following list text plain", () => {
+    const html = render(reply);
+    expect(html).toContain("<strong>功能与稳定性：</strong>修复了部分 Codex");
+    expect(html).toContain("<strong>发布校验：</strong>四处版本号");
+    expect(html).not.toContain("**");
+  });
+
+  it("separates adjacent labels, nested formatting and later bold text without inserting spaces", () => {
+    expect(render("**说明：**修复了**问题**，**版本：**v1.0")).toContain(
+      "<strong>说明：</strong>修复了<strong>问题</strong>，<strong>版本：</strong>v1.0"
+    );
+    expect(render("请**「确认」**后继续，**进度（测试）**已更新")).toContain(
+      "请<strong>「确认」</strong>后继续，<strong>进度（测试）</strong>已更新"
+    );
+    expect(render("**发布 *校验*：**四处")).toContain("<strong>发布 <em>校验</em>：</strong>四处");
+    expect(render("**提示:**通过")).toContain("<strong>提示:</strong>通过");
+  });
+
+  it("also renders tables, quotes, callouts and formatted links", () => {
+    for (const text of ["| 进度 |\n| --- |\n| **结论：**通过 |", "> **结论：**通过",
+      "> [!NOTE]\n> **结论：**通过", "[**结论：**通过](https://example.com)"]) {
+      expect(render(text), text).toContain("<strong>结论：</strong>通过");
+    }
+  });
+
+  it("leaves code, escapes, malformed delimiters, regular GFM and link destinations intact", () => {
+    const literal = "**提示：**示例";
+    const code = render("`" + literal + "`\n\n```md\n" + literal + "\n```");
+    expect(code).not.toContain("<strong>");
+    expect(code).toContain(literal);
+    expect(render("\\*\\*提示：\\*\\*示例")).toContain(literal);
+    expect(render("**提示：未完成")).toContain("**提示：未完成");
+    expect(render("**提示： **示例")).toContain("**提示： **示例");
+    expect(render("**Label:**example")).toContain("**Label:**example");
+    expect(render("**提示：**[链接](javascript:alert(1))")).not.toContain("href=");
+    expect(render("**示例 `：**内容` 标签：**正文")).toContain("：**内容</code> 标签：</strong>正文");
+    expect(render("[示例](https://example.com/**提示：**示例)")).not.toContain("<strong>");
+  });
+
+  it("uses the same source offsets in character-by-character streaming and settled replies", () => {
+    const intro = "已经完成。\n\n";
+    let state = lexStreamingMarkdown(intro + "- ");
+    for (const char of reply.slice(2)) {
+      state = lexStreamingMarkdown(state.text + char, state);
+      expect([...state.tokens]).toEqual([...lexStreamingMarkdown(state.text).tokens]);
+      // Marked normalizes trailing list whitespace. Only the stable prefix is reused by offset.
+      expect(state.tokens.slice(0, state.stableCount).map(t => t.raw).join("")).toBe(state.text.slice(0, state.stableOffset));
+    }
+    expect(state.tokens.map(t => t.raw).join("")).toBe(intro + reply);
+    expect(state.reusedCount).toBeGreaterThan(0);
+    expect(JSON.stringify(state.tokens)).toContain('"type":"strong"');
+    expect(render(state.text)).toContain("<strong>发布校验：</strong>四处");
+  });
+});
+
+describe("Markdown boundaries in mixed-language answers", () => {
+  const render = (text: string, streaming = false) => serializeVNode(SafeMarkdown({ text, streaming }));
+
+  it("keeps formatting around code, links, italic and combined emphasis next to Chinese", () => {
+    expect(render("运行**`piw`**后，*提示：*成功")).toContain(
+      '运行<strong><code class="md-inline-code">piw</code></strong>后，<em>提示：</em>成功'
+    );
+    expect(render("**[说明](https://example.com)**见下文")).toContain("</a></strong>见下文");
+    expect(render("***发布：***四处")).toContain("<em><strong>发布：</strong></em>四处");
+    expect(render("**操作 (macOS)**完成")).toContain("<strong>操作 (macOS)</strong>完成");
+    expect(render("**说明：**第一项，**版本：**v2")).toContain("<strong>说明：</strong>第一项，<strong>版本：</strong>v2");
+    expect(render("a_b_c · 3 * 4 * 5 · **Label:**example")).toContain("a_b_c · 3 * 4 * 5 · **Label:**example");
+  });
+
+  it("stops bare URLs at Chinese sentence boundaries while retaining explicit destinations", () => {
+    const html = render("参考（https://example.org/docs），详情见 https://example.org/wiki/A_(B)，然后继续。");
+    expect(html).toContain('href="https://example.org/docs"');
+    expect(html).toContain("</a>），详情见");
+    expect(html).toContain('href="https://example.org/wiki/A_(B)"');
+    expect(html).toContain("</a>，然后继续。");
+    for (const text of ["[资料](https://example.org/章节，续)", "<https://example.org/章节，续>"]) {
+      expect(render(text)).toContain('href="https://example.org/' + encodeURIComponent("章节，续") + '"');
+    }
+    expect(render("https://example.org/资料（草稿）。")).toContain('href="https://example.org/' + encodeURIComponent("资料（草稿）") + '"');
+  });
+
+  it("preserves reference links in callouts without converting adjacent text to a callout", () => {
+    const html = render("> [!TIP]\n> **文档：**请看 [指南][guide]\n\n[guide]: https://example.org/docs");
+    expect(html).toContain('class="md-callout is-tip"');
+    expect(html).toContain('href="https://example.org/docs"');
+    expect(html).toContain("<strong>文档：</strong>请看");
+    expect(render("> [!NOTE]book")).not.toContain("md-callout");
+  });
+
+  it("decodes text entities exactly once, keeps literal code and validates decoded link targets", () => {
+    const html = render("AT&amp;T &lt;img&gt; &#x4F60; &amp;lt; `&amp;` [A&amp;B](https://example.org/?x=1&amp;y=2)");
+    expect(html).toContain('AT&amp;T &lt;img&gt; 你 &amp;lt; <code class="md-inline-code">&amp;amp;</code>');
+    expect(html).toContain('href="https://example.org/?x=1&y=2"');
+    expect(html).not.toContain("<img");
+    const unsafe = serializeVNode(SafeMarkdown({text:"[bad](javascript&colon;alert(1))",onOpenLink:()=>{}}));
+    expect(unsafe).not.toMatch(/href=|md-workbench-link/);
+  });
+
+  it("renders a plain table line break while keeping HTML attributes and code literal", () => {
+    const html = render("| 说明 |\n| --- |\n| 第一行<br/>第二行 <br class=x> `<br>` |");
+    expect(html).toContain("第一行<br></br>第二行 &lt;br class=x&gt;");
+    expect(html).toContain('class="md-inline-code">&lt;br&gt;</code>');
+  });
+
+  it("waits for balanced parentheses before exposing a partial Markdown URL", () => {
+    const prefix = "查看[文档](https://example.org/wiki/Page_(draft";
+    for (const unfinished of [prefix, prefix + ")"]) {
+      const html = render(unfinished, true);
+      expect(html).toContain('class="md-streaming-tail">文档');
+      expect(html).not.toContain("href=");
+    }
+    expect(render("| 文档 |\n| --- |\n| " + prefix, true)).toContain('class="md-streaming-tail">文档');
+    expect(render("[**A&amp;B**](https://example.org/wiki/Page_(draft)", true))
+      .toContain('class="md-streaming-tail">A&amp;B</span>');
+    expect(render(prefix + "))", true)).toContain('href="https://example.org/wiki/Page_(draft)"');
+    expect(render(prefix + ")) 正文", true)).toContain("</a> 正文");
+  });
+});
+
 describe("streaming Markdown block reuse", () => {
   const fullTokens = (text: string) => [...marked.lexer(text, { gfm: true, breaks: true })];
   const prose = "First paragraph with [note][ref] and **style**.\n\nA second paragraph.\n\n";

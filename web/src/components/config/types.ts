@@ -1,4 +1,6 @@
-import type { ConfigScope } from "@shared/types";
+import type { ConfigScope, SessionPermissionMode } from "@shared/types";
+
+export type SaveDefaultPermission = (mode: SessionPermissionMode) => Promise<boolean>;
 
 export type ConfigPanelId =
   | "general"
@@ -62,7 +64,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
   }
 }
 
-export type PanelScopeMode = "browser" | "pi-global" | "dual-scope";
+export type PanelScopeMode = "mixed" | "browser" | "pi-global" | "dual-scope";
 
 export type ConfigGroupId = "everyday" | "models" | "work" | "tools" | "advanced";
 
@@ -88,9 +90,9 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     id: "general",
     group: "everyday",
     label: "常用设置",
-    subtitle: "连接模型，调整界面，快速找到下一步。",
+    subtitle: "连接模型，设置新会话权限和界面偏好。",
     keywords: "general start setup first 快速 入门 常用 首次",
-    scopeMode: "browser"
+    scopeMode: "mixed"
   },
   {
     id: "appearance",

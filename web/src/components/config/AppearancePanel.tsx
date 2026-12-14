@@ -19,13 +19,14 @@ import { LanguageSelect } from "../LanguageSelect";
 import { Select } from "../Select";
 import { ConfigBlock, ConfigGroup, SettingHelp, SettingOptions, SettingRow, ToggleSwitch } from "./SettingControls";
 import type { SafeModelInfo } from "@shared/types";
-import type { ConfigPanelId } from "./types";
+import type { ConfigPanelId, SaveDefaultPermission } from "./types";
 import type { AppearanceTab, SettingLink } from "./settings-search";
 import { ThemeGallery, SettingsHome } from "./SettingsHome";
 import "../../styles/appearance.css";
 
 interface AppearancePanelProps {
   general: boolean;
+  onSaveDefaultPermission: SaveDefaultPermission;
   models: SafeModelInfo[];
   tab: AppearanceTab;
   onTab: (tab: AppearanceTab) => void;
@@ -171,7 +172,7 @@ function ProfileButton({ label, applied, onClick, toggle }: { label: string; app
   </button>;
 }
 
-export function AppearancePanel({ general, models, tab, onTab, navigate, appearanceState, browserDark, macAppearance, onChangeAppearance, onReplaceAppearance, onUndoAppearance }: AppearancePanelProps) {
+export function AppearancePanel({ general, onSaveDefaultPermission, models, tab, onTab, navigate, appearanceState, browserDark, macAppearance, onChangeAppearance, onReplaceAppearance, onUndoAppearance }: AppearancePanelProps) {
   const { appearance } = appearanceState;
   const language = useLanguage();
   const [editingScheme, setEditingScheme] = useState<"light" | "dark">();
@@ -352,6 +353,7 @@ export function AppearancePanel({ general, models, tab, onTab, navigate, appeara
   const locale = <AppearanceRow label="界面语言" control={<LanguageSelect showLabel={false} />} />;
   const size = details.proseSize ?? defaultProseSize;
   if (general) return <SettingsHome
+    onSaveDefaultPermission={onSaveDefaultPermission}
     models={models} navigate={navigate} gallery={gallery} mode={mode} locale={locale}
     size={size} onSize={proseSize => patchDetails({proseSize})}
     motion={<ToggleSwitch ariaLabel={uiText("减少动态效果")}

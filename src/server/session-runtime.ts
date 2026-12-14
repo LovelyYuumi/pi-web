@@ -103,6 +103,7 @@ import {
   type CheckpointPreviewResponse,
   type CheckpointRevertRequest,
   type CheckpointRevertResponse,
+  THINKING_LEVELS,
   type ThinkingLevel,
   type TreeNavigateRequest,
   type TreeNavigateResponse,
@@ -3689,16 +3690,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   async setThinkingLevel(level: ThinkingLevel): Promise<ThinkingLevel> {
     this.touch();
     await this.ensureStarted();
-    await this.rpc!.sendCommand({ type: "set_thinking_level", level });
-    if (this.thinkingLevel !== level) this.previousCache = undefined;
-    this.thinkingLevel = level;
+    const rpc = this.rpc!;
+    await rpc.sendCommand({ type: "set_thinking_level", level });
+    // Pi may normalize unsupported efforts (e.g. Astra maps off to low).
+    const { thinkingLevel } = await rpc.sendCommand<{ thinkingLevel: ThinkingLevel }>({ type: "get_state" });
+    if (rpc !== this.rpc || !THINKING_LEVELS.includes(thinkingLevel)) throw new Error("无法确认当前思考强度");
+    if (this.thinkingLevel !== thinkingLevel) this.previousCache = undefined;
+    this.thinkingLevel = thinkingLevel;
     this.emitWs({
       type: "state_patch",
       sessionKey: this.sessionKey,
       seq: this.nextSeq(),
       patch: { thinkingLevel: this.thinkingLevel }
     });
-    return level;
+    return thinkingLevel;
   }
 
   async setSessionName(name: string): Promise<void> {

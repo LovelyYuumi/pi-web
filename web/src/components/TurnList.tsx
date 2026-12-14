@@ -379,7 +379,7 @@ export const TurnList = memo(function TurnList({
       details.open = true;
       details.querySelector("summary")?.focus({ preventScroll: true });
     }
-    const target = details ?? card;
+    const target = details ?? (checks ? card.querySelector<HTMLElement>(".turn-files") : null) ?? card;
 
     const seq = ++jumpSeqRef.current;
     programmaticScrollRef.current = true;

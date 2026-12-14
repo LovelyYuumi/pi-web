@@ -3237,7 +3237,7 @@ export function App() {
     if (snapshot?.permission) {
       return {
         ...snapshot.permission,
-        defaultMode: snapshot.permission.defaultMode ?? "standard"
+        defaultMode: snapshot.permission.defaultMode ?? "ask-risky"
       };
     }
     return parsePermissionStatus(snapshot?.extensionStatuses["pi-studio-permission"]);
@@ -3267,7 +3267,10 @@ export function App() {
 
   const handleSetDefaultPermissionMode = useCallback(
     async (mode: SessionPermissionMode) => {
-      if (permissionUpdating) return;
+      if (permissionUpdating) return false;
+      if (mode === "standard" && !window.confirm(uiText(
+        "将「完全放行」设为所有项目的新会话默认权限？已启用的文件修改、命令和桌面操作将无需逐次确认。未单独设置权限的空白草稿也会同步更新。"
+      ))) return false;
       setPermissionUpdating(true);
       try {
         const res = await setDefaultPermissionMode(mode);
@@ -3278,8 +3281,10 @@ export function App() {
           if (next) acceptSessionSnapshot(next.snapshot);
         }
         pushToast(uiText("已将「{0}」设为新会话全局默认权限", permissionModeLabel(res.defaultMode)), "info");
+        return true;
       } catch (err) {
         pushToast(err instanceof Error ? serverText(err.message) : uiText("保存全局默认权限失败"), "error");
+        return false;
       } finally {
         setPermissionUpdating(false);
       }
@@ -3456,6 +3461,7 @@ export function App() {
         {workspaceLoadNotice}
         {configModule ? (
           <configModule.ConfigWorkspace
+            onSaveDefaultPermission={handleSetDefaultPermissionMode}
             open
             activePanel={configPanel}
             onSelectPanel={(panel) => {
@@ -4245,8 +4251,10 @@ export function App() {
           onChangeThinking={(level: ThinkingLevel) => {
             const wasStreaming = snapshot.isStreaming;
             void changeThinkingLevel(snapshot.sessionKey, level)
-              .then(() => {
-                if (wasStreaming) {
+              .then(({ thinkingLevel }) => {
+                if (thinkingLevel !== level) {
+                  pushToast(uiText("当前模型已将思考强度调整为 {0}", thinkingLevelText(thinkingLevel)), "info");
+                } else if (wasStreaming) {
                   pushToast(uiText("已调整思考强度为 {0}，将在下一步或下一轮生效", thinkingLevelText(level)), "info");
                 }
               })
@@ -4255,7 +4263,8 @@ export function App() {
               );
           }}
           onChangePermissionMode={handleChangePermissionMode}
-          onSetDefaultPermissionMode={handleSetDefaultPermissionMode}
+          onSetDefaultPermissionMode={mode => { void handleSetDefaultPermissionMode(mode); }}
+          onOpenPermissionSettings={() => openConfigPanel("general")}
           onChangeAcpApproval={handleChangeAcpApproval}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;
@@ -4550,6 +4559,7 @@ export function App() {
       />
 
       {configModule ? <configModule.ConfigWorkspace
+        onSaveDefaultPermission={handleSetDefaultPermissionMode}
         open={workspaceView === "config"}
         activePanel={configPanel}
         onSelectPanel={(panel) => {

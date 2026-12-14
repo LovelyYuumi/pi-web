@@ -1,12 +1,14 @@
 import type { ComponentChildren } from "preact";
-import { useId } from "preact/hooks";
-import type { SafeModelInfo } from "@shared/types";
+import { useEffect, useId, useState } from "preact/hooks";
+import { Select } from "../Select";
+import { fetchDefaultPermissionMode } from "../../lib/api";
+import type { SafeModelInfo, SessionPermissionMode } from "@shared/types";
 import { PALETTES, type PaletteId } from "../../lib/appearance";
 import { uiText } from "../../lib/i18n";
 import { BarChartIcon, BookOpenIcon, CheckIcon, ChevronRightIcon, FileTextIcon, KeyIcon, MinusIcon,
   MonitorIcon, PlusIcon, ShieldIcon, SparklesIcon } from "../Icons";
 import { SettingRow } from "./SettingControls";
-import type { ConfigPanelId } from "./types";
+import type { ConfigPanelId, SaveDefaultPermission } from "./types";
 import type { SettingLink } from "./settings-search";
 
 // Each palette gets a silhouette in its own colors. No image fetch or running effect.
@@ -109,6 +111,7 @@ interface HomeProps {
   models: SafeModelInfo[];
   navigate: (id: ConfigPanelId, link?: SettingLink) => void;
   gallery: ComponentChildren;
+  onSaveDefaultPermission: SaveDefaultPermission;
   mode: ComponentChildren;
   locale: ComponentChildren;
   motion: ComponentChildren;
@@ -116,7 +119,59 @@ interface HomeProps {
   onSize: (size: number | undefined) => void;
 }
 
-export function SettingsHome({models,navigate,gallery,mode,locale,size,onSize,motion}: HomeProps) {
+function DefaultPermission({ save }: { save: SaveDefaultPermission }) {
+  const [mode, setMode] = useState<SessionPermissionMode>();
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const label = uiText("新会话默认权限");
+  useEffect(() => {
+    const controller = new AbortController();
+    setFailed(false);
+    void fetchDefaultPermissionMode(controller.signal).then(result => {
+      if (!controller.signal.aborted) setMode(result.defaultMode);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [retry]);
+
+  async function choose(next: SessionPermissionMode) {
+    if (!mode || next === mode || saving) return;
+    setSaving(true);
+    try {
+      if (await save(next)) setMode(next);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const descriptions = {
+    "read-only": uiText("仅允许阅读与检索，拦截文件修改、命令执行与桌面控制"),
+    "ask-risky": uiText("项目内常规编辑直接执行；高危命令、越界写入及 Computer Use 按范围询问"),
+    standard: uiText("已启用的代码工具、命令与 Computer Use 全部自动执行，无确认弹窗")
+  };
+  return <section class="home-permission">
+    <div class="home-heading">
+      <h2><ShieldIcon size={16}/>{uiText("权限与执行")}</h2>
+      <span>{uiText("当前 Pi 配置 · 所有项目")}</span>
+    </div>
+    <SettingRow label={label}
+      description={failed ? uiText("无法读取默认权限，请重试。") : mode ? descriptions[mode] : uiText("正在读取默认权限…")}
+      control={failed
+        ? <button type="button" class="btn-secondary" onClick={() => setRetry(n => n + 1)}>{uiText("重试")}</button>
+        : mode && <Select<SessionPermissionMode> id="settings-default-permission" label={label}
+            value={mode} onChange={choose} disabled={saving} align="end"
+            options={[
+              {value:"read-only", label:uiText("只读")},
+              {value:"ask-risky", label:uiText("敏感确认（推荐）")},
+              {value:"standard", label:uiText("完全放行")}
+            ]} />}
+    />
+  </section>;
+}
+
+export function SettingsHome({models,navigate,gallery,mode,locale,size,onSize,motion,onSaveDefaultPermission}: HomeProps) {
   const connected = models.length > 0;
   return <div class="cfg-panel-inner settings-home">
     <section class="home-connection">
@@ -135,6 +190,7 @@ export function SettingsHome({models,navigate,gallery,mode,locale,size,onSize,mo
         </button>
       </div>
     </section>
+    <DefaultPermission save={onSaveDefaultPermission} />
     <section class="home-themes">
       <div class="home-heading">
         <h2>{uiText("界面主题")}</h2>

@@ -138,5 +138,50 @@ test("zero-turn workspace permission toolbar matches its success toast when WS u
   assert.deepEqual(promptPosts, [], "Switching permission must not submit the composer");
   assert.ok(runtime.isUnusedDraft, "Permission changes must leave the session as a draft");
   assert.deepEqual(runtime.getSnapshot().turns, []);
+  await askSensitive.click();
+  await permissions.getByRole("button", { name: "更改默认权限" }).click();
+  const picker = page.locator("#settings-default-permission");
+  await picker.waitFor();
+  assert.match(await picker.innerText(), /敏感确认/);
+  const saveUrl = origin + "/api/settings/default-permission";
+  let saves = 0;
+  page.on("request", r => {
+    if (r.url() === saveUrl && r.method() === "PUT") saves++;
+  });
+  async function chooseFullAccess(accept) {
+    await picker.click();
+    let prompt;
+    page.once("dialog", async dialog => {
+      prompt = dialog.message();
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+    });
+    await page.getByRole("option", { name: "完全放行", exact: true }).click();
+    assert.match(prompt, /所有项目/);
+  }
+  await chooseFullAccess(false);
+  assert.match(await picker.innerText(), /敏感确认/);
+  assert.equal(saves, 0);
+  const [saved] = await Promise.all([
+    page.waitForResponse(r => r.url() === saveUrl && r.request().method() === "PUT"),
+    chooseFullAccess(true)
+  ]);
+  assert.equal(saved.status(), 200);
+  await picker.filter({ hasText: "完全放行" }).waitFor();
+  assert.equal(saves, 1);
+  assert.equal(runtime.getSnapshot().permission.baseMode, "ask-risky", "Keep explicit draft override");
+  const other = path.join(root, "other-project");
+  await mkdir(other);
+  const secondProject = runtimes.registerProject(other);
+  const next = await runtimes.createDraftSession(secondProject.projectId);
+  assert.equal(next.getSnapshot().permission.baseMode, "standard");
+  await page.reload();
+  await picker.filter({ hasText: "完全放行" }).waitFor();
+  await picker.click();
+  await page.getByRole("option", { name: "只读", exact: true }).click();
+  await picker.filter({ hasText: "只读" }).waitFor();
+  assert.equal(next.getSnapshot().permission.baseMode, "read-only");
+  assert.equal(saves, 2);
+  assert.deepEqual(promptPosts, []);
   assert.deepEqual(pageErrors, [], "Uncaught browser errors");
 });

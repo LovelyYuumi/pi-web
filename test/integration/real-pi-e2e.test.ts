@@ -784,6 +784,32 @@ it("retries Codex setup without resubmitting an image and reports upstream failu
   }
 }, 35_000);
 
+it("uses the effort actually accepted by Pi 1.10.0 for GPT-6.3 Astra without sending a prompt", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-astra-"));
+  cleanups.push(() => fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 4 }));
+  vi.stubEnv("OPENAI_API_KEY", "offline-fixture");
+  cleanups.push(() => vi.unstubAllEnvs());
+  const agentDir = path.join(tmp, "agent");
+  fs.mkdirSync(agentDir);
+  fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({
+    defaultProvider: "openai", defaultModel: "gpt-6.3-astra"
+  }));
+  const server = await startPiWebServer({
+    preferredPort: 0, strictPort: true, offline: true, agentDirOverride: agentDir,
+    sessionDirOverride: path.join(tmp, "sessions"), writeStateFiles: false, idleTimeoutMs: 0
+  });
+  cleanups.push(() => server.stop());
+  const { projectId } = server.runtimes.registerProject(tmp);
+  const runtime = await server.runtimes.createDraftSession(projectId);
+  const state = runtime.getSnapshot();
+  expect(state.model?.id).toBe("gpt-6.3-astra");
+  expect(state.availableThinkingLevels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+  expect(state.model?.thinkingLevels).toEqual(state.availableThinkingLevels);
+  expect(await runtime.setThinkingLevel("off")).toBe("low");
+  expect(runtime.getSnapshot().thinkingLevel).toBe("low");
+  expect(runtime.getSnapshot().turns).toHaveLength(0);
+});
+
 it("discovers native google-ai-ultra and preserves Pi 1.10.0 model label and rank metadata", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-pi19-models-"));
   cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));

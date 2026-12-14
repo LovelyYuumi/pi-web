@@ -335,6 +335,7 @@ async function smoke(root) {
     await submit.click();
     await decision.getByRole("button",{name:"仅本次任务使用",exact:true}).click();
     const result = page.locator(".task-result").filter({hasText:"1 项测试失败"}).last();
+    await result.getByRole("button",{name:"继续修复",exact:true}).waitFor();
     await result.locator("summary").click();
     await result.getByText("退出码 1",{exact:false}).waitFor();
     await result.getByText("vitest run composer-drafts.test.ts",{exact:true}).waitFor();
@@ -356,7 +357,13 @@ async function smoke(root) {
     await page.locator(".exec-active").waitFor();
     const reloaded = page.locator(".task-result").filter({hasText:"1 项测试失败"}).last();
     await reloaded.locator("summary").click();
-    await reloaded.locator(".task-cost").first().waitFor();
+    await reloaded.locator(".task-check").first().waitFor();
+    const details = reloaded.locator("xpath=ancestor::article[1]").locator(".turn-tps-info-btn");
+    await details.click();
+    await page.getByRole("tab", {name:"Token 与费用"}).click();
+    await page.locator(".turn-usage-heading").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(await reloaded.locator("details[open]").count(),1);
     await composer.fill("保留这段草稿");
     await reloaded.getByRole("button",{name:"继续修复",exact:true}).click();
     await composer.filter({hasText:"vitest run composer-drafts.test.ts"}).waitFor();

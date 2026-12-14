@@ -15,7 +15,7 @@ interface ScopeBarProps {
 }
 
 /**
- * Fixed 3-tier Contextual Scope Slot in ConfigWorkspace header:
+ * Mixed pages describe each setting’s scope next to its control.
  * 1) "browser" -> 当前浏览器
  * 2) "pi-global" -> 当前 Pi 配置 (~/.pi/agent)
  * 3) "dual-scope" -> [全局 | 当前项目] segmented switcher (+ project trust status)
@@ -30,6 +30,7 @@ export function ScopeBar({
   editorMode,
   onChangeEditorMode
 }: ScopeBarProps) {
+  if (scopeMode === "mixed") return null;
   const needsTrust =
     scope === "project" &&
     project !== null &&

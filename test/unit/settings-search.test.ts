@@ -23,6 +23,9 @@ describe("settings discovery", () => {
     expect(settingsSearch("RETRY.max_retries")[0]?.label).toBe("最大重试次数");
     expect(settingsSearch("api key")[0]?.panel).toBe("providers");
     expect(settingsSearch("http 代理")[0]?.label).toBe("HTTP 代理");
+    for (const keyword of ["本地权限", "审批", "完全放行", "自动执行", "Turbo", "full access"]) {
+      expect(settingsSearch(keyword)[0]).toMatchObject({panel:"general", label:"新会话默认权限"});
+    }
     expect(settingsSearch("未知设置")).toEqual([]);
     expect(settingsSearch(" / ")).toEqual([]);
   });

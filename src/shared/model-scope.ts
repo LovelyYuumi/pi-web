@@ -1,9 +1,20 @@
-import type { SafeModelInfo } from "./types.js";
+import type { SafeModelInfo, ThinkingLevel } from "./types.js";
 
 const THINKING_SUFFIX_RE = /:(off|minimal|low|medium|high|xhigh|max)$/i;
 
 export function modelKey(model: Pick<SafeModelInfo, "provider" | "id">): string {
   return `${model.provider}/${model.id}`;
+}
+
+// An unset or unavailable default model must not narrow the user's global preferences.
+export function defaultThinkingOptions<T extends { value: ThinkingLevel | "" }>(
+  options: readonly T[], models: readonly SafeModelInfo[], provider?: string, id?: string
+): readonly T[] {
+  if (!provider || !id) return options;
+  const model = models.find(m => m.provider.toLowerCase() === provider.toLowerCase() && m.id.toLowerCase() === id.toLowerCase());
+  const levels = model?.reasoning === false ? ["off"] : model?.thinkingLevels;
+  if (!levels?.length) return options;
+  return options.filter(op => !op.value || levels.includes(op.value));
 }
 
 export function stripThinkingSuffix(rawPattern: string): string {

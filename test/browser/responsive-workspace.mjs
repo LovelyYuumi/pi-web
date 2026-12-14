@@ -173,6 +173,36 @@ try {
     await checkBackdrop(page, "prism");
     assert.match(await editor.innerText(), /一行\s+第二行/);
   }, {zero:true, dark:true, dpr:2});
+  await scenario("markdown-cjk", async (page, editor) => {
+    const lines = ["**功能与稳定性：**修复了部分 Codex 日志显示问题。", "**发布校验：**四处版本号必须一致。"];
+    await editor.fill([
+      "请检查以下内容", "", ...lines.map(line => "- " + line), "", "\x60**示例：**保留星号\x60",
+      "", "运行**\x60piw\x60**后，*提示：*成功。", "", "参考（https://example.org/wiki/A_(B)），然后继续。",
+      "", "| 说明 |", "| --- |", "| AT&amp;T<br/>第二行 |",
+      "", "> [!TIP]", "> 请看 [文档][guide]", "", "[guide]: https://example.org/guide", ""
+    ].join("\n"));
+    await page.locator(".composer-circle-btn.is-send").click();
+    await page.locator(".composer-circle-btn.is-idle").waitFor();
+    const answer = page.locator(".turn-answer").filter({hasText:"功能与稳定性"});
+    const list = answer.locator("ul").filter({hasText:"功能与稳定性"});
+    const check = async () => {
+      await list.waitFor();
+      assert.equal(await answer.locator("strong code").textContent(), "piw");
+      assert.equal(await answer.locator("em").textContent(), "提示：");
+      await answer.locator('a[href="https://example.org/wiki/A_(B)"]').waitFor({state:"attached"});
+      await answer.locator('.md-callout a[href="https://example.org/guide"]').waitFor({state:"attached"});
+      assert.equal(await answer.locator("td").innerText(), "AT&T\n第二行");
+      assert.deepEqual(await list.locator("strong").allTextContents(), ["功能与稳定性：", "发布校验："]);
+      assert.deepEqual(await list.locator("li").allTextContents(), lines.map(line => line.replaceAll("**", "")));
+      assert.equal(await answer.locator(".md-inline-code").first().textContent(), "**示例：**保留星号");
+    };
+    await check();
+    if (shots) await answer.screenshot({path:join(shots, "markdown-cjk.png")});
+    await resize(page,[390,700]);
+    await page.reload();
+    await check();
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }, {dark:true});
   await scenario("conversation-background", async (page, editor) => {
     await resize(page,[1411,836]);
     for (let i=1; i<=3; i++) {

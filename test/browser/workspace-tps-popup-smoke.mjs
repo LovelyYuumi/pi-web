@@ -104,10 +104,14 @@ test("TPS popup stays open across the hover gap and receives pointer hits over t
   });
   const first = turnFor("TPS stacking first turn");
   const next = turnFor("TPS stacking next turn");
-  const trigger = first.getByRole("button", { name: "查看输出速度和模型参数", exact: true });
+  const trigger = first.getByRole("button", { name: "查看本轮详情", exact: true });
   const bubble = next.locator(".turn-user-bubble");
   await send(["TPS stacking first turn [TPS]", ...Array(5).fill("First prompt spacer")].join("\n"));
   await trigger.waitFor();
+  // The generic details button is also available for replies without timing.
+  await first.locator(".turn-tps-pill").waitFor();
+  assert.equal(await first.locator(".task-result").count(), 0, "Usage alone must not produce a checks row");
+  assert.equal(await first.locator(".tps-tooltip").count(), 0, "The panel is mounted only while open");
   // A wide bubble covers the panel horizontally; the long reply gives the
   // feed enough scroll range to open the first turn's popup downward.
   await send([
@@ -134,6 +138,7 @@ test("TPS popup stays open across the hover gap and receives pointer hits over t
     await triggerHandle.dispose();
   }
 
+  await page.mouse.move(1, 1);
   const popupId = await trigger.getAttribute("aria-controls");
   assert.ok(popupId, "TPS trigger must identify its details panel");
   const popup = page.locator(`[id=${JSON.stringify(popupId)}]`);
@@ -185,4 +190,43 @@ test("TPS popup stays open across the hover gap and receives pointer hits over t
   await composer.click();
   await popup.waitFor({ state: "hidden" });
   assert.equal(await trigger.getAttribute("aria-expanded"), "false", "An outside click must unpin and close the popup");
+
+  const cache = first.locator(".task-cache-rate");
+  await cache.click();
+  const tabs = popup.getByRole("tab");
+  assert.equal(await tabs.count(), 3);
+  assert.equal(await tabs.nth(1).getAttribute("aria-selected"), "true");
+  assert.match(await popup.getByRole("tabpanel").innerText(), /120.*30/);
+  await tabs.nth(1).press("ArrowRight");
+  await popup.locator(".tps-model-fields").first().waitFor();
+  assert.equal(await tabs.nth(2).getAttribute("aria-selected"), "true");
+  await tabs.nth(2).press("Home");
+  await popup.locator(".turn-metric-help summary").click();
+  assert.match(await popup.getByRole("tabpanel").innerText(), /生成速度用模型报告/);
+  await page.keyboard.press("Escape");
+  await popup.waitFor({state:"detached"});
+  assert.equal(await cache.evaluate(button => document.activeElement === button), true);
+
+  for (const [width,height] of [[1440,900],[768,576],[390,740],[320,510]]) {
+    await page.setViewportSize({width,height});
+    await trigger.evaluate(button => button.scrollIntoView({block:"center"}));
+    await trigger.click();
+    for (const i of [0,1,2]) {
+      await tabs.nth(i).click();
+      const geometry = await popup.evaluate(box => {
+        const r = box.getBoundingClientRect();
+        const feed = box.closest(".feed-scroll").getBoundingClientRect();
+        const body = box.querySelector('[role="tabpanel"]');
+        return { fits: r.left >= feed.left-1 && r.right <= feed.right+1 && r.top >= feed.top-1 && r.bottom <= feed.bottom+1,
+          unobstructed: [0.3,0.5,0.7].every(x => box.contains(document.elementFromPoint(r.left + r.width*x,r.bottom - 16))),
+          visible:body.clientHeight, overflow:Math.max(box.scrollWidth-box.clientWidth,body.scrollWidth-body.clientWidth) };
+      });
+      assert.ok(geometry.fits && geometry.unobstructed && geometry.visible >= 100 && geometry.overflow <= 1, width + "px " + JSON.stringify(geometry));
+      if (process.env.PI_STUDIO_TEST_SHOTS) await popup.screenshot({
+        path:path.join(process.env.PI_STUDIO_TEST_SHOTS, "turn-" + width + "-" + i + ".png")
+      });
+    }
+    await popup.getByRole("button", {name:"关闭",exact:true}).click();
+    await popup.waitFor({state:"detached"});
+  }
 });

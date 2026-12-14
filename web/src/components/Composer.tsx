@@ -159,6 +159,7 @@ interface ComposerProps {
   onChangeModel: (provider: string, modelId: string) => void;
   onChangeThinking: (level: ThinkingLevel) => void;
   onChangePermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
+  onOpenPermissionSettings?: () => void;
   onSetDefaultPermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
   onChangeAcpApproval?: (provider: string, autoApprove: boolean) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
@@ -342,6 +343,7 @@ function SessionComposer({
   onChangeThinking,
   onChangePermissionMode,
   onSetDefaultPermissionMode,
+  onOpenPermissionSettings,
   onChangeAcpApproval,
   onChangeContextWindow,
   onCompact,
@@ -1772,8 +1774,8 @@ function SessionComposer({
                   </FloatingPopover>
                 </div>
               ) : toolGuardSupported ? (() => {
-                const permBase: SessionPermissionMode = permissionState?.baseMode ?? "standard";
-                const defaultPermMode: SessionPermissionMode = permissionState?.defaultMode ?? "standard";
+                const permBase: SessionPermissionMode = permissionState?.baseMode ?? "ask-risky";
+                const defaultPermMode: SessionPermissionMode = permissionState?.defaultMode ?? "ask-risky";
                 const permLocks = permissionState?.locks ?? [];
                 const permForced = Boolean(permissionState?.forced);
                 const effectiveRo = Boolean(permissionState?.effectiveReadOnly);
@@ -1840,7 +1842,7 @@ function SessionComposer({
                       ariaLabel={uiText("本地权限模式")}
                     >
                         <div class="perm-popover-head">
-                          <span>{uiText("本地权限模式")}</span>
+                          <span>{uiText("当前会话权限")}</span>
                           {(permissionState?.sessionRuleCount ?? 0) > 0 ? (
                             <span style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: 500 }}>
                               {uiText("本会话已记住 {0} 项", permissionState!.sessionRuleCount)}
@@ -1876,7 +1878,7 @@ function SessionComposer({
                                 <span class="perm-mode-option-head-left">
                                   <span>{item.title}</span>
                                   {isDefault ? (
-                                    <span class="perm-default-badge">{uiText("全局默认")}</span>
+                                    <span class="perm-default-badge">{uiText("新会话默认")}</span>
                                   ) : null}
                                 </span>
                                 {active ? <CheckIcon size={13} /> : null}
@@ -1903,7 +1905,17 @@ function SessionComposer({
                                 </button>
                               </>
                             ) : (
-                              <span>{uiText("「{0}」已是新会话全局默认权限", permBaseLabel)}</span>
+                              <>
+                                <span>{uiText("当前使用新会话默认权限")}</span>
+                                {onOpenPermissionSettings && (
+                                  <button type="button" class="perm-popover-default-btn" onClick={() => {
+                                    setOpenPermMenuKey(undefined);
+                                    onOpenPermissionSettings();
+                                  }}>
+                                    {uiText("更改默认权限")}
+                                  </button>
+                                )}
+                              </>
                             )}
                           </div>
                         ) : null}

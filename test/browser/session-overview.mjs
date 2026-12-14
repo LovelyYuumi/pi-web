@@ -145,12 +145,25 @@ try {
     await panel.locator(".overview-check").click();
     await page.locator('[data-turn-id="r3"] .task-result details[open]').waitFor();
     await page.locator(".task-check pre").filter({hasText:"Tests 1 failed | 7 passed"}).waitFor();
-    assert.match(await page.locator(".task-result .task-times").first().innerText(),/6\.00 s/);
+    const card = page.locator('[data-turn-id="r3"]');
+    assert.equal(await page.locator('[data-turn-id="r1"] .task-result').count(),0,"Files alone are not checks");
+    assert.doesNotMatch(await card.locator(".task-result").innerText(), /缓存|模型响应|工具执行|任务明细/);
+    assert.match(await card.locator(".task-check").first().innerText(),/6\.00 s/);
     await page.locator(".task-cache-rate").filter({hasText:"84.0%"}).waitFor();
     await page.locator(".task-check").filter({hasText:"abcdabcdab"}).waitFor();
-    await page.locator(".task-result").filter({hasText:"$0.0075"}).waitFor();
+    await card.locator(".task-cache-rate").click();
+    await card.getByRole("tab",{name:"Token 与费用",selected:true}).waitFor();
+    await card.getByRole("tabpanel").filter({hasText:"$0.0075"}).waitFor();
     await page.locator(".context-details").filter({hasText:"21.7 KiB"})
       .filter({hasText:"引用相同文件内容 3 次"}).filter({hasText:"639 行重复日志"}).waitFor();
+    await shot("turn-usage");
+    await card.getByRole("tab",{name:"性能概览"}).click();
+    const performance = await card.getByRole("tabpanel").innerText();
+    assert.match(performance,/6\.00 s/);
+    assert.match(performance,/260 ms/);
+    assert.match(performance,/3\.00 s/);
+    await page.keyboard.press("Escape");
+    await card.locator(".tps-tooltip").waitFor({state:"detached"});
     await shot("evidence");
     await page.getByRole("button",{name:"核对当前版本"}).click();
     await page.getByText("提交已变化，请复测。").waitFor();
@@ -183,7 +196,7 @@ try {
       await page.setViewportSize({width,height});
       await panel.locator(".overview-output").waitFor({ state: "attached" });
       assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1), "Overview clipped at "+width);
-      assert.ok(await page.locator(".task-input-report").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Usage clipped at "+width);
+      assert.ok(await card.locator(".task-result").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Checks clipped at "+width);
       if (width===390 || width===1366) await shot("overview-"+width);
     }
     await panel.locator(".overview-local summary").click();

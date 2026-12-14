@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import { managedAcpProviderIds } from "@shared/acp-agents";
-import { filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
+import { defaultThinkingOptions, filterModelsByEnabledPatterns, modelKey, stripThinkingSuffix } from "@shared/model-scope";
 import {
   compareModelsByRank,
   type CustomProviderModelInput,
@@ -170,6 +170,11 @@ export function ModelsPanel({
   }, [loadModels]);
 
   const availableModels = modelCfg?.availableModels ?? [];
+  const thinkingOptions = useMemo(() => defaultThinkingOptions(
+    THINKING_OPTIONS, availableModels, draftDefaultProvider, draftDefaultModel
+  ), [availableModels, draftDefaultProvider, draftDefaultModel]);
+  // A saved global preference may still be useful with another model. Never reset it on load.
+  const unsupportedThinking = !thinkingOptions.some(op => op.value === draftDefaultThinking);
   const draftScopedModels = useMemo(
     () => (draftEnabled.length > 0 ? filterModelsByEnabledPatterns(availableModels, draftEnabled) : []),
     [availableModels, draftEnabled]
@@ -432,11 +437,17 @@ export function ModelsPanel({
         <SettingRow
           label={uiText("默认思考强度")}
           keyName="defaultThinkingLevel"
+          description={unsupportedThinking
+            ? uiText("默认模型不支持已保存的「{0}」，Pi 会自动调整。可选择下方支持的档位。", draftDefaultThinking)
+            : undefined}
           control={
             <Select
               id="settings-thinking"
               label={uiText("默认思考强度")}
-              options={THINKING_OPTIONS.map((option) => ({ ...option, label: uiText(option.label) }))}
+              options={thinkingOptions.map((option) => ({ ...option, label: uiText(option.label) }))}
+              triggerContent={unsupportedThinking
+                ? <><span>{uiText("自动调整（{0}）", draftDefaultThinking)}</span><ChevronDownIcon size={14}/></>
+                : undefined}
               value={draftDefaultThinking}
               onChange={setDraftDefaultThinking}
             />

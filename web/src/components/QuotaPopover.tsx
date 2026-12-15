@@ -410,6 +410,7 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
 interface QuotaPopoverProps {
   quotas: ProviderQuotasPayload | null;
   loading: boolean;
+  failed: boolean;
   connectionState?: "connecting" | "connected" | "disconnected";
   onEnsureFresh: () => void;
   onRefresh: () => void;
@@ -421,6 +422,7 @@ interface QuotaPopoverProps {
 export function QuotaPopover({
   quotas,
   loading,
+  failed,
   connectionState = "connected",
   onEnsureFresh,
   onRefresh,
@@ -430,11 +432,6 @@ export function QuotaPopover({
 }: QuotaPopoverProps) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    onEnsureFresh();
-  }, [open, onEnsureFresh]);
 
   const badges = quotas?.headerBadges?.slice(0, 2) ?? [];
   const lowest = badges[0]?.remainingPercent ?? quotas?.lowestRemainingPercent;
@@ -448,8 +445,8 @@ export function QuotaPopover({
       : "";
 
   const pillBadgeText =
-    loading && !quotas
-      ? "…"
+    failed && !quotas
+      ? uiText("重试")
       : badges.length > 0
         ? badges.map((b) => `${b.label} ${b.remainingPercent}%`).join(" · ")
         : lowest !== undefined
@@ -461,11 +458,13 @@ export function QuotaPopover({
               : "--";
 
   const pillTooltip =
-    badges.length > 0
-      ? uiText("{0}（点击查看全部）", badges.map((b) => `${b.label} (${serverText(b.windowLabel)}) ${b.remainingPercent}%`).join(" ｜ "))
-      : lowest !== undefined && quotas?.lowestProviderLabel
-        ? uiText("{0} 最低剩余额度 {1}%（点击查看全部）", quotas.lowestProviderLabel, lowest)
-        : uiText("查看已登录 Provider 额度与本机用量");
+    failed
+      ? uiText("额度刷新失败，点击查看并重试")
+      : badges.length > 0
+        ? uiText("{0}（点击查看全部）", badges.map((b) => `${b.label} (${serverText(b.windowLabel)}) ${b.remainingPercent}%`).join(" ｜ "))
+        : lowest !== undefined && quotas?.lowestProviderLabel
+          ? uiText("{0} 最低剩余额度 {1}%（点击查看全部）", quotas.lowestProviderLabel, lowest)
+          : uiText("查看已登录 Provider 额度与本机用量");
 
   const hasAnyProvider = Boolean(quotas && (quotas.live.length > 0 || quotas.localOnly.length > 0));
   const featuredLocal = quotas ? quotas.localOnly.filter((e) => e.providerId === "google-ai-ultra") : [];
@@ -490,7 +489,13 @@ export function QuotaPopover({
         class={`header-quota-pill ${open ? "is-open" : ""} ${pillTone}`}
         aria-expanded={open}
         aria-label={pillTooltip}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open && !loading) {
+            if (failed) onRefresh();
+            else onEnsureFresh();
+          }
+          setOpen(!open);
+        }}
         data-tooltip={pillTooltip}
       >
         <span class={statusDotClass} aria-hidden="true" />
@@ -521,7 +526,9 @@ export function QuotaPopover({
             <div>
               <div class="quota-pop-title">{uiText("Provider 额度与用量")}</div>
               <div class="quota-pop-sub">
-                {quotas ? formatUpdatedAgo(quotas.fetchedAt) : uiText("正在读取已登录状态…")}
+                {failed ? (
+                  <span role="status">{quotas ? uiText("刷新失败，显示上次结果") : uiText("刷新失败")}</span>
+                ) : quotas ? formatUpdatedAgo(quotas.fetchedAt) : uiText("正在读取已登录状态…")}
                 {quotas?.offline ? uiText(" · 离线模式") : ""}
               </div>
             </div>
@@ -550,7 +557,7 @@ export function QuotaPopover({
                 aria-label={uiText("刷新额度")}
               >
                 <RefreshIcon size={13} class={loading ? "spin-icon" : ""} />
-                <span>{loading ? uiText("刷新中") : uiText("刷新")}</span>
+                <span>{loading ? uiText("刷新中") : failed ? uiText("重试") : uiText("刷新")}</span>
               </button>
             </div>
           </div>
@@ -561,6 +568,8 @@ export function QuotaPopover({
 
           {!quotas && loading ? (
             <div class="wb-empty-note" style={{ padding: "12px 2px" }}>{uiText("正在查询已登录 Provider 额度…")}</div>
+          ) : !quotas && failed ? (
+            <div class="wb-empty-note" style={{ padding: "8px 2px" }}>{uiText("暂时无法读取额度，请检查连接后重试。")}</div>
           ) : !hasAnyProvider ? (
             <div class="wb-empty-note" style={{ padding: "8px 2px" }}>{uiText("暂未检测到已登录或启用的 Provider，可在设置中心完成登录或配置 API Key。")}</div>
           ) : (

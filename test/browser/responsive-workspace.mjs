@@ -136,6 +136,76 @@ async function scenario(name, test, options = {}) {
 
 try {
   browser = await chromium.launch({channel:existsSync(chromium.executablePath()) ? "chromium" : "chrome"});
+  await scenario("quota-recovery", async page => {
+    let retries = 0;
+    await page.clock.install();
+    await page.route("**/api/providers/quotas*", route => {
+      if (!route.request().url().includes("refresh=1")) return; // Stall automatic reads.
+      retries++;
+      if (retries === 2) return route.fulfill({contentType:"application/json",body:"{"});
+      const remainingPercent = retries === 1 ? 75 : 60;
+      return route.fulfill({json:{
+        fetchedAt:Date.now(), localOnly:[],
+        live:[{providerId:"magpie",label:"Magpie",status:"ok",category:"live",windows:[{label:"Week",remainingPercent}]}],
+        headerBadges:[{providerId:"magpie",label:"Magpie",windowLabel:"Week",remainingPercent}]
+      }});
+    });
+    await page.reload();
+    const pill = page.locator(".header-quota-pill");
+    await pill.locator(".spin-icon").waitFor();
+    await pill.click();
+    const refresh = page.locator(".quota-pop-head button[aria-label='刷新额度']");
+    assert.ok(await refresh.isDisabled());
+    await page.clock.runFor(31000);
+    await page.getByText("暂时无法读取额度，请检查连接后重试。").waitFor();
+    assert.equal(await pill.locator(".spin-icon").count(), 0);
+    assert.ok(await refresh.isEnabled());
+    await refresh.click();
+    await pill.getByText("Magpie 75%").waitFor();
+    await refresh.click();
+    await page.getByText("刷新失败，显示上次结果").waitFor();
+    assert.match(await pill.innerText(), /Magpie 75%/);
+    await refresh.click();
+    await pill.getByText("Magpie 60%").waitFor();
+    assert.equal(retries, 3);
+  });
+
+  await scenario("quota-history-range", async page => {
+    await page.clock.install();
+    let release;
+    const delayed = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/usage/quota-history?*", async route => {
+      const params = new URL(route.request().url()).searchParams;
+      const days = Number(params.get("days"));
+      if (params.has("refresh")) {
+        if (days === 30) return;
+        await delayed;
+      }
+      await route.fulfill({json:{
+        days, generatedAt:Date.now(), sampleCount:1,
+        providers:[{providerId:"magpie",label:"Fixture " + days,defaultWindowId:"week",windows:[{
+          windowId:"week",windowLabel:"Week",todayConsumedPercent:0,periodConsumedPercent:0,
+          resetCount:0,daily:[],samples:[]
+        }]}]
+      }});
+    });
+    await page.goto(new URL("/settings/usage",page.url()).href);
+    await page.getByRole("tab",{name:"订阅额度消耗"}).click();
+    const refresh = page.locator(".qburn-toolbar .btn-secondary");
+    await page.getByText("Fixture 7").waitFor();
+    const manual = page.waitForRequest("**/api/usage/quota-history?days=7&refresh=1");
+    await refresh.click();
+    await manual;
+    await page.getByRole("tab",{name:"近 30 天"}).click();
+    await page.getByText("Fixture 30").waitFor();
+    release();
+    await refresh.click();
+    await page.clock.runFor(31000);
+    await page.locator(".qburn-view [role=alert]").waitFor();
+    assert.equal(await page.locator(".qburn-name").innerText(), "Fixture 30");
+    assert.ok(await refresh.isEnabled());
+  });
+
   await scenario("multiline-backdrop", async (page, editor) => {
     await resize(page,[1410,834]);
     await page.locator(".wg-appearance summary").click();

@@ -42,6 +42,7 @@ const SERVER_FILES = [
   "pi/rpc-process",
   "pi/provider-auth",
   "pi/provider-quota",
+  "pi/net-proxy",
   "pi/qoder-quota",
   "pi/magpie",
   "pi/ephemeral-usage",

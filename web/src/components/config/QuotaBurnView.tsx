@@ -1,12 +1,12 @@
 import { memo } from "preact/compat";
-import { useCallback, useEffect, useId, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
 import type {
   QuotaHistoryPayload,
   QuotaHistoryProviderSeries,
   QuotaHistorySample,
   QuotaHistoryWindowSeries
 } from "@shared/types";
-import { fetchQuotaHistory } from "../../lib/api";
+import { fetchQuotaHistory, QUOTA_REQUEST_TIMEOUT_MS } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import { BarChartIcon, ChevronDownIcon, RefreshIcon } from "../Icons";
 import { Select } from "../Select";
@@ -422,30 +422,46 @@ interface QuotaBurnViewProps {
 
 export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
   const [days, setDays] = useState<7 | 30>(7);
-  const [data, setData] = useState<QuotaHistoryPayload | null>(null);
+  const [result, setResult] = useState<QuotaHistoryPayload | null>(null);
+  const data = result?.days === days ? result : null;
+  const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (targetDays: 7 | 30, refresh = false, signal?: AbortSignal) => {
+  const load = useCallback(async (targetDays: 7 | 30, refresh = false) => {
+    pending.current?.abort();
+    const ctrl = new AbortController();
+    pending.current = ctrl;
+    const timer = window.setTimeout(() => ctrl.abort(), QUOTA_REQUEST_TIMEOUT_MS);
     setLoading(true);
     setError("");
     try {
-      const payload = await fetchQuotaHistory(targetDays, refresh, signal);
-      if (!signal?.aborted) setData(payload);
+      const payload = await fetchQuotaHistory(targetDays, refresh, ctrl.signal);
+      if (pending.current !== ctrl) return;
+      if (ctrl.signal.aborted || payload?.days !== targetDays || !Array.isArray(payload.providers)) {
+        throw new Error(uiText("读取订阅额度消耗历史失败"));
+      }
+      setResult(payload);
     } catch (err) {
-      if (!signal?.aborted) {
-        setError(err instanceof Error ? err.message : uiText("读取订阅额度消耗历史失败"));
+      if (pending.current === ctrl) {
+        setError(!ctrl.signal.aborted && err instanceof Error ? err.message : uiText("读取订阅额度消耗历史失败"));
       }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      window.clearTimeout(timer);
+      if (pending.current === ctrl) {
+        pending.current = null;
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!active) return;
-    const ctrl = new AbortController();
-    void load(days, false, ctrl.signal);
-    return () => ctrl.abort();
+    void load(days);
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [active, days, load]);
 
   const providers = data?.providers ?? [];
@@ -488,7 +504,7 @@ export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
         </div>
       ) : null}
 
-      {!data && loading ? (
+      {!data && error ? null : !data ? (
         <div class="usage-empty" role="status">
           <p class="usage-empty-title">{uiText("正在读取本机订阅额度历史…")}</p>
         </div>

@@ -523,13 +523,14 @@ function loopbackGetJson(
         port: parsed.port ? Number(parsed.port) : 80,
         path: `${parsed.pathname}${parsed.search}`,
         method: "GET",
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           Accept: "application/json",
           ...(headers ?? {})
-        },
-        timeout: timeoutMs
+        }
       },
       (res) => {
+        res.on("error", reject);
         const chunks: Buffer[] = [];
         let total = 0;
         res.on("data", (chunk: Buffer) => {
@@ -552,10 +553,7 @@ function loopbackGetJson(
         });
       }
     );
-    req.on("timeout", () => {
-      req.destroy(new Error("连接本机 Magpie 超时"));
-    });
-    req.on("error", reject);
+    req.on("error", (err) => reject(err.name === "AbortError" ? new Error("连接本机 Magpie 超时") : err));
     req.end();
   });
 }

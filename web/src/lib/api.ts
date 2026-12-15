@@ -1332,8 +1332,14 @@ export function fetchProviders(refresh = false): Promise<{
   return apiFetch(`/api/providers${refresh ? "?refresh=1" : ""}`);
 }
 
-export function fetchProviderQuotas(refresh = false): Promise<ProviderQuotasPayload> {
-  return apiFetch(`/api/providers/quotas${refresh ? "?refresh=1" : ""}`);
+// Both the header and history refresh can wait for model discovery, quota and reset cards.
+export const QUOTA_REQUEST_TIMEOUT_MS = 30_000;
+
+export async function fetchProviderQuotas(refresh = false, signal?: AbortSignal): Promise<ProviderQuotasPayload> {
+  const data = await apiFetch<ProviderQuotasPayload>(`/api/providers/quotas${refresh ? "?refresh=1" : ""}`, { signal });
+  // apiFetch falls back to {} if the connection breaks while reading a JSON body.
+  if (!Array.isArray(data?.live) || !Array.isArray(data?.localOnly)) throw new Error("Invalid quota response");
+  return data;
 }
 
 export function refreshModelCatalog(): Promise<{

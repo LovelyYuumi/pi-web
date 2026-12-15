@@ -153,6 +153,7 @@ import {
   fetchProjectSessions,
   fetchProjectWorktrees,
   fetchProviderQuotas,
+  QUOTA_REQUEST_TIMEOUT_MS,
   fetchSessionSnapshot,
   fetchSessionUiState,
   type WorktreeListItem,
@@ -553,7 +554,7 @@ export function App() {
   });
   const [serviceRestarting, setServiceRestarting] = useState(false);
   const [quotas, setQuotas] = useState<ProviderQuotasPayload | null>(null);
-  const [quotasLoading, setQuotasLoading] = useState(false);
+  const [quotaStatus, setQuotaStatus] = useState<"idle" | "loading" | "failed">("idle");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [restoringArchive, setRestoringArchive] = useState<ReadonlySet<string>>(new Set());
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -680,24 +681,26 @@ export function App() {
   const bootInstanceIdRef = useRef<string | null>(null);
   const isStreamingRef = useRef(false);
   const serviceReconnectingRef = useRef(false);
-  const pendingQuotaRequest = useRef<{ force: boolean } | null>(null);
+  const pendingQuotaRequest = useRef<{ force: boolean; controller: AbortController } | null>(null);
   const prevStreamingRef = useRef(false);
 
   const refreshQuotas = useCallback(async (force = false) => {
     if (pendingQuotaRequest.current && (!force || pendingQuotaRequest.current.force)) return;
-    const request = { force };
+    pendingQuotaRequest.current?.controller.abort();
+    const request = { force, controller: new AbortController() };
     pendingQuotaRequest.current = request;
-    setQuotasLoading(true);
+    setQuotaStatus("loading");
+    const timeout = window.setTimeout(() => request.controller.abort(), QUOTA_REQUEST_TIMEOUT_MS);
     try {
-      const data = await fetchProviderQuotas(force);
-      if (pendingQuotaRequest.current === request) setQuotas(data);
+      const data = await fetchProviderQuotas(force, request.controller.signal);
+      if (pendingQuotaRequest.current !== request) return;
+      setQuotas(data);
+      setQuotaStatus("idle");
     } catch {
-      // Ignore transient quota errors silently in background
+      if (pendingQuotaRequest.current === request) setQuotaStatus("failed");
     } finally {
-      if (pendingQuotaRequest.current === request) {
-        pendingQuotaRequest.current = null;
-        setQuotasLoading(false);
-      }
+      window.clearTimeout(timeout);
+      if (pendingQuotaRequest.current === request) pendingQuotaRequest.current = null;
     }
   }, []);
 
@@ -3786,7 +3789,7 @@ export function App() {
           sidebarCollapsed={!sidebarOpen}
           workbenchOpen={workbenchOpen}
           quotas={quotas}
-          quotasLoading={quotasLoading}
+          quotaStatus={quotaStatus}
           onEnsureFreshQuotas={ensureFreshQuotas}
           onRefreshQuotas={() => void refreshQuotas(true)}
           onOpenProviderSettings={() => openConfigPanel("providers")}

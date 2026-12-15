@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import http from "node:http";
+import { once } from "node:events";
+import type { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocalPiUsageScanner, parseGoogleAiUltraExhaustion } from "../../src/pi/local-usage.js";
-import { parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
+import { httpsJsonRequest, parseDarwinScutilProxy } from "../../src/pi/net-proxy.js";
 import {
   isCodexCustomProvider,
   normalizeCodexQuota,
@@ -31,6 +34,87 @@ afterEach(async () => {
 });
 
 describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching", () => {
+  it("cancels a pending proxy CONNECT when the quota request expires", async () => {
+    const proxy = http.createServer();
+    let tunnel: Duplex | undefined;
+    const disconnected = new Promise<void>(resolve => {
+      proxy.once("connect", (_req, socket) => {
+        tunnel = socket;
+        socket.once("end", () => resolve());
+        socket.resume();
+      });
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    try {
+      const addr = proxy.address();
+      if (!addr || typeof addr === "string") throw new Error("Missing proxy port");
+      vi.stubEnv("HTTPS_PROXY", `http://127.0.0.1:${addr.port}`);
+      vi.stubEnv("NO_PROXY", "");
+      vi.stubEnv("no_proxy", "");
+      await expect(httpsJsonRequest("https://quota.invalid/", { timeoutMs: 300 }))
+        .rejects.toThrow("Request timed out");
+      expect(tunnel).toBeDefined();
+      await disconnected;
+    } finally {
+      vi.unstubAllEnvs();
+      tunnel?.destroy();
+      proxy.close();
+    }
+  }, 4000);
+
+  it("releases shared quota lookups on timeout or a truncated body and lets a forced retry succeed", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "piw-quota-timeout-"));
+    tempDirs.push(dir);
+    let attempts = 0;
+    const server = http.createServer((_req, res) => {
+      attempts++;
+      if (attempts === 1) return;
+      if (attempts === 2) {
+        res.writeHead(200, { "Content-Length": 100, Connection: "close" });
+        res.end("{");
+        return;
+      }
+      res.end(JSON.stringify({ usages: { limit_5h: { usedRatio: 0.51 } } }));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") throw new Error("Missing port");
+      const mgr = new ProviderQuotaManager({
+        piBin: "pi",
+        stateDir: dir,
+        agentDirOverride: dir,
+        codexHomeOverride: path.join(dir, "empty-codex"),
+        providerAuth: {
+          listProviders: async () => ["kimi-coding", "magpie"].map(id => ({
+            id, label: id, status: "ready", authType: "api_key"
+          })),
+          resolveProviderApiKey: async () => "fixture"
+        } as unknown as ProviderAuthManager,
+        runMagpieQuota: async () => ({ windows: [{ label: "Week", remainingPercent: 75 }] }),
+        httpRequest: () => httpsJsonRequest(`http://127.0.0.1:${addr.port}/`, {
+          allowInsecureLocalhost: true, timeoutMs: 250
+        })
+      });
+      const results = await Promise.all([mgr.getQuotas([]), mgr.getQuotas([]), mgr.getQuotas([], true)]);
+      expect(attempts).toBe(1);
+      for (const result of results) {
+        expect(result.headerBadges?.map(b => b.remainingPercent)).toEqual([75]);
+        expect(result.live.find(e => e.providerId === "kimi-coding")?.status).toBe("unavailable");
+      }
+      const broken = await mgr.getQuotas([], true);
+      expect(broken.live.find(e => e.providerId === "kimi-coding")?.status).toBe("unavailable");
+      const recovered = await mgr.getQuotas([], true);
+      expect(recovered.headerBadges?.map(b => b.remainingPercent)).toEqual([49, 75]);
+      expect(attempts).toBe(3);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  }, 4000);
+
   it("extracts JS entrypoints from Windows npm Qoder .cmd shims and ignores non-JS batch scripts", () => {
     expect(
       parseQoderCmdShim(

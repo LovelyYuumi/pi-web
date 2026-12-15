@@ -235,7 +235,7 @@ export interface HttpJsonRequestOptions {
   allowInsecureLocalhost?: boolean;
 }
 
-export function createHttpsProxyAgent(proxyUrl: URL, targetHost: string): https.Agent {
+export function createHttpsProxyAgent(proxyUrl: URL, targetHost: string, signal?: AbortSignal): https.Agent {
   const agent = new https.Agent({ keepAlive: false });
   const proxyPort = Number(proxyUrl.port) || (proxyUrl.protocol === "https:" ? 443 : 80);
 
@@ -257,6 +257,7 @@ export function createHttpsProxyAgent(proxyUrl: URL, targetHost: string): https.
     const port = Number(opts.port) || 443;
     const host = String(opts.host || targetHost);
     const connectReq = http.request({
+      signal,
       host: proxyUrl.hostname,
       port: proxyPort,
       method: "CONNECT",
@@ -315,16 +316,26 @@ export async function httpsJsonRequest(
   const maxBytes = options.maxBytes ?? 256 * 1024;
   const proxyRaw =
     target.protocol === "https:" && !isLocal ? await resolveOutboundProxyUrl(target) : undefined;
-  const agent = proxyRaw ? createHttpsProxyAgent(new URL(proxyRaw), target.hostname) : undefined;
+  const tunnel = proxyRaw ? new AbortController() : undefined;
+  const agent = proxyRaw ? createHttpsProxyAgent(new URL(proxyRaw), target.hostname, tunnel?.signal) : undefined;
 
   return new Promise((resolveReq, rejectReq) => {
     const mod = target.protocol === "https:" ? https : http;
+    // A socket inactivity timeout misses DNS, tunnel setup and slowly trickling bodies.
+    // Settle the promise directly even if destroying the request emits no error.
     let settled = false;
+    function fail(error: Error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      rejectReq(error);
+      req.destroy();
+      tunnel?.abort();
+    }
     const req = mod.request(
       target,
       {
         method: options.method || "GET",
-        timeout: timeoutMs,
         agent,
         headers: {
           Accept: "application/json",
@@ -338,13 +349,13 @@ export async function httpsJsonRequest(
         const chunks: Buffer[] = [];
         let total = 0;
 
+        res.on("error", fail);
         res.on("data", (chunk) => {
+          if (settled) return;
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           total += buf.byteLength;
           if (total > maxBytes) {
-            settled = true;
-            req.destroy();
-            rejectReq(new Error("Response exceeds size limit"));
+            fail(new Error("Response exceeds size limit"));
             return;
           }
           chunks.push(buf);
@@ -353,6 +364,7 @@ export async function httpsJsonRequest(
         res.on("end", () => {
           if (settled) return;
           settled = true;
+          clearTimeout(deadline);
           const rawText = Buffer.concat(chunks).toString("utf8");
           let data: unknown = null;
           try {
@@ -365,16 +377,8 @@ export async function httpsJsonRequest(
       }
     );
 
-    req.on("timeout", () => {
-      if (settled) return;
-      settled = true;
-      req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
-    });
-    req.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      rejectReq(err instanceof Error ? err : new Error(String(err)));
-    });
+    const deadline = setTimeout(() => fail(new Error(`Request timed out after ${timeoutMs}ms`)), timeoutMs);
+    req.on("error", fail);
     req.end();
   });
 }

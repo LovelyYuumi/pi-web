@@ -33,7 +33,7 @@ interface HeaderBarProps {
   sidebarCollapsed: boolean;
   workbenchOpen: boolean;
   quotas: ProviderQuotasPayload | null;
-  quotasLoading: boolean;
+  quotaStatus: "idle" | "loading" | "failed";
   overviewSlot?: ComponentChildren;
   onEnsureFreshQuotas: () => void;
   onRefreshQuotas: () => void;
@@ -68,7 +68,7 @@ export const HeaderBar = memo(function HeaderBar({
   sidebarCollapsed,
   workbenchOpen,
   quotas,
-  quotasLoading,
+  quotaStatus,
   overviewSlot,
   onEnsureFreshQuotas,
   onRefreshQuotas,
@@ -266,7 +266,8 @@ export const HeaderBar = memo(function HeaderBar({
       <div class="header-right">
         <QuotaPopover
           quotas={quotas}
-          loading={quotasLoading}
+          loading={quotaStatus === "loading"}
+          failed={quotaStatus === "failed"}
           connectionState={connectionState}
           onEnsureFresh={onEnsureFreshQuotas}
           onRefresh={onRefreshQuotas}

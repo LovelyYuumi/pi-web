@@ -776,7 +776,8 @@ export const Sidebar = memo(function Sidebar({
                       sessions.slice(0, shown).map((s) => {
                         const isCurrentSession = project.projectId === currentProjectId && (activeSessionFile
                           ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
-                        const title = s.name || s.firstMessage || uiText("未命名会话");
+                        const title = s.name || s.firstMessage || (s.detached
+                          ? `${s.folderName} · ${new Date(s.createdAt).toLocaleString()}` : uiText("未命名会话"));
                         const parsedTitle = parseSessionDisplayTitle(title);
                         const updated = uiText("上次更新 {0}", formatCompactTime(s.modifiedAt));
                         const status = isCurrentSession ? activeSessionStatus : s.activeStatus;
@@ -865,7 +866,9 @@ export const Sidebar = memo(function Sidebar({
                                 ) : null}
                                 <span class="tree-session-title" data-tooltip-truncate-target="">{parsedTitle.text}</span>
                                 {statusLabel ? <span class="sr-only">{statusLabel}</span> : null}
-                                {s.worktreeBranch ? (
+                                {s.detached ? (
+                                  <span class="tree-session-folder-tag">{uiText("重新关联")}</span>
+                                ) : s.worktreeBranch ? (
                                   <span
                                     class="tree-session-wt-tag"
                                     data-tooltip={uiText("隔离 Worktree 分支：{0}", s.worktreeBranch)}
@@ -892,9 +895,9 @@ export const Sidebar = memo(function Sidebar({
                                 </span>
                               )}
                             </button>
-                            <SessionActionMenu title={title} updated={updated}
+                            {!s.detached && <SessionActionMenu title={title} updated={updated}
                               pinned={isPinned}
-                              onAction={(action) => onSessionAction(project, s, action)} />
+                              onAction={(action) => onSessionAction(project, s, action)} />}
                           </div>
                           {hits?.map((hit, index) => <button type="button" class="tree-text-match" key={index}
                             onClick={() => onResumeSession(project.projectId, s, hit)}>

@@ -100,6 +100,104 @@ async function authClient(serverUrl: string, code: string) {
 }
 
 describe("Project-level session isolation across shared and overlapping directories", () => {
+  it("does not detach busy sessions or commit a removal when the project store is unwritable", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-busy-detach-"));
+    const folders = ["one", "two"].map(name => path.join(root, name));
+    const projectsFilePath = path.join(root, "projects.json");
+    for (const folder of folders) fs.mkdirSync(folder);
+    const manager = new RuntimeManager({
+      piBin: FAKE_PI, idleTimeoutMs: 0, agentDirOverride: path.join(root, "agent"), projectsFilePath, offline: true
+    });
+    cleanups.push(async () => {
+      await manager.shutdownAll();
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    });
+    const project = manager.createProject({ folders });
+    const { projectId, defaultFolderId: first } = project;
+    const runtime = await manager.createDraftSession(projectId, first);
+    manager.updateProject(projectId, { name: "Updated" });
+    expect(runtime.getSnapshot().projectName).toBe("Updated");
+    expect(() => manager.updateProject(projectId, { name: "Bad", defaultFolderId: "unknown" })).toThrow();
+    expect(project.name).toBe("Updated");
+    await runtime.sendPrompt({ message: "busy [CONFIRM]" });
+    await waitFor(() => runtime.waitingInput, "pending approval");
+    await expect(manager.removeFolderFromProject(projectId, first)).rejects.toThrow(/任务结束/);
+    expect(manager.getRuntime(runtime.sessionKey)).toBe(runtime);
+    runtime.respondExtensionDialog(runtime.getSnapshot().pendingDialogs[0]!.id, { confirmed: true });
+    await waitFor(() => runtime.canMoveSession, "idle");
+    fs.renameSync(projectsFilePath, projectsFilePath + ".bak");
+    fs.mkdirSync(projectsFilePath);
+    await expect(manager.removeFolderFromProject(projectId, first)).rejects.toThrow(/无法保存/);
+    expect(manager.getRuntime(runtime.sessionKey)).toBe(runtime);
+    expect(project.defaultFolderId).toBe(first);
+    expect(project.folders).toHaveLength(2);
+    expect(manager.listSessionsForProject(projectId)[0]?.detached).toBeUndefined();
+  });
+
+  it("keeps two owned history links on detach and reconnects them without changing a shared default", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-detach-"));
+    const oldDir = path.join(tmp, "old");
+    const shared = path.join(tmp, "shared");
+    const agentDir = path.join(tmp, "agent");
+    const projectsFilePath = path.join(tmp, "projects.json");
+    for (const dir of [oldDir, shared, agentDir]) fs.mkdirSync(dir);
+    const options = { piBin: FAKE_PI, idleTimeoutMs: 0, offline: true, agentDirOverride: agentDir, projectsFilePath };
+    let manager = new RuntimeManager(options);
+    cleanups.push(async () => {
+      await manager.shutdownAll();
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    });
+    const original = manager.registerProject(oldDir);
+    const { projectId, defaultFolderId: oldId } = original;
+    const other = manager.createProject({ name: "Other", folders: [shared] });
+    const files = ["legacy", "studio", "archived", "trashed"].map(sessionId =>
+      writeLegacySessionFile({ cwd: oldDir, agentDir, sessionId, userText: "body-not-for-index",
+        projectId: sessionId === "legacy" ? undefined : projectId }));
+    const originals = files.slice(0, 2).map(f => fs.readFileSync(f));
+    writeLegacySessionFile({ cwd: shared, agentDir, sessionId: "other", projectId: other.projectId, userText: "other" });
+    await manager.manageSession(projectId, oldId, "archived", "active", "archive");
+    await manager.manageSession(projectId, oldId, "trashed", "active", "trash");
+    manager.addFolderToProject(projectId, shared);
+    const primary = other.defaultFolderId;
+    manager.updateProject(projectId, { name: "Renamed", defaultFolderId: primary });
+    const ids = (id: string) => manager.listSessionsForProject(id).map(s => s.sessionId).sort();
+    expect(ids(projectId)).toEqual(["legacy", "studio"]);
+    expect(ids(other.projectId)).toEqual(["other"]);
+    await manager.removeFolderFromProject(projectId, oldId);
+    expect(manager.getProjectFolder(projectId, oldId)).toBeUndefined();
+    expect(ids(projectId)).toEqual(["legacy", "studio"]);
+    expect(manager.listSessionsForProject(projectId).every(s => s.detached && !s.firstMessage)).toBe(true);
+    expect(fs.readFileSync(projectsFilePath, "utf8")).not.toContain("body-not-for-index");
+    await expect(manager.resumeSession(projectId, "studio")).rejects.toThrow();
+    await expect(manager.manageSession(projectId, oldId, "archived", "archive", "restore")).rejects.toThrow();
+    const separate = manager.registerProject(oldDir);
+    expect(separate.projectId).not.toBe(projectId);
+    expect(ids(separate.projectId)).toEqual([]);
+    writeLegacySessionFile({ cwd: oldDir, agentDir, sessionId: "later", userText: "created after detach" });
+    await manager.shutdownAll();
+    manager = new RuntimeManager(options);
+    expect(manager.getProject(projectId)?.project).toMatchObject({ name: "Renamed", defaultFolderId: primary });
+    expect(ids(projectId)).toEqual(["legacy", "studio"]);
+    expect(ids(separate.projectId)).toEqual(["later"]);
+    expect(manager.getSessionLibrary(projectId)).toMatchObject({
+      archive: [{ sessionId: "archived", detached: true }], trash: [{ sessionId: "trashed", detached: true }]
+    });
+    expect(() => manager.addFolderToProject(projectId, shared, false, true)).toThrow();
+    const reconnected = manager.addFolderToProject(projectId, fs.realpathSync(oldDir), false, true);
+    expect(reconnected.defaultFolderId).toBe(primary);
+    expect(ids(projectId)).toEqual(["legacy", "studio"]);
+    expect(ids(other.projectId)).toEqual(["other"]);
+    expect(ids(separate.projectId)).toEqual(["later"]);
+    expect(manager.listSessionsForProject(projectId).every(s => !s.detached && s.firstMessage === "body-not-for-index")).toBe(true);
+    expect(manager.getSessionLibrary(projectId).archive[0]?.detached).toBeUndefined();
+    expect(loadPersistedProjects(projectsFilePath).projects.find(p => p.projectId === projectId)?.detachedSessions).toBeUndefined();
+    expect(files.slice(0, 2).map(f => fs.readFileSync(f))).toEqual(originals);
+    const resumed = await manager.resumeSession(projectId, "studio");
+    expect(resumed.cwd).toBe(fs.realpathSync(oldDir));
+    await manager.removeFolderFromProject(projectId, oldId);
+    expect(manager.getRuntime(resumed.sessionKey)).toBeUndefined();
+  });
+
   it("keeps newly created project empty when sharing an existing project's folder and blocks cross-project resume/archive", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-iso-same-"));
     const dirA = path.join(tmp, "shared-root");

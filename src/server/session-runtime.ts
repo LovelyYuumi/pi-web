@@ -252,7 +252,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   readonly sessionKey: string;
   readonly projectId: string;
   readonly cwd: string;
-  readonly projectName: string;
+  get projectName(): string {
+    return this.getEffectiveProject()?.name ?? this.options.projectName;
+  }
   private readonly options: SessionRuntimeOptions;
 
   private rpc: PiRpcProcess | null = null;
@@ -409,7 +411,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       getProject: options.getProject
     });
     this.subagents = new SubagentManager();
-    this.projectName = options.projectName;
     this.sessionFile = options.sessionFile;
     this.hasAcceptedFirstTurn = Boolean(options.sessionFile);
     this.options = options;

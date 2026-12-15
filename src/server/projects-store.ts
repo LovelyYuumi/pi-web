@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, resolve } from "node:path";
-import type { ProjectFolder, RegisteredProject } from "../shared/types.js";
+import type { HistoricalSessionMeta, ProjectFolder, RegisteredProject, SessionLocation } from "../shared/types.js";
 import { writeAtomicSecure } from "./state-files.js";
 
 export interface PersistedFolderRecord {
@@ -10,13 +10,36 @@ export interface PersistedFolderRecord {
   addedAt: number;
 }
 
+// Keep only listing metadata, never a message preview or a new authorization root.
+export type DetachedSession = Pick<HistoricalSessionMeta,
+  "sessionId" | "filePath" | "cwd" | "name" | "createdAt" | "modifiedAt" | "messageCount"
+> & { location: SessionLocation };
+
 export interface PersistedProjectRecord {
   projectId: string;
   name: string;
   defaultFolderId: string;
   folders: PersistedFolderRecord[];
+  detachedSessions?: DetachedSession[];
   addedAt: number;
   lastOpenedAt: number;
+}
+
+function readDetachedSessions(value: unknown, active: Set<string>): DetachedSession[] {
+  if (!Array.isArray(value)) return [];
+  const result: DetachedSession[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { sessionId, filePath, cwd, name, createdAt, modifiedAt, messageCount, location } = item;
+    if (typeof sessionId !== "string" || !sessionId || typeof filePath !== "string" ||
+        !isAbsolute(filePath) || !filePath.endsWith(".jsonl") || typeof cwd !== "string" ||
+        !isAbsolute(cwd) || active.has(cwd) || typeof createdAt !== "string" || typeof modifiedAt !== "string" ||
+        !["active", "archive", "trash"].includes(location)) continue;
+    result.push({ sessionId, filePath, cwd, createdAt, modifiedAt, location,
+      name: typeof name === "string" ? name : undefined,
+      messageCount: Number.isSafeInteger(messageCount) ? messageCount : 0 });
+  }
+  return result;
 }
 
 interface PersistedProjectsState {
@@ -84,8 +107,10 @@ export function loadPersistedProjects(filePath: string): PersistedProjectsState 
       ...validFolders.filter((f) => f.folderId !== defaultFolder.folderId)
     ];
 
+    const detachedSessions = readDetachedSessions(rec.detachedSessions, seenPaths);
     result.push({
       projectId: rec.projectId,
+      ...(detachedSessions.length ? { detachedSessions } : {}),
       name: typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : defaultFolder.name,
       defaultFolderId: defaultFolder.folderId,
       folders: orderedFolders,
@@ -112,7 +137,8 @@ export function savePersistedProjects(
   filePath: string,
   projects: RegisteredProject[],
   removedProjectFolders: ReadonlySet<string>,
-  sessionOwners?: ReadonlyMap<string, string>
+  sessionOwners?: ReadonlyMap<string, string>,
+  detachedSessions?: ReadonlyMap<string, DetachedSession[]>
 ): void {
   const dir = dirname(filePath);
   if (!existsSync(dir)) {
@@ -129,6 +155,7 @@ export function savePersistedProjects(
     version: 1,
     projects: projects.map((p) => ({
       projectId: p.projectId,
+      ...(detachedSessions?.get(p.projectId)?.length ? { detachedSessions: detachedSessions.get(p.projectId) } : {}),
       name: p.name,
       defaultFolderId: p.defaultFolderId,
       folders: p.folders.map((f: ProjectFolder) => ({

@@ -2173,8 +2173,25 @@ export function App() {
   };
 
   const [searchJump, setSearchJump] = useState<{ sessionKey: string; turnId: string; checks?: boolean } | null>(null);
-  const handleResumeSession = (projectId: string, session: string | HistoricalSessionMeta, hit?: SessionTextMatch) =>
-    navigateToSession(projectId, () => resumeProjectSession(projectId, session), uiText("恢复会话失败"), hit);
+  const confirmReconnect = (session: HistoricalSessionMeta) =>
+    window.confirm(uiText("要重新关联原目录吗？\n{0}\n\n此项目将重新获得该目录的访问权限，默认主目录保持不变。", session.cwd));
+
+  const reconnectFolder = async (projectId: string, session: HistoricalSessionMeta) => {
+    const { project } = await addProjectFolder(projectId, session.cwd, false, true);
+    setProjects(prev => prev.map(p => p.projectId === projectId ? project : p));
+    await refreshSessionsList(projectId);
+    setWorkspaceRefreshSeq(n => n + 1);
+    setArchiveRefreshSeq(n => n + 1);
+  };
+
+  const handleResumeSession = async (projectId: string, session: string | HistoricalSessionMeta, hit?: SessionTextMatch) => {
+    const detached = typeof session !== "string" && session.detached ? session : undefined;
+    if (detached && !confirmReconnect(detached)) return;
+    await navigateToSession(projectId, async () => {
+      if (detached) await reconnectFolder(projectId, detached);
+      return resumeProjectSession(projectId, session);
+    }, uiText("恢复会话失败"), hit);
+  };
 
   const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string) => {
     if (displayedSessionKey.current !== sessionKey || removedSessionKey.current === sessionKey) return;
@@ -2289,6 +2306,7 @@ export function App() {
     const res = await updateProject(projectId, patch);
     setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
     setSnapshot((prev) => prev?.projectId === projectId ? { ...prev, projectName: res.project.name } : prev);
+    if (patch.defaultFolderId) await refreshSessionsList(projectId);
     pushToast(uiText("项目设置已更新（新会话将使用更新后的配置）"), "info");
   };
 
@@ -2324,10 +2342,16 @@ export function App() {
   };
 
   const handleRemoveFolder = async (projectId: string, folderId: string) => {
+    const path = projects.find(p => p.projectId === projectId)?.folders.find(f => f.folderId === folderId)?.path;
+    if (!path || !window.confirm(uiText("从项目移除目录「{0}」？\n\n该目录中的会话会关闭，历史仍保留在项目中。继续会话时需重新关联原目录。本地文件不会被删除。", path))) return;
+    const leaving = snapshot?.projectId === projectId && snapshot.cwd === path;
+    if (leaving && !confirmDiscardWorkbenchEdits()) return;
     const res = await removeProjectFolder(projectId, folderId);
     setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
     await refreshSessionsList(projectId);
-    if (snapshot?.projectId === projectId) {
+    if (leaving) {
+      leaveRemovedSession(snapshot.sessionKey, projectId, res.project.defaultFolderId);
+    } else if (snapshot?.projectId === projectId) {
       try {
         const { snapshot: fresh } = await fetchSessionSnapshot(snapshot.sessionKey);
         acceptSessionSnapshot(fresh);
@@ -3694,6 +3718,9 @@ export function App() {
       {workspaceView === "archive" && archiveProject ? (
         <SessionArchiveView
           project={archiveProject}
+          onReconnect={async session => {
+            if (confirmReconnect(session)) await reconnectFolder(archiveProject.projectId, session);
+          }}
           sidebarCollapsed={!sidebarOpen}
           refreshSeq={archiveRefreshSeq}
           onToggleSidebar={() => setSidebarOpen((open) => !open)}

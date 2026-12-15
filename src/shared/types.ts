@@ -756,6 +756,8 @@ export interface RegisteredProject {
 
 export interface HistoricalSessionMeta {
   sessionId: string;
+  /** A project-owned history link. The original folder is no longer authorized. */
+  detached?: boolean;
   filePath: string;
   fileName: string;
   cwd: string;

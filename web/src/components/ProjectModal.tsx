@@ -448,7 +448,17 @@ export function ProjectModal({
                         disabled={busy || project.folders.length <= 1}
                         aria-label={uiText("移除 {0}", f.name)}
                         data-tooltip={project.folders.length <= 1 ? uiText("至少保留一个目录") : uiText("从项目中移除 {0}", f.name)}
-                        onClick={() => void onRemoveFolder(project.projectId, f.folderId)}
+                        onClick={async () => {
+                          setBusy(true);
+                          setError("");
+                          try {
+                            await onRemoveFolder(project.projectId, f.folderId);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : uiText("移除目录失败"));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
                       >
                         <TrashIcon size={13} />
                       </button>

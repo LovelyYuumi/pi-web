@@ -2148,7 +2148,7 @@ export class PiWebHttpServer {
       const folderPath = typeof body.path === "string" ? body.path : "";
       const makeDefault = Boolean(body.makeDefault);
       try {
-        const project = this.options.runtimes.addFolderToProject(projectId, folderPath, makeDefault);
+        const project = this.options.runtimes.addFolderToProject(projectId, folderPath, makeDefault, body.reconnect === true);
         sendJson(res, 200, { project });
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : "添加目录失败" });
@@ -2165,7 +2165,7 @@ export class PiWebHttpServer {
         return;
       }
       try {
-        const project = this.options.runtimes.removeFolderFromProject(projectId, folderId);
+        const project = await this.options.runtimes.removeFolderFromProject(projectId, folderId);
         sendJson(res, 200, { project });
       } catch (err) {
         sendJson(res, 400, { error: err instanceof Error ? err.message : "移除目录失败" });
@@ -2730,7 +2730,7 @@ export class PiWebHttpServer {
       try {
         const library = location === "archive" ? this.options.runtimes.getSessionLibrary(projectId) : undefined;
         const sessions = library ? [...library.archive, ...library.trash] : this.options.runtimes.listSessionsForProject(projectId);
-        const result = await searchSessionText(sessions, query, controller.signal);
+        const result = await searchSessionText(sessions.filter(s => !s.detached), query, controller.signal);
         if (!res.destroyed) sendJson(res, 200, result);
       } catch (error) { if (!controller.signal.aborted) throw error; }
       return;

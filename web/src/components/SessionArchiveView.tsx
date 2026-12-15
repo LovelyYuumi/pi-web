@@ -28,6 +28,7 @@ interface SessionArchiveViewProps {
   refreshSeq?: number;
   onToggleSidebar: () => void;
   onClose: () => void;
+  onReconnect: (session: HistoricalSessionMeta) => Promise<void>;
   onChanged: (session: HistoricalSessionMeta, from: SessionLocation, action: SessionLibraryAction) => void;
   onRequestDelete: (project: RegisteredProject, session: HistoricalSessionMeta, from: SessionLocation) => void;
   onNotify?: (message: string, level?: "info" | "warning" | "error") => void;
@@ -56,6 +57,7 @@ export function SessionArchiveView({
   refreshSeq = 0,
   onToggleSidebar,
   onClose,
+  onReconnect,
   onChanged,
   onRequestDelete,
   onNotify
@@ -154,6 +156,10 @@ export function SessionArchiveView({
     setRestoringPath(session.filePath);
     setError("");
     try {
+      if (session.detached) {
+        await onReconnect(session);
+        return;
+      }
       const next = await manageSession(project.projectId, session, from, "restore");
       setLibrary(next);
       onChanged(session, from, "restore");
@@ -314,12 +320,12 @@ export function SessionArchiveView({
                         class="btn-secondary archive-restore-btn"
                         disabled={Boolean(restoringPath)}
                         onClick={() => void handleRestore(entry)}
-                        data-tooltip={uiText("恢复到项目")}
+                        data-tooltip={session.detached ? session.cwd : uiText("恢复到项目")}
                       >
                         <UndoIcon size={13} />
-                        <span>{busyThis ? uiText("恢复中…") : uiText("恢复")}</span>
+                        <span>{busyThis ? uiText("恢复中…") : session.detached ? uiText("重新关联") : uiText("恢复")}</span>
                       </button>
-                      <button
+                      {!session.detached && <button
                         type="button"
                         class="btn-ghost-sm danger archive-delete-btn"
                         disabled={Boolean(restoringPath)}
@@ -328,7 +334,7 @@ export function SessionArchiveView({
                         data-tooltip={uiText("永久删除")}
                       >
                         <TrashIcon size={13} />
-                      </button>
+                      </button>}
                     </div>
                   </div>
                 );

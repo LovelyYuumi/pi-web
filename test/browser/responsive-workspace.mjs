@@ -121,7 +121,7 @@ async function scenario(name, test, options = {}) {
     const editor = page.locator(".composer-editor");
     await editor.waitFor();
     await page.evaluate(() => document.fonts.ready);
-    await test(page,editor,agent);
+    await test(page,editor,agent,service);
     assert.deepEqual(errors, []);
     console.log("PASS", name);
   } catch (error) {
@@ -571,6 +571,49 @@ try {
     assert.equal(await page.locator("[data-turn-id]").count(),0);
     assert.ok(await actions.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   },{dark:true});
+  await scenario("project-session-reconnect", async (page, editor, agent, service) => {
+    const [project] = service.runtimes.getProjects();
+    const original = project.cwd;
+    const other = join(agent, "..", "new-primary");
+    await mkdir(other);
+    service.runtimes.addFolderToProject(project.projectId, other);
+    await page.reload();
+    await editor.fill("Keep this conversation through a folder change");
+    await page.locator(".composer-circle-btn.is-send").click();
+    await page.locator(".composer-circle-btn.is-idle").waitFor();
+    const group = page.locator(".tree-project-group:has(.tree-project-row.is-current)");
+    await group.locator(".tree-session-row.is-current").waitFor();
+    await group.locator(".tree-project-row").hover();
+    await group.locator('.tree-project-row [aria-haspopup="menu"]').click();
+    await page.getByText("管理项目目录", {exact:true}).click();
+    await page.locator("#project-name-input").fill("Renamed");
+    await page.getByText("保存名称",{exact:true}).click();
+    await page.locator("#project-modal-title").filter({hasText:"Renamed"}).waitFor();
+    const next = page.locator(".modal-folder-item").filter({hasText:"new-primary"});
+    await next.getByText("设为默认").click();
+    await next.getByText("默认主目录").waitFor();
+    const remove = page.locator(".modal-folder-item:not(.is-default) button.danger");
+    page.once("dialog", dialog => dialog.accept());
+    await remove.click();
+    await remove.waitFor({state:"detached"});
+    await page.locator("dialog[open]").getByRole("button",{name:"关闭弹窗"}).click();
+    const link = group.locator(".tree-session-item").filter({hasText:"重新关联"});
+    await link.waitFor();
+    await page.reload();
+    await link.waitFor();
+    page.once("dialog", dialog => dialog.dismiss());
+    await link.click();
+    assert.equal(service.runtimes.getProjects()[0].folders.length,1);
+    page.once("dialog", dialog => dialog.accept());
+    await link.click();
+    await link.waitFor({state:"detached"});
+    await page.locator(".tree-session-row.is-current").waitFor();
+    const restored = service.runtimes.getProjects()[0];
+    assert.equal(restored.name,"Renamed");
+    assert.equal(restored.cwd,await realpath(other));
+    assert.ok(restored.folders.some(f => f.path === original));
+    assert.equal(service.runtimes.listSessionsForProject(restored.projectId).length,1);
+  });
   await scenario("sidebar-hierarchy", async (page, editor) => {
     const group = page.locator(".tree-project-group:has(.tree-project-row.is-current)");
     const project = group.locator(".tree-project-main");

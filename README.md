@@ -8,7 +8,7 @@
 
 Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-**v0.27.3** 修复 Magpie 只返回 Qoder 企业套餐名时看不到组织额度的问题。国际版用户可用本机已登录的官方 Qoder CLI 补查组织资源包，额度详情会标明来源。[版本说明](CHANGELOG.md)
+**v0.27.4** 修复移除原目录后项目会话从列表消失的问题。确认重新关联后可继续原会话，不改变新主目录。旧版本已移除的目录可在原项目中手动加回。[版本说明](CHANGELOG.md)
 
 ## 安装与启动
 

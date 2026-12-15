@@ -281,11 +281,12 @@ export function deleteProject(projectId: string): Promise<{ ok: boolean }> {
 export function addProjectFolder(
   projectId: string,
   path: string,
-  makeDefault = false
+  makeDefault = false,
+  reconnect = false
 ): Promise<{ project: RegisteredProject }> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/folders`, {
     method: "POST",
-    body: JSON.stringify({ path, makeDefault })
+    body: JSON.stringify({ path, makeDefault, reconnect })
   });
 }
 

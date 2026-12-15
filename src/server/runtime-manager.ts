@@ -38,7 +38,7 @@ import {
 } from "../shared/types.js";
 import { extractDisplayedUserText, extractImagesContent } from "./turn-aggregator.js";
 import { hashProjectId } from "./auth.js";
-import { loadPersistedProjects, savePersistedProjects } from "./projects-store.js";
+import { loadPersistedProjects, savePersistedProjects, type DetachedSession } from "./projects-store.js";
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
 import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
@@ -99,6 +99,7 @@ export class RuntimeManager {
   private projects = new Map<string, InternalProjectRecord>();
   private removedProjectFolders = new Set<string>();
   private sessionOwners = new Map<string, string>(); // `${sessionId}:${fileName}` -> owner projectId
+  private detachedSessions = new Map<string, DetachedSession[]>();
   private runtimes = new Map<string, SessionRuntime>();
   private sessionFileIndex = new Map<string, string>(); // `${projectId}:${filePath}` -> sessionKey
   private movingFiles = new Set<string>();
@@ -151,6 +152,7 @@ export class RuntimeManager {
         this.sessionOwners.set(key, ownerId);
       }
       for (const item of persisted.projects) {
+        if (item.detachedSessions) this.detachedSessions.set(item.projectId, item.detachedSessions);
         const folderRecords = new Map<string, InternalFolderRecord>();
         const hydratedFolders: ProjectFolder[] = [];
         for (const f of item.folders) {
@@ -333,7 +335,8 @@ export class RuntimeManager {
         this.options.projectsFilePath,
         this.getProjects(),
         this.removedProjectFolders,
-        this.sessionOwners
+        this.sessionOwners,
+        this.detachedSessions
       );
     } catch {
       // Do not fail runtime operations on non-fatal persistence errors
@@ -524,6 +527,13 @@ export class RuntimeManager {
     return lines.join("\n");
   }
 
+  private allocateProjectId(path: string): string {
+    // The original folder can be detached while its project keeps its identity.
+    let id = hashProjectId(path);
+    while (this.projects.has(id)) id = crypto.randomBytes(6).toString("hex");
+    return id;
+  }
+
   registerProject(rawDir: string): RegisteredProject;
   registerProject(rawDir: string, implicit: boolean): RegisteredProject | null;
   registerProject(rawDir: string, implicit = false): RegisteredProject | null {
@@ -549,7 +559,7 @@ export class RuntimeManager {
 
     if (implicit && this.removedProjectFolders.has(canonical)) return null;
 
-    const projectId = hashProjectId(canonical);
+    const projectId = this.allocateProjectId(canonical);
     const folderRecord = this.buildFolderRecord(canonical, now, hashProjectId(canonical));
     const folderRecords = new Map<string, InternalFolderRecord>([[folderRecord.folder.folderId, folderRecord]]);
     const project: RegisteredProject = {
@@ -596,12 +606,7 @@ export class RuntimeManager {
       }
     }
 
-    let projectId = hashProjectId(defaultPath);
-    if (this.projects.has(projectId)) {
-      do {
-        projectId = crypto.randomBytes(6).toString("hex");
-      } while (this.projects.has(projectId));
-    }
+    const projectId = this.allocateProjectId(defaultPath);
 
     const folderRecords = new Map<string, InternalFolderRecord>();
     const folders: ProjectFolder[] = [];
@@ -640,13 +645,8 @@ export class RuntimeManager {
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
-    if (typeof patch.name === "string") {
-      const trimmed = patch.name.trim();
-      if (!trimmed) {
-        throw new Error("项目名称不能为空。");
-      }
-      record.project.name = trimmed;
-    }
+    const name = patch.name?.trim();
+    if (name === "") throw new Error("项目名称不能为空。");
     if (typeof patch.defaultFolderId === "string" && patch.defaultFolderId) {
       if (!record.folderRecords.has(patch.defaultFolderId)) {
         throw new Error(`指定的默认目录不在该项目中：${patch.defaultFolderId}`);
@@ -656,19 +656,23 @@ export class RuntimeManager {
       }
       record.project.defaultFolderId = patch.defaultFolderId;
     }
+    if (name) record.project.name = name;
     record.project.lastOpenedAt = Date.now();
     this.syncProjectPrimaryFolder(record);
     this.persistProjects();
     return record.project;
   }
 
-  addFolderToProject(projectId: string, rawDir: string, makeDefault = false): RegisteredProject {
+  addFolderToProject(projectId: string, rawDir: string, makeDefault = false, reconnect = false): RegisteredProject {
     this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
       throw new Error(`未授权或不存在的项目：${projectId}`);
     }
     const canonical = this.validateDirectory(rawDir);
+    if (reconnect && (canonical !== rawDir || makeDefault || !this.detachedSessions.get(projectId)?.some(s => s.cwd === rawDir))) {
+      throw new Error("原目录已变化，请在管理项目目录中核对后重新添加。");
+    }
     const existing = Array.from(record.folderRecords.values()).find((fr) => fr.folder.path === canonical);
     if (existing) {
       if (makeDefault && existing.folder.folderId !== record.project.defaultFolderId) {
@@ -680,24 +684,54 @@ export class RuntimeManager {
       return record.project;
     }
 
-    this.claimUnownedSessionsForFolders([canonical]);
+    this.claimUnownedSessionsForFolders(makeDefault ? [...record.project.folders.map(f => f.path), canonical] : [canonical]);
     const fr = this.buildFolderRecord(canonical, Date.now());
-    record.folderRecords.set(fr.folder.folderId, fr);
-    this.removedProjectFolders.delete(canonical);
-    if (makeDefault) {
-      record.project.defaultFolderId = fr.folder.folderId;
+    const previousLinks = this.detachedSessions.get(projectId);
+    if (reconnect && previousLinks?.some(s => s.cwd === canonical &&
+        dirname(s.filePath) !== sessionLocationPath(fr.sessionDir, s.location))) {
+      throw new Error("会话存储位置已变化，请先核对 Pi 的会话目录设置。");
     }
-    record.project.lastOpenedAt = Date.now();
-    this.syncProjectPrimaryFolder(record);
+    const retained = previousLinks?.filter(s => s.cwd !== canonical) ?? [];
+    const next = { project: { ...record.project, lastOpenedAt: Date.now() }, folderRecords: new Map(record.folderRecords) };
+    next.folderRecords.set(fr.folder.folderId, fr);
+    if (makeDefault) next.project.defaultFolderId = fr.folder.folderId;
+    const removed = new Set(this.removedProjectFolders);
+    removed.delete(canonical);
+    this.commitFolderChange(record, next, retained, removed);
     this.syncProjectWatches();
-    this.persistProjects();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId === projectId) rt.syncAuthorizedRoots();
     }
+    if (previousLinks?.some(s => s.cwd === canonical)) this.emitBroadcast({ type: "sessions_changed" });
     return record.project;
   }
 
-  removeFolderFromProject(projectId: string, folderId: string): RegisteredProject {
+  private commitFolderChange(
+    record: InternalProjectRecord,
+    next: InternalProjectRecord,
+    links: DetachedSession[],
+    removed: Set<string>
+  ): void {
+    const { projectId } = record.project;
+    this.syncProjectPrimaryFolder(next);
+    const detached = new Map(this.detachedSessions);
+    if (links.length) detached.set(projectId, links);
+    else detached.delete(projectId);
+    if (this.options.projectsFilePath) {
+      const projects = this.getProjects().map(p => p.projectId === projectId ? next.project : p);
+      try {
+        savePersistedProjects(this.options.projectsFilePath, projects, removed, this.sessionOwners, detached);
+      } catch {
+        throw new Error("无法保存项目目录和会话记录，目录设置未更改。");
+      }
+    }
+    this.detachedSessions = detached;
+    this.removedProjectFolders = removed;
+    record.folderRecords = next.folderRecords;
+    Object.assign(record.project, next.project);
+  }
+
+  async removeFolderFromProject(projectId: string, folderId: string): Promise<RegisteredProject> {
     this.requireRegisteredProject(projectId);
     const record = this.projects.get(projectId);
     if (!record) {
@@ -706,24 +740,40 @@ export class RuntimeManager {
     if (record.folderRecords.size <= 1) {
       throw new Error("项目至少需要保留一个目录，无法移除最后一个目录。");
     }
-    if (!record.folderRecords.has(folderId)) {
+    const removed = record.folderRecords.get(folderId);
+    if (!removed) {
       throw new Error(`目录不存在于当前项目中：${folderId}`);
     }
-    this.claimUnownedSessionsForFolders([record.folderRecords.get(folderId)!.folder.path]);
-    record.folderRecords.delete(folderId);
-    if (record.project.defaultFolderId === folderId) {
-      this.claimUnownedSessionsForFolders(
-        Array.from(record.folderRecords.values()).map((r) => r.folder.path)
-      );
-      const nextPrimary = record.folderRecords.values().next().value!;
-      record.project.defaultFolderId = nextPrimary.folder.folderId;
+    const cwd = removed.folder.path;
+    const closing = [...this.runtimes.values()].filter(rt => rt.projectId === projectId && rt.cwd === cwd);
+    if (closing.some(rt => !rt.canMoveSession || rt.waitingInput || rt.currentTuiTerminalId)) {
+      throw new Error("请等此目录中的任务结束并关闭会话的 Pi 终端后再移除目录。");
     }
-    this.syncProjectPrimaryFolder(record);
+    this.claimUnownedSessionsForFolders(record.project.folders.map(f => f.path));
+    const links = [...(this.detachedSessions.get(projectId) ?? [])];
+    for (const location of ["active", "archive", "trash"] as const) {
+      for (const meta of listProjectSessions(cwd, removed.sessionDir, removed.isCustomSharedDir, location)) {
+        if (!this.isSessionOwnedByProject(projectId, cwd, meta)) continue;
+        if (this.movingFiles.size && this.movingFiles.has(realpathSync(meta.filePath))) throw new Error("会话正在移动，请稍后重试。");
+        const { sessionId, filePath, name, createdAt, modifiedAt, messageCount } = meta;
+        links.push({ cwd, location, sessionId, filePath, name, createdAt, modifiedAt, messageCount });
+      }
+    }
+    // Commit the directory change and its history links together before closing runtimes.
+    const next = { project: { ...record.project }, folderRecords: new Map(record.folderRecords) };
+    next.folderRecords.delete(folderId);
+    this.commitFolderChange(record, next, links, this.removedProjectFolders);
+    for (const rt of closing) this.runtimes.delete(rt.sessionKey);
+    for (const [file, key] of this.sessionFileIndex) {
+      if (!this.runtimes.has(key)) this.sessionFileIndex.delete(file);
+    }
     this.syncProjectWatches();
-    this.persistProjects();
     for (const rt of this.runtimes.values()) {
       if (rt.projectId === projectId) rt.syncAuthorizedRoots();
     }
+    await Promise.all(closing.map(rt => rt.shutdown("stopped")));
+    for (const rt of closing) this.emitBroadcast({ type: "session_closed", sessionKey: rt.sessionKey });
+    this.emitBroadcast({ type: "sessions_changed" });
     return record.project;
   }
 
@@ -772,7 +822,7 @@ export class RuntimeManager {
     if (this.options.projectsFilePath) {
       const remaining = this.getProjects().filter((project) => project.projectId !== projectId);
       try {
-        savePersistedProjects(this.options.projectsFilePath, remaining, removedProjectFolders, nextSessionOwners);
+        savePersistedProjects(this.options.projectsFilePath, remaining, removedProjectFolders, nextSessionOwners, this.detachedSessions);
       } catch {
         throw new Error("无法保存项目移除状态，请检查 Pi Studio 数据目录的写入权限。");
       }
@@ -780,6 +830,7 @@ export class RuntimeManager {
     this.removedProjectFolders = removedProjectFolders;
     this.sessionOwners = nextSessionOwners;
     this.projects.delete(projectId);
+    this.detachedSessions.delete(projectId);
     this.syncProjectWatches();
 
     const toClose = Array.from(this.runtimes.values()).filter((rt) => rt.projectId === projectId);
@@ -939,6 +990,15 @@ export class RuntimeManager {
       }
     }
 
+    for (const link of this.detachedSessions.get(projectId) ?? []) {
+      if (link.location !== location || dedup.has(link.filePath)) continue;
+      const { location: _, ...meta } = link;
+      dedup.set(link.filePath, {
+        ...meta, projectId, detached: true, fileName: basename(link.filePath), firstMessage: "",
+        folderId: hashProjectId(link.cwd), folderName: basename(link.cwd),
+        isActiveInWeb: false, isLoaded: false, canUnload: false
+      });
+    }
     return Array.from(dedup.values()).sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
   }
 

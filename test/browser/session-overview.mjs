@@ -253,10 +253,22 @@ try {
     await page.waitForFunction(()=>document.querySelector(".composer-editor").innerText.includes("390, 1366"));
     assert.match(await editor.innerText(),/待补充的草稿/);
     await editor.fill("待补充的草稿");
+    // Select the appended draft as soon as it appears, before the next paint.
+    await editor.evaluate(el => {
+      const observer = new MutationObserver(() => {
+        if (!el.textContent.includes("review.md")) return;
+        observer.disconnect();
+        document.getSelection().selectAllChildren(el);
+      });
+      observer.observe(el, { childList: true });
+    });
     await panel.locator(".overview-artifact .btn-ghost-sm").last().click();
     await page.waitForFunction(()=>document.querySelector(".composer-editor").innerText.includes("review.md"));
     assert.match(await editor.innerText(),/#3/);
-    await editor.fill("待补充的草稿");
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+    assert.match(await page.evaluate(() => document.getSelection().toString()), /review\.md/);
+    await page.keyboard.insertText("待补充的草稿");
+    assert.equal(await editor.innerText(),"待补充的草稿");
     await panel.locator(".overview-output").first().click();
     await page.getByText("Verified in the test workspace.",{exact:false}).first().waitFor();
     assert.equal(await editor.innerText(),"待补充的草稿");

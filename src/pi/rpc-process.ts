@@ -47,6 +47,7 @@ export interface PiRpcProcessEvents {
 }
 
 const MAX_STDERR_CHARS = 32 * 1024;
+const AUTO_COMPACTION_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * Low-level Pi `--mode rpc` subprocess controller.
@@ -66,6 +67,8 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       resolve: (data: unknown) => void;
       reject: (err: Error) => void;
       timer: NodeJS.Timeout;
+      timeoutMs: number;
+      preflight?: "pending" | "compacting";
     }
   >();
   private writeQueue: string[] = [];
@@ -244,7 +247,36 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       }
     }
 
+    // Pi can compact the previous history before acknowledging a new prompt.
+    // Wait for the actual disposition, without extending unrelated RPCs.
+    if (record.type === "compaction_start" && record.reason !== "manual") {
+      for (const [id, entry] of this.pending) {
+        if (entry.preflight !== "pending") continue;
+        entry.preflight = "compacting";
+        clearTimeout(entry.timer);
+        entry.timer = this.commandTimer(id, Math.max(entry.timeoutMs, AUTO_COMPACTION_TIMEOUT_MS));
+        break;
+      }
+    } else if (record.type === "compaction_end") {
+      for (const [id, entry] of this.pending) {
+        if (entry.preflight !== "compacting") continue;
+        entry.preflight = "pending";
+        clearTimeout(entry.timer);
+        entry.timer = this.commandTimer(id, entry.timeoutMs);
+      }
+    }
     this.emit("event", record);
+  }
+
+  private commandTimer(id: string, timeoutMs: number): NodeJS.Timeout {
+    return setTimeout(() => {
+      const entry = this.pending.get(id);
+      if (!entry) return;
+      this.pending.delete(id);
+      entry.reject(new Error(entry.preflight === "compacting"
+        ? "上下文压缩长时间未响应，消息状态未确认。请先检查会话，避免重复发送。"
+        : `RPC 命令 ${entry.command} 超时 (${timeoutMs}ms)`));
+    }, timeoutMs);
   }
 
   private rejectAllPending(err: Error): void {
@@ -287,13 +319,12 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
     const effectiveTimeout = timeoutMs ?? this.options.commandTimeoutMs ?? 30_000;
 
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`RPC 命令 ${String(command.type)} 超时 (${effectiveTimeout}ms)`));
-      }, effectiveTimeout);
+      const timer = this.commandTimer(id, effectiveTimeout);
 
       this.pending.set(id, {
         command: String(command.type),
+        timeoutMs: effectiveTimeout,
+        preflight: command.type === "prompt" && !command.streamingBehavior ? "pending" : undefined,
         resolve: resolve as (data: unknown) => void,
         reject,
         timer

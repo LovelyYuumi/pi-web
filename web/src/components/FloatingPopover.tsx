@@ -171,11 +171,13 @@ export function FloatingPopover({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
+        const restoreFocus = panel.contains(document.activeElement) || document.activeElement === document.body;
         onCloseRef.current?.();
+        if (!restoreFocus) return;
         const focusTarget = anchor.matches("button, [tabindex], a, input")
           ? anchor
-          : anchor.querySelector<HTMLElement>("button, [tabindex], a, input");
-        requestAnimationFrame(() => focusTarget?.focus({ preventScroll: true }));
+          : anchor.querySelector<HTMLElement>("button, [tabindex], a, input:not([hidden],[type=hidden])");
+        focusTarget?.focus({ preventScroll: true });
       }
     };
 

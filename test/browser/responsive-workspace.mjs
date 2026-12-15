@@ -121,7 +121,7 @@ async function scenario(name, test, options = {}) {
     const editor = page.locator(".composer-editor");
     await editor.waitFor();
     await page.evaluate(() => document.fonts.ready);
-    await test(page,editor);
+    await test(page,editor,agent);
     assert.deepEqual(errors, []);
     console.log("PASS", name);
   } catch (error) {
@@ -330,6 +330,86 @@ try {
     await check();
     assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   }, {dark:true});
+  await scenario("prompt-compaction", async (page, editor, agent) => {
+    const gate = join(agent, ".fake-hold-compaction");
+    const hint = page.locator(".composer-hint-banner").filter({hasText:"正在压缩上下文"});
+    const prompts = [];
+    page.on("request",request=>{
+      if (new URL(request.url()).pathname.endsWith("/prompt")) prompts.push(request.method());
+    });
+    await writeFile(gate,"");
+    await editor.fill("[COMPACT_BEFORE_ACK] first");
+    await editor.press("Enter");
+    await hint.waitFor();
+    await page.locator(".header-live-status").filter({hasText:"正在压缩上下文"}).waitFor();
+    await editor.click();
+    await page.keyboard.insertText("下一条草稿");
+    await editor.press("Enter");
+    assert.equal(await editor.innerText(),"下一条草稿");
+    assert.equal(await page.locator(".composer-circle-btn.is-send").count(),0);
+    await rm(gate);
+    await hint.waitFor({state:"hidden"});
+    await page.locator(".composer-circle-btn.is-send").waitFor();
+    assert.equal(await page.locator("[data-turn-id]").count(),1);
+    assert.equal(await editor.innerText(),"下一条草稿");
+    assert.deepEqual(prompts,["POST"]);
+
+    // A real rejection must still return the draft and its original attachment.
+    await editor.evaluate(el=>{
+      const canvas=document.createElement("canvas");
+      const bytes=Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),c=>c.charCodeAt(0));
+      const clipboardData=new DataTransfer();
+      clipboardData.items.add(new File([bytes],"test.png",{type:"image/png"}));
+      el.dispatchEvent(new ClipboardEvent("paste",{bubbles:true,cancelable:true,clipboardData}));
+    });
+    const attachment=page.locator(".composer-attachments .attachment-chip");
+    await attachment.waitFor();
+    const rejected="[COMPACT_BEFORE_ACK] [REJECT_PROMPT]";
+    await editor.fill(rejected);
+    await editor.press("Enter");
+    await page.locator(".toast-message").filter({hasText:"fixture rejected"}).waitFor();
+    await attachment.waitFor();
+    assert.equal(await editor.innerText(),rejected);
+    assert.equal(await attachment.count(),1);
+    assert.deepEqual(prompts,["POST","POST"]);
+  });
+  await scenario("composer-focus", async (page, editor) => {
+    const menu = page.getByRole("button", {name:"会话菜单",exact:true});
+    const box = await editor.boundingBox();
+    const clickText = () => page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+    const hasCaret = () => editor.evaluate(el => document.activeElement === el &&
+      el.contains(getSelection().anchorNode) && el.contains(getSelection().focusNode));
+    // The click arrives but the browser didn't focus the editing host on press.
+    for (const type of ["pointerdown","mousedown"]) {
+      await editor.fill("");
+      await menu.focus();
+      await editor.evaluate((el,type) => el.addEventListener(type, e=>e.preventDefault(), {once:true}), type);
+      await clickText();
+      assert.ok(await hasCaret(), type + " cancellation left the editor without a caret");
+      await page.keyboard.insertText("继续输入");
+      assert.equal(await editor.innerText(),"继续输入");
+    }
+
+    // Keep Escape and the following click in one frame, then run late callbacks.
+    const now = new Date();
+    await page.clock.install({time:now});
+    await page.clock.pauseAt(new Date(+now + 1500));
+    for (const trigger of [menu, page.locator(".perm-capsule-btn"), page.locator(".composer-add-btn")]) {
+      await editor.fill("");
+      await trigger.press("Enter");
+      await page.clock.runFor(64);
+      assert.equal(await trigger.getAttribute("aria-expanded"),"true");
+      await page.keyboard.press("Escape");
+      assert.equal(await trigger.getAttribute("aria-expanded"),"false");
+      assert.ok(await trigger.evaluate(el => el === document.activeElement), "Escape restores the menu button");
+      await clickText();
+      assert.ok(await hasCaret());
+      await page.clock.runFor(64);
+      assert.ok(await hasCaret(), "A menu stole focus after the click");
+      await page.keyboard.type("a");
+      assert.equal(await editor.innerText(),"a");
+    }
+  }, {dark:true});
   await scenario("conversation-background", async (page, editor) => {
     await resize(page,[1411,836]);
     for (let i=1; i<=3; i++) {
@@ -352,6 +432,33 @@ try {
     await page.mouse.wheel(0,-320);
     await page.locator(".scroll-latest-btn").waitFor();
     await checkFeedSeam(page, "History");
+    const box = page.locator(".composer-box");
+    const menu = page.getByRole("button", {name:"会话菜单",exact:true});
+    await editor.fill("");
+    const {width} = await box.boundingBox();
+    for (const [x,y] of [[width/2,5],[5,22],[width-5,22],[width/2,48]]) {
+      await menu.focus();
+      await box.click({position:{x,y}});
+      assert.ok(await editor.evaluate(el=>el===document.activeElement && el.contains(getSelection().anchorNode)),
+        "Composer should receive a caret at " + x + "," + y);
+      await page.keyboard.insertText("输入");
+      assert.equal(await editor.innerText(),"输入");
+      await editor.fill("");
+    }
+    await editor.fill("已有草稿");
+    await menu.focus();
+    await page.locator(".composer-left-tools").click({position:{
+      x:(await page.locator(".composer-left-tools").boundingBox()).width-3,y:12
+    }});
+    await page.keyboard.insertText("继续");
+    assert.equal(await editor.innerText(),"已有草稿继续");
+    await editor.press("Home");
+    await page.keyboard.insertText("开头");
+    assert.equal(await editor.innerText(),"开头已有草稿继续");
+    await page.locator(".composer-add-btn").click();
+    await page.locator(".composer-add-menu").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".composer-add-menu").waitFor({state:"hidden"});
     await page.locator(".scroll-latest-btn").click();
     await page.locator(".scroll-latest-btn").waitFor({state:"hidden"});
     await checkFeedSeam(page, "Back to latest");

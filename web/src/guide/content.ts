@@ -293,7 +293,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           step: 7,
           title: "发出第一条指令",
-          summary: "点一条示例提问或打开右侧工作台，立刻开始协作。",
+          summary: "点一条示例提问或打开右侧工作台，立刻开始协作。点击输入框或工具栏的空白处，可在草稿末尾继续输入。",
           detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 2 套双模标准色板与 4 套旗舰光学特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "配对后可单独重试工作区。切回会话会恢复仍可核对的历史 Diff；行批注只加入草稿，不会发送。仅可审阅的变更不会自动撤销，联合回退必须先通过预检。"
         }
@@ -494,7 +494,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       subline: "从输入框的模型菜单打开「执行策略」，在本机管理授权池、运行方式和预算。搜索 Fast，选择带闪电的 Codex 订阅模型，再打开思考强度上方的开关。Fast 仅加速本会话的当前模型，会消耗更多订阅额度，切换模型后关闭。",
       contextCard: {
         title: "全局 + 单模型上下文窗口与构成透视",
-        summary: "可统一设置全局默认上下文上限或为任意模型单独覆写；底栏上下文圆环支持悬浮透视系统提示、MCP 工具定义、对话与工具输出的 Token 占比，并一键压缩或 /handoff 交接。",
+        summary: "可设置全局或单模型上下文上限。悬停底栏圆环可查看系统提示、MCP 工具、对话与工具输出的 Token 占比，手动压缩或使用 /handoff 交接。切换到较小窗口后，Pi 可能在发送前自动压缩。此时仍可编辑草稿，无需重发。要中断这次任务，点击停止。",
         interactiveLabel: "点选预设预览上下文策略效果",
         modelDefaultLabel: "跟随模型默认",
         compactionLabel: "自动压缩预警线",
@@ -670,7 +670,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           step: 7,
           title: "Send your first task",
-          summary: "Click a starter prompt or peek at the right-hand Workbench.",
+          summary: "Click a starter prompt or peek at the right-hand Workbench. Click the padding or empty toolbar space in the composer to continue at the end of your draft.",
           detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 2 dual-mode standard palettes and 4 flagship optical FX themes bottom-left, or press ⌘K / Ctrl+K for global search.",
           highlight: "Retry just the workspace if it fails after pairing. Returning to a session restores verifiable historical diffs. Line comments go into the draft without sending. Review-only changes cannot be reverted automatically; joint rewind requires preflight."
         }
@@ -871,7 +871,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       subline: "Open Execution strategy in the model picker to manage approved models, routing and budgets on this device. Search for Fast, select a Codex subscription model marked with a bolt and turn on Codex Fast above reasoning effort. It uses more subscription allowance and turns off when you switch models.",
       contextCard: {
         title: "Context Window & Live Breakdown",
-        summary: "Set one global default cap or override any model; hover the context ring to inspect token share across system prompts, MCP tool schemas, chat, and tool outputs, with one-click compact or /handoff.",
+        summary: "Set a global or per-model limit. Hover over the context ring to inspect token use by system prompts, MCP tools, chat and tool outputs, compact manually or use /handoff. After a switch to a smaller window, Pi may compact history before starting your request. You can keep editing your draft without resending. Select Stop to interrupt the task.",
         interactiveLabel: "Click a preset to preview context behavior",
         modelDefaultLabel: "Model default",
         compactionLabel: "Auto-compaction zone",

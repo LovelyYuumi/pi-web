@@ -8,7 +8,7 @@
 
 Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-**v0.27.1** 使用 ⌘F 或 Ctrl+F 打开浏览器查找。选择右上角「⋯」→「查找当前会话」按轮搜索，历史加载完成后自动更新结果。[版本说明](CHANGELOG.md)
+**v0.27.2** 修复切换模型后自动压缩超过 30 秒时误报发送失败的问题。压缩时仍可编辑草稿，也可以停止任务。修复关闭菜单后点击输入框偶尔无法输入的问题。[版本说明](CHANGELOG.md)
 
 ## 安装与启动
 

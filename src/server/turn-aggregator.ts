@@ -1623,6 +1623,14 @@ export class TurnAggregator {
       return { updatedTurn: turn };
     }
 
+    if (type === "compaction_end") {
+      const turn = this.getActiveTurn();
+      if (!turn || turn.liveStatusText !== "正在压缩上下文") return {};
+      turn.liveStatusText = "正在思考";
+      recomputeStats(turn);
+      return { updatedTurn: turn };
+    }
+
     if (type === "agent_settled") {
       this.awaitingOptimisticUserMessage = false;
       this.activeStepTiming = null;

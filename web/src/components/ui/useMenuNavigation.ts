@@ -44,7 +44,8 @@ export function useMenuNavigation(
         e.preventDefault();
         e.stopImmediatePropagation();
         onClose();
-        requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
+        // A deferred restore could steal the next click from the composer.
+        triggerRef.current?.focus({ preventScroll: true });
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;

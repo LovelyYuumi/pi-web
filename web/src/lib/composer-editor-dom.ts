@@ -1,5 +1,24 @@
 import { editorPromptText, type ComposerPrompt, type ComposerTag, type PromptRange } from "./commands";
 
+// A click can still arrive when pointerdown/mousedown didn't place a native caret.
+// Leave working selections (including drag and double-click) to the browser.
+export function recoverPromptCaret(editor: HTMLElement, x: number, y: number) {
+  const doc = editor.ownerDocument;
+  const selection = doc.getSelection();
+  if (!selection || (doc.activeElement === editor && editor.contains(selection.anchorNode) &&
+      editor.contains(selection.focusNode))) return;
+
+  const point = doc.caretPositionFromPoint?.(x, y);
+  editor.focus({ preventScroll: true });
+  if (doc.activeElement !== editor) return;
+  if (point && editor.contains(point.offsetNode) &&
+      (point.offsetNode === editor || point.offsetNode.parentElement?.isContentEditable)) {
+    selection.collapse(point.offsetNode, point.offset);
+  } else {
+    selection.collapse(editor, editor.childNodes.length);
+  }
+}
+
 export function readPromptEditor(root: ParentNode): ComposerPrompt {
   const parts: Array<ComposerPrompt[number]> = [];
   const read = (node: Node) => {

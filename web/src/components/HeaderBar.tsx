@@ -182,8 +182,8 @@ export const HeaderBar = memo(function HeaderBar({
       ? uiText("重连中")
       : connectionState === "connecting"
         ? uiText("连接中")
-        : uiText(snapshot.statusLabel);
-  const statusText = connectionState === "connected" && snapshot.statusLabel === "运行中"
+        : snapshot.isCompacting && snapshot.statusLabel === "运行中" ? uiText("正在压缩上下文") : uiText(snapshot.statusLabel);
+  const statusText = connectionState === "connected" && snapshot.statusLabel === "运行中" && !snapshot.isCompacting
     ? serverText(snapshot.turns.at(-1)?.liveStatusText) || statusSummary
     : statusSummary;
 

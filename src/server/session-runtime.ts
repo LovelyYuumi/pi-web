@@ -1578,6 +1578,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
     } else if (type === "agent_settled") {
       this.isStreaming = false;
+      this.isCompacting = false;
       this.isRetrying = false;
       void this.refreshStateAndStatsAfterSettle();
     } else if (type === "compaction_start") {
@@ -1629,6 +1630,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       if (message?.role === "assistant") this.options.execution!.record(this.allocation, message.usage);
     }
     const res = this.aggregator.applyPiEvent(event, this.model);
+    if (!res.updatedTurn && (type === "compaction_start" || type === "compaction_end")) {
+      this.emitStatusPatch();
+    }
     if (type === "agent_settled" && this.allocation) {
       if (res.updatedTurn) res.updatedTurn.taskUsage = { ...this.allocation.task };
       const last = res.updatedTurn;
@@ -2672,6 +2676,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       (!hasSkills || hasWorkflowCmd) &&
       !isExtensionLlmTrigger &&
       msg.trim().startsWith("/");
+    if (this.isCompacting && !isSlash) {
+      throw new TurnBusyError("正在压缩上下文，请等待压缩完成后再发送。");
+    }
     if (this.extensionStatuses["pi-studio-image"] || this.aggregator.isImageCommandRunning) {
       throw new Error("请等当前图片生成结束。");
     }
@@ -2956,8 +2963,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
 
       return { disposition };
-    } catch (err) {
+    } catch (cause) {
       sendFailed = true;
+      const err = cause instanceof Error && cause.message.startsWith("Agent is already processing.")
+        ? new TurnBusyError("Pi 仍在处理上一条消息，本次未发送。请先查看会话进度，避免重复发送。")
+        : cause;
       if (managed) this.finishAllocation();
       if (reviewBundleFile) {
         try { unlinkSync(reviewBundleFile); } catch {}
@@ -3212,6 +3222,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const cancellingSubagents = this.cancelPendingSubagentRequests();
     try {
       const cleared = await clearing;
+      // Pi acknowledges a queued prompt only after preflight compaction finishes.
+      // Let Stop interrupt that work before waiting for the delivery receipt.
+      const abort = () => rpc?.sendCommand({ type: "abort" }, 15_000);
+      const interruptCompaction = delivery !== null && this.isCompacting;
+      if (interruptCompaction) await abort();
       await delivery?.catch(() => {});
       const late = delivery ? await clear() : undefined;
       const steering = [...(cleared?.steering ?? []), ...(late?.steering ?? [])];
@@ -3222,7 +3237,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.nativeQueue = { steering: [], followUp: [] };
       this.broadcastQueue();
 
-      await rpc?.sendCommand({ type: "abort" }, 15_000);
+      if (!interruptCompaction) await abort();
       this.runEpoch++;
       this.isStreaming = false;
       this.isRetrying = false;

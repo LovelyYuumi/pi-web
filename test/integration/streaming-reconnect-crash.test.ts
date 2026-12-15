@@ -52,6 +52,75 @@ async function authClient(serverUrl: string, code: string) {
 }
 
 describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI", () => {
+  it("keeps the original prompt through preflight compaction and resumes the normal response timeout", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-compact-"));
+    const gate = path.join(tmp, ".fake-hold-compaction");
+    const runtime = new SessionRuntime({
+      cwd: tmp, agentDir: tmp, sessionDir: path.join(tmp, "sessions"), piBin: FAKE_PI,
+      offline: true, projectId: "fixture", projectName: "Fixture", sessionKey: "fixture:compact"
+    });
+    const send = PiRpcProcess.prototype.sendCommand;
+    const spy = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementation(function (this: PiRpcProcess, command, timeout) {
+      return send.call(this, command, String(command.message).includes("[COMPACT_BEFORE_ACK]") ? 300 : timeout);
+    });
+    try {
+      await runtime.ensureStarted();
+      fs.writeFileSync(gate, "");
+      const payload = {message:"[COMPACT_BEFORE_ACK] first",clientRequestId:"first"};
+      const accepted = runtime.sendPrompt(payload);
+      const duplicate = runtime.sendPrompt(payload);
+      const results = Promise.allSettled([accepted, duplicate]);
+      await waitFor(() => runtime.getSnapshot().isCompacting, "compaction started");
+      await new Promise(resolve => setTimeout(resolve, 450));
+      expect(runtime.getSnapshot()).toMatchObject({
+        isCompacting:true, isStreaming:true, turns:[{status:"running",liveStatusText:"正在压缩上下文"}]
+      });
+      await expect(runtime.sendPrompt({...payload,clientRequestId:"retry"})).rejects.toThrow("正在压缩上下文");
+      fs.unlinkSync(gate);
+      expect(await results).toMatchObject([
+        {status:"fulfilled",value:{disposition:"started"}},
+        {status:"fulfilled",value:{disposition:"started",deduplicated:true}}
+      ]);
+      await waitFor(() => !runtime.isBusy, "original prompt settled");
+      expect(runtime.getSnapshot()).toMatchObject({isCompacting:false,turns:[{status:"completed"}]});
+      await expect(runtime.sendPrompt({message:"[COMPACT_BEFORE_ACK] [NO_PROMPT_ACK]"})).rejects.toThrow("prompt 超时");
+      expect(runtime.getSnapshot().isCompacting).toBe(false);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(gate,{force:true});
+      await runtime.shutdown();
+      fs.rmSync(tmp,{recursive:true,force:true});
+    }
+  });
+
+  it("stops a queued prompt during preflight compaction without waiting for delivery", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-stop-compact-"));
+    const gate = path.join(tmp, ".fake-hold-compaction");
+    const runtime = new SessionRuntime({
+      cwd: tmp, agentDir: tmp, sessionDir: path.join(tmp, "sessions"), piBin: FAKE_PI,
+      offline: true, projectId: "fixture", projectName: "Fixture", sessionKey: "fixture:stop-compact"
+    });
+    try {
+      fs.writeFileSync(gate, "");
+      await runtime.sendPrompt({message:"first [CONFIRM]"});
+      await waitFor(() => runtime.waitingInput, "first turn pending");
+      for (const message of ["[COMPACT_BEFORE_ACK] second", "third"]) {
+        expect(await runtime.sendPrompt({message, promotableFollowUp:true})).toMatchObject({disposition:"queued"});
+      }
+      runtime.respondExtensionDialog(runtime.getSnapshot().pendingDialogs[0]!.id, {confirmed:true});
+      await waitFor(() => runtime.getSnapshot().isCompacting, "queued prompt compacting");
+      const stop = runtime.abortAndClearQueue();
+      await waitFor(() => !runtime.getSnapshot().isCompacting, "stop interrupts compaction", 2500);
+      expect((await stop).followUp).toEqual(["third"]);
+      await waitFor(() => !runtime.isBusy, "session idle after abort");
+      expect(runtime.getSnapshot().turns.map(t => t.status)).toEqual(["completed", "interrupted"]);
+    } finally {
+      fs.rmSync(gate,{force:true});
+      await runtime.shutdown();
+      fs.rmSync(tmp,{recursive:true,force:true});
+    }
+  });
+
   it("cancels the old parent’s subagent and waits for its exit before recovering", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-subagent-recover-"));
     const agentDir = path.join(tmp, "agent");

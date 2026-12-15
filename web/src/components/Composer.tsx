@@ -44,7 +44,7 @@ import {
   type PromptHistoryState
 } from "../lib/prompt-history";
 import { isMacPlatform } from "../lib/shortcuts";
-import { fillPromptEditor, readPromptEditor, readPromptSelection, selectPromptEditor } from "../lib/composer-editor-dom";
+import { fillPromptEditor, readPromptEditor, readPromptSelection, recoverPromptCaret, selectPromptEditor } from "../lib/composer-editor-dom";
 import { previewTextAttachment, searchProjectFileIndex } from "../lib/api";
 import { toolPath } from "@shared/workspace-path";
 import { ContextMeter } from "./ContextMeter";
@@ -1090,7 +1090,7 @@ function SessionComposer({
   const aboveWidgets = widgets.filter((w) => w.widgetPlacement === "aboveEditor");
   const belowWidgets = widgets.filter((w) => w.widgetPlacement === "belowEditor");
   const modelMismatch = images.length > 0 && !supportsImages;
-  const canSend = !disabled && !permissionUpdating && !isGeneratingImage && !reading && !readingText && !sending && !modelMismatch && canSubmitPrompt
+  const canSend = !disabled && !isCompacting && !permissionUpdating && !isGeneratingImage && !reading && !readingText && !sending && !modelMismatch && canSubmitPrompt
     && (draft.image || Boolean(draft.grillMe || draft.goal || draft.plan || draft.review || draft.exportMode || draft.skill || draft.body.trim()) || images.length > 0 || textAttachments.length > 0);
   const placeholder = draft.image
     ? uiText("描述想生成的图片…")
@@ -1267,6 +1267,11 @@ function SessionComposer({
 
         {planBanner}
         {goalBanner}
+        {isCompacting && (
+          <div class="composer-hint-banner" role="status">
+            {uiText("正在压缩上下文，可继续编辑草稿。请勿重复发送。")}
+          </div>
+        )}
 
         {filteredCommands.length > 0 ? (
           <div
@@ -1371,6 +1376,17 @@ function SessionComposer({
 
         <div
           class={`composer-box${dragOverBox ? " is-drag-over" : ""}${isStreaming ? " is-streaming" : ""}`}
+          onMouseDown={(event) => {
+            const editor = editorRef.current;
+            if (disabled || !editor?.isContentEditable || event.button !== 0 || event.defaultPrevented) return;
+            // Only the bare layout surfaces delegate focus. Text selection and controls own their clicks.
+            const target = event.target;
+            if (target !== event.currentTarget && !(target instanceof HTMLElement &&
+              target.matches(".composer-toolbar, .composer-left-tools, .composer-actions"))) return;
+            event.preventDefault();
+            const end = editorText.length;
+            selectPromptEditor(editor, { start: end, end });
+          }}
           onDragOver={(e) => {
             if (disabled) return;
             e.preventDefault();
@@ -1492,6 +1508,11 @@ function SessionComposer({
             aria-controls={filteredCommands.length ? commandsId : undefined}
             aria-activedescendant={filteredCommands[selectedCmdIdx] ? `${commandsId}-${selectedCmdIdx}` : undefined}
             data-placeholder={!draft.body && !composition.current ? placeholder : undefined}
+            onClick={event => {
+              if (event.target !== event.currentTarget || event.button !== 0 || event.defaultPrevented ||
+                  !event.currentTarget.isContentEditable || composition.current) return;
+              recoverPromptCaret(event.currentTarget, event.clientX, event.clientY);
+            }}
             onCompositionStart={() => {
               composition.current = snapshot();
               setCursorPos(null);
@@ -1714,7 +1735,7 @@ function SessionComposer({
                     open={permMenuOpen}
                     anchorRef={permWrapRef}
                     panelRef={permPopoverRef}
-                    onClose={closePermissionMenu}
+                    onClose={() => setOpenPermMenuKey(undefined)}
                     preferredSide="up"
                     align="start"
                     className="perm-popover"
@@ -1831,7 +1852,7 @@ function SessionComposer({
                       open={permMenuOpen}
                       anchorRef={permWrapRef}
                       panelRef={permPopoverRef}
-                      onClose={closePermissionMenu}
+                      onClose={() => setOpenPermMenuKey(undefined)}
                       preferredSide="up"
                       align="start"
                       className="perm-popover"

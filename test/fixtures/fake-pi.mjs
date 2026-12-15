@@ -1043,6 +1043,24 @@ async function handleCommand(cmd) {
     }
     case "prompt": {
       const msg = String(cmd.message || "");
+      if (msg.includes("[COMPACT_BEFORE_ACK]")) {
+        isCompacting = true;
+        const controller = new AbortController();
+        activeAbort = controller;
+        out({ type: "compaction_start", reason: "threshold" });
+        const deadline = Date.now() + 15_000;
+        while (!controller.signal.aborted && fs.existsSync(path.join(agentDir, ".fake-hold-compaction")) && Date.now() < deadline) await delay(20);
+        activeAbort = null;
+        isCompacting = false;
+        const aborted = controller.signal.aborted;
+        out({ type: "compaction_end", reason: "threshold", aborted, willRetry: false });
+        if (aborted) {
+          ok({ disposition: "started" });
+          out({ type: "agent_settled", aborted: true });
+          return;
+        }
+      }
+      if (msg.includes("[NO_PROMPT_ACK]")) return;
       if (msg.includes("[REJECT_PROMPT]")) return fail("fixture rejected the prompt");
       if (msg === "/fast" || msg.startsWith("/fast ")) {
         fastMode = !fastMode;

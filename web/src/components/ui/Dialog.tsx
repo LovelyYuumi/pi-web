@@ -66,8 +66,8 @@ export function Dialog({
       onCloseRef.current();
       const prev = triggerRef.current;
       triggerRef.current = null;
-      if (prev && prev.isConnected) {
-        requestAnimationFrame(() => prev.focus({ preventScroll: true }));
+      if (prev?.isConnected && document.activeElement === document.body) {
+        prev.focus({ preventScroll: true });
       }
     };
     dialog.addEventListener("close", handleClose);

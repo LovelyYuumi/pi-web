@@ -134,13 +134,16 @@ try {
     const panel=page.locator(".header-summary-card:visible");
     await panel.locator(".overview-check[data-result=failed]").waitFor();
     await page.evaluate(()=>document.fonts.ready);
-    await panel.locator(".overview-agent [data-status=error]").first().waitFor();
+    await panel.locator(".shared-write-notice").waitFor();
+    assert.equal((await panel.innerText()).split("src/search.ts").length - 1, 1);
+    assert.equal(await page.locator('[data-turn-id="r3"] .shared-write-notice').count(),1);
     assert.equal(await panel.locator(".overview-artifact .num").innerText(),"#3");
     await shot("overview");
     assert.equal(await panel.locator(".overview-agent").count(),2);
     assert.equal(await panel.locator(".header-summary-file").count(),2);
     await panel.locator(".overview-filters:visible button").last().click();
     assert.equal(await panel.locator(".header-summary-file").count(),1);
+    await panel.getByText("本轮差异",{exact:true}).waitFor();
     assert.equal(await page.locator(".task-check").count(),0);
     await panel.locator(".overview-check").click();
     await page.locator('[data-turn-id="r3"] .task-result details[open]').waitFor();
@@ -198,6 +201,13 @@ try {
       assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1), "Overview clipped at "+width);
       assert.ok(await card.locator(".task-result").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Checks clipped at "+width);
       if (width===390 || width===1366) await shot("overview-"+width);
+      if (width === 390) {
+        await page.locator(".feed-scroll").evaluate(el=>{el.scrollTop=0;});
+        await page.locator(".scroll-latest-btn").waitFor();
+        assert.ok(await page.locator(".scroll-latest-btn").evaluate(el =>
+          el.getBoundingClientRect().bottom <= document.querySelector(".feed-scroll").getBoundingClientRect().top + 1
+        ), "Compact navigation must not cover the conversation");
+      }
     }
     await panel.locator(".overview-local summary").click();
     const local=panel.locator(".overview-local");
@@ -289,6 +299,13 @@ try {
     await comparison.locator("summary").click();
     await comparison.getByText("80.0%",{exact:true}).waitFor();
     await comparison.getByText("10.0%",{exact:true}).waitFor();
+    await comparison.getByText("样本较少，仅供参考").first().waitFor();
+    const hourly = page.locator(".usage-hourly-bars");
+    await hourly.press("Home");
+    assert.equal(await hourly.getAttribute("aria-valuenow"),"1");
+    await hourly.press("End");
+    assert.equal(await hourly.getAttribute("aria-valuenow"),"24");
+    await comparison.scrollIntoViewIfNeeded();
     await shot("cache");
     await page.setViewportSize({width:390,height:720});
     await comparison.scrollIntoViewIfNeeded();

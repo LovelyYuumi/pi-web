@@ -88,12 +88,14 @@ try {
     await page.locator('[data-turn-id="history-500"]:not([data-deferred-turn])').waitFor();
     assert.ok((await page.locator('[data-turn-id="history-500"]').innerText()).includes("History 500"));
     if (!busy && trial===0) {
-      for (const changed of [false,true]) {
-        if (changed) {
-          const previous = original();
-          const next = turns.map((turn,i) => i===999 ? {...turn,assistantText:"Reconnected answer"} : turn);
-          runtime.getSnapshot=()=>({...previous,turns:next,seq:previous.seq+1,
-            historyVersion:"changed."+(previous.seq+1)});
+      const previous = original();
+      for (const [revision, change] of ["none","tail","earlier","branch"].entries()) {
+        if (revision) {
+          const next = turns.map((turn,i) => i===999 ? {...turn,assistantText:"Answer "+change}
+            : i===500 && revision>=2 ? {...turn,assistantText:"Edited earlier"} : turn);
+          runtime.getSnapshot=()=>({...previous,turns:next,seq:previous.seq+revision,
+            activeLeafId:change==="branch" ? "different" : previous.activeLeafId,
+            historyVersion:"changed."+(previous.seq+revision)});
         }
         await page.evaluate(()=>{
           performance.clearResourceTimings();
@@ -104,17 +106,18 @@ try {
         await page.waitForFunction(()=>window.historySocket!==window.oldSocket && window.historyFrames.length &&
           (window.historyFrames.some(n=>n>50000000) ||
             performance.getEntriesByType("resource").filter(r=>r.name.endsWith("/snapshot")).length>=2));
-        if (changed) await page.locator('[data-turn-id="history-999"]').getByText("Reconnected answer").first().waitFor();
+        if (revision) await page.locator('[data-turn-id="history-999"]').getByText("Answer "+change).first().waitFor();
+        if (revision>=2) await page.locator('[data-turn-id="history-500"]').getByText("Edited earlier").first().waitFor();
         const metrics=await page.evaluate(()=>({
           http:performance.getEntriesByType("resource").filter(r=>r.name.endsWith("/snapshot")).map(r=>r.decodedBodySize),
           largestFrame:Math.max(...window.historyFrames)
         }));
-        console.log(JSON.stringify({reconnect:true,changed,...metrics}));
+        console.log(JSON.stringify({reconnect:true,change,...metrics}));
         if (!process.argv[2]) {
           assert.ok(metrics.largestFrame<100000);
           assert.ok(metrics.http.every(n=>n>0));
-          assert.equal(metrics.http.filter(n=>n>50000000).length,changed?1:0);
-          if (!changed) assert.ok(metrics.http.reduce((a,b)=>a+b,0)<100000);
+          assert.equal(metrics.http.filter(n=>n>50000000).length,revision>=2?1:0);
+          if (revision<2) assert.ok(metrics.http.reduce((a,b)=>a+b,0)<100000);
         }
         assert.equal((await editor.innerText()).trim(),"draft");
         assert.equal(await page.locator("[data-turn-id]").count(),1000);

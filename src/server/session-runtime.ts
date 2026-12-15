@@ -1769,6 +1769,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     const finished = res.updatedTurn;
     if (type === "agent_settled" && finished) {
+      this.subagents.endTurn(this.sessionKey, finished.id);
       this.trackTurnFileFinalize(finished.id, finished.userMessage.timestamp, finalizedCutoff, !event.aborted);
     }
     if (

@@ -901,3 +901,17 @@
     display: none;
   }
 }
+
+.usage-panel [role="slider"]:focus-visible,
+.usage-provider-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+button.usage-provider-row {
+  font-family: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+button.usage-provider-row:not(:hover):not(.is-active) { background: transparent; }
+.usage-hour-col.is-selected .usage-hour-bar { background: var(--accent); }

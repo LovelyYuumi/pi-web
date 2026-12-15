@@ -597,7 +597,7 @@ export interface SubagentRunSummary {
   currentTool?: string;
   lastTool?: string;
   lastToolTarget?: string;
-  /** First sanitized hint for an edit/write path shared by multiple tasks in this batch. */
+  /** First sanitized hint for an edit/write path shared by multiple tasks in this parent turn. */
   sharedWriteTarget?: string;
   taskNumber?: number;
   dependsOn?: number[];

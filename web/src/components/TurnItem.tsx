@@ -17,6 +17,7 @@ import { turnSequence } from "../lib/turn-sequence";
 import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
+import { captureHistoricalTurn } from "../lib/session-workbench-state";
 import { SubagentRuns } from "./SubagentRuns";
 import { downloadMarkdownFile, generatedImageUrl, runMagpieActionApi, saveSessionExport, workspaceImageUrl } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
@@ -898,6 +899,8 @@ export const TurnItem = memo(function TurnItem({
         <div class="turn-assistant-wrap">
           <SubagentRuns
             runs={turn.subagentRuns}
+            onReview={settled && onReviewTurn && turn.userEntryId && turn.fileChanges?.some(f => !f.reverted)
+              ? () => onReviewTurn(captureHistoricalTurn(turn)) : undefined}
             cancellingId={cancellingSubagentId}
             onInspect={(runId) => {
               const found = turn.subagentRuns?.find((r) => r.runId === runId);

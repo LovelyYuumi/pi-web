@@ -162,7 +162,47 @@ try {
         return top >= feed.top-30 && top < feed.bottom;
       },mid);
       assert.equal((await editor.innerText()).trim(),"x".repeat(100));
+      await editor.focus();
+      const deferred = page.locator("[data-deferred-turn]");
+      const beforeFind = await deferred.count();
+      await page.keyboard.press("Control+f");
+      const find = page.getByRole("search").locator("input");
+      await find.waitFor();
+      assert.ok(await deferred.count() > 0, "Opening search must not render the entire transcript");
+      await find.fill("review 1");
+      await page.locator(".conversation-find [role=status]").filter({hasText:/1\/\d+/}).waitFor();
+      await find.press("Enter");
+      await page.locator(".conversation-find [role=status]").filter({hasText:/2\/\d+/}).waitFor();
+      await find.press("Shift+Enter");
+      await page.locator(".conversation-find [role=status]").filter({hasText:/1\/\d+/}).waitFor();
+      const status = page.locator(".conversation-find [role=status]");
+      const total = Number((await status.innerText()).split("/")[1]);
+      assert.ok(total > 2);
+      await page.getByRole("button", {name:"上一个匹配轮次"}).press("Enter");
+      assert.equal(await status.innerText(), total + "/" + total, "Enter activates the focused Previous button");
+      await page.getByRole("button", {name:"下一个匹配轮次"}).press("Enter");
+      assert.equal(await status.innerText(), "1/" + total);
+      await find.fill("a[missing](");
+      await page.locator(".conversation-find [role=status]").filter({hasText:/^0$/}).waitFor();
+      await find.fill("REPLAY_DONE");
+      await page.locator(".conversation-find small").filter({hasText:"REPLAY_DONE"}).waitFor();
+      await find.fill("review 2");
+      await page.locator(".conversation-find small").filter({hasText:"Review 2"}).waitFor();
+      await page.waitForFunction(()=>CSS.highlights?.has("pi-chat-match"));
+      if (process.env.PI_STUDIO_TEST_SHOTS && count === 500) {
+        await page.screenshot({path:join(process.env.PI_STUDIO_TEST_SHOTS,"conversation-find.png")});
+      }
+      if (count === 500) await page.getByRole("button",{name:"关闭查找"}).press("Enter");
+      else await find.press("Escape");
+      await find.waitFor({state:"hidden"});
+      assert.ok(await editor.evaluate(el=>document.activeElement===el));
+      const afterFind = await deferred.count();
+      console.log(JSON.stringify({turns:count,beforeFind,afterFind}));
+      assert.ok(afterFind > 0 && beforeFind - afterFind < 60, "Finding a few turns must not expand distant history");
+      assert.equal((await editor.innerText()).trim(),"x".repeat(100));
       if (!stress) {
+        await page.keyboard.press("Control+f");
+        await find.waitFor();
         await page.keyboard.press("Control+f");
         await page.locator("[data-deferred-turn]").first().waitFor({state:"detached"});
       }

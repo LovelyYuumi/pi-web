@@ -718,3 +718,57 @@
 .tf-head {
   background: var(--rail);
 }
+
+.conversation-find {
+  width: min(calc(100% - 24px), 26rem);
+  align-self: flex-end;
+  flex: none;
+  margin: 6px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 6px 10px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.conversation-find-row { display: flex; align-items: center; gap: 6px; }
+.conversation-find-row input {
+  min-width: 0; flex: 1; background: transparent; border: none;
+  color: var(--ink); font: inherit; font-size: var(--text-sm);
+}
+.conversation-find input:focus-visible { outline: none; }
+.conversation-find:focus-within { border-color: var(--accent); box-shadow: var(--elev-1); }
+.conversation-find button {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink);
+}
+.conversation-find button:enabled:hover { background: var(--hover-tint); cursor: pointer; }
+.conversation-find button:disabled { opacity: .45; }
+.conversation-find small {
+  display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font: inherit; color: var(--ink-2);
+}
+.shared-write-notice {
+  display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center;
+  justify-content: space-between; padding: 5px 6px; color: var(--danger);
+  font-size: var(--text-xs); overflow-wrap: anywhere;
+}
+.shared-write-notice svg { vertical-align: middle; }
+.overview-file-action { color: var(--ink-2); font-size: var(--text-xs); flex: none; }
+::highlight(pi-chat-match) { background-color: var(--accent); color: var(--canvas); }
+.feed-navigation { display: contents; }
+@container feed-stage (width < 720px) {
+  .has-conv-rail .feed-navigation {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .has-conv-rail .scroll-latest-btn {
+    position: static;
+    transform: none;
+    margin-inline-end: var(--space-3);
+    box-shadow: none;
+  }
+}

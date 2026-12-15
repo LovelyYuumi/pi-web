@@ -1,12 +1,14 @@
 import { memo } from "preact/compat";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useId, useMemo, useState } from "preact/hooks";
 import type {
   QuotaHistoryPayload,
   QuotaHistoryProviderSeries,
   QuotaHistorySample,
   QuotaHistoryWindowSeries
 } from "@shared/types";
-import { fetchQuotaHistory, QUOTA_REQUEST_TIMEOUT_MS } from "../../lib/api";
+import { chartCursor } from "./usage-chart";
+import { useUsageQuery } from "./use-usage-query";
+import { fetchQuotaHistory } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 import { BarChartIcon, ChevronDownIcon, RefreshIcon } from "../Icons";
 import { Select } from "../Select";
@@ -147,10 +149,12 @@ const StepAreaChart = memo(function StepAreaChart({
           class="qburn-chart-svg"
           viewBox={`0 0 ${W} ${H}`}
           preserveAspectRatio="none"
-          role="img"
+          {...chartCursor(points.length, hoverIdx, setHoverIdx, activePoint
+            ? formatSampleTime(activePoint.ts) + " · " + uiText("剩余 {0}%", activePoint.remainingPercent.toFixed(1))
+            : undefined)}
           aria-label={uiText("剩余额度走势图")}
           onMouseMove={handleMouseMove}
-          onMouseLeave={() => setHoverIdx(null)}
+          onClick={handleMouseMove}
         >
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -420,50 +424,19 @@ interface QuotaBurnViewProps {
   active?: boolean;
 }
 
+async function readHistory(days: 7 | 30, refresh: boolean, signal: AbortSignal): Promise<QuotaHistoryPayload> {
+  const payload = await fetchQuotaHistory(days, refresh, signal);
+  if (payload?.days !== days || !Array.isArray(payload.providers)) {
+    throw new Error(uiText("读取订阅额度消耗历史失败"));
+  }
+  return payload;
+}
+
 export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
   const [days, setDays] = useState<7 | 30>(7);
-  const [result, setResult] = useState<QuotaHistoryPayload | null>(null);
-  const data = result?.days === days ? result : null;
-  const pending = useRef<AbortController | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const load = useCallback(async (targetDays: 7 | 30, refresh = false) => {
-    pending.current?.abort();
-    const ctrl = new AbortController();
-    pending.current = ctrl;
-    const timer = window.setTimeout(() => ctrl.abort(), QUOTA_REQUEST_TIMEOUT_MS);
-    setLoading(true);
-    setError("");
-    try {
-      const payload = await fetchQuotaHistory(targetDays, refresh, ctrl.signal);
-      if (pending.current !== ctrl) return;
-      if (ctrl.signal.aborted || payload?.days !== targetDays || !Array.isArray(payload.providers)) {
-        throw new Error(uiText("读取订阅额度消耗历史失败"));
-      }
-      setResult(payload);
-    } catch (err) {
-      if (pending.current === ctrl) {
-        setError(!ctrl.signal.aborted && err instanceof Error ? err.message : uiText("读取订阅额度消耗历史失败"));
-      }
-    } finally {
-      window.clearTimeout(timer);
-      if (pending.current === ctrl) {
-        pending.current = null;
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!active) return;
-    void load(days);
-    return () => {
-      pending.current?.abort();
-      pending.current = null;
-    };
-  }, [active, days, load]);
-
+  const { data, loading, error, refresh } = useUsageQuery(
+    active, days, readHistory, uiText("读取订阅额度消耗历史失败")
+  );
   const providers = data?.providers ?? [];
 
   return (
@@ -488,7 +461,7 @@ export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
           type="button"
           class="btn-secondary"
           disabled={loading}
-          onClick={() => void load(days, true)}
+          onClick={refresh}
         >
           <RefreshIcon size={13} class={loading ? "spin-icon" : ""} />
           <span>{loading ? uiText("采样中…") : uiText("立即刷新")}</span>
@@ -498,7 +471,7 @@ export function QuotaBurnView({ active = true }: QuotaBurnViewProps) {
       {error ? (
         <div class="cfg-banner is-danger" role="alert">
           <span>{error}</span>
-          <button type="button" class="btn-secondary" onClick={() => void load(days, true)}>
+          <button type="button" class="btn-secondary" onClick={refresh}>
             {uiText("重试")}
           </button>
         </div>

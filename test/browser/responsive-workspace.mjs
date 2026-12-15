@@ -170,6 +170,63 @@ try {
     assert.equal(retries, 3);
   });
 
+  await scenario("usage-response-order", async page => {
+    await page.clock.install();
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let mode = "normal";
+    await page.route("**/api/usage/analytics?*", async route => {
+      const range = new URL(route.request().url()).searchParams.get("range");
+      const calls = range === "7d" ? 7 : 30;
+      if (mode === "hold" && calls === 7) await pending;
+      if (mode === "broken") return route.fulfill({contentType:"application/json",body:"{"});
+      if (mode === "stall") return;
+      const totals = {calls,inputTokens:40*calls,cacheReadTokens:60*calls,outputTokens:10*calls,totalTokens:110*calls};
+      await route.fulfill({json:{
+        range, granularity:"day", generatedAt:Date.now(),
+        summary:{...totals,cacheWriteTokens:0,sessions:1,cacheHitRate:60,totalCost:calls/10,timedCalls:0,unmeteredCalls:0},
+        timeline:["First","Last"].map(label=>({...totals,label,key:label})),
+        hourly:[], byModel:[], byProvider:[]
+      }});
+    });
+    await page.goto(new URL("/settings/usage",page.url()).href);
+    const refresh = page.locator(".usage-toolbar .btn-secondary");
+    const calls = page.locator(".usage-kpi-value").nth(2);
+    const error = page.locator(".usage-panel [role=alert]");
+    await calls.filter({hasText:/^7$/}).waitFor();
+    mode = "hold";
+    const manual = page.waitForRequest("**/api/usage/analytics?range=7d");
+    await refresh.click();
+    await manual;
+    await page.getByRole("tab",{name:"近 30 天"}).click();
+    await calls.filter({hasText:/^30$/}).waitFor();
+    release();
+    const chart = page.locator(".usage-svg[role=slider]");
+    await chart.focus();
+    await chart.press("Home");
+    await page.locator(".usage-hover-readout").filter({hasText:"First"}).waitFor();
+    await chart.press("ArrowRight");
+    await page.locator(".usage-hover-readout").filter({hasText:"Last"}).waitFor();
+    assert.equal(await calls.innerText(),"30");
+    mode = "broken";
+    await refresh.click();
+    await error.waitFor();
+    assert.equal(await calls.innerText(),"30");
+    await page.getByRole("tab",{name:"近 7 天"}).click();
+    await error.waitFor();
+    await calls.waitFor({state:"detached"});
+    mode = "stall";
+    const retry = page.waitForRequest("**/api/usage/analytics?range=7d");
+    await error.getByRole("button").click();
+    await retry;
+    await page.clock.runFor(31000);
+    await error.waitFor();
+    assert.ok(await refresh.isEnabled());
+    mode = "normal";
+    await error.getByRole("button").click();
+    await calls.filter({hasText:/^7$/}).waitFor();
+  });
+
   await scenario("quota-history-range", async page => {
     await page.clock.install();
     let release;

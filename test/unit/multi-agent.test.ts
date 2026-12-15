@@ -218,6 +218,57 @@ describe("Multi-agent prompts, protocol, SubagentManager & TurnAggregator", () =
     expect(batch.runs.map(r => r.summary.sharedWriteTarget)).toEqual(["src/a.ts",undefined,"src/a.ts",undefined,undefined]);
   });
 
+  it("shares safe write hints across batches of one turn, without mixing sessions, turns or reads", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(),"piw-turn-writers-"));
+    cleanups.push(() => fs.rmSync(cwd,{recursive:true,force:true}));
+    class Writer extends FakeSubagentRpc {
+      async sendCommand(cmd: any) {
+        if (cmd.type === "prompt") {
+          const [toolName, filePath] = cmd.message.split(" ");
+          this.emit("event", {type:"tool_execution_start",toolName,args:{filePath}});
+        }
+        return super.sendCommand(cmd);
+      }
+    }
+    const mgr = new SubagentManager({rpcFactory:opts => new Writer(opts) as any});
+    const run = (task:string,turnId = "t",sessionKey = "s") => mgr.dispatchBatch({
+      sessionKey,turnId,cwd,agentDir:cwd,piBin:"fake",tasks:[{role:"coder",task}]
+    }).then(batch=>batch.runs[0]!.summary);
+    const [a,b] = await Promise.all([run("edit one/src/a.ts"),run("write one/src/./a.ts")]);
+    expect([a.sharedWriteTarget,b.sharedWriteTarget]).toEqual(["src/a.ts","src/a.ts"]);
+    expect((await run("edit two/src/a.ts")).sharedWriteTarget).toBeUndefined();
+    expect((await run("read one/src/a.ts")).sharedWriteTarget).toBeUndefined();
+    expect((await run("edit one/src/a.ts","t","other")).sharedWriteTarget).toBeUndefined();
+    expect((await run("edit one/src/a.ts")).sharedWriteTarget).toBe("src/a.ts");
+    mgr.endTurn("s","t");
+    expect((await run("edit one/src/a.ts")).sharedWriteTarget).toBeUndefined();
+    expect((await run("edit one/src/a.ts","next")).sharedWriteTarget).toBeUndefined();
+    await mgr.cancelSessionRuns("s");
+    expect((await run("edit one/src/a.ts","next")).sharedWriteTarget).toBeUndefined();
+    await mgr.shutdownAll();
+  });
+
+  it("trims finished runs after a burst while retaining active and queued runs for cancellation",async ()=>{
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(),"piw-burst-"));
+    cleanups.push(() => fs.rmSync(cwd,{recursive:true,force:true}));
+    const mgr = new SubagentManager({rpcFactory:opts => new FakeSubagentRpc(opts) as any});
+    const start = () => Array.from({length:7},()=>mgr.dispatchBatch({
+      sessionKey:"burst",turnId:"one",cwd,agentDir:cwd,piBin:"fake",
+      tasks:Array.from({length:8},(_,i)=>({role:"coder",task:"job-"+i}))
+    }));
+    const batches = start();
+    expect(mgr.listSessionRuns("burst")).toHaveLength(56);
+    const runs = (await Promise.all(batches)).flatMap(batch=>batch.runs);
+    expect(runs.every(r=>r.summary.status==="completed")).toBe(true);
+    expect(mgr.listSessionRuns("burst")).toHaveLength(40);
+    const cancel = start();
+    await mgr.cancelSessionRuns("burst");
+    const stopped = (await Promise.all(cancel)).flatMap(batch=>batch.runs);
+    expect(stopped.every(r=>r.summary.status==="cancelled")).toBe(true);
+    expect(mgr.listSessionRuns("burst")).toHaveLength(40);
+    await mgr.shutdownAll();
+  });
+
   it("caps parallel subagents at 4, sets non-recursive env, passes role flags, and supports cancellation", async () => {
     FakeSubagentRpc.instances = [];
     FakeSubagentRpc.activeCount = 0;

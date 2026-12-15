@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type {
   UsageAnalyticsPayload,
   UsageAnalyticsRange,
   UsageModelBreakdown,
   UsageProviderBreakdown
 } from "@shared/types";
+import { chartCursor } from "./usage-chart";
+import { useUsageQuery } from "./use-usage-query";
 import { fetchUsageAnalytics } from "../../lib/api";
 import { uiText } from "../../lib/i18n";
 import { BarChartIcon, RefreshIcon } from "../Icons";
@@ -66,6 +68,7 @@ function FollowUpComparison({groups}: {groups: NonNullable<UsageAnalyticsPayload
             {rate !== undefined && <b>{rate.toFixed(1)}%</b>}
           </div>
           {rate === undefined ? <span>{uiText("所选时间内暂无可比较的记录")}</span> : <>
+            {group.calls < 5 && <small>{uiText("样本较少，仅供参考")}</small>}
             <div class="usage-follow-track" aria-hidden="true"><div style={{width:rate+"%"}} /></div>
             <span>{uiText("{0} 次调用 · 读取缓存 {1} / 总输入 {2}",group.calls,
               formatCompactTokens(group.cacheReadTokens),formatCompactTokens(group.inputTokens))}</span>
@@ -81,12 +84,21 @@ function FollowUpComparison({groups}: {groups: NonNullable<UsageAnalyticsPayload
   </details>;
 }
 
+async function readUsage(range: UsageAnalyticsRange, _refresh: boolean, signal: AbortSignal): Promise<UsageAnalyticsPayload> {
+  const payload = await fetchUsageAnalytics(range, signal);
+  if (payload?.range !== range || !Number.isFinite(payload.summary?.calls) ||
+      ![payload.timeline, payload.hourly, payload.byProvider, payload.byModel].every(Array.isArray)) {
+    throw new Error(uiText("读取用量统计失败"));
+  }
+  return payload;
+}
+
 export function UsagePanel({ active = true }: UsagePanelProps) {
   const [subView, setSubView] = useState<"tokens" | "quotas">("tokens");
   const [range, setRange] = useState<UsageAnalyticsRange>("7d");
-  const [data, setData] = useState<UsageAnalyticsPayload | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const { data, loading, error, refresh } = useUsageQuery(
+    active && subView === "tokens", range, readUsage, uiText("读取用量统计失败")
+  );
   const [trendMetric, setTrendMetric] = useState<"tokens" | "calls">("tokens");
   const [hoveredBucketIdx, setHoveredBucketIdx] = useState<number | null>(null);
   const [hoveredProviderIdx, setHoveredProviderIdx] = useState<number | null>(null);
@@ -94,30 +106,11 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
   const [modelSort, setModelSort] = useState<"tokens" | "calls" | "tps">("tokens");
   const [showAllModels, setShowAllModels] = useState(false);
 
-  const load = useCallback(async (targetRange: UsageAnalyticsRange, signal?: AbortSignal) => {
-    setLoading(true);
-    setError("");
-    try {
-      const payload = await fetchUsageAnalytics(targetRange, signal);
-      if (signal?.aborted) return;
-      setData(payload);
-      setHoveredBucketIdx(null);
-      setHoveredProviderIdx(null);
-    } catch (err) {
-      if (!signal?.aborted) {
-        setError(err instanceof Error ? err.message : uiText("读取用量统计失败"));
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (!active || subView !== "tokens") return;
-    const ctrl = new AbortController();
-    void load(range, ctrl.signal);
-    return () => ctrl.abort();
-  }, [active, subView, range, load]);
+    setHoveredBucketIdx(null);
+    setHoveredProviderIdx(null);
+    setHoveredHour(null);
+  }, [data]);
 
   const donutSlices = useMemo(() => {
     if (!data || data.byProvider.length === 0) return [];
@@ -212,6 +205,12 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
   const xTickStep = timeline.length <= 8 ? 1 : timeline.length <= 16 ? 2 : Math.ceil(timeline.length / 7);
   const activeBucket = hoveredBucketIdx !== null ? timeline[hoveredBucketIdx] : undefined;
 
+  const bucketDetail = activeBucket && (trendMetric === "tokens"
+    ? uiText("{0} · 总计 {1}（输出 {2} / 输入 {3} / 缓存 {4}）", activeBucket.label,
+        formatCompactTokens(activeBucket.totalTokens), formatCompactTokens(activeBucket.outputTokens),
+        formatCompactTokens(activeBucket.inputTokens), formatCompactTokens(activeBucket.cacheReadTokens))
+    : uiText("{0} · {1} 次调用", activeBucket.label, activeBucket.calls));
+
   // Donut SVG geometry
   const donutRadius = 56;
   const donutCircumference = 2 * Math.PI * donutRadius;
@@ -253,7 +252,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
           {error ? (
             <div class="cfg-banner is-danger" role="alert">
               <span>{error}</span>
-              <button type="button" class="btn-secondary" onClick={() => void load(range)}>
+              <button type="button" class="btn-secondary" onClick={refresh}>
                 {uiText("重试")}
               </button>
             </div>
@@ -279,14 +278,14 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
               type="button"
               class="btn-secondary"
               disabled={loading}
-              onClick={() => void load(range)}
+              onClick={refresh}
             >
               <RefreshIcon size={13} />
               <span>{loading ? uiText("统计中…") : uiText("刷新统计")}</span>
             </button>
           </div>
 
-      {!data && loading ? (
+      {!data && error ? null : !data ? (
         <div class="usage-empty" role="status">
           <p class="usage-empty-title">{uiText("正在整理本机用量记录…")}</p>
         </div>
@@ -422,18 +421,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                 )}
 
                 <span class="usage-hover-readout">
-                  {activeBucket
-                    ? trendMetric === "tokens"
-                      ? uiText(
-                          "{0} · 总计 {1}（输出 {2} / 输入 {3} / 缓存 {4}）",
-                          activeBucket.label,
-                          formatCompactTokens(activeBucket.totalTokens),
-                          formatCompactTokens(activeBucket.outputTokens),
-                          formatCompactTokens(activeBucket.inputTokens),
-                          formatCompactTokens(activeBucket.cacheReadTokens)
-                        )
-                      : uiText("{0} · {1} 次调用", activeBucket.label, activeBucket.calls)
-                    : uiText("悬停柱条查看明细")}
+                  {bucketDetail ?? uiText("点按或用方向键查看明细")}
                 </span>
               </div>
 
@@ -441,9 +429,8 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                 <svg
                   class="usage-svg"
                   viewBox={`0 0 ${chartW} ${chartH}`}
-                  role="img"
+                  {...chartCursor(timeline.length, hoveredBucketIdx, setHoveredBucketIdx, bucketDetail)}
                   aria-label={uiText("模型用量趋势柱状图")}
-                  onMouseLeave={() => setHoveredBucketIdx(null)}
                 >
                   {[0, 0.5, 1].map((ratio) => {
                     const y = padT + plotH * (1 - ratio);
@@ -475,6 +462,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                           class="usage-bar-hit"
                           opacity={dimOthers ? 0.35 : 1}
                           onMouseEnter={() => setHoveredBucketIdx(idx)}
+                          onClick={() => setHoveredBucketIdx(idx)}
                         >
                           <rect x={padL + idx * stepW} y={padT} width={stepW} height={plotH} fill="transparent" />
                           {h > 0 ? <rect x={x} y={y} width={barW} height={h} rx={3} fill="var(--accent)" /> : null}
@@ -504,6 +492,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                         class="usage-bar-hit"
                         opacity={dimOthers ? 0.35 : 1}
                         onMouseEnter={() => setHoveredBucketIdx(idx)}
+                        onClick={() => setHoveredBucketIdx(idx)}
                       >
                         <rect x={padL + idx * stepW} y={padT} width={stepW} height={plotH} fill="transparent" />
                         {cacheH > 0 ? (
@@ -578,6 +567,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                           transform="rotate(-90 78 78)"
                           opacity={dim ? 0.35 : 1}
                           style={{ cursor: "pointer", transition: "stroke-width 0.14s ease, opacity 0.14s ease" }}
+                          onClick={() => setHoveredProviderIdx(idx)}
                           onMouseEnter={() => setHoveredProviderIdx(idx)}
                           onMouseLeave={() => setHoveredProviderIdx(null)}
                         />
@@ -596,7 +586,10 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
 
                 <div class="usage-provider-list">
                   {donutSlices.map((slice, idx) => (
-                    <div
+                    <button type="button"
+                      onClick={() => setHoveredProviderIdx(idx)}
+                      onFocus={() => setHoveredProviderIdx(idx)}
+                      onBlur={() => setHoveredProviderIdx(null)}
                       key={slice.id}
                       class={`usage-provider-row${hoveredProviderIdx === idx ? " is-active" : ""}`}
                       onMouseEnter={() => setHoveredProviderIdx(idx)}
@@ -610,7 +603,7 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                         <span class="usage-provider-tokens">{formatCompactTokens(slice.totalTokens)}</span>
                         <span class="usage-provider-share">{slice.sharePercent.toFixed(1)}%</span>
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -639,7 +632,10 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                     : ""}
               </span>
             </div>
-            <div class="usage-hourly-bars" onMouseLeave={() => setHoveredHour(null)}>
+            <div class="usage-hourly-bars" aria-label={uiText("24 小时活跃节奏")}
+              {...chartCursor(data.hourly.length, hoveredHour, setHoveredHour, hoveredHourData
+                ? uiText("{0} · {1} 次调用", hoveredHourData.hour + ":00 · " + formatCompactTokens(hoveredHourData.tokens) + " Tokens", hoveredHourData.calls)
+                : undefined)}>
               {data!.hourly.map((bucket) => {
                 const value = bucket.tokens > 0 ? bucket.tokens : bucket.calls;
                 const heightPct = maxHourVal > 0 && value > 0 ? Math.max(10, Math.round((value / maxHourVal) * 100)) : 5;
@@ -647,7 +643,8 @@ export function UsagePanel({ active = true }: UsagePanelProps) {
                 return (
                   <div
                     key={bucket.hour}
-                    class="usage-hour-col"
+                    class={`usage-hour-col${hoveredHour === bucket.hour ? " is-selected" : ""}`}
+                    onClick={() => setHoveredHour(bucket.hour)}
                     onMouseEnter={() => setHoveredHour(bucket.hour)}
                   >
                     <div

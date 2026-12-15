@@ -4,6 +4,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { uiText, useLanguage } from "../lib/i18n";
 import { captureHistoricalTurn, type HistoricalTurnTarget } from "../lib/session-workbench-state";
 import { ProjectOverview, UsageOverview } from "./SessionInsights";
+import { SharedWriteNotice } from "./SubagentRuns";
 import { LocalReview } from "./LocalReview";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { findTurns, sessionOutputs, type TimelineFilter } from "../lib/session-index";
@@ -204,6 +205,7 @@ function OverviewBody({ overview, sessionChanges, branch, terminalActive, onActi
             class="header-summary-row header-summary-file" title={path} onClick={() => review(file.path)}>
             <FileCodeIcon size={14}/>
             <span class="header-summary-primary"><span>{fileName}</span>{dirPath && <small>{dirPath}</small>}</span>
+            <small class="overview-file-action">{scoped ? uiText("本轮差异") : uiText("会话差异")}</small>
           </button>;
         })}
         {activeCount > previewFiles.length && <button type="button" class="header-summary-row header-summary-link"
@@ -233,10 +235,11 @@ function OverviewBody({ overview, sessionChanges, branch, terminalActive, onActi
       </div>}
       {overview && agents.length > 0 && <div class="header-summary-section">
         <h3>{uiText("本轮子任务")} · {agents.length}</h3>
+        <SharedWriteNotice runs={agents} onReview={canReviewLast
+          ? () => runAction(() => overview.onReview(captureHistoricalTurn(last))) : undefined} />
         {agents.map(run => <button type="button" class="header-summary-row overview-agent" key={run.runId}
           onClick={() => runAction(() => overview.onInspect(run))}>
-          <UsersIcon size={14}/><span class="header-summary-primary"><span>{run.role}</span><small>{run.task}</small>
-            {run.sharedWriteTarget && <small data-status="error">{uiText("写入重叠")} · {run.sharedWriteTarget}</small>}</span>
+          <UsersIcon size={14}/><span class="header-summary-primary"><span>{run.role}</span><small>{run.task}</small></span>
           <small data-status={run.status}>{uiText(({ running:"进行中", queued:"排队中", completed:"已完成", error:"出错", cancelled:"已取消" })[run.status])}</small>
         </button>)}
       </div>}

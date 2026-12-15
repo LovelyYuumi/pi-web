@@ -1,5 +1,5 @@
 import { HistoryDeltaBuffer } from "./session-updates";
-import { DEFER_HISTORY_AT } from "@shared/types";
+import { DEFER_HISTORY_AT, RECENT_TURN_COUNT } from "@shared/types";
 import { uiText, serverText } from "./i18n";
 import type {
   AcpPermissionMode,
@@ -1510,6 +1510,10 @@ export function connectSessionWs(
   let pingTimer: number | undefined;
   let backoffMs = 500;
 
+  // Turn updates replace objects. Keep only weak identity checks so that a
+  // previous branch or a replaced turn can never be spliced into a new one.
+  let prefix: { token: string; count: number; indices: WeakMap<object, number> } | undefined;
+
   const open = () => {
     if (closedByCaller) return;
     handlers.onConnectionChange("connecting");
@@ -1553,14 +1557,27 @@ export function connectSessionWs(
           const known = handlers.currentSnapshot?.();
           const version = reconnectHistory && known?.sessionKey === sessionKey && !known.pendingHistory &&
             known.historyVersion?.endsWith("." + known.seq) ? known.historyVersion : undefined;
-          void apiFetch<{snapshot:SessionSnapshot; reusedTurns?:number}>(
+          const saved = prefix;
+          const base = reconnectHistory && saved && known?.sessionKey === sessionKey && !known.pendingHistory &&
+            known.turns.length === saved.count + RECENT_TURN_COUNT &&
+            known.turns.every((turn, i) => i >= saved.count || saved.indices.get(turn) === i) ? saved : undefined;
+          void apiFetch<{snapshot:SessionSnapshot; reusedTurns?:number; historyPrefix?:string; reusedPrefix?:number}>(
             "/api/sessions/" + encodeURIComponent(sessionKey) + "/snapshot", {
               signal:loading.signal,
-              headers:version ? {"x-pi-web-history-version":version} : undefined
-            }).then(({snapshot,reusedTurns}) => {
+              headers: {
+                ...(version ? {"x-pi-web-history-version":version} : {}),
+                "x-pi-web-history-prefix": base?.token ?? "offer"
+              }
+            }).then(({snapshot,reusedTurns,historyPrefix,reusedPrefix}) => {
             if (loading.signal.aborted || closedByCaller || awaitingSnapshot) return;
             if (snapshot.sessionKey !== sessionKey || snapshot.pendingHistory) return recover();
-            if (reusedTurns !== undefined) {
+            if (reusedPrefix !== undefined) {
+              if (!base || !known || reusedTurns !== undefined || reusedPrefix !== base.count ||
+                  historyPrefix !== base.token || snapshot.turns.length !== RECENT_TURN_COUNT ||
+                  known !== handlers.currentSnapshot?.() || known.sessionId !== snapshot.sessionId ||
+                  known.activeLeafId !== snapshot.activeLeafId || snapshot.seq < known.seq) return recover();
+              snapshot.turns = known.turns.slice(0, reusedPrefix).concat(snapshot.turns);
+            } else if (reusedTurns !== undefined) {
               if (!version || !known || snapshot.historyVersion !== version || snapshot.seq !== known.seq ||
                   known !== handlers.currentSnapshot?.() || known.sessionId !== snapshot.sessionId ||
                   known.activeLeafId !== snapshot.activeLeafId || known.turns.length !== reusedTurns) return recover();
@@ -1568,6 +1585,12 @@ export function connectSessionWs(
             }
             const full = buffer.merge(snapshot,revision ?? 0);
             if (!full) return recover();
+            const count = full.turns.length - RECENT_TURN_COUNT;
+            if (reusedTurns === undefined && reusedPrefix === undefined) {
+              prefix = count > 0 && historyPrefix?.startsWith(count + ".") && /^\d+\.[a-f0-9]{64}$/.test(historyPrefix)
+                ? { token: historyPrefix, count, indices: new WeakMap(full.turns.slice(0, count).map((t,i) => [t,i])) }
+                : undefined;
+            }
             revision = full.seq;
             handlers.onMessage({type:"snapshot",sessionKey,snapshot:full});
           }).catch(recover).finally(() => {

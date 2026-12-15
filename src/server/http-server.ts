@@ -202,9 +202,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown, extraHeade
   res.end(payload);
 }
 
-async function sendHistory(res: ServerResponse, snapshot: SessionSnapshot) {
+async function sendHistory(res: ServerResponse, snapshot: SessionSnapshot, prefix?: string) {
   const {turns,...metadata} = snapshot;
   if (turns.length < DEFER_HISTORY_AT) return sendJson(res,200,{snapshot});
+
+  // Bind the prefix to the session and branch. Hash the exact JSON we already
+  // encode, including tool evidence, edits and reverts, not just the turn IDs.
+  const count = turns.length - RECENT_TURN_COUNT;
+  const hash = prefix && !snapshot.pendingHistory ? crypto.createHash("sha256")
+    .update(JSON.stringify([snapshot.sessionKey, snapshot.sessionId, snapshot.activeLeafId, count])) : null;
+  let historyPrefix: string | undefined;
 
   // Freeze a single revision before yielding. Encoding smaller strings avoids
   // a second snapshot-sized UTF-8 allocation and respects socket backpressure.
@@ -212,18 +219,32 @@ async function sendHistory(res: ServerResponse, snapshot: SessionSnapshot) {
   let chunk = '{"snapshot":' + JSON.stringify(metadata).slice(0,-1) + ',"turns":[';
   for (let i=0;i<turns.length;i++) {
     if (i) chunk += ",";
-    chunk += JSON.stringify(turns[i]);
+    const encoded = JSON.stringify(turns[i]);
+    chunk += encoded;
+    if (hash && i < count) {
+      hash.update(encoded).update("\n");
+      if (i + 1 === count) {
+        historyPrefix = count + "." + hash.digest("hex");
+        if (prefix === historyPrefix) {
+          return sendJson(res, 200, {
+            snapshot: { ...metadata, turns: turns.slice(count) },
+            historyPrefix, reusedPrefix: count
+          });
+        }
+      }
+    }
     if (chunk.length >= 256 * 1024) {
       chunks.push(chunk);
       chunk = "";
     }
   }
+  chunk += historyPrefix ? `]},"historyPrefix":"${historyPrefix}"}` : "]}}";
   if (!chunks.length) {
     jsonHeaders(res,200);
-    res.end(chunk + "]}}");
+    res.end(chunk);
     return;
   }
-  chunks.push(chunk + "]}}");
+  chunks.push(chunk);
   jsonHeaders(res,200);
   // pipeline closes the response on a disconnect, including a tab switch.
   await pipeline(chunks,res).catch(() => res.destroy());
@@ -3016,7 +3037,8 @@ export class PiWebHttpServer {
           // Metadata (dialogs, state, quotas) is always fresh. No server-side per-tab cache.
           sendJson(res, 200, { snapshot: {...snapshot, turns:[]}, reusedTurns:snapshot.turns.length });
         } else {
-          await sendHistory(res,openingSnapshot(req,snapshot));
+          const prefix = req.headers["x-pi-web-history-prefix"];
+          await sendHistory(res, openingSnapshot(req, snapshot), typeof prefix === "string" ? prefix : undefined);
         }
         return;
       }

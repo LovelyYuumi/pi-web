@@ -60,6 +60,7 @@ export interface SubagentDispatchOptions {
 }
 
 interface InternalRunRecord {
+  sessionKey: string;
   detail: SubagentRunDetail;
   depth?: number;
   rpc?: PiRpcProcess;
@@ -364,7 +365,7 @@ interface SessionQueue {
 export class SubagentManager {
   private readonly queues = new Map<string, SessionQueue>();
   private readonly runsBySession = new Map<string, Map<string, InternalRunRecord>>();
-  private readonly sessionOrder = new Map<string, string[]>();
+  private readonly writers = new Map<string, {turnId: string; paths: Map<string, string>}>();
   private readonly rpcFactory: (opts: PiRpcProcessOptions) => PiRpcProcess;
   private readonly idleTimeoutMs: number;
   private readonly hardTimeoutMs: number;
@@ -383,24 +384,32 @@ export class SubagentManager {
       map = new Map();
       this.runsBySession.set(sessionKey, map);
     }
-    let order = this.sessionOrder.get(sessionKey);
-    if (!order) {
-      order = [];
-      this.sessionOrder.set(sessionKey, order);
-    }
     map.set(record.detail.runId, record);
-    order.push(record.detail.runId);
+    this.pruneFinished(sessionKey);
+  }
 
-    // Evict oldest finished runs beyond per-session cap
-    while (order.length > MAX_STORED_RUNS_PER_SESSION) {
-      const oldestId = order[0]!;
-      const oldest = map.get(oldestId);
-      if (oldest && (isActiveRun(oldest) || oldest.stopping)) {
-        break;
-      }
-      order.shift();
-      map.delete(oldestId);
+  private pruneFinished(sessionKey: string) {
+    const runs = this.runsBySession.get(sessionKey);
+    if (!runs || runs.size <= MAX_STORED_RUNS_PER_SESSION) return;
+    // Pending records must remain addressable for cancellation, even in a burst.
+    for (const [id, run] of runs) {
+      if (runs.size <= MAX_STORED_RUNS_PER_SESSION) break;
+      if (!isActiveRun(run) && !run.stopping) runs.delete(id);
     }
+  }
+
+  private turnWriters(sessionKey: string, turnId?: string) {
+    // Without an identified parent, only compare writes within this dispatch.
+    if (!turnId) return new Map<string, string>();
+    const current = this.writers.get(sessionKey);
+    if (current?.turnId === turnId) return current.paths;
+    const paths = new Map<string, string>();
+    this.writers.set(sessionKey, { turnId, paths });
+    return paths;
+  }
+
+  endTurn(sessionKey: string, turnId: string) {
+    if (this.writers.get(sessionKey)?.turnId === turnId) this.writers.delete(sessionKey);
   }
 
   getRunDetail(sessionKey: string, runId: string): SubagentRunDetail | null {
@@ -444,6 +453,7 @@ export class SubagentManager {
     }).finally(() => {
       rec.stopping = undefined;
       rec.rpc = undefined;
+      this.pruneFinished(rec.sessionKey);
       rec.resolveDone?.();
       rec.resolveDone = undefined;
       const onUpdate = rec.onUpdate;
@@ -461,6 +471,7 @@ export class SubagentManager {
   }
 
   async cancelSessionRuns(sessionKey: string): Promise<void> {
+    this.writers.delete(sessionKey);
     const map = this.runsBySession.get(sessionKey);
     if (!map) return;
     const active = Array.from(map.values()).filter((r) => isActiveRun(r) || r.stopping);
@@ -471,7 +482,7 @@ export class SubagentManager {
     const keys = Array.from(this.runsBySession.keys());
     await Promise.allSettled(keys.map((k) => this.cancelSessionRuns(k)));
     this.runsBySession.clear();
-    this.sessionOrder.clear();
+    this.writers.clear();
   }
 
   private releaseSlot(session: string, slots: SessionQueue) {
@@ -539,7 +550,7 @@ export class SubagentManager {
     const tasks = opts.tasks.slice(0, MAX_BATCH_TASKS);
 
     // Compare complete paths in memory. The UI and history receive only the existing sanitized hint.
-    const firstWriter = new Map<string, SubagentRunDetail>();
+    const firstWriter = this.turnWriters(opts.sessionKey, opts.turnId);
     const records: InternalRunRecord[] = tasks.map((taskSpec, index) => {
       const matchedRole = resolveRole(taskSpec.role, activeRoles);
       const runId = crypto.randomUUID().slice(0, 12);
@@ -589,6 +600,7 @@ export class SubagentManager {
       };
 
       const record: InternalRunRecord = {
+        sessionKey: opts.sessionKey,
         detail,
         ...(rejectionReason ? {} : { onUpdate: opts.onUpdate }),
         lastEmittedAt: 0
@@ -769,13 +781,14 @@ export class SubagentManager {
             const targetHint = extractSafeSubagentToolTarget(toolName, event.args, opts.cwd);
             if (targetHint && (toolName === "edit" || toolName === "write")) {
               const args = event.args as {path?: unknown; filePath?: string};
-              const absolute = resolve(opts.cwd, typeof args.path === "string" ? args.path : args.filePath!);
+              const absolute = resolve(opts.cwd, (typeof args.path === "string" ? args.path : args.filePath!).trim());
               const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
-              const previous = firstWriter.get(key);
-              if (!previous) firstWriter.set(key,record.detail);
-              else if (previous !== record.detail) {
+              const firstId = firstWriter.get(key);
+              if (!firstId) firstWriter.set(key, record.detail.runId);
+              else if (firstId !== record.detail.runId) {
                 record.detail.sharedWriteTarget ??= targetHint;
-                if (!previous.sharedWriteTarget) {
+                const previous = this.runsBySession.get(opts.sessionKey)?.get(firstId)?.detail;
+                if (previous && !previous.sharedWriteTarget) {
                   previous.sharedWriteTarget = targetHint;
                   opts.onUpdate?.(toSummary(previous));
                 }

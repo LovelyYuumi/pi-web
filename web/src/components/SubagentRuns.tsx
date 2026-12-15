@@ -8,6 +8,7 @@ interface SubagentRunsProps {
   cancellingId?: string | null;
   onInspect: (runId: string) => void;
   onCancel?: (runId: string) => void;
+  onReview?: () => void;
 }
 
 export interface SubagentBatchGroup {
@@ -88,7 +89,17 @@ export function subagentStatusLabel(status: SubagentRunSummary["status"]): strin
   }
 }
 
-export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: SubagentRunsProps) {
+export function SharedWriteNotice({ runs, onReview }: Pick<SubagentRunsProps, "runs" | "onReview">) {
+  // These are shortened hints, never file identifiers for navigation.
+  const hints = [...new Set(runs.map(run => run.sharedWriteTarget).filter(Boolean))];
+  if (!hints.length) return null;
+  return <div class="shared-write-notice">
+    <span><WarningIcon size={13} /> {uiText("写入重叠")} · {hints.join("、")}</span>
+    {onReview && <button type="button" class="btn-ghost-sm" onClick={onReview}>{uiText("查看本轮差异")}</button>}
+  </div>;
+}
+
+export function SubagentRuns({ runs, cancellingId, onInspect, onCancel, onReview }: SubagentRunsProps) {
   const hasLive = runs.some((r) => r.status === "queued" || r.status === "running");
   const errorCount = runs.filter((r) => r.status === "error").length;
   const skippedCount = runs.filter(r => r.skipped).length;
@@ -155,9 +166,6 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
           {!!run.dependsOn?.length && <div class="subagent-live-line">
             {uiText("前置任务 {0}",run.dependsOn.map(n=>"#"+n).join(" · "))}
           </div>}
-          {run.sharedWriteTarget && <div class="subagent-live-line is-error">
-            {uiText("多个子任务尝试写入 {0}，请核对最终差异。",run.sharedWriteTarget)}
-          </div>}
           {active && run.wrappingUp ? (
             <div class="subagent-live-line is-wrapping">
               {uiText("临近时长上限，正在整理阶段结论…")}
@@ -216,7 +224,7 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
           <span>{uiText("子 Agent 协同")}</span>
         </span>
         <span class="subagent-summary-pills">
-          {runs.some(run => run.sharedWriteTarget) && <span class="subagent-count-pill is-error">{uiText("写入重叠")}</span>}
+          {collapsed && runs.some(run => run.sharedWriteTarget) && <span class="subagent-count-pill is-error">{uiText("写入重叠")}</span>}
           {runningCount > 0 ? (
             <span class="subagent-count-pill is-running">{uiText("运行中 {0}", runningCount)}</span>
           ) : null}
@@ -246,6 +254,7 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel }: Subage
         </span>
       </button>
 
+      {!collapsed && <SharedWriteNotice runs={runs} onReview={onReview} />}
       {!collapsed ? (
         batches.length <= 1 ? (
           <div class={`subagent-grid${runs.length === 1 ? " is-single" : ""}`}>

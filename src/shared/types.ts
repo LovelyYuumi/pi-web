@@ -1704,6 +1704,9 @@ export interface UsageAnalyticsPayload {
 export interface ProviderQuotaEntry {
   providerId: string;
   label: string;
+  /** International Qoder via Magpie. A CLI reading is independent of gateway windows and history. */
+  qoderQuotaMissing?: boolean;
+  qoderCliReference?: { window: ProviderQuotaWindow; stale: boolean; fetchedAt?: number };
   authType?: string;
   category: "live" | "local_only";
   status: "ok" | "unavailable" | "unsupported" | "offline";

@@ -8,7 +8,7 @@
 
 Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
 
-**v0.27.2** fixes false send failures when automatic compaction takes longer than 30 seconds after a model change. You can keep editing your draft or stop the task during compaction. Closing a menu no longer steals focus from the composer. [Release notes](CHANGELOG.md)
+**v0.27.3** can show organization credits from a signed-in local Qoder CLI when Magpie omits quota details for Qoder International Enterprise. The quota panel identifies the source. [Release notes](CHANGELOG.md)
 
 ## Install and open
 

@@ -312,7 +312,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           points: [
             "直走 OpenAI / Responses 协议，精准统计真实 TPS 与上下文占比",
             "自动后台预热 Qoder 插件，缩短首次浏览器授权等待时间",
-            "右上角状态栏直接聚合显示 Magpie 实时额度，同步后立刻可用"
+            "右上角查看 Magpie 额度。国际版缺少企业额度时，可在「连接账号」用同一企业账号登录 Qoder CLI，刷新后查看单独标注的组织资源包。"
           ],
           actionHint: "路径：首次引导第 2 步，或「设置 → 连接账号 → Magpie 本地网关」"
         },
@@ -689,7 +689,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           points: [
             "Calls OpenAI / Responses APIs directly for accurate TPS and real context metering",
             "Pre-warms the Qoder plugin in the background to cut first-time sign-in wait",
-            "Shows live Magpie quota directly in the top-right status pill"
+            "Check Magpie quota at the top right. If Qoder International lacks enterprise credits, sign in to Qoder CLI with the same enterprise account under Connect account and refresh to see separately labeled organization credits."
           ],
           actionHint: "Where: Onboarding Step 2, or Settings → Connect account → Local Magpie Gateway"
         },

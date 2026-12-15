@@ -377,6 +377,7 @@ export interface MagpieNormalizedQuota {
   balanceText?: string;
   plan?: string;
   windows: ProviderQuotaWindow[];
+  qoderQuotaMissing?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -1803,7 +1804,7 @@ function clampPercent(value: unknown): number | undefined {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-function configuredMagpieUpstreamProviders(agentDirOverride?: string): Set<string> | undefined {
+export function configuredMagpieUpstreamProviders(agentDirOverride?: string): Set<string> | undefined {
   const configured = getConfiguredMagpie(agentDirOverride);
   if (!configured.configured || configured.modelIds.length === 0) return undefined;
   const providers = new Set<string>();
@@ -1830,12 +1831,20 @@ export function normalizeMagpieQuotas(
   const balanceParts: string[] = [];
   const planSet = new Set<string>();
   const providerCount = new Map<string, number>();
+  let sawQoder = false;
+  let qoderQuotaMissing = false;
 
   for (const rawItem of rawItems) {
     const item = asRecord(rawItem);
-    if (!item || item.error) continue;
+    if (!item) continue;
     const providerKey = typeof item.provider === "string" && item.provider.trim() ? item.provider.trim() : "gateway";
     if (allowedProviders && allowedProviders.size > 0 && !allowedProviders.has(providerKey.toLowerCase())) {
+      continue;
+    }
+    const isQoder = providerKey.toLowerCase() === "qoder";
+    if (isQoder) sawQoder = true;
+    if (item.error) {
+      if (isQoder) qoderQuotaMissing = true;
       continue;
     }
     const displayName = typeof item.name === "string" && item.name.trim() ? item.name.trim() : providerKey;
@@ -1851,19 +1860,26 @@ export function normalizeMagpieQuotas(
     }
 
     const rawWindows = Array.isArray(item.windows) ? item.windows : [];
+    const start = windows.length;
+    let hasSharedCredits = false;
     for (let i = 0; i < rawWindows.length; i += 1) {
       const win = asRecord(rawWindows[i]);
       if (!win) continue;
       const winName = typeof win.name === "string" && win.name.trim() ? win.name.trim() : `额度 ${i + 1}`;
       const isTextOnly = win.text === true || win.unlimited === true;
-      const remainingPercent = isTextOnly ? undefined : clampPercent(win.remaining);
+      const reportedUsed = clampPercent(win.used);
+      const remainingPercent = isTextOnly ? undefined : clampPercent(win.remaining) ??
+        (isQoder && reportedUsed !== undefined ? 100 - reportedUsed : undefined);
       const usedPercent = isTextOnly
         ? undefined
-        : clampPercent(win.used) ?? (remainingPercent !== undefined ? 100 - remainingPercent : undefined);
+        : reportedUsed ?? (remainingPercent !== undefined ? 100 - remainingPercent : undefined);
       const resetAt = typeof win.resetsAt === "string" && win.resetsAt.trim() ? win.resetsAt.trim() : undefined;
       const display = typeof win.display === "string" && win.display.trim() ? win.display.trim() : undefined;
       const detail = win.unlimited === true ? "无限制" : display;
       if (remainingPercent === undefined && !detail) continue;
+      if (/shared credits|org(?:anization)? resource package|组织资源包|共享额度/i.test(winName)) {
+        hasSharedCredits = true;
+      }
       windows.push({
         id: `magpie-${providerKey}-${seq}-${i}`,
         label: `${groupLabel} · ${winName}`,
@@ -1874,10 +1890,18 @@ export function normalizeMagpieQuotas(
         ...(detail ? { detail } : {})
       });
     }
+    // A failed Enterprise lookup can still return the plan or personal add-ons.
+    if (isQoder) {
+      const enterprise = typeof item.plan === "string" && /enterprise|企业版/i.test(item.plan);
+      const hasBalance = typeof item.balance === "string" && item.balance.trim();
+      if (enterprise ? !hasSharedCredits : windows.length === start && !hasBalance) qoderQuotaMissing = true;
+    }
   }
 
-  if (windows.length === 0 && balanceParts.length === 0) return null;
+  if (!sawQoder && allowedProviders?.has("qoder")) qoderQuotaMissing = true;
+  if (windows.length === 0 && balanceParts.length === 0 && !qoderQuotaMissing) return null;
   return {
+    ...(qoderQuotaMissing ? { qoderQuotaMissing: true } : {}),
     ...(balanceParts.length > 0 ? { balanceText: balanceParts.slice(0, 3).join(" · ") } : {}),
     ...(planSet.size > 0 ? { plan: Array.from(planSet).slice(0, 2).join(" / ") } : {}),
     windows: windows.slice(0, 12)

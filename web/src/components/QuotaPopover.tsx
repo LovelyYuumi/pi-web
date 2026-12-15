@@ -128,6 +128,30 @@ function QuotaWindowItem({ w }: { w: ProviderQuotaWindow }) {
   );
 }
 
+function QoderReference({ entry, separate }: { entry: ProviderQuotaEntry; separate?: boolean }) {
+  if (!entry.qoderQuotaMissing) return null;
+  const reference = entry.qoderCliReference;
+  if (!reference) {
+    return (
+      <div class="quota-local-note">
+        {uiText("暂未读到 Qoder 组织额度。可在「设置 → 连接账号」安装 Qoder CLI，登录对应的企业账号后刷新。")}
+      </div>
+    );
+  }
+  if (separate) {
+    return <div class="quota-local-note">{uiText("组织额度请参阅 Qoder CLI，两个渠道的账号可能不同。")}</div>;
+  }
+  return (
+    <div class="quota-win-list">
+      <div class="quota-local-note">
+        {uiText("来自本机 Qoder CLI，账号可能与 Magpie 不同。")}
+        {reference.stale ? ` ${uiText("缓存")} · ${formatUpdatedAgo(reference.fetchedAt)}` : null}
+      </div>
+      <QuotaWindowItem w={reference.window} />
+    </div>
+  );
+}
+
 function splitQuotaWindows(entry: ProviderQuotaEntry): {
   primary: ProviderQuotaWindow[];
   secondary: ProviderQuotaWindow[];
@@ -349,7 +373,7 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
       (entry.localUsage.weekTokens > 0 || (isMonthlySub && (entry.localUsage.monthTokens ?? 0) > 0))
   );
   const hasCards = Boolean(entry.resetCards && entry.resetCards.count > 0);
-  if (!hasWindows && !entry.balanceText && !hasUsage && !hasCards && !entry.note && !isMonthlySub) return null;
+  if (!hasWindows && !entry.balanceText && !hasUsage && !hasCards && !entry.note && !isMonthlySub && !entry.qoderQuotaMissing) return null;
 
   const { primary, secondary } = splitQuotaWindows(entry);
   const monthTokens = entry.localUsage?.monthTokens ?? entry.localUsage?.weekTokens ?? 0;
@@ -382,6 +406,7 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
         </details>
       ) : null}
 
+      <QoderReference entry={entry} />
       <ResetCardsRow cards={entry.resetCards} />
 
       {isMonthlySub ? (
@@ -400,7 +425,7 @@ export function InlineProviderQuota({ entry }: { entry?: ProviderQuotaEntry }) {
         <LocalUsageBreakdown localUsage={entry.localUsage} mode="week" prefix="本机 Pi 用量：" />
       ) : null}
 
-      {(entry.status !== "ok" || isMonthlySub) && entry.note ? (
+      {(entry.status !== "ok" || isMonthlySub) && entry.note && !entry.qoderQuotaMissing ? (
         <div class="quota-local-note">{serverText(entry.note)}</div>
       ) : null}
     </div>
@@ -583,7 +608,7 @@ export function QuotaPopover({
                       <div key={entry.providerId} class="quota-card">
                         <div class="quota-card-head">
                           <div class="quota-card-title-wrap">
-                            <span class="quota-card-name">{entry.label}</span>
+                            <span class="quota-card-name">{entry.providerId === "qoder-acp" ? "Qoder CLI" : entry.label}</span>
                             {entry.plan ? <span class="mini-tag is-accent">{entry.plan}</span> : null}
                             {entry.stale ? <span class="mini-tag">{uiText("缓存")}</span> : null}
                           </div>
@@ -611,10 +636,11 @@ export function QuotaPopover({
                               </details>
                             ) : null}
                           </div>
-                        ) : entry.status === "unavailable" ? (
+                        ) : entry.status === "unavailable" && !entry.qoderQuotaMissing ? (
                           <div class="quota-local-note">{serverText(entry.note) || uiText("暂无法读取实时额度")}</div>
                         ) : null}
 
+                        <QoderReference entry={entry} separate={quotas!.live.some(q => q.providerId === "qoder-acp")} />
                         <ResetCardsRow cards={entry.resetCards} />
 
                         <LocalUsageBreakdown localUsage={entry.localUsage} mode="week" prefix="本机 Pi：" />

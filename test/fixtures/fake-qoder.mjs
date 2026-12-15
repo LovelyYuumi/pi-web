@@ -19,6 +19,9 @@ if (process.argv[2] === "--sdk") {
       response = {
         usage: {
           userId: "test-account-id",
+          ...(existsSync(`${marker}.enterprise`) ? {
+            orgResourcePackage: { cap: 1000, used: 240, unit: "credits", orgId: "test-private-org" }
+          } : {}),
           userQuota: { total: 0, used: 0, remaining: 0 },
           addOnQuota: { total: 700, used: 0.22, remaining: 699.78, detailUrl: "https://qoder.com/account/usage?accountId=private" },
         }

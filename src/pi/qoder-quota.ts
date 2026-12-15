@@ -46,7 +46,9 @@ export function normalizeQoderQuota(value: unknown): QoderQuota | null {
         (typeof bucket.unit === "string" && !/^credits?$/i.test(bucket.unit))) {
       return [];
     }
-    const total = amount(bucket[totalKey]) ?? amount(bucket.total);
+    const limit = amount(bucket[totalKey]) ?? amount(bucket.total);
+    // A zero organization cap is not evidence of an exhausted shared pool.
+    const total = key === "orgResourcePackage" && limit === 0 ? undefined : limit;
     const used = amount(bucket.used);
     const remaining = amount(bucket.remaining) ??
       (total !== undefined && used !== undefined ? Math.max(0, total - used) : undefined);
@@ -57,7 +59,9 @@ export function normalizeQoderQuota(value: unknown): QoderQuota | null {
   if (!buckets.length) return null;
 
   // A free plan can report 0/0 while the account still has personal Credits.
-  const allocated = buckets.filter(({ total, used, remaining }) => (total ?? 0) > 0 || (used ?? 0) > 0 || (remaining ?? 0) > 0);
+  const allocated = buckets.filter(({ key, total, used, remaining }) =>
+    key === "orgResourcePackage" || (total ?? 0) > 0 || (used ?? 0) > 0 || (remaining ?? 0) > 0
+  );
   const shown = allocated.length ? allocated : buckets.slice(0, 1);
   const onlyRemaining = shown.length === 1 ? shown[0]?.remaining : undefined;
   const windows = shown.map(({ key, label, total, used, remaining }) => {

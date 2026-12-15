@@ -22,6 +22,7 @@ import {
   selectPrimaryQuotaWindow
 } from "../../src/pi/provider-quota.js";
 import type { ProviderAuthManager } from "../../src/pi/provider-auth.js";
+import { normalizeMagpieQuotas } from "../../src/pi/magpie.js";
 import { parseQoderCmdShim } from "../../extensions/qoder/cli.mjs";
 import { normalizeQoderQuota, readQoderQuota } from "../../src/pi/qoder-quota.js";
 
@@ -31,6 +32,113 @@ afterEach(async () => {
   while (tempDirs.length > 0) {
     await fs.promises.rm(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
+});
+
+describe("Magpie Qoder organization quota fallback", () => {
+  const missing = { provider: "qoder", plan: "Enterprise", user: "private@example.test" };
+  const personal = { name: "Add-on credits", remaining: 99 };
+  const org = { cap: 2000, used: 500 };
+  const other = { provider: "codex", windows: [{ name: "Week", remaining: 85 }] };
+
+  function setup(rows: unknown[], direct = false, offline = false) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-org-"));
+    tempDirs.push(dir);
+    const runMagpieQuota = vi.fn(async () => normalizeMagpieQuotas({ data: rows }));
+    const runQoderQuota = vi.fn(async () => normalizeQoderQuota({
+      userId: "another-id", orgId: "another-org", orgResourcePackage: org,
+      addOnQuota: { total: 100, remaining: 95 }
+    }));
+    const ids = direct ? ["magpie", "qoder-acp"] : ["magpie"];
+    const manager = new ProviderQuotaManager({
+      piBin: "pi", stateDir: dir, agentDirOverride: dir, codexHomeOverride: dir, offline,
+      providerAuth: { listProviders: async () => ids.map(id => ({ id, label: id, status: "ready" })) } as unknown as ProviderAuthManager,
+      scanLocalUsage: async () => new Map(), runMagpieQuota, runQoderQuota
+    });
+    return { manager, runMagpieQuota, runQoderQuota };
+  }
+
+  it("keeps CLI organization credits independent from gateway percentages, history and account data", async () => {
+    const { manager, runQoderQuota } = setup([missing, other]);
+    const [result] = await Promise.all([manager.getQuotas([]), manager.getQuotas([], true)]);
+    await manager.getQuotas([]);
+    expect(runQoderQuota).toHaveBeenCalledTimes(1);
+    expect(result.live).toHaveLength(1);
+    expect(result.live[0]).toMatchObject({
+      providerId: "magpie", primaryRemainingPercent: 85, minRemainingPercent: 85,
+      qoderCliReference: { stale: false, window: { id: "qoder-orgResourcePackage", remainingPercent: 75 } }
+    });
+    expect(result.headerBadges?.map(b => b.label)).toEqual(["Qoder CLI", "magpie"]);
+    expect(result.live[0].windows).toHaveLength(1);
+    expect(JSON.stringify(manager.getQuotaHistory())).not.toContain("orgResourcePackage");
+    expect(JSON.stringify(result)).not.toMatch(/private@example|another-id|another-org|addOnQuota/);
+  });
+
+  it("reuses the direct CLI reading, then stops supplementing when gateway shared credits return", async () => {
+    const rows = [{ ...missing, windows: [personal] }];
+    const { manager, runQoderQuota } = setup(rows, true);
+    const first = await manager.getQuotas([], true);
+    expect(first.headerBadges?.map(b => b.remainingPercent)).toEqual([75, 99]);
+    expect(runQoderQuota).toHaveBeenCalledTimes(1);
+    rows[0].windows.push({ name: "Shared credits", remaining: 0 });
+    const second = await manager.getQuotas([], true);
+    expect(second.live.find(e => e.providerId === "magpie")?.qoderCliReference).toBeUndefined();
+    expect(second.lowestRemainingPercent).toBe(0);
+    expect(runQoderQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [{ ...missing, plan: "Free", windows: [personal] }],
+    [{ ...missing, plan: "Teams", windows: [personal] }],
+    [{ ...missing, windows: [{ name: "Shared credits", used: 100 }] }],
+    [{ ...missing, provider: "qoder-cn" }],
+    [other]
+  ])("does not launch a CLI for healthy or unrelated cards %#", async row => {
+    const { manager, runQoderQuota } = setup([row]);
+    await manager.getQuotas([]);
+    expect(runQoderQuota).not.toHaveBeenCalled();
+  });
+
+  it("never queries either channel offline", async () => {
+    const { manager, runQoderQuota, runMagpieQuota } = setup([missing], false, true);
+    await manager.getQuotas([], true);
+    expect(runQoderQuota).not.toHaveBeenCalled();
+    expect(runMagpieQuota).not.toHaveBeenCalled();
+  });
+
+  it("ignores personal CLI balances and suppresses raw provider errors", async () => {
+    const { manager, runQoderQuota } = setup([{ ...missing, error: "private-error" }]);
+    runQoderQuota.mockResolvedValueOnce(normalizeQoderQuota({ userQuota: { total: 100, remaining: 95 } }))
+      .mockRejectedValueOnce(new Error("private-cli-error"));
+    for (let i = 0; i < 2; i++) {
+      const result = await manager.getQuotas([], true);
+      expect(result.live[0]).toMatchObject({ qoderQuotaMissing: true, windows: [] });
+      expect(result.headerBadges).toEqual([]);
+      expect(JSON.stringify(result)).not.toMatch(/private|userQuota|qoderCliReference/);
+    }
+    expect(runQoderQuota).toHaveBeenCalledTimes(2);
+  });
+
+  it("handles an absent or unreachable gateway only for configured international Qoder models", async () => {
+    const { manager, runMagpieQuota } = setup([]);
+    const models = [{ provider: "magpie", id: "qoder/example", name: "Example", reasoning: false,
+      input: [], contextWindow: 1000, maxTokens: 100 }];
+    expect((await manager.getQuotas(models)).live[0].qoderCliReference?.window.remainingPercent).toBe(75);
+    runMagpieQuota.mockRejectedValueOnce(new Error("gateway unavailable"));
+    expect((await manager.getQuotas(models, true)).live[0].qoderCliReference?.window.remainingPercent).toBe(75);
+  });
+
+  it("shows uncapped usage as text, and marks a failed refresh as stale without a live badge", async () => {
+    const { manager, runQoderQuota } = setup([missing]);
+    runQoderQuota.mockResolvedValueOnce(normalizeQoderQuota({ orgResourcePackage: { used: 120 } }));
+    const first = await manager.getQuotas([]);
+    expect(first.live[0].qoderCliReference?.window.detail).toBe("已用 120 Credits");
+    expect(first.headerBadges).toEqual([]);
+    await manager.getQuotas([], true);
+    runQoderQuota.mockRejectedValueOnce(new Error("timeout"));
+    const last = await manager.getQuotas([], true);
+    expect(last.live[0].qoderCliReference).toMatchObject({ stale: true, window: { remainingPercent: 75 } });
+    expect(last.headerBadges).toEqual([]);
+  });
 });
 
 describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching", () => {
@@ -168,12 +276,31 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
           "daemon.initialize\ndaemon.get_usage_info\ndaemon.shutdown\n"
         );
       });
+      fs.writeFileSync(`${marker}.enterprise`, "");
+      const manager = new ProviderQuotaManager({
+        piBin: "pi", agentDirOverride: tmp, stateDir: tmp, codexHomeOverride: tmp,
+        providerAuth: {
+          listProviders: async () => [{ id: "magpie", label: "Magpie", status: "ready" }]
+        } as unknown as ProviderAuthManager,
+        runMagpieQuota: async () => normalizeMagpieQuotas({ data: [{ provider: "qoder", plan: "Enterprise" }] })
+      });
+      const payload = await manager.getQuotas([]);
+      expect(payload.headerBadges).toMatchObject([{ label: "Qoder CLI", remainingPercent: 76 }]);
+      expect(JSON.stringify(payload)).not.toMatch(/test-account-id|test-private-org|699\.78|detailUrl/);
+      await vi.waitFor(() => {
+        expect(fs.readFileSync(`${marker}.quota-requests`, "utf8")).toEqual(
+          "daemon.initialize\ndaemon.get_usage_info\ndaemon.shutdown\n".repeat(2)
+        );
+      });
     } finally {
       vi.unstubAllEnvs();
     }
   });
 
   it("keeps plan, add-on, and organization Credits independent and computes quota ratios", () => {
+    expect(normalizeQoderQuota({
+      orgResourcePackage: { cap: 0, used: 0 }, addOnQuota: { total: 100, used: 5 }
+    })?.windows[1]).toEqual({ id: "qoder-orgResourcePackage", label: "组织资源包", detail: "已用 0 Credits" });
     expect(normalizeQoderQuota({
       userQuota: { total: 100, used: 100, unit: "credits" },
       addOnQuota: { total: 25, remaining: 15 },

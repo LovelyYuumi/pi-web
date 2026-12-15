@@ -22,7 +22,7 @@ import {
 } from "./net-proxy.js";
 import type { ProviderAuthManager } from "./provider-auth.js";
 import { QODER_PROVIDER } from "../../extensions/qoder/cli.mjs";
-import { MAGPIE_PROVIDER_ID, readMagpieQuotas } from "./magpie.js";
+import { configuredMagpieUpstreamProviders, MAGPIE_PROVIDER_ID, readMagpieQuotas } from "./magpie.js";
 import { readQoderQuota } from "./qoder-quota.js";
 
 const LIVE_TTL_MS = 2 * 60_000;
@@ -1135,7 +1135,8 @@ export class ProviderQuotaManager {
         }
         partial = {
           category: "live",
-          status: "ok",
+          status: norm.windows.length || norm.balanceText ? "ok" : "unavailable",
+          ...(norm.qoderQuotaMissing ? { qoderQuotaMissing: true } : {}),
           plan: norm.plan,
           balanceText: norm.balanceText,
           windows: norm.windows
@@ -1318,6 +1319,39 @@ export class ProviderQuotaManager {
     return work;
   }
 
+  private async supplementMagpie(
+    gateway: ProviderQuotaEntry,
+    direct: ProviderQuotaEntry | undefined,
+    models: SafeModelInfo[],
+    forceRefresh: boolean
+  ): Promise<ProviderQuotaEntry> {
+    if (this.offline) return gateway;
+    if (!gateway.qoderQuotaMissing) {
+      if (gateway.windows.some(w => /^magpie-qoder-\d+-/.test(w.id))) return gateway;
+      const runtimeQoder = models.some(m => m.provider === MAGPIE_PROVIDER_ID && m.id.startsWith("qoder/"));
+      const gatewayDown = gateway.status !== "ok" || gateway.stale;
+      if (!runtimeQoder && !(gatewayDown && configuredMagpieUpstreamProviders(this.agentDirOverride)?.has("qoder"))) {
+        return gateway;
+      }
+      if (!gatewayDown && gateway.balanceText) return gateway;
+    }
+
+    // Neither interface certifies a shared account and organization. Keep this reading
+    // outside Magpie's windows, local usage, quota history and model routing.
+    const cli = direct ?? await this.resolveProviderQuota({
+      id: QODER_PROVIDER, label: "Qoder", source: "builtin", status: "ready",
+      modelCount: 0, supportsOAuth: false
+    }, undefined, forceRefresh);
+    const org = cli.windows.find(w => w.id === "qoder-orgResourcePackage");
+    return {
+      ...gateway,
+      category: "live",
+      status: gateway.windows.length || gateway.balanceText ? "ok" : "unavailable",
+      qoderQuotaMissing: true,
+      ...(org ? { qoderCliReference: { window: org, stale: !!cli.stale, fetchedAt: cli.fetchedAt } } : {})
+    };
+  }
+
   async getQuotas(
     availableModels: SafeModelInfo[],
     forceRefresh = false
@@ -1352,16 +1386,24 @@ export class ProviderQuotaManager {
         });
       }
       const hasCodexInReady = readyProviders.some((q) => q.id === "openai-codex");
-      const entries = await Promise.all(
-        readyProviders.map((p) => {
-          const baseUsage = usageMap.get(p.id);
-          const mergedUsage =
-            p.id === "openai" && p.authType === "oauth" && !hasCodexInReady
-              ? mergeLocalUsage(baseUsage, usageMap.get("openai-codex"))
-              : baseUsage;
-          return this.resolveProviderQuota(p, mergedUsage, forceRefresh);
-        })
-      );
+      const pending = readyProviders.map(p => {
+        const baseUsage = usageMap.get(p.id);
+        const mergedUsage =
+          p.id === "openai" && p.authType === "oauth" && !hasCodexInReady
+            ? mergeLocalUsage(baseUsage, usageMap.get("openai-codex"))
+            : baseUsage;
+        return this.resolveProviderQuota(p, mergedUsage, forceRefresh);
+      });
+      const gatewayIndex = readyProviders.findIndex(p => p.id === MAGPIE_PROVIDER_ID);
+      const direct = pending[readyProviders.findIndex(p => p.id === QODER_PROVIDER)];
+      const gateway = pending[gatewayIndex];
+      if (gateway) {
+        pending[gatewayIndex] = gateway.then(async entry =>
+          this.supplementMagpie(entry, await direct, availableModels, forceRefresh)
+        );
+      }
+      const entries = await Promise.all(pending);
+      const reference = entries[gatewayIndex]?.qoderCliReference;
 
       let live = entries.filter((e) => e.category === "live");
       let localOnly = entries.filter((e) => e.category === "local_only");
@@ -1405,17 +1447,12 @@ export class ProviderQuotaManager {
         return a.label.localeCompare(b.label);
       });
 
-      let lowestRemainingPercent: number | undefined;
-      let lowestProviderLabel: string | undefined;
       const headerBadges: ProviderQuotaHeaderBadge[] = [];
 
       for (const item of live) {
+        if (reference && item.providerId === QODER_PROVIDER) continue;
         const pct = rankPct(item);
         if (pct !== undefined) {
-          if (lowestRemainingPercent === undefined || pct < lowestRemainingPercent) {
-            lowestRemainingPercent = pct;
-            lowestProviderLabel = item.label;
-          }
           headerBadges.push({
             providerId: item.providerId,
             label: shortHeaderLabel(item),
@@ -1425,7 +1462,20 @@ export class ProviderQuotaManager {
         }
       }
 
+      if (reference && !reference.stale && reference.window.remainingPercent !== undefined) {
+        headerBadges.push({
+          providerId: QODER_PROVIDER,
+          label: "Qoder CLI",
+          windowLabel: reference.window.label,
+          remainingPercent: reference.window.remainingPercent
+        });
+      }
       headerBadges.sort((a, b) => a.remainingPercent - b.remainingPercent);
+      const first = headerBadges[0];
+      const lowestRemainingPercent = first?.remainingPercent;
+      const lowestProviderLabel = reference && first?.providerId === QODER_PROVIDER
+        ? first.label
+        : live.find(item => item.providerId === first?.providerId)?.label;
 
       const fetchedAt = Date.now();
       if (!this.offline && live.length > 0) {

@@ -170,6 +170,32 @@ try {
     assert.equal(retries, 3);
   });
 
+  await scenario("qoder-organization-quota", async page => {
+    const card = {providerId:"magpie",label:"Magpie",plan:"Qoder Enterprise",category:"live",
+      status:"unavailable",windows:[],qoderQuotaMissing:true};
+    const window = {id:"qoder-orgResourcePackage",label:"组织资源包",remainingPercent:76,detail:"已用 240 / 1,000 Credits"};
+    let available = true;
+    await page.route("**/api/providers/quotas*", route => route.fulfill({json:{
+      fetchedAt:Date.now(), localOnly:[],
+      live:[available ? {...card,qoderCliReference:{window,stale:false}} : card],
+      headerBadges:available ? [{providerId:"qoder-acp",label:"Qoder CLI",windowLabel:window.label,remainingPercent:76}] : []
+    }}));
+    await page.reload();
+    const pill = page.locator(".header-quota-pill");
+    await pill.getByText("Qoder CLI 76%").waitFor();
+    await pill.click();
+    const popup = page.locator(".quota-popover");
+    await popup.getByText("组织资源包",{exact:true}).waitFor();
+    assert.match(await popup.innerText(), /来自本机 Qoder CLI/);
+    assert.match(await popup.innerText(), /240 \/ 1,000 Credits/);
+    assert.equal(await popup.locator(".quota-win-item").count(), 1);
+    available = false;
+    await popup.getByRole("button",{name:"刷新额度"}).click();
+    await popup.getByText(/暂未读到 Qoder 组织额度/).waitFor();
+    assert.doesNotMatch(await popup.innerText(), /76%/);
+    assert.doesNotMatch(await pill.innerText(), /76%/);
+  });
+
   await scenario("usage-response-order", async page => {
     await page.clock.install();
     let release;

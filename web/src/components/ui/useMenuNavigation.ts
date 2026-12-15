@@ -1,5 +1,5 @@
 import type { RefObject } from "preact";
-import { useEffect } from "preact/hooks";
+import { useLayoutEffect } from "preact/hooks";
 
 /**
  * Shared accessible menu behavior for every role="menu" surface:
@@ -13,7 +13,8 @@ export function useMenuNavigation(
   wrapRef: RefObject<HTMLElement>,
   triggerRef: RefObject<HTMLElement>
 ) {
-  useEffect(() => {
+  // Release the capture listener before a newly focused control receives Escape.
+  useLayoutEffect(() => {
     if (!open) return;
 
     const getItems = () =>

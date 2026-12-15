@@ -27,6 +27,7 @@ function turnAtLine(cards: HTMLCollection, line: number) {
 }
 
 interface TurnListProps {
+  findRequest?: { close: () => void };
   suggestProjectTasks?: boolean;
   searchJump?: { sessionKey: string; turnId: string; checks?: boolean } | null;
   sessionKey: string;
@@ -90,6 +91,7 @@ function scrollToAsync(scroller: HTMLElement, top: number): Promise<void> {
 }
 
 export const TurnList = memo(function TurnList({
+  findRequest,
   searchJump,
   sessionKey,
   pendingHistory,
@@ -120,13 +122,6 @@ export const TurnList = memo(function TurnList({
   const needsScrollFallback = typeof ResizeObserver === "undefined";
   const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [finding, setFinding] = useState(false);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  const closeFind = useCallback(() => {
-    setFinding(false);
-    returnFocus.current?.focus({ preventScroll:true });
-    returnFocus.current = null;
-  }, []);
   const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
   // The socket may deliver a large history after the initial empty frame.
   // Never replace already rendered turns when a live chat grows past the threshold.
@@ -147,10 +142,7 @@ export const TurnList = memo(function TurnList({
 
   useLayoutEffect(() => {
     const root = scrollRef.current;
-    if (!deferHistory || !root) {
-      if (finding) closeFind();
-      return;
-    }
+    if (!deferHistory || !root) return;
     const observer = new IntersectionObserver(entries => {
       const ids = entries.filter(entry => entry.isIntersecting).map(entry => (entry.target as HTMLElement).dataset.turnId!);
       if (ids.length) {
@@ -174,16 +166,7 @@ export const TurnList = memo(function TurnList({
       const key = event.key.toLowerCase();
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (key === "f" && !event.shiftKey) {
-        if (finding) {
-          // A second shortcut opts in to the browser's full-document search.
-          closeFind();
-          revealAll();
-        } else if (root.querySelector("[data-deferred-turn]") &&
-            !target?.closest("input, textarea, select, .terminal-host, dialog, [role=dialog], #workspace-workbench")) {
-          event.preventDefault();
-          returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-          setFinding(true);
-        }
+        revealAll();
       } else if (key === "a" && !target?.closest("input,textarea,[contenteditable]")) revealAll();
     };
     window.addEventListener("keydown", onKey, true);
@@ -193,7 +176,7 @@ export const TurnList = memo(function TurnList({
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("beforeprint", revealAll);
     };
-  }, [sessionKey, turns.length, deferHistory, hydrate, focusCard, finding, closeFind]);
+  }, [sessionKey, turns.length, deferHistory, hydrate, focusCard]);
   const nearBottomRef = useRef(true);
   const userScrolledUpRef = useRef(false);
   const sendPinUntilRef = useRef(0);
@@ -521,7 +504,7 @@ export const TurnList = memo(function TurnList({
 
   return (
     <div class={hasRail ? "feed-wrap has-conv-rail" : "feed-wrap"}>
-      {finding && <ConversationFind view={sessionView} jump={findTurn} close={closeFind} />}
+      {findRequest && <ConversationFind view={sessionView} loadingHistory={!!pendingHistory} jump={findTurn} request={findRequest} />}
       {!!pendingHistory && <div class="history-loading" role="status">{uiText("正在加载较早的 {0} 轮对话…",pendingHistory)}</div>}
       <div class="feed-navigation">
         {hasRail && <ConversationRail key={sessionKey} sessionView={sessionView}

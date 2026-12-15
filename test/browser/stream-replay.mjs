@@ -109,6 +109,15 @@ try {
     assert.equal((await editor.innerText()).trim(),"x".repeat(100));
     assert.deepEqual(errors,[]);
     console.log(JSON.stringify({turns:count,inputs:frames.length,medianMs:+frames[49].toFixed(1),p95Ms:+frames[94].toFixed(1)}));
+    const menu = page.getByRole("button", {name:"会话菜单",exact:true});
+    const find = page.locator(".conversation-find input");
+    const openFind = async () => {
+      await menu.click();
+      await page.getByRole("menuitem", {name:"查找当前会话"}).click();
+      await find.waitFor();
+      assert.ok(await find.evaluate(el=>document.activeElement===el));
+    };
+    const deferred = page.locator("[data-deferred-turn]");
     if (count >= 100) {
       // Measure key-to-preview work separately from waiting for the next animation frame.
       const result = await page.evaluate(async () => {
@@ -163,11 +172,8 @@ try {
       },mid);
       assert.equal((await editor.innerText()).trim(),"x".repeat(100));
       await editor.focus();
-      const deferred = page.locator("[data-deferred-turn]");
       const beforeFind = await deferred.count();
-      await page.keyboard.press("Control+f");
-      const find = page.getByRole("search").locator("input");
-      await find.waitFor();
+      await openFind();
       assert.ok(await deferred.count() > 0, "Opening search must not render the entire transcript");
       await find.fill("review 1");
       await page.locator(".conversation-find [role=status]").filter({hasText:/1\/\d+/}).waitFor();
@@ -195,19 +201,38 @@ try {
       if (count === 500) await page.getByRole("button",{name:"关闭查找"}).press("Enter");
       else await find.press("Escape");
       await find.waitFor({state:"hidden"});
-      assert.ok(await editor.evaluate(el=>document.activeElement===el));
+      assert.ok(await menu.evaluate(el=>document.activeElement===el));
       const afterFind = await deferred.count();
       console.log(JSON.stringify({turns:count,beforeFind,afterFind}));
       assert.ok(afterFind > 0 && beforeFind - afterFind < 60, "Finding a few turns must not expand distant history");
       assert.equal((await editor.innerText()).trim(),"x".repeat(100));
-      if (!stress) {
-        await page.keyboard.press("Control+f");
-        await find.waitFor();
-        await page.keyboard.press("Control+f");
-        await page.locator("[data-deferred-turn]").first().waitFor({state:"detached"});
-      }
-      assert.deepEqual(errors,[]);
     }
+    if (!stress) {
+      await editor.focus();
+      // Headless Chromium doesn't show browser chrome. Verify that the first
+      // keystroke reaches the browser uncancelled, with all loaded turns rendered.
+      await page.evaluate(() => {
+        window.addEventListener("keydown", e => {
+          if (e.key === "f") window.nativeFind = {
+            prevented: e.defaultPrevented,
+            deferred: document.querySelectorAll("[data-deferred-turn]").length
+          };
+        });
+      });
+      await page.keyboard.press(count === 100 ? "Meta+f" : "Control+f");
+      assert.deepEqual(await page.evaluate(()=>window.nativeFind), {prevented:false,deferred:0});
+      assert.equal(await find.count(),0);
+      await openFind();
+      await find.fill("Review 0");
+      await page.locator(".conversation-find [role=status]").filter({hasText:"1/1"}).waitFor();
+      await openFind();
+      assert.equal(await find.inputValue(),"Review 0");
+      await find.press("Escape");
+      await find.waitFor({state:"hidden"});
+      assert.ok(await menu.evaluate(el=>document.activeElement===el));
+      assert.equal((await editor.innerText()).trim(),"x".repeat(100));
+    }
+    assert.deepEqual(errors,[]);
     await page.close();
   }
 } finally {

@@ -8,7 +8,7 @@
 
 Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
 
-**v0.27.0** adds turn-by-turn search and incremental reconnects for long chats. Usage statistics now stay in sync with the selected date range. Subtasks that attempt to write the same file across batches in a turn share a warning and a link to the diff when available. [Release notes](CHANGELOG.md)
+**v0.27.1** keeps ⌘F and Ctrl+F for browser find. Choose ⋯ → Find in this conversation in the top right to search by turn. Results update when older messages finish loading. [Release notes](CHANGELOG.md)
 
 ## Install and open
 

@@ -171,6 +171,12 @@ try {
     await page.locator(".history-loading").waitFor();
     await page.locator('.composer-editor[contenteditable="plaintext-only"]').first().fill("preserved");
     assert.equal(await page.locator("[data-turn-id]").count(),6);
+    // Search the preview before the matching older turn has arrived.
+    await page.getByRole("button",{name:"会话菜单",exact:true}).click();
+    await page.getByRole("menuitem",{name:"查找当前会话"}).click();
+    const find = page.locator(".conversation-find");
+    await find.locator("input").fill(mode === "stream" ? "Review 9" : "Review 940");
+    await find.getByRole("status").filter({hasText:mode === "stream" ? "1/6" : "…"}).waitFor();
     const deadline=Date.now()+3000;
     while (!requested && Date.now()<deadline) await new Promise(r=>setTimeout(r,20));
     assert.ok(requested);
@@ -185,6 +191,8 @@ try {
     await page.locator('[data-turn-id="history-999"]').getByText("after").first().waitFor();
     release();
     await page.locator('[data-turn-id="history-940"]').waitFor({state:"attached"});
+    await find.getByRole("status").filter({hasText:mode === "stream" ? "1/60" : "1/1"}).waitFor();
+    if (mode !== "stream") await page.locator('[data-turn-id="history-940"]:not([data-deferred-turn])').waitFor();
     if (mode==="stream") {
       assert.equal(await page.locator('[data-turn-id="history-999"]').getByText("beforeafter",{exact:true}).count(),1);
       assert.ok(Math.max(...frames)<8000,"ordered deltas should not force a full WS resync");

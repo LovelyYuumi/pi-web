@@ -12,6 +12,7 @@ import {
   FileTextIcon,
   FolderIcon,
   GitBranchIcon,
+  KeyboardIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
@@ -44,6 +45,7 @@ interface HeaderBarProps {
   onRenameSession: (name: string) => Promise<void>;
   onOpenServiceDialog: () => void;
   onOpenCommandPalette?: () => void;
+  onFindConversation: (trigger: HTMLButtonElement) => void;
   onOpenTreeDrawer?: () => void;
   onOpenBtw?: () => void;
   onOpenRecap?: () => void;
@@ -57,7 +59,7 @@ interface HeaderBarProps {
  *   1. Conditional sidebar toggle (visible when sidebar is collapsed or viewport <= 1100px)
  *   2. Breadcrumb: folder icon + project / session title (+ compact status dot when active/error)
  *   3. Status + Quota meter button (opens Quota & Service popover)
- *   4. Overflow menu (`⋯`): command palette, session tree, export, local service
+ *   4. Overflow menu (`⋯`): command palette, conversation search, session tree, export, local service
  *   5. Divider + Workbench icon toggle
  */
 export const HeaderBar = memo(function HeaderBar({
@@ -79,6 +81,7 @@ export const HeaderBar = memo(function HeaderBar({
   onRenameSession,
   onOpenServiceDialog,
   onOpenCommandPalette,
+  onFindConversation,
   onOpenTreeDrawer,
   onOpenBtw,
   onOpenRecap,
@@ -312,11 +315,26 @@ export const HeaderBar = memo(function HeaderBar({
                     onOpenCommandPalette();
                   }}
                 >
-                  <SearchIcon size={14} />
+                  <KeyboardIcon size={14} />
                   <span>{uiText("命令面板")}</span>
                   <kbd class="ui-kbd">{paletteKeyHint}</kbd>
                 </button>
               ) : null}
+
+              {!isEmptySession && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="header-menu-item"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    if (moreTriggerRef.current) onFindConversation(moreTriggerRef.current);
+                  }}
+                >
+                  <SearchIcon size={14} />
+                  <span>{uiText("查找当前会话")}</span>
+                </button>
+              )}
 
               {!isEmptySession && onOpenTreeDrawer ? (
                 <button

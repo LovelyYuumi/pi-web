@@ -405,8 +405,12 @@ export function App() {
   const snapshot = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace);
   const summaryPanelId = useId();
   const [pinnedSummaryOpen, setPinnedSummaryOpen] = useState(false);
+  const [findRequest, setFindRequest] = useState<{ sessionKey: string; close: () => void }>();
   const workbenchOpenedFromSummary = useRef(false);
-  useLayoutEffect(() => { setPinnedSummaryOpen(false); }, [snapshot?.sessionKey]);
+  useLayoutEffect(() => {
+    setPinnedSummaryOpen(false);
+    setFindRequest(undefined);
+  }, [snapshot?.sessionKey]);
   const setSnapshot = sessionView.setSnapshot;
   useLayoutEffect(() => () => sessionView.dispose(), [sessionView]);
   const [connectionState, setConnectionState] = useState<"connecting" | "connected" | "disconnected">("connecting");
@@ -3807,6 +3811,13 @@ export function App() {
           }}
           onOpenServiceDialog={() => openConfigPanel("service")}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onFindConversation={trigger => setFindRequest({
+            sessionKey: snapshot.sessionKey,
+            close: () => {
+              setFindRequest(undefined);
+              trigger.focus({ preventScroll: true });
+            }
+          })}
           onOpenTreeDrawer={() => setTreeDrawerOpen(true)}
           onOpenBtw={() => setBtwDrawer((prev) => ({ open: true, question: "", triggerSeq: prev.triggerSeq + 1 }))}
           onOpenRecap={() => setRecapOpen(true)}
@@ -3989,6 +4000,7 @@ export function App() {
           ) : null}
           <div class="conversation-reading">
         <TurnList
+          findRequest={findRequest?.sessionKey === snapshot.sessionKey ? findRequest : undefined}
           searchJump={searchJump}
           onSearchJumpConsumed={() => setSearchJump(null)}
           key={snapshot.sessionKey}

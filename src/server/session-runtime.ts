@@ -464,6 +464,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.sessionFile;
   }
 
+  imageReferenceTurn(turnId: string) {
+    const turn = this.aggregator.getTurnById(turnId);
+    if (!turn || turn.status === "running" || turn.status === "waiting_input" || !this.sessionId) return;
+    return { timestamp: turn.userMessage.timestamp, markdown: turn.assistantText };
+  }
+
   get currentProcessState(): SessionProcessState {
     return this.processState;
   }

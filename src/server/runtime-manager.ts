@@ -42,6 +42,7 @@ import { loadPersistedProjects, savePersistedProjects, type DetachedSession } fr
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
 import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
+import { purgeSavedChatImages } from "./markdown-image-preview.js";
 import { reconcileInterruptedCheckpointJournals } from "./turn-file-store.js";
 import {
   bringBackWorktree,
@@ -1056,6 +1057,10 @@ export class RuntimeManager {
       }
       moveSessionFile(folder.sessionDir, meta.fileName, from, destination);
       if (destination === "purge") {
+        const stateDir = this.options.projectsFilePath ? dirname(this.options.projectsFilePath)
+          : join(resolveAgentDir(this.options.agentDirOverride), ".pi-studio-state");
+        await purgeSavedChatImages(stateDir, { projectId, sessionId: meta.sessionId, cwd: folder.folder.path })
+          .catch(() => { /* The native session has already been deleted. */ });
         if (this.sessionOwners.delete(sessionOwnerKey(meta))) {
           this.persistProjects();
         }

@@ -1,8 +1,11 @@
-import { constants, lstatSync, statSync } from "node:fs";
-import { open } from "node:fs/promises";
-import { extname, join, posix } from "node:path";
+import { createHash } from "node:crypto";
+import { constants, lstatSync, realpathSync, statSync } from "node:fs";
+import { mkdir, open, readdir, unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, posix, relative, resolve, sep } from "node:path";
 import { pathsEqual } from "../platform/paths.js";
-import { markdownRasterMime } from "../shared/markdown-image.js";
+import { absoluteChatImagePath, markdownRasterMime, normalizeWorkspaceImageRelPath } from "../shared/markdown-image.js";
+import { writeAtomicSecure } from "./state-files.js";
 import { assertPreviewAssetAllowed, ForbiddenPathError, resolveConfinedPath } from "./workspace-inspector.js";
 
 const MAX_MARKDOWN_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -45,12 +48,13 @@ function snapshotParentDirs(rootReal: string, dirSegments: readonly string[]): A
   return snapshots;
 }
 
-async function readConfinedRasterImage(folder: string, imageRelPath: string, maxBytes: number) {
+async function readConfinedRasterImage(folder: string, imageRelPath: string, maxBytes: number, importing = false) {
   const cleanRel = posix.normalize(imageRelPath);
   if (cleanRel.startsWith("../") || cleanRel === "..") {
     throw new ForbiddenPathError("Image path is outside the preview folder");
   }
   const { rootReal, targetReal, normalizedRel } = confinedPreviewFile(folder, cleanRel);
+  if (importing && !pathsEqual(resolve(rootReal, cleanRel), targetReal)) return;
   const mime = markdownRasterMime(cleanRel);
   if (!mime || markdownRasterMime(targetReal) !== mime) return;
   const requestedDirs = cleanRel.split("/").slice(0, -1).filter((seg) => seg && seg !== ".");
@@ -65,6 +69,7 @@ async function readConfinedRasterImage(folder: string, imageRelPath: string, max
   const file = await open(targetReal, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = await file.stat({ bigint: true });
+    if (importing && (stat.nlink !== 1n || (process.getuid && stat.uid !== BigInt(process.getuid())))) return;
     const afterConfined = confinedPreviewFile(folder, cleanRel);
     snapshotParentDirs(rootReal, requestedDirs);
     const afterParents = snapshotParentDirs(rootReal, resolvedDirs);
@@ -112,4 +117,70 @@ export async function readMarkdownImage(folder: string, markdownRelPath: string,
  */
 export async function readWorkspaceChatImage(folder: string, imageRelPath: string) {
   return readConfinedRasterImage(folder, imageRelPath, MAX_WORKSPACE_CHAT_IMAGE_BYTES);
+}
+
+export interface ChatImageScope {
+  projectId: string;
+  sessionId: string;
+  cwd: string;
+  timestamp: number;
+  path: string;
+}
+
+type SessionScope = Pick<ChatImageScope, "projectId" | "sessionId" | "cwd">;
+
+function sessionPrefix(scope: SessionScope) {
+  return createHash("sha256").update(JSON.stringify([scope.projectId, scope.sessionId, scope.cwd])).digest("hex").slice(0, 32) + "-";
+}
+
+function savedImageName(scope: ChatImageScope): string {
+  const id = createHash("sha256").update(JSON.stringify([scope.timestamp, scope.path])).digest("hex");
+  return sessionPrefix(scope) + id + extname(scope.path).toLowerCase();
+}
+
+export async function purgeSavedChatImages(stateDir: string, scope: SessionScope) {
+  const root = join(stateDir, "chat-images");
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+  const prefix = sessionPrefix(scope);
+  for (const name of await readdir(root)) {
+    if (name.startsWith(prefix) && /^[a-f0-9]{64}\.(png|jpe?g|gif|webp)$/.test(name.slice(prefix.length))) {
+      await unlink(join(root, name));
+    }
+  }
+}
+
+// Passive image requests can read only the private copy, never the original temp file.
+export async function readSavedChatImage(stateDir: string, scope: ChatImageScope) {
+  const root = join(stateDir, "chat-images");
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+  const name = savedImageName(scope);
+  if (!lstatSync(join(root, name), { throwIfNoEntry: false })?.isFile()) return;
+  return readWorkspaceChatImage(realpathSync(root), name);
+}
+
+export async function importTemporaryChatImage(stateDir: string, scope: ChatImageScope, markdown: string) {
+  const { marked } = await import("marked");
+  let referenced = false;
+  marked.walkTokens(marked.lexer(markdown), token => {
+    if ((token.type === "image" || token.type === "link") && absoluteChatImagePath(token.href) === scope.path) {
+      referenced = true;
+    }
+  });
+  if (!referenced) throw new ForbiddenPathError("Missing image reference");
+  const roots = process.platform === "win32" ? [tmpdir()] : [tmpdir(), "/tmp"];
+  for (const temp of roots) {
+    const root = realpathSync(temp);
+    for (const prefix of new Set([resolve(temp), root])) {
+      const rel = relative(prefix, scope.path).split(sep).join("/");
+      if (normalizeWorkspaceImageRelPath(rel) !== rel) continue;
+      const image = await readConfinedRasterImage(root, rel, MAX_WORKSPACE_CHAT_IMAGE_BYTES, true);
+      if (!image) return false;
+      const dir = join(stateDir, "chat-images");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      if (!lstatSync(dir).isDirectory()) throw new ForbiddenPathError("Invalid image storage directory");
+      writeAtomicSecure(join(dir, savedImageName(scope)), image.bytes);
+      return true;
+    }
+  }
+  throw new ForbiddenPathError("Not a temporary image");
 }

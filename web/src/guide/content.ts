@@ -412,7 +412,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "对话内直接生图",
           summary: "快速生成界面概念图、配图或图标，自动保存到项目 .pi-studio-images 目录并在回复正文内原地直出精美画廊预览。",
           example: "/generate-image 一盏极简翡翠绿玻璃台灯，柔和建筑日光摄影质感",
-          outcome: "图文按段落一一对应、悬浮提供放大/下载/工作台定位，底部同步展示已创建图片文件条，自动按优先级回退可用生图源；Agent 在工作区保存的本地验证截图（PNG/JPG/GIF/WebP）也会在回复正文直接内联展示并支持灯箱翻页放大。"
+          outcome: "图文按段落一一对应、悬浮提供放大/下载/工作台定位，底部同步展示已创建图片文件条，自动按优先级回退可用生图源；工作区内的截图链接也会直接显示。临时截图可点「查看并保存」，核对文件路径后为当前会话保留本地副本。"
         },
         {
           cmd: "/handoff",
@@ -789,7 +789,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "In-chat image generation",
           summary: "Creates illustrations, UI concepts, or assets directly into .pi-studio-images and renders clean inline gallery cards right inside the reply.",
           example: "/generate-image Minimalist jade glass desk lamp in crisp architectural daylight",
-          outcome: "Inline cards with frosted hover actions (zoom, download, open in Workbench), a bottom created-image file strip, and automatic provider fallback; workspace-relative raster screenshots saved by the agent also render inline with Lightbox paging."
+          outcome: "Inline cards with frosted hover actions (zoom, download, open in Workbench), a bottom created-image file strip, and automatic provider fallback; workspace image links also render inline. For temporary screenshots, select View and save and confirm the path to keep a local copy for this chat."
         },
         {
           cmd: "/handoff",

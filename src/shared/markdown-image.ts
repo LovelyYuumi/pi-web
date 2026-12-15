@@ -57,6 +57,26 @@ export function workspaceChatImagePath(href: string): string | null {
   return normalizeWorkspaceImageRelPath(rel);
 }
 
+/** Parse a local filename, without granting access or resolving URL dot segments. */
+export function absoluteChatImagePath(href: string): string | null {
+  const raw = href.trim();
+  if (!raw || raw.length > 4096 || /[?#]/.test(raw)) return null;
+  const file = /^file:\/\/(?:localhost)?(\/.*)$/i.exec(raw);
+  let path: string;
+  try {
+    path = decodeURIComponent(file ? file[1]! : raw);
+  } catch {
+    return null;
+  }
+  if (file) path = path.replace(/^\/(?=[a-z]:\/)/i, "");
+  if (/^[a-z]:[\\/]/i.test(path)) path = path.replaceAll("\\", "/");
+  if (!/^(?:\/(?!\/)|[a-z]:\/(?!\/))/i.test(path) || !markdownRasterMime(path)) return null;
+  const tail = path.replace(/^(?:[a-z]:)?\//i, "");
+  if (/[\\:?\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(tail) ||
+      tail.split("/").some(part => !part || part === "." || part === "..")) return null;
+  return path;
+}
+
 const MARKDOWN_IMAGE_RE = /!\[([^\]\r\n]*)\]\(\s*(?:<([^>\r\n]+)>|([^\s)\r\n]+))(?:\s+(?:"[^"\r\n]*"|'[^'\r\n]*'))?\s*\)/g;
 
 /**

@@ -1322,8 +1322,18 @@ export function generatedImageUrl(sessionKey: string, path: string): string {
   return `/api/sessions/${encodeURIComponent(sessionKey)}/generated-image?path=${encodeURIComponent(path)}`;
 }
 
-export function workspaceImageUrl(sessionKey: string, path: string): string {
-  return `/api/sessions/${encodeURIComponent(sessionKey)}/workspace-image?path=${encodeURIComponent(path)}`;
+export function workspaceImageUrl(sessionKey: string, path: string, folderId?: string): string {
+  const params = new URLSearchParams({ path });
+  if (folderId) params.set("folderId", folderId);
+  return `/api/sessions/${encodeURIComponent(sessionKey)}/workspace-image?${params}`;
+}
+
+export function temporaryImageUrl(sessionKey: string, turnId: string, path: string) {
+  return `/api/sessions/${encodeURIComponent(sessionKey)}/temporary-image/${encodeURIComponent(turnId)}?path=${encodeURIComponent(path)}`;
+}
+
+export function importTemporaryImage(sessionKey: string, turnId: string, path: string) {
+  return apiFetch(temporaryImageUrl(sessionKey, turnId, path), { method: "POST" });
 }
 
 export function fetchProviders(refresh = false): Promise<{

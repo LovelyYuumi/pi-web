@@ -99,7 +99,7 @@ export function renameAtomicWithRetry(
   }
 }
 
-export function writeAtomicSecure(filePath: string, content: string, options?: { mode?: number }): void {
+export function writeAtomicSecure(filePath: string, content: string | Uint8Array, options?: { mode?: number }): void {
   const mode = options?.mode ?? 0o600;
   const suffix = Math.random().toString(36).slice(2, 8);
   const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${suffix}`;

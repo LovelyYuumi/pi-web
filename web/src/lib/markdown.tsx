@@ -283,7 +283,13 @@ export interface GeneratedImageRenderContext {
 }
 
 export interface WorkspaceImageRenderContext {
+  resolvePath?: (href: string) => string | null;
   renderImage: (path: string, alt: string, key: string, block: boolean) => ComponentChildren;
+}
+
+function imageToken(token: Token): token is Tokens.Image | Tokens.Link {
+  return token.type === "image" ||
+    (token.type === "link" && !(token as Tokens.Link).tokens.some(child => child.type === "image"));
 }
 
 /**
@@ -293,9 +299,10 @@ export interface WorkspaceImageRenderContext {
  */
 export function extractMarkdownWorkspaceImages(
   markdown: string,
-  excludedPaths?: ReadonlySet<string>
+  excludedPaths?: ReadonlySet<string>,
+  resolvePath = workspaceChatImagePath
 ): Array<{ path: string; alt: string }> {
-  if (!markdown || !markdown.includes("![")) return [];
+  if (!markdown || !markdown.includes("[")) return [];
   const out: Array<{ path: string; alt: string }> = [];
   const seen = new Set<string>();
 
@@ -304,12 +311,11 @@ export function extractMarkdownWorkspaceImages(
     for (const tok of tokens) {
       if (out.length >= 32) return;
       if (tok.type === "code" || tok.type === "codespan" || tok.type === "html") continue;
-      if (tok.type === "image") {
-        const img = tok as Tokens.Image;
-        const resolved = workspaceChatImagePath(img.href);
+      if (imageToken(tok)) {
+        const resolved = resolvePath(tok.href);
         if (resolved && !excludedPaths?.has(resolved) && !seen.has(resolved)) {
           seen.add(resolved);
-          out.push({ path: resolved, alt: (img.text || "").trim() });
+          out.push({ path: resolved, alt: (tok.text || "").trim() });
         }
         continue;
       }
@@ -388,6 +394,10 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
         return <br key={key} />;
       case "link": {
         const link = tok as Tokens.Link;
+        if (options.workspaceImages && imageToken(link)) {
+          const path = (options.workspaceImages.resolvePath ?? workspaceChatImagePath)(link.href);
+          if (path) return options.workspaceImages.renderImage(path, link.text, key, false);
+        }
         const children = renderInline(link.tokens, key, { imageSource });
         const href = decodeHTMLStrict(link.href);
         const file = onOpenLink && workspaceAnswerLink(href);
@@ -442,7 +452,7 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
           }
         }
         if (options.workspaceImages) {
-          const resolved = workspaceChatImagePath(img.href);
+          const resolved = (options.workspaceImages.resolvePath ?? workspaceChatImagePath)(img.href);
           if (resolved) {
             return options.workspaceImages.renderImage(resolved, img.text, key, false);
           }
@@ -523,16 +533,17 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
             const sub = tokens[j]!;
             if (sub.type === "br") continue;
             if (sub.type === "text" && !(sub as Tokens.Text).text.trim()) continue;
-            if (sub.type === "image") {
-              const img = sub as Tokens.Image;
-              const resolvedGen = options.generatedImages
+            if (imageToken(sub)) {
+              const img = sub;
+              const resolvedGen = options.generatedImages && sub.type === "image"
                 ? resolveGeneratedImageRef(img.href, options.generatedImages.allowedPaths)
                 : null;
               if (resolvedGen) {
                 blockImages.push({ kind: "generated", path: resolvedGen, alt: img.text, idx: j });
                 continue;
               }
-              const resolvedWs = options.workspaceImages ? workspaceChatImagePath(img.href) : null;
+              const resolvedWs = options.workspaceImages
+                ? (options.workspaceImages.resolvePath ?? workspaceChatImagePath)(img.href) : null;
               if (resolvedWs) {
                 blockImages.push({ kind: "workspace", path: resolvedWs, alt: img.text, idx: j });
                 continue;

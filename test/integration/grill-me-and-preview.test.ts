@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import WebSocket from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 import { startPiWebServer } from "../../src/daemon.js";
@@ -358,4 +358,67 @@ it("serves raster images relative to the Markdown file in its authorized folder 
   fs.renameSync(secondary, `${secondary}-moved`);
   fs.symlinkSync(`${secondary}-moved`, secondary, "dir");
   expect((await get()).status).toBe(403);
+});
+
+it("imports only confirmed temporary raster references, survives a cold resume and purges the session copy", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-image-link-")));
+  const cwd = path.join(tmp, "project");
+  const stateDir = path.join(tmp, "state");
+  const image = path.join(tmp, "screen #1.png");
+  const fake = path.join(tmp, "wrong.png");
+  const alias = path.join(tmp, "alias.png");
+  const png = Buffer.from(TINY_PNG_BASE64, "base64");
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(image, png);
+  fs.writeFileSync(fake, "<html>not a PNG</html>");
+  if (process.platform !== "win32") fs.symlinkSync(image, alias);
+  const options = { stateDir, agentDirOverride: path.join(tmp, "agent"), piBin: FAKE_PI,
+    preferredPort: 0, strictPort: true, idleTimeoutMs: 0, offline: true };
+  let server = await startPiWebServer(options);
+  cleanups.push(async () => {
+    await server.stop();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+  const { projectId, defaultFolderId } = server.runtimes.registerProject(cwd);
+  const runtime = await server.runtimes.createDraftSession(projectId);
+  const source = image.replaceAll("\\", "/");
+  const wrong = fake.replaceAll("\\", "/");
+  await runtime.sendPrompt({ message: [
+    "[查看天管理](" + pathToFileURL(image).href + ")",
+    "![bad](" + pathToFileURL(fake).href + ")",
+    "![link](" + pathToFileURL(alias).href + ")"
+  ].join("\n\n") });
+  await waitFor(() => !runtime.isBusy && !!runtime.currentSessionFile && runtime.getSnapshot().turns[0]?.status === "completed", "image reply");
+  const sessionId = runtime.currentSessionId;
+  const name = path.basename(runtime.currentSessionFile!);
+  let client = await authClient(server.url,server.auth.mintHandoff(projectId).handoffCode);
+  const url = (key: string, turn: string, src: string) =>
+    server.url + "/api/sessions/" + encodeURIComponent(key) + "/temporary-image/" + turn + "?path=" + encodeURIComponent(src);
+  const first = (src: string) => url(runtime.sessionKey, runtime.getSnapshot().turns[0]!.id, src);
+  const post = (src: string) => fetch(first(src), {method:"POST", headers:client.headers});
+  expect((await fetch(first(source))).status).toBe(401);
+  expect((await fetch(first(source), { method:"POST",headers:{Cookie:client.cookie, Origin:server.url} })).status).toBe(403);
+  expect((await fetch(first(source), {headers:client.headers})).status).toBe(204);
+  expect((await post(wrong)).status).toBe(422);
+  if (process.platform !== "win32") expect((await post(alias)).status).toBe(422);
+  expect((await post(source.replace("screen", "unreferenced"))).status).toBe(403);
+  const workspace = server.url + "/api/sessions/" + encodeURIComponent(runtime.sessionKey) + "/workspace-image?";
+  const workspaceGet = (folderId: string, file: string) =>
+    fetch(workspace + new URLSearchParams({ folderId, path: file }), { headers: client.headers });
+  expect((await workspaceGet("unknown", "screen.png")).status).toBe(403);
+  expect((await workspaceGet(defaultFolderId, "../screen.png")).status).toBe(400);
+  expect((await workspaceGet(defaultFolderId, source)).status).toBe(400);
+  expect((await post(source)).status).toBe(200);
+  fs.unlinkSync(image);
+  await server.stop();
+  server = await startPiWebServer(options);
+  client = await authClient(server.url,server.auth.mintHandoff(projectId).handoffCode);
+  const resumed = await server.runtimes.resumeSession(projectId, sessionId);
+  const saved = url(resumed.sessionKey, resumed.getSnapshot().turns[0]!.id, source);
+  expect((await fetch(saved, {headers:{Cookie:client.cookie, "Sec-Fetch-Site":"cross-site"}})).status).toBe(403);
+  const response = await fetch(saved, {headers:client.headers});
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+  await server.runtimes.manageSession(projectId, defaultFolderId, sessionId, "active", "delete", name);
+  expect(fs.readdirSync(path.join(stateDir,"chat-images"))).toEqual([]);
 });

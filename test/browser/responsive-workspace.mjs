@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { startPiWebServer } from "../../dist/daemon.js";
 
 const require = createRequire(import.meta.url);
@@ -326,6 +326,46 @@ try {
     await checkBackdrop(page, "prism");
     assert.match(await editor.innerText(), /一行\s+第二行/);
   }, {zero:true, dark:true, dpr:2});
+  await scenario("chat-local-images", async (page, editor, agent, service) => {
+    const project = service.runtimes.getProjects()[0];
+    const secondary = join(agent, "..", "secondary");
+    await mkdir(secondary);
+    service.runtimes.addFolderToProject(project.projectId, secondary);
+    const temp = join(root, "temporary screenshot.png");
+    const picture = join(secondary, "新版 #1.png");
+    await writeFile(picture, await page.screenshot({clip:{x:0,y:0,width:81,height:43}}));
+    await writeFile(join(project.cwd, "新版 #1.png"), await page.screenshot({clip:{x:0,y:0,width:32,height:32}}));
+    await writeFile(temp, await page.screenshot({clip:{x:0,y:0,width:65,height:45}}));
+    await page.reload();
+    await editor.fill([
+      "Images", "", "[新版改进工作台](" + pathToFileURL(picture).href + ")", "",
+      "![相对路径](新版%20%231.png)", "", "[查看天管理](" + pathToFileURL(temp).href + ")"
+    ].join("\n"));
+    await page.locator(".composer-circle-btn.is-send").click();
+    await page.locator(".composer-circle-btn.is-idle").waitFor();
+    const answer = page.locator(".turn-assistant-wrap.chat-prose").last();
+    const image = async (alt, width) => {
+      const img = answer.locator('img[alt="' + alt + '"]');
+      await img.scrollIntoViewIfNeeded();
+      await img.evaluate(el => el.decode());
+      assert.equal(await img.evaluate(el => el.naturalWidth), width);
+    };
+    await image("新版改进工作台",81);
+    await image("相对路径",32);
+    const save = answer.getByRole("button",{name:"查看并保存"});
+    const savedImages = join(agent,".pi-studio-state","chat-images");
+    page.once("dialog", dialog => dialog.dismiss());
+    await save.click();
+    assert.equal(existsSync(savedImages),false);
+    page.once("dialog", dialog => dialog.accept());
+    await save.click();
+    await image("查看天管理",65);
+    assert.ok(existsSync(savedImages));
+    await rm(temp);
+    await page.reload();
+    await image("查看天管理",65);
+  });
+
   await scenario("markdown-cjk", async (page, editor) => {
     const lines = ["**功能与稳定性：**修复了部分 Codex 日志显示问题。", "**发布校验：**四处版本号必须一致。"];
     await editor.fill([

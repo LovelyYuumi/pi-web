@@ -1,6 +1,6 @@
 {
   "name": "pi-web",
-  "version": "0.27.4",
+  "version": "0.27.5",
   "description": "Pi Studio — A local browser workbench for Pi CLI. Continue Pi sessions, organize projects, and inspect files and Git diffs alongside your chats.",
   "keywords": [
     "pi",
@@ -99,6 +99,7 @@
     "@mozilla/readability": "0.6.0",
     "@playwright/mcp": "0.0.86",
     "linkedom": "0.18.12",
+    "marked": "^15.0.7",
     "playwright": "1.66.0-alpha-2026-11-18",
     "proper-lockfile": "4.1.2",
     "ws": "^8.18.1"
@@ -115,7 +116,6 @@
     "@xterm/xterm": "^6.0.0",
     "entities": "4.5.0",
     "lowlight": "^3.3.0",
-    "marked": "^15.0.7",
     "preact": "^10.26.4",
     "typescript": "^5.8.2",
     "vite": "^6.2.1",

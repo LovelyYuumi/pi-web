@@ -26,7 +26,7 @@ import type {
 } from "../shared/types.js";
 import { filterModelsByEnabledPatterns } from "../shared/model-scope.js";
 import { isGeneratedImagePath } from "../shared/generated-images.js";
-import { normalizeWorkspaceImageRelPath, relativeMarkdownImagePath } from "../shared/markdown-image.js";
+import { absoluteChatImagePath, normalizeWorkspaceImageRelPath, relativeMarkdownImagePath } from "../shared/markdown-image.js";
 import {
   isSensitiveAttachmentPath,
   MAX_TEXT_ATTACHMENT_BYTES,
@@ -85,7 +85,7 @@ import { isExternalEditorId, openDirectoryInEditor, openFileInEditor, resolveEdi
 import { getPlatformCapabilities } from "../platform/index.js";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { browseLocalDirectories, pickNativeDirectory, revealInFileManager } from "./fs-browse.js";
-import { readMarkdownImage, readWorkspaceChatImage } from "./markdown-image-preview.js";
+import { importTemporaryChatImage, readMarkdownImage, readSavedChatImage, readWorkspaceChatImage } from "./markdown-image-preview.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { TerminalManager } from "./terminal-manager.js";
 import { readWebPagePreview } from "./web-page-preview.js";
@@ -3073,6 +3073,41 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "temporary-image" && (method === "GET" || method === "POST")) {
+        const site = req.headers["sec-fetch-site"];
+        const turn = subId && runtime.imageReferenceTurn(subId);
+        const source = url.searchParams.get("path");
+        if (site === "cross-site" || site === "same-site" || !turn || !source ||
+            absoluteChatImagePath(encodeURIComponent(source)) !== source) {
+          sendJson(res, 403, { error: "无效的临时图片引用。" });
+          return;
+        }
+        const scope = { projectId: runtime.projectId, sessionId: runtime.currentSessionId, cwd: runtime.cwd,
+          timestamp: turn.timestamp, path: source };
+        const state = this.options.stateDir ?? join(resolveAgentDir(this.options.runtimes.options.agentDirOverride), ".pi-studio-state");
+        try {
+          const saved = await readSavedChatImage(state, scope);
+          if (method === "POST") {
+            if (!saved && !await importTemporaryChatImage(state, scope, turn.markdown)) {
+              sendJson(res, 422, { error: "图片格式无效或超过 12 MB。" });
+              return;
+            }
+            sendJson(res, 200, { ok: true });
+          } else if (saved) {
+            res.writeHead(200, { "Content-Type": saved.mime, "Content-Length": saved.bytes.length,
+              "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin" });
+            res.end(saved.bytes);
+          } else {
+            res.writeHead(204, { "Cache-Control": "no-store" });
+            res.end();
+          }
+        } catch (error) {
+          if (error instanceof ForbiddenPathError) sendJson(res, 403, { error: "此图片不在允许的临时目录内，或引用不匹配。" });
+          else sendJson(res, 404, { error: "临时图片已清理或无法读取。" });
+        }
+        return;
+      }
+
       if (action === "workspace-image" && method === "GET") {
         const fetchSite = req.headers["sec-fetch-site"];
         if (fetchSite === "cross-site" || fetchSite === "same-site") {
@@ -3088,7 +3123,15 @@ export class PiWebHttpServer {
         const seenRoots = new Set<string>([runtime.cwd]);
         const project =
           runtime.getEffectiveProject() ?? this.options.runtimes.getProject(runtime.projectId)?.project;
-        if (project) {
+        const folderId = url.searchParams.get("folderId");
+        if (folderId !== null) {
+          const folder = project?.folders.find(f => f.folderId === folderId);
+          if (!folder) {
+            sendJson(res, 403, { error: "Workspace image access forbidden" });
+            return;
+          }
+          candidates.splice(0, candidates.length, { root: folder.path, rel: imagePath });
+        } else if (project) {
           const slashIdx = imagePath.indexOf("/");
           const firstSeg = slashIdx > 0 ? imagePath.slice(0, slashIdx) : "";
           const tailRel = slashIdx > 0 ? imagePath.slice(slashIdx + 1) : "";
@@ -3104,6 +3147,7 @@ export class PiWebHttpServer {
           }
         }
         let forbidden = false;
+        let invalidImage = false;
         for (const candidate of candidates) {
           try {
             const image = await readWorkspaceChatImage(candidate.root, candidate.rel);
@@ -3118,11 +3162,16 @@ export class PiWebHttpServer {
               res.end(image.bytes);
               return;
             }
+            invalidImage = true;
           } catch (error) {
             if (error instanceof ForbiddenPathError) {
               forbidden = true;
             }
           }
+        }
+        if (invalidImage) {
+          sendJson(res, 422, { error: "图片格式无效或超过 12 MB。" });
+          return;
         }
         sendJson(res, forbidden ? 403 : 404, {
           error: forbidden ? "Workspace image access forbidden" : "Workspace image unavailable"

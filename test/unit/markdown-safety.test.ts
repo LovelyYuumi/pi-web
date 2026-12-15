@@ -8,6 +8,7 @@ import { extractMarkdownWorkspaceImages, SafeMarkdown, isSafeHref } from "../../
 import { lexStreamingMarkdown, type MarkdownStream } from "../../web/src/lib/markdown-stream.js";
 import { inlineFileAnswerLink, workspaceAnswerLink } from "../../web/src/lib/answer-links.js";
 import {
+  absoluteChatImagePath,
   extractMarkdownWorkspaceImageRefs,
   normalizeWorkspaceImageRelPath,
   workspaceChatImagePath
@@ -174,6 +175,37 @@ describe("Markdown untrusted rendering safety", () => {
       expect(serializeVNode(SafeMarkdown({ text: text + "x=1)", streaming: true })))
         .toContain('href="https://example.co/?x=1"');
     }
+  });
+
+  it("parses local file URLs and drive paths once, independent of browser OS", () => {
+    expect(absoluteChatImagePath("file:///tmp/a%20%23%2520.png")).toBe("/tmp/a #%20.png");
+    expect(absoluteChatImagePath("file://localhost/Users/me/图.jpg")).toBe("/Users/me/图.jpg");
+    expect(absoluteChatImagePath("file:///C:/workspace/test.JPG")).toBe("C:/workspace/test.JPG");
+    expect(absoluteChatImagePath("C:\\repo\\test.webp")).toBe("C:/repo/test.webp");
+    for (const href of ["//evil.test/track.png", "file://server/test.png", "file:////evil.test/p.png",
+      "https://example.com/a.png", "file:///tmp/%2e%2e/a.png", "/tmp/../s.png", "C:/../s.png",
+      "file:///tmp/no.svg", "/tmp/t%00st.png", "/tmp/a.png?key=123", "/tmp/bad%xx.png", "/tmp/foo%5Cbar.png"]) {
+      expect(absoluteChatImagePath(href), href).toBeNull();
+    }
+  });
+
+  it("uses the same chat image destinations for plain links, Markdown images and gallery items", () => {
+    const text = [
+      "[查看天管理](file:///tmp/xxx.png)", "", "![重复](/tmp/xxx.png)", "",
+      "正文 [图二](shot%202.jpg)", "", "[外部](https://example.org/a.png)", "",
+      "`[代码](skip.png)`", "", "[文档](notes.md)"
+    ].join("\n");
+    const resolvePath = (href: string) => absoluteChatImagePath(href) ?? workspaceChatImagePath(href);
+    expect(extractMarkdownWorkspaceImages(text, undefined, resolvePath)).toEqual([
+      { path: "/tmp/xxx.png", alt: "查看天管理" }, { path: "shot 2.jpg", alt: "图二" }
+    ]);
+    const rendered: string[] = [];
+    const html = serializeVNode(SafeMarkdown({ text, workspaceImages: {
+      resolvePath, renderImage: (path, alt) => { rendered.push(path); return alt; }
+    }}));
+    expect(rendered).toEqual(["/tmp/xxx.png", "/tmp/xxx.png", "shot 2.jpg"]);
+    expect(html).toContain('href="https://example.org/a.png"');
+    expect(html).not.toContain("file://");
   });
 
   it("renders workspace-relative raster chat screenshots inline while blocking external, traversal, and SVG images", async () => {

@@ -2288,9 +2288,28 @@ textarea.clean-input:focus-visible {
 }
 
 .generated-images.is-single {
-  grid-template-columns: max-content;
+  grid-template-columns: minmax(0, 1fr);
   max-width: min(100%, 440px);
 }
+
+.chat-image-recovery {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  width: fit-content;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.chat-image-recovery strong { color: var(--text-ink); }
+.chat-image-recovery button { color: var(--accent); }
 
 .generated-image {
   display: flex;

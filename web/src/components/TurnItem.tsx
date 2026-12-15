@@ -13,13 +13,15 @@ import {
   type WorkspaceImageRenderContext
 } from "../lib/markdown";
 import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
+import { absoluteChatImagePath, workspaceChatImagePath } from "@shared/markdown-image";
+import { workspaceFile } from "@shared/workspace-path";
 import { turnSequence } from "../lib/turn-sequence";
 import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { captureHistoricalTurn } from "../lib/session-workbench-state";
 import { SubagentRuns } from "./SubagentRuns";
-import { downloadMarkdownFile, generatedImageUrl, runMagpieActionApi, saveSessionExport, workspaceImageUrl } from "../lib/api";
+import { downloadMarkdownFile, generatedImageUrl, importTemporaryImage, runMagpieActionApi, saveSessionExport, temporaryImageUrl, workspaceImageUrl } from "../lib/api";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import {
   agentCommandPrompt,
@@ -205,6 +207,8 @@ function GeneratedImage({
 function WorkspaceChatImage({
   sessionKey,
   path,
+  url,
+  temporaryTurnId,
   caption,
   inline = false,
   settled = true,
@@ -213,6 +217,8 @@ function WorkspaceChatImage({
 }: {
   sessionKey: string;
   path: string;
+  url: string;
+  temporaryTurnId?: string;
   caption?: string;
   inline?: boolean;
   settled?: boolean;
@@ -220,17 +226,44 @@ function WorkspaceChatImage({
   onOpenWorkbench?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
-  const url = workspaceImageUrl(sessionKey, path);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     setFailed(false);
+    setError("");
   }, [url, settled]);
 
   const filename = path.split("/").at(-1) || "image.png";
   const cleanCaption = cleanImageCaption(caption, path);
   const label = cleanCaption || filename;
 
-  if (failed) {
-    return <span class="md-img-alt">{uiText("[图片: ")}{label}]</span>;
+  const retry = async () => {
+    if (pending) return;
+    if (temporaryTurnId) {
+      if (!window.confirm(uiText("读取这张临时图片，并为当前会话保存本地副本？\n{0}", path))) return;
+      setPending(true);
+      try {
+        await importTemporaryImage(sessionKey, temporaryTurnId, path);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : uiText("无法读取图片"));
+        return;
+      } finally {
+        setPending(false);
+      }
+    }
+    setError("");
+    setFailed(false);
+  };
+
+  if (failed || (temporaryTurnId && !settled)) {
+    return (
+      <span class="chat-image-recovery">
+        <span><strong>{label}</strong> · {error || (temporaryTurnId ? uiText("临时图片") : uiText("图片不存在或无法预览"))}</span>
+        <button type="button" class="btn-ghost-sm" disabled={pending || !settled} onClick={retry} data-tooltip={path}>
+          {pending ? uiText("读取中…") : temporaryTurnId && !error ? uiText("查看并保存") : uiText("重试")}
+        </button>
+      </span>
+    );
   }
 
   const image = (
@@ -240,7 +273,15 @@ function WorkspaceChatImage({
       loading="lazy"
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={event => {
+        if (!temporaryTurnId) {
+          const resource = performance.getEntriesByName(event.currentTarget.src, "resource").at(-1) as PerformanceResourceTiming | undefined;
+          if (resource?.responseStatus === 403) setError(uiText("当前会话无权读取此图片"));
+          if (resource?.responseStatus === 404) setError(uiText("未找到图片，请检查路径"));
+          if (resource?.responseStatus === 422) setError(uiText("图片格式无效或超过 12 MB。"));
+        }
+        setFailed(true);
+      }}
     />
   );
 
@@ -630,75 +671,78 @@ export const TurnItem = memo(function TurnItem({
     };
   }, [onOpenFile, projectFolders]);
 
+  const chatImageSource = useMemo(() => {
+    const project = { folders: [...(projectFolders ?? [])] };
+    const source = (path: string) => {
+      if (!/^(?:\/|[a-z]:\/)/i.test(path)) {
+        return { src: workspaceImageUrl(sessionKey, path), open: openWorkspaceImageInWorkbench
+          ? () => openWorkspaceImageInWorkbench(path) : undefined };
+      }
+      const target = workspaceFile(project, cwd, path);
+      if (target?.folder.folderId) {
+        const { relPath, folder: { folderId } } = target;
+        return { src: workspaceImageUrl(sessionKey, relPath, folderId), open: onOpenFile
+          ? () => onOpenFile(path, "file", undefined, { folderId, relPath }) : undefined };
+      }
+      return { src: temporaryImageUrl(sessionKey, turn.id, path), temporaryTurnId: turn.id };
+    };
+    const resolvePath = (href: string) => {
+      const absolute = absoluteChatImagePath(href);
+      if (!absolute) return workspaceChatImagePath(href);
+      if (workspaceFile(project, cwd, absolute)?.folder.folderId) return absolute;
+      // The host makes the authoritative temp-directory check after explicit consent.
+      return /^(?:\/(?:private\/)?(?:tmp\/|var\/folders\/[^/]+\/[^/]+\/T\/)|[a-z]:\/(?:.*\/)?(?:temp|tmp)\/)/i.test(absolute)
+        ? absolute : null;
+    };
+    return { source, resolvePath };
+  }, [projectFolders, cwd, sessionKey, turn.id, openWorkspaceImageInWorkbench, onOpenFile]);
+
   const previousImages = useRef<ReturnType<typeof extractMarkdownWorkspaceImages>>([]);
   const workspaceImageRefs = useMemo(() => {
     const excluded = turn.generatedImages?.length ? new Set(turn.generatedImages) : undefined;
-    const refs = extractMarkdownWorkspaceImages(turn.assistantText, excluded);
-    // Preserve the render context when streaming only changes the surrounding text.
+    const refs = extractMarkdownWorkspaceImages(turn.assistantText, excluded, chatImageSource.resolvePath);
     const prev = previousImages.current;
     if (prev.length === refs.length && refs.every((ref, i) => ref.path === prev[i].path && ref.alt === prev[i].alt)) return prev;
     previousImages.current = refs;
     return refs;
-  }, [turn.assistantText, turn.generatedImages]);
-
-  const workspaceLightboxItems = useMemo<LightboxImageItem[]>(
-    () =>
-      workspaceImageRefs.map(({ path, alt }) => {
-        const cleanAlt = cleanImageCaption(alt, path);
-        const filename = path.split("/").at(-1) || path;
-        return {
-          src: workspaceImageUrl(sessionKey, path),
-          alt: cleanAlt || filename,
-          title: cleanAlt || filename,
-          filename,
-          workspacePath: path,
-          onOpenInWorkbench: openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined
-        };
-      }),
-    [workspaceImageRefs, sessionKey, openWorkspaceImageInWorkbench]
-  );
-
-  const workspaceImageIndexByPath = useMemo(() => {
-    const map = new Map<string, number>();
-    workspaceImageRefs.forEach((entry, idx) => map.set(entry.path, idx));
-    return map;
-  }, [workspaceImageRefs]);
+  }, [turn.assistantText, turn.generatedImages, chatImageSource]);
 
   const markdownWorkspaceImages = useMemo<WorkspaceImageRenderContext | undefined>(() => {
     if (!sessionKey) return undefined;
+    const item = (path: string, alt: string): LightboxImageItem => {
+      const filename = path.split("/").at(-1) || path;
+      const title = cleanImageCaption(alt, path) || filename;
+      const { src, open } = chatImageSource.source(path);
+      return { src, alt: title, title, filename, workspacePath: path, onOpenInWorkbench: open };
+    };
+    // A temporary link may not have a saved copy yet. Never page into an unapproved file.
+    const gallery = workspaceImageRefs
+      .filter(ref => !chatImageSource.source(ref.path).temporaryTurnId)
+      .map(ref => item(ref.path, ref.alt));
     return {
+      resolvePath: chatImageSource.resolvePath,
       renderImage: (path, alt, key, block) => {
-        const lightboxIdx = workspaceImageIndexByPath.get(path);
-        const fallbackItem: LightboxImageItem = {
-          src: workspaceImageUrl(sessionKey, path),
-          alt: cleanImageCaption(alt, path) || path.split("/").at(-1) || path,
-          title: cleanImageCaption(alt, path) || path.split("/").at(-1) || path,
-          filename: path.split("/").at(-1),
-          workspacePath: path,
-          onOpenInWorkbench: openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined
-        };
+        const { src, open, temporaryTurnId } = chatImageSource.source(path);
+        const index = gallery.findIndex(entry => entry.workspacePath === path);
         return (
           <WorkspaceChatImage
-            key={key}
+            key={key + src}
             sessionKey={sessionKey}
             path={path}
+            url={src}
+            temporaryTurnId={temporaryTurnId}
             caption={alt}
             inline={!block}
             settled={settled}
-            onPreview={
-              onPreviewImages
-                ? () =>
-                    lightboxIdx !== undefined && workspaceLightboxItems.length > 0
-                      ? onPreviewImages(workspaceLightboxItems, lightboxIdx)
-                      : onPreviewImages([fallbackItem], 0)
-                : undefined
-            }
-            onOpenWorkbench={openWorkspaceImageInWorkbench ? () => openWorkspaceImageInWorkbench(path) : undefined}
+            onPreview={onPreviewImages ? () => index >= 0
+              ? onPreviewImages(gallery, index)
+              : onPreviewImages([item(path, alt)], 0) : undefined}
+            onOpenWorkbench={open}
           />
         );
       }
     };
-  }, [sessionKey, settled, workspaceImageIndexByPath, workspaceLightboxItems, onPreviewImages, openWorkspaceImageInWorkbench]);
+  }, [sessionKey, settled, workspaceImageRefs, chatImageSource, onPreviewImages]);
   const modelsUsed = turn.modelsUsed;
   const duration = processDuration(turn);
   const sentTimeText = useMemo(() => formatMessageTimestamp(turn.userMessage.timestamp), [turn.userMessage.timestamp]);

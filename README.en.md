@@ -8,7 +8,7 @@
 
 Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.10.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
 
-**v0.27.4** keeps chats listed after you remove a project folder. Reconnect the original folder to continue without changing the new default. For folders removed in earlier versions, add them back to the original project. [Release notes](CHANGELOG.md)
+**v0.27.5** previews local image links in chat, including absolute paths and `file://` URLs within the workspace. Use View and save to keep a local copy of a temporary screenshot for this chat. [Release notes](CHANGELOG.md)
 
 ## Install and open
 

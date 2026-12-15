@@ -1,6 +1,8 @@
 name: Release
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Release rehearsal' || 'Release' }} · ${{ github.ref_name }}
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v*"
@@ -22,6 +24,7 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: '0'
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,6 +52,7 @@ jobs:
         run: node --test --test-concurrency=1 test/browser/workspace-permission-smoke.mjs test/browser/workspace-tps-popup-smoke.mjs
 
       - name: Validate release versions and extract release notes
+        id: version
         shell: bash
         run: |
           version=$(node <<'NODE'
@@ -58,14 +62,17 @@ jobs:
           if (name !== 'pi-web' || lock.name !== name || root?.name !== name) {
             throw new Error('Expected pi-web in package.json and both package-lock.json records');
           }
+          const rehearsal = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
           if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
-              process.env.GITHUB_REF_NAME !== `v${version}` || lock.version !== version || root?.version !== version) {
+              (!rehearsal && process.env.GITHUB_REF_NAME !== `v${version}`) ||
+              lock.version !== version || root?.version !== version) {
             throw new Error(`Release version mismatch: tag=${process.env.GITHUB_REF_NAME}, ` +
               `manifest=${version}, lockfile=${lock.version}, lockfile root=${root?.version}`);
           }
           console.log(version);
           NODE
           )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/release"
           awk -v version="[$version]" '$1 == "##" { publish = ($2 == version); next } publish' CHANGELOG.md > "$RUNNER_TEMP/release/release-notes.md"
           grep -q '^- ' "$RUNNER_TEMP/release/release-notes.md" || { echo "Missing changelog entry for $version"; exit 1; }
@@ -75,7 +82,7 @@ jobs:
         shell: bash
         run: |
           release_dir="$RUNNER_TEMP/release"
-          archive="pi-web-${GITHUB_REF_NAME#v}.tgz"
+          archive="pi-web-${{ steps.version.outputs.version }}.tgz"
           npm pack --ignore-scripts --pack-destination "$release_dir"
           (cd "$release_dir" && sha256sum "$archive" > SHA256SUMS)
           bash scripts/smoke-pack.sh "$release_dir/$archive"
@@ -90,20 +97,23 @@ jobs:
           if-no-files-found: error
 
   attest:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [real-pi, verify-package]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
       attestations: write
     steps:
-      - name: Download the verified release files
+      - &download_verified
+        name: Download the verified release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.verify-package.outputs.artifact-id }}
           merge-multiple: true
           path: release
 
-      - name: Verify the tarball digest
+      - &check_digest
+        name: Verify the tarball digest
         working-directory: release
         run: sha256sum --check --strict SHA256SUMS
 
@@ -114,21 +124,21 @@ jobs:
           create-storage-record: false
 
   release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [verify-package, attest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download the attested release files
+      - &download_for_release
+        name: Download the release files for publication
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.verify-package.outputs.artifact-id }}
           merge-multiple: true
           path: release
 
-      - name: Verify the tarball digest
-        working-directory: release
-        run: sha256sum --check --strict SHA256SUMS
+      - *check_digest
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
@@ -138,3 +148,37 @@ jobs:
             release/SHA256SUMS
           fail_on_unmatched_files: true
           body_path: release/release-notes.md
+
+  rehearse:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [real-pi, verify-package]
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      # Exercise both production downloads without granting signing or release permissions.
+      - *download_verified
+      - *check_digest
+      - name: Save the provenance inputs for comparison
+        run: mv release provenance-inputs
+      - *download_for_release
+      - *check_digest
+      - name: Compare the release files and validate the publication inputs
+        env:
+          VERSION: ${{ needs.verify-package.outputs.version }}
+          ARTIFACT_ID: ${{ needs.verify-package.outputs.artifact-id }}
+        shell: bash
+        run: |
+          test -n "$ARTIFACT_ID"
+          diff -r provenance-inputs release
+          cd release
+          archive="pi-web-$VERSION.tgz"
+          diff -u <(printf '%s\n' SHA256SUMS "$archive" release-notes.md | sort) <(ls -A1 | sort)
+          sha256sum "$archive" | diff -u SHA256SUMS -
+          grep -q '^- ' release-notes.md
+          tar -xOf "$archive" package/package.json | node -e '
+            const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (pkg.name !== "pi-web" || pkg.version !== process.env.VERSION) process.exit(1);
+          '
+          echo "Rehearsed $archive with artifact $ARTIFACT_ID. No attestation, tag or release was created." >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS

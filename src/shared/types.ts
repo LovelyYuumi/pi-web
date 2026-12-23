@@ -334,6 +334,36 @@ export interface MemoryRolloutSummaryInfo {
   preview?: string;
 }
 
+export type MemoryLessonTarget = "agents-md" | "project-skill";
+
+export interface MemoryLessonDraft {
+  id: string;
+  fingerprint: string;
+  title: string;
+  target: MemoryLessonTarget;
+  projectId?: string;
+  projectName?: string;
+  cwd?: string;
+  skillName?: string;
+  rationale: string;
+  evidenceFiles: string[];
+  proposedContent: string;
+  status: "pending" | "adopted" | "dismissed";
+  createdAt: number;
+  updatedAt: number;
+  adoptedPath?: string;
+}
+
+export interface MemoryLessonPreviewPayload {
+  draftId: string;
+  target: MemoryLessonTarget;
+  targetPath: string;
+  relPath: string;
+  isNewFile: boolean;
+  proposedContent: string;
+  unifiedDiff: string;
+}
+
 export interface MemoryOverviewPayload {
   settings: MemorySettings;
   summaryMarkdown: string;
@@ -342,6 +372,7 @@ export interface MemoryOverviewPayload {
   summaryMaxBytes: number;
   notes: MemoryNoteInfo[];
   summaries: MemoryRolloutSummaryInfo[];
+  lessonDrafts?: MemoryLessonDraft[];
   stats: {
     totalTracked: number;
     succeededCount: number;
@@ -391,6 +422,20 @@ export interface AskQuestionSummary {
   cancelled?: boolean;
 }
 
+export interface NestedToolCallSummary {
+  toolCallId: string;
+  toolName: string;
+  argsPreview: string;
+  filePath?: string;
+  fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
+  status: "running" | "completed" | "error";
+  isError: boolean;
+  errorMessage?: string;
+  durationMs?: number;
+  startedAt?: number;
+  completedAt?: number;
+}
+
 export interface TurnToolCall {
   toolCallId: string;
   /** Unique output lookup key when the provider has reused its call ID. */
@@ -402,7 +447,22 @@ export interface TurnToolCall {
   fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
   /** Structured interactive questionnaire result for the built-in ask_question tool. */
   askQuestion?: AskQuestionSummary;
-  goalAcceptance?: {commands:number; manual:number; requirements:number; reviewed?:number; outside?:number; partial?:boolean; repairs?:number};
+  goalAcceptance?: {
+    commands: number;
+    manual: number;
+    requirements: number;
+    reviewed?: number;
+    outside?: number;
+    partial?: boolean;
+    repairs?: number;
+    browserChecks?: { total: number; passed: number; failed: number };
+  };
+  /** Structured autonomous browser verification result for `browser_verify`. */
+  browserVerify?: BrowserVerifySummary;
+  /** Nested tool calls issued by a parent tool such as Pi's QuickJS `codemode` script. */
+  nestedCalls?: NestedToolCallSummary[];
+  /** True when Pi's bounded nested-call recorder hit its capture limit (256 calls or arg byte cap). */
+  nestedCallsIncomplete?: boolean;
   status: "running" | "completed" | "error";
   previewText: string;
   totalBytes: number;
@@ -604,6 +664,12 @@ export interface SubagentRunSummary {
   skipped?: true;
   wrappingUp?: boolean;
   timeoutMinutes?: number;
+  workspaceMode?: "inherit" | "worktree";
+  worktreeId?: string;
+  worktreeBranch?: string;
+  worktreePath?: string;
+  resumable?: boolean;
+  turnCount?: number;
   toolCount: number;
   outputPreview?: string;
   errorMessage?: string;
@@ -623,6 +689,269 @@ export interface ProjectBrief {
   ambiguousManager: boolean;
 }
 
+export type HookEventName =
+  | "SessionStart"
+  | "UserPromptSubmit"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "PreGoalComplete"
+  | "TaskCompleted"
+  | "WorktreeCreate"
+  | "Stop";
+
+export type HookSource = "global" | "project" | "claude" | "claude-local";
+export type HookHandlerType = "command" | "classifier";
+export type HookOnErrorPolicy = "fail-open" | "fail-closed";
+
+export interface HookRuleEntry {
+  id?: string;
+  name?: string;
+  type?: HookHandlerType;
+  command?: string;
+  instructions?: string;
+  matcher?: string;
+  pathGlob?: string;
+  timeoutMs?: number;
+  onError?: HookOnErrorPolicy;
+  enabled?: boolean;
+}
+
+export interface HookConfigDocument {
+  hooks: Partial<Record<HookEventName, HookRuleEntry[]>>;
+}
+
+export interface ResolvedHookRuleView {
+  id: string;
+  name: string;
+  event: HookEventName;
+  source: HookSource;
+  filePath: string;
+  type: HookHandlerType;
+  command?: string;
+  instructions?: string;
+  matcher?: string;
+  pathGlob?: string;
+  timeoutMs: number;
+  onError: HookOnErrorPolicy;
+  enabled: boolean;
+}
+
+export interface BuiltinHookTemplateView {
+  templateId: string;
+  event: HookEventName;
+  title: string;
+  description: string;
+  rule: HookRuleEntry & {
+    id: string;
+    name: string;
+    type: HookHandlerType;
+    timeoutMs: number;
+    onError: HookOnErrorPolicy;
+    enabled: boolean;
+  };
+}
+
+export interface HooksOverviewPayload {
+  events: HookEventName[];
+  globalPath: string;
+  projectPath?: string;
+  projectTrusted: boolean;
+  trustStatus?: ProjectTrustNotice["status"];
+  globalHooks: ResolvedHookRuleView[];
+  projectHooks: ResolvedHookRuleView[];
+  claudeHooks: ResolvedHookRuleView[];
+  pendingTrustCount: number;
+  templates: BuiltinHookTemplateView[];
+}
+
+export interface LspCustomServerConfig {
+  command: string;
+  args: string[];
+  extensions: string[];
+  protocol?: "tsserver" | "lsp";
+}
+
+export interface LspSettings {
+  enabled: boolean;
+  postEditDiagnostics: boolean;
+  customServers: Record<string, LspCustomServerConfig>;
+}
+
+export interface LspServerProbeStatus {
+  languageId: string;
+  label: string;
+  extensions: string[];
+  available: boolean;
+  protocol?: "tsserver" | "lsp";
+  source?: "custom" | "project" | "bundled" | "path";
+  command?: string;
+  installHint?: string;
+}
+
+export interface LspActiveInstanceInfo {
+  workspaceRoot: string;
+  languageId: string;
+  label: string;
+  protocol: "tsserver" | "lsp";
+  pid?: number;
+  idleMs: number;
+}
+
+export interface LspOverviewPayload {
+  settings: LspSettings;
+  servers: LspServerProbeStatus[];
+  activeInstances: LspActiveInstanceInfo[];
+}
+
+export type BgProcessStatus = "starting" | "running" | "exited" | "failed" | "stopped";
+
+export interface BgProcessInfo {
+  processId: string;
+  sessionKey: string;
+  label: string;
+  command: string;
+  cwd: string;
+  status: BgProcessStatus;
+  pid?: number;
+  readyPort?: number;
+  readyUrl?: string;
+  exitCode?: number | null;
+  signal?: string | null;
+  startedAt: number;
+  endedAt?: number;
+  logBytes: number;
+  errorMessage?: string;
+}
+
+export interface BgProcessLogsResult {
+  processId: string;
+  label: string;
+  status: BgProcessStatus;
+  totalBytes: number;
+  truncated: boolean;
+  lines: string[];
+  text: string;
+}
+
+export type BrowserVerifyStep =
+  | { action: "goto"; path: string }
+  | { action: "click"; selector: string }
+  | { action: "fill"; selector: string; value: string }
+  | { action: "press"; key: string; selector?: string }
+  | { action: "waitForSelector"; selector: string; timeoutMs?: number }
+  | { action: "assertText"; text: string; selector?: string }
+  | { action: "assertNoOverflow" };
+
+export interface BrowserVerifyStepResult {
+  index: number;
+  action: BrowserVerifyStep["action"];
+  passed: boolean;
+  detail?: string;
+  error?: string;
+}
+
+export interface BrowserVerifyFailedRequest {
+  method: string;
+  url: string;
+  status: number;
+}
+
+export interface BrowserVerifyViewportResult {
+  route: string;
+  width: number;
+  height: number;
+  theme: "light" | "dark";
+  passed: boolean;
+  consoleErrors: string[];
+  pageErrors: string[];
+  failedRequests: BrowserVerifyFailedRequest[];
+  overflowPx: number;
+  coveredControls: number;
+  emptyPage: boolean;
+  blockedRequests: number;
+  stepResults?: BrowserVerifyStepResult[];
+  screenshotFile?: string;
+  error?: string;
+}
+
+export interface BrowserVerifySummary {
+  id: string;
+  origin: string;
+  label?: string;
+  passed: boolean;
+  consoleErrorCount: number;
+  pageErrorCount: number;
+  failedRequestCount: number;
+  maxOverflowPx: number;
+  maxCoveredControls: number;
+  issues: string[];
+  results: BrowserVerifyViewportResult[];
+  createdAt: number;
+  durationMs: number;
+}
+
+export interface MissionControlSessionItem {
+  sessionKey: string;
+  projectId: string;
+  projectName: string;
+  sessionId: string;
+  sessionName?: string;
+  status: "running" | "waiting_input" | "idle" | "crashed";
+  statusLabel: SessionSnapshot["statusLabel"];
+  waitingDialogCount: number;
+  waitingDialogTitle?: string;
+  activeSubagentCount: number;
+  activeBgProcessCount: number;
+  worktreeBranch?: string;
+  latestVerifyPassed?: boolean;
+  lastActivityAt: number;
+}
+
+export interface MissionControlSubagentItem {
+  sessionKey: string;
+  projectId: string;
+  projectName: string;
+  run: SubagentRunSummary;
+}
+
+export interface MissionControlWorktreeItem {
+  worktreeId: string;
+  projectId: string;
+  projectName: string;
+  branch: string;
+  baseBranch: string;
+  worktreePath: string;
+  taskLabel?: string;
+  createdAt: number;
+  sessionId?: string;
+  nativeSessionFile?: string;
+}
+
+export interface MissionControlPayload {
+  generatedAt: number;
+  sessions: MissionControlSessionItem[];
+  waitingApprovals: MissionControlSessionItem[];
+  subagents: MissionControlSubagentItem[];
+  bgProcesses: BgProcessInfo[];
+  worktrees: MissionControlWorktreeItem[];
+  recentAutomations: AutomationRunRecord[];
+  pendingLessonDrafts: number;
+}
+
+export interface TurnHookEvent {
+  id: string;
+  event: HookEventName;
+  hookName: string;
+  source: HookSource;
+  outcome: "allow" | "block" | "warn";
+  exitCode?: number;
+  durationMs: number;
+  toolName?: string;
+  message?: string;
+  additionalContext?: string;
+  ts: number;
+}
+
 export interface Turn {
   id: string;
   userEntryId?: string;
@@ -639,6 +968,7 @@ export interface Turn {
   generatedImages?: string[];
   thinkingBlocks: TurnThinkingBlock[];
   toolCalls: TurnToolCall[];
+  hookEvents?: TurnHookEvent[];
   fileChanges?: TurnFileChangeSummary[];
   goalMeta?: { round: number; maxRounds: number; goal?: string };
   exportMeta?: TurnExportMeta;
@@ -926,7 +1256,7 @@ export interface RecalledFollowUp {
 
 export type SessionProcessState = "starting" | "ready" | "crashed" | "stopped" | "reclaimed";
 
-export type SessionPermissionMode = "read-only" | "ask-risky" | "standard";
+export type SessionPermissionMode = "read-only" | "ask-risky" | "auto" | "standard";
 
 export interface SessionPermissionState {
   baseMode: SessionPermissionMode;
@@ -986,6 +1316,8 @@ export interface SessionSnapshot {
   diskTailEntryId?: string | null;
   treeBranchCount?: number;
   worktree?: SessionWorktreeContext;
+  bgProcesses?: BgProcessInfo[];
+  browserVerifications?: BrowserVerifySummary[];
   seq: number;
 }
 
@@ -996,7 +1328,7 @@ export type WsServerMessage =
   | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "codexFast" | "execution" | "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "codexFast" | "execution" | "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission" | "bgProcesses" | "browserVerifications">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -1144,13 +1476,16 @@ export interface PlatformCapabilities {
   nativeDirectoryPicker: boolean;
   availableEditors?: AvailableEditorInfo[];
   unsupportedToolGuardProviders?: string[];
-  /** Feature flags derived from the connected Pi version (true when Pi >= 1.8.0). */
+  /** Feature flags derived from the connected Pi version. */
   pi: {
     mcpStateless2026: boolean;
     mcpSchema: boolean;
     powershellTool: boolean;
     openrouterChatImages: boolean;
     appendUsage: boolean;
+    codemodePendingNamespaces?: boolean;
+    literalToolPaths?: boolean;
+    typedModelsJson?: boolean;
   };
 }
 
@@ -1470,6 +1805,7 @@ export interface ProviderLoginFlowState {
 
 export interface CustomProviderModelInput {
   id: string;
+  type?: "chat" | "image" | "classifier";
   name?: string;
   api?: string;
   baseUrl?: string;
@@ -2226,6 +2562,21 @@ export interface CheckpointRevertRequest {
   turnId: string;
   expectedLeafId?: string | null;
   planFingerprint?: string;
+}
+
+export interface ResendRequest {
+  turnId: string;
+  entryId: string;
+  message: string;
+  mode: "conversation" | "both";
+  expectedLeafId: string;
+  planFingerprint?: string;
+}
+
+export interface ResendResult {
+  sent: boolean;
+  revertedPaths: string[];
+  snapshot: SessionSnapshot;
 }
 
 export interface CheckpointRevertResponse {

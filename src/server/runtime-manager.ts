@@ -44,6 +44,9 @@ import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
 import { purgeSavedChatImages } from "./markdown-image-preview.js";
 import { reconcileInterruptedCheckpointJournals } from "./turn-file-store.js";
+import { runWorktreeCreateHooks } from "./hooks-engine.js";
+import { LspManager } from "./lsp-manager.js";
+import { BgProcessManager } from "./bg-process-manager.js";
 import {
   bringBackWorktree,
   createIsolatedWorktree,
@@ -59,6 +62,7 @@ import { WorktreeStore } from "./worktree-store.js";
 
 export interface RuntimeManagerOptions {
   piBin: string;
+  piVersion?: string;
   idleTimeoutMs: number;
   sessionDirOverride?: string;
   agentDirOverride?: string;
@@ -123,6 +127,19 @@ export class RuntimeManager {
   private readonly sessionUiState: SessionUiStateStore;
   readonly worktreeStore: WorktreeStore;
   readonly execution: ExecutionPolicy;
+  readonly lspManager: LspManager;
+  readonly bgProcesses: BgProcessManager;
+  readonly verifyArtifactsDir: string;
+  readonly subagentSessionsDir: string;
+  private daemonPort?: number;
+
+  setDaemonPort(port: number): void {
+    this.daemonPort = port;
+  }
+
+  getDaemonPort(): number | undefined {
+    return this.daemonPort;
+  }
 
   publishExecutionSettings() {
     for (const runtime of this.runtimes.values()) runtime.emitExecution();
@@ -134,6 +151,14 @@ export class RuntimeManager {
     this.options = options;
     const stateDirFromProjects = options.projectsFilePath ? dirname(options.projectsFilePath) : undefined;
     this.execution = new ExecutionPolicy(stateDirFromProjects);
+    this.lspManager = new LspManager({ agentDirOverride: options.agentDirOverride });
+    this.bgProcesses = new BgProcessManager();
+    this.verifyArtifactsDir = stateDirFromProjects
+      ? join(stateDirFromProjects, "verification-artifacts")
+      : join(tmpdir(), "pi-web-verify-artifacts");
+    this.subagentSessionsDir = stateDirFromProjects
+      ? join(stateDirFromProjects, "subagent-sessions")
+      : join(tmpdir(), "pi-web-subagent-sessions");
     const uiStatePath =
       options.sessionUiStateFilePath ??
       (stateDirFromProjects ? join(stateDirFromProjects, "session-ui-state.json") : undefined);
@@ -1315,6 +1340,7 @@ export class RuntimeManager {
       cwd: targetFolder.folder.path,
       projectName: record.project.name,
       piBin: this.options.piBin,
+      piVersion: this.options.piVersion,
       sessionDir: this.options.sessionDirOverride ?? targetFolder.sessionDir,
       agentDir: this.options.agentDirOverride,
       offline: this.options.offline,
@@ -1337,7 +1363,14 @@ export class RuntimeManager {
         : undefined,
       memoryDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "memories")
-        : undefined
+        : undefined,
+      lspManager: this.lspManager,
+      bgProcesses: this.bgProcesses,
+      verifyArtifactsDir: this.verifyArtifactsDir,
+      subagentSessionsDir: this.subagentSessionsDir,
+      createSubagentWorktree: async ({ role, taskLabel }) =>
+        this.createSubagentWorktreeForProject(projectId, targetFolder.folder.folderId, targetFolder.folder.path, role, taskLabel),
+      getDaemonPort: () => this.daemonPort
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
@@ -1458,6 +1491,7 @@ export class RuntimeManager {
       cwd: ownerFolder.folder.path,
       projectName: record.project.name,
       piBin: this.options.piBin,
+      piVersion: this.options.piVersion,
       sessionFile: matchedMeta.filePath,
       sessionDir: this.options.sessionDirOverride ?? ownerFolder.sessionDir,
       agentDir: this.options.agentDirOverride,
@@ -1481,7 +1515,14 @@ export class RuntimeManager {
         : undefined,
       memoryDir: this.options.projectsFilePath
         ? join(dirname(this.options.projectsFilePath), "memories")
-        : undefined
+        : undefined,
+      lspManager: this.lspManager,
+      bgProcesses: this.bgProcesses,
+      verifyArtifactsDir: this.verifyArtifactsDir,
+      subagentSessionsDir: this.subagentSessionsDir,
+      createSubagentWorktree: async ({ role, taskLabel }) =>
+        this.createSubagentWorktreeForProject(projectId, ownerFolder.folder.folderId, ownerFolder.folder.path, role, taskLabel),
+      getDaemonPort: () => this.daemonPort
     });
     this.observeRuntime(runtime);
     this.runtimes.set(sessionKey, runtime);
@@ -1577,6 +1618,14 @@ export class RuntimeManager {
       taskLabel: opts?.taskLabel,
       baseBranch: opts?.baseBranch
     });
+
+    // Run deterministic WorktreeCreate lifecycle hooks (global + trusted-project only).
+    await runWorktreeCreateHooks({
+      agentDirOverride: this.options.agentDirOverride,
+      sourceRepoPath: folderRec.folder.path,
+      worktreePath: worktree.worktreePath,
+      branchName: worktree.branchName
+    }).catch(() => {});
 
     this.syncProjectWatches();
     const runtime = await this.createDraftSession(projectId, worktreeFolderId(worktree.worktreeId));
@@ -1915,6 +1964,120 @@ export class RuntimeManager {
     return probeTask;
   }
 
+  private async createSubagentWorktreeForProject(
+    projectId: string,
+    sourceFolderId: string,
+    sourceFolderPath: string,
+    role: string,
+    taskLabel: string
+  ): Promise<{ worktreeId: string; worktreePath: string; branch: string }> {
+    const { worktree } = await createIsolatedWorktree({
+      store: this.worktreeStore,
+      worktreesBaseDir: this.worktreesBaseDir,
+      projectId,
+      sourceFolderId,
+      sourceFolderPath,
+      taskLabel: taskLabel.startsWith(`${role}-`) ? `sub-${taskLabel}` : `sub-${role}-${taskLabel}`
+    });
+    await runWorktreeCreateHooks({
+      sourceRepoPath: sourceFolderPath,
+      worktreePath: worktree.worktreePath,
+      branchName: worktree.branchName,
+      agentDirOverride: this.options.agentDirOverride
+    }).catch(() => {});
+    return {
+      worktreeId: worktree.worktreeId,
+      worktreePath: worktree.worktreePath,
+      branch: worktree.branchName
+    };
+  }
+
+  getMissionControlSnapshot(
+    recentAutomations: import("../shared/types.js").AutomationRunRecord[],
+    pendingLessonDrafts: number
+  ): import("../shared/types.js").MissionControlPayload {
+    const sessions: import("../shared/types.js").MissionControlSessionItem[] = [];
+    const subagents: import("../shared/types.js").MissionControlSubagentItem[] = [];
+
+    for (const rt of this.runtimes.values()) {
+      if (rt.currentProcessState === "stopped" && !rt.isActiveInWeb) continue;
+      const summary = rt.getSummary();
+      const snap = rt.getSnapshot();
+      const runs = rt.listSubagentRuns();
+      const activeSubagentCount = runs.filter((r) => r.status === "running" || r.status === "queued").length;
+      const bgList = this.bgProcesses.list(rt.sessionKey);
+      const activeBgProcessCount = bgList.filter((p) => p.status === "running" || p.status === "starting").length;
+      const derivedTitle =
+        summary.sessionName ||
+        snap.turns[0]?.userMessage?.text?.replace(/\s+/g, " ").trim().slice(0, 80) ||
+        undefined;
+      const item: import("../shared/types.js").MissionControlSessionItem = {
+        sessionKey: rt.sessionKey,
+        projectId: rt.projectId,
+        projectName: rt.projectName,
+        sessionId: summary.sessionId,
+        ...(derivedTitle ? { sessionName: derivedTitle } : {}),
+        status: summary.status,
+        statusLabel: snap.statusLabel,
+        waitingDialogCount: snap.pendingDialogs.length,
+        ...(snap.pendingDialogs[0]?.title ? { waitingDialogTitle: snap.pendingDialogs[0].title } : {}),
+        activeSubagentCount,
+        activeBgProcessCount,
+        ...(snap.worktree?.branchName ? { worktreeBranch: snap.worktree.branchName } : {}),
+        ...(snap.browserVerifications?.[0] ? { latestVerifyPassed: snap.browserVerifications[0].passed } : {}),
+        lastActivityAt: summary.lastActivityAt
+      };
+      sessions.push(item);
+
+      for (const run of runs) {
+        subagents.push({
+          sessionKey: rt.sessionKey,
+          projectId: rt.projectId,
+          projectName: rt.projectName,
+          run
+        });
+      }
+    }
+
+    sessions.sort((a, b) => {
+      const rank = (s: typeof a) => (s.status === "waiting_input" ? 0 : s.status === "running" ? 1 : 2);
+      const diff = rank(a) - rank(b);
+      return diff !== 0 ? diff : b.lastActivityAt - a.lastActivityAt;
+    });
+    subagents.sort((a, b) => b.run.startedAt - a.run.startedAt);
+
+    const waitingApprovals = sessions.filter((s) => s.waitingDialogCount > 0 || s.status === "waiting_input");
+    const worktrees: import("../shared/types.js").MissionControlWorktreeItem[] = this.worktreeStore
+      .list()
+      .map((wt) => {
+        const proj = this.projects.get(wt.projectId)?.project;
+        return {
+          worktreeId: wt.worktreeId,
+          projectId: wt.projectId,
+          projectName: proj?.name || wt.projectId,
+          branch: wt.branchName,
+          baseBranch: wt.baseBranch,
+          worktreePath: wt.worktreePath,
+          ...(wt.taskLabel ? { taskLabel: wt.taskLabel } : {}),
+          createdAt: wt.createdAt,
+          ...(wt.sessionId ? { sessionId: wt.sessionId } : {}),
+          ...(wt.nativeSessionFile ? { nativeSessionFile: wt.nativeSessionFile } : {})
+        };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    return {
+      generatedAt: Date.now(),
+      sessions,
+      waitingApprovals,
+      subagents: subagents.slice(0, 30),
+      bgProcesses: this.bgProcesses.listAll(),
+      worktrees,
+      recentAutomations: recentAutomations.slice(0, 12),
+      pendingLessonDrafts
+    };
+  }
+
   async reclaimIdleRuntimes(now = Date.now()): Promise<string[]> {
     if (this.options.idleTimeoutMs <= 0) return [];
     const reclaimed: string[] = [];
@@ -1940,9 +2103,11 @@ export class RuntimeManager {
       reason: restarting ? "本地 Pi Studio 服务正在重启" : "本地 Pi Studio 服务正在停止",
       ...(restarting ? { restarting: true } : {})
     });
-    await Promise.allSettled(
-      Array.from(this.runtimes.values()).map((rt) => rt.shutdown("stopped"))
-    );
+    await Promise.allSettled([
+      ...Array.from(this.runtimes.values()).map((rt) => rt.shutdown("stopped")),
+      this.lspManager.shutdownAll(),
+      this.bgProcesses.shutdownAll()
+    ]);
     this.runtimes.clear();
     this.sessionFileIndex.clear();
   }

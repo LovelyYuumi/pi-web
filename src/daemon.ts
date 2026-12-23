@@ -101,6 +101,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const terminals = new TerminalManager();
   const runtimes = new RuntimeManager({
     piBin: piInfo.path,
+    piVersion: piInfo.version,
     idleTimeoutMs,
     sessionDirOverride: options.sessionDirOverride,
     agentDirOverride: options.agentDirOverride,
@@ -172,6 +173,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   });
 
   const port = await httpServer.listen();
+  runtimes.setDaemonPort(port);
   if (options.autoEnableWebSearch && !options.offline) {
     httpServer.ensureDefaultWebSearch();
     httpServer.startMemoryScheduler();

@@ -703,6 +703,139 @@ describe("TurnAggregator", () => {
     expect(isHistoricalCtimeVerified(1000, 1100, "win32")).toBe(false);
     expect(isHistoricalCtimeVerified(undefined, 1000, "win32")).toBe(false);
   });
+
+  it("nests parentToolCallId tool events under codemode, preserves live diff metadata, and restores nestedCalls from history", () => {
+    let clock = 1_000;
+    const agg = new TurnAggregator({ nowMs: () => clock });
+    const turn = agg.beginOptimisticTurn("Batch inspect and edit");
+    agg.applyPiEvent({ type: "message_start", message: { role: "user", content: "Batch inspect and edit", timestamp: 1_000 } });
+    agg.applyPiEvent({
+      type: "tool_execution_start",
+      toolCallId: "cm-1",
+      toolName: "codemode",
+      args: { code: "await tools.read({ path: 'a.ts' }); await tools.edit({ path: 'b.ts', edits: [] });" }
+    });
+    clock = 1_050;
+    agg.applyPiEvent({
+      type: "tool_execution_start",
+      parentToolCallId: "cm-1",
+      toolCallId: "cm-1/1",
+      toolName: "read",
+      args: { path: "a.ts" }
+    });
+    clock = 1_090;
+    agg.applyPiEvent({
+      type: "tool_execution_end",
+      parentToolCallId: "cm-1",
+      toolCallId: "cm-1/1",
+      toolName: "read",
+      isError: false,
+      durationMs: 40,
+      result: { content: [{ type: "text", text: "export const a = 1;" }] }
+    });
+    clock = 1_100;
+    agg.applyPiEvent({
+      type: "tool_execution_start",
+      parentToolCallId: "cm-1",
+      toolCallId: "cm-1/2",
+      toolName: "edit",
+      args: { path: "b.ts" }
+    });
+    clock = 1_160;
+    agg.applyPiEvent({
+      type: "tool_execution_end",
+      parentToolCallId: "cm-1",
+      toolCallId: "cm-1/2",
+      toolName: "edit",
+      isError: false,
+      durationMs: 60,
+      result: { content: [{ type: "text", text: "ok" }], details: { diff: "-1 old\n+1 new" } }
+    });
+    clock = 1_200;
+    agg.applyPiEvent({
+      type: "tool_execution_end",
+      toolCallId: "cm-1",
+      toolName: "codemode",
+      isError: false,
+      durationMs: 200,
+      result: { content: [{ type: "text", text: "Script completed\nDone" }] }
+    });
+    // Pi emits message_end with persisted nestedCalls summary (without live diff line counts)
+    agg.applyPiEvent({
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolCallId: "cm-1",
+        toolName: "codemode",
+        content: [{ type: "text", text: "Script completed\nDone" }],
+        isError: false,
+        nestedCalls: {
+          complete: true,
+          calls: [
+            { id: "cm-1/1", name: "read", arguments: { path: "a.ts" }, status: "ok", durationMs: 40 },
+            { id: "cm-1/2", name: "edit", arguments: { path: "b.ts" }, status: "ok", durationMs: 60 }
+          ]
+        }
+      }
+    });
+    agg.applyPiEvent({ type: "agent_settled", aborted: false });
+
+    const liveTurn = agg.getTurns()[0]!;
+    expect(liveTurn.toolCalls).toHaveLength(1);
+    expect(liveTurn.toolCalls[0]!.nestedCalls).toHaveLength(2);
+    expect(liveTurn.toolCalls[0]!.nestedCalls![0]).toMatchObject({
+      toolCallId: "cm-1/1",
+      toolName: "read",
+      filePath: "a.ts",
+      status: "completed",
+      durationMs: 40
+    });
+    // Live fileChange line counts survive message_end hydration
+    expect(liveTurn.toolCalls[0]!.nestedCalls![1]).toMatchObject({
+      toolCallId: "cm-1/2",
+      toolName: "edit",
+      filePath: "b.ts",
+      status: "completed",
+      fileChange: { lines: { added: 1, removed: 1 } }
+    });
+    expect(agg.findToolCall(liveTurn, "cm-1/2")?.filePath).toBe("b.ts");
+    expect(agg.goalMutationTurns(["cm-1/2"])).toEqual({
+      incomplete: false,
+      turns: [{ id: turn.id, paths: ["b.ts"] }]
+    });
+
+    // Historical JSONL reload hydrates nestedCalls, errors, write line counts, and incomplete flag
+    agg.loadFromAgentMessages([
+      { role: "user", content: "Batch inspect and edit", timestamp: 1_000 },
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "cm-1", name: "codemode", arguments: { code: "return 1;" } }],
+        timestamp: 1_010
+      },
+      {
+        role: "toolResult",
+        toolCallId: "cm-1",
+        toolName: "codemode",
+        content: [{ type: "text", text: "Script completed" }],
+        isError: false,
+        timestamp: 1_200,
+        nestedCalls: {
+          complete: false,
+          calls: [
+            { id: "cm-1/1", name: "write", arguments: { path: "new.ts", content: "a\nb\n" }, status: "ok", durationMs: 12 },
+            { id: "cm-1/2", name: "bash", arguments: { command: "false" }, status: "error", error: "exit 1", durationMs: 8 }
+          ]
+        }
+      }
+    ]);
+    const restored = agg.getTurns()[0]!;
+    expect(restored.toolCalls).toHaveLength(1);
+    expect(restored.toolCalls[0]!.nestedCallsIncomplete).toBe(true);
+    expect(restored.toolCalls[0]!.nestedCalls).toMatchObject([
+      { toolCallId: "cm-1/1", toolName: "write", filePath: "new.ts", status: "completed", fileChange: { lines: { added: 2, removed: 0 } } },
+      { toolCallId: "cm-1/2", toolName: "bash", status: "error", isError: true, errorMessage: "exit 1", durationMs: 8 }
+    ]);
+  });
 });
 
 it("publishes a thinking block once, appends deltas by display index, and removes a redacted block immediately", () => {

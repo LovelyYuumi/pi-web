@@ -3,6 +3,7 @@ import { projectBrief } from "../pi/project-brief.js";
 import { currentCheckBase } from "../../extensions/turn-file-tracker.mjs";
 import { reviewRequest } from "../shared/local-review.js";
 import { runLocalReview } from "./local-review.js";
+import { readVerifyArtifactFile } from "./browser-verify.js";
 import { searchSessionText } from "../pi/session-search.js";
 import { workspaceFile } from "../shared/workspace-path.js";
 import crypto from "node:crypto";
@@ -1220,8 +1221,8 @@ export class PiWebHttpServer {
       const agentDir = this.options.runtimes.options.agentDirOverride;
       const body = await readJsonBody(req);
       const raw = typeof body.defaultMode === "string" ? body.defaultMode.trim() : "";
-      if (raw !== "read-only" && raw !== "ask-risky" && raw !== "standard") {
-        sendJson(res, 400, { error: "无效的默认权限模式，可选：read-only / ask-risky / standard" });
+      if (raw !== "read-only" && raw !== "ask-risky" && raw !== "auto" && raw !== "standard") {
+        sendJson(res, 400, { error: "无效的默认权限模式，可选：read-only / ask-risky / auto / standard" });
         return;
       }
       try {
@@ -1768,6 +1769,83 @@ export class PiWebHttpServer {
     if (path === "/api/memories/reset" && method === "POST") {
       const overview = this.memories.resetAll();
       sendJson(res, 200, overview);
+      return;
+    }
+
+    if (path === "/api/memories/lessons/extract" && method === "POST") {
+      const body = await readJsonBody(req);
+      const proj =
+        typeof body.projectId === "string" && body.projectId.trim()
+          ? this.options.runtimes.getProjects().find((p) => p.projectId === body.projectId)
+          : undefined;
+      try {
+        const result = this.memories.extractLessonDrafts(
+          proj ? { projectId: proj.projectId, projectName: proj.name, cwd: proj.cwd } : undefined
+        );
+        sendJson(res, 200, result);
+      } catch (err) {
+        sendJson(res, 400, { error: err instanceof Error ? err.message : "提炼规则草案失败" });
+      }
+      return;
+    }
+
+    const lessonRouteMatch = /^\/api\/memories\/lessons\/([^/]+)\/(preview|adopt|dismiss)$/.exec(path);
+    if (lessonRouteMatch) {
+      const draftId = decodeURIComponent(lessonRouteMatch[1]!);
+      const lessonAction = lessonRouteMatch[2]!;
+      if (lessonAction === "preview" && method === "GET") {
+        const projectId = url.searchParams.get("projectId") || "";
+        const proj = this.options.runtimes.getProjects().find((p) => p.projectId === projectId)
+          ?? this.options.runtimes.getProjects()[0];
+        if (!proj) {
+          sendJson(res, 400, { error: "请先打开或选择一个项目，再预览规则草案 Diff。" });
+          return;
+        }
+        try {
+          const targetParam = url.searchParams.get("target");
+          const target = targetParam === "project-skill" ? "project-skill" : targetParam === "agents-md" ? "agents-md" : undefined;
+          const skillName = url.searchParams.get("skillName") || undefined;
+          sendJson(res, 200, this.memories.previewLessonDraft(draftId, proj.cwd, { target, skillName }));
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "预览规则草案失败" });
+        }
+        return;
+      }
+      if (lessonAction === "adopt" && method === "POST") {
+        const body = await readJsonBody(req);
+        const projectId = typeof body.projectId === "string" ? body.projectId : "";
+        const proj = this.options.runtimes.getProjects().find((p) => p.projectId === projectId)
+          ?? this.options.runtimes.getProjects()[0];
+        if (!proj) {
+          sendJson(res, 400, { error: "请先打开或选择一个项目，再采纳规则草案。" });
+          return;
+        }
+        try {
+          const target = body.target === "project-skill" ? "project-skill" : body.target === "agents-md" ? "agents-md" : undefined;
+          const skillName = typeof body.skillName === "string" ? body.skillName : undefined;
+          const content = typeof body.content === "string" ? body.content : undefined;
+          const adopted = this.memories.adoptLessonDraft(draftId, proj.cwd, { target, skillName, content });
+          this.broadcastConfigUpdated("project", adopted.draft.target === "project-skill" ? "skills" : "context", "ui", 0, 0);
+          sendJson(res, 200, adopted);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "采纳规则草案失败" });
+        }
+        return;
+      }
+      if (lessonAction === "dismiss" && method === "POST") {
+        try {
+          sendJson(res, 200, this.memories.dismissLessonDraft(draftId));
+        } catch (err) {
+          sendJson(res, 404, { error: err instanceof Error ? err.message : "忽略规则草案失败" });
+        }
+        return;
+      }
+    }
+
+    if (path === "/api/mission-control" && method === "GET") {
+      const recentAutomations = this.automations.getOverview().runs.slice(0, 12);
+      const pendingLessonDrafts = this.memories.pendingLessonDraftCount();
+      sendJson(res, 200, this.options.runtimes.getMissionControlSnapshot(recentAutomations, pendingLessonDrafts));
       return;
     }
 
@@ -2982,7 +3060,78 @@ export class PiWebHttpServer {
       }
     }
 
-    const subagentRouteMatch = /^\/api\/sessions\/([^/]+)\/subagents\/([^/]+)(?:\/(cancel))?$/.exec(path);
+    const bgRouteMatch = /^\/api\/sessions\/([^/]+)\/bg-processes(?:\/([^/]+)(?:\/(logs|stop|restart))?)?$/.exec(path);
+    if (bgRouteMatch) {
+      const sessionKey = decodeURIComponent(bgRouteMatch[1]!);
+      const processId = bgRouteMatch[2] ? decodeURIComponent(bgRouteMatch[2]) : undefined;
+      const bgAction = bgRouteMatch[3];
+      const runtime = this.options.runtimes.getRuntime(sessionKey);
+      if (!runtime) {
+        sendJson(res, 404, { error: `会话不存在或未激活：${sessionKey}` });
+        return;
+      }
+      if (!processId && method === "GET") {
+        sendJson(res, 200, { processes: this.options.runtimes.bgProcesses.list(sessionKey) });
+        return;
+      }
+      if (processId && bgAction === "logs" && method === "GET") {
+        try {
+          const tailLines = url.searchParams.get("tailLines") ? Number(url.searchParams.get("tailLines")) : undefined;
+          const filter = url.searchParams.get("filter") || undefined;
+          sendJson(res, 200, this.options.runtimes.bgProcesses.getLogs(sessionKey, processId, { tailLines, filter }));
+        } catch (err) {
+          sendJson(res, 404, { error: err instanceof Error ? err.message : "找不到后台进程日志" });
+        }
+        return;
+      }
+      if (processId && bgAction === "stop" && method === "POST") {
+        try {
+          const proc = await this.options.runtimes.bgProcesses.stopProcess(sessionKey, processId);
+          sendJson(res, 200, { ok: true, process: proc });
+        } catch (err) {
+          sendJson(res, 404, { error: err instanceof Error ? err.message : "停止后台进程失败" });
+        }
+        return;
+      }
+      if (processId && bgAction === "restart" && method === "POST") {
+        try {
+          const proc = await this.options.runtimes.bgProcesses.restartProcess(sessionKey, processId);
+          sendJson(res, 200, { ok: true, process: proc });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "重启后台进程失败" });
+        }
+        return;
+      }
+    }
+
+    const verifyArtifactMatch = /^\/api\/sessions\/([^/]+)\/verify-artifacts\/([^/]+)$/.exec(path);
+    if (verifyArtifactMatch && method === "GET") {
+      const sessionKey = decodeURIComponent(verifyArtifactMatch[1]!);
+      const fileName = decodeURIComponent(verifyArtifactMatch[2]!);
+      const runtime = this.options.runtimes.getRuntime(sessionKey);
+      if (!runtime) {
+        sendJson(res, 404, { error: `会话不存在或未激活：${sessionKey}` });
+        return;
+      }
+      const bucket = runtime.currentSessionId || runtime.sessionKey;
+      const found =
+        readVerifyArtifactFile(this.options.runtimes.verifyArtifactsDir, bucket, fileName) ??
+        readVerifyArtifactFile(this.options.runtimes.verifyArtifactsDir, runtime.sessionKey, fileName);
+      if (!found) {
+        sendJson(res, 404, { error: "找不到该验证截图产物" });
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": found.mimeType,
+        "Content-Length": String(found.bytes.length),
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff"
+      });
+      res.end(found.bytes);
+      return;
+    }
+
+    const subagentRouteMatch = /^\/api\/sessions\/([^/]+)\/subagents\/([^/]+)(?:\/(cancel|message))?$/.exec(path);
     if (subagentRouteMatch) {
       const sessionKey = decodeURIComponent(subagentRouteMatch[1]!);
       const runId = decodeURIComponent(subagentRouteMatch[2]!);
@@ -3004,6 +3153,18 @@ export class PiWebHttpServer {
       if (subAction === "cancel" && method === "POST") {
         const ok = await runtime.cancelSubagentRun(runId);
         sendJson(res, 200, { ok });
+        return;
+      }
+      if (subAction === "message" && method === "POST") {
+        const body = await readJsonBody(req);
+        const msg = typeof body.message === "string" ? body.message : "";
+        const timeoutMinutes = typeof body.timeoutMinutes === "number" ? body.timeoutMinutes : undefined;
+        try {
+          const result = await runtime.messageSubagentRun(runId, msg, timeoutMinutes);
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "向子 Agent 发送续跑指令失败" });
+        }
         return;
       }
     }
@@ -3275,6 +3436,21 @@ export class PiWebHttpServer {
       if (action === "goal-stop" && method === "POST") {
         await runtime.stopGoal();
         sendJson(res, 200, { ok: true, snapshot: runtime.getSnapshot() });
+        return;
+      }
+
+      if (action === "goal-edit" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          await runtime.updateGoal({
+            ...(typeof body.goal === "string" ? { goal: body.goal } : {}),
+            ...(typeof body.maxRounds === "number" ? { maxRounds: body.maxRounds } : {}),
+            ...(typeof body.steer === "boolean" ? { steer: body.steer } : {})
+          });
+          sendJson(res, 200, { ok: true, snapshot: runtime.getSnapshot() });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "编辑目标失败" });
+        }
         return;
       }
 
@@ -3585,8 +3761,8 @@ export class PiWebHttpServer {
       if (action === "permission" && method === "POST") {
         const body = await readJsonBody(req);
         const mode = typeof body.mode === "string" ? body.mode.trim() : "";
-        if (mode !== "read-only" && mode !== "ask-risky" && mode !== "standard") {
-          sendJson(res, 400, { error: "无效的权限模式，请使用 read-only、ask-risky 或 standard。" });
+        if (mode !== "read-only" && mode !== "ask-risky" && mode !== "auto" && mode !== "standard") {
+          sendJson(res, 400, { error: "无效的权限模式，请使用 read-only、ask-risky、auto 或 standard。" });
           return;
         }
         try {
@@ -3634,7 +3810,7 @@ export class PiWebHttpServer {
         return;
       }
 
-      if (action === "checkpoint" && subId === "revert" && method === "POST") {
+      if (action === "checkpoint" && (subId === "revert" || subId === "resend") && method === "POST") {
         const body = await readJsonBody(req);
         const turnId = typeof body.turnId === "string" ? body.turnId.trim() : "";
         const expectedLeafId =
@@ -3652,7 +3828,18 @@ export class PiWebHttpServer {
           return;
         }
         try {
-          const result = await runtime.executeAtomicCheckpointRevert({ turnId, expectedLeafId, planFingerprint });
+          let result;
+          if (subId === "resend") {
+            const { message, entryId, mode } = body;
+            if (typeof message !== "string" || !message.trim() || typeof entryId !== "string" || !entryId ||
+                !expectedLeafId || (mode !== "conversation" && mode !== "both")) {
+              sendJson(res, 400, { error: "请检查提问内容和回退范围。" });
+              return;
+            }
+            result = await runtime.rewindAndResend({ turnId, entryId, message, mode, expectedLeafId, planFingerprint });
+          } else {
+            result = await runtime.executeAtomicCheckpointRevert({ turnId, expectedLeafId, planFingerprint });
+          }
           if (result.revertedPaths.length > 0) {
             this.fileIndex.invalidateAll();
             this.wsServer.broadcast({

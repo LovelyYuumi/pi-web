@@ -17,7 +17,7 @@ interface WatchedDirSpec {
 }
 
 const IGNORED_FILE_RE = /\.tmp\.|\.lock$|^\.DS_Store$|~$/i;
-const CONFIG_DIRECTORY_RE = /^(?:agents|skills|prompts|themes|\.pi|\.agents|\.claude)$/i;
+const CONFIG_DIRECTORY_RE = /^(?:agents|skills|prompts|themes|pi-studio|\.pi|\.agents|\.claude)$/i;
 const PROJECT_ROOT_ENTRIES = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "SYSTEM.md", "APPEND_SYSTEM.md", ".pi", ".agents", ".claude"];
 const COMPAT_ROOT_ENTRIES = ["skills", "agents"];
 const WINDOWS_PROJECT_POLL_INTERVAL_MS = 2000;
@@ -38,6 +38,8 @@ export function classifyConfigFilename(filename: string | null | undefined, fixe
   const lower = leaf.toLowerCase();
   if (lower === "models.json") return "models";
   if (lower === "settings.json") return "settings";
+  if (lower === "hooks.json") return "hooks";
+  if (lower === "lsp.json") return "lsp";
   if (lower === "auth.json" || lower === "mcp-auth.json") return "auth";
   if (lower === "mcp.json") return "mcp";
   if (lower === "trust.json") return "trust";
@@ -221,6 +223,7 @@ export class ConfigWatcher {
     const home = homedir();
     const specs: WatchedDirSpec[] = [
       { dir: this.agentDir, scope: "global" },
+      { dir: join(this.agentDir, "pi-studio"), scope: "global" },
       { dir: join(this.agentDir, "skills"), scope: "global", fixedResource: "skills" },
       { dir: join(this.agentDir, "prompts"), scope: "global", fixedResource: "prompts" },
       { dir: join(this.agentDir, "themes"), scope: "global", fixedResource: "themes" },

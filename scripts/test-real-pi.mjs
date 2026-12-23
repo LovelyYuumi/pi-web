@@ -51,6 +51,10 @@ try {
     ["node_modules/vitest/vitest.mjs","run","test/integration/real-pi-e2e.test.ts"],
     ["test/context-replay.mjs"],
     ["test/read-replay.mjs"],
+    ["test/codemode-replay.mjs"],
+    ["test/hooks-permission-eval.mjs"],
+    ["test/lsp-diagnostics-eval.mjs"],
+    ["test/verification-loop-eval.mjs"],
     ["test/plan-replay.mjs","--quality"],
     ["test/plan-replay.mjs","--interruptions"]
   ]) {

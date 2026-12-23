@@ -11,6 +11,7 @@ import { detectAvailableEditors } from "../platform/editor-ui.js";
 import { getPtyCapability } from "../platform/pty.js";
 import { computeServerBuildId } from "../server/build-fingerprint.js";
 import { loadPersistedProjects } from "../server/projects-store.js";
+import { probeAllLanguageServers, readLspSettings } from "../server/lsp-registry.js";
 import { getProjectsStorePath, readControlToken, readDaemonInfo, resolveStateDir } from "../server/state-files.js";
 import { c, renderBanner, renderCard } from "./format.js";
 
@@ -329,6 +330,30 @@ export async function runDoctorChecks(opts: {
       editors.length > 0 ? editors.map((e) => e.label).join(" / ") : "无"
     }`,
     ...(!gitVer ? { fixHint: "安装 Git 以启用工作区差异、/review 与后续分支管理能力" } : {})
+  });
+
+  // 6b. Language Server Protocol (LSP) Code Intelligence
+  const lspSettings = readLspSettings(agentDir);
+  const lspProbes = probeAllLanguageServers(process.cwd(), agentDir);
+  const availableServers = lspProbes.filter((s) => s.available);
+  const missingServers = lspProbes.filter((s) => !s.available);
+  checks.push({
+    id: "lsp",
+    label: "代码智能 (LSP)",
+    status: !lspSettings.enabled || availableServers.length > 0 ? "ok" : "warn",
+    summary: !lspSettings.enabled
+      ? "已在设置中停用（可通过 设置 → 本地服务与通知 重新开启）"
+      : availableServers.length > 0
+        ? `已就绪 ${availableServers.length}/${lspProbes.length}：${availableServers.map((s) => s.label).join("、")}${lspSettings.postEditDiagnostics ? "（编辑后自动增量报错已开启）" : ""}`
+        : "未检测到任何可用的语言服务器，lsp 工具将静默降级为 read/grep",
+    ...(lspSettings.enabled && missingServers.length > 0
+      ? {
+          fixHint: `可选安装其他语言服务器：${missingServers
+            .slice(0, 3)
+            .map((s) => `${s.label}（${s.installHint || s.languageId}）`)
+            .join("；")}`
+        }
+      : {})
   });
 
   // 7. Registered projects path health

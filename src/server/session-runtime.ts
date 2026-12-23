@@ -14,7 +14,8 @@ import {
   parseAskQuestionProtocol,
   parseAskQuestionResponseValue
 } from "../../extensions/ask-question.mjs";
-import { AUTHORIZED_ROOTS_FILE, cleanToolPathArg, takeCheckBase } from "../../extensions/turn-file-tracker.mjs";
+import { AUTHORIZED_ROOTS_FILE, resolveToolPathArg, takeCheckBase } from "../../extensions/turn-file-tracker.mjs";
+import { piAtLeast } from "../platform/index.js";
 import { isPathInsideDir } from "../platform/paths.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { perfStart } from "./perf-log.js";
@@ -28,7 +29,14 @@ import {
 } from "../pi/settings-store.js";
 import { GOAL_CONTINUE_CUSTOM_TYPE, GOAL_NOTICE_CUSTOM_TYPE, GOAL_STATUS_KEY, GOAL_RECOVERY_KEY, GOAL_REVIEW_TITLE, goalRecoveryPrompt } from "../../extensions/goal-mode.mjs";
 import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
-import { PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
+import { AUTO_DECISION_STATUS_KEY, PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
+import { HOOK_STATUS_KEY } from "../../extensions/hooks-runtime.mjs";
+import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
+import { BG_PROCESS_BRIDGE_TITLE } from "../../extensions/bg-process.mjs";
+import { BROWSER_VERIFY_BRIDGE_TITLE } from "../../extensions/browser-verify.mjs";
+import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
+import type { BgProcessBridgeRequest, BgProcessManager } from "./bg-process-manager.js";
+import { runBrowserVerification, type BrowserVerifyRequest } from "./browser-verify.js";
 import { PLAN_STATUS_KEY, planExecutionPrompt, type PlanModeState } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
 import {
@@ -43,7 +51,7 @@ import {
   deriveSuggestedTitle
 } from "../../extensions/handoff.mjs";
 import { REPLY_TIMING_ENTRY } from "../../extensions/reply-timing.mjs";
-import { parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
+import { parseSubagentMessageProtocol, parseSubagentProtocol } from "../../extensions/multi-agent.mjs";
 import { STAGE_SKILLS_COMMAND } from "../../extensions/multi-skill.mjs";
 import { EXPORT_CUSTOM_TYPE } from "../../extensions/session-export.mjs";
 import { supportsAcpSessionApproval, supportsPiToolGuard } from "../shared/provider-capabilities.js";
@@ -103,6 +111,8 @@ import {
   type CheckpointPreviewResponse,
   type CheckpointRevertRequest,
   type CheckpointRevertResponse,
+  type ResendRequest,
+  type ResendResult,
   THINKING_LEVELS,
   type ThinkingLevel,
   type TreeNavigateRequest,
@@ -140,6 +150,7 @@ export interface SessionRuntimeOptions {
   cwd: string;
   projectName: string;
   piBin: string;
+  piVersion?: string;
   sessionFile?: string;
   sessionDir?: string;
   agentDir?: string;
@@ -155,6 +166,12 @@ export interface SessionRuntimeOptions {
   };
   checkpointJournalDir?: string;
   memoryDir?: string;
+  lspManager?: LspManager;
+  bgProcesses?: BgProcessManager;
+  verifyArtifactsDir?: string;
+  subagentSessionsDir?: string;
+  createSubagentWorktree?: (opts: { role: string; taskLabel: string }) => Promise<{ worktreeId: string; worktreePath: string; branch: string }>;
+  getDaemonPort?: () => number | undefined;
 }
 
 const KNOWN_DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
@@ -163,7 +180,7 @@ const MAX_NOTIFICATIONS = 25;
 const MAX_REQUEST_CACHE = 200;
 const LOCAL_PERMISSION_COMMANDS = new Set([
   `/${PERMISSION_COMMAND}`,
-  ...["status", "standard", "clear-rules", "ask-risky", "read-only"].map((arg) => `/${PERMISSION_COMMAND} ${arg}`)
+  ...["status", "standard", "clear-rules", "ask-risky", "auto", "read-only"].map((arg) => `/${PERMISSION_COMMAND} ${arg}`)
 ]);
 const LOCAL_PLAN_COMMANDS = new Set(["/plan stop", "/plan status", "/plan cancel", "/plan --cancel", "/plan exit"]);
 const askQuestionExtension = fileURLToPath(new URL("../../extensions/ask-question.mjs", import.meta.url));
@@ -183,6 +200,9 @@ const contextInspectExtension = fileURLToPath(new URL("../../extensions/context-
 const handoffExtension = fileURLToPath(new URL("../../extensions/handoff.mjs", import.meta.url));
 const memoryExtension = fileURLToPath(new URL("../../extensions/memory.mjs", import.meta.url));
 const multiSkillExtension = fileURLToPath(new URL("../../extensions/multi-skill.mjs", import.meta.url));
+const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
+const bgProcessExtension = fileURLToPath(new URL("../../extensions/bg-process.mjs", import.meta.url));
+const browserVerifyExtension = fileURLToPath(new URL("../../extensions/browser-verify.mjs", import.meta.url));
 
 function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
   return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
@@ -256,11 +276,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.getEffectiveProject()?.name ?? this.options.projectName;
   }
   private readonly options: SessionRuntimeOptions;
+  private readonly literalToolPaths: boolean;
+  private readonly codemodeSupported: boolean;
+  private codemodePolicyMode?: string;
 
   private rpc: PiRpcProcess | null = null;
   private readonly aggregator: TurnAggregator;
   private readonly turnFiles: TurnFileStore;
   private readonly subagents: SubagentManager;
+  private unsubscribeBgProcesses?: () => void;
+  private browserVerifications: import("../shared/types.js").BrowserVerifySummary[] = [];
   private snapDir: string | undefined;
   private pendingFileFinalize: Promise<void> | null = null;
   private turnShellCommands = new Map<string, string[]>();
@@ -322,6 +347,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   >();
   private permissionWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
+  private goalStatusWaiters = new Set<{ resolve: () => void; timer: NodeJS.Timeout }>();
   private defaultPermissionMode: SessionPermissionMode;
   private processPermissionMode: SessionPermissionMode;
   private draftPermissionOverride?: SessionPermissionMode;
@@ -401,7 +427,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.sessionKey = options.sessionKey;
     this.projectId = options.projectId;
     this.cwd = options.cwd;
+    this.literalToolPaths = piAtLeast(options.piVersion, 1, 11);
+    this.codemodeSupported = piAtLeast(options.piVersion, 1, 10);
     this.aggregator = new TurnAggregator({
+      literalPaths: this.literalToolPaths,
       resolveEditTarget: (path) => {
         try { return realpathSync.native(resolve(this.cwd, path)); } catch { return undefined; }
       }
@@ -416,6 +445,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     this.options = options;
     this.defaultPermissionMode = readDefaultPermissionMode(options.agentDir);
     this.processPermissionMode = this.defaultPermissionMode;
+    if (options.bgProcesses) {
+      this.unsubscribeBgProcesses = options.bgProcesses.onChange((changedKey, processes) => {
+        if (changedKey !== this.sessionKey || this.disposed) return;
+        this.emitWs({
+          type: "state_patch",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          patch: { bgProcesses: processes }
+        });
+      });
+    }
   }
 
   get isBusy(): boolean {
@@ -603,6 +643,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
     const snapDir = this.ensureSnapDir();
     this.foldingMode = undefined;
+    this.codemodePolicyMode = undefined;
     this.syncContextPolicy();
     const subagentRolesFile = this.writeSubagentRoleSummary(snapDir);
     this.clearSnapDirTransientFiles();
@@ -619,6 +660,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         ...(this.options.extraSystemPrompt ? ["--append-system-prompt", this.options.extraSystemPrompt] : []),
         "--extension",
         permissionGuardExtension,
+        "--extension",
+        fileURLToPath(new URL("../../extensions/hooks-bridge.mjs", import.meta.url)),
         "--extension",
         fileURLToPath(new URL("../../extensions/computer-use.mjs", import.meta.url)),
         "--extension",
@@ -655,6 +698,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         memoryExtension,
         "--extension",
         multiSkillExtension,
+        ...(this.options.lspManager ? ["--extension", lspToolExtension] : []),
+        ...(this.options.bgProcesses ? ["--extension", bgProcessExtension] : []),
+        "--extension",
+        browserVerifyExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
       ],
       extraEnv: {
@@ -662,6 +709,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_ASK_QUESTION: "1",
         PI_STUDIO_GOAL_REVIEW: "1",
         PI_STUDIO_SUBAGENT: "1",
+        ...(this.options.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
+        ...(this.options.bgProcesses ? { PI_STUDIO_BG_PROCESS: "1" } : {}),
+        PI_STUDIO_BROWSER_VERIFY: "1",
         PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
         PI_STUDIO_PROJECT_ID: this.projectId,
         PI_STUDIO_NODE_BIN: process.execPath,
@@ -670,8 +720,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_INITIAL_PERMISSION_MODE: this.defaultPermissionMode,
         PI_STUDIO_DRAFT_PERMISSION_MODE: draftMode ?? "",
         PI_STUDIO_TURN_SNAPSHOT_DIR: snapDir,
+        PI_STUDIO_LITERAL_TOOL_PATHS: this.literalToolPaths ? "1" : "0",
+        PI_STUDIO_CODEMODE_POLICY: join(snapDir, "codemode-policy"),
         PI_STUDIO_LOG_FOLDING: join(snapDir,"fold-tool-logs"),
         PI_STUDIO_AUTHORIZED_ROOTS: JSON.stringify(authorizedRoots),
+        PI_STUDIO_OFFLINE: this.options.offline ? "1" : "0",
         PI_STUDIO_RUN_EPOCH: String(this.processEpoch),
         ...(this.options.memoryDir ? { PI_STUDIO_MEMORY_DIR: this.options.memoryDir } : {})
       },
@@ -1015,9 +1068,24 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       diskTailEntryId: this.diskTailEntryId,
       treeBranchCount: this.treeBranchCount,
       ...(worktree ? { worktree } : {}),
+      ...(this.options.bgProcesses ? { bgProcesses: this.options.bgProcesses.list(this.sessionKey) } : {}),
+      browserVerifications: this.collectBrowserVerifications(turns),
       historyVersion: this.historyEpoch + "." + this.seq,
       seq: this.seq
     };
+  }
+
+  private collectBrowserVerifications(turns: readonly Turn[]): import("../shared/types.js").BrowserVerifySummary[] {
+    const byId = new Map<string, import("../shared/types.js").BrowserVerifySummary>();
+    for (const turn of turns) {
+      for (const tc of turn.toolCalls) {
+        if (tc.browserVerify) byId.set(tc.browserVerify.id, tc.browserVerify);
+      }
+    }
+    for (const live of this.browserVerifications) {
+      byId.set(live.id, live);
+    }
+    return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt).slice(0, 12);
   }
 
   private applyEntriesMeta(entries: Array<Record<string, unknown>>, leafId: string | null, changed?: Set<Turn>): boolean {
@@ -1073,7 +1141,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private formatExternalDisplayPath(rawPath: string): { key: string; displayPath: string } {
-    const cleaned = cleanToolPathArg(rawPath) || rawPath.trim();
+    const cleaned = resolveToolPathArg(rawPath, this.cwd, { preferLiteral: this.literalToolPaths }) || rawPath.trim();
     const absPath = resolve(this.cwd, cleaned);
     const normalizedSlashes = absPath.replaceAll("\\", "/");
     const home = homedir();
@@ -1092,17 +1160,23 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private collectExternalWriteEditSummaries(turn: Turn): TurnFileChangeSummary[] {
     const byKey = new Map<string, TurnFileChangeSummary>();
-    for (const call of turn.toolCalls) {
+    const visit = (call: {
+      status: string;
+      isError: boolean;
+      toolName: string;
+      filePath?: string;
+      fileChange?: { groupPath?: string; lines?: { added: number; removed: number } };
+    }) => {
       if (
         call.status !== "completed" ||
         call.isError ||
         (call.toolName !== "write" && call.toolName !== "edit") ||
         !call.filePath
       ) {
-        continue;
+        return;
       }
       const rawRef = call.fileChange?.groupPath ?? call.filePath;
-      if (this.turnFiles.confineAuthorizedPath(rawRef)) continue;
+      if (this.turnFiles.confineAuthorizedPath(rawRef)) return;
 
       const { key, displayPath } = this.formatExternalDisplayPath(rawRef);
       let summary = byKey.get(key);
@@ -1131,6 +1205,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         summary.statsUnavailable = false;
       } else if (summary.added === 0 && summary.removed === 0) {
         summary.statsUnavailable = true;
+      }
+    };
+    for (const call of turn.toolCalls) {
+      visit(call);
+      if (call.nestedCalls) {
+        for (const nested of call.nestedCalls) visit(nested);
       }
     }
     return [...byKey.values()];
@@ -1170,7 +1250,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       const turn = turns[i]!;
       const extTurnItems = this.collectExternalWriteEditSummaries(turn);
       for (const extItem of extTurnItems) {
-        const key = `external:${workspacePathKey(resolve(this.cwd, cleanToolPathArg(extItem.path) || extItem.path))}`;
+        const key = `external:${workspacePathKey(resolve(this.cwd, resolveToolPathArg(extItem.path, this.cwd, { preferLiteral: this.literalToolPaths }) || extItem.path))}`;
         let acc = extByKey.get(key);
         if (!acc) {
           acc = {
@@ -1687,18 +1767,22 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       const toolName = typeof event.toolName === "string" ? event.toolName : "";
       if (toolName === "write" || toolName === "edit") {
         const toolCallId = String(event.toolCallId || "");
-        const matchedCall = [...res.updatedTurn.toolCalls].reverse().find((c) => c.toolCallId === toolCallId);
+        const matchedCall = this.aggregator.findToolCall(res.updatedTurn, toolCallId);
         const argsObj = event.args && typeof event.args === "object" ? (event.args as Record<string, unknown>) : undefined;
         const rawPath = matchedCall?.filePath || (typeof argsObj?.path === "string" ? argsObj.path : "");
         const resultObj = event.result && typeof event.result === "object" ? (event.result as Record<string, unknown>) : undefined;
         const detailsObj = resultObj?.details && typeof resultObj.details === "object" ? (resultObj.details as Record<string, unknown>) : undefined;
         const fallbackDiff = typeof detailsObj?.diff === "string" ? detailsObj.diff : undefined;
         if (rawPath) {
-          const absTarget = resolve(this.cwd, cleanToolPathArg(rawPath) || rawPath);
+          const absTarget = resolve(this.cwd, resolveToolPathArg(rawPath, this.cwd, { preferLiteral: this.literalToolPaths, toolName }) || rawPath);
           const agentDir = resolveAgentDir(this.options.agentDir);
           if (isPathInsideDir(agentDir, absTarget) || isPathInsideDir(join(this.cwd, ".pi"), absTarget)) {
             this.pendingReloadAfterIdle = true;
           }
+          const allToolCallIds = res.updatedTurn.toolCalls.flatMap((c) => [
+            c.toolCallId,
+            ...(c.nestedCalls?.map((n) => n.toolCallId) ?? [])
+          ]);
           const summaries = this.turnFiles.recordToolMutation({
             turnId: res.updatedTurn.id,
             startedAt: res.updatedTurn.userMessage.timestamp,
@@ -1710,7 +1794,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
             fallbackDiff,
             turnMeta: {
               userText: res.updatedTurn.userMessage.text,
-              toolCallIds: res.updatedTurn.toolCalls.map((c) => c.toolCallId)
+              toolCallIds: allToolCallIds
             }
           });
           if (summaries) {
@@ -1865,14 +1949,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const turnMeta = turnSnapshot
       ? {
           userText: turnSnapshot.userMessage.text,
-          toolCallIds: turnSnapshot.toolCalls.map((c) => c.toolCallId)
+          toolCallIds: turnSnapshot.toolCalls.flatMap((c) => [
+            c.toolCallId,
+            ...(c.nestedCalls?.map((n) => n.toolCallId) ?? [])
+          ])
         }
       : undefined;
     const capturedShell = this.turnShellCommands.get(turnId) ?? [];
     this.turnShellCommands.delete(turnId);
     const previewShell = turnSnapshot
       ? turnSnapshot.toolCalls
-          .filter((c) => c.toolName === "bash" || c.toolName === "powershell")
+          .flatMap((c) => [
+            ...(c.toolName === "bash" || c.toolName === "powershell" ? [c] : []),
+            ...(c.nestedCalls?.filter((n) => n.toolName === "bash" || n.toolName === "powershell") ?? [])
+          ])
           .map((c) => [c.argsPreview, c.filePath].filter(Boolean).join(" "))
           .filter(Boolean)
       : [];
@@ -2065,9 +2155,26 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           }
           return;
         }
+        if (req.title === LSP_BRIDGE_TITLE) {
+          this.handleLspBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
+        if (req.title === BG_PROCESS_BRIDGE_TITLE) {
+          this.handleBgProcessBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
+        if (req.title === BROWSER_VERIFY_BRIDGE_TITLE) {
+          this.handleBrowserVerifyBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
         const subagentPayload = parseSubagentProtocol(req.placeholder);
         if (subagentPayload) {
           this.handleSubagentDispatchRequest(req.id, subagentPayload.tasks);
+          return;
+        }
+        const subagentMsgPayload = parseSubagentMessageProtocol(req.placeholder);
+        if (subagentMsgPayload) {
+          this.handleSubagentMessageRequest(req.id, subagentMsgPayload);
           return;
         }
         const askPayload = parseAskQuestionProtocol(req.placeholder);
@@ -2244,6 +2351,69 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           }
           return;
         }
+        if (key === HOOK_STATUS_KEY && typeof req.statusText === "string" && req.statusText.length > 0) {
+          try {
+            const parsed = JSON.parse(req.statusText) as import("../shared/types.js").TurnHookEvent;
+            if (parsed && typeof parsed.hookName === "string" && typeof parsed.event === "string") {
+              const updatedTurn = this.aggregator.recordHookEvent(parsed);
+              if (updatedTurn) {
+                this.emitWs({
+                  type: "turn_upsert",
+                  sessionKey: this.sessionKey,
+                  seq: this.nextSeq(),
+                  turn: updatedTurn,
+                  statusLabel: this.computeStatusLabel(),
+                  isStreaming: this.isStreaming,
+                  isCompacting: this.isCompacting,
+                  isRetrying: this.isRetrying
+                });
+              }
+            }
+          } catch {
+            // Ignore malformed hook event payload
+          }
+          return;
+        }
+        if (key === AUTO_DECISION_STATUS_KEY && typeof req.statusText === "string" && req.statusText.length > 0) {
+          try {
+            const parsed = JSON.parse(req.statusText) as {
+              ts?: number;
+              toolName?: string;
+              decision?: "allow" | "deny";
+              source?: string;
+              model?: string;
+              reason?: string;
+            };
+            if (parsed && (parsed.decision === "allow" || parsed.decision === "deny")) {
+              const updatedTurn = this.aggregator.recordHookEvent({
+                id: `auto-${parsed.ts ?? Date.now()}`,
+                event: "PreToolUse",
+                hookName: parsed.model ? `Auto Mode (${parsed.model})` : "Auto Mode",
+                source: "global",
+                outcome: parsed.decision === "allow" ? "allow" : "block",
+                durationMs: 0,
+                ...(parsed.toolName ? { toolName: parsed.toolName } : {}),
+                ...(parsed.reason ? { message: parsed.reason } : {}),
+                ts: parsed.ts ?? Date.now()
+              });
+              if (updatedTurn) {
+                this.emitWs({
+                  type: "turn_upsert",
+                  sessionKey: this.sessionKey,
+                  seq: this.nextSeq(),
+                  turn: updatedTurn,
+                  statusLabel: this.computeStatusLabel(),
+                  isStreaming: this.isStreaming,
+                  isCompacting: this.isCompacting,
+                  isRetrying: this.isRetrying
+                });
+              }
+            }
+          } catch {
+            // Ignore malformed auto-decision payload
+          }
+          return;
+        }
         const planWasActive = key === PLAN_STATUS_KEY && this.isPlanModeActive();
         if (typeof req.statusText === "string" && req.statusText.length > 0) {
           this.extensionStatuses[key] = req.statusText;
@@ -2253,7 +2423,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         if (key === PERMISSION_STATUS_KEY) {
           const status = this.getReportedPermissionState();
           const mode = status?.baseMode;
-          if (mode === "read-only" || mode === "ask-risky" || mode === "standard") {
+          if (mode === "read-only" || mode === "ask-risky" || mode === "auto" || mode === "standard") {
             this.processPermissionMode = mode;
             if (!this.options.sessionFile && status && typeof status.explicitMode === "boolean") {
               this.draftPermissionOverride = status.explicitMode ? mode : undefined;
@@ -2278,6 +2448,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
             waiter.resolve();
           }
           this.permissionWaiters.clear();
+        }
+        if ((key === GOAL_STATUS_KEY || key === GOAL_RECOVERY_KEY) && this.goalStatusWaiters.size > 0) {
+          for (const waiter of this.goalStatusWaiters) {
+            clearTimeout(waiter.timer);
+            waiter.resolve();
+          }
+          this.goalStatusWaiters.clear();
         }
         if (key === "pi-studio-image") this.emitStatusPatch();
       } else if (method === "setWidget") {
@@ -2403,6 +2580,11 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       waiter.resolve();
     }
     this.permissionWaiters.clear();
+    for (const waiter of this.goalStatusWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+    this.goalStatusWaiters.clear();
     void this.cancelPendingSubagentRequests();
 
     const interruptedTurn = this.aggregator.markProcessCrashed(msg);
@@ -2436,24 +2618,48 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private cacheScope() {
     return JSON.stringify([this.thinkingLevel, this.getPermissionState().effectiveReadOnly,
-      this.isPlanModeActive(), Boolean(this.extensionStatuses[GOAL_STATUS_KEY]), this.foldingMode]);
+      this.isPlanModeActive(), Boolean(this.extensionStatuses[GOAL_STATUS_KEY]), this.foldingMode, this.codemodePolicyMode]);
   }
 
   private syncContextPolicy() {
+    if (!this.snapDir) return;
     const settings = this.options.execution?.settings;
     const logs = settings?.foldToolLogs ?? true;
     const reads = settings?.reuseFileReads ?? true;
     const mode = reads ? (logs ? "both" : "reads") : (logs ? "1" : "0");
-    if (!this.snapDir || mode === this.foldingMode) return;
-    this.previousCache = undefined;
-    const file = join(this.snapDir,"fold-tool-logs");
-    try {
-      writeAtomicSecure(file,mode);
-      this.foldingMode = mode;
-    } catch {
-      // A missing switch leaves the model context untouched. Retry at the next sync.
-      try { unlinkSync(file); } catch { /* Already unavailable. */ }
-      this.foldingMode = undefined;
+    if (mode !== this.foldingMode) {
+      this.previousCache = undefined;
+      const file = join(this.snapDir,"fold-tool-logs");
+      try {
+        writeAtomicSecure(file,mode);
+        this.foldingMode = mode;
+      } catch {
+        // A missing switch leaves the model context untouched. Retry at the next sync.
+        try { unlinkSync(file); } catch { /* Already unavailable. */ }
+        this.foldingMode = undefined;
+      }
+    }
+    const cmMode = this.codemodeSupported && (settings?.enableCodemode ?? true) ? "1" : "0";
+    if (cmMode !== this.codemodePolicyMode) {
+      const prevCmMode = this.codemodePolicyMode;
+      this.previousCache = undefined;
+      const cmFile = join(this.snapDir, "codemode-policy");
+      try {
+        writeAtomicSecure(cmFile, cmMode);
+        this.codemodePolicyMode = cmMode;
+        if (
+          prevCmMode !== undefined &&
+          this.processState === "ready" &&
+          !this.isBusy &&
+          this.rpc?.isAlive &&
+          this.hasRegisteredExtensionCommand(PERMISSION_COMMAND)
+        ) {
+          void this.rpc.sendCommand({ type: "prompt", message: `/${PERMISSION_COMMAND} _sync-codemode` }).catch(() => {});
+        }
+      } catch {
+        try { unlinkSync(cmFile); } catch { /* Already unavailable. */ }
+        this.codemodePolicyMode = undefined;
+      }
     }
   }
 
@@ -2701,6 +2907,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.hasRegisteredExtensionCommand(PERMISSION_COMMAND);
     const isLocalPlanCommand = () => canInvokeLocalCommand && LOCAL_PLAN_COMMANDS.has(msg) &&
       this.hasRegisteredExtensionCommand("plan");
+    const isLocalGoalEditCommand = () => canInvokeLocalCommand && goalInvocation?.action === "edit" &&
+      this.hasRegisteredExtensionCommand("goal");
     const prepareDraftDefaultPermission = async () => {
       if (!this.isDraftBeforeFirstTurn || isLocalPermissionCommand()) return;
       if (this.defaultPermissionSync) await this.defaultPermissionSync.catch(() => {});
@@ -2934,7 +3142,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         type: steerRun === undefined ? "prompt" : "steer",
         message: msg,
         ...(params.images?.length ? { images: params.images } : {}),
-        ...(steerRun === undefined && effectiveBehavior && !isLocalPermissionCommand() && !isLocalPlanCommand()
+        ...(steerRun === undefined && effectiveBehavior && !isLocalPermissionCommand() && !isLocalPlanCommand() && !isLocalGoalEditCommand()
           ? { streamingBehavior: effectiveBehavior } : {})
       });
 
@@ -3197,6 +3405,60 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return saved;
   }
 
+  /** Updates the active or paused /goal objective and/or round limit without resetting progress. */
+  async updateGoal(params: { goal?: string; maxRounds?: number; steer?: boolean }): Promise<void> {
+    this.touch();
+    const hasGoal = Boolean(this.extensionStatuses[GOAL_STATUS_KEY] || this.extensionStatuses[GOAL_RECOVERY_KEY]);
+    if (!hasGoal) {
+      throw new Error("当前会话没有进行中或暂停的目标可编辑。");
+    }
+    if (!this.rpc?.isAlive) {
+      throw new Error("当前会话进程未就绪，请先恢复会话后再编辑目标。");
+    }
+    const cleanGoal = typeof params.goal === "string" ? params.goal.trim().slice(0, 4000) : undefined;
+    const hasRounds = typeof params.maxRounds === "number" && Number.isFinite(params.maxRounds);
+    if (!cleanGoal && !hasRounds) {
+      throw new Error("请填写新的目标内容或有效的最大轮次。");
+    }
+    const rawCurrent = this.extensionStatuses[GOAL_STATUS_KEY] || this.extensionStatuses[GOAL_RECOVERY_KEY];
+    if (rawCurrent) {
+      try {
+        const cur = JSON.parse(rawCurrent) as { goal?: string; maxRounds?: number; round?: number };
+        const effectiveGoal = cleanGoal || cur.goal;
+        const rawRounds = hasRounds ? Math.max(1, Math.min(100, Math.trunc(params.maxRounds!))) : cur.maxRounds;
+        const effectiveRounds =
+          typeof rawRounds === "number" && typeof cur.round === "number"
+            ? Math.max(rawRounds, cur.round)
+            : rawRounds;
+        if (effectiveGoal === cur.goal && effectiveRounds === cur.maxRounds) {
+          return;
+        }
+      } catch {
+        // Proceed with RPC command if status JSON cannot be parsed.
+      }
+    }
+    const payload = {
+      ...(cleanGoal ? { goal: cleanGoal } : {}),
+      ...(hasRounds ? { maxRounds: Math.trunc(params.maxRounds!) } : {}),
+      ...(params.steer !== undefined ? { steer: Boolean(params.steer) } : {})
+    };
+    const statusAck = new Promise<void>((resolve) => {
+      const entry = {
+        resolve,
+        timer: setTimeout(() => {
+          this.goalStatusWaiters.delete(entry);
+          resolve();
+        }, 1200)
+      };
+      this.goalStatusWaiters.add(entry);
+    });
+    await this.rpc.sendCommand({
+      type: "prompt",
+      message: `/goal _edit ${JSON.stringify(payload)}`
+    });
+    await statusAck;
+  }
+
   /** Stops autonomous /goal mode immediately and aborts the active run if streaming. */
   async stopGoal(): Promise<void> {
     this.touch();
@@ -3342,9 +3604,204 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return this.subagentCleanup;
   }
 
+  private handleLspBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    const lspManager = this.options.lspManager;
+    if (!lspManager || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: LspBridgeRequest;
+    try {
+      parsed = JSON.parse(rawPayload) as LspBridgeRequest;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    void lspManager
+      .handleBridgeRequest(parsed, {
+        cwd: this.cwd,
+        authorizedRoots: authorizedRoots.length > 0 ? authorizedRoots : [this.cwd]
+      })
+      .then((result) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch(() => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          cancelled: true
+        });
+      });
+  }
+
+  private handleBgProcessBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    const bgProcesses = this.options.bgProcesses;
+    if (!bgProcesses || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: BgProcessBridgeRequest;
+    try {
+      parsed = JSON.parse(rawPayload) as BgProcessBridgeRequest;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    void bgProcesses
+      .handleBridgeRequest(parsed, {
+        sessionKey: this.sessionKey,
+        cwd: this.cwd,
+        authorizedRoots: authorizedRoots.length > 0 ? authorizedRoots : [this.cwd]
+      })
+      .then((result) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch(() => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          cancelled: true
+        });
+      });
+  }
+
+  private handleBrowserVerifyBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    if (this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: BrowserVerifyRequest;
+    try {
+      parsed = JSON.parse(rawPayload) as BrowserVerifyRequest;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const abort = AbortSignal.timeout(50_000);
+    void runBrowserVerification(parsed, {
+      daemonPort: this.options.getDaemonPort?.(),
+      artifactsDir: this.options.verifyArtifactsDir,
+      sessionId: this.sessionId || this.sessionKey,
+      signal: abort
+    })
+      .then((summary) => {
+        this.browserVerifications = [summary, ...this.browserVerifications.filter((v) => v.id !== summary.id)].slice(0, 12);
+        this.emitWs({
+          type: "state_patch",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          patch: { browserVerifications: this.collectBrowserVerifications(this.aggregator.getTurns()) }
+        });
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({ ok: true, summary })
+        });
+      })
+      .catch((err) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        });
+      });
+  }
+
+  listSubagentRuns(): import("../shared/types.js").SubagentRunSummary[] {
+    return this.subagents.listSessionRuns(this.sessionKey);
+  }
+
+  async messageSubagentRun(
+    runId: string,
+    message: string,
+    timeoutMinutes?: number
+  ): Promise<{ summary: import("../shared/types.js").SubagentRunSummary; outputText: string }> {
+    const activeTurnId = this.aggregator.getActiveTurn()?.id;
+    return this.subagents.messageRun(this.sessionKey, runId, message, {
+      timeoutMinutes,
+      onUpdate: (summary) => {
+        this.aggregator.upsertSubagentRun(summary.turnId || activeTurnId, summary);
+        this.emitWs({
+          type: "subagent_update",
+          sessionKey: this.sessionKey,
+          ...(summary.turnId || activeTurnId ? { turnId: summary.turnId || activeTurnId } : {}),
+          run: summary
+        });
+      }
+    });
+  }
+
+  private handleSubagentMessageRequest(
+    reqId: string | undefined,
+    payload: { runId: string; message: string; timeoutMinutes?: number }
+  ): void {
+    if (!reqId) return;
+    if (this.aborting || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    this.activeSubagentReqIds.add(reqId);
+    void this.messageSubagentRun(payload.runId, payload.message, payload.timeoutMinutes)
+      .then((run) => {
+        const stillPending = this.activeSubagentReqIds.delete(reqId);
+        if (!stillPending || this.disposed || !this.rpc?.isAlive) return;
+        this.rpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({ ok: true, run })
+        });
+      })
+      .catch((err) => {
+        const stillPending = this.activeSubagentReqIds.delete(reqId);
+        if (!stillPending || this.disposed || !this.rpc?.isAlive) return;
+        this.rpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        });
+      });
+  }
+
   private handleSubagentDispatchRequest(
     reqId: string | undefined,
-    tasks: Array<{ role: string; task: string; model?: string; thinking?: string; timeoutMinutes?: number; dependsOn?: number[] }>
+    tasks: Array<{
+      role: string;
+      task: string;
+      model?: string;
+      thinking?: string;
+      timeoutMinutes?: number;
+      dependsOn?: number[];
+      workspace?: "inherit" | "worktree";
+      keepSession?: boolean;
+    }>
   ): void {
     if (!reqId) return;
     if (this.aborting || this.disposed || this.startPromise || this.stopPromise || this.subagentCleanup || !this.rpc?.isAlive || this.processState !== "ready") {
@@ -3370,13 +3827,19 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         parentAllocation: this.allocation,
         lock: this.modelLock,
         readOnlyOnly,
+        lspManager: this.options.lspManager,
+        authorizedRoots: this.turnFiles.getPinnedAuthorizedRootPaths(),
+        subagentSessionsDir: this.options.subagentSessionsDir,
+        createSubagentWorktree: this.options.createSubagentWorktree,
         tasks: tasks.map((t) => ({
           role: t.role,
           task: t.task,
           ...(t.model ? { model: t.model } : {}),
           ...(t.thinking ? { thinking: t.thinking as ThinkingLevel } : {}),
           ...(t.dependsOn ? { dependsOn:t.dependsOn } : {}),
-          ...(t.timeoutMinutes !== undefined ? { timeoutMinutes: t.timeoutMinutes } : {})
+          ...(t.timeoutMinutes !== undefined ? { timeoutMinutes: t.timeoutMinutes } : {}),
+          ...(t.workspace ? { workspace: t.workspace } : {}),
+          ...(t.keepSession !== undefined ? { keepSession: t.keepSession } : {})
         })),
         onUpdate: (summary) => {
           this.aggregator.upsertSubagentRun(activeTurnId, summary);
@@ -3549,7 +4012,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const parsed = this.getReportedPermissionState();
     // An optimistic turn or local command card does not make this draft's inherited permissions current.
     const restrictiveness = (m: SessionPermissionMode): number =>
-      m === "read-only" ? 2 : m === "ask-risky" ? 1 : 0;
+      m === "read-only" ? 3 : m === "ask-risky" ? 2 : m === "auto" ? 1 : 0;
     let baseMode = this.processPermissionMode;
     if (
       this.isDraftBeforeFirstTurn && parsed?.explicitMode === false && !parsed.forced &&
@@ -3611,7 +4074,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private isToolGuardEnforced(): boolean {
-    return this.isReadOnlyEnforced() || this.getPermissionState().baseMode === "ask-risky";
+    const mode = this.getPermissionState().baseMode;
+    return this.isReadOnlyEnforced() || mode === "ask-risky" || mode === "auto";
   }
 
   private isAcpApprovalBlocked(): boolean {
@@ -4642,7 +5106,34 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
-  async navigateTree(req: TreeNavigateRequest): Promise<TreeNavigateResponse> {
+  async rewindAndResend(req: ResendRequest): Promise<ResendResult> {
+    const turn = this.aggregator.getTurnById(req.turnId);
+    if (!req.message.trim() || !req.expectedLeafId || !req.entryId || turn?.userEntryId !== req.entryId) {
+      throw new FileConflictError("原提问或会话已变化，请刷新后重试。");
+    }
+    const images = turn.userMessage.images;
+    let revertedPaths: string[] = [];
+    if (req.mode === "both") {
+      if (!req.planFingerprint) throw new FileConflictError("请先预览文件改动。");
+      const result = await this.executeAtomicCheckpointRevert(req);
+      revertedPaths = result.revertedPaths;
+    } else if (req.mode === "conversation") {
+      const result = await this.navigateTree({ targetId: req.entryId, summarize: false }, req.expectedLeafId);
+      if (result.cancelled) throw new FileConflictError("回退已取消，未发送。");
+    } else {
+      throw new Error("请选择回退范围。");
+    }
+    // Keep rewind and dispatch in one request. Another tab must not insert a turn
+    // between them, and a rejected prompt must never retry the file rollback.
+    try {
+      await this.sendPrompt({ message: req.message, images, clientRequestId: crypto.randomUUID() });
+      return { sent: true, revertedPaths, snapshot: this.getSnapshot() };
+    } catch {
+      return { sent: false, revertedPaths, snapshot: this.getSnapshot() };
+    }
+  }
+
+  async navigateTree(req: TreeNavigateRequest, expectedLeafId?: string): Promise<TreeNavigateResponse> {
     this.touch();
     const targetId = typeof req.targetId === "string" ? req.targetId.trim() : "";
     if (!targetId) {
@@ -4666,6 +5157,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         .sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" })
         .catch(() => null);
       const targetEntry = preEntries?.entries?.find((e) => e && e.id === targetId);
+      if (expectedLeafId !== undefined && (
+        preEntries?.leafId !== expectedLeafId || targetEntry?.type !== "message" ||
+        (targetEntry.message as { role?: string } | undefined)?.role !== "user" ||
+        !activeBranch(preEntries.entries ?? [], expectedLeafId).some(entry => entry.id === targetId)
+      )) {
+        throw new FileConflictError("原提问或会话已变化，请刷新后重试。");
+      }
       if (!targetEntry) {
         throw new Error(`找不到目标分支节点：${targetId}`);
       }
@@ -4677,7 +5175,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         editorText = extractTextContent(targetEntry.content);
       }
 
-      const nativeTargetId = treeTargetWithReplyTiming(targetId, preEntries?.entries ?? []);
+      const nativeTargetId = expectedLeafId === undefined ? treeTargetWithReplyTiming(targetId, preEntries?.entries ?? []) : targetId;
       const navResult = await this.runTreeNavigateBridge(nativeTargetId, {
         summarize: Boolean(req.summarize),
         customInstructions: req.customInstructions,
@@ -4688,6 +5186,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       }
 
       await this.reloadSessionAfterTreeMutation(navResult.leafId ?? null);
+      if (expectedLeafId !== undefined && !navResult.cancelled && navResult.leafId !== (targetEntry.parentId ?? null)) {
+        throw new FileConflictError("未能确认回退位置，已停止发送。");
+      }
 
       return {
         cancelled: navResult.cancelled,
@@ -4742,10 +5243,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       waiter.resolve();
     }
     this.permissionWaiters.clear();
+    for (const waiter of this.goalStatusWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve();
+    }
+    this.goalStatusWaiters.clear();
     const cancellingSubagents = this.cancelPendingSubagentRequests();
+    const stoppingBg = this.options.bgProcesses?.stopSession(this.sessionKey);
+    if (reason === "stopped") {
+      this.unsubscribeBgProcesses?.();
+      this.unsubscribeBgProcesses = undefined;
+    }
     this.processState = reason;
     // Aborting the title probe initiates shutdown; the child can still hold the workspace cwd.
-    const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents, this.autoTitleTask]).then(() => {});
+    const stopped = Promise.all([this.rpc?.shutdown(), cancellingSubagents, stoppingBg, this.autoTitleTask]).then(() => {});
     this.stopPromise = stopped.finally(() => {
       this.rpc = null;
       this.stopPromise = null;

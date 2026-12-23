@@ -903,3 +903,84 @@ it("discovers native google-ai-ultra and preserves Pi 1.10.0 model label and ran
     supportsApiKey: false
   });
 }, 20_000);
+
+it("rewinds and resends in one real Pi session, with an explicit choice about files", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-rewind-test-")));
+  const cwd = path.join(root, "project");
+  const agentDir = path.join(root, "agent");
+  fs.mkdirSync(cwd);
+  fs.mkdirSync(agentDir);
+  const file = path.join(cwd, "example.txt");
+  fs.writeFileSync(file, "before");
+  const mock = await startMockOpenAiServer({ toolFor: (prompt: string) => prompt.startsWith("EDIT_FILE")
+    ? { name: "write", args: {path:"example.txt",content:"after"} } : undefined });
+  fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({defaultProvider:"local-mock",defaultModel:"mock-gpt"}));
+  fs.writeFileSync(path.join(agentDir, "models.json"), JSON.stringify({providers:{"local-mock":{
+    api:"openai-completions",apiKey:"mock-local-key",baseUrl:mock.baseUrl,
+    models:[{id:"mock-gpt",name:"Mock GPT",reasoning:false,input:["text","image"],contextWindow:128000,maxTokens:4096}]
+  }}}));
+  const server = await startPiWebServer({piBin:"pi", stateDir:path.join(root,"state"), agentDirOverride:agentDir,
+    offline:true, preferredPort:0, strictPort:true, idleTimeoutMs:0});
+  cleanups.push(async () => {
+    await server.stop();
+    await mock.close();
+    fs.rmSync(root, {recursive:true,force:true,maxRetries:10,retryDelay:50});
+  });
+  const project = server.runtimes.registerProject(cwd);
+  const rt = await server.runtimes.createDraftSession(project.projectId);
+  const waitForTurn = async (text: string) => {
+    await vi.waitFor(() => {
+      const last = rt.getSnapshot().turns.at(-1)!;
+      expect(last.userMessage.text).toBe(text);
+      expect(last.status).toBe("completed");
+      expect(last.userEntryId).toBeTruthy();
+      expect(rt.isBusy).toBe(false);
+    }, {timeout:5500});
+    return rt.getSnapshot().turns.at(-1)!;
+  };
+  const preview = async (turn: {id: string; userEntryId?: string}) => {
+    const plan = await rt.previewCheckpointRevert(turn.id);
+    return {turnId:turn.id, entryId:turn.userEntryId!, expectedLeafId:plan.activeLeafId!,
+      planFingerprint:plan.planFingerprint, message:"replacement"};
+  };
+  await rt.sendPrompt({message:"seed"});
+  await waitForTurn("seed");
+  const original = rt.currentSessionFile;
+  const attachment = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAEElEQVR4nGNgGAWjYBTAAAADEAABPywr7AAAAABJRU5ErkJggg==";
+  await rt.sendPrompt({message:"EDIT_FILE one", images:[{type:"image",mimeType:"image/png",data:attachment}]});
+  const old = await waitForTurn("EDIT_FILE one");
+  expect(fs.readFileSync(file,"utf8")).toBe("after");
+  const stale = await preview(old);
+  await rt.sendPrompt({message:"later message"});
+  await waitForTurn("later message");
+  await expect(rt.rewindAndResend({...stale,mode:"conversation"})).rejects.toThrow();
+  const current = await preview(old);
+  fs.writeFileSync(file,"manual");
+  await expect(rt.rewindAndResend({...current,mode:"both"})).rejects.toThrow();
+  expect(fs.readFileSync(file,"utf8")).toBe("manual");
+  expect(rt.getSnapshot().turns).toHaveLength(3);
+  const replacement = await rt.rewindAndResend({...current,mode:"conversation"});
+  expect(replacement.sent).toBe(true);
+  await waitForTurn("replacement");
+  expect(JSON.stringify(mock.requests.at(-1).messages)).toContain("data:image");
+  expect(rt.getSnapshot().turns.at(-1)?.userMessage.images?.[0]?.data).toBe(attachment);
+  expect(rt.getSnapshot().turns.map(t => t.userMessage.text)).toEqual(["seed","replacement"]);
+  expect(JSON.stringify(mock.requests.at(-1).messages)).not.toContain("later message");
+  expect(fs.readFileSync(file,"utf8")).toBe("manual");
+  await rt.sendPrompt({message:"EDIT_FILE two"});
+  const second = await waitForTurn("EDIT_FILE two");
+  expect(fs.readFileSync(file,"utf8")).toBe("after");
+  const combined = await rt.rewindAndResend({...await preview(second),mode:"both",message:"fixed"});
+  expect(combined.sent).toBe(true);
+  await waitForTurn("fixed");
+  expect(fs.readFileSync(file,"utf8")).toBe("manual");
+  expect(rt.currentSessionFile).toBe(original);
+  expect(rt.getSnapshot().turns.map(t => t.userMessage.text)).toEqual(["seed","replacement","fixed"]);
+  expect(fs.readFileSync(original!,"utf8")).toContain("later message");
+  expect(server.runtimes.listSessionsForProject(project.projectId)).toHaveLength(1);
+  const first = await preview(rt.getSnapshot().turns[0]!);
+  expect((await rt.rewindAndResend({...first,mode:"conversation",message:"first rewritten"})).sent).toBe(true);
+  await waitForTurn("first rewritten");
+  expect(rt.getSnapshot().turns).toHaveLength(1);
+  expect(rt.currentSessionFile).toBe(original);
+}, 35000);

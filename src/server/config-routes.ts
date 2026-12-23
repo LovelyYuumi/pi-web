@@ -31,6 +31,8 @@ import {
   upsertThemeConfig,
   writeKeybindingsConfig
 } from "../pi/tui-config-store.js";
+import { readHooksOverview, saveHooksConfig } from "./hooks-engine.js";
+import { saveLspSettings } from "./lsp-registry.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { ForbiddenPathError } from "./workspace-inspector.js";
 import type { PiWebWsServer } from "./ws-server.js";
@@ -843,6 +845,76 @@ async function dispatchConfigRoute(
     });
     const reload = await notifyAndReload(ctx, scope, "agents");
     ctx.sendJson(res, 200, { ...roles, ...reload });
+    return true;
+  }
+
+  // 10. Deterministic Lifecycle Hooks
+  if (path === "/api/config/hooks" && method === "GET") {
+    const projectCwd = resolveProjectCwd(ctx.runtimes, url.searchParams.get("projectId"));
+    ctx.sendJson(res, 200, readHooksOverview({ agentDirOverride, cwd: projectCwd }));
+    return true;
+  }
+
+  if (path === "/api/config/hooks" && method === "PUT") {
+    const body = await ctx.readJsonBody(req);
+    const scope = parseScope(body.scope);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    const overview = saveHooksConfig({
+      scope,
+      agentDirOverride,
+      cwd: projectCwd,
+      document: body.document ?? { hooks: body.hooks ?? {} }
+    });
+    ctx.markInternalWrite?.("hooks");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope,
+      resource: "hooks",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
+    ctx.sendJson(res, 200, overview);
+    return true;
+  }
+
+  // 11. LSP Code Intelligence
+  if (path === "/api/config/lsp" && method === "GET") {
+    const projectCwd = resolveProjectCwd(ctx.runtimes, url.searchParams.get("projectId"));
+    ctx.sendJson(res, 200, ctx.runtimes.lspManager.getOverview(projectCwd));
+    return true;
+  }
+
+  if (path === "/api/config/lsp" && method === "PUT") {
+    const body = await ctx.readJsonBody(req);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    const saved = saveLspSettings(
+      {
+        ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+        ...(typeof body.postEditDiagnostics === "boolean"
+          ? { postEditDiagnostics: body.postEditDiagnostics }
+          : {}),
+        ...(body.customServers && typeof body.customServers === "object"
+          ? { customServers: body.customServers as Record<string, import("../shared/types.js").LspCustomServerConfig> }
+          : {})
+      },
+      agentDirOverride
+    );
+    if (!saved.enabled) {
+      await ctx.runtimes.lspManager.stopAllDrivers();
+    }
+    ctx.markInternalWrite?.("lsp");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope: "global",
+      resource: "lsp",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
+    ctx.sendJson(res, 200, ctx.runtimes.lspManager.getOverview(projectCwd));
     return true;
   }
 

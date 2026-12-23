@@ -24,11 +24,13 @@ import type {
   AskQuestionSummary,
   ContextReuse,
   ImageContent,
+  NestedToolCallSummary,
   SafeModelInfo,
   SubagentRunSummary,
   ThinkingLevel,
   Turn,
   TurnFileChangeSummary,
+  TurnHookEvent,
   TurnMetrics,
   TurnModelInfo,
   TurnStatus,
@@ -38,6 +40,7 @@ import type {
 
 const MAX_TOOL_BUFFER_BYTES = 256 * 1024;
 const PREVIEW_BYTES = 4 * 1024;
+const MAX_NESTED_TOOL_CALLS = 256;
 
 type CallModel = Pick<SafeModelInfo, "provider" | "id" | "name" | "contextWindow" | "maxTokens">;
 
@@ -177,12 +180,12 @@ export function extractImagesContent(content: unknown): ImageContent[] | undefin
   return images.length > 0 ? images : undefined;
 }
 
-function extractFilePath(args: unknown): string | undefined {
+function extractFilePath(args: unknown, literalPaths = false): string | undefined {
   if (!args || typeof args !== "object") return undefined;
   const p = (args as Record<string, unknown>).path;
   if (typeof p !== "string") return undefined;
-  // Match the file argument syntax accepted by Pi's built-in file tools.
-  const path = p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
+  // Pi 1.11+ preserves leading `@` and Unicode spaces verbatim (#12758); older Pi 1.x stripped them.
+  const path = literalPaths ? p : p.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").replace(/^@/, "");
   if (path === "~") return homedir();
   if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\"))) return join(homedir(), path.slice(2));
   if (path.startsWith("file://")) {
@@ -222,6 +225,8 @@ export function describeToolAction(toolName: string, args?: unknown): string {
       return "正在运行命令";
     case "grep":
       return "正在搜索代码";
+    case "codemode":
+      return "正在执行 Codemode 脚本";
     case "generate_image":
       return "正在生成图片";
     case "goal_complete":
@@ -365,6 +370,7 @@ export class TurnAggregator {
   private toolOutputs = new Map<string, { fullBuffered: string; totalBytes: number; truncated: boolean }>();
   private readonly pathsByTarget = new WeakMap<Turn, Map<string, string>>();
   private readonly callsByTurn = new WeakMap<Turn, Map<string, TurnToolCall>>();
+  private readonly nestedByTurn = new WeakMap<Turn, Map<string, NestedToolCallSummary>>();
   private readonly usedOutputKeys = new Set<string>();
   private toolKeySequence = 0;
   private readonly startedEditTargets = new WeakMap<TurnToolCall, string>();
@@ -404,9 +410,12 @@ export class TurnAggregator {
   private completedTextPrefix = "";
   private activeMessageHasFinalized = false;
 
-  constructor(options?: { nowMs?: () => number; resolveEditTarget?: (path: string) => string | undefined }) {
+  private readonly literalPaths: boolean;
+
+  constructor(options?: { nowMs?: () => number; resolveEditTarget?: (path: string) => string | undefined; literalPaths?: boolean }) {
     this.resolveEditTarget = options?.resolveEditTarget;
     this.nowMs = options?.nowMs ?? (() => performance.now());
+    this.literalPaths = Boolean(options?.literalPaths);
   }
 
   get hasTurns(): boolean {
@@ -438,17 +447,43 @@ export class TurnAggregator {
         if ((tool.toolName==="write" || tool.toolName==="edit") && calls.delete(tool.toolCallId)) {
           paths.push(tool.fileChange?.groupPath ?? tool.filePath);
         }
+        if (tool.nestedCalls) {
+          for (const nested of tool.nestedCalls) {
+            if ((nested.toolName==="write" || nested.toolName==="edit") && calls.delete(nested.toolCallId)) {
+              paths.push(nested.fileChange?.groupPath ?? nested.filePath);
+            }
+          }
+        }
       }
       if (paths.length) turns.push({id:turn.id,paths});
     }
     return {turns:turns.reverse(), incomplete:calls.size>0};
   }
 
+  /** Looks up a top-level or nested tool call inside a turn by toolCallId. */
+  findToolCall(turn: Turn, toolCallId: string): { filePath?: string; toolName: string; isNested: boolean } | undefined {
+    const nested = this.nestedByTurn.get(turn)?.get(toolCallId);
+    if (nested) return { filePath: nested.filePath, toolName: nested.toolName, isNested: true };
+    const top = this.callsByTurn.get(turn)?.get(toolCallId);
+    if (top) return { filePath: top.filePath, toolName: top.toolName, isNested: false };
+    for (let i = turn.toolCalls.length - 1; i >= 0; i--) {
+      const c = turn.toolCalls[i]!;
+      if (c.toolCallId === toolCallId) return { filePath: c.filePath, toolName: c.toolName, isNested: false };
+      const nc = c.nestedCalls?.find((n) => n.toolCallId === toolCallId);
+      if (nc) return { filePath: nc.filePath, toolName: nc.toolName, isNested: true };
+    }
+    return undefined;
+  }
+
   getTurns(): Turn[] {
     return this.turns.map((t) => ({
       ...t,
       thinkingBlocks: t.thinkingBlocks.map((b) => ({ ...b })),
-      toolCalls: t.toolCalls.map((tc) => ({ ...tc })),
+      toolCalls: t.toolCalls.map((tc) => ({
+        ...tc,
+        ...(tc.nestedCalls ? { nestedCalls: tc.nestedCalls.map((nc) => ({ ...nc })) } : {})
+      })),
+      ...(t.hookEvents?.length ? { hookEvents: t.hookEvents.map((he) => ({ ...he })) } : {}),
       ...(t.fileChanges !== undefined ? { fileChanges: t.fileChanges.map((fc) => ({ ...fc })) } : {}),
       stats: { ...t.stats },
       ...(t.metrics ? { metrics: { ...t.metrics } } : {})
@@ -855,7 +890,18 @@ export class TurnAggregator {
         const toolCallId = typeof msg.toolCallId === "string" ? msg.toolCallId : `tool_${ts}`;
         const toolName = typeof msg.toolName === "string" ? msg.toolName : "tool";
         const resultText = extractTextContent(msg.content);
-        this.storeToolResult(current, toolCallId, toolName, undefined, resultText, Boolean(msg.isError), undefined, msg.details, typeof msg.timestamp === "number" ? msg.timestamp : -Infinity);
+        this.storeToolResult(
+          current,
+          toolCallId,
+          toolName,
+          undefined,
+          resultText,
+          Boolean(msg.isError),
+          undefined,
+          msg.details,
+          typeof msg.timestamp === "number" ? msg.timestamp : -Infinity,
+          msg.nestedCalls
+        );
         recomputeStats(current);
       }
     }
@@ -917,7 +963,7 @@ export class TurnAggregator {
     this.usedOutputKeys.add(outputKey);
     const call: TurnToolCall = {
       toolCallId: id, ...(outputKey !== id && { outputKey }), toolName: name, status,
-      argsPreview: formatArgsPreview(args), filePath: extractFilePath(args),
+      argsPreview: formatArgsPreview(args), filePath: extractFilePath(args, this.literalPaths),
       position: { offset, order: turn.thinkingBlocks.length + turn.toolCalls.length },
       previewText: "", totalBytes: 0, bufferedBytes: 0, truncated: false, isError: false
     };
@@ -937,6 +983,126 @@ export class TurnAggregator {
     return call;
   }
 
+  private normalizeNestedCallsRecord(raw: unknown): { calls: NestedToolCallSummary[]; incomplete: boolean } | undefined {
+    if (!raw || typeof raw !== "object") return undefined;
+    const rec = raw as Record<string, unknown>;
+    if (!Array.isArray(rec.calls) || rec.calls.length === 0) return undefined;
+    const calls: NestedToolCallSummary[] = [];
+    for (const item of rec.calls.slice(0, MAX_NESTED_TOOL_CALLS)) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as Record<string, unknown>;
+      const id = typeof entry.id === "string" ? entry.id : "";
+      const name = typeof entry.name === "string" ? entry.name : "";
+      if (!id || !name) continue;
+      const status: NestedToolCallSummary["status"] =
+        entry.status === "error" ? "error" : entry.status === "unfinished" ? "running" : "completed";
+      const isError = status === "error";
+      const argsObj = entry.arguments && typeof entry.arguments === "object" ? entry.arguments : undefined;
+      const argsPreview = argsObj
+        ? formatArgsPreview(argsObj)
+        : typeof entry.argumentsBytes === "number" && Number.isFinite(entry.argumentsBytes)
+          ? `(${Math.round(entry.argumentsBytes)} bytes)`
+          : "";
+      const filePath = extractFilePath(argsObj, this.literalPaths);
+      const durationMs = typeof entry.durationMs === "number" && Number.isFinite(entry.durationMs) ? entry.durationMs : undefined;
+      const errorMessage = typeof entry.error === "string" && entry.error.trim() ? entry.error.trim().slice(0, 300) : undefined;
+      const writeLines =
+        status === "completed" &&
+        name === "write" &&
+        argsObj &&
+        typeof (argsObj as Record<string, unknown>).content === "string"
+          ? countTextLines((argsObj as Record<string, unknown>).content as string)
+          : undefined;
+      calls.push({
+        toolCallId: id,
+        toolName: name,
+        argsPreview,
+        ...(filePath ? { filePath } : {}),
+        ...(status === "completed" && (name === "edit" || name === "write") && filePath
+          ? { fileChange: recordedFileChange(name, undefined, writeLines) ?? {} }
+          : {}),
+        status,
+        isError,
+        ...(errorMessage ? { errorMessage } : {}),
+        ...(durationMs !== undefined ? { durationMs } : {})
+      });
+    }
+    if (calls.length === 0) return undefined;
+    return { calls, incomplete: rec.complete === false };
+  }
+
+  private upsertNestedToolStart(
+    turn: Turn,
+    parentToolCallId: string,
+    toolCallId: string,
+    toolName: string,
+    args: unknown
+  ): NestedToolCallSummary | undefined {
+    const parent = this.callsByTurn.get(turn)?.get(parentToolCallId);
+    if (!parent) return undefined;
+    const map = this.nestedByTurn.get(turn) ?? new Map<string, NestedToolCallSummary>();
+    const existing = map.get(toolCallId);
+    if (existing) return existing;
+    const list = parent.nestedCalls ?? (parent.nestedCalls = []);
+    if (list.length >= MAX_NESTED_TOOL_CALLS) {
+      parent.nestedCallsIncomplete = true;
+      return undefined;
+    }
+    const filePath = extractFilePath(args, this.literalPaths);
+    const entry: NestedToolCallSummary = {
+      toolCallId,
+      toolName,
+      argsPreview: formatArgsPreview(args),
+      ...(filePath ? { filePath } : {}),
+      status: "running",
+      isError: false,
+      startedAt: this.nowMs()
+    };
+    list.push(entry);
+    map.set(toolCallId, entry);
+    this.nestedByTurn.set(turn, map);
+    return entry;
+  }
+
+  private finishNestedToolCall(
+    turn: Turn,
+    parentToolCallId: string,
+    toolCallId: string,
+    toolName: string,
+    args: unknown,
+    resultText: string,
+    isError: boolean,
+    durationMs?: number,
+    details?: unknown
+  ): void {
+    const entry =
+      this.nestedByTurn.get(turn)?.get(toolCallId) ??
+      this.upsertNestedToolStart(turn, parentToolCallId, toolCallId, toolName, args);
+    if (!entry) return;
+    entry.status = isError ? "error" : "completed";
+    entry.isError = isError;
+    const completedAt = this.nowMs();
+    entry.completedAt = completedAt;
+    if (durationMs !== undefined && Number.isFinite(durationMs)) {
+      entry.durationMs = durationMs;
+    } else if (entry.startedAt !== undefined) {
+      entry.durationMs = Math.max(0, Math.round(completedAt - entry.startedAt));
+    }
+    if (isError && resultText.trim()) {
+      entry.errorMessage = resultText.trim().split(/\r?\n/)[0]!.slice(0, 300);
+    }
+    if (!isError && entry.filePath && (toolName === "edit" || toolName === "write")) {
+      const diff = details && typeof details === "object" && "diff" in details && typeof (details as Record<string, unknown>).diff === "string"
+        ? ((details as Record<string, unknown>).diff as string)
+        : undefined;
+      const writeLines =
+        toolName === "write" && args && typeof args === "object" && typeof (args as Record<string, unknown>).content === "string"
+          ? countTextLines((args as Record<string, unknown>).content as string)
+          : undefined;
+      entry.fileChange = recordedFileChange(toolName, diff, writeLines);
+    }
+  }
+
   private storeToolResult(
     turn: Turn,
     toolCallId: string,
@@ -946,7 +1112,8 @@ export class TurnAggregator {
     isError: boolean,
     durationMs?: number,
     details?: unknown,
-    recordedAt?: number
+    recordedAt?: number,
+    rawNestedCalls?: unknown
   ): void {
     const buffered = clipUtf8(rawText, MAX_TOOL_BUFFER_BYTES);
     const preview = clipUtf8(buffered.text, PREVIEW_BYTES);
@@ -984,12 +1151,24 @@ export class TurnAggregator {
     }
     if (toolName === "goal_complete" && !isError && details && typeof details === "object" && "goalAcceptance" in details) {
       const receipt = details.goalAcceptance as TurnToolCall["goalAcceptance"];
+      const hasBrowser = receipt?.browserChecks && Number.isSafeInteger(receipt.browserChecks.total) && receipt.browserChecks.total > 0;
       if (receipt && [receipt.commands,receipt.manual,receipt.requirements].every(n => Number.isSafeInteger(n) && n >= 0) &&
-          receipt.commands + receipt.manual > 0) {
-        tc.goalAcceptance = {commands:receipt.commands,manual:receipt.manual,requirements:receipt.requirements};
+          (receipt.commands + receipt.manual > 0 || hasBrowser)) {
+        tc.goalAcceptance = {
+          commands: receipt.commands,
+          manual: receipt.manual,
+          requirements: receipt.requirements,
+          ...(hasBrowser ? { browserChecks: receipt.browserChecks } : {})
+        };
         if ([receipt.reviewed,receipt.outside,receipt.repairs].every(n => typeof n==="number" && Number.isSafeInteger(n) && n>=0)) {
           Object.assign(tc.goalAcceptance,{reviewed:receipt.reviewed,outside:receipt.outside,repairs:receipt.repairs,partial:receipt.partial===true});
         }
+      }
+    }
+    if (toolName === "browser_verify" && details && typeof details === "object" && "browserVerify" in details) {
+      const bv = (details as Record<string, unknown>).browserVerify as TurnToolCall["browserVerify"];
+      if (bv && typeof bv.id === "string" && typeof bv.origin === "string" && typeof bv.passed === "boolean") {
+        tc.browserVerify = bv;
       }
     }
     if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {
@@ -997,7 +1176,7 @@ export class TurnAggregator {
       if (aq) tc.askQuestion = aq;
     }
     if (
-      (toolName === "run_subagent" || toolName === "run_subagents") &&
+      (toolName === "run_subagent" || toolName === "run_subagents" || toolName === "message_subagent") &&
       details &&
       typeof details === "object" &&
       Array.isArray((details as Record<string, unknown>).runs)
@@ -1020,6 +1199,12 @@ export class TurnAggregator {
           task: typeof r.task === "string" ? r.task : "",
           ...(typeof r.model === "string" ? { model: r.model } : {}),
           ...(KNOWN_THINKING_LEVELS.has(r.thinking) ? { thinking: r.thinking as ThinkingLevel } : {}),
+          ...(r.workspaceMode === "worktree" || r.workspaceMode === "inherit" ? { workspaceMode: r.workspaceMode } : {}),
+          ...(typeof r.worktreeId === "string" ? { worktreeId: r.worktreeId } : {}),
+          ...(typeof r.worktreeBranch === "string" ? { worktreeBranch: r.worktreeBranch } : {}),
+          ...(typeof r.worktreePath === "string" ? { worktreePath: r.worktreePath } : {}),
+          ...(r.resumable === true ? { resumable: true } : {}),
+          ...(typeof r.turnCount === "number" && Number.isInteger(r.turnCount) ? { turnCount: r.turnCount } : {}),
           tools: Array.isArray(r.tools) ? r.tools.map(String) : [],
           status:
             r.status === "queued" ||
@@ -1061,6 +1246,25 @@ export class TurnAggregator {
       }
     }
     if (durationMs !== undefined) tc.durationMs = durationMs;
+    const hydratedNested = this.normalizeNestedCallsRecord(rawNestedCalls);
+    if (hydratedNested) {
+      const existingById = new Map((tc.nestedCalls ?? []).map((n) => [n.toolCallId, n]));
+      const merged = hydratedNested.calls.map((nc) => {
+        const prev = existingById.get(nc.toolCallId);
+        if (!prev) return nc;
+        return {
+          ...nc,
+          ...(prev.fileChange?.lines ? { fileChange: prev.fileChange } : {}),
+          ...(prev.startedAt !== undefined ? { startedAt: prev.startedAt } : {}),
+          ...(prev.completedAt !== undefined ? { completedAt: prev.completedAt } : {})
+        };
+      });
+      tc.nestedCalls = merged;
+      if (hydratedNested.incomplete) tc.nestedCallsIncomplete = true;
+      const map = this.nestedByTurn.get(turn) ?? new Map<string, NestedToolCallSummary>();
+      for (const nc of merged) map.set(nc.toolCallId, nc);
+      this.nestedByTurn.set(turn, map);
+    }
     if (recordedAt === undefined) tc.recordedAt = Date.now();
     else if (Number.isFinite(recordedAt) && recordedAt > 0) tc.recordedAt = recordedAt;
     if (recordedAt === undefined) {
@@ -1156,6 +1360,15 @@ export class TurnAggregator {
     this.declaredToolOffsets.clear();
     this.completedTextPrefix = "";
     this.activeMessageHasFinalized = false;
+    return turn;
+  }
+
+  recordHookEvent(event: TurnHookEvent): Turn | undefined {
+    const turn = this.getActiveTurn() ?? this.turns.at(-1);
+    if (!turn) return undefined;
+    const prev = turn.hookEvents ?? [];
+    if (prev.length >= 32) return turn;
+    turn.hookEvents = [...prev, { ...event }];
     return turn;
   }
 
@@ -1555,6 +1768,12 @@ export class TurnAggregator {
       const toolCallId = String(event.toolCallId || "");
       const toolName = String(event.toolName || "tool");
       const args = event.args;
+      const parentToolCallId = typeof event.parentToolCallId === "string" && event.parentToolCallId ? event.parentToolCallId : undefined;
+      if (parentToolCallId) {
+        this.upsertNestedToolStart(turn, parentToolCallId, toolCallId, toolName, args);
+        turn.liveStatusText = `脚本执行 · ${describeToolAction(toolName, args)}`;
+        return { updatedTurn: turn };
+      }
       const previous = this.callsByTurn.get(turn)?.get(toolCallId);
       const call = previous?.status === "running" ? previous
         : this.addToolCall(turn, toolCallId, toolName, args, "running", this.declaredToolOffsets.get(toolCallId));
@@ -1573,6 +1792,9 @@ export class TurnAggregator {
     if (type === "tool_execution_update") {
       const turn = this.getActiveTurn();
       if (!turn) return {};
+      if (typeof event.parentToolCallId === "string" && event.parentToolCallId) {
+        return {};
+      }
       const toolCallId = String(event.toolCallId || "");
       const tc = this.callsByTurn.get(turn)?.get(toolCallId);
       if (tc && event.partialResult && typeof event.partialResult === "object") {
@@ -1595,7 +1817,13 @@ export class TurnAggregator {
       const durationMs = typeof event.durationMs === "number" ? event.durationMs : undefined;
       const resultObj = event.result && typeof event.result === "object" ? (event.result as Record<string, unknown>) : {};
       const resultText = extractTextContent(resultObj.content);
-      this.storeToolResult(turn, toolCallId, toolName, event.args, resultText, isError, durationMs, resultObj.details);
+      const parentToolCallId = typeof event.parentToolCallId === "string" && event.parentToolCallId ? event.parentToolCallId : undefined;
+      if (parentToolCallId) {
+        this.finishNestedToolCall(turn, parentToolCallId, toolCallId, toolName, event.args, resultText, isError, durationMs, resultObj.details);
+        turn.liveStatusText = "正在执行 Codemode 脚本";
+        return { updatedTurn: turn };
+      }
+      this.storeToolResult(turn, toolCallId, toolName, event.args, resultText, isError, durationMs, resultObj.details, undefined, event.nestedCalls);
       turn.liveStatusText = "正在继续推理";
       recomputeStats(turn);
       return { updatedTurn: turn };

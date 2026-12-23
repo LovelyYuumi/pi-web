@@ -12,6 +12,7 @@ export type EphemeralUsageSource =
   | "title"
   | "memory"
   | "commit"
+  | "review"
   | "automation"
   | "ephemeral";
 

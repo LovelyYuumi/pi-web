@@ -459,6 +459,14 @@ export interface TurnToolCall {
   };
   /** Structured autonomous browser verification result for `browser_verify`. */
   browserVerify?: BrowserVerifySummary;
+  /** Kernel OS sandbox metadata recorded for `bash` tool executions. */
+  osSandbox?: {
+    sandboxed: boolean;
+    engine: OsSandboxEngine;
+    networkMode?: OsSandboxNetworkMode;
+    blockedDomains?: string[];
+    bypassedOnce?: boolean;
+  };
   /** Nested tool calls issued by a parent tool such as Pi's QuickJS `codemode` script. */
   nestedCalls?: NestedToolCallSummary[];
   /** True when Pi's bounded nested-call recorder hit its capture limit (256 calls or arg byte cap). */
@@ -1318,6 +1326,7 @@ export interface SessionSnapshot {
   worktree?: SessionWorktreeContext;
   bgProcesses?: BgProcessInfo[];
   browserVerifications?: BrowserVerifySummary[];
+  osSandbox?: SessionOsSandboxState;
   seq: number;
 }
 
@@ -1328,7 +1337,7 @@ export type WsServerMessage =
   | { type: "thinking_delta"; sessionKey: string; seq: number; turnId: string; blockIndex: number; delta: string }
   | { type: "turn_upsert"; sessionKey: string; seq: number; turn: Turn; sessionFileChanges?: SessionFileChangeSummary[]; statusLabel: SessionSnapshot["statusLabel"]; isStreaming: boolean; isCompacting: boolean; isRetrying: boolean }
   | { type: "queue_update"; sessionKey: string; seq: number; queue: SessionQueueState }
-  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "codexFast" | "execution" | "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission" | "bgProcesses" | "browserVerifications">> }
+  | { type: "state_patch"; sessionKey: string; seq: number; patch: Partial<Pick<SessionSnapshot, "codexFast" | "execution" | "model" | "availableModels" | "enabledModels" | "thinkingLevel" | "availableThinkingLevels" | "sessionName" | "sessionId" | "sessionFile" | "isStreaming" | "isCompacting" | "isRetrying" | "statusLabel" | "processState" | "processError" | "stats" | "tuiTerminalId" | "activeLeafId" | "diskTailEntryId" | "treeBranchCount" | "acpSessionAutoApprove" | "permission" | "bgProcesses" | "browserVerifications" | "osSandbox">> }
   | { type: "dialog_request"; sessionKey: string; seq: number; dialog: ExtensionDialogRequest }
   | { type: "dialog_resolved"; sessionKey: string; seq: number; dialogId: string }
   | { type: "extension_ui"; sessionKey: string; seq: number; action: "notify" | "setStatus" | "setWidget" | "setTitle" | "set_editor_text"; payload: Record<string, unknown> }
@@ -1519,6 +1528,42 @@ export interface StudioUpdateStatus {
   canInstall: boolean;
   canRestart: boolean;
   progress?: StudioUpdateProgress;
+}
+
+export type OsSandboxEngine = "seatbelt" | "bwrap" | "host";
+export type OsSandboxNetworkMode = "allowlist" | "loopback-only" | "unrestricted";
+
+export interface OsSandboxSettings {
+  enabled: boolean;
+  networkMode: OsSandboxNetworkMode;
+  allowedDomains: string[];
+  extraWritablePaths: string[];
+  sandboxInFullMode: boolean;
+}
+
+export interface SessionOsSandboxState {
+  active: boolean;
+  supported: boolean;
+  engine: OsSandboxEngine;
+  engineLabel: string;
+  networkMode: OsSandboxNetworkMode;
+  sessionOverride?: "on" | "off";
+  sessionAllowedDomains: string[];
+}
+
+export interface OsSandboxOverviewPayload {
+  settings: OsSandboxSettings;
+  engine: OsSandboxEngine;
+  engineLabel: string;
+  supported: boolean;
+  available: boolean;
+  detail: string;
+  installHint?: string;
+  dockerAvailable: boolean;
+  proxyPort?: number;
+  defaultAllowedDomains: string[];
+  projectAllowedDomains?: string[];
+  projectTrusted?: boolean;
 }
 
 export interface DaemonStatusPayload {
@@ -2755,4 +2800,205 @@ export interface QuotaHistoryPayload {
   generatedAt: number;
   providers: QuotaHistoryProviderSeries[];
   sampleCount: number;
+}
+
+// === M7: Incremental Repo Map, Local Hybrid Codebase Search & Tool Search ===
+
+export type RepoMapSymbolKind =
+  | "class"
+  | "interface"
+  | "type"
+  | "function"
+  | "method"
+  | "const"
+  | "struct"
+  | "trait"
+  | "enum"
+  | "heading";
+
+export interface RepoMapSymbolEntry {
+  name: string;
+  kind: RepoMapSymbolKind;
+  signature: string;
+  line: number;
+  exported?: boolean;
+}
+
+export interface CodebaseIntelSettings {
+  enabled: boolean;
+  defaultMaxTokens: number;
+}
+
+export interface RepoMapStatusPayload {
+  enabled: boolean;
+  workspaceRoot: string;
+  fileCount: number;
+  symbolCount: number;
+  edgeCount: number;
+  languages: Record<string, number>;
+  builtAt?: number;
+  buildDurationMs?: number;
+  truncated: boolean;
+  watching: boolean;
+}
+
+export interface RepoMapQueryResult {
+  ok: boolean;
+  workspaceRoot: string;
+  tree: string;
+  fileCount: number;
+  includedFiles: number;
+  symbolCount: number;
+  estimatedTokens: number;
+  maxTokens: number;
+  truncated: boolean;
+  builtAt: number;
+  buildDurationMs: number;
+  error?: string;
+}
+
+export interface CodebaseSearchHit {
+  path: string;
+  line: number;
+  symbol?: string;
+  kind?: RepoMapSymbolKind | "file";
+  score: number;
+  snippet: string;
+}
+
+export interface CodebaseSearchResult {
+  ok: boolean;
+  query: string;
+  totalIndexedFiles: number;
+  hits: CodebaseSearchHit[];
+  error?: string;
+}
+
+export interface ToolSearchMatch {
+  kind: "mcp" | "skill";
+  name: string;
+  source: string;
+  description: string;
+  exposure?: string;
+  invocationHint: string;
+  score: number;
+}
+
+export interface ToolSearchResult {
+  ok: boolean;
+  query: string;
+  scope: "all" | "mcp" | "skill";
+  matches: ToolSearchMatch[];
+  totalMcpServers: number;
+  totalSkills: number;
+}
+
+export interface CodebaseIntelOverviewPayload {
+  settings: CodebaseIntelSettings;
+  status: RepoMapStatusPayload | null;
+}
+
+export interface SessionRepoMapPayload {
+  status: RepoMapStatusPayload;
+  map: RepoMapQueryResult;
+}
+
+// === M8: Multi-Lens Structured Diff Review & Semi-Auto GitHub CI / PR Loop ===
+
+export type ReviewFindingSeverity = "P0" | "P1" | "P2";
+
+export type ReviewFindingCategory =
+  | "bug"
+  | "security"
+  | "performance"
+  | "test"
+  | "maintainability";
+
+export type ReviewFindingStatus = "open" | "fixed" | "dismissed";
+
+export type ReviewFindingLens = "bug" | "security" | "test" | "general";
+
+export interface ReviewFinding {
+  id: string;
+  path: string;
+  line: number;
+  endLine?: number;
+  severity: ReviewFindingSeverity;
+  category: ReviewFindingCategory;
+  title: string;
+  detail: string;
+  suggestion?: string;
+  lens?: ReviewFindingLens;
+  status: ReviewFindingStatus;
+}
+
+export interface StructuredReviewResult {
+  reviewId: string;
+  mode: "single" | "multi-lens";
+  scope: "uncommitted" | "base" | "commit";
+  baseRef?: string;
+  createdAt: number;
+  summary: string;
+  findings: ReviewFinding[];
+  truncatedDiff?: boolean;
+  modelLabel?: string;
+  lensesRun: string[];
+}
+
+export interface GhCiCheckItem {
+  name: string;
+  workflow?: string;
+  status: "completed" | "in_progress" | "queued" | "unknown";
+  conclusion: "success" | "failure" | "cancelled" | "skipped" | "neutral" | "pending";
+  runId?: string;
+  jobId?: string;
+  link?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+}
+
+export interface GhCiFailedLogPayload {
+  runId: string;
+  workflowName?: string;
+  jobName?: string;
+  headBranch?: string;
+  logExcerpt: string;
+  truncated: boolean;
+  rawBytes: number;
+}
+
+export interface GhPrReviewComment {
+  id: string;
+  threadId?: string;
+  path: string;
+  line: number;
+  originalLine?: number;
+  author: string;
+  body: string;
+  url?: string;
+  createdAt?: string;
+  outdated?: boolean;
+  inReplyToId?: string;
+}
+
+export interface GhCiPrOverviewPayload {
+  folderId: string;
+  branch: string | null;
+  ghAvailable: boolean;
+  ghAuthenticated: boolean;
+  ghUser?: string;
+  pr: GitExistingPrInfo | null;
+  checks: GhCiCheckItem[];
+  prComments: GhPrReviewComment[];
+  fetchedAt: number;
+  error?: string;
+}
+
+export interface GhPrCommentReplyResult {
+  ok: true;
+  prNumber: number;
+  commentId: string;
+  replyId?: string;
+  url?: string;
 }

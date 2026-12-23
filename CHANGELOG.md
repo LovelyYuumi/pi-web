@@ -4,6 +4,12 @@
 
 ## 未发布
 
+## [0.29.0] - 2026-12-23
+
+- **多视角结构化 Diff 预审与 GitHub CI / PR 半自动自愈闭环**。工作台「变更」页新增「AI 预审」与「多视角预审」（并行运行 Bug/边界、安全/权限、测试缺口三路只读审查并自动去重合并与路径安全过滤，同步升级 `/review --structured`）；预审结果以 `P0`/`P1`/`P2` 行内卡片直接锚定到单栏与双栏 Diff 对应代码行下方，支持按严重度筛选、忽略、单条「交给 Agent 修复」与「批量修复 P0/P1」（`/goal`）。基于本机已登录 `gh` CLI 新增 GitHub Actions CI 检查与 PR 行内评审评论收件箱：支持一键拉取脱敏且截取尾部 24 KiB 的 CI 失败日志或勾选多条 PR 评论启动本地 `/goal` 诊断修复与回复草拟；严格遵守半自动边界，绝不自动 `git push` 或对外发评，需在审阅本地 Diff 与测试结果后手动推送，或通过二次确认弹窗显式「确认发送到 PR」。
+- **零外链增量代码库结构索引（Repo Map）、本地混合代码检索与按需工具发现**。新增 Daemon 侧增量 `RepoMapIndexManager`（TS/JS AST + Python/Go/Rust/Java/C/C++/Markdown 结构扫描 + 导入依赖图 PageRank-lite + Git 热区排序 + `FSWatcher` 增量更新），并向主会话、只读 `/plan` 与子 Agent 提供三个严格只读、不破坏 Prompt Cache 的工具：`repo_map`（按 Token 预算裁剪的架构骨架，支持 `focus` 邻域放大）、`codebase_search`（纯本地 BM25 + 驼峰/下划线分词 + 符号与热区混合排序）与 `discover_tools`（按需检索已配置的 MCP Server 含 `codemode` 延迟工具与本地/全局 Skills）。会话摘要「项目」页与「设置 → 高级与安全 → 本地服务与通知」新增索引统计、一键重建与 Repo Map 骨架预览弹层；同时加固只读模式下 `permission-guard` 在回合结束时回收工具集，防止 MCP 后台激活 `codemode` 引起 Prompt Cache 漂移。
+- **OS 级内核真沙箱与本机出网域名白名单代理**。macOS（`sandbox-exec` Seatbelt）与 Linux（`bubblewrap`）零容器开箱启用内核级隔离，Windows 与受限环境自动优雅降级至 Shell AST 守卫；在「敏感确认」与「智能自动」模式下默认激活，同时覆盖 Pi `bash` 工具与受管后台进程（`bg_process`）。内核层强制限定仅授权工作区与临时目录可写，阻断读取 `~/.ssh` / `~/.aws` / `~/.gnupg` / `~/.kube` 与 Pi `auth.json` 等凭据；内置仅监听 `127.0.0.1` 的零 TLS 解密出网白名单代理（硬阻断云元数据 SSRF），被拦截时支持交互弹窗一键本会话加白域名或单次绕过重试，并在「设置 → 高级与安全 → 沙箱与隔离」、输入框权限盾牌菜单、`piw doctor` 与工具执行轨迹中完整呈现状态与控制。
+
 ## [0.28.2] - 2026-12-23
 
 - **Windows 跨平台兼容性修复**。修复 Windows 下 Lifecycle Hooks 与受管后台进程（`bg_process`）通过 `cmd.exe` 启动含引号命令时参数被错误转义的问题；修复 Shell AST 解析器保留 Windows 盘符路径（`C:\...`）反斜杠以正确拦截越界重定向；修复 Hooks 超时强杀、`LspManager` 与 `BgProcessManager` 停止子进程时等待进程树与目录句柄完全释放，避免清理触发 `EBUSY`。

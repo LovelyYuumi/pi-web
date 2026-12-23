@@ -8,7 +8,7 @@
 
 Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-**v0.28.0** 全面升级 AI Agent Harness 能力并同步至 Pi CLI 1.11.0 基线：引入 Codemode 脚本编排、确定性 Lifecycle Hooks + Shell AST 护栏 + 智能自动权限模式、Daemon 级 LSP 代码智能与编辑后增量诊断、受管后台进程（`bg_process`）+ 隔离浏览器自检（`browser_verify`）+ 交付证据卡、中途编辑 `/goal` 目标、记忆规则草案自进化、Worktree 隔离与可续跑子 Agent、任务指挥台（Mission Control）以及原位修改重发。[版本说明](CHANGELOG.md)
+**v0.29.0** 推出第二代 AI Agent Harness 三大支柱能力：零容器 OS 级内核真沙箱（macOS Seatbelt / Linux Bubblewrap）+ 本机 `127.0.0.1` 出网域名白名单代理与拦截自救弹窗、零外链增量代码库结构索引（`repo_map` / `codebase_search` / `discover_tools` 与骨架预览，零 Prompt Cache 损耗）、以及多视角并行结构化 Diff 行内预审 + 基于本机 `gh` CLI 的 GitHub Actions CI 失败日志与 PR 评论半自动自愈闭环（严格人工二次确认后才推送或发评）。[版本说明](CHANGELOG.md)
 
 ## 安装与启动
 

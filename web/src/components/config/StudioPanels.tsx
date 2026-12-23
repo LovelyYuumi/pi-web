@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import type { DaemonStatusPayload, LspOverviewPayload, LspServerProbeStatus } from "@shared/types";
+import type { CodebaseIntelOverviewPayload, DaemonStatusPayload, LspOverviewPayload, LspServerProbeStatus } from "@shared/types";
 import { apiFetch, fetchMagpieStatus, fetchServiceStatus, stopService } from "../../lib/api";
-import { fetchLspOverview, saveLspSettingsApi } from "../../lib/config-api";
+import {
+  fetchCodebaseIntelOverview,
+  fetchLspOverview,
+  saveCodebaseIntelSettingsApi,
+  saveLspSettingsApi
+} from "../../lib/config-api";
 import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
 import { FileCodeIcon, InfoIcon, MonitorIcon, RefreshIcon, ServerIcon, SparklesIcon } from "../Icons";
@@ -39,6 +44,125 @@ function lspSourceLabel(server: LspServerProbeStatus): string {
   if (server.source === "custom") return uiText("自定义配置");
   if (server.source === "path") return uiText("本机 PATH");
   return uiText("已就绪");
+}
+
+function CodebaseIntelGroup({
+  projectId,
+  configRevision,
+  lastConfigResource
+}: {
+  projectId?: string;
+  configRevision?: number;
+  lastConfigResource?: string;
+}) {
+  const [overview, setOverview] = useState<CodebaseIntelOverviewPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+
+  const load = useCallback(async (rebuild = false) => {
+    setLoading(true);
+    setErrMsg("");
+    try {
+      const res = await fetchCodebaseIntelOverview(projectId, rebuild);
+      setOverview(res);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("读取代码库索引状态失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void load(false);
+  }, [load]);
+
+  useEffect(() => {
+    if (configRevision && lastConfigResource === "codebase-intel") {
+      void load(false);
+    }
+  }, [configRevision, lastConfigResource, load]);
+
+  const applyPatch = async (patch: { enabled?: boolean; defaultMaxTokens?: number }) => {
+    setSaving(true);
+    setErrMsg("");
+    try {
+      const next = await saveCodebaseIntelSettingsApi({ projectId, ...patch });
+      setOverview(next);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("保存代码库索引设置失败"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const st = overview?.status;
+  const settings = overview?.settings;
+
+  return (
+    <ConfigGroup
+      icon={SparklesIcon}
+      title={uiText("代码库结构索引（Repo Map & 本地检索）")}
+      description={uiText("纯本地零外链增量符号与依赖图索引，向 Agent 与只读 /plan 提供 repo_map、codebase_search 与 discover_tools 三个只读工具，绝不破坏 Prompt Cache。")}
+      actions={
+        <button type="button" class="btn-ghost-sm" disabled={loading} onClick={() => void load(true)}>
+          <RefreshIcon size={13} />
+          {loading ? uiText("重建中…") : uiText("重建索引")}
+        </button>
+      }
+    >
+      {errMsg ? <div class="cfg-banner is-error" role="alert">{errMsg}</div> : null}
+      {settings ? (
+        <>
+          <SettingRow
+            label={uiText("启用 Repo Map 与本地混合代码检索")}
+            description={uiText("通过增量 AST/结构扫描与 BM25 + 符号 + 依赖图混合打分，帮助 Agent 快速定位大型仓库核心符号。")}
+            control={
+              <ToggleSwitch
+                checked={settings.enabled}
+                disabled={saving}
+                ariaLabel={uiText("启用 Repo Map 与本地混合代码检索")}
+                onChange={(enabled) => void applyPatch({ enabled })}
+              />
+            }
+          />
+          <SettingRow
+            label={uiText("默认 Repo Map Token 预算")}
+            description={uiText("单次 repo_map 调用未指定 maxTokens 时的裁剪上限（200–8000）。")}
+            control={
+              <select
+                class="ui-input"
+                aria-label={uiText("默认 Repo Map Token 预算")}
+                value={String(settings.defaultMaxTokens)}
+                disabled={saving || !settings.enabled}
+                onChange={(e) => {
+                  const next = Number((e.target as HTMLSelectElement).value);
+                  if (Number.isFinite(next)) void applyPatch({ defaultMaxTokens: next });
+                }}
+              >
+                <option value="800">800</option>
+                <option value="1500">1500</option>
+                <option value="2500">2500</option>
+                <option value="4000">4000</option>
+              </select>
+            }
+          />
+        </>
+      ) : null}
+      {st ? (
+        <div class="cfg-lsp-warm">
+          <span class="cfg-lsp-warm-label">{uiText("当前项目索引状态")}</span>
+          <div class="cfg-lsp-warm-chips">
+            <span class="cfg-origin-pill is-project num">{uiText("{0} 个文件", st.fileCount)}</span>
+            <span class="cfg-origin-pill num">{uiText("{0} 个符号", st.symbolCount)}</span>
+            <span class="cfg-origin-pill num">{uiText("{0} 条依赖边", st.edgeCount)}</span>
+            <span class="cfg-origin-pill num">{st.buildDurationMs ?? 1}ms</span>
+            {st.watching ? <span class="cfg-origin-pill">{uiText("实时增量监听中")}</span> : null}
+          </div>
+        </div>
+      ) : null}
+    </ConfigGroup>
+  );
 }
 
 function LspCodeIntelligenceGroup({
@@ -443,6 +567,11 @@ export function ServicePanel({
 
       {serviceStatus && !serviceLoading && <EnvironmentCheck key={projectId} projectId={projectId} modelCount={modelCount} service={serviceStatus}/>}
       <LspCodeIntelligenceGroup
+        projectId={projectId}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
+      />
+      <CodebaseIntelGroup
         projectId={projectId}
         configRevision={configRevision}
         lastConfigResource={lastConfigResource}

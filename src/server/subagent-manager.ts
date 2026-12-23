@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { validPredecessors } from "../../extensions/multi-agent.mjs";
 import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
+import { CODEBASE_INTEL_BRIDGE_TITLE } from "../../extensions/codebase-intel.mjs";
 import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
+import { readCodebaseIntelSettings, type RepoMapIndexManager } from "./repo-map-index.js";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
@@ -20,6 +22,7 @@ import type {
 
 const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
 const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
+const codebaseIntelExtension = fileURLToPath(new URL("../../extensions/codebase-intel.mjs", import.meta.url));
 
 export const MAX_CONCURRENT_SUBAGENTS = 4;
 export const MAX_BATCH_TASKS = 8;
@@ -68,6 +71,8 @@ export interface SubagentDispatchOptions {
   lock?: string;
   readOnlyOnly?: boolean;
   lspManager?: LspManager;
+  repoMapIndex?: RepoMapIndexManager;
+  projectTrusted?: boolean;
   authorizedRoots?: readonly string[];
   subagentSessionsDir?: string;
   createSubagentWorktree?: (opts: { role: string; taskLabel: string }) => Promise<SubagentWorktreeProvision>;
@@ -91,6 +96,8 @@ interface InternalRunRecord {
     extraSystemPrompt?: string;
     readOnlyOnly?: boolean;
     lspManager?: LspManager;
+    repoMapIndex?: RepoMapIndexManager;
+    projectTrusted?: boolean;
     authorizedRoots?: readonly string[];
   };
   lastEmittedAt: number;
@@ -659,6 +666,8 @@ export class SubagentManager {
           extraSystemPrompt: opts.extraSystemPrompt,
           readOnlyOnly: opts.readOnlyOnly,
           lspManager: opts.lspManager,
+          repoMapIndex: opts.repoMapIndex,
+          projectTrusted: opts.projectTrusted,
           authorizedRoots: opts.authorizedRoots
         },
         ...(rejectionReason ? {} : { onUpdate: opts.onUpdate }),
@@ -722,6 +731,7 @@ export class SubagentManager {
         role.tools.join(","),
         ...(opts.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
         ...(opts.lspManager ? ["--extension", lspToolExtension] : []),
+        ...(opts.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
         "--append-system-prompt",
         buildSubagentSystemPrompt(role, opts.extraSystemPrompt)
       ];
@@ -746,7 +756,8 @@ export class SubagentManager {
         extraEnv: {
           PI_STUDIO_IS_SUBAGENT: "1",
           ...(opts.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
-          ...(opts.lspManager ? { PI_STUDIO_LSP: "1" } : {})
+          ...(opts.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
+          ...(opts.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {})
         }
       });
       record.rpc = rpc;
@@ -832,6 +843,69 @@ export class SubagentManager {
                   id: reqId,
                   value: JSON.stringify(result)
                 });
+              })
+              .catch(() => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+              });
+            return;
+          }
+          if (req.method === "input" && req.title === CODEBASE_INTEL_BRIDGE_TITLE && opts.repoMapIndex && req.id) {
+            let parsed: Record<string, unknown>;
+            try {
+              parsed = JSON.parse(String(req.placeholder || "")) as Record<string, unknown>;
+            } catch {
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+              return;
+            }
+            const reqId = req.id;
+            const repoMapIndex = opts.repoMapIndex;
+            const roots = runAuthorizedRoots;
+            const op = String(parsed.op ?? "");
+            const runOp = async () => {
+              if (op === "mark_dirty") {
+                if (typeof parsed.path === "string" && parsed.path) repoMapIndex.markFileDirty(runCwd, parsed.path);
+                return { ok: true };
+              }
+              if (op === "tool_search") {
+                return repoMapIndex.searchTools({
+                  query: typeof parsed.query === "string" ? parsed.query : "",
+                  scope: parsed.scope === "mcp" || parsed.scope === "skill" ? parsed.scope : "all",
+                  limit: typeof parsed.limit === "number" ? parsed.limit : undefined,
+                  agentDirOverride: opts.agentDir,
+                  projectCwd: runCwd,
+                  projectTrusted: opts.projectTrusted
+                });
+              }
+              if (!readCodebaseIntelSettings(opts.agentDir).enabled) {
+                return { ok: false, error: "代码库结构索引已在设置中关闭。" };
+              }
+              if (op === "repo_map") {
+                return await repoMapIndex.renderRepoMap({
+                  workspaceRoot: runCwd,
+                  authorizedRoots: roots,
+                  path: typeof parsed.path === "string" ? parsed.path : undefined,
+                  focus: typeof parsed.focus === "string" ? parsed.focus : undefined,
+                  maxTokens: typeof parsed.maxTokens === "number" ? parsed.maxTokens : undefined,
+                  agentDirOverride: opts.agentDir
+                });
+              }
+              if (op === "codebase_search") {
+                return await repoMapIndex.searchCodebase({
+                  workspaceRoot: runCwd,
+                  authorizedRoots: roots,
+                  query: typeof parsed.query === "string" ? parsed.query : "",
+                  path: typeof parsed.path === "string" ? parsed.path : undefined,
+                  kind: parsed.kind === "symbol" || parsed.kind === "file" ? parsed.kind : "all",
+                  limit: typeof parsed.limit === "number" ? parsed.limit : undefined
+                });
+              }
+              return { ok: false, error: `Unknown op: ${op}` };
+            };
+            void runOp()
+              .then((result) => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
               })
               .catch(() => {
                 if (!rpc.isAlive) return;
@@ -1113,6 +1187,7 @@ export class SubagentManager {
       role.tools.join(","),
       ...(env.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
       ...(env.lspManager ? ["--extension", lspToolExtension] : []),
+      ...(env.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
       "--append-system-prompt",
       buildSubagentSystemPrompt(role, env.extraSystemPrompt)
     ];
@@ -1132,7 +1207,8 @@ export class SubagentManager {
       extraEnv: {
         PI_STUDIO_IS_SUBAGENT: "1",
         ...(env.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
-        ...(env.lspManager ? { PI_STUDIO_LSP: "1" } : {})
+        ...(env.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
+        ...(env.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {})
       }
     });
     record.rpc = rpc;
@@ -1174,6 +1250,68 @@ export class SubagentManager {
           const reqId = req.id;
           void env.lspManager
             .handleBridgeRequest(parsed, { cwd: runCwd, authorizedRoots: runAuthorizedRoots })
+            .then((result) => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
+            })
+            .catch(() => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+            });
+          return;
+        }
+        if (req.method === "input" && req.title === CODEBASE_INTEL_BRIDGE_TITLE && env.repoMapIndex && req.id) {
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(String(req.placeholder || "")) as Record<string, unknown>;
+          } catch {
+            rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+            return;
+          }
+          const reqId = req.id;
+          const repoMapIndex = env.repoMapIndex;
+          const op = String(parsed.op ?? "");
+          const runOp = async () => {
+            if (op === "mark_dirty") {
+              if (typeof parsed.path === "string" && parsed.path) repoMapIndex.markFileDirty(runCwd, parsed.path);
+              return { ok: true };
+            }
+            if (op === "tool_search") {
+              return repoMapIndex.searchTools({
+                query: typeof parsed.query === "string" ? parsed.query : "",
+                scope: parsed.scope === "mcp" || parsed.scope === "skill" ? parsed.scope : "all",
+                limit: typeof parsed.limit === "number" ? parsed.limit : undefined,
+                agentDirOverride: env.agentDir,
+                projectCwd: runCwd,
+                projectTrusted: env.projectTrusted
+              });
+            }
+            if (!readCodebaseIntelSettings(env.agentDir).enabled) {
+              return { ok: false, error: "代码库结构索引已在设置中关闭。" };
+            }
+            if (op === "repo_map") {
+              return await repoMapIndex.renderRepoMap({
+                workspaceRoot: runCwd,
+                authorizedRoots: runAuthorizedRoots,
+                path: typeof parsed.path === "string" ? parsed.path : undefined,
+                focus: typeof parsed.focus === "string" ? parsed.focus : undefined,
+                maxTokens: typeof parsed.maxTokens === "number" ? parsed.maxTokens : undefined,
+                agentDirOverride: env.agentDir
+              });
+            }
+            if (op === "codebase_search") {
+              return await repoMapIndex.searchCodebase({
+                workspaceRoot: runCwd,
+                authorizedRoots: runAuthorizedRoots,
+                query: typeof parsed.query === "string" ? parsed.query : "",
+                path: typeof parsed.path === "string" ? parsed.path : undefined,
+                kind: parsed.kind === "symbol" || parsed.kind === "file" ? parsed.kind : "all",
+                limit: typeof parsed.limit === "number" ? parsed.limit : undefined
+              });
+            }
+            return { ok: false, error: `Unknown op: ${op}` };
+          };
+          void runOp()
             .then((result) => {
               if (!rpc.isAlive) return;
               rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });

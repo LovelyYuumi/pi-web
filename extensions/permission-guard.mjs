@@ -16,7 +16,16 @@ export const AUTO_DECISION_STATUS_KEY = "pi-studio-auto-decision";
 const AUTO_CLASSIFIER_MIN_CONFIDENCE = 0.85;
 const AUTO_CLASSIFIER_TIMEOUT_MS = 8_000;
 
-export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls", "lsp"];
+export const READ_ONLY_CORE_TOOLS = [
+  "read",
+  "grep",
+  "find",
+  "ls",
+  "lsp",
+  "repo_map",
+  "codebase_search",
+  "discover_tools"
+];
 export const READ_ONLY_META_TOOLS = [
   "ask_question",
   "plan_ready",
@@ -1093,6 +1102,13 @@ export default function (pi) {
       lastUserIntent = event.prompt.trim().slice(0, 240);
     }
     applyToolPolicy(ctx);
+  });
+  // Re-assert read-only tool loadout after a turn ends in case Pi's built-in MCP extension
+  // re-enabled `codemode` during before_agent_start, keeping the next turn's prompt cache stable.
+  pi.on("agent_end", (_event, ctx) => {
+    if (isEffectiveReadOnly()) {
+      applyToolPolicy(ctx);
+    }
   });
 
   pi.on("tool_call", async (event, ctx) => {

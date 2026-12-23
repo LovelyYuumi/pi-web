@@ -4,7 +4,7 @@ import http from "node:http";
  * Local 127.0.0.1 mock OpenAI-completions SSE server for offline real-Pi E2E verification.
  * Supports multi-turn tool call (`read`) followed by a final assistant answer.
  */
-export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, toolFor, nextTool, toolReply, failureFor } = {}) {
+export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, toolFor, nextTool, toolReply, finalText, failureFor } = {}) {
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
   const requests = [];
 
@@ -90,9 +90,15 @@ export function startMockOpenAiServer({ responseDelayMs = 0, streamDelayMs = 0, 
       }
 
       const toolText = hasToolResult ? String(lastMsg.content ?? "") : "";
-      const replyText = (nextTool || toolFor) && hasToolResult ? (toolReply ?? "Fixture received tool output") : hasToolResult
-        ? `Mock provider confirmed ${requestedTool?.name === "generate_image" ? "image generation" : "file content"}: ${toolText.trim()}`
-        : `Mock provider reply to: ${userPrompt.trim()}`;
+      const customReply = typeof finalText === "function" ? await finalText(body, requests.length) : undefined;
+      const replyText =
+        typeof customReply === "string"
+          ? customReply
+          : (nextTool || toolFor) && hasToolResult
+            ? (toolReply ?? "Fixture received tool output")
+            : hasToolResult
+              ? `Mock provider confirmed ${requestedTool?.name === "generate_image" ? "image generation" : "file content"}: ${toolText.trim()}`
+              : `Mock provider reply to: ${userPrompt.trim()}`;
 
       sendChunk({ role: "assistant", content: "" });
       const mid = Math.ceil(replyText.length / 2);

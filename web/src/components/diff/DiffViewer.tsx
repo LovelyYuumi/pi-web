@@ -2,6 +2,7 @@ import type { DiffLayerKind, DiffLayerPayload } from "@shared/types";
 import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useId, useMemo, useRef, useState } from "preact/hooks";
+import type { ReviewFinding, ReviewFindingStatus } from "@shared/types";
 import { serverText, uiText, useLanguage } from "../../lib/i18n";
 import { ActionMenu } from "../ActionMenu";
 import { Select } from "../Select";
@@ -187,7 +188,7 @@ function displayLineRange(change: DiffChangeBlock, side: "old" | "new"): string 
 }
 
 export const DiffViewer = memo(function DiffViewer({
-  diff, path, source, review, verify, onAdd, oldLine, note, emptyMessage, onLoadContextSlice, onHunkAction, hunkBusy, fullContext = false, onToggleFullContext
+  diff, path, source, review, verify, onAdd, oldLine, note, emptyMessage, onLoadContextSlice, onHunkAction, hunkBusy, fullContext = false, onToggleFullContext, aiFindings, onFixAiFinding, onUpdateAiFindingStatus
 }: {
   diff: DiffInputLike;
   path: string;
@@ -203,6 +204,9 @@ export const DiffViewer = memo(function DiffViewer({
   hunkBusy?: boolean;
   fullContext?: boolean;
   onToggleFullContext?: (next: boolean) => void;
+  aiFindings?: readonly ReviewFinding[];
+  onFixAiFinding?: (finding: ReviewFinding) => void;
+  onUpdateAiFindingStatus?: (findingId: string, status: ReviewFindingStatus) => void;
 }) {
   useLanguage();
   const viewerId = useId();
@@ -225,6 +229,67 @@ export const DiffViewer = memo(function DiffViewer({
   const blocks = useMemo(() => resolveLayerBlocks(diff, source), [diff, source]);
   const singleSidedKind = useMemo(() => detectSingleSidedDiff(blocks), [blocks]);
   const effectiveMode: DiffViewMode = narrowPane || singleSidedKind !== null ? "unified" : viewMode;
+
+  const { findingsByLine, unanchoredFindings } = useMemo(() => {
+    const byLine = new Map<number, ReviewFinding[]>();
+    const unanchored: ReviewFinding[] = [];
+    if (!aiFindings || aiFindings.length === 0) return { findingsByLine: byLine, unanchoredFindings: unanchored };
+    const visibleNewLines = new Set<number>();
+    for (const block of blocks) {
+      for (const row of block.lines) {
+        const n = Number(row.newNo);
+        if (Number.isFinite(n) && n > 0) visibleNewLines.add(n);
+      }
+    }
+    for (const f of aiFindings) {
+      if (f.status === "dismissed") continue;
+      if (visibleNewLines.has(f.line)) {
+        const list = byLine.get(f.line) ?? [];
+        list.push(f);
+        byLine.set(f.line, list);
+      } else {
+        unanchored.push(f);
+      }
+    }
+    return { findingsByLine: byLine, unanchoredFindings: unanchored };
+  }, [aiFindings, blocks]);
+
+  const renderAiFindingCard = (f: ReviewFinding) => (
+    <div key={f.id} class={`wb-ai-finding-card is-${f.severity.toLowerCase()}${f.status === "fixed" ? " is-fixed" : ""}`} data-finding-id={f.id}>
+      <div class="wb-ai-finding-head">
+        <span class={`wb-ai-finding-sev is-${f.severity.toLowerCase()}`}>{f.severity}</span>
+        <span class="wb-ai-finding-cat">{f.category}</span>
+        <strong class="wb-ai-finding-title">{f.title}</strong>
+        <span class="wb-ai-finding-loc num">L{f.line}{f.endLine && f.endLine > f.line ? `–${f.endLine}` : ""}</span>
+      </div>
+      <p class="wb-ai-finding-detail">{f.detail}</p>
+      {f.suggestion ? (
+        <p class="wb-ai-finding-suggestion">
+          <span>{uiText("建议：")}</span>{f.suggestion}
+        </p>
+      ) : null}
+      <div class="wb-ai-finding-actions">
+        {onFixAiFinding ? (
+          <button
+            type="button"
+            class="btn-secondary btn-xs"
+            onClick={() => onFixAiFinding(f)}
+          >
+            {uiText("交给 Agent 修复")}
+          </button>
+        ) : null}
+        {onUpdateAiFindingStatus ? (
+          <button
+            type="button"
+            class="btn-ghost-sm"
+            onClick={() => onUpdateAiFindingStatus(f.id, f.status === "dismissed" ? "open" : "dismissed")}
+          >
+            {uiText("忽略")}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
   useEffect(() => {
     setExpandedCtx(new Set());
     setFetchedSlices({});
@@ -314,16 +379,27 @@ export const DiffViewer = memo(function DiffViewer({
 
   const renderUnifiedLine = (row: ParsedDiffLine, idx: number, block: ResolvedLayerBlock, intra?: Intraline) => {
     if (row.noNewline) return <div key={idx} class="wb-diff-line-note">{uiText("文件末尾无换行符")}</div>;
-    const isRef = Boolean(oldLine && row.oldNo === String(oldLine));
-    return (
+    const isRef = Boolean(oldLine && (row.oldNo === String(oldLine) || row.newNo === String(oldLine)));
+    const newLineNum = Number(row.newNo);
+    const anchored = Number.isFinite(newLineNum) && newLineNum > 0 ? findingsByLine.get(newLineNum) : undefined;
+    const lineNode = (
       <div
         key={idx}
         ref={isRef ? referenceRow : undefined}
-        class={`wb-diff-line ${row.cls}${singleSidedKind ? " is-single-gutter" : ""}${isRef ? " is-reference-line" : ""}`}
+        class={`wb-diff-line ${row.cls}${singleSidedKind ? " is-single-gutter" : ""}${isRef ? " is-reference-line" : ""}${anchored ? " has-ai-finding" : ""}`}
       >
         {singleSidedKind !== "added" ? lineNumberButton(row, "old", block) : null}
         {singleSidedKind !== "deleted" ? lineNumberButton(row, "new", block) : null}
         {renderCodeCell(row, "wb-line-code", intra)}
+      </div>
+    );
+    if (!anchored || anchored.length === 0) return lineNode;
+    return (
+      <div key={idx} class="wb-diff-line-with-findings">
+        {lineNode}
+        <div class="wb-ai-finding-inline-slot">
+          {anchored.map(renderAiFindingCard)}
+        </div>
       </div>
     );
   };
@@ -343,11 +419,22 @@ export const DiffViewer = memo(function DiffViewer({
         const right = entry.kind === "context" ? entry.row : entry.right;
         const intra = entry.kind === "pair" && left && right
           ? computeIntralineDiff(splitDiffPrefix(left).code, splitDiffPrefix(right).code) : null;
-        const isRef = Boolean(oldLine && left?.oldNo === String(oldLine));
-        return (
+        const isRef = Boolean(oldLine && (left?.oldNo === String(oldLine) || right?.newNo === String(oldLine)));
+        const rightLineNum = Number(right?.newNo);
+        const anchored = Number.isFinite(rightLineNum) && rightLineNum > 0 ? findingsByLine.get(rightLineNum) : undefined;
+        const rowNode = (
           <div key={idx} ref={isRef ? referenceRow : undefined} class={`wb-diff-split-row${isRef ? " is-reference-line" : ""}`}>
             {renderSplitCell(left, "old", block, intra ? { cls: "wb-diff-inline-del", segments: intra.oldSegments } : undefined)}
             {renderSplitCell(right, "new", block, intra ? { cls: "wb-diff-inline-add", segments: intra.newSegments } : undefined)}
+          </div>
+        );
+        if (!anchored || anchored.length === 0) return rowNode;
+        return (
+          <div key={idx} class="wb-diff-line-with-findings">
+            {rowNode}
+            <div class="wb-ai-finding-inline-slot">
+              {anchored.map(renderAiFindingCard)}
+            </div>
           </div>
         );
       })}
@@ -505,6 +592,11 @@ export const DiffViewer = memo(function DiffViewer({
       ) : null}
 
       {previewNote ? <div class="wb-truncation-note" role="status">{previewNote}</div> : null}
+      {unanchoredFindings.length > 0 ? (
+        <div class="wb-ai-finding-file-banner">
+          {unanchoredFindings.map(renderAiFindingCard)}
+        </div>
+      ) : null}
       {diff.truncated ? (
         <div class="wb-truncation-note">
           {fullContext ? uiText("完整文件差异较长，仅预览前 1 MB。") : uiText("差异文本较长，仅预览前 256 KB。")}

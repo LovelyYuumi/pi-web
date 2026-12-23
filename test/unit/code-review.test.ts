@@ -114,6 +114,11 @@ describe("code-review extension, read-only lock, and merge-base resolution", () 
       commitRef: "abc1234",
       focus: ""
     });
+    expect(parseReviewArgs("--structured --focus auth")).toEqual({
+      mode: "uncommitted",
+      structured: true,
+      focus: "auth"
+    });
     expect(parseReviewArgs("--base --exec=evil")).toMatchObject({
       error: expect.stringContaining("--exec=evil")
     });

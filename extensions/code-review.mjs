@@ -73,7 +73,7 @@ function boundReviewDiffText(raw) {
 }
 
 /**
- * Parses `/review [--uncommitted | --base <branch> | --commit <sha> | --session] [--focus <text>] [--bundle-file <path>] [extra...]`.
+ * Parses `/review [--uncommitted | --base <branch> | --commit <sha> | --session] [--structured] [--focus <text>] [--bundle-file <path>] [extra...]`.
  */
 export function parseReviewArgs(rawArgs) {
   const input = typeof rawArgs === "string" ? rawArgs.trim() : "";
@@ -92,6 +92,10 @@ export function parseReviewArgs(rawArgs) {
 
     if (raw === "--uncommitted") {
       result.mode = "uncommitted";
+      continue;
+    }
+    if (raw === "--structured") {
+      result.structured = true;
       continue;
     }
     if (raw === "--session") {
@@ -286,6 +290,11 @@ export function buildReviewSystemDirective(parsed, extraContext = {}) {
     "2. Verify surrounding callers, types, error paths, and tests via read-only tools before reporting issues.",
     "3. Prioritize concrete bugs, regressions, race conditions, security flaws, missing error handling, and missing tests; avoid cosmetic nitpicks.",
     "4. Organize findings by severity (`[P0]` Blocking, `[P1]` High Risk, `[P2]` Suggestion), citing clickable `relative/path:line` anchors for each issue.",
+    ...(parsed.structured
+      ? [
+          "4b. Because `--structured` was requested, also emit a ```json block containing `{ \"summary\": string, \"findings\": [{ \"path\", \"line\", \"severity\": \"P0\"|\"P1\"|\"P2\", \"category\": \"bug\"|\"security\"|\"performance\"|\"test\"|\"maintainability\", \"title\", \"detail\", \"suggestion\" }] }`."
+        ]
+      : []),
     "5. If no real defects exist, state clearly what scope was verified and any untestable/truncated gaps.",
     ...diffSection
   ].join("\n");

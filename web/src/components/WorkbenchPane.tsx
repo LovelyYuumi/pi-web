@@ -26,7 +26,10 @@ import type {
   GitFileDiffResponse,
   GitFolderStatus,
   RegisteredProject,
+  ReviewFinding,
+  ReviewFindingStatus,
   SessionSnapshot,
+  StructuredReviewResult,
   SubagentRunDetail,
   TurnFileChangeSummary,
   TurnFileDiffResponse,
@@ -45,6 +48,7 @@ import {
   fetchProjectFileSlice,
   fetchProjectGit,
   fetchProjectGitDiff,
+  fetchProjectStructuredReview,
   fetchProjectTree,
   findProjectFiles,
   fetchSessionFileDiff,
@@ -62,7 +66,8 @@ import {
   stageProjectGitFiles,
   stageProjectGitHunk,
   unstageProjectGitFiles,
-  unstageProjectGitHunk
+  unstageProjectGitHunk,
+  updateProjectReviewFindingStatus
 } from "../lib/api";
 import { revealMenuLabel, useAvailableEditors, useFileManagerKind } from "../lib/platform";
 import { SafeMarkdown } from "../lib/markdown";
@@ -87,6 +92,7 @@ import { GitControlBar } from "./git/GitControlBar";
 import { GitCommitModal } from "./git/GitCommitModal";
 import { GitDeliveryModal } from "./git/GitDeliveryModal";
 import { GitLogView } from "./git/GitLogView";
+import { buildSingleFindingPrompt, GitReviewCiBar } from "./git/GitReviewCiBar";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -675,6 +681,46 @@ export function WorkbenchPane({
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>(() =>
     initialSaved?.tabs.length ? initialSaved.tabs : [BUILTIN_TABS[initialBuiltinKind]]
   );
+  const [structuredReviews, setStructuredReviews] = useState<Record<string, StructuredReviewResult | null>>({});
+
+  const allAiFindings = useMemo(() => {
+    const out: Array<{ folderId: string; finding: ReviewFinding }> = [];
+    for (const [fid, rev] of Object.entries(structuredReviews)) {
+      if (!rev) continue;
+      for (const f of rev.findings) {
+        out.push({ folderId: fid, finding: f });
+      }
+    }
+    return out;
+  }, [structuredReviews]);
+
+  const handleDispatchReviewPrompt = useCallback(
+    (prompt: string, runNow = false) => {
+      if (runNow && onRunReview && !reviewDisabled) {
+        onRunReview(prompt);
+        return;
+      }
+      onAddToChat?.(prompt);
+    },
+    [onAddToChat, onRunReview, reviewDisabled]
+  );
+
+  const handleUpdateAiFinding = useCallback(
+    async (folderId: string, findingId: string, status: ReviewFindingStatus) => {
+      if (!project) return;
+      try {
+        const res = await updateProjectReviewFindingStatus(project.projectId, {
+          folderId,
+          findingId,
+          status
+        });
+        setStructuredReviews((prev) => ({ ...prev, [folderId]: res.review }));
+      } catch (err) {
+        onError(err instanceof Error ? err.message : uiText("更新预审状态失败"));
+      }
+    },
+    [project, onError]
+  );
   const [activeTabId, setActiveTabId] = useState<string>(() => {
     if (initialSaved?.tabs.length) {
       return initialSaved.tabs.some((t) => t.id === initialSaved.activeTabId)
@@ -921,6 +967,21 @@ export function WorkbenchPane({
 
   // Git state
   const [gitFolders, setGitFolders] = useState<GitFolderStatus[]>([]);
+  useEffect(() => {
+    if (!project || gitFolders.length === 0) return;
+    const ac = new AbortController();
+    for (const gf of gitFolders) {
+      if (!gf.isGitRepo) continue;
+      void fetchProjectStructuredReview(project.projectId, gf.folderId, ac.signal)
+        .then((res) => {
+          if (!ac.signal.aborted && res.review) {
+            setStructuredReviews((prev) => ({ ...prev, [gf.folderId]: res.review }));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => ac.abort();
+  }, [project?.projectId, gitFolders]);
   const [gitLoading, setGitLoading] = useState(false);
   const [gitOpBusy, setGitOpBusy] = useState(false);
   const [commitFolderId, setCommitFolderId] = useState<string | null>(null);
@@ -3711,6 +3772,17 @@ export function WorkbenchPane({
                           onToggleFullContext={setFullDiffContext}
                           note={activeReviewDiff.note ? serverText(activeReviewDiff.note) : undefined}
                           emptyMessage={uiText("前后文件内容无文本差异。")}
+                          aiFindings={allAiFindings
+                            .filter(({ finding }) => {
+                              const p = (selectedReviewItem?.path ?? activeReviewDiff.path).replace(/\\/g, "/");
+                              return p === finding.path || p.endsWith(`/${finding.path}`);
+                            })
+                            .map(({ finding }) => finding)}
+                          onFixAiFinding={(f) => handleDispatchReviewPrompt(buildSingleFindingPrompt(f), false)}
+                          onUpdateAiFindingStatus={(findingId, status) => {
+                            const hit = allAiFindings.find((x) => x.finding.id === findingId);
+                            if (hit) void handleUpdateAiFinding(hit.folderId, findingId, status);
+                          }}
                         />
                       ) : null}
                       </div>
@@ -3826,6 +3898,24 @@ export function WorkbenchPane({
                           onNotify={onNotify}
                           onError={onError}
                         />
+                        {gf.isGitRepo ? (
+                          <GitReviewCiBar
+                            projectId={project.projectId}
+                            folder={gf}
+                            review={structuredReviews[gf.folderId] ?? null}
+                            modelProvider={snapshot.model?.provider}
+                            modelId={snapshot.model?.id}
+                            onReviewChange={(rev) =>
+                              setStructuredReviews((prev) => ({ ...prev, [gf.folderId]: rev }))
+                            }
+                            onJumpToFinding={(fid, relPath, line) => {
+                              void openDiffTab(fid, relPath, line);
+                            }}
+                            onFixPrompt={handleDispatchReviewPrompt}
+                            onNotify={onNotify}
+                            onError={onError}
+                          />
+                        ) : null}
 
                         {gf.isGitRepo && !authorized ? (
                           <div class="wb-git-subroot-warn">
@@ -4322,6 +4412,13 @@ export function WorkbenchPane({
                 review={review}
                 verify={verifyComments}
                 onAdd={onAddToChat}
+                aiFindings={(structuredReviews[activeDiff.folderId]?.findings ?? []).filter(
+                  (f) => f.path === activeDiff.relPath.replace(/\\/g, "/")
+                )}
+                onFixAiFinding={(f) => handleDispatchReviewPrompt(buildSingleFindingPrompt(f), false)}
+                onUpdateAiFindingStatus={(findingId, status) =>
+                  void handleUpdateAiFinding(activeDiff.folderId, findingId, status)
+                }
                 fullContext={fullDiffContext}
                 onToggleFullContext={(next) => {
                   fullDiffContextRef.current = next;

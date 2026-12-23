@@ -295,6 +295,9 @@
 }
 
 @media (max-width: 640px) {
+  .perm-sandbox-pill {
+    display: none;
+  }
   .perm-popover {
     left: 50%;
     right: auto;

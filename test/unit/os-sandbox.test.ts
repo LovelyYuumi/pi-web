@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildBwrapArgs,
@@ -81,7 +81,7 @@ describe("M6 OS-Level Kernel Sandbox & Egress Domain Proxy", () => {
 
     // Extra writable paths reject root, home, and sensitive credential dirs
     expect(sanitizeExtraWritablePaths(["/", "~/.ssh", "~/.aws/sub", "/tmp/safe-cache"])).toEqual([
-      join("/", "tmp", "safe-cache")
+      resolve("/tmp/safe-cache")
     ]);
 
     expect(sanitizeDomainList(["https://GitHub.com/foo", " *.NPMJS.org ", "bad domain!", "127.0.0.1"])).toEqual([

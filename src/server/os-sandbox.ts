@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, posix, resolve } from "node:path";
 import { resolveAgentDir } from "../pi/discovery.js";
 import { isPathInsideDir } from "../platform/paths.js";
 import { resolveCommandOnPath } from "../platform/pi-spawn.js";
@@ -93,7 +93,7 @@ export function sanitizeExtraWritablePaths(raw: unknown, agentDirOverride?: stri
     const expanded = trimmed.startsWith("~/") ? join(home, trimmed.slice(2)) : trimmed;
     if (!isAbsolute(expanded)) continue;
     const normalized = resolve(expanded);
-    if (normalized === "/" || normalized === home || seen.has(normalized)) continue;
+    if (normalized === "/" || parse(normalized).root === normalized || normalized === home || seen.has(normalized)) continue;
     if (forbiddenDirs.some((forb) => isPathInsideDir(forb, normalized) || isPathInsideDir(normalized, forb))) {
       continue;
     }
@@ -288,17 +288,27 @@ function escapeSeatbeltString(raw: string): string {
   return raw.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
+function canonicalizePosixPath(p: string): string {
+  if (process.platform === "win32") {
+    return posix.resolve(p.replace(/\\/g, "/"));
+  }
+  return canonicalizeIfExists(p);
+}
+
 function defaultDeniedCredentialPaths(homeDir: string, agentDir: string): { dirs: string[]; files: string[] } {
+  const joiner = process.platform === "win32" ? posix.join : join;
+  const h = process.platform === "win32" ? homeDir.replace(/\\/g, "/") : homeDir;
+  const a = process.platform === "win32" ? agentDir.replace(/\\/g, "/") : agentDir;
   const dirs = [
-    join(homeDir, ".ssh"),
-    join(homeDir, ".aws"),
-    join(homeDir, ".gnupg"),
-    join(homeDir, ".kube")
+    joiner(h, ".ssh"),
+    joiner(h, ".aws"),
+    joiner(h, ".gnupg"),
+    joiner(h, ".kube")
   ];
   const files = [
-    join(agentDir, "auth.json"),
-    join(agentDir, "mcp-auth.json"),
-    join(homeDir, ".netrc")
+    joiner(a, "auth.json"),
+    joiner(a, "mcp-auth.json"),
+    joiner(h, ".netrc")
   ];
   return { dirs, files };
 }
@@ -320,15 +330,18 @@ export interface SeatbeltProfileOptions {
 export function buildSeatbeltProfile(options: SeatbeltProfileOptions): string {
   const home = options.homeDir ?? homedir();
   const agentDir = options.agentDir ?? resolveAgentDir();
+  const resolvePosix = (p: string) => (process.platform === "win32" ? posix.resolve(p.replace(/\\/g, "/")) : resolve(p));
   const writableSet = new Set<string>(["/dev", "/private/tmp", "/tmp"]);
-  const sysTmp = canonicalizeIfExists(tmpdir());
-  writableSet.add(sysTmp);
-  if (sysTmp !== tmpdir()) writableSet.add(resolve(tmpdir()));
+  if (process.platform !== "win32") {
+    const sysTmp = canonicalizeIfExists(tmpdir());
+    writableSet.add(sysTmp);
+    if (sysTmp !== tmpdir()) writableSet.add(resolve(tmpdir()));
+  }
 
   for (const dir of options.writableDirs) {
     if (!dir) continue;
-    writableSet.add(resolve(dir));
-    writableSet.add(canonicalizeIfExists(dir));
+    writableSet.add(resolvePosix(dir));
+    writableSet.add(canonicalizePosixPath(dir));
   }
 
   const lines: string[] = [
@@ -346,8 +359,8 @@ export function buildSeatbeltProfile(options: SeatbeltProfileOptions): string {
 
   const denied = defaultDeniedCredentialPaths(home, agentDir);
   for (const d of denied.dirs) {
-    const resolved = resolve(d);
-    const canon = canonicalizeIfExists(d);
+    const resolved = resolvePosix(d);
+    const canon = canonicalizePosixPath(d);
     lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(resolved)}"))`);
     if (canon !== resolved) {
       lines.push(`(deny file-read* (subpath "${escapeSeatbeltString(canon)}"))`);
@@ -355,8 +368,8 @@ export function buildSeatbeltProfile(options: SeatbeltProfileOptions): string {
   }
   for (const f of [...denied.files, ...(options.extraDeniedReadPaths ?? [])]) {
     if (!f || f.includes("\0") || f.includes("\n")) continue;
-    const resolved = resolve(f);
-    const canon = canonicalizeIfExists(f);
+    const resolved = resolvePosix(f);
+    const canon = canonicalizePosixPath(f);
     lines.push(`(deny file-read* (literal "${escapeSeatbeltString(resolved)}"))`);
     if (canon !== resolved) {
       lines.push(`(deny file-read* (literal "${escapeSeatbeltString(canon)}"))`);
@@ -400,11 +413,16 @@ export function buildBwrapArgs(options: BwrapArgsOptions): string[] {
 
   const writableSet = new Set<string>();
   const sysTmp = canonicalizeIfExists(tmpdir());
-  if (existsSync("/tmp")) writableSet.add("/tmp");
-  if (existsSync(sysTmp)) writableSet.add(sysTmp);
+  // Only bind the active tmpdir (never all of `/tmp` when TMPDIR points at an isolated subdir,
+  // so sibling directories under `/tmp` such as CI temp HOME directories stay strictly read-only).
+  if (existsSync(sysTmp)) {
+    writableSet.add(sysTmp);
+  } else if (existsSync("/tmp")) {
+    writableSet.add("/tmp");
+  }
   for (const dir of options.writableDirs) {
     if (!dir) continue;
-    const canon = canonicalizeIfExists(dir);
+    const canon = canonicalizePosixPath(dir);
     if (existsSync(canon)) writableSet.add(canon);
   }
   for (const w of writableSet) {
@@ -413,13 +431,13 @@ export function buildBwrapArgs(options: BwrapArgsOptions): string[] {
 
   const denied = defaultDeniedCredentialPaths(home, agentDir);
   for (const d of denied.dirs) {
-    const canon = canonicalizeIfExists(d);
+    const canon = canonicalizePosixPath(d);
     if (existsSync(canon)) {
       args.push("--tmpfs", canon);
     }
   }
   for (const f of denied.files) {
-    const canon = canonicalizeIfExists(f);
+    const canon = canonicalizePosixPath(f);
     if (existsSync(canon)) {
       args.push("--ro-bind", "/dev/null", canon);
     }
@@ -429,7 +447,7 @@ export function buildBwrapArgs(options: BwrapArgsOptions): string[] {
     args.push("--unshare-net");
   }
 
-  args.push("--chdir", canonicalizeIfExists(options.cwd));
+  args.push("--chdir", canonicalizePosixPath(options.cwd));
   args.push("--", "/bin/sh", "-c", options.command);
   return args;
 }

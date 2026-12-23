@@ -106,6 +106,9 @@ function baseExecutableName(raw) {
 
 function unquoteToken(raw) {
   if (typeof raw !== "string" || !raw) return "";
+  // Preserve literal backslashes in Windows drive (`C:\...`) and UNC (`\\server\...`) paths
+  // instead of stripping them as POSIX escape characters.
+  const isWindowsPath = /^["']?(?:[A-Za-z]:\\|\\\\)/.test(raw);
   let out = "";
   let i = 0;
   let quote = null;
@@ -121,7 +124,11 @@ function unquoteToken(raw) {
       continue;
     }
     if (quote === '"') {
-      if (ch === "\\" && i + 1 < raw.length && ['"', "\\", "$", "`", "\n"].includes(raw[i + 1])) {
+      if (
+        ch === "\\" &&
+        i + 1 < raw.length &&
+        (isWindowsPath ? raw[i + 1] === '"' : ['"', "\\", "$", "`", "\n"].includes(raw[i + 1]))
+      ) {
         if (raw[i + 1] !== "\n") out += raw[i + 1];
         i += 2;
         continue;
@@ -139,7 +146,7 @@ function unquoteToken(raw) {
       i++;
       continue;
     }
-    if (ch === "\\" && i + 1 < raw.length) {
+    if (!isWindowsPath && ch === "\\" && i + 1 < raw.length) {
       if (raw[i + 1] !== "\n") out += raw[i + 1];
       i += 2;
       continue;

@@ -470,16 +470,29 @@ class TsServerDriver implements LspSessionDriver {
 
   async dispose(): Promise<void> {
     this.alive = false;
-    const pid = this.child?.pid;
+    const child = this.child;
+    const pid = child?.pid;
+    const waitClosed =
+      child && child.exitCode === null && child.signalCode === null
+        ? new Promise<void>((resolveWait) => {
+            const timer = setTimeout(resolveWait, 1500);
+            timer.unref();
+            child.once("close", () => {
+              clearTimeout(timer);
+              resolveWait();
+            });
+          })
+        : null;
     try {
-      if (this.child?.stdin?.writable) {
+      if (child?.stdin?.writable) {
         this.sendNoReply("exit", {});
-        this.child.stdin.end();
+        child.stdin.end();
       }
     } catch {
       // ignore
     }
     if (pid) killPidTree(pid);
+    if (waitClosed) await waitClosed;
     this.child = null;
     this.openedFiles.clear();
   }
@@ -863,17 +876,30 @@ class JsonRpcLspDriver implements LspSessionDriver {
 
   async dispose(): Promise<void> {
     this.alive = false;
-    const pid = this.child?.pid;
+    const child = this.child;
+    const pid = child?.pid;
+    const waitClosed =
+      child && child.exitCode === null && child.signalCode === null
+        ? new Promise<void>((resolveWait) => {
+            const timer = setTimeout(resolveWait, 1500);
+            timer.unref();
+            child.once("close", () => {
+              clearTimeout(timer);
+              resolveWait();
+            });
+          })
+        : null;
     try {
-      if (this.child?.stdin?.writable) {
+      if (child?.stdin?.writable) {
         await this.request("shutdown", null, 1500).catch(() => {});
         this.notify("exit", null);
-        this.child.stdin.end();
+        child.stdin.end();
       }
     } catch {
       // ignore
     }
     if (pid) killPidTree(pid);
+    if (waitClosed) await waitClosed;
     this.child = null;
     this.openedDocs.clear();
   }

@@ -29,7 +29,7 @@ describe("Lifecycle Hooks engine, Project Trust gating, and ExecutionBackend sea
     const cwd = path.join(tmp, "project");
     fs.mkdirSync(agentDir, { recursive: true });
     fs.mkdirSync(cwd, { recursive: true });
-    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 }));
     return { tmp, agentDir, cwd };
   }
 

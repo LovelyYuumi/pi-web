@@ -11,7 +11,8 @@ const tempDirs: string[] = [];
 const managers: LspManager[] = [];
 
 function makeTempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+  const raw = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync.native ? realpathSync.native(raw) : realpathSync(raw);
   tempDirs.push(dir);
   return dir;
 }
@@ -63,7 +64,7 @@ afterEach(async () => {
   }
   while (tempDirs.length > 0) {
     const d = tempDirs.pop()!;
-    rmSync(d, { recursive: true, force: true });
+    rmSync(d, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 });
   }
 });
 

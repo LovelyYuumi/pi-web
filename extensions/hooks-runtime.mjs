@@ -444,7 +444,6 @@ function runCommandHook(rule, payload, cwd) {
   const startedAt = Date.now();
   return new Promise((resolveRun) => {
     const shell = process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh";
-    const shellArgs = process.platform === "win32" ? ["/d", "/s", "/c", rule.command] : ["-c", rule.command];
     const env = {
       ...process.env,
       PI_HOOK_EVENT: String(payload?.event || rule.event),
@@ -458,9 +457,12 @@ function runCommandHook(rule, payload, cwd) {
 
     let child;
     try {
-      child = spawn(shell, shellArgs, {
+      // Use `shell` option instead of manual `cmd.exe /c` args so Node sets
+      // `windowsVerbatimArguments: true` and preserves inner quotes on Windows.
+      child = spawn(rule.command, {
         cwd: cwd || process.cwd(),
         env,
+        shell,
         stdio: ["pipe", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true

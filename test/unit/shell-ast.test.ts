@@ -28,6 +28,10 @@ describe("structural Shell AST parser & adversarial command classification", () 
     expect(tokens.filter((t) => t.type === "op").map((t) => t.value)).toEqual(["&&"]);
     expect(tokens.filter((t) => t.type === "redir").map((t) => t.value)).toEqual(["2>&", ">"]);
     expect(tokens.some((t) => t.value === "rm")).toBe(false);
+
+    // Windows drive paths keep literal backslashes through parsing
+    const winParsed = parseShellScript(String.raw`echo x > C:\Users\runneradmin\outside\pwn.txt`);
+    expect(winParsed.writeRedirects[0]).toBe(String.raw`C:\Users\runneradmin\outside\pwn.txt`);
   });
 
   it("allows safe workspace commands, comments, single-quoted heredocs, and /dev/null redirects", () => {

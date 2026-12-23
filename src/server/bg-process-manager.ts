@@ -244,8 +244,9 @@ export class BgProcessManager {
 
   private spawnShell(command: string, cwd: string): ChildProcess {
     if (process.platform === "win32") {
-      return spawn("cmd.exe", ["/d", "/s", "/c", command], {
+      return spawn(command, {
         cwd,
+        shell: process.env.COMSPEC || "cmd.exe",
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true
       });
@@ -491,12 +492,25 @@ export class BgProcessManager {
     if (!rec || rec.info.sessionKey !== sessionKey) {
       throw new Error(`未找到后台进程：${processId}`);
     }
-    const pid = rec.child?.pid ?? rec.info.pid;
+    const child = rec.child;
+    const pid = child?.pid ?? rec.info.pid;
     const wasActive = rec.info.status === "starting" || rec.info.status === "running";
     rec.info.status = "stopped";
     if (!rec.info.endedAt) rec.info.endedAt = Date.now();
     if (pid && wasActive) {
-      killPidTree(pid);
+      const waitClosed =
+        child && child.exitCode === null && child.signalCode === null
+          ? new Promise<void>((resolveWait) => {
+              const timer = setTimeout(resolveWait, 1500);
+              timer.unref();
+              child.once("close", () => {
+                clearTimeout(timer);
+                resolveWait();
+              });
+            })
+          : null;
+      killPidTree(pid, { killGroup: process.platform !== "win32" });
+      if (waitClosed) await waitClosed;
     }
     rec.child = null;
     for (const notify of rec.waiters) notify();

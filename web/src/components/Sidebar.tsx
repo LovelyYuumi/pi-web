@@ -31,6 +31,7 @@ import { BrandMark } from "./BrandMark";
 import { ThemeQuickPopover } from "./ThemeQuickPopover";
 import type { AppearancePrefs, ColorSchemePref, PaletteId, ThemeFxOptionKey } from "../lib/appearance";
 import {
+  ActivityIcon,
   BookOpenIcon,
   ClockIcon,
   CloseIcon,
@@ -93,6 +94,7 @@ interface SidebarProps {
   onOpenAutomations?: () => void;
   automationsOpen?: boolean;
   activeAutomationRuns?: number;
+  onOpenMissionControl?: () => void;
   onOpenShortcuts: () => void;
   onToggleSidebar?: () => void;
   onCloseMobileSidebar: () => void;
@@ -161,6 +163,7 @@ export const Sidebar = memo(function Sidebar({
   onOpenAutomations,
   automationsOpen,
   activeAutomationRuns = 0,
+  onOpenMissionControl,
   onOpenShortcuts,
   onToggleSidebar,
   onCloseMobileSidebar,
@@ -563,6 +566,21 @@ export const Sidebar = memo(function Sidebar({
             <ClockIcon size={15} /><span>{uiText("定时任务")}</span>
             {activeAutomationRuns > 0 ? <span class="sidebar-scheduled-count" title={uiText("{0} 个任务正在运行", activeAutomationRuns)}>{activeAutomationRuns}</span> : null}
           </a>
+        ) : null}
+
+        {onOpenMissionControl ? (
+          <button
+            type="button"
+            class="sidebar-scheduled-link"
+            onClick={onOpenMissionControl}
+          >
+            <ActivityIcon size={15} /><span>{uiText("任务指挥台")}</span>
+            {filterCounts.waiting > 0 ? (
+              <span class="sidebar-scheduled-count" title={uiText("{0} 个会话等待确认", filterCounts.waiting)}>
+                {filterCounts.waiting}
+              </span>
+            ) : null}
+          </button>
         ) : null}
 
         {!trimmedQuery && (filterCounts.waiting > 0 || statusFilter === "waiting") && (

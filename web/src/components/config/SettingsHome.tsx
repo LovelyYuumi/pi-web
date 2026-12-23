@@ -149,6 +149,7 @@ function DefaultPermission({ save }: { save: SaveDefaultPermission }) {
   const descriptions = {
     "read-only": uiText("仅允许阅读与检索，拦截文件修改、命令执行与桌面控制"),
     "ask-risky": uiText("项目内常规编辑直接执行；高危命令、越界写入及 Computer Use 按范围询问"),
+    auto: uiText("常规操作本地 AST 秒级放行，灰区自动调用分类器判险，硬红线与离线回退人工确认"),
     standard: uiText("已启用的代码工具、命令与 Computer Use 全部自动执行，无确认弹窗")
   };
   return <section class="home-permission">
@@ -165,6 +166,7 @@ function DefaultPermission({ save }: { save: SaveDefaultPermission }) {
             options={[
               {value:"read-only", label:uiText("只读")},
               {value:"ask-risky", label:uiText("敏感确认（推荐）")},
+              {value:"auto", label:uiText("智能自动")},
               {value:"standard", label:uiText("完全放行")}
             ]} />}
     />

@@ -14,6 +14,7 @@ export type ConfigPanelId =
   | "custom"
   | "usage"
   | "core"
+  | "hooks"
   | "trust"
   | "context"
   | "packages"
@@ -50,6 +51,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
     case "usage":
     case "service":
     case "core":
+    case "hooks":
     case "trust":
     case "context":
     case "packages":
@@ -212,6 +214,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     label: "运行与网络",
     subtitle: "调整工具、长对话压缩、重试和代理。不确定时保留默认值。",
     keywords: "settings.json compaction reserveTokens keepRecentTokens branchSummary maxRetries defaultTools httpProxy streamingBehavior retry codemode proxy tools timeout 核心 参数 代理 重试 核心参数 缓存预热 cacheWarming sessionDir 会话目录",
+    scopeMode: "dual-scope"
+  },
+  {
+    id: "hooks",
+    group: "advanced",
+    label: "Hooks 与门禁",
+    subtitle: "配置确定性生命周期钩子（格式化、拦截、验收门禁），兼容发现 Claude Code hooks。",
+    keywords: "hooks lifecycle pre-tool post-tool pre-goal worktree claude settings 门禁 钩子 自动格式化 拦截 校验",
     scopeMode: "dual-scope"
   },
   {

@@ -4,6 +4,7 @@ import { uiText, useLanguage } from "../../lib/i18n";
 import {
   GaugeIcon,
   BarChartIcon,
+  BoltIcon,
   BookOpenIcon,
   ChevronLeftIcon,
   ChevronDownIcon,
@@ -60,6 +61,8 @@ function panelIcon(id: ConfigPanelId) {
       return <BarChartIcon size={14} />;
     case "core":
       return <TerminalIcon size={14} />;
+    case "hooks":
+      return <BoltIcon size={14} />;
     case "trust":
       return <ShieldIcon size={14} />;
     case "context":

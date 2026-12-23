@@ -23,6 +23,12 @@
   color: var(--accent);
 }
 
+.composer-pill.perm-capsule-btn.is-auto {
+  border-color: var(--ok, var(--accent));
+  background: color-mix(in srgb, var(--ok, var(--accent)) 12%, transparent);
+  color: var(--ok, var(--accent));
+}
+
 .perm-lock-dot {
   width: 6px;
   height: 6px;
@@ -204,6 +210,8 @@
   border-radius: 999px;
   background: var(--warn-soft);
   color: var(--warn);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 @media (max-width: 640px) {

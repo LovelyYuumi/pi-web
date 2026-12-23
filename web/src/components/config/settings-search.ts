@@ -18,6 +18,7 @@ export const PANEL_HELP: Record<ConfigPanelId, string> = {
   "usage": "本机记录用于比较模型用量。订阅剩余额度和实际账单以服务商为准。",
   "custom": "只有服务商给了专用地址，或你在本机运行模型时才需要添加端点。请先核对地址和支持的协议。",
   "core": "选择全局会影响多个项目。只想调整当前项目时，先切到项目。表单会自动保存，编辑 JSON 时需要手动保存。",
+  "hooks": "Hooks 在工具执行前后、目标验收前或创建 Worktree 时确定性运行。项目内的 .pi/hooks.json 与 .claude/settings.json 必须先在「项目信任」中批准后才会生效。",
   "memory": "记忆存放在本机。启用自动整理会调用模型，可能消耗额度。可以先查看已有笔记再决定。",
   "context": "优先把构建命令和编码约定写在项目的 AGENTS.md。只有需要替换或补充系统提示时，才编辑其他文件。",
   "trust": "下载别人的仓库后，先检查项目扩展和配置来源。未确认安全前，可以保持未信任状态。",
@@ -34,7 +35,8 @@ export const PANEL_HELP: Record<ConfigPanelId, string> = {
 
 export const FIELD_HINTS: Readonly<Record<string, string>> = {
   "defaultTools": "勾选后，AI 可以请求使用这些工具。实际执行仍受会话权限限制。",
-  "codemode.enabled": "允许 AI 用脚本组合多次工具调用。只需要单步操作时可保持默认。",
+  "codemode.mode": "控制 Codemode 激活时如何呈现工具：on 保留直接工具并与脚本共存；only 隐藏直接工具，全部由脚本调用。",
+  "codemode.inlineBudget": "内联在 Codemode 说明中的工具签名估算 Token 上限（Pi 1.9+ 默认 0，由脚本按需调用 api() 查询）。",
   "compaction.enabled": "对话接近模型容量时，把较早的内容整理成摘要以便继续。",
   "compaction.reserveTokens": "为下一次回答预留空间。数值越大，越早开始压缩。",
   "compaction.keepRecentTokens": "最近的消息按原文保留。数值越大，留给摘要和新内容的空间越少。",
@@ -79,7 +81,8 @@ export const FIELD_HINTS: Readonly<Record<string, string>> = {
 
 // Index only static labels and aliases, never user-entered paths or credentials.
 export const SETTING_LINKS: SettingLink[] = [
-  { panel: "general", label: "新会话默认权限", terms: "权限与执行 本地权限模式 全局默认 敏感确认 完全放行 只读 审批 自动执行 permission permissions approval turbo full access read only ask sensitive" },
+  { panel: "general", label: "新会话默认权限", terms: "权限与执行 本地权限模式 全局默认 敏感确认 智能自动 完全放行 只读 审批 自动执行 auto mode permission permissions approval turbo full access read only ask sensitive" },
+  { panel: "hooks", label: "Hooks 与门禁", terms: "hooks lifecycle PreToolUse PostToolUse PreGoalComplete WorktreeCreate claude hooks.json 钩子 门禁 自动格式化" },
   { panel: "appearance", label: "色彩主题", tab: "theme", terms: "theme palette 主题 换肤 颜色 深色 青瓷 蓝晒 黑曜棱镜 熔金锻炉 极光冰川 樱雾琉璃" },
   { panel: "appearance", label: "明暗模式", tab: "theme", terms: "dark light 深色 浅色 夜间 跟随系统" },
   { panel: "appearance", label: "界面语言", tab: "theme", terms: "language english 中文 英文 切换语言" },
@@ -106,7 +109,8 @@ export const SETTING_LINKS: SettingLink[] = [
   { panel: "appearance", label: "消息输入框拼写检查", tab: "input" },
   { panel: "appearance", label: "外观方案", tab: "profiles", terms: "导入 导出 重置 恢复默认 预设 profiles reset" },
   { panel: "core", label: "默认启用工具", terms: "defaultTools" },
-  { panel: "core", label: "Codemode 工具编排", terms: "codemode.enabled" },
+  { panel: "core", label: "Codemode 工具模式", terms: "codemode.mode codemode.enabled codemode 脚本编排" },
+  { panel: "core", label: "Codemode 内联声明预算", terms: "codemode.inlineBudget" },
   { panel: "core", label: "自动压缩上下文", terms: "compaction.enabled 自动压缩 上下文太长" },
   { panel: "core", label: "压缩保留 Token", terms: "compaction.reserveTokens" },
   { panel: "core", label: "保留最近消息 Token", terms: "compaction.keepRecentTokens" },
@@ -139,6 +143,8 @@ export const SETTING_LINKS: SettingLink[] = [
   { panel: "memory", label: "自动整理历史会话", terms: "提取记忆" },
   { panel: "memory", label: "整理模型", terms: "记忆模型" },
   { panel: "service", label: "环境自检", terms: "权限 诊断 安装 Magpie Qoder diagnostics permissions" },
+  { panel: "service", label: "代码智能 (LSP)", terms: "lsp tsserver pyright gopls rust-analyzer clangd definition references diagnostics 代码导航 语义诊断" },
+  { panel: "service", label: "编辑后自动回灌新增 Error", terms: "lsp post edit diagnostics 增量报错 类型检查 自动诊断" },
   { panel: "service", label: "等待回复提醒", terms: "确认 通知 waiting reminder" },
   { panel: "service", label: "后台任务完成通知", terms: "提醒 通知 notifications" },
   { panel: "service", label: "首次使用引导", terms: "欢迎页 新手引导 教程 tutorial" }

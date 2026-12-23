@@ -15,6 +15,7 @@ import { CheckIcon, HelpCircleIcon } from "../Icons";
 import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
+import { HooksPanel } from "./HooksPanel";
 import { ComputerControlsPanel } from "./ComputerControlsPanel";
 import { McpPanel } from "./McpPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -81,6 +82,7 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
   "custom",
   "usage",
   "core",
+  "hooks",
   "trust",
   "context",
   "packages",
@@ -368,6 +370,8 @@ export function ConfigWorkspace({
               <ServicePanel
                 projectId={activeProject?.projectId}
                 modelCount={availableModels.length}
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
                 serviceRestarting={serviceRestarting}
                 onRestartService={onRestartService}
                 onInstallManagedPi={onInstallManagedPi}
@@ -429,6 +433,8 @@ export function ConfigWorkspace({
             {activePanel === "memory" ? (
               <MemoryPanel
                 active
+                projectId={activeProject?.projectId}
+                projectName={activeProject?.name}
                 availableModels={availableModels}
                 onNotify={notifyInSettings}
               />
@@ -444,6 +450,18 @@ export function ConfigWorkspace({
                 editorMode={editorMode}
                 onNotify={notifyInSettings}
                 onTrustRequired={handleTrustRequired}
+              />
+            ) : null}
+
+            {activePanel === "hooks" ? (
+              <HooksPanel
+                active
+                configRevision={configRevision}
+                lastConfigResource={lastConfigResource}
+                scope={effectiveScope}
+                project={activeProject}
+                onNotify={notifyInSettings}
+                onOpenTrust={() => onSelectPanel("trust")}
               />
             ) : null}
 

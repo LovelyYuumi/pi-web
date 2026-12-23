@@ -12,9 +12,13 @@ import type {
   AutomationRunRecord,
   AutomationsOverviewPayload,
   AvailableEditorInfo,
+  BgProcessInfo,
+  BgProcessLogsResult,
   CheckpointPreviewResponse,
   CheckpointRevertRequest,
   CheckpointRevertResponse,
+  ResendRequest,
+  ResendResult,
   ClearedSessionQueue,
   CustomProviderUpsertInput,
   DaemonStatusPayload,
@@ -51,9 +55,13 @@ import type {
   MagpieActionKind,
   MagpieQoderSite,
   MagpieStatusInfo,
+  MemoryLessonDraft,
+  MemoryLessonPreviewPayload,
+  MemoryLessonTarget,
   MemoryNoteInfo,
   MemoryOverviewPayload,
   MemorySettings,
+  MissionControlPayload,
   ModelConfigPayload,
   NativeDirectoryPickResult,
   PlatformCapabilities,
@@ -454,6 +462,55 @@ export function cancelSubagentRun(sessionKey: string, runId: string): Promise<{ 
       body: JSON.stringify({})
     }
   );
+}
+
+export function messageSubagentRun(
+  sessionKey: string,
+  runId: string,
+  message: string,
+  timeoutMinutes?: number
+): Promise<{ ok: boolean; summary: SubagentRunDetail; outputText: string }> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/subagents/${encodeURIComponent(runId)}/message`,
+    {
+      method: "POST",
+      body: JSON.stringify({ message, ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}) })
+    }
+  );
+}
+
+export function fetchBgProcessLogs(
+  sessionKey: string,
+  processId: string,
+  tailLines = 80
+): Promise<BgProcessLogsResult> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/bg-processes/${encodeURIComponent(processId)}/logs?tailLines=${tailLines}`
+  );
+}
+
+export function stopBgProcessApi(
+  sessionKey: string,
+  processId: string
+): Promise<{ ok: boolean; process: BgProcessInfo }> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/bg-processes/${encodeURIComponent(processId)}/stop`,
+    { method: "POST", body: JSON.stringify({}) }
+  );
+}
+
+export function restartBgProcessApi(
+  sessionKey: string,
+  processId: string
+): Promise<{ ok: boolean; process: BgProcessInfo }> {
+  return apiFetch(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/bg-processes/${encodeURIComponent(processId)}/restart`,
+    { method: "POST", body: JSON.stringify({}) }
+  );
+}
+
+export function verifyArtifactUrl(sessionKey: string, fileName: string): string {
+  return `/api/sessions/${encodeURIComponent(sessionKey)}/verify-artifacts/${encodeURIComponent(fileName)}`;
 }
 
 export function fetchWebPagePreview(url: string, signal?: AbortSignal): Promise<WebPagePreviewResult> {
@@ -863,6 +920,12 @@ export function revertSessionCheckpoint(
   );
 }
 
+export function rewindAndResend(sessionKey: string, req: ResendRequest): Promise<ResendResult> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/checkpoint/resend`, {
+    method: "POST", body: JSON.stringify(req)
+  });
+}
+
 export function fetchSessionTree(sessionKey: string): Promise<SessionTreeResponse> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/tree`);
 }
@@ -900,6 +963,16 @@ export function stopSessionGoal(sessionKey: string): Promise<{ ok: boolean; snap
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/goal-stop`, {
     method: "POST",
     body: JSON.stringify({})
+  });
+}
+
+export function updateSessionGoal(
+  sessionKey: string,
+  params: { goal?: string; maxRounds?: number; steer?: boolean }
+): Promise<{ ok: boolean; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/goal-edit`, {
+    method: "POST",
+    body: JSON.stringify(params)
   });
 }
 
@@ -1990,6 +2063,50 @@ export function resetMemoriesApi(): Promise<MemoryOverviewPayload> {
     method: "POST",
     body: JSON.stringify({})
   });
+}
+
+export function extractMemoryLessonsApi(projectId?: string): Promise<{
+  addedCount: number;
+  overview: MemoryOverviewPayload;
+}> {
+  return apiFetch("/api/memories/lessons/extract", {
+    method: "POST",
+    body: JSON.stringify(projectId ? { projectId } : {})
+  });
+}
+
+export function previewMemoryLessonApi(
+  draftId: string,
+  projectId: string,
+  opts?: { target?: MemoryLessonTarget; skillName?: string }
+): Promise<MemoryLessonPreviewPayload> {
+  const qs = new URLSearchParams({ projectId });
+  if (opts?.target) qs.set("target", opts.target);
+  if (opts?.skillName) qs.set("skillName", opts.skillName);
+  return apiFetch(`/api/memories/lessons/${encodeURIComponent(draftId)}/preview?${qs.toString()}`);
+}
+
+export function adoptMemoryLessonApi(
+  draftId: string,
+  params: { projectId: string; target?: MemoryLessonTarget; skillName?: string; content?: string }
+): Promise<{ draft: MemoryLessonDraft; targetPath: string; relPath: string; overview: MemoryOverviewPayload }> {
+  return apiFetch(`/api/memories/lessons/${encodeURIComponent(draftId)}/adopt`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function dismissMemoryLessonApi(
+  draftId: string
+): Promise<{ draft: MemoryLessonDraft; overview: MemoryOverviewPayload }> {
+  return apiFetch(`/api/memories/lessons/${encodeURIComponent(draftId)}/dismiss`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+}
+
+export function fetchMissionControlApi(): Promise<MissionControlPayload> {
+  return apiFetch("/api/mission-control");
 }
 
 export function askSessionSideQuestion(

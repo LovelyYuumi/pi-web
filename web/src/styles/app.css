@@ -10446,12 +10446,70 @@ dialog.askq-dock[open] {
   white-space: nowrap;
 }
 
-.goal-mode-stop-btn {
+.goal-mode-stop-btn,
+.goal-mode-edit-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
   font-size: 12px;
+}
+
+.goal-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.goal-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.goal-edit-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-ink);
+}
+
+.goal-edit-textarea {
+  resize: vertical;
+  min-height: 112px;
+  line-height: 1.5;
+}
+
+.goal-edit-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.goal-edit-rounds-field {
+  width: 170px;
+}
+
+.goal-edit-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding-bottom: 8px;
+}
+
+.goal-edit-steer-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-ink);
+  cursor: pointer;
+}
+
+.goal-edit-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
 }
 
 .turn-goal-continue-row {

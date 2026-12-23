@@ -4,7 +4,7 @@ import { BookOpenIcon, GitBranchIcon, SearchIcon } from "./Icons";
 import { uiText } from "../lib/i18n";
 import { prefersReducedMotion } from "../lib/appearance";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { DEFER_HISTORY_AT, RECENT_TURN_COUNT, type SubagentRunSummary } from "@shared/types";
+import { DEFER_HISTORY_AT, RECENT_TURN_COUNT, type SubagentRunSummary, type Turn } from "@shared/types";
 import type { SessionViewStore } from "../lib/session-view-store";
 import { ConversationFind } from "./ConversationFind";
 import { ConversationRail } from "./ConversationRail";
@@ -51,7 +51,7 @@ interface TurnListProps {
   sessionBusy?: boolean;
   onCheckpointRevertTurn?: (turnId: string) => void;
   onForkTurn?: (entryId: string) => Promise<void>;
-  onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
+  onEditAndResendTurn?: (turn: Turn, editedText: string, closeEditor: () => void) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
   onSearchJumpConsumed?: () => void;
 }

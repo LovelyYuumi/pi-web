@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "preact/hooks";
-import type { DaemonStatusPayload } from "@shared/types";
+import type { DaemonStatusPayload, LspOverviewPayload, LspServerProbeStatus } from "@shared/types";
 import { apiFetch, fetchMagpieStatus, fetchServiceStatus, stopService } from "../../lib/api";
+import { fetchLspOverview, saveLspSettingsApi } from "../../lib/config-api";
 import { uiText, serverText } from "../../lib/i18n";
 import { canShowTaskNotifications, setTaskNotifications, taskNotificationsEnabled } from "../../lib/task-notification";
-import { InfoIcon, MonitorIcon, RefreshIcon, ServerIcon, SparklesIcon } from "../Icons";
+import { FileCodeIcon, InfoIcon, MonitorIcon, RefreshIcon, ServerIcon, SparklesIcon } from "../Icons";
 import { ConfigBlock, ConfigGroup, SettingRow, ToggleSwitch } from "./SettingControls";
 
 export { AppearancePanel } from "./AppearancePanel";
@@ -11,12 +12,191 @@ export { AppearancePanel } from "./AppearancePanel";
 interface ServicePanelProps {
   projectId?: string;
   modelCount: number;
+  configRevision?: number;
+  lastConfigResource?: string;
   serviceRestarting?: boolean;
   onRestartService?: (force: boolean) => Promise<void>;
   onInstallManagedPi?: (force: boolean) => Promise<void>;
   welcomeGuideCompleted?: boolean;
   onResetWelcomeGuide?: () => void;
   onServiceStopped: () => void;
+}
+
+function renderInlineCodeText(text: string) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) =>
+    part.startsWith("`") && part.endsWith("`") && part.length > 2 ? (
+      <code key={idx}>{part.slice(1, -1)}</code>
+    ) : (
+      part
+    )
+  );
+}
+
+function lspSourceLabel(server: LspServerProbeStatus): string {
+  if (server.source === "bundled") return uiText("内置 tsserver");
+  if (server.source === "project") return server.protocol === "tsserver" ? uiText("项目 tsserver") : uiText("项目依赖");
+  if (server.source === "custom") return uiText("自定义配置");
+  if (server.source === "path") return uiText("本机 PATH");
+  return uiText("已就绪");
+}
+
+function LspCodeIntelligenceGroup({
+  projectId,
+  configRevision,
+  lastConfigResource
+}: {
+  projectId?: string;
+  configRevision?: number;
+  lastConfigResource?: string;
+}) {
+  const [overview, setOverview] = useState<LspOverviewPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+
+  const loadLsp = useCallback(async () => {
+    setLoading(true);
+    setErrMsg("");
+    try {
+      const res = await fetchLspOverview(projectId);
+      setOverview(res);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("读取 LSP 状态失败"));
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadLsp();
+  }, [loadLsp]);
+
+  useEffect(() => {
+    if (configRevision && lastConfigResource === "lsp") {
+      void loadLsp();
+    }
+  }, [configRevision, lastConfigResource, loadLsp]);
+
+  const updateToggle = async (patch: { enabled?: boolean; postEditDiagnostics?: boolean }) => {
+    if (saving) return;
+    setSaving(true);
+    setErrMsg("");
+    try {
+      const next = await saveLspSettingsApi({ projectId, ...patch });
+      setOverview(next);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : uiText("保存 LSP 设置失败"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const availableCount = overview ? overview.servers.filter((s) => s.available).length : 0;
+  const activeCount = overview?.activeInstances.length ?? 0;
+
+  return (
+    <ConfigGroup
+      icon={FileCodeIcon}
+      title={uiText("代码智能 (LSP)")}
+      description={uiText(
+        "为 Agent 与子 Agent 提供语义级定义跳转、引用查找、符号检索、类型悬停，并在 edit/write 后仅回灌本次新引入的 Error。"
+      )}
+    >
+      {errMsg ? (
+        <div class="cfg-banner is-danger" role="alert">
+          <span>{errMsg}</span>
+        </div>
+      ) : null}
+
+      <SettingRow
+        label={uiText("启用 LSP 语义工具 (lsp)")}
+        description={uiText("主会话与只读 /plan 模式均可调用 lsp；未安装对应语言服务器时静默降级为 read/grep。")}
+        control={
+          <ToggleSwitch
+            checked={overview ? overview.settings.enabled : true}
+            disabled={loading || saving}
+            ariaLabel={uiText("启用 LSP 语义工具 (lsp)")}
+            onChange={(checked) => void updateToggle({ enabled: checked })}
+          />
+        }
+      />
+
+      <SettingRow
+        label={uiText("编辑后自动回灌新增 Error")}
+        description={uiText("仅对比 edit/write 前后的错误指纹增量，绝不向模型注入旧错误或 Warning 噪音。")}
+        control={
+          <ToggleSwitch
+            checked={overview ? overview.settings.enabled && overview.settings.postEditDiagnostics : true}
+            disabled={loading || saving || Boolean(overview && !overview.settings.enabled)}
+            ariaLabel={uiText("编辑后自动回灌新增 Error")}
+            onChange={(checked) => void updateToggle({ postEditDiagnostics: checked })}
+          />
+        }
+      />
+
+      <SettingRow
+        label={uiText("本机语言服务器探测")}
+        description={
+          overview
+            ? uiText("已就绪 {0} / {1} 种语言 · 当前常驻进程 {2} 个（空闲 10 分钟自动回收）", availableCount, overview.servers.length, activeCount)
+            : uiText("正在探测本机与当前项目可用的语言服务器…")
+        }
+        control={
+          <button
+            type="button"
+            class="btn-secondary"
+            disabled={loading}
+            onClick={() => void loadLsp()}
+          >
+            <RefreshIcon size={13} />
+            <span>{loading ? uiText("探测中…") : uiText("重新探测")}</span>
+          </button>
+        }
+      />
+
+      {overview ? (
+        <div class="cfg-lsp-list" role="list" aria-label={uiText("语言服务器探测结果")}>
+          {overview.servers.map((server) => (
+            <div key={server.languageId} class="cfg-lsp-row" role="listitem">
+              <div class="cfg-lsp-main">
+                <span class="cfg-lsp-name">{server.label}</span>
+                <span class="cfg-lsp-exts">{server.extensions.slice(0, 5).join(" ")}</span>
+              </div>
+              <div class="cfg-lsp-meta">
+                {server.available ? (
+                  <span class="cfg-origin-pill is-project">{lspSourceLabel(server)}</span>
+                ) : (
+                  <span class="cfg-origin-pill">{uiText("未安装")}</span>
+                )}
+              </div>
+              {!server.available && server.installHint ? (
+                <div class="cfg-lsp-hint">{renderInlineCodeText(server.installHint)}</div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {overview && overview.activeInstances.length > 0 ? (
+        <div class="cfg-lsp-warm">
+          <span class="cfg-lsp-warm-label">{uiText("活跃常驻实例")}</span>
+          <div class="cfg-lsp-warm-chips">
+            {overview.activeInstances.map((inst) => (
+              <span
+                key={`${inst.workspaceRoot}:${inst.languageId}`}
+                class="cfg-origin-pill is-global"
+                title={inst.workspaceRoot}
+              >
+                {inst.label}
+                {inst.pid ? ` · PID ${inst.pid}` : ""}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </ConfigGroup>
+  );
 }
 
 function EnvironmentCheck({ projectId, modelCount, service }: Pick<ServicePanelProps,"projectId"|"modelCount"> & {service: DaemonStatusPayload}) {
@@ -66,6 +246,8 @@ function EnvironmentCheck({ projectId, modelCount, service }: Pick<ServicePanelP
 
 export function ServicePanel({
   projectId, modelCount,
+  configRevision,
+  lastConfigResource,
   serviceRestarting = false,
   onRestartService,
   onInstallManagedPi,
@@ -260,6 +442,11 @@ export function ServicePanel({
       ) : null}
 
       {serviceStatus && !serviceLoading && <EnvironmentCheck key={projectId} projectId={projectId} modelCount={modelCount} service={serviceStatus}/>}
+      <LspCodeIntelligenceGroup
+        projectId={projectId}
+        configRevision={configRevision}
+        lastConfigResource={lastConfigResource}
+      />
       {serviceStatus?.platform?.pty.reason ? (
         <div class="cfg-banner is-warn" role="status">
           <span>{serverText(serviceStatus.platform.pty.reason)}</span>

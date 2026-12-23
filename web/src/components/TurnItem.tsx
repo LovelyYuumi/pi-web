@@ -61,7 +61,7 @@ interface TurnItemProps {
   canCheckpointRevert?: boolean;
   onCheckpointRevertTurn?: (turnId: string) => void;
   onForkTurn?: (entryId: string) => Promise<void>;
-  onEditAndResendTurn?: (entryId: string, editedText: string) => Promise<void>;
+  onEditAndResendTurn?: (turn: Turn, editedText: string, closeEditor: () => void) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -880,11 +880,7 @@ export const TurnItem = memo(function TurnItem({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!editDraftText.trim() || forkBusy || sessionBusy) return;
-                setForkBusy(true);
-                void onEditAndResendTurn(turn.userEntryId!, editDraftText)
-                  .then(() => setEditingPrompt(false))
-                  .catch(() => {})
-                  .finally(() => setForkBusy(false));
+                onEditAndResendTurn(turn, editDraftText, () => setEditingPrompt(false));
               }}
             >
               <textarea
@@ -893,15 +889,10 @@ export const TurnItem = memo(function TurnItem({
                 value={editDraftText}
                 onInput={(e) => setEditDraftText((e.target as HTMLTextAreaElement).value)}
                 onKeyDown={(e) => {
+                  if (e.isComposing || e.keyCode === 229) return;
                   if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                     e.preventDefault();
-                    if (editDraftText.trim() && !forkBusy && !sessionBusy) {
-                      setForkBusy(true);
-                      void onEditAndResendTurn(turn.userEntryId!, editDraftText)
-                        .then(() => setEditingPrompt(false))
-                        .catch(() => {})
-                        .finally(() => setForkBusy(false));
-                    }
+                    e.currentTarget.form?.requestSubmit();
                   } else if (e.key === "Escape") {
                     setEditingPrompt(false);
                   }
@@ -910,15 +901,15 @@ export const TurnItem = memo(function TurnItem({
               <div class="turn-inline-edit-foot">
                 <span class="turn-inline-edit-note">
                   {turn.userMessage.images?.length
-                    ? uiText("将保留原消息附带的 {0} 张图片并在新分叉中发送", turn.userMessage.images.length)
-                    : uiText("将在独立分叉会话中发送（原会话保持不变）")}
+                    ? uiText("在当前会话重发，保留原提问的 {0} 张图片", turn.userMessage.images.length)
+                    : uiText("在当前会话重发，原回答保留在分支树中")}
                 </span>
                 <div class="turn-inline-edit-actions">
                   <button type="button" class="btn-ghost-sm" disabled={forkBusy} onClick={() => setEditingPrompt(false)}>
                     {uiText("取消")}
                   </button>
                   <button type="submit" class="btn-primary btn-xs" disabled={forkBusy || sessionBusy || !editDraftText.trim()}>
-                    {forkBusy ? uiText("分叉中…") : uiText("分叉并发送")}
+                    {uiText("选择回退范围")}
                   </button>
                 </div>
               </div>
@@ -938,6 +929,30 @@ export const TurnItem = memo(function TurnItem({
         <TurnProcessPanel key={`process-${part.offset}`} sessionKey={sessionKey} items={part.items}
           liveStatus={part.liveStatus} onOpenFile={onOpenFile} preservePosition={preserveTracePosition} />
       ))}
+
+      {turn.hookEvents?.length ? (
+        <div class="turn-assistant-wrap">
+          <div class="turn-hook-trail" role="list" aria-label={uiText("生命周期 Hook 轨迹")}>
+            {turn.hookEvents.map((ev, idx) => (
+              <span
+                key={`${ev.id}-${ev.ts}-${idx}`}
+                role="listitem"
+                class={`turn-hook-pill is-${ev.outcome}`}
+                title={ev.message || ev.additionalContext || `${ev.event} · ${ev.hookName}`}
+              >
+                <span class="turn-hook-dot" aria-hidden="true" />
+                <span class="turn-hook-event">{ev.event}</span>
+                <span class="turn-hook-name">{ev.hookName}</span>
+                {ev.toolName ? <span class="turn-hook-meta">· {ev.toolName}</span> : null}
+                {ev.durationMs > 0 ? <span class="turn-hook-meta">{ev.durationMs}ms</span> : null}
+                {ev.outcome === "block" && ev.message ? (
+                  <span class="turn-hook-reason">{ev.message}</span>
+                ) : null}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {turn.subagentRuns?.length ? (
         <div class="turn-assistant-wrap">

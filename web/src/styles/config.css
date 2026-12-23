@@ -2516,3 +2516,178 @@ dialog.cfg-import-dialog::backdrop {
   content-visibility: auto;
   contain-intrinsic-size: auto 128px;
 }
+
+.cfg-lsp-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-color);
+  margin-top: 4px;
+}
+
+.cfg-lsp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+}
+
+.cfg-lsp-row:last-child {
+  border-bottom: none;
+}
+
+.cfg-lsp-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cfg-lsp-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-ink);
+}
+
+.cfg-lsp-exts {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.cfg-lsp-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cfg-lsp-hint {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.cfg-lsp-hint code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+  color: var(--text-ink);
+}
+
+.cfg-lsp-warm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+}
+
+.cfg-lsp-warm-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.cfg-lsp-warm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ---------- M5 Memory Lesson Drafts ---------- */
+.memory-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memory-draft-item {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 11px 12px;
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-draft-item.is-adopted {
+  opacity: 0.78;
+}
+
+.memory-draft-item.is-dismissed {
+  opacity: 0.58;
+}
+
+.memory-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.memory-draft-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-ink);
+}
+
+.memory-draft-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.memory-draft-rationale {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.memory-draft-body,
+.memory-draft-diff-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-subtle);
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.memory-draft-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.memory-draft-diff-head {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent);
+}
+
+.memory-draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.memory-draft-foot {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}

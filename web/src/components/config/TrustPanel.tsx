@@ -24,6 +24,7 @@ interface TrustPanelProps {
 }
 
 const RISK_LABEL: Record<string, string> = {
+  executable_hooks: "可执行生命周期 Hook",
   executable_extension: "可执行代码 / 扩展",
   project_mcp: "项目 MCP 配置",
   local_command: "本地命令调用",

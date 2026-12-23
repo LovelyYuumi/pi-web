@@ -6,6 +6,8 @@ import { captureHistoricalTurn, type HistoricalTurnTarget } from "../lib/session
 import { ProjectOverview, UsageOverview } from "./SessionInsights";
 import { SharedWriteNotice } from "./SubagentRuns";
 import { LocalReview } from "./LocalReview";
+import { BgProcessBar } from "./BgProcessBar";
+import { DeliveryArtifactCard } from "./DeliveryArtifactCard";
 import type { LightboxImageItem } from "../lib/image-lightbox";
 import { findTurns, sessionOutputs, type TimelineFilter } from "../lib/session-index";
 import { checkEvidence, checkLabel, primaryCheck } from "../lib/verification";
@@ -184,6 +186,23 @@ function OverviewBody({ overview, sessionChanges, branch, terminalActive, onActi
       tab==="usage" && last && turns ? <UsageOverview turns={turns} jump={jump} /> :
       tab==="timeline" && last && turns ? <Timeline turns={turns} jump={jump} /> : <>
       {last && <LatestTurn turn={last} jump={checks => jump(last.id,checks)} />}
+      {overview && (overview.snapshot.browserVerifications?.length || last?.toolCalls.some(tc => tc.goalAcceptance)) ? (
+        <DeliveryArtifactCard
+          sessionKey={overview.snapshot.sessionKey}
+          turns={turns ?? []}
+          verifications={overview.snapshot.browserVerifications ?? []}
+          changedFileCount={activeCount}
+          onReviewDiff={() => review()}
+          onPreview={overview.onPreview}
+        />
+      ) : null}
+      {overview && overview.snapshot.bgProcesses && overview.snapshot.bgProcesses.length > 0 ? (
+        <BgProcessBar
+          sessionKey={overview.snapshot.sessionKey}
+          processes={overview.snapshot.bgProcesses}
+          compact
+        />
+      ) : null}
       <div class="header-summary-section">
         {canReviewLast && <div class="overview-filters">
           <button type="button" aria-pressed={!scoped} onClick={() => setReviewId(undefined)}>{uiText("全部变更")}</button>

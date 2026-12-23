@@ -230,13 +230,13 @@ export function Composer(props: ComposerProps) {
 
   useLayoutEffect(() => {
     if (!injection) return;
-    const current = drafts.get(injection.sessionKey).prompt;
+    const draft = drafts.get(injection.sessionKey);
     const incoming = recognizePromptTags(injection.text ? [injection.text] : [], injection.text.length, skills).prompt;
-    const prompt = injection.append ? joinDraftPrompts(current, incoming) : incoming;
+    const prompt = injection.append ? joinDraftPrompts(draft.prompt, incoming) : incoming;
     if (injection.sessionKey === props.sessionKey) pendingFocusKey.current = injection.sessionKey;
     drafts.update(injection.sessionKey, {
       prompt,
-      ...(injection.images ? { images: injection.images } : {})
+      ...(injection.images ? { images: injection.append ? [...draft.images, ...injection.images] : injection.images } : {})
     });
     injection.onApplied?.();
   }, [injection]);
@@ -751,7 +751,8 @@ function SessionComposer({
 
   const selectSuggestion = (cmdName: string) => {
     if (fileMatch) {
-      const reference = "@" + (/\s/.test(cmdName) ? JSON.stringify(cmdName) : cmdName) + " ";
+      // Align with Pi 1.11+ (#12758): `@` triggers completion, inserted path has no leading `@`.
+      const reference = (/\s/.test(cmdName) ? JSON.stringify(cmdName) : cmdName) + " ";
       replaceDraftAndFocus(replacePrompt(prompt, fileMatch, reference), fileMatch.start + reference.length);
       return;
     }
@@ -1326,7 +1327,7 @@ function SessionComposer({
                   kind !== null &&
                   kind !== prevKind;
                 const displayName = fileMatch
-                  ? `@${cmd.name}`
+                  ? cmd.name
                   : skillMatch
                     ? `$${cmd.name.startsWith("skill:") ? cmd.name.slice("skill:".length) : cmd.name}`
                     : `/${cmd.name}`;
@@ -1404,7 +1405,7 @@ function SessionComposer({
             if (internalPayload) {
               try {
                 const parsed = JSON.parse(internalPayload) as { relPath?: string; mention?: string };
-                const mention = parsed.mention || (parsed.relPath ? `@${parsed.relPath}` : "");
+                const mention = parsed.mention || (parsed.relPath ? (/\s/.test(parsed.relPath) ? JSON.stringify(parsed.relPath) : parsed.relPath) : "");
                 if (mention) {
                   insertEditorText(`${mention} `);
                   return;
@@ -1801,7 +1802,9 @@ function SessionComposer({
                   ? uiText("只读")
                   : permBase === "ask-risky"
                     ? uiText("敏感确认")
-                    : uiText("完全放行");
+                    : permBase === "auto"
+                      ? uiText("智能自动")
+                      : uiText("完全放行");
                 const permLabel = effectiveRo && permBase !== "read-only"
                   ? uiText("只读锁")
                   : permBaseLabel;
@@ -1809,7 +1812,9 @@ function SessionComposer({
                   ? "composer-pill perm-capsule-btn is-read-only"
                   : permBase === "ask-risky"
                     ? "composer-pill perm-capsule-btn is-ask-risky"
-                    : "composer-pill perm-capsule-btn";
+                    : permBase === "auto"
+                      ? "composer-pill perm-capsule-btn is-auto"
+                      : "composer-pill perm-capsule-btn";
                 const permDisabled = disabled || isStreaming || permissionUpdating || !onChangePermissionMode;
                 const modeOptions: Array<{ mode: SessionPermissionMode; title: string; desc: string }> = [
                   {
@@ -1821,6 +1826,11 @@ function SessionComposer({
                     mode: "ask-risky",
                     title: uiText("敏感确认"),
                     desc: uiText("项目内常规编辑直接执行；高危命令、越界写入及 Computer Use 按范围询问")
+                  },
+                  {
+                    mode: "auto",
+                    title: uiText("智能自动"),
+                    desc: uiText("常规操作本地 AST 秒级放行，灰区自动调用分类器判险，硬红线与离线回退人工确认")
                   },
                   {
                     mode: "standard",
@@ -1839,7 +1849,7 @@ function SessionComposer({
                       aria-expanded={permMenuOpen}
                       aria-haspopup="dialog"
                       onClick={togglePermissionMenu}
-                      data-tooltip={uiText("本地权限模式（点击切换：只读 / 敏感确认 / 完全放行）")}
+                      data-tooltip={uiText("本地权限模式（点击切换：只读 / 敏感确认 / 智能自动 / 完全放行）")}
                     >
                       <ShieldIcon size={13} />
                       <span>{permLabel}</span>
@@ -1956,7 +1966,7 @@ function SessionComposer({
                         ) : null}
 
                         <div class="perm-popover-disclaimer">
-                          {uiText("代码工具、命令与 Computer Use 统一受此三档控制；系统隐私权限仍由操作系统守护")}
+                          {uiText("代码工具、命令与 Computer Use 统一受此四档控制；系统隐私权限仍由操作系统守护")}
                         </div>
                     </FloatingPopover>
                   </div>

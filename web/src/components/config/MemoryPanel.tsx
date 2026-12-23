@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "preact/hooks";
-import type { MemoryOverviewPayload, MemorySettings, SafeModelInfo } from "@shared/types";
+import type { MemoryLessonPreviewPayload, MemoryOverviewPayload, MemorySettings, SafeModelInfo } from "@shared/types";
 import {
   addMemoryNoteApi,
+  adoptMemoryLessonApi,
   consolidateMemoriesApi,
   deleteMemoryNoteApi,
+  dismissMemoryLessonApi,
+  extractMemoryLessonsApi,
   fetchMemoriesOverview,
+  previewMemoryLessonApi,
   readMemoryFileApi,
   resetMemoriesApi,
   updateMemorySettings,
@@ -20,11 +24,13 @@ import type { NotifyFn } from "./types";
 
 interface MemoryPanelProps {
   active: boolean;
+  projectId?: string;
+  projectName?: string;
   availableModels: SafeModelInfo[];
   onNotify: NotifyFn;
 }
 
-type MemoryViewTab = "summary" | "notes" | "sessions";
+type MemoryViewTab = "summary" | "notes" | "sessions" | "drafts";
 
 function formatShortTime(ts?: number): string {
   if (!ts) return "";
@@ -46,7 +52,7 @@ function formatSlugTitle(slug: string): string {
     .trim();
 }
 
-export function MemoryPanel({ active, availableModels, onNotify }: MemoryPanelProps) {
+export function MemoryPanel({ active, projectId, projectName, availableModels, onNotify }: MemoryPanelProps) {
   const [data, setData] = useState<MemoryOverviewPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -61,6 +67,9 @@ export function MemoryPanel({ active, availableModels, onNotify }: MemoryPanelPr
   const [previewFile, setPreviewFile] = useState<{ title: string; content: string } | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [extractingDrafts, setExtractingDrafts] = useState(false);
+  const [draftPreviews, setDraftPreviews] = useState<Record<string, MemoryLessonPreviewPayload>>({});
+  const [draftActionId, setDraftActionId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,6 +108,90 @@ export function MemoryPanel({ active, availableModels, onNotify }: MemoryPanelPr
     () => (data?.summaries ?? []).filter((s) => s.status === "succeeded" && s.summaryFile),
     [data?.summaries]
   );
+
+  const lessonDrafts = useMemo(() => data?.lessonDrafts ?? [], [data?.lessonDrafts]);
+  const pendingDraftCount = useMemo(
+    () => lessonDrafts.filter((d) => d.status === "pending").length,
+    [lessonDrafts]
+  );
+
+  const handleExtractDrafts = async () => {
+    if (extractingDrafts) return;
+    setExtractingDrafts(true);
+    try {
+      const res = await extractMemoryLessonsApi(projectId);
+      setData(res.overview);
+      onNotify(
+        res.addedCount > 0
+          ? uiText("已新提炼 {0} 条规则草案，请审阅 Diff 后决定是否采纳", res.addedCount)
+          : uiText("已扫描当前记忆，未发现新的未记录规则草案"),
+        "info"
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : uiText("提炼规则草案失败"), "error");
+    } finally {
+      setExtractingDrafts(false);
+    }
+  };
+
+  const handleToggleDraftPreview = async (draftId: string) => {
+    if (draftPreviews[draftId]) {
+      setDraftPreviews((prev) => {
+        const next = { ...prev };
+        delete next[draftId];
+        return next;
+      });
+      return;
+    }
+    if (!projectId) {
+      onNotify(uiText("请先在左侧打开一个项目，再预览规则草案 Diff"), "warning");
+      return;
+    }
+    setDraftActionId(draftId);
+    try {
+      const preview = await previewMemoryLessonApi(draftId, projectId);
+      setDraftPreviews((prev) => ({ ...prev, [draftId]: preview }));
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : uiText("预览规则草案失败"), "error");
+    } finally {
+      setDraftActionId(null);
+    }
+  };
+
+  const handleAdoptDraft = async (draftId: string) => {
+    if (!projectId) {
+      onNotify(uiText("请先在左侧打开一个项目，再采纳规则草案"), "warning");
+      return;
+    }
+    setDraftActionId(draftId);
+    try {
+      const res = await adoptMemoryLessonApi(draftId, { projectId });
+      setData(res.overview);
+      setDraftPreviews((prev) => {
+        const next = { ...prev };
+        delete next[draftId];
+        return next;
+      });
+      onNotify(uiText("已写入 {0}", res.relPath), "saved");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : uiText("采纳规则草案失败"), "error");
+    } finally {
+      setDraftActionId(null);
+    }
+  };
+
+  const handleDismissDraft = async (draftId: string) => {
+    setDraftActionId(draftId);
+    try {
+      const res = await dismissMemoryLessonApi(draftId);
+      setData(res.overview);
+      onNotify(uiText("已忽略该规则草案"), "info");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : uiText("忽略规则草案失败"), "error");
+    } finally {
+      setDraftActionId(null);
+    }
+  };
 
   const otherSummaryCount = (data?.summaries.length ?? 0) - succeededSummaries.length;
 
@@ -344,6 +437,15 @@ export function MemoryPanel({ active, availableModels, onNotify }: MemoryPanelPr
             >
               {succeededSummaries.length > 0 ? uiText("会话 {0}", succeededSummaries.length) : uiText("会话")}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "drafts"}
+              class={`cfg-tristate-btn${tab === "drafts" ? " is-active" : ""}`}
+              onClick={() => setTab("drafts")}
+            >
+              {pendingDraftCount > 0 ? uiText("规则草案 {0}", pendingDraftCount) : uiText("规则草案")}
+            </button>
           </div>
         }
       >
@@ -542,6 +644,104 @@ export function MemoryPanel({ active, availableModels, onNotify }: MemoryPanelPr
                   {otherSummaryCount > 0
                     ? uiText("暂无可展示的会话记忆（{0} 条会话未纳入提炼）。", otherSummaryCount)
                     : uiText("暂无已整理的会话记忆。")}
+                </p>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {tab === "drafts" ? (
+          <div class="memory-card">
+            <div class="memory-card-bar">
+              <span class="memory-meta-hint">
+                {projectName
+                  ? uiText("目标项目：{0}（仅在点击「一键采纳」时写入 AGENTS.md 或 .pi/skills，绝不静默改动仓库）", projectName)
+                  : uiText("请先在左侧打开一个项目，再预览 Diff 并采纳到 AGENTS.md 或项目 Skill。")}
+              </span>
+              <button
+                type="button"
+                class="btn-primary-sm"
+                disabled={extractingDrafts}
+                onClick={() => void handleExtractDrafts()}
+              >
+                <SparklesIcon size={12} />
+                <span>{extractingDrafts ? uiText("提炼中…") : uiText("提炼规则草案")}</span>
+              </button>
+            </div>
+
+            {lessonDrafts.length > 0 ? (
+              <div class="memory-draft-list">
+                {lessonDrafts.map((draft) => {
+                  const preview = draftPreviews[draft.id];
+                  const busy = draftActionId === draft.id;
+                  return (
+                    <div key={draft.id} class={`memory-draft-item is-${draft.status}`}>
+                      <div class="memory-draft-head">
+                        <span class="memory-draft-title">{draft.title}</span>
+                        <div class="memory-draft-badges">
+                          <span class={`cfg-origin-pill ${draft.target === "project-skill" ? "is-project" : "is-global"}`}>
+                            {draft.target === "project-skill"
+                              ? `.pi/skills/${draft.skillName || "skill"}/SKILL.md`
+                              : "AGENTS.md"}
+                          </span>
+                          {draft.status === "adopted" ? (
+                            <span class="cfg-origin-pill is-project">{uiText("已采纳")}</span>
+                          ) : draft.status === "dismissed" ? (
+                            <span class="cfg-origin-pill">{uiText("已忽略")}</span>
+                          ) : (
+                            <span class="cfg-origin-pill is-warn">{uiText("待审阅")}</span>
+                          )}
+                        </div>
+                      </div>
+                      <p class="memory-draft-rationale">{draft.rationale}</p>
+                      <pre class="memory-draft-body">{draft.proposedContent}</pre>
+                      {preview ? (
+                        <div class="memory-draft-diff">
+                          <div class="memory-draft-diff-head">
+                            <span>{preview.isNewFile ? uiText("将新建：{0}", preview.relPath) : uiText("将更新：{0}", preview.relPath)}</span>
+                          </div>
+                          <pre class="memory-draft-diff-pre">{preview.unifiedDiff || preview.proposedContent}</pre>
+                        </div>
+                      ) : null}
+                      {draft.status === "pending" ? (
+                        <div class="memory-draft-actions">
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            disabled={busy || !projectId}
+                            onClick={() => void handleToggleDraftPreview(draft.id)}
+                          >
+                            {preview ? uiText("收起 Diff") : uiText("预览 Diff")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn-primary-sm"
+                            disabled={busy || !projectId}
+                            onClick={() => void handleAdoptDraft(draft.id)}
+                          >
+                            {busy ? uiText("写入中…") : uiText("一键采纳")}
+                          </button>
+                          <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            disabled={busy}
+                            onClick={() => void handleDismissDraft(draft.id)}
+                          >
+                            {uiText("忽略")}
+                          </button>
+                        </div>
+                      ) : draft.adoptedPath ? (
+                        <div class="memory-draft-foot">{uiText("已写入：{0}", draft.adoptedPath)}</div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div class="memory-empty is-compact">
+                <p class="memory-empty-title">{uiText("暂无规则草案")}</p>
+                <p class="memory-empty-desc">
+                  {uiText("添加包含约定/避坑点的笔记或完成历史整理后，点击右上角「提炼规则草案」生成可审查 Diff 的 AGENTS.md / Skill 建议。")}
                 </p>
               </div>
             )}

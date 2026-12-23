@@ -6,7 +6,11 @@ import type {
   ContextFilesPayload,
   DefaultProjectTrust,
   DualScopeSettingsPayload,
+  HookConfigDocument,
+  HooksOverviewPayload,
   KeybindingsPayload,
+  LspCustomServerConfig,
+  LspOverviewPayload,
   McpImportApplyItem,
   McpImportScanPayload,
   McpOAuthFlowState,
@@ -456,6 +460,39 @@ export function deleteAgentRoleApi(params: {
 }): Promise<AgentsOverviewPayload & { reloaded?: number; deferred?: number }> {
   return apiFetch("/api/config/agents", {
     method: "DELETE",
+    body: JSON.stringify(params)
+  });
+}
+
+// 10. Deterministic Lifecycle Hooks
+export function fetchHooksOverview(projectId?: string | null): Promise<HooksOverviewPayload> {
+  return apiFetch<HooksOverviewPayload>(withProjectQuery("/api/config/hooks", projectId));
+}
+
+export function saveHooksConfigApi(params: {
+  scope: ConfigScope;
+  projectId?: string | null;
+  document: HookConfigDocument;
+}): Promise<HooksOverviewPayload> {
+  return apiFetch<HooksOverviewPayload>("/api/config/hooks", {
+    method: "PUT",
+    body: JSON.stringify(params)
+  });
+}
+
+// 11. LSP Code Intelligence
+export function fetchLspOverview(projectId?: string | null): Promise<LspOverviewPayload> {
+  return apiFetch<LspOverviewPayload>(withProjectQuery("/api/config/lsp", projectId));
+}
+
+export function saveLspSettingsApi(params: {
+  projectId?: string | null;
+  enabled?: boolean;
+  postEditDiagnostics?: boolean;
+  customServers?: Record<string, LspCustomServerConfig>;
+}): Promise<LspOverviewPayload> {
+  return apiFetch<LspOverviewPayload>("/api/config/lsp", {
+    method: "PUT",
     body: JSON.stringify(params)
   });
 }

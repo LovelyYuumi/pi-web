@@ -47,7 +47,8 @@ import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
 import { PausedGoal } from "./components/PausedGoal";
-import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, StopIcon, TargetIcon } from "./components/Icons";
+import type { GoalEditTarget } from "./components/GoalEditModal";
+import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, PencilIcon, StopIcon, TargetIcon } from "./components/Icons";
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
@@ -180,6 +181,7 @@ import {
   setApiErrorListeners,
   startTuiTakeover,
   stopSessionGoal,
+  updateSessionGoal,
   updateModelContextWindow,
   updateProject
 } from "./lib/api";
@@ -196,7 +198,7 @@ const LAST_CHAT_ROUTE_KEY = "pi-studio:last-chat-route";
 const supportsToastPopover = typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 const MODEL_CONFIG_RESOURCES = new Set(["auth", "models", "packages", "trust"]);
 const QUOTA_CONFIG_RESOURCES = new Set(["auth", "models", "packages"]);
-const PROJECT_TRUST_RESOURCES = new Set(["context", "context-files", "mcp", "packages", "prompts", "skills", "themes"]);
+const PROJECT_TRUST_RESOURCES = new Set(["context", "context-files", "hooks", "mcp", "packages", "prompts", "skills", "themes"]);
 
 function readStoredLastChatRoute(): StudioRoute | null {
   try {
@@ -252,7 +254,7 @@ function parsePermissionStatus(raw?: string): SessionPermissionState {
   try {
     const parsed = JSON.parse(raw) as Partial<SessionPermissionState>;
     const baseMode =
-      parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "standard"
+      parsed.baseMode === "read-only" || parsed.baseMode === "ask-risky" || parsed.baseMode === "auto" || parsed.baseMode === "standard"
         ? parsed.baseMode
         : "standard";
     const locks = Array.isArray(parsed.locks)
@@ -573,7 +575,28 @@ export function App() {
   const [updatingContextWindow, setUpdatingContextWindow] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const [stoppingGoal, setStoppingGoal] = useState(false);
+  const [goalEditTarget, setGoalEditTarget] = useState<GoalEditTarget | null>(null);
+  const [goalEditModule, setGoalEditModule] = useState<typeof import("./components/GoalEditModal") | null>(null);
+  useEffect(() => {
+    if (!goalEditTarget || goalEditModule) return;
+    let active = true;
+    void import("./components/GoalEditModal").then((mod) => {
+      if (active) setGoalEditModule(mod);
+    });
+    return () => { active = false; };
+  }, [goalEditTarget, goalEditModule]);
+  const [savingGoalEdit, setSavingGoalEdit] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [missionControlOpen, setMissionControlOpen] = useState(false);
+  const [missionControlModule, setMissionControlModule] = useState<typeof import("./components/MissionControlModal") | null>(null);
+  useEffect(() => {
+    if (!missionControlOpen || missionControlModule) return;
+    let active = true;
+    void import("./components/MissionControlModal").then((mod) => {
+      if (active) setMissionControlModule(mod);
+    });
+    return () => { active = false; };
+  }, [missionControlOpen, missionControlModule]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const automationsOpen = workspaceView === "automations";
   const [automationTab, setAutomationTab] = useState<AutomationTab>(() => initialRoute.automationTab ?? "schedules");
@@ -604,6 +627,7 @@ export function App() {
   const [checkpointTarget, setCheckpointTarget] = useState<{
     sessionKey: string;
     turnId: string;
+    edit?: { entryId: string; message: string; closeEditor: () => void; images?: ImageContent[] };
     navigationSeq: number;
   } | null>(null);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
@@ -2030,6 +2054,10 @@ export function App() {
             (msg.scope === "project" && (resource === "settings" || PROJECT_TRUST_RESOURCES.has(resource)))
           ) {
             void fetchProjects({ includeSessions: false }).then(({ projects }) => setProjects(projects)).catch(() => {});
+            const activeKey = displayedSessionKey.current;
+            if (activeKey && (all || resource === "trust")) {
+              void fetchSessionSnapshot(activeKey).then((res) => acceptSessionSnapshot(res.snapshot)).catch(() => {});
+            }
           }
           return;
         }
@@ -2388,43 +2416,21 @@ export function App() {
     pushToast(uiText("已从 Pi Studio 移除项目（本地文件与会话未受影响）"), "info");
   };
 
-  const handleForkTurn = async (entryId: string, editedText?: string, autoSend = false) => {
+  const handleForkTurn = async (entryId: string) => {
     if (!snapshot) return;
     try {
-      const res = await forkSession(snapshot.sessionKey, {
-        entryId,
-        ...(editedText !== undefined ? { editedText } : {}),
-        keepImages: true
-      });
+      const res = await forkSession(snapshot.sessionKey, { entryId, keepImages: true });
       showSession(res.snapshot);
-      if (res.kind === "session") {
-        void refreshSessionsList(res.snapshot.projectId);
-      }
-      if (autoSend && res.text.trim()) {
-        setSendScrollSeq((n) => n + 1);
-    if (!welcomeGuideState.completed) {
-      setWelcomeGuideState(completeWelcomeGuide());
-    }
-        const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        await sendPrompt(res.snapshot.sessionKey, {
-          message: res.text,
-          ...(res.images?.length ? { images: res.images } : {}),
-          clientRequestId
-        });
-      } else {
-        setExternalDraft({
-          sessionKey: res.snapshot.sessionKey,
-          text: res.text,
-          ...(res.images?.length ? { images: res.images } : {}),
-          seq: ++draftSeqRef.current
-        });
-        pushToast(
-          res.kind === "draft"
-            ? uiText("已创建空白分叉草稿并还原原提问，可直接修改发送。")
-            : uiText("已基于选中轮次创建新分叉会话，原会话保持不变。"),
-          "info"
-        );
-      }
+      if (res.kind === "session") void refreshSessionsList(res.snapshot.projectId);
+      setExternalDraft({
+        sessionKey: res.snapshot.sessionKey,
+        text: res.text,
+        ...(res.images?.length ? { images: res.images } : {}),
+        seq: ++draftSeqRef.current
+      });
+      pushToast(res.kind === "draft"
+        ? uiText("已创建空白分叉草稿并还原原提问，可直接修改发送。")
+        : uiText("已基于选中轮次创建新分叉会话，原会话保持不变。"), "info");
     } catch (err) {
       pushToast(err instanceof Error ? err.message : uiText("会话分叉失败。"), "error");
       throw err;
@@ -2453,7 +2459,7 @@ export function App() {
         pushToast(uiText("当前会话尚未写入可分叉的用户消息记录。"), "warning");
         return;
       }
-      await handleForkTurn(latestForkable.userEntryId, undefined, false);
+      await handleForkTurn(latestForkable.userEntryId);
       return;
     }
     const handoffMatch = /^\/handoff(?:\s+([\s\S]*))?$/i.exec(trimmedCmd);
@@ -3275,7 +3281,13 @@ export function App() {
   }, [snapshot?.permission, snapshot?.extensionStatuses["pi-studio-permission"]]);
 
   const permissionModeLabel = (mode: SessionPermissionMode): string =>
-    mode === "read-only" ? uiText("只读") : mode === "ask-risky" ? uiText("敏感确认") : uiText("完全放行");
+    mode === "read-only"
+      ? uiText("只读")
+      : mode === "ask-risky"
+        ? uiText("敏感确认")
+        : mode === "auto"
+          ? uiText("智能自动")
+          : uiText("完全放行");
 
   const handleChangePermissionMode = useCallback(
     async (mode: SessionPermissionMode) => {
@@ -3705,6 +3717,7 @@ export function App() {
         onOpenAutomations={openScheduledTasks}
         automationsOpen={automationsOpen}
         activeAutomationRuns={activeAutomationRuns}
+        onOpenMissionControl={() => setMissionControlOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onToggleSidebar={toggleSidebar}
         onCloseMobileSidebar={closeDrawer}
@@ -3910,14 +3923,17 @@ export function App() {
           </div>
         ) : null}
 
-        {snapshot.trustNotice && snapshot.trustNotice.status === "untrusted_skipped" ? (
-          <div class="top-notice warn" role="status">
-            <span class="top-notice-content">
-              <AlertIcon />
-              <span>{uiText("此项目的本地扩展尚未受信任：{0}。在 Pi 终端运行 /trust 可更改设置。", snapshot.trustNotice.resources.join(", "))}</span>
-            </span>
-          </div>
-        ) : null}
+        {(() => {
+          const effectiveTrust = currentProject?.trustNotice ?? snapshot.trustNotice;
+          return effectiveTrust && effectiveTrust.status === "untrusted_skipped" ? (
+            <div class="top-notice warn" role="status">
+              <span class="top-notice-content">
+                <AlertIcon />
+                <span>{uiText("此项目的本地扩展尚未受信任：{0}。在 Pi 终端运行 /trust 可更改设置。", effectiveTrust.resources.join(", "))}</span>
+              </span>
+            </div>
+          ) : null;
+        })()}
 
         {snapshot.processState === "crashed" ? (
           <div class="top-notice error" role="alert">
@@ -4116,8 +4132,12 @@ export function App() {
           onCheckpointRevertTurn={(turnId) => setCheckpointTarget({
             sessionKey: snapshot.sessionKey, turnId, navigationSeq: navigationSeqRef.current
           })}
-          onForkTurn={(entryId) => handleForkTurn(entryId, undefined, false)}
-          onEditAndResendTurn={(entryId, editedText) => handleForkTurn(entryId, editedText, true)}
+          onForkTurn={handleForkTurn}
+          onEditAndResendTurn={(turn, message, closeEditor) => {
+            if (!turn.userEntryId) return;
+            setCheckpointTarget({ sessionKey: snapshot.sessionKey, turnId: turn.id, navigationSeq: navigationSeqRef.current,
+              edit: { entryId: turn.userEntryId, message, images: turn.userMessage.images, closeEditor } });
+          }}
           onPreviewImages={openImageLightbox}
         />
 
@@ -4232,6 +4252,23 @@ export function App() {
                   </span>
                   <button
                     type="button"
+                    class="btn-secondary goal-mode-edit-btn"
+                    disabled={stoppingGoal || savingGoalEdit}
+                    onClick={() =>
+                      setGoalEditTarget({
+                        mode: "active",
+                        goal: goalState.goal,
+                        round: goalState.round,
+                        maxRounds: goalState.maxRounds,
+                        streaming: Boolean(snapshot.isStreaming)
+                      })
+                    }
+                  >
+                    <PencilIcon size={11} />
+                    <span>{uiText("编辑目标")}</span>
+                  </button>
+                  <button
+                    type="button"
                     class="btn-secondary goal-mode-stop-btn"
                     disabled={stoppingGoal}
                     onClick={async () => {
@@ -4257,7 +4294,16 @@ export function App() {
               <PausedGoal key={snapshot.sessionKey} raw={snapshot.extensionStatuses["pi-studio-goal-recovery"]}
                 busy={snapshot.isStreaming || snapshot.isCompacting || snapshot.isRetrying ||
                   snapshot.processState === "crashed" || snapshot.processState === "stopped" || !!snapshot.tuiTerminalId}
-                send={handleSend} />
+                send={handleSend}
+                onEdit={({ goal, round, maxRounds }) =>
+                  setGoalEditTarget({
+                    mode: "paused",
+                    goal,
+                    round,
+                    maxRounds,
+                    streaming: false
+                  })
+                } />
             ) : null
           }
           disabled={
@@ -4648,6 +4694,43 @@ export function App() {
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {goalEditModule ? (
+        <goalEditModule.GoalEditModal
+          target={goalEditTarget}
+          saving={savingGoalEdit}
+          onClose={() => setGoalEditTarget(null)}
+          onSave={async ({ goal, maxRounds, steer }) => {
+            if (!snapshot) return;
+            setSavingGoalEdit(true);
+            try {
+              const res = await updateSessionGoal(snapshot.sessionKey, { goal, maxRounds, steer });
+              acceptSessionSnapshot(res.snapshot);
+              setGoalEditTarget(null);
+            } finally {
+              setSavingGoalEdit(false);
+            }
+          }}
+        />
+      ) : null}
+      {missionControlModule ? (
+        <missionControlModule.MissionControlModal
+          open={missionControlOpen}
+          onClose={() => setMissionControlOpen(false)}
+          onJumpToSession={(projectId, sessionKey) => {
+            setWorkspaceView("chat");
+            void handleSelectProject(projectId);
+            const matching = (sessionsByProject[projectId] ?? []).find(
+              (s) => s.activeSessionKey === sessionKey || `${projectId}:${s.sessionId}` === sessionKey
+            );
+            if (matching) {
+              void handleResumeSession(projectId, matching);
+            }
+          }}
+          onOpenMemoryDrafts={() => openConfigPanel("memory")}
+          onOpenAutomations={openScheduledTasks}
+          onNotify={pushToast}
+        />
+      ) : null}
       {automationsModule ? (
         <automationsModule.ScheduledTasks
           open={automationsOpen}
@@ -4794,7 +4877,7 @@ export function App() {
             pushToast(uiText("已切换到目标分支节点。"), "info");
           }
         }}
-        onForkFromEntry={(entryId) => handleForkTurn(entryId, undefined, false)}
+        onForkFromEntry={handleForkTurn}
         onError={(message) => pushToast(message, "error")}
       />
       <HandoffModal
@@ -4866,6 +4949,24 @@ export function App() {
           key={JSON.stringify([checkpointTarget.sessionKey, checkpointTarget.turnId])}
           sessionKey={checkpointTarget.sessionKey}
           turnId={checkpointTarget.turnId}
+          edit={checkpointTarget.edit}
+          onResent={res => {
+            const { sessionKey, edit, navigationSeq } = checkpointTarget;
+            if (!edit || res.snapshot.sessionKey !== sessionKey) return;
+            setCheckpointTarget(current => current === checkpointTarget ? null : current);
+            if (displayedSessionKey.current === sessionKey && navigationSeqRef.current === navigationSeq) {
+              edit.closeEditor();
+              acceptSessionSnapshot(res.snapshot);
+              setSendScrollSeq(n => n + 1);
+              if (res.revertedPaths.length) setGitRefreshSeq(n => n + 1);
+            }
+            if (!res.sent) {
+              const seq = ++draftSeqRef.current;
+              setExternalDraft({ sessionKey, text: edit.message, images: edit.images, seq, append: true,
+                onApplied: () => setExternalDraft(current => current?.seq === seq ? null : current) });
+              pushToast(uiText("已回退，未确认发送成功。请检查会话，修改后的提问已保留为草稿。"), "warning");
+            }
+          }}
           onClose={() => setCheckpointTarget(current => current === checkpointTarget ? null : current)}
           onReverted={(res) => {
             setCheckpointTarget(current => current === checkpointTarget ? null : current);

@@ -1425,3 +1425,36 @@
     border-bottom: 1px solid var(--border-color);
   }
 }
+
+.rewind-options {
+  display: grid;
+  gap: 8px;
+}
+
+.rewind-options label {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: var(--text-md);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rewind-options input { margin: 3px 0 0; accent-color: var(--accent); }
+.rewind-options small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.rewind-options label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-color: var(--accent);
+}
+.rewind-options label:has(:disabled) { opacity: .65; cursor: default; }
+.git-modal-card:has(.rewind-options) .git-modal-footer { flex-wrap: wrap; }

@@ -155,6 +155,11 @@ export function SubagentRuns({ runs, cancellingId, onInspect, onCancel, onReview
               ) : null}
             </span>
             <span class="subagent-role-badge">{run.taskNumber ? "#" + run.taskNumber + " " : ""}{run.role}</span>
+            {run.worktreeBranch ? (
+              <span class="subagent-wt-badge" title={run.worktreePath || run.worktreeBranch}>
+                worktree · {run.worktreeBranch}
+              </span>
+            ) : null}
             <span class="subagent-meta-right">
               <span>{run.skipped ? uiText("已跳过") : run.wrappingUp && active ? uiText("收尾中") : subagentStatusLabel(run.status)}</span>
               <span>· {formatElapsed(run.startedAt, run.endedAt, nowMs)}</span>

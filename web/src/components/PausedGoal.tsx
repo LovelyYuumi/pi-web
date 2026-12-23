@@ -1,6 +1,6 @@
 import { useRef, useState } from "preact/hooks";
 import { serverText, uiText } from "../lib/i18n";
-import { ChevronDownIcon, ClockIcon } from "./Icons";
+import { ChevronDownIcon, ClockIcon, PencilIcon } from "./Icons";
 
 const reasons = {
   blocked: ["目标已暂停", "核对暂停原因，准备好后继续。"],
@@ -36,8 +36,11 @@ interface Checkpoint {
   progress?: { total: number; passed: number; failed?: number };
 }
 
-export function PausedGoal({raw, busy, send}: {
-  raw: string; busy: boolean; send: (params:{message:string}) => Promise<void>
+export function PausedGoal({raw, busy, send, onEdit}: {
+  raw: string;
+  busy: boolean;
+  send: (params:{message:string}) => Promise<void>;
+  onEdit?: (goal: { goal: string; round: number; maxRounds: number }) => void;
 }) {
   const [sending,setSending] = useState<"resume" | "dismiss">();
   const pending = useRef(false);
@@ -79,6 +82,17 @@ export function PausedGoal({raw, busy, send}: {
       </div>
     </details>
     <div class="recovery-actions">
+      {onEdit ? (
+        <button
+          type="button"
+          class="btn-ghost-sm"
+          disabled={busy || !!sending}
+          onClick={() => onEdit({ goal: item.goal, round: item.round, maxRounds: item.maxRounds })}
+        >
+          <PencilIcon size={12} />
+          <span>{uiText("编辑目标")}</span>
+        </button>
+      ) : null}
       <button type="button" class="btn-ghost-sm" disabled={busy || !!sending}
         title={uiText("搁置仅隐藏提醒，保留历史记录。")} onClick={() => run("dismiss")}>
         {uiText(sending==="dismiss" ? "正在搁置…" : "搁置")}

@@ -50,6 +50,7 @@ import {
   fetchSessionFileDiff,
   fetchSubagentDetail,
   fetchTurnFileDiff,
+  messageSubagentRun,
   openFileInExternalEditor,
   pollExternalFile,
   pollProjectFile,
@@ -77,6 +78,7 @@ import {
   type HistoricalTurnTarget
 } from "../lib/session-workbench-state";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview";
+import { BgProcessBar } from "./BgProcessBar";
 import { ActionMenu } from "./ActionMenu";
 import { Select } from "./Select";
 import { WorkbenchFileRow } from "./WorkbenchFileRow";
@@ -933,6 +935,8 @@ export function WorkbenchPane({
   // Preview caches keyed by tabId
   const [filePreviews, setFilePreviews] = useState<Record<string, WorkspaceFilePreview>>({});
   const [subagentDetails, setSubagentDetails] = useState<Record<string, SubagentRunDetail>>({});
+  const [subagentFollowUpText, setSubagentFollowUpText] = useState("");
+  const [subagentFollowUpBusy, setSubagentFollowUpBusy] = useState(false);
   const [diffPreviews, setDiffPreviews] = useState<Record<string, GitFileDiffResponse>>({});
   const [turnDiffPreviews, setTurnDiffPreviews] = useState<Record<string, TurnFileDiffResponse>>({});
   const fileManager = useFileManagerKind();
@@ -2314,7 +2318,7 @@ export function WorkbenchPane({
           : relPath
             ? toolPath(folder.path, relPath)
             : folder.path;
-      const refText = "@" + (/\s/.test(raw) ? JSON.stringify(raw) : raw);
+      const refText = /\s/.test(raw) ? JSON.stringify(raw) : raw;
       onAddToChat(refText);
     },
     [project, snapshot.cwd, onAddToChat]
@@ -2366,7 +2370,7 @@ export function WorkbenchPane({
       const isDot = entry.name.startsWith(".");
       const gitStatus = gitStatusByKey.get(`${folderId}:${entry.relPath}`);
       const rawMention = folderObj?.path === snapshot.cwd && entry.relPath ? entry.relPath : fullPath;
-      const chatMention = "@" + (/\s/.test(rawMention) ? JSON.stringify(rawMention) : rawMention);
+      const chatMention = /\s/.test(rawMention) ? JSON.stringify(rawMention) : rawMention;
       return (
         <WorkbenchFileRow
           key={matches ? entry.relPath : entry.name}
@@ -3031,6 +3035,10 @@ export function WorkbenchPane({
           </button>
         </div>
       </div>
+
+      {snapshot.bgProcesses && snapshot.bgProcesses.length > 0 ? (
+        <BgProcessBar sessionKey={snapshot.sessionKey} processes={snapshot.bgProcesses} />
+      ) : null}
 
       <div class="wb-body">
         {dynamicTabs.map((tab) => tab.kind === "page" && tab.url ? (
@@ -4537,6 +4545,16 @@ export function WorkbenchPane({
                     <span class={`subagent-status-pill is-${activeSubagentDetail.status}`}>
                       {subagentStatusLabel(activeSubagentDetail.status)}
                     </span>
+                    {activeSubagentDetail.worktreeBranch ? (
+                      <span class="mini-tag" title={activeSubagentDetail.worktreePath || activeSubagentDetail.worktreeBranch}>
+                        <GitBranchIcon size={11} /> {activeSubagentDetail.worktreeBranch}
+                      </span>
+                    ) : null}
+                    {activeSubagentDetail.resumable ? (
+                      <span class="mini-tag">
+                        {uiText("可续跑 · 第 {0} 轮", activeSubagentDetail.turnCount ?? 1)}
+                      </span>
+                    ) : null}
                     {activeSubagentDetail.thinking ? (
                       <span class="mini-tag">thinking: {activeSubagentDetail.thinking}</span>
                     ) : null}
@@ -4588,6 +4606,55 @@ export function WorkbenchPane({
                     </div>
                   )}
                 </div>
+
+                {activeSubagentDetail.resumable &&
+                !activeSubagentDetail.summaryOnly &&
+                activeSubagentDetail.status !== "running" &&
+                activeSubagentDetail.status !== "queued" ? (
+                  <div class="wb-subagent-followup">
+                    <input
+                      type="text"
+                      class="ui-input"
+                      value={subagentFollowUpText}
+                      disabled={subagentFollowUpBusy}
+                      placeholder={uiText("向该子 Agent 发送纠偏或续跑指令…")}
+                      onInput={(e) => setSubagentFollowUpText((e.target as HTMLInputElement).value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.isComposing && subagentFollowUpText.trim() && !subagentFollowUpBusy) {
+                          e.preventDefault();
+                          const msg = subagentFollowUpText.trim();
+                          const targetRunId = activeSubagentDetail.runId;
+                          setSubagentFollowUpBusy(true);
+                          setSubagentFollowUpText("");
+                          void messageSubagentRun(snapshot.sessionKey, targetRunId, msg)
+                            .then(() => fetchSubagentDetail(snapshot.sessionKey, targetRunId))
+                            .then(({ run }) => setSubagentDetails((prev) => ({ ...prev, [targetRunId]: run })))
+                            .catch((err) => onError(err instanceof Error ? err.message : uiText("发送子 Agent 续跑指令失败")))
+                            .finally(() => setSubagentFollowUpBusy(false));
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      class="btn-primary-sm"
+                      disabled={!subagentFollowUpText.trim() || subagentFollowUpBusy}
+                      onClick={() => {
+                        const msg = subagentFollowUpText.trim();
+                        if (!msg || subagentFollowUpBusy) return;
+                        const targetRunId = activeSubagentDetail.runId;
+                        setSubagentFollowUpBusy(true);
+                        setSubagentFollowUpText("");
+                        void messageSubagentRun(snapshot.sessionKey, targetRunId, msg)
+                          .then(() => fetchSubagentDetail(snapshot.sessionKey, targetRunId))
+                          .then(({ run }) => setSubagentDetails((prev) => ({ ...prev, [targetRunId]: run })))
+                          .catch((err) => onError(err instanceof Error ? err.message : uiText("发送子 Agent 续跑指令失败")))
+                          .finally(() => setSubagentFollowUpBusy(false));
+                      }}
+                    >
+                      {subagentFollowUpBusy ? uiText("执行中…") : uiText("继续指令")}
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>

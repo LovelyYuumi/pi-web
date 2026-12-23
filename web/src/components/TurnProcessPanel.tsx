@@ -16,7 +16,7 @@ type ToolCategory = "read" | "write" | "exec";
 type ToolTone = ToolCategory | "error";
 
 const WRITE_TOOL_RE = /^(?:edit|write|create|patch|delete|remove|apply_patch|replace|multi_edit|rename|mkdir)/i;
-const EXEC_TOOL_RE = /^(?:bash|exec|shell|run|terminal|cmd|mcp|web|fetch|search_web|browser|agent|subagent|task|image|generate)/i;
+const EXEC_TOOL_RE = /^(?:bash|exec|shell|run|terminal|cmd|codemode|mcp|web|fetch|search_web|browser|agent|subagent|task|image|generate)/i;
 
 function classifyTool(toolName: string): ToolCategory {
   if (WRITE_TOOL_RE.test(toolName)) return "write";
@@ -25,6 +25,10 @@ function classifyTool(toolName: string): ToolCategory {
 }
 
 function stepVerb(category: ToolCategory, toolName: string): string {
+  if (toolName === "codemode") return uiText("脚本");
+  if (toolName === "lsp") return uiText("代码导航");
+  if (toolName === "bg_process") return uiText("后台服务");
+  if (toolName === "browser_verify") return uiText("浏览器验收");
   if (toolName === "plan_ready") return uiText("提交方案");
   if (toolName === "goal_complete") return uiText("目标验收");
   if (toolName === "goal_blocked") return uiText("暂停目标");
@@ -263,6 +267,10 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
               tc.previewText.startsWith("Completion not recorded.");
             const rechecked = needsReview && resolved.has(tc.toolCallId);
             const preview = needsReview ? uiText("验收未通过，展开查看原因")
+              : tc.toolName === "codemode"
+                ? (tc.nestedCalls?.length
+                  ? uiText("执行 {0} 项嵌套调用", tc.nestedCalls.length)
+                  : tc.argsPreview.replace(/^code=/, "").trim() || uiText("Codemode 脚本"))
               : tc.toolName === "goal_complete" && !tc.isError
                 ? tc.argsPreview.replace(/^summary=/,"").split(" verification=")[0]
               : tc.toolName === "plan_ready"
@@ -274,7 +282,8 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
             const displayOutput = extra ? `${tc.previewText}${extra.text}` : tc.previewText;
             const shownBytes = tc.previewText ? (extra ? 4096 + extra.text.length : tc.previewText.length) : 0;
             const moreAvailableInBuffer = tc.bufferedBytes > 4096 && (!extra || extra.hasMore);
-            const hasDetail = Boolean(tc.askQuestion || displayOutput || tc.bufferedBytes > 4096 || tc.truncated);
+            const hasNested = Boolean(tc.nestedCalls && tc.nestedCalls.length > 0);
+            const hasDetail = Boolean(tc.askQuestion || hasNested || displayOutput || tc.bufferedBytes > 4096 || tc.truncated);
 
             const rightLabel =
               tc.status === "running"
@@ -326,6 +335,53 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
 
                 {isExpanded && hasDetail ? (
                   <div class="wt-step-detail">
+                    {hasNested && tc.nestedCalls ? (
+                      <div class="wt-nested-list" role="list" aria-label={uiText("嵌套工具调用")}>
+                        <div class="wt-nested-head">
+                          <span>{uiText("嵌套调用（{0}）", tc.nestedCalls.length)}</span>
+                          {tc.nestedCallsIncomplete ? (
+                            <span class="wt-nested-note">{uiText("已达记录上限，部分调用未展开")}</span>
+                          ) : null}
+                        </div>
+                        {tc.nestedCalls.map((nc) => {
+                          const ncCat = classifyTool(nc.toolName);
+                          const statusMark = nc.status === "running" ? "…" : nc.isError ? "✗" : "✓";
+                          return (
+                            <div
+                              key={nc.toolCallId}
+                              class={`wt-nested-row ${nc.isError ? "is-err" : nc.status === "running" ? "is-run" : ""}`}
+                              role="listitem"
+                            >
+                              <span class="wt-nested-mark" aria-hidden="true">{statusMark}</span>
+                              <span class="wt-nested-name" data-tool-tone={nc.isError ? "error" : ncCat}>{nc.toolName}</span>
+                              {nc.filePath && onOpenFile ? (
+                                <button
+                                  type="button"
+                                  class="wt-obj-link wt-nested-arg"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenFile(nc.filePath!);
+                                  }}
+                                  data-tooltip={uiText("在右侧工作台预览 {0}", nc.filePath)}
+                                >
+                                  {nc.filePath}
+                                </button>
+                              ) : (
+                                <span class="wt-nested-arg" title={nc.errorMessage || nc.argsPreview}>
+                                  {nc.argsPreview || nc.toolName}
+                                </span>
+                              )}
+                              {nc.isError && nc.errorMessage ? (
+                                <span class="wt-nested-err" title={nc.errorMessage}>{nc.errorMessage}</span>
+                              ) : null}
+                              {nc.durationMs !== undefined ? (
+                                <span class="wt-nested-dur">{formatStepDuration(nc.durationMs)}</span>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : null}
                     {tc.askQuestion ? (
                       <div class="askq-summary-card">
                         <div class="askq-summary-head">

@@ -19,6 +19,7 @@ export const PANEL_HELP: Record<ConfigPanelId, string> = {
   "custom": "只有服务商给了专用地址，或你在本机运行模型时才需要添加端点。请先核对地址和支持的协议。",
   "core": "选择全局会影响多个项目。只想调整当前项目时，先切到项目。表单会自动保存，编辑 JSON 时需要手动保存。",
   "hooks": "Hooks 在工具执行前后、目标验收前或创建 Worktree 时确定性运行。项目内的 .pi/hooks.json 与 .claude/settings.json 必须先在「项目信任」中批准后才会生效。",
+  "sandbox": "OS 沙箱在内核层将 bash 与后台进程写入锁死在授权工作区和临时目录，禁读常见凭据目录，并通过本地域名白名单代理控制出网。",
   "memory": "记忆存放在本机。启用自动整理会调用模型，可能消耗额度。可以先查看已有笔记再决定。",
   "context": "优先把构建命令和编码约定写在项目的 AGENTS.md。只有需要替换或补充系统提示时，才编辑其他文件。",
   "trust": "下载别人的仓库后，先检查项目扩展和配置来源。未确认安全前，可以保持未信任状态。",
@@ -83,6 +84,7 @@ export const FIELD_HINTS: Readonly<Record<string, string>> = {
 export const SETTING_LINKS: SettingLink[] = [
   { panel: "general", label: "新会话默认权限", terms: "权限与执行 本地权限模式 全局默认 敏感确认 智能自动 完全放行 只读 审批 自动执行 auto mode permission permissions approval turbo full access read only ask sensitive" },
   { panel: "hooks", label: "Hooks 与门禁", terms: "hooks lifecycle PreToolUse PostToolUse PreGoalComplete WorktreeCreate claude hooks.json 钩子 门禁 自动格式化" },
+  { panel: "sandbox", label: "OS 级真沙箱与域名白名单", terms: "sandbox seatbelt bwrap bubblewrap network allowlist 沙箱 隔离 出网 白名单 代理" },
   { panel: "appearance", label: "色彩主题", tab: "theme", terms: "theme palette 主题 换肤 颜色 深色 青瓷 蓝晒 黑曜棱镜 熔金锻炉 极光冰川 樱雾琉璃" },
   { panel: "appearance", label: "明暗模式", tab: "theme", terms: "dark light 深色 浅色 夜间 跟随系统" },
   { panel: "appearance", label: "界面语言", tab: "theme", terms: "language english 中文 英文 切换语言" },
@@ -145,6 +147,7 @@ export const SETTING_LINKS: SettingLink[] = [
   { panel: "service", label: "环境自检", terms: "权限 诊断 安装 Magpie Qoder diagnostics permissions" },
   { panel: "service", label: "代码智能 (LSP)", terms: "lsp tsserver pyright gopls rust-analyzer clangd definition references diagnostics 代码导航 语义诊断" },
   { panel: "service", label: "编辑后自动回灌新增 Error", terms: "lsp post edit diagnostics 增量报错 类型检查 自动诊断" },
+  { panel: "service", label: "代码库结构索引（Repo Map & 本地检索）", terms: "repo_map codebase_search discover_tools repo map bm25 仓库骨架 代码检索 索引 工具发现" },
   { panel: "service", label: "等待回复提醒", terms: "确认 通知 waiting reminder" },
   { panel: "service", label: "后台任务完成通知", terms: "提醒 通知 notifications" },
   { panel: "service", label: "首次使用引导", terms: "欢迎页 新手引导 教程 tutorial" }

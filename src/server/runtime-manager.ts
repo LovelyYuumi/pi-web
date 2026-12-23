@@ -42,11 +42,14 @@ import { loadPersistedProjects, savePersistedProjects, type DetachedSession } fr
 import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-library-watcher.js";
 import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
+import { RepoMapIndexManager } from "./repo-map-index.js";
+import { StructuredReviewStore } from "./structured-review.js";
 import { purgeSavedChatImages } from "./markdown-image-preview.js";
 import { reconcileInterruptedCheckpointJournals } from "./turn-file-store.js";
 import { runWorktreeCreateHooks } from "./hooks-engine.js";
 import { LspManager } from "./lsp-manager.js";
 import { BgProcessManager } from "./bg-process-manager.js";
+import { OsSandboxManager } from "./os-sandbox.js";
 import {
   bringBackWorktree,
   createIsolatedWorktree,
@@ -128,6 +131,9 @@ export class RuntimeManager {
   readonly worktreeStore: WorktreeStore;
   readonly execution: ExecutionPolicy;
   readonly lspManager: LspManager;
+  readonly repoMapIndex: RepoMapIndexManager;
+  readonly structuredReviews: StructuredReviewStore;
+  readonly osSandbox: OsSandboxManager;
   readonly bgProcesses: BgProcessManager;
   readonly verifyArtifactsDir: string;
   readonly subagentSessionsDir: string;
@@ -152,7 +158,10 @@ export class RuntimeManager {
     const stateDirFromProjects = options.projectsFilePath ? dirname(options.projectsFilePath) : undefined;
     this.execution = new ExecutionPolicy(stateDirFromProjects);
     this.lspManager = new LspManager({ agentDirOverride: options.agentDirOverride });
-    this.bgProcesses = new BgProcessManager();
+    this.repoMapIndex = new RepoMapIndexManager();
+    this.structuredReviews = new StructuredReviewStore();
+    this.osSandbox = new OsSandboxManager({ agentDirOverride: options.agentDirOverride });
+    this.bgProcesses = new BgProcessManager({ osSandbox: this.osSandbox });
     this.verifyArtifactsDir = stateDirFromProjects
       ? join(stateDirFromProjects, "verification-artifacts")
       : join(tmpdir(), "pi-web-verify-artifacts");
@@ -1365,7 +1374,9 @@ export class RuntimeManager {
         ? join(dirname(this.options.projectsFilePath), "memories")
         : undefined,
       lspManager: this.lspManager,
+      repoMapIndex: this.repoMapIndex,
       bgProcesses: this.bgProcesses,
+      osSandbox: this.osSandbox,
       verifyArtifactsDir: this.verifyArtifactsDir,
       subagentSessionsDir: this.subagentSessionsDir,
       createSubagentWorktree: async ({ role, taskLabel }) =>
@@ -1517,7 +1528,9 @@ export class RuntimeManager {
         ? join(dirname(this.options.projectsFilePath), "memories")
         : undefined,
       lspManager: this.lspManager,
+      repoMapIndex: this.repoMapIndex,
       bgProcesses: this.bgProcesses,
+      osSandbox: this.osSandbox,
       verifyArtifactsDir: this.verifyArtifactsDir,
       subagentSessionsDir: this.subagentSessionsDir,
       createSubagentWorktree: async ({ role, taskLabel }) =>
@@ -2091,6 +2104,12 @@ export class RuntimeManager {
     return reclaimed;
   }
 
+  broadcastOsSandboxState(): void {
+    for (const rt of this.runtimes.values()) {
+      rt.emitOsSandboxState();
+    }
+  }
+
   async shutdownAll(options?: { restarting?: boolean }): Promise<void> {
     this.sessionLibraryWatcher.close();
     if (this.idleTimer) {
@@ -2106,8 +2125,10 @@ export class RuntimeManager {
     await Promise.allSettled([
       ...Array.from(this.runtimes.values()).map((rt) => rt.shutdown("stopped")),
       this.lspManager.shutdownAll(),
-      this.bgProcesses.shutdownAll()
+      this.bgProcesses.shutdownAll(),
+      this.osSandbox.shutdownAll()
     ]);
+    this.repoMapIndex.disposeAll();
     this.runtimes.clear();
     this.sessionFileIndex.clear();
   }

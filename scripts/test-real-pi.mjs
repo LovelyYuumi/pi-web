@@ -55,6 +55,9 @@ try {
     ["test/hooks-permission-eval.mjs"],
     ["test/lsp-diagnostics-eval.mjs"],
     ["test/verification-loop-eval.mjs"],
+    ["test/os-sandbox-eval.mjs"],
+    ["test/codebase-intel-eval.mjs"],
+    ["test/review-ci-loop-eval.mjs"],
     ["test/plan-replay.mjs","--quality"],
     ["test/plan-replay.mjs","--interruptions"]
   ]) {

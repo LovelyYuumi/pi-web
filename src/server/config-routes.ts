@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConfigScope, DefaultProjectTrust, McpImportApplyItem, ThinkingLevel } from "../shared/types.js";
+import { inspectProjectTrust } from "../pi/discovery.js";
 import { deleteAgentRole, listAgentRoles, upsertAgentRole } from "../pi/agents-store.js";
 import { patchScopedSettings, readDualScopeSettings, readRawConfig, RawConfigConflictError, writeRawConfig } from "../pi/config-store.js";
 import { listContextFiles, readContextFile, writeContextFile } from "../pi/context-files.js";
@@ -33,6 +34,8 @@ import {
 } from "../pi/tui-config-store.js";
 import { readHooksOverview, saveHooksConfig } from "./hooks-engine.js";
 import { saveLspSettings } from "./lsp-registry.js";
+import { saveOsSandboxSettings } from "./os-sandbox.js";
+import { readCodebaseIntelSettings, saveCodebaseIntelSettings } from "./repo-map-index.js";
 import type { RuntimeManager } from "./runtime-manager.js";
 import { ForbiddenPathError } from "./workspace-inspector.js";
 import type { PiWebWsServer } from "./ws-server.js";
@@ -915,6 +918,90 @@ async function dispatchConfigRoute(
       revision: ctx.nextConfigRevision?.()
     });
     ctx.sendJson(res, 200, ctx.runtimes.lspManager.getOverview(projectCwd));
+    return true;
+  }
+
+  // 12. OS-Level Kernel Sandbox & Egress Domain Allowlist
+  if (path === "/api/config/sandbox" && method === "GET") {
+    const projectCwd = resolveProjectCwd(ctx.runtimes, url.searchParams.get("projectId"));
+    const trusted = projectCwd
+      ? inspectProjectTrust(projectCwd, agentDirOverride).status === "saved_approved" ||
+        inspectProjectTrust(projectCwd, agentDirOverride).status === "global_always"
+      : undefined;
+    ctx.sendJson(res, 200, ctx.runtimes.osSandbox.getOverview(projectCwd, trusted));
+    return true;
+  }
+
+  if (path === "/api/config/sandbox" && method === "PUT") {
+    const body = await ctx.readJsonBody(req);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    saveOsSandboxSettings(
+      {
+        ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+        ...(typeof body.networkMode === "string"
+          ? { networkMode: body.networkMode as import("../shared/types.js").OsSandboxNetworkMode }
+          : {}),
+        ...(Array.isArray(body.allowedDomains) ? { allowedDomains: body.allowedDomains.map(String) } : {}),
+        ...(Array.isArray(body.extraWritablePaths) ? { extraWritablePaths: body.extraWritablePaths.map(String) } : {}),
+        ...(typeof body.sandboxInFullMode === "boolean" ? { sandboxInFullMode: body.sandboxInFullMode } : {})
+      },
+      agentDirOverride
+    );
+    ctx.runtimes.broadcastOsSandboxState();
+    ctx.markInternalWrite?.("sandbox");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope: "global",
+      resource: "sandbox",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
+    const trusted = projectCwd
+      ? inspectProjectTrust(projectCwd, agentDirOverride).status === "saved_approved" ||
+        inspectProjectTrust(projectCwd, agentDirOverride).status === "global_always"
+      : undefined;
+    ctx.sendJson(res, 200, ctx.runtimes.osSandbox.getOverview(projectCwd, trusted));
+    return true;
+  }
+
+  // 13. Incremental Repo Map & Codebase Intelligence
+  if (path === "/api/config/codebase-intel" && method === "GET") {
+    const projectCwd = resolveProjectCwd(ctx.runtimes, url.searchParams.get("projectId"));
+    const rebuild = url.searchParams.get("rebuild") === "1";
+    const settings = readCodebaseIntelSettings(agentDirOverride);
+    const status = projectCwd
+      ? await ctx.runtimes.repoMapIndex.getStatus(projectCwd, agentDirOverride, rebuild)
+      : null;
+    ctx.sendJson(res, 200, { settings, status });
+    return true;
+  }
+
+  if (path === "/api/config/codebase-intel" && method === "PUT") {
+    const body = await ctx.readJsonBody(req);
+    const projectCwd = resolveProjectCwd(ctx.runtimes, body.projectId);
+    const saved = saveCodebaseIntelSettings(
+      {
+        ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+        ...(typeof body.defaultMaxTokens === "number" ? { defaultMaxTokens: body.defaultMaxTokens } : {})
+      },
+      agentDirOverride
+    );
+    ctx.markInternalWrite?.("codebase-intel");
+    ctx.wsServer.broadcast({
+      type: "config_updated",
+      scope: "global",
+      resource: "codebase-intel",
+      reloaded: 0,
+      deferred: 0,
+      source: "ui",
+      revision: ctx.nextConfigRevision?.()
+    });
+    const status = projectCwd
+      ? await ctx.runtimes.repoMapIndex.getStatus(projectCwd, agentDirOverride, false)
+      : null;
+    ctx.sendJson(res, 200, { settings: saved, status });
     return true;
   }
 

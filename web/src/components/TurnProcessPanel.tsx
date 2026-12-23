@@ -27,6 +27,9 @@ function classifyTool(toolName: string): ToolCategory {
 function stepVerb(category: ToolCategory, toolName: string): string {
   if (toolName === "codemode") return uiText("脚本");
   if (toolName === "lsp") return uiText("代码导航");
+  if (toolName === "repo_map") return uiText("仓库骨架");
+  if (toolName === "codebase_search") return uiText("代码检索");
+  if (toolName === "discover_tools" || toolName === "tool_search") return uiText("工具检索");
   if (toolName === "bg_process") return uiText("后台服务");
   if (toolName === "browser_verify") return uiText("浏览器验收");
   if (toolName === "plan_ready") return uiText("提交方案");
@@ -312,6 +315,18 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
                 >
                   <span class="wt-step-what">
                     <span class="wt-verb">{stepVerb(cat, tc.toolName)}</span>
+                    {tc.osSandbox?.sandboxed ? (
+                      <span
+                        class="wt-sandbox-badge"
+                        title={
+                          tc.osSandbox.blockedDomains?.length
+                            ? uiText("OS 沙箱拦截域名：{0}", tc.osSandbox.blockedDomains.join(", "))
+                            : uiText("已在 OS 内核沙箱中执行（{0}）", tc.osSandbox.engine)
+                        }
+                      >
+                        {uiText("沙箱")}
+                      </span>
+                    ) : null}
                     {tc.filePath && onOpenFile ? (
                       <button
                         type="button"

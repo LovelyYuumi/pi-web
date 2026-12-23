@@ -3185,6 +3185,29 @@ export class PiWebHttpServer {
         return;
       }
 
+      if (action === "repo-map" && method === "GET" && !subId) {
+        const focus = url.searchParams.get("focus") || undefined;
+        const pathFilter = url.searchParams.get("path") || undefined;
+        const rebuild = url.searchParams.get("rebuild") === "1";
+        const maxTokensRaw = Number(url.searchParams.get("maxTokens"));
+        const maxTokens = Number.isFinite(maxTokensRaw) && maxTokensRaw > 0 ? maxTokensRaw : undefined;
+        const agentDir = this.options.runtimes.options.agentDirOverride;
+        const [status, map] = await Promise.all([
+          this.options.runtimes.repoMapIndex.getStatus(runtime.cwd, agentDir, rebuild),
+          this.options.runtimes.repoMapIndex.renderRepoMap({
+            workspaceRoot: runtime.cwd,
+            authorizedRoots: runtime.getAuthorizedRootPaths(),
+            path: pathFilter,
+            focus,
+            maxTokens,
+            rebuild: false,
+            agentDirOverride: agentDir
+          })
+        ]);
+        sendJson(res, 200, { status, map });
+        return;
+      }
+
       if (action === "check-version" && method === "GET") {
         sendJson(res,200,{base:await currentCheckBase(runtime.cwd)});
         return;
@@ -3450,6 +3473,22 @@ export class PiWebHttpServer {
           sendJson(res, 200, { ok: true, snapshot: runtime.getSnapshot() });
         } catch (err) {
           sendJson(res, 400, { error: err instanceof Error ? err.message : "编辑目标失败" });
+        }
+        return;
+      }
+
+      if (action === "sandbox" && method === "POST") {
+        const body = await readJsonBody(req);
+        try {
+          runtime.setOsSandboxConfig({
+            ...(body.override === "on" || body.override === "off" || body.override === "default"
+              ? { override: body.override }
+              : {}),
+            ...(typeof body.allowDomain === "string" ? { allowDomain: body.allowDomain } : {})
+          });
+          sendJson(res, 200, { ok: true, snapshot: runtime.getSnapshot() });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : "更新会话 OS 沙箱失败" });
         }
         return;
       }

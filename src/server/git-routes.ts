@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { GitDiscardFileItem, GitPullMode } from "../shared/types.js";
+import type { GitDiscardFileItem, GitPullMode, ReviewFindingStatus } from "../shared/types.js";
 import {
   createGitPullRequest,
   generateAiCommitMessage,
@@ -7,6 +7,12 @@ import {
   pushGitBranch,
   stageOrUnstageGitHunk
 } from "./git-delivery.js";
+import {
+  fetchGitHubCiFailedLog,
+  fetchGitHubCiPrOverview,
+  replyToGitHubPrComment
+} from "./github-ci-pr.js";
+import { runStructuredCodeReview } from "./structured-review.js";
 import {
   checkoutOrCreateBranch,
   commitStagedChanges,
@@ -60,7 +66,7 @@ export async function handleGitRoute(
   path: string,
   method: string
 ): Promise<boolean> {
-  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|branch-delete|stage|unstage|discard|commit|stage-hunk|unstage-hunk|ai-commit-message|remote-status|push|pr|fetch|pull|merge|rebase|abort|compare|compare-diff|log|commit-files|commit-diff)$/.exec(path);
+  const match = /^\/api\/projects\/([a-f0-9]+)\/git\/(branches|branch|branch-delete|stage|unstage|discard|commit|stage-hunk|unstage-hunk|ai-commit-message|remote-status|push|pr|fetch|pull|merge|rebase|abort|compare|compare-diff|log|commit-files|commit-diff|structured-review|structured-review-status|ci-pr|ci-log|pr-comment-reply)$/.exec(path);
   if (!match) return false;
 
   const projectId = match[1]!;
@@ -99,6 +105,51 @@ export async function handleGitRoute(
       ctx.sendJson(res, 200, payload);
     } catch (err) {
       sendGitRouteError(ctx.sendJson, res, err, "读取远端与 PR 状态失败");
+    }
+    return true;
+  }
+
+  if (action === "structured-review" && method === "GET") {
+    const folderId = url.searchParams.get("folderId") || undefined;
+    const folderRec = ctx.runtimes.getProjectFolder(projectId, folderId);
+    if (!folderRec) {
+      ctx.sendJson(res, 404, { error: "未找到指定的项目目录" });
+      return true;
+    }
+    const review = ctx.runtimes.structuredReviews.get(projectId, folderRec.folder.folderId);
+    ctx.sendJson(res, 200, { review });
+    return true;
+  }
+
+  if (action === "ci-pr" && method === "GET") {
+    const folderId = url.searchParams.get("folderId") || undefined;
+    const folderRec = ctx.runtimes.getProjectFolder(projectId, folderId);
+    if (!folderRec) {
+      ctx.sendJson(res, 404, { error: "未找到指定的项目目录" });
+      return true;
+    }
+    try {
+      const payload = await fetchGitHubCiPrOverview(folderRec.folder.folderId, folderRec.folder.path);
+      ctx.sendJson(res, 200, payload);
+    } catch (err) {
+      sendGitRouteError(ctx.sendJson, res, err, "读取 GitHub CI 与 PR 评论状态失败");
+    }
+    return true;
+  }
+
+  if (action === "ci-log" && method === "GET") {
+    const folderId = url.searchParams.get("folderId") || undefined;
+    const runId = url.searchParams.get("runId") || "";
+    const folderRec = ctx.runtimes.getProjectFolder(projectId, folderId);
+    if (!folderRec) {
+      ctx.sendJson(res, 404, { error: "未找到指定的项目目录" });
+      return true;
+    }
+    try {
+      const payload = await fetchGitHubCiFailedLog(folderRec.folder.path, runId);
+      ctx.sendJson(res, 200, payload);
+    } catch (err) {
+      sendGitRouteError(ctx.sendJson, res, err, "拉取 GitHub Actions 失败日志失败");
     }
     return true;
   }
@@ -378,6 +429,67 @@ export async function handleGitRoute(
       const folders = await getProjectGitStatus(statusFolders);
       ctx.wsServer.broadcast({ type: "git_status_updated", projectId, folderId: resolvedFolderId });
       ctx.sendJson(res, 200, { ...result, folders });
+      return true;
+    }
+
+    if (action === "structured-review") {
+      const mode = body.mode === "multi-lens" ? "multi-lens" : "single";
+      const scope =
+        body.scope === "base" || body.scope === "commit" ? body.scope : "uncommitted";
+      const baseRef = typeof body.baseRef === "string" && body.baseRef.trim() ? body.baseRef.trim() : undefined;
+      const focus = typeof body.focus === "string" && body.focus.trim() ? body.focus.trim() : undefined;
+      const provider = typeof body.provider === "string" && body.provider.trim() ? body.provider.trim() : undefined;
+      const modelId = typeof body.modelId === "string" && body.modelId.trim() ? body.modelId.trim() : undefined;
+      const language = body.language === "en" ? "en" : "zh-CN";
+      const review = await runStructuredCodeReview({
+        folderPath: resolvedFolderPath,
+        piBin: ctx.runtimes.options.piBin,
+        agentDirOverride: ctx.runtimes.options.agentDirOverride,
+        offline: ctx.runtimes.options.offline,
+        execution: ctx.runtimes.execution,
+        preferredModel: provider && modelId ? { provider, modelId } : undefined,
+        mode,
+        scope,
+        baseRef,
+        focus,
+        language
+      });
+      ctx.runtimes.structuredReviews.set(projectId, resolvedFolderId, review);
+      ctx.sendJson(res, 200, { review });
+      return true;
+    }
+
+    if (action === "structured-review-status") {
+      const findingId = typeof body.findingId === "string" ? body.findingId.trim() : "";
+      const statusRaw = typeof body.status === "string" ? body.status : "";
+      const status: ReviewFindingStatus =
+        statusRaw === "fixed" || statusRaw === "dismissed" ? statusRaw : "open";
+      if (!findingId) {
+        ctx.sendJson(res, 400, { error: "缺少 findingId 参数" });
+        return true;
+      }
+      const review = ctx.runtimes.structuredReviews.updateFindingStatus(
+        projectId,
+        resolvedFolderId,
+        findingId,
+        status
+      );
+      ctx.sendJson(res, 200, { review });
+      return true;
+    }
+
+    if (action === "pr-comment-reply") {
+      const prNumber = typeof body.prNumber === "number" || typeof body.prNumber === "string" ? body.prNumber : "";
+      const commentId = typeof body.commentId === "string" ? body.commentId : "";
+      const replyBody = typeof body.body === "string" ? body.body : "";
+      const confirmedByUser = body.confirmedByUser === true;
+      const result = await replyToGitHubPrComment(resolvedFolderPath, {
+        prNumber,
+        commentId,
+        body: replyBody,
+        confirmedByUser
+      });
+      ctx.sendJson(res, 200, result);
       return true;
     }
   } catch (err) {

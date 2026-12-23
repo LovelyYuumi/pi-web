@@ -32,10 +32,14 @@ import { REVIEW_STATUS_KEY } from "../../extensions/code-review.mjs";
 import { AUTO_DECISION_STATUS_KEY, PERMISSION_COMMAND, PERMISSION_STATUS_KEY } from "../../extensions/permission-guard.mjs";
 import { HOOK_STATUS_KEY } from "../../extensions/hooks-runtime.mjs";
 import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
+import { CODEBASE_INTEL_BRIDGE_TITLE } from "../../extensions/codebase-intel.mjs";
 import { BG_PROCESS_BRIDGE_TITLE } from "../../extensions/bg-process.mjs";
 import { BROWSER_VERIFY_BRIDGE_TITLE } from "../../extensions/browser-verify.mjs";
+import { OS_SANDBOX_BRIDGE_TITLE } from "../../extensions/os-sandbox.mjs";
 import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
+import { readCodebaseIntelSettings, type RepoMapIndexManager } from "./repo-map-index.js";
 import type { BgProcessBridgeRequest, BgProcessManager } from "./bg-process-manager.js";
+import type { OsSandboxBridgeRequest, OsSandboxManager } from "./os-sandbox.js";
 import { runBrowserVerification, type BrowserVerifyRequest } from "./browser-verify.js";
 import { PLAN_STATUS_KEY, planExecutionPrompt, type PlanModeState } from "../../extensions/plan-mode.mjs";
 import { TREE_NAV_COMMAND, TREE_NAV_STATUS_KEY } from "../../extensions/session-tree.mjs";
@@ -167,7 +171,9 @@ export interface SessionRuntimeOptions {
   checkpointJournalDir?: string;
   memoryDir?: string;
   lspManager?: LspManager;
+  repoMapIndex?: RepoMapIndexManager;
   bgProcesses?: BgProcessManager;
+  osSandbox?: OsSandboxManager;
   verifyArtifactsDir?: string;
   subagentSessionsDir?: string;
   createSubagentWorktree?: (opts: { role: string; taskLabel: string }) => Promise<{ worktreeId: string; worktreePath: string; branch: string }>;
@@ -201,8 +207,10 @@ const handoffExtension = fileURLToPath(new URL("../../extensions/handoff.mjs", i
 const memoryExtension = fileURLToPath(new URL("../../extensions/memory.mjs", import.meta.url));
 const multiSkillExtension = fileURLToPath(new URL("../../extensions/multi-skill.mjs", import.meta.url));
 const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
+const codebaseIntelExtension = fileURLToPath(new URL("../../extensions/codebase-intel.mjs", import.meta.url));
 const bgProcessExtension = fileURLToPath(new URL("../../extensions/bg-process.mjs", import.meta.url));
 const browserVerifyExtension = fileURLToPath(new URL("../../extensions/browser-verify.mjs", import.meta.url));
+const osSandboxExtension = fileURLToPath(new URL("../../extensions/os-sandbox.mjs", import.meta.url));
 
 function isReplyTimingEntry(entry: Record<string, unknown> | undefined): boolean {
   return entry?.type === "custom" && entry.customType === REPLY_TIMING_ENTRY;
@@ -604,6 +612,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
   }
 
+  /** Returns the currently pinned authorized workspace roots for this session. */
+  getAuthorizedRootPaths(): string[] {
+    const roots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    return roots.length > 0 ? roots : [this.cwd];
+  }
+
   /** Synchronizes pinned authorized project roots to the extension snapshot directory. */
   syncAuthorizedRoots(): void {
     if (this.disposed || !this.snapDir) return;
@@ -699,7 +713,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         "--extension",
         multiSkillExtension,
         ...(this.options.lspManager ? ["--extension", lspToolExtension] : []),
+        ...(this.options.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
         ...(this.options.bgProcesses ? ["--extension", bgProcessExtension] : []),
+        ...(this.options.osSandbox && process.platform !== "win32" ? ["--extension", osSandboxExtension] : []),
         "--extension",
         browserVerifyExtension,
         ...(!this.options.offline ? ["--extension", imageGenerationExtension] : [])
@@ -710,7 +726,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_GOAL_REVIEW: "1",
         PI_STUDIO_SUBAGENT: "1",
         ...(this.options.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
+        ...(this.options.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {}),
         ...(this.options.bgProcesses ? { PI_STUDIO_BG_PROCESS: "1" } : {}),
+        ...(this.options.osSandbox && process.platform !== "win32" ? { PI_STUDIO_OS_SANDBOX: "1" } : {}),
         PI_STUDIO_BROWSER_VERIFY: "1",
         PI_STUDIO_SUBAGENT_ROLES_FILE: subagentRolesFile,
         PI_STUDIO_PROJECT_ID: this.projectId,
@@ -1069,6 +1087,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       treeBranchCount: this.treeBranchCount,
       ...(worktree ? { worktree } : {}),
       ...(this.options.bgProcesses ? { bgProcesses: this.options.bgProcesses.list(this.sessionKey) } : {}),
+      ...(this.options.osSandbox
+        ? { osSandbox: this.options.osSandbox.getSessionState(this.sessionKey, this.getPermissionState().baseMode) }
+        : {}),
       browserVerifications: this.collectBrowserVerifications(turns),
       historyVersion: this.historyEpoch + "." + this.seq,
       seq: this.seq
@@ -2159,12 +2180,20 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           this.handleLspBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
           return;
         }
+        if (req.title === CODEBASE_INTEL_BRIDGE_TITLE) {
+          this.handleCodebaseIntelBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
         if (req.title === BG_PROCESS_BRIDGE_TITLE) {
           this.handleBgProcessBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
           return;
         }
         if (req.title === BROWSER_VERIFY_BRIDGE_TITLE) {
           this.handleBrowserVerifyBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
+        if (req.title === OS_SANDBOX_BRIDGE_TITLE) {
+          this.handleOsSandboxBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
           return;
         }
         const subagentPayload = parseSubagentProtocol(req.placeholder);
@@ -3659,13 +3688,174 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
     const targetRpc = this.rpc;
     const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    const trustStatus = this.options.trustNotice?.status;
+    const projectTrusted = trustStatus === "saved_approved" || trustStatus === "global_always";
     void bgProcesses
       .handleBridgeRequest(parsed, {
         sessionKey: this.sessionKey,
         cwd: this.cwd,
-        authorizedRoots: authorizedRoots.length > 0 ? authorizedRoots : [this.cwd]
+        authorizedRoots: authorizedRoots.length > 0 ? authorizedRoots : [this.cwd],
+        permissionMode: this.getPermissionState().baseMode,
+        projectTrusted
       })
       .then((result) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch(() => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          cancelled: true
+        });
+      });
+  }
+
+  emitOsSandboxState(): void {
+    if (!this.options.osSandbox) return;
+    const osSandbox = this.options.osSandbox.getSessionState(this.sessionKey, this.getPermissionState().baseMode);
+    this.emitWs({
+      type: "state_patch",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      patch: { osSandbox }
+    });
+  }
+
+  setOsSandboxConfig(params: { override?: "on" | "off" | "default"; allowDomain?: string }): void {
+    this.touch();
+    if (!this.options.osSandbox) {
+      throw new Error("当前运行环境未启用 OS 沙箱管理器。");
+    }
+    if (params.override === "on" || params.override === "off" || params.override === "default") {
+      this.options.osSandbox.setSessionOverride(this.sessionKey, params.override);
+    }
+    if (typeof params.allowDomain === "string" && params.allowDomain.trim()) {
+      const added = this.options.osSandbox.addSessionAllowedDomain(this.sessionKey, params.allowDomain);
+      if (!added) throw new Error("无效的域名格式。");
+    }
+    this.emitOsSandboxState();
+  }
+
+  private handleCodebaseIntelBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    const repoMapIndex = this.options.repoMapIndex;
+    if (!repoMapIndex || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rawPayload) as Record<string, unknown>;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    const roots = authorizedRoots.length > 0 ? authorizedRoots : [this.cwd];
+    const trustStatus = this.options.trustNotice?.status;
+    const projectTrusted = trustStatus === "saved_approved" || trustStatus === "global_always";
+    const settings = readCodebaseIntelSettings(this.options.agentDir);
+
+    const runOp = async (): Promise<unknown> => {
+      const op = String(parsed.op ?? "");
+      if (op === "mark_dirty") {
+        if (typeof parsed.path === "string" && parsed.path) {
+          repoMapIndex.markFileDirty(this.cwd, parsed.path);
+        }
+        return { ok: true };
+      }
+      if (op === "tool_search") {
+        return repoMapIndex.searchTools({
+          query: typeof parsed.query === "string" ? parsed.query : "",
+          scope: parsed.scope === "mcp" || parsed.scope === "skill" ? parsed.scope : "all",
+          limit: typeof parsed.limit === "number" ? parsed.limit : undefined,
+          agentDirOverride: this.options.agentDir,
+          projectCwd: this.cwd,
+          projectTrusted
+        });
+      }
+      if (!settings.enabled) {
+        return { ok: false, error: "代码库结构索引已在设置中关闭（设置 → 本地服务与通知）。" };
+      }
+      if (op === "repo_map") {
+        return await repoMapIndex.renderRepoMap({
+          workspaceRoot: this.cwd,
+          authorizedRoots: roots,
+          path: typeof parsed.path === "string" ? parsed.path : undefined,
+          focus: typeof parsed.focus === "string" ? parsed.focus : undefined,
+          maxTokens: typeof parsed.maxTokens === "number" ? parsed.maxTokens : undefined,
+          agentDirOverride: this.options.agentDir
+        });
+      }
+      if (op === "codebase_search") {
+        return await repoMapIndex.searchCodebase({
+          workspaceRoot: this.cwd,
+          authorizedRoots: roots,
+          query: typeof parsed.query === "string" ? parsed.query : "",
+          path: typeof parsed.path === "string" ? parsed.path : undefined,
+          kind: parsed.kind === "symbol" || parsed.kind === "file" ? parsed.kind : "all",
+          limit: typeof parsed.limit === "number" ? parsed.limit : undefined
+        });
+      }
+      return { ok: false, error: `Unknown codebase_intel op: ${op}` };
+    };
+
+    void runOp()
+      .then((result) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch((err) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Codebase index error" })
+        });
+      });
+  }
+
+  private handleOsSandboxBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    const osSandbox = this.options.osSandbox;
+    if (!osSandbox || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: OsSandboxBridgeRequest;
+    try {
+      parsed = JSON.parse(rawPayload) as OsSandboxBridgeRequest;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    const trustStatus = this.options.trustNotice?.status;
+    const projectTrusted = trustStatus === "saved_approved" || trustStatus === "global_always";
+    void osSandbox
+      .handleBridgeRequest(parsed, {
+        sessionKey: this.sessionKey,
+        cwd: this.cwd,
+        authorizedRoots: authorizedRoots.length > 0 ? authorizedRoots : [this.cwd],
+        permissionMode: this.getPermissionState().baseMode,
+        projectTrusted
+      })
+      .then((result) => {
+        if (parsed.op === "allow_domain" && result.ok) {
+          this.emitOsSandboxState();
+        }
         if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
         targetRpc.sendExtensionUIResponse({
           type: "extension_ui_response",
@@ -3828,6 +4018,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         lock: this.modelLock,
         readOnlyOnly,
         lspManager: this.options.lspManager,
+        repoMapIndex: this.options.repoMapIndex,
+        projectTrusted:
+          this.options.trustNotice?.status === "saved_approved" ||
+          this.options.trustNotice?.status === "global_always",
         authorizedRoots: this.turnFiles.getPinnedAuthorizedRootPaths(),
         subagentSessionsDir: this.options.subagentSessionsDir,
         createSubagentWorktree: this.options.createSubagentWorktree,
@@ -4033,11 +4227,17 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   }
 
   private emitPermissionPatch(): void {
+    const perm = this.getPermissionState();
     this.emitWs({
       type: "state_patch",
       sessionKey: this.sessionKey,
       seq: this.nextSeq(),
-      patch: { permission: this.getPermissionState() }
+      patch: {
+        permission: perm,
+        ...(this.options.osSandbox
+          ? { osSandbox: this.options.osSandbox.getSessionState(this.sessionKey, perm.baseMode) }
+          : {})
+      }
     });
   }
 
@@ -5251,6 +5451,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     const cancellingSubagents = this.cancelPendingSubagentRequests();
     const stoppingBg = this.options.bgProcesses?.stopSession(this.sessionKey);
     if (reason === "stopped") {
+      this.options.osSandbox?.cleanupSession(this.sessionKey);
       this.unsubscribeBgProcesses?.();
       this.unsubscribeBgProcesses = undefined;
     }

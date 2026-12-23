@@ -4,6 +4,7 @@ import { auditFiles, failureReason, rejection } from "./goal-audit.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { PLAN_GOAL_EVENT, PLAN_STATE_CUSTOM_TYPE, planCheckIndexes, requirementLines } from "./plan-mode.mjs";
 import { getSharedExtensionBus } from "./permission-guard.mjs";
+import { PRE_GOAL_COMPLETE_BUS_EVENT, TASK_COMPLETED_BUS_EVENT } from "./hooks-runtime.mjs";
 import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const GOAL_REVIEW_TITLE = "Pi Studio · 交付验收";
@@ -52,6 +53,24 @@ function buildContinuationMessage(state, outstanding) {
     ...(outstanding.length ? ["Pending approved check numbers: " + outstanding.join(", ") + "."] : []),
     "Continue with the remaining work. Reuse valid results and verify changes.",
     "Call `goal_complete` once all requirements are verified done, or `goal_blocked` if you cannot proceed without user action."
+  ].join("\n");
+}
+
+function buildGoalEditSteerMessage(previousGoal, state) {
+  const goalChanged = previousGoal !== state.goal;
+  return [
+    `[Goal Mode Updated Mid-Run · Round ${state.round}/${state.maxRounds}]`,
+    ...(goalChanged
+      ? [
+          `Updated Objective: ${state.goal}`,
+          `Previous Objective: ${previousGoal}`,
+          "Immediately pivot to align all remaining work and verification with the updated objective above. Reuse already-valid work and do not continue outdated parts."
+        ]
+      : [
+          `Active Objective: ${state.goal}`,
+          `Updated Round Limit: ${state.maxRounds}`,
+          "Continue executing toward the active objective under the updated round budget."
+        ])
   ].join("\n");
 }
 
@@ -122,12 +141,16 @@ export default function (pi) {
   let settledInCurrentRun = false;
   let pendingStart = null;
   let checks = new Map();
+  let browserChecks = [];
+  let browserVerifyTargets = new Map();
+  let lastBrowserVerifyFailure;
   const pendingTools = new Set();
   const classifyTool = event => {
     const shell = event.toolName === "bash" || event.toolName === "powershell";
     const command = event.input?.command ?? event.input?.script;
     return {
       check: shell && typeof command === "string" ? checks.get(command.trim()) : undefined,
+      isBrowserVerify: event.toolName === "browser_verify",
       affectsEvidence: shell || invalidatingTools.has(event.toolName)
     };
   };
@@ -147,10 +170,28 @@ export default function (pi) {
       if (check.passed) check.issue = "stale after changes";
       check.passed = false;
     }
+    for (const bc of browserChecks) {
+      if (bc.passed) bc.issue = "stale after changes";
+      bc.passed = false;
+    }
   };
   const outstanding = () => [...checks.values()].filter(c => !c.passed).map(c => c.number);
+  const outstandingBrowserChecks = () => browserChecks.filter(c => !c.passed);
   const loadChecks = plan => {
     checks = new Map();
+    browserChecks = Array.isArray(plan?.browserChecks)
+      ? plan.browserChecks
+          .filter(b => b && typeof b.label === "string" && b.label.trim())
+          .map((b, i) => ({
+            number: i + 1,
+            label: b.label.trim(),
+            routes: Array.isArray(b.routes) ? b.routes : [],
+            passed: false,
+            issue: undefined
+          }))
+      : [];
+    browserVerifyTargets = new Map();
+    lastBrowserVerifyFailure = undefined;
     pendingTools.clear();
     evidenceRevision++;
     reviewInFlight = false;
@@ -302,8 +343,46 @@ export default function (pi) {
 
   pi.on("tool_result", async (event, ctx) => {
     pendingTools.delete(event.toolCallId);
-    if (!state.active || !approvedPlan) return;
-    const {check,affectsEvidence} = classifyTool(event);
+    if (!state.active) return;
+    const { check, isBrowserVerify, affectsEvidence } = classifyTool(event);
+
+    if (isBrowserVerify) {
+      const bv = event.details?.browserVerify;
+      const targetKey = `${bv?.origin || ""}|${(bv?.label || "").trim().toLowerCase()}`;
+      if (bv && bv.passed === true && event.isError !== true) {
+        browserVerifyTargets.set(targetKey, true);
+        lastBrowserVerifyFailure = undefined;
+        const ranRoutes = new Set(Array.isArray(bv.results) ? bv.results.map(r => r?.route).filter(Boolean) : []);
+        for (const bc of browserChecks) {
+          if (bc.passed) continue;
+          const labelMatch = bv.label && bv.label.trim().toLowerCase() === bc.label.toLowerCase();
+          const routesMatch = !bc.routes.length || bc.routes.every(r => ranRoutes.has(r));
+          if (labelMatch || routesMatch) {
+            bc.passed = true;
+            bc.issue = undefined;
+          }
+        }
+        if (!outstanding().length && !outstandingBrowserChecks().length) repairNeeded = false;
+      } else {
+        browserVerifyTargets.set(targetKey, false);
+        const issues = Array.isArray(bv?.issues) && bv.issues.length
+          ? bv.issues
+          : [typeof event.content?.[0]?.text === "string" ? event.content[0].text.slice(0, 240) : "browser_verify failed"];
+        lastBrowserVerifyFailure = {
+          origin: bv?.origin || "",
+          label: bv?.label || "",
+          issues
+        };
+        for (const bc of browserChecks) {
+          if (!bc.passed) bc.issue = issues[0] || "browser_verify failed";
+        }
+        repairNeeded = true;
+      }
+      publishStatus(ctx);
+      return;
+    }
+
+    if (!approvedPlan) return;
     if (check) {
       const group = checks;
       const revision = evidenceRevision;
@@ -401,14 +480,100 @@ export default function (pi) {
   pi.on("session_tree", (_event, ctx) => restoreFromBranch(ctx));
 
   pi.registerCommand("goal", {
-    description: "自主目标模式：持续推进并验证直到达标（支持 --max-rounds N / status / resume / dismiss / stop）",
+    description: "自主目标模式：持续推进并验证直到达标（支持 --max-rounds N / edit / status / resume / dismiss / stop）",
     async handler(args, ctx) {
       if (typeof args === "string" && args.trim() === "_preserve") {
         if (state.active) preserveNextAbort = true;
         return;
       }
 
+      const applyGoalEdit = ({ objective, maxRounds, steer = true }) => {
+        const canEditActive = state.active && !settledInCurrentRun;
+        const canEditPaused = !state.active && Boolean(recovery);
+        if (!canEditActive && !canEditPaused) {
+          ctx?.ui?.notify?.("当前没有进行中或暂停的目标可编辑。", "warning");
+          return;
+        }
+        const cleanGoal = typeof objective === "string" ? objective.trim().slice(0, 4000) : "";
+        const hasRounds = typeof maxRounds === "number" && Number.isFinite(maxRounds);
+        if (!cleanGoal && !hasRounds) {
+          ctx?.ui?.notify?.("请填写新的目标描述或新的最大轮次（--max-rounds N）。", "warning");
+          return;
+        }
+        const prevGoal = state.goal;
+        const nextGoal = cleanGoal || state.goal;
+        let nextMaxRounds = hasRounds ? clampMaxRounds(maxRounds) : state.maxRounds;
+        if (nextMaxRounds < state.round) {
+          nextMaxRounds = state.round;
+        }
+        const goalChanged = nextGoal !== prevGoal;
+        const roundsChanged = nextMaxRounds !== state.maxRounds;
+        if (!goalChanged && !roundsChanged) {
+          ctx?.ui?.notify?.("目标内容与轮次上限均未发生变化。", "info");
+          return;
+        }
+
+        state = {
+          ...state,
+          goal: nextGoal,
+          maxRounds: nextMaxRounds,
+          updatedAt: Date.now()
+        };
+
+        if (canEditActive) {
+          failures.length = 0;
+          missingReport = undefined;
+          failedCheck = undefined;
+          lastBrowserVerifyFailure = undefined;
+          persistState();
+          publishStatus(ctx);
+          const isRunningNow = Boolean(ctx?.isIdle && !ctx.isIdle());
+          if (steer && isRunningNow) {
+            void pi.sendUserMessage(buildGoalEditSteerMessage(prevGoal, state), { deliverAs: "steer" });
+          }
+          ctx?.ui?.notify?.(
+            goalChanged && roundsChanged
+              ? `已更新目标与轮次上限（${state.round}/${state.maxRounds} 轮）。`
+              : goalChanged
+                ? "已中途更新当前目标，Agent 将按新目标推进。"
+                : `已更新目标轮次上限至 ${state.maxRounds} 轮。`,
+            "info"
+          );
+          return;
+        }
+
+        // Paused / recoverable goal: update checkpoint in place without auto-starting a turn.
+        offerRecovery();
+        persistState();
+        publishStatus(ctx);
+        ctx?.ui?.notify?.("已更新暂停目标，点击「继续目标」即可按新目标续跑。", "info");
+      };
+
+      if (typeof args === "string" && args.trimStart().startsWith("_edit ")) {
+        const rawJson = args.trimStart().slice("_edit ".length).trim();
+        try {
+          const payload = JSON.parse(rawJson);
+          applyGoalEdit({
+            objective: typeof payload?.goal === "string" ? payload.goal : undefined,
+            maxRounds: typeof payload?.maxRounds === "number" ? payload.maxRounds : undefined,
+            steer: payload?.steer !== false
+          });
+        } catch {
+          ctx?.ui?.notify?.("编辑目标参数无效。", "warning");
+        }
+        return;
+      }
+
       const parsed = parseGoalArgs(args);
+
+      if (parsed.action === "edit") {
+        applyGoalEdit({
+          objective: parsed.objective || undefined,
+          maxRounds: parsed.hasMaxRounds ? parsed.maxRounds : undefined,
+          steer: true
+        });
+        return;
+      }
 
       if (parsed.action === "resume" || parsed.action === "dismiss") {
         if (!recovery || (parsed.checkpoint !== undefined && parsed.checkpoint !== recovery.checkpoint) ||
@@ -526,18 +691,39 @@ export default function (pi) {
           }
         }
         const missing = rejection(approvedPlan,checks,files.conflicts,report?.blockers);
-        if (missing) {
-          if (missing.key === missingReport) {
-            const reason = "验收未通过，已暂停。" + missing.reason;
+        const pendingBrowser = outstandingBrowserChecks();
+        if (missing || lastBrowserVerifyFailure || pendingBrowser.length > 0) {
+          const browserIssues = [];
+          if (lastBrowserVerifyFailure) {
+            browserIssues.push(`Browser verification failed: ${lastBrowserVerifyFailure.issues.slice(0, 4).join("; ")}`);
+          }
+          if (pendingBrowser.length > 0) {
+            browserIssues.push(
+              `Pending declared browser checks: ${pendingBrowser.map(b => `B${b.number} (${b.label}: ${b.issue || "not verified after latest edit"})`).join(", ")}`
+            );
+          }
+          const combinedKey = JSON.stringify([missing?.key ?? "", browserIssues]);
+          const combinedReason = [
+            missing?.reason,
+            lastBrowserVerifyFailure ? `浏览器验收未通过 · ${lastBrowserVerifyFailure.issues[0] || "存在页面报错或溢出"}` : "",
+            pendingBrowser.length ? `待复验浏览器项 B${pendingBrowser.map(b => b.number).join("、B")}` : ""
+          ].filter(Boolean).join(" · ");
+          if (combinedKey === missingReport) {
+            const reason = "验收未通过，已暂停。" + combinedReason;
             settledInCurrentRun = true;
             deactivate("blocked",{reason,cause:failedCheck?.cause ?? "review"},ctx);
             ctx?.ui?.notify?.(reason,"warning");
             return {isError:true,content:[{type:"text",text:reason}]};
           }
-          missingReport = missing.key;
+          missingReport = combinedKey;
           repairNeeded = true;
           publishStatus(ctx);
-          return {isError:true,content:[{type:"text",text:missing.text}]};
+          const combinedText = [
+            missing ? missing.text : "Completion not recorded.",
+            ...browserIssues,
+            "Fix the reported UI/runtime/layout defects and rerun `browser_verify` until passed=true before calling `goal_complete`."
+          ].join("\n");
+          return {isError:true,content:[{type:"text",text:combinedText}]};
         }
         const manual = (approvedPlan?.verification ?? []).flatMap((text,i) =>
           checks.has(text) ? [] : ["#" + (i+1) + " · " + text]);
@@ -558,11 +744,62 @@ export default function (pi) {
             return {isError:true,content:[{type:"text",text:reason}]};
           }
         }
+        // Deterministic PreGoalComplete lifecycle hooks run right before acceptance finalizes.
+        let preGoalGatePromise;
+        getSharedExtensionBus(pi)?.emit(PRE_GOAL_COMPLETE_BUS_EVENT, {
+          ctx,
+          goal: state.goal,
+          summary,
+          verification,
+          respond: (promise) => { preGoalGatePromise = promise; }
+        });
+        if (preGoalGatePromise) {
+          const gateRes = await preGoalGatePromise;
+          if (stale()) return changed;
+          if (gateRes?.blocked) {
+            repairNeeded = true;
+            publishStatus(ctx);
+            return {
+              isError: true,
+              content: [{
+                type: "text",
+                text: `Completion not recorded. PreGoalComplete Hook blocked completion:\n${gateRes.blockReason || "Hook rejected goal_complete."}`
+              }]
+            };
+          }
+        }
+        const targetVerdicts = [...browserVerifyTargets.values()];
+        const browserAcceptance =
+          browserChecks.length > 0 || targetVerdicts.length > 0
+            ? {
+                total: browserChecks.length > 0 ? browserChecks.length : targetVerdicts.length,
+                passed: browserChecks.length > 0
+                  ? browserChecks.filter(b => b.passed).length
+                  : targetVerdicts.filter(Boolean).length,
+                failed: browserChecks.length > 0
+                  ? browserChecks.filter(b => !b.passed).length
+                  : targetVerdicts.filter(v => !v).length
+              }
+            : undefined;
         settledInCurrentRun = true;
-        deactivate("completed", { summary, verification, ...(approvedPlan ? {
-          acceptance:{commands:checks.size,manual:manual.length,requirements:approvedPlan.requirements?.length ?? 0,
-            reviewed:report?.reviewed ?? 0,outside:report?.outside ?? 0,partial:!!report?.partial,repairs}
+        deactivate("completed", { summary, verification, ...(approvedPlan || browserAcceptance ? {
+          acceptance:{
+            commands:checks.size,
+            manual:manual.length,
+            requirements:approvedPlan?.requirements?.length ?? 0,
+            reviewed:report?.reviewed ?? 0,
+            outside:report?.outside ?? 0,
+            partial:!!report?.partial,
+            repairs,
+            ...(browserAcceptance ? { browserChecks: browserAcceptance } : {})
+          }
         } : {}) }, ctx);
+        getSharedExtensionBus(pi)?.emit(TASK_COMPLETED_BUS_EVENT, {
+          ctx,
+          goal: state.goal,
+          summary,
+          verification
+        });
       } finally {
         if (state === active || !state.active) reviewInFlight = false;
       }

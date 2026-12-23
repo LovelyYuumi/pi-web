@@ -3,9 +3,10 @@ export declare const GOAL_MAX_ROUNDS_LIMIT = 100;
 
 export function clampMaxRounds(value: number): number;
 export interface ParsedGoalInvocation {
-  action: "start" | "stop" | "status" | "resume" | "dismiss";
+  action: "start" | "stop" | "status" | "resume" | "dismiss" | "edit";
   checkpoint?: string;
   objective: string;
   maxRounds: number;
+  hasMaxRounds?: boolean;
 }
 export function parseGoalArgs(rawArgs: string): ParsedGoalInvocation;

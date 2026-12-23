@@ -23,6 +23,24 @@ export function parseGoalArgs(rawArgs) {
     return { action: "status", objective: "", maxRounds: GOAL_DEFAULT_MAX_ROUNDS };
   }
 
+  const editMatch = /^(?:edit|update)(?=\s|$)([\s\S]*)$/i.exec(trimmed);
+  if (editMatch) {
+    let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
+    let hasMaxRounds = false;
+    const flagRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
+    const rest = (editMatch[1] ?? "").replace(flagRe, (_full, digits) => {
+      maxRounds = clampMaxRounds(Number(digits));
+      hasMaxRounds = true;
+      return " ";
+    });
+    return {
+      action: "edit",
+      objective: rest.replace(/\s+/g, " ").trim(),
+      maxRounds,
+      hasMaxRounds
+    };
+  }
+
   let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
   const flagRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
   const rest = trimmed.replace(flagRe, (_full, digits) => {

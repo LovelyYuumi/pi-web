@@ -10,6 +10,7 @@ import goalModeExtension, {
   GOAL_STATUS_KEY,
   parseGoalArgs
 } from "../../extensions/goal-mode.mjs";
+import { interruptedWork } from "../../extensions/goal-recovery.mjs";
 import { parseGoalInvocation } from "../../src/shared/prompt-invocations.js";
 import { TurnAggregator } from "../../src/server/turn-aggregator.js";
 
@@ -369,5 +370,162 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     const turns = agg.getTurns();
     expect(turns).toHaveLength(2);
     expect(turns[1]?.assistantText).toBe("Round 2 verified");
+  });
+
+  it("tracks interrupted and completed codemode nested mutations during goal crash recovery", () => {
+    const affectsFiles = (name: string) => ["edit", "write", "bash", "powershell"].includes(name);
+
+    // Unfinished codemode call marks recovery uncertain
+    const unfinishedCalls: string[] = [];
+    expect(interruptedWork([
+      { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "cm1", name: "codemode" }] } }
+    ], 0, unfinishedCalls, affectsFiles)).toEqual({ uncertain: true, partial: true });
+
+    // Completed codemode with nested edit records the nested call ID cleanly
+    const editCalls: string[] = [];
+    expect(interruptedWork([
+      { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "cm2", name: "codemode" }] } },
+      {
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "cm2",
+          toolName: "codemode",
+          isError: false,
+          nestedCalls: {
+            complete: true,
+            calls: [
+              { id: "cm2/1", name: "read", status: "ok" },
+              { id: "cm2/2", name: "edit", status: "ok" }
+            ]
+          }
+        }
+      }
+    ], 0, editCalls, affectsFiles)).toEqual({ uncertain: false, partial: false });
+    expect(editCalls).toEqual(["cm2/2"]);
+
+    // Completed codemode with incomplete nested capture or nested bash marks partial
+    const partialCalls: string[] = [];
+    expect(interruptedWork([
+      { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "cm3", name: "codemode" }] } },
+      {
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "cm3",
+          toolName: "codemode",
+          isError: false,
+          nestedCalls: { complete: false, calls: [{ id: "cm3/1", name: "read", status: "ok" }] }
+        }
+      }
+    ], 0, partialCalls, affectsFiles)).toEqual({ uncertain: false, partial: true });
+  });
+
+  it("parses /goal edit variants and supports mid-flight active editing with steering", async () => {
+    expect(parseGoalArgs("edit --max-rounds 35 优化错误提示并补测")).toEqual({
+      action: "edit",
+      objective: "优化错误提示并补测",
+      maxRounds: 35,
+      hasMaxRounds: true
+    });
+    expect(parseGoalArgs("update 只更新目标描述")).toEqual({
+      action: "edit",
+      objective: "只更新目标描述",
+      maxRounds: GOAL_DEFAULT_MAX_ROUNDS,
+      hasMaxRounds: false
+    });
+    expect(parseGoalInvocation("/goal edit -n 45")).toEqual({
+      action: "edit",
+      objective: "",
+      maxRounds: 45,
+      hasMaxRounds: true
+    });
+
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 5 初始目标", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    // Advance to round 3
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] });
+    expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({ round: 3, maxRounds: 5, goal: "初始目标" });
+
+    // Edit while streaming (!ctx.isIdle()): floors maxRounds >= round, resets failures, and steers immediately
+    const busyCtx = { ...h.ctx, isIdle: () => false };
+    await h.commands.get("goal")!.handler("edit --max-rounds 2 中途调整后的目标", busyCtx);
+    const updatedStatus = JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!);
+    expect(updatedStatus).toMatchObject({ round: 3, maxRounds: 3, goal: "中途调整后的目标", active: true });
+    expect(h.userMessages.at(-1)).toMatchObject({
+      opts: { deliverAs: "steer" }
+    });
+    expect(h.userMessages.at(-1)?.text).toContain("Updated Objective: 中途调整后的目标");
+    expect(h.userMessages.at(-1)?.text).toContain("Previous Objective: 初始目标");
+
+    // Next before_agent_start injects the updated objective into systemPrompt
+    const nextStart = (await h.emit("before_agent_start", { systemPrompt: "BASE" })) as { systemPrompt: string };
+    expect(nextStart.systemPrompt).toContain("Active Objective: 中途调整后的目标");
+    expect(nextStart.systemPrompt).toContain("Round limit: 3");
+
+    // Internal _edit JSON handles newlines and steer=false cleanly
+    const countBeforeSilentEdit = h.userMessages.length;
+    await h.commands.get("goal")!.handler(
+      `_edit ${JSON.stringify({ goal: "第一行需求\n--max-rounds 99 不是参数", maxRounds: 12, steer: false })}`,
+      busyCtx
+    );
+    expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({
+      round: 3,
+      maxRounds: 12,
+      goal: "第一行需求\n--max-rounds 99 不是参数"
+    });
+    expect(h.userMessages).toHaveLength(countBeforeSilentEdit);
+  });
+
+  it("edits a paused/recoverable goal in place and resumes with the updated objective and round budget", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("--max-rounds 4 原始暂停目标", h.ctx);
+    await h.emit("before_agent_start", { systemPrompt: "BASE" });
+    await h.emit("agent_end", { messages: [{ role: "assistant", stopReason: "stop" }] }); // now round 2
+    await h.tools.get("goal_blocked")!.execute("tc-blk", { reason: "等待用户补充需求" }, undefined, undefined, h.ctx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({
+      goal: "原始暂停目标",
+      round: 2,
+      maxRounds: 4
+    });
+
+    const msgCountBeforeEdit = h.userMessages.length;
+    // Lowering maxRounds below current round (2) floors to round so recovery stays valid
+    await h.commands.get("goal")!.handler(
+      `_edit ${JSON.stringify({ goal: "修订后的暂停目标", maxRounds: 1 })}`,
+      h.ctx
+    );
+    expect(h.userMessages).toHaveLength(msgCountBeforeEdit);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    const recoveryAfterFloor = JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!);
+    expect(recoveryAfterFloor).toMatchObject({ goal: "修订后的暂停目标", round: 2, maxRounds: 2 });
+
+    // Raising maxRounds to 15 allows continuing seamlessly at round 3/15
+    await h.commands.get("goal")!.handler("edit --max-rounds 15", h.ctx);
+    expect(JSON.parse(h.statuses.get(GOAL_RECOVERY_KEY)!)).toMatchObject({
+      goal: "修订后的暂停目标",
+      round: 2,
+      maxRounds: 15
+    });
+
+    await h.commands.get("goal")!.handler("resume", h.ctx);
+    expect(JSON.parse(h.statuses.get(GOAL_STATUS_KEY)!)).toMatchObject({
+      goal: "修订后的暂停目标",
+      round: 3,
+      maxRounds: 15,
+      active: true
+    });
+    expect(h.userMessages.at(-1)?.text).toContain("修订后的暂停目标");
+  });
+
+  it("warns cleanly when /goal edit is invoked with no active or paused goal", async () => {
+    const h = createHarness();
+    await h.commands.get("goal")!.handler("edit 不会生效", h.ctx);
+    expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
+    expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
+    expect(h.notifications.at(-1)).toMatchObject({ level: "warning" });
   });
 });

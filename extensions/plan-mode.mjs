@@ -143,7 +143,29 @@ function normalizePlanPayload(raw) {
   const risks = Array.isArray(raw?.risks)
     ? raw.risks.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim())
     : [];
-  return { title, summary, steps, files, verification, risks };
+  const browserChecks = Array.isArray(raw?.browserChecks)
+    ? raw.browserChecks
+        .filter((b) => b && typeof b.label === "string" && b.label.trim())
+        .slice(0, 8)
+        .map((b) => ({
+          label: b.label.trim(),
+          ...(typeof b.url === "string" && b.url.trim() ? { url: b.url.trim() } : {}),
+          ...(Array.isArray(b.routes)
+            ? { routes: b.routes.filter((r) => typeof r === "string" && r.trim()).map((r) => r.trim()) }
+            : {}),
+          ...(typeof b.assertText === "string" && b.assertText.trim() ? { assertText: b.assertText.trim() } : {}),
+          ...(typeof b.assertNoOverflow === "boolean" ? { assertNoOverflow: b.assertNoOverflow } : {})
+        }))
+    : [];
+  return {
+    title,
+    summary,
+    steps,
+    files,
+    verification,
+    risks,
+    ...(browserChecks.length ? { browserChecks } : {})
+  };
 }
 
 // Check numbers refer to the exact list the user will approve. Never silently
@@ -189,6 +211,15 @@ export function planExecutionPrompt(state, goal) {
     ...requirementLines(plan),
     "验证清单",
     ...plan.verification.map((item,i) => (i+1) + ". " + item),
+    ...(Array.isArray(plan.browserChecks) && plan.browserChecks.length
+      ? [
+          "浏览器验收项 (browser_verify)",
+          ...plan.browserChecks.map(
+            (b, i) =>
+              `B${i + 1}. ${b.label}${b.url ? ` (${b.url})` : ""}${b.routes?.length ? ` [${b.routes.join(", ")}]` : ""}`
+          )
+        ]
+      : []),
     ...plan.risks.map(r => "风险 · " + r),
     "沿用仍有效的调研结果。按方案实施，修改后验证。逐项说明结果与未验证的原因，遵守当前权限和预算。"
   ];
@@ -245,6 +276,22 @@ const PLAN_READY_SCHEMA = {
       minItems: 1,
       items: { type: "string" },
       description: "One exact check per item. Use the smallest relevant project commands and observable acceptance criteria. Include a regression case for a bug. Do not chain commands."
+    },
+    browserChecks: {
+      type: "array",
+      description: "Optional declarative UI verification checks to execute via `browser_verify` after implementation (loopback dev server routes, text assertions, zero console/pageerror/overflow checks).",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          label: { type: "string", minLength: 1 },
+          url: { type: "string" },
+          routes: { type: "array", items: { type: "string" } },
+          assertText: { type: "string" },
+          assertNoOverflow: { type: "boolean" }
+        },
+        required: ["label"]
+      }
     },
     risks: {
       type: "array",

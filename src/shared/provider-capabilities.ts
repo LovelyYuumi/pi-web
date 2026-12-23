@@ -1,4 +1,4 @@
-export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls"] as const;
+export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls", "lsp"] as const;
 
 export const READ_ONLY_EXTENSION_TOOLS = [
   "ask_question",

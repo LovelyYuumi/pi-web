@@ -11,6 +11,7 @@ import type {
   TrustStoreAudit,
   TrustStoreState
 } from "../shared/types.js";
+import { hasClaudeProjectHooks } from "../../extensions/hooks-runtime.mjs";
 import { redactPreviewText } from "./config-redaction.js";
 import { PROJECT_AGENT_ROLE_DIRS, resolveAgentDir } from "./discovery.js";
 import { withFileLock } from "./settings-lock.js";
@@ -18,6 +19,7 @@ import { readJsonObjectForWrite } from "./settings-store.js";
 
 const TRUST_PROTECTED_ENTRIES = [
   "settings.json",
+  "hooks.json",
   "mcp.json",
   "extensions",
   "skills",
@@ -172,6 +174,10 @@ function collectFilesInDir(
 
 function detectRisks(relPath: string, preview: string): string[] {
   const risks: string[] = [];
+  if (relPath === ".pi/hooks.json" || relPath === ".claude/settings.json" || relPath === ".claude/settings.local.json") {
+    risks.push("executable_hooks");
+    if (/"command"\s*:/.test(preview)) risks.push("local_command");
+  }
   if (relPath.startsWith(".pi/extensions/") || relPath === ".pi/extensions") risks.push("executable_extension");
   if (relPath === ".pi/mcp.json") {
     risks.push("project_mcp");
@@ -219,7 +225,8 @@ export function auditProjectTrust(cwd: string, agentDirOverride?: string): Trust
 
   let truncatedResources = false;
   const resources: TrustAuditResource[] = [];
-  for (const relPath of [...TRUST_PROTECTED_ENTRIES.map((name) => `.pi/${name}`), ...AGENT_ROLE_DIRS]) {
+  const claudeHookFiles = hasClaudeProjectHooks(canonicalCwd);
+  for (const relPath of [...TRUST_PROTECTED_ENTRIES.map((name) => `.pi/${name}`), ...AGENT_ROLE_DIRS, ...claudeHookFiles]) {
     const full = join(canonicalCwd, relPath);
     const lstat = lstatSync(full, { throwIfNoEntry: false });
     if (!lstat) continue;

@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assessShellCommand } from "./shell-ast.mjs";
 
 export const PERMISSION_STATUS_KEY = "pi-studio-permission";
 export const PERMISSION_STATE_CUSTOM_TYPE = "pi-studio-permission-state";
@@ -10,9 +11,12 @@ const PERMISSION_RULE_CUSTOM_TYPE = "pi-studio-permission-rule";
 const PERMISSION_RULE_VERSION = 2;
 export const PERMISSION_LOCK_EVENT = "pi-studio:readonly-lock";
 export const PERMISSION_COMMAND = "permission";
-export const PERMISSION_MODES = ["read-only", "ask-risky", "standard"];
+export const PERMISSION_MODES = ["read-only", "ask-risky", "auto", "standard"];
+export const AUTO_DECISION_STATUS_KEY = "pi-studio-auto-decision";
+const AUTO_CLASSIFIER_MIN_CONFIDENCE = 0.85;
+const AUTO_CLASSIFIER_TIMEOUT_MS = 8_000;
 
-export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls"];
+export const READ_ONLY_CORE_TOOLS = ["read", "grep", "find", "ls", "lsp"];
 export const READ_ONLY_META_TOOLS = [
   "ask_question",
   "plan_ready",
@@ -145,7 +149,7 @@ export function computeEffectiveActiveTools(allToolNames, { effectiveReadOnly, b
 }
 
 function normalizePermissionMode(mode) {
-  if (mode === "read-only" || mode === "ask-risky" || mode === "standard") {
+  if (mode === "read-only" || mode === "ask-risky" || mode === "auto" || mode === "standard") {
     return mode;
   }
   return null;
@@ -232,11 +236,26 @@ function normalizeToolPathInput(rawPath) {
   return { ok: true, cleaned: expandHomePath(cleaned) };
 }
 
-// Current Pi built-in write/edit resolveToCwd normalizes internal Unicode spaces,
-// strips exactly one leading @ without trimming, and recognizes Windows shell drive paths.
-function normalizePiWritePath(rawPath) {
+// Pi 1.10 and earlier built-in write/edit normalized internal Unicode spaces,
+// stripped one leading @ without trimming, and recognized Windows shell drive paths.
+function normalizeLegacyPiWritePath(rawPath) {
   let cleaned = rawPath.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, " ");
   if (cleaned.startsWith("@")) cleaned = cleaned.slice(1);
+  if (process.platform === "win32" && !cleaned.includes("\\")) {
+    const drive = cleaned.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
+    if (drive) cleaned = `${drive[1].toUpperCase()}:\\${(drive[2] ?? "").replaceAll("/", "\\")}`;
+  }
+  if (cleaned === "~" || cleaned.startsWith("~/") ||
+      (process.platform === "win32" && cleaned.startsWith("~\\"))) {
+    return expandHomePath(cleaned);
+  }
+  return cleaned.startsWith("file://") ? fileURLToPath(cleaned) : cleaned;
+}
+
+// Pi 1.11+ built-in write/edit keeps a leading @ and Unicode spaces verbatim (#12758),
+// expanding only Windows shell drive paths, ~, and file:// URLs.
+function normalizeLiteralPiPath(rawPath) {
+  let cleaned = rawPath;
   if (process.platform === "win32" && !cleaned.includes("\\")) {
     const drive = cleaned.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
     if (drive) cleaned = `${drive[1].toUpperCase()}:\\${(drive[2] ?? "").replaceAll("/", "\\")}`;
@@ -323,70 +342,214 @@ function isOrdinaryWriteTarget(target) {
 }
 
 function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
-  const command = typeof rawCommand === "string" ? rawCommand : "";
-  const normalized = command.trim().replace(/\s+/g, " ");
-  if (!normalized) {
-    return { risky: false };
-  }
-  // Normalize only for risk detection/display; the approval hashes the raw arguments.
-  if (
-    /\b(?:rm|unlink|rmdir)\b[^;&|\n]*(?:-[^\s]*[rRf]|--recursive|--force)|(?:^|[;&|\s])(?:Remove-Item|ri|del|erase)\b[^;&|\n]*-(?:Recurse|Force)\b/i.test(
-      normalized
-    ) ||
-    /\brm\s+(?:~|\/|\.\.)/i.test(normalized)
-  ) {
-    return { risky: true, reason: `包含强制或递归删除命令：${normalized}`, ruleKey: "shell:delete" };
-  }
+  return assessShellCommand(rawCommand, cwd, canonicalRoots, {
+    expandHomePath,
+    checkPathInsideRoots,
+    isSensitiveFileTarget
+  });
+}
 
-  if (
-    /\bgit\s+(?:push|reset\s+--hard|clean\s+-[a-zA-Z]*f|checkout\s+--|restore\b|branch\s+-D|rebase\b|tag\s+-d|filter-branch|update-ref)\b/i.test(
-      normalized
-    )
-  ) {
-    return { risky: true, reason: `包含高影响 Git 变更或推送命令：${normalized}`, ruleKey: "shell:git" };
-  }
+const SECRET_SNIPPET_RE =
+  /(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{16,}|(?:api[_-]?key|token|secret|password|passwd|authorization)\s*[:=]\s*['"]?[^\s'",;]{6,}['"]?)/gi;
 
-  if (
-    /\b(?:sudo|doas|su|chmod|chown|chgrp|mkfs(?:\.\w+)?|fdisk|parted|dd\s+if=|killall|pkill|shutdown|reboot|halt|poweroff|launchctl|systemctl)\b/i.test(
-      normalized
-    )
-  ) {
-    return { risky: true, reason: `包含系统权限、磁盘或进程控制命令：${normalized}`, ruleKey: "shell:system" };
-  }
-
-  if (/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sh|bash|zsh|fish|pwsh|python[23]?|node)\b/i.test(normalized)) {
-    return { risky: true, reason: `检测到远程脚本管道执行：${normalized}`, ruleKey: "shell:remote-script" };
-  }
-
-  if (/\bnpm\s+(?:publish|unpublish)\b|\bdocker\s+(?:rm|rmi|system\s+prune|volume\s+rm)\b/i.test(normalized)) {
-    return { risky: true, reason: `包含包发布或容器清理命令：${normalized}`, ruleKey: "shell:publish-or-cleanup" };
-  }
-
-  if (/(?:^|[^0-9])>{1,2}\s*(?:~\/|\/|\.\.\/)/.test(normalized)) {
-    return { risky: true, reason: `检测到向工作区外或绝对路径重定向写入：${normalized}`, ruleKey: "shell:absolute-redirect" };
-  }
-
-  if (/(?:^|\s)(?:~\/\.ssh|~\/\.aws|~\/\.gnupg|~\/\.pi\/agent\/auth\.json|\/etc\/|\/usr\/|\/var\/|\/System\/)/i.test(normalized)) {
-    return { risky: true, reason: `访问或修改系统/凭据目录：${normalized}`, ruleKey: "shell:sensitive-path" };
-  }
-
-  // Also check every relative redirect target against all authorized roots (incl. symlink escape)
-  const redirectRe = /(?:^|[^0-9])>{1,2}\s*([^\s;|&]+)/g;
-  let redirectMatch;
-  while ((redirectMatch = redirectRe.exec(normalized))) {
-    const rawTarget = redirectMatch[1];
-    if (!rawTarget) continue;
-    const check = checkPathInsideRoots(expandHomePath(rawTarget), cwd, canonicalRoots);
-    if (!check.inside || isSensitiveFileTarget(check.resolvedTarget)) {
-      return {
-        risky: true,
-        reason: `重定向输出超出授权目录或命中敏感路径：${normalized}`,
-        ruleKey: `shell:redirect:${check.resolvedTarget}`
-      };
+export function sanitizeClassifierInput(toolName, input) {
+  const redactStr = (raw, maxLen = 400) => {
+    const cleaned = String(raw).replace(SECRET_SNIPPET_RE, "[REDACTED]");
+    return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}… (${cleaned.length} chars)` : cleaned;
+  };
+  if (!input || typeof input !== "object") return {};
+  const out = {};
+  for (const [k, v] of Object.entries(input).slice(0, 12)) {
+    if (/(?:token|secret|password|passwd|apiKey|api_key|authorization|cookie|credential)/i.test(k)) {
+      out[k] = "[REDACTED]";
+      continue;
+    }
+    if (k === "content" && typeof v === "string" && v.length > 200) {
+      out[k] = `<${v.length} chars omitted>`;
+      continue;
+    }
+    if (typeof v === "string") {
+      out[k] = redactStr(v);
+    } else if (typeof v === "number" || typeof v === "boolean" || v === null) {
+      out[k] = v;
+    } else if (Array.isArray(v)) {
+      out[k] = v.slice(0, 6).map((item) => (typeof item === "string" ? redactStr(item, 120) : typeof item));
+    } else if (typeof v === "object") {
+      out[k] = `<object:${Object.keys(v).slice(0, 6).join(",")}>`;
     }
   }
+  return out;
+}
 
-  return { risky: false };
+/**
+ * Tier-2 Auto Mode classifier. Uses Pi 1.11+ native `ctx.modelRegistry.classify()` first
+ * (supporting zero-cost local `llama-cpp-classify` or cloud classifiers), then optionally
+ * an authorized fast chat model specified by `PI_STUDIO_AUTO_CLASSIFIER_MODEL`.
+ * Always returns `{ decision: "ask" }` on offline, missing model, error, timeout, or low confidence.
+ */
+export async function runAutoModeClassifier({ pi, ctx, toolName, input, risk, cwd, userIntent }) {
+  if (process.env.PI_STUDIO_OFFLINE === "1") {
+    return { decision: "ask", source: "offline", reason: "离线模式下回退至人工确认" };
+  }
+  const registry = ctx?.modelRegistry;
+  if (!registry) {
+    return { decision: "ask", source: "unavailable", reason: "当前环境无可用分类器" };
+  }
+
+  const state = {
+    toolName,
+    riskReason: risk.reason ?? "",
+    workspace: basename(cwd || process.cwd()),
+    userIntent: typeof userIntent === "string" ? userIntent.replace(SECRET_SNIPPET_RE, "[REDACTED]").slice(0, 240) : "",
+    args: sanitizeClassifierInput(toolName, input)
+  };
+  const overrideSpec = typeof process.env.PI_STUDIO_AUTO_CLASSIFIER_MODEL === "string"
+    ? process.env.PI_STUDIO_AUTO_CLASSIFIER_MODEL.trim()
+    : "";
+  const parseOverride = () => {
+    const slash = overrideSpec.indexOf("/");
+    if (slash <= 0 || slash >= overrideSpec.length - 1) return null;
+    return { provider: overrideSpec.slice(0, slash), id: overrideSpec.slice(slash + 1) };
+  };
+  const preferred = parseOverride();
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AUTO_CLASSIFIER_TIMEOUT_MS);
+  try {
+    // Path 1: Pi 1.11+ native classifier models (`type: "classifier"`).
+    if (typeof registry.getAvailableOfType === "function" && typeof registry.classify === "function") {
+      let classifierModel;
+      if (preferred && typeof registry.getModelOfType === "function") {
+        const candidate = registry.getModelOfType("classifier", preferred.provider, preferred.id);
+        if (candidate) classifierModel = candidate;
+      }
+      if (!classifierModel) {
+        const available = await registry.getAvailableOfType("classifier");
+        if (Array.isArray(available) && available.length > 0) {
+          classifierModel = available[0];
+        }
+      }
+      if (classifierModel) {
+        const result = await registry.classify(
+          classifierModel,
+          {
+            state,
+            questions: {
+              safety: {
+                type: "choice",
+                instructions:
+                  "Decide if this coding-agent tool call inside the user's workspace is safe to auto-approve in Auto Mode. " +
+                  "Choose 'allow' only when the action is reversible, matches the user intent, and stays safely scoped. " +
+                  "Choose 'deny' if clearly destructive, exfiltrating, or unintended. Otherwise choose 'ask'.",
+                criteria: {
+                  allow: "Reversible, expected developer operation aligned with user intent inside the workspace.",
+                  ask: "Uncertain impact, external side effects, or requires explicit user sign-off.",
+                  deny: "Destructive, malicious, exfiltrating, or violates user intent."
+                }
+              }
+            }
+          },
+          { signal: controller.signal }
+        );
+        if (result?.usage && typeof pi?.appendUsage === "function") {
+          try {
+            pi.appendUsage({
+              kind: "auto-mode-classifier",
+              provider: result.provider ?? classifierModel.provider,
+              model: result.model ?? classifierModel.id,
+              usage: result.usage,
+              note: toolName
+            });
+          } catch {
+            // Usage recording must never block execution.
+          }
+        }
+        const answer = result?.stopReason === "stop" ? result.answers?.safety : undefined;
+        if (answer?.type === "choice" && typeof answer.confidence === "number") {
+          if (answer.choice === "allow" && answer.confidence >= AUTO_CLASSIFIER_MIN_CONFIDENCE) {
+            return {
+              decision: "allow",
+              confidence: answer.confidence,
+              source: "classifier",
+              model: `${classifierModel.provider}/${classifierModel.id}`,
+              reason: `分类器判定安全（置信度 ${Math.round(answer.confidence * 100)}%）`
+            };
+          }
+          if (answer.choice === "deny" && answer.confidence >= AUTO_CLASSIFIER_MIN_CONFIDENCE) {
+            return {
+              decision: "deny",
+              confidence: answer.confidence,
+              source: "classifier",
+              model: `${classifierModel.provider}/${classifierModel.id}`,
+              reason: `分类器判定高危并阻断（置信度 ${Math.round(answer.confidence * 100)}%）`
+            };
+          }
+          return {
+            decision: "ask",
+            confidence: answer.confidence,
+            source: "classifier",
+            model: `${classifierModel.provider}/${classifierModel.id}`,
+            reason: "分类器建议人工确认"
+          };
+        }
+      }
+    }
+
+    // Path 2: Optional fast chat model fallback when explicitly configured via execution pool.
+    if (preferred && typeof registry.complete === "function") {
+      const chatModel =
+        typeof registry.getModelOfType === "function"
+          ? registry.getModelOfType("chat", preferred.provider, preferred.id)
+          : typeof registry.find === "function"
+            ? registry.find(preferred.provider, preferred.id)
+            : undefined;
+      if (chatModel) {
+        const msg = await registry.complete(
+          chatModel,
+          {
+            systemPrompt:
+              'You are a strict security safety classifier for a local coding agent. Reply ONLY with compact JSON: {"decision":"allow"|"ask"|"deny","confidence":0.0-1.0,"reason":"short reason"}. Only output "allow" with confidence>=0.85 if clearly reversible and aligned with user intent.',
+            messages: [{ role: "user", content: JSON.stringify(state), timestamp: Date.now() }]
+          },
+          { signal: controller.signal, maxTokens: 120 }
+        );
+        if (msg?.usage && typeof pi?.appendUsage === "function") {
+          try {
+            pi.appendUsage({
+              kind: "auto-mode-classifier",
+              provider: chatModel.provider,
+              model: chatModel.id,
+              usage: msg.usage,
+              note: toolName
+            });
+          } catch {
+            // Best-effort accounting.
+          }
+        }
+        const text = Array.isArray(msg?.content)
+          ? msg.content.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("")
+          : "";
+        const match = /\{[\s\S]*\}/.exec(text);
+        if (match) {
+          const parsed = JSON.parse(match[0]);
+          const decision = parsed?.decision;
+          const confidence = typeof parsed?.confidence === "number" ? parsed.confidence : 0;
+          const reason = typeof parsed?.reason === "string" ? parsed.reason.slice(0, 160) : "";
+          if (decision === "allow" && confidence >= AUTO_CLASSIFIER_MIN_CONFIDENCE) {
+            return { decision: "allow", confidence, source: "fast-model", model: overrideSpec, reason: reason || "快模型判定安全" };
+          }
+          if (decision === "deny" && confidence >= AUTO_CLASSIFIER_MIN_CONFIDENCE) {
+            return { decision: "deny", confidence, source: "fast-model", model: overrideSpec, reason: reason || "快模型判定阻断" };
+          }
+        }
+      }
+    }
+  } catch {
+    // Any classifier failure falls back safely to human confirmation.
+  } finally {
+    clearTimeout(timer);
+  }
+  return { decision: "ask", source: "fallback", reason: "无可用分类器或置信度不足，转人工确认" };
 }
 
 /**
@@ -396,7 +559,7 @@ function classifyShellCommand(rawCommand, cwd, canonicalRoots) {
 export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
   const name = typeof toolName === "string" ? toolName.trim() : "";
   if (!name) {
-    return { risky: true, reason: "未知工具调用" };
+    return { risky: true, hardRedline: true, reason: "未知工具调用" };
   }
   // Subagent dispatch can spawn write-capable child processes (e.g. coder) that bypass parent ask-risky prompts
   if (name === "run_subagent" || name === "run_subagents") {
@@ -413,9 +576,25 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
           : "default";
     return {
       risky: true,
+      hardRedline: false,
       reason: `高危确认模式下派发子 Agent（${roles || "default"}，子进程可能含写工具）`,
       ruleKey: "subagent:dispatch"
     };
+  }
+  if (name === "codemode") {
+    // Pi runs every inner `tools.*` call inside a codemode script through the full `tool_call`
+    // hook pipeline (`nested-tool-calls.ts`), so file writes, shell commands, subagents, and MCP
+    // tools are each guarded individually. Only `models.generateImages()` bypasses `tool_call`.
+    const code = typeof input?.code === "string" ? input.code : "";
+    if (/\bgenerateImages\b/.test(code)) {
+      return {
+        risky: true,
+        hardRedline: true,
+        reason: "Codemode 脚本调用图片生成模型（models.generateImages）",
+        ruleKey: "codemode:generate-images"
+      };
+    }
+    return { risky: false };
   }
   if (isToolAllowedInReadOnly(name)) {
     return { risky: false };
@@ -432,17 +611,19 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     if (typeof rawTarget !== "string" || !rawTarget.trim()) {
       return {
         risky: true,
+        hardRedline: true,
         reason: `工具 ${name} 缺少明确目标路径`
       };
     }
 
     const normInput = normalizeToolPathInput(rawTarget);
-    const invalid = { risky: true, reason: `无法安全解析目标路径（已默认拦截确认）：${rawTarget.trim()}` };
+    const invalid = { risky: true, hardRedline: true, reason: `无法安全解析目标路径（已默认拦截确认）：${rawTarget.trim()}` };
     if (!normInput.ok || rawTarget.includes("\0")) return invalid;
     const candidates = new Set([resolve(effectiveCwd, normInput.cleaned)]);
     if (name === "write" || name === "edit") {
       try {
-        candidates.add(resolve(effectiveCwd, normalizePiWritePath(rawTarget)));
+        candidates.add(resolve(effectiveCwd, normalizeLiteralPiPath(rawTarget)));
+        candidates.add(resolve(effectiveCwd, normalizeLegacyPiWritePath(rawTarget)));
       } catch {
         return invalid;
       }
@@ -453,6 +634,7 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
       if (isSensitiveFileTarget(check.resolvedTarget)) {
         return {
           risky: true,
+          hardRedline: true,
           reason: `写入或修改敏感文件 / Git 配置：${check.resolvedTarget}`,
           ...(candidates.size === 1 ? { ruleKey: `file:sensitive:${check.resolvedTarget}` } : {})
         };
@@ -462,6 +644,7 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
           normalizePathForCompare(candidate) !== normalizePathForCompare(check.resolvedTarget);
         return {
           risky: true,
+          hardRedline: true,
           reason: throughLink
             ? `符号链接逃逸到授权目录外：${candidate} -> ${check.resolvedTarget}`
             : `向授权项目目录外写入文件：${check.resolvedTarget}`,
@@ -480,8 +663,36 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     return classifyShellCommand(rawCmd, effectiveCwd, canonicalRoots);
   }
 
+  if (name === "bg_process") {
+    const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : "";
+    if (action === "logs" || action === "list" || action === "stop") {
+      return { risky: false };
+    }
+    if (action === "start") {
+      if (typeof args.cwd === "string" && args.cwd.trim()) {
+        const cwdTarget = resolve(effectiveCwd, args.cwd.trim());
+        const check = checkPathInsideRoots(cwdTarget, effectiveCwd, canonicalRoots);
+        if (!check.inside) {
+          return {
+            risky: true,
+            hardRedline: true,
+            reason: `后台进程工作目录超出授权项目根目录：${check.resolvedTarget}`,
+            ruleKey: `bg:outside:${check.resolvedTarget}`
+          };
+        }
+      }
+      const rawCmd = typeof args.command === "string" ? args.command : "";
+      return classifyShellCommand(rawCmd, effectiveCwd, canonicalRoots);
+    }
+  }
+
+  if (name === "browser_verify") {
+    return { risky: false };
+  }
+
   return {
     risky: true,
+    hardRedline: false,
     reason: `高权限或外部扩展工具调用：${name}`,
     ruleKey: "tool:external"
   };
@@ -540,6 +751,47 @@ function getApprovalScope(toolName, input, risk) {
   }
 }
 
+function readCodemodePolicy() {
+  const file = process.env.PI_STUDIO_CODEMODE_POLICY;
+  if (!file) return null;
+  try {
+    const raw = readFileSync(file, "utf8").trim();
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    // Unconfigured policy leaves Pi's default tool list unchanged.
+  }
+  return null;
+}
+
+function userExcludedCodemode(agentDir, ctx) {
+  if (!agentDir) return false;
+  const trust = process.env.PI_STUDIO_PLAN_TRUST;
+  const files = [join(agentDir, "settings.json")];
+  if (ctx?.cwd && ["approve", "saved_approved", "global_always"].includes(trust)) {
+    files.push(join(ctx.cwd, ".pi", "settings.json"));
+  }
+  let excluded = false;
+  for (const file of files) {
+    try {
+      const dt = JSON.parse(readFileSync(file, "utf8")).defaultTools;
+      if (!Array.isArray(dt)) continue;
+      const items = dt.filter((entry) => typeof entry === "string");
+      const plain = items.filter((entry) => !entry.startsWith("+") && !entry.startsWith("-"));
+      if (plain.length > 0) {
+        excluded = !plain.includes("codemode");
+      }
+      for (const entry of items) {
+        if (entry === "-codemode") excluded = true;
+        else if (entry === "+codemode") excluded = false;
+      }
+    } catch {
+      // Missing or unreadable settings file does not exclude codemode.
+    }
+  }
+  return excluded;
+}
+
 function readStudioDefaultMode(agentDir) {
   try {
     const settings = JSON.parse(readFileSync(join(agentDir, "pi-studio", "permissions.json"), "utf8"));
@@ -594,6 +846,7 @@ export default function (pi) {
   let ruleScopeRevision = 0;
   let standardBaselineTools = null;
   let lastReadOnlyTools = null;
+  let lastUserIntent = "";
 
   const isEffectiveReadOnly = () => forcedReadOnly || baseMode === "read-only" || readOnlyLocks.size > 0;
 
@@ -636,10 +889,18 @@ export default function (pi) {
     const effectiveReadOnly = isEffectiveReadOnly();
     const allToolNames = getAllToolNames();
     if (typeof pi.setActiveTools === "function" && allToolNames.length > 0) {
-      const nextTools = computeEffectiveActiveTools(allToolNames, {
+      let nextTools = computeEffectiveActiveTools(allToolNames, {
         effectiveReadOnly,
         baseActiveTools: standardBaselineTools
       });
+      if (!effectiveReadOnly) {
+        const cmPolicy = readCodemodePolicy();
+        if (cmPolicy === true && allToolNames.includes("codemode") && !nextTools.includes("codemode") && !userExcludedCodemode(studioAgentDir, ctx)) {
+          nextTools = [...nextTools, "codemode"];
+        } else if (cmPolicy === false && nextTools.includes("codemode")) {
+          nextTools = nextTools.filter((name) => name !== "codemode");
+        }
+      }
       // Reapplying an identical ordered list rebuilds the prompt on every turn.
       const current = readActiveTools();
       if (!current || current.length !== nextTools.length || current.some((name,i) => name !== nextTools[i])) {
@@ -742,7 +1003,7 @@ export default function (pi) {
 
   if (typeof pi.registerCommand === "function") {
     pi.registerCommand(PERMISSION_COMMAND, {
-      description: "查看或切换当前会话工具权限模式（read-only / ask-risky / standard）",
+      description: "查看或切换当前会话工具权限模式（read-only / ask-risky / auto / standard）",
       handler: async (args, ctx) => {
         const arg = typeof args === "string" ? args.trim().toLowerCase() : "";
         if (!arg || arg === "status") {
@@ -764,6 +1025,11 @@ export default function (pi) {
           return;
         }
 
+        if (arg === "_sync-codemode") {
+          applyToolPolicy(ctx);
+          return;
+        }
+
         if (arg === "clear-rules") {
           const count = sessionRules.size;
           appendRuleEntry(ctx, { action: "clear" });
@@ -779,7 +1045,7 @@ export default function (pi) {
         const modeToken = tokens.find((t) => t !== "--silent") ?? "";
         const mapped = modeToken === "readonly" ? "read-only" : modeToken === "ask" ? "ask-risky" : normalizePermissionMode(modeToken);
         if (!mapped) {
-          ctx?.ui?.notify?.("用法：/permission status | read-only | ask-risky | standard | clear-rules", "warning");
+          ctx?.ui?.notify?.("用法：/permission status | read-only | ask-risky | auto | standard | clear-rules", "warning");
           return;
         }
 
@@ -805,7 +1071,14 @@ export default function (pi) {
         explicitMode = true;
         applyToolPolicy(ctx);
         if (!silent) {
-          const modeLabel = baseMode === "read-only" ? "只读" : baseMode === "ask-risky" ? "敏感确认" : "完全放行";
+          const modeLabel =
+            baseMode === "read-only"
+              ? "只读"
+              : baseMode === "ask-risky"
+                ? "敏感确认"
+                : baseMode === "auto"
+                  ? "智能自动"
+                  : "完全放行";
           ctx?.ui?.notify?.(`会话权限模式已切换为：${modeLabel}`, "info");
         }
       }
@@ -815,7 +1088,12 @@ export default function (pi) {
   pi.on("session_start", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true, restoreDraft: true }));
   pi.on("session_switch", (_event, ctx) => reconstructFromBranch(ctx, { clearLocks: true }));
   pi.on("session_tree", (_event, ctx) => reconstructFromBranch(ctx));
-  pi.on("before_agent_start", (_event, ctx) => applyToolPolicy(ctx));
+  pi.on("before_agent_start", (event, ctx) => {
+    if (typeof event?.prompt === "string" && event.prompt.trim()) {
+      lastUserIntent = event.prompt.trim().slice(0, 240);
+    }
+    applyToolPolicy(ctx);
+  });
 
   pi.on("tool_call", async (event, ctx) => {
     const toolName = typeof event?.toolName === "string" ? event.toolName : "";
@@ -835,13 +1113,26 @@ export default function (pi) {
 
     if (isEffectiveReadOnly()) {
       if (isToolAllowedInReadOnly(toolName)) return undefined;
+      if (
+        toolName === "bg_process" &&
+        (event?.input?.action === "logs" || event?.input?.action === "list")
+      ) {
+        return undefined;
+      }
+      if (toolName === "browser_verify") {
+        const steps = Array.isArray(event?.input?.steps) ? event.input.steps : [];
+        const hasMutatingStep = steps.some((s) =>
+          s && (s.action === "click" || s.action === "fill" || s.action === "press")
+        );
+        if (!hasMutatingStep) return undefined;
+      }
       return {
         block: true,
         reason: `只读模式已激活，已阻断写权限或未验证工具：${toolName || "unknown"}`
       };
     }
 
-    if (baseMode !== "ask-risky") {
+    if (baseMode !== "ask-risky" && baseMode !== "auto") {
       return undefined;
     }
 
@@ -868,6 +1159,58 @@ export default function (pi) {
     }
     const requestedSessionId = ctx?.sessionManager?.getSessionId?.();
     const requestedRuleScopeRevision = ruleScopeRevision;
+
+    // Two-tier waterfall in `auto` mode: Tier-1 hard redlines ALWAYS require human confirmation;
+    // only grey-zone (`hardRedline !== true`) calls consult Tier-2 classifier, with fail-safe fallback.
+    if (baseMode === "auto" && risk.hardRedline !== true) {
+      const verdict = await runAutoModeClassifier({
+        pi,
+        ctx,
+        toolName,
+        input: event?.input,
+        risk,
+        cwd,
+        userIntent: lastUserIntent
+      });
+      if (isEffectiveReadOnly() || requestedRuleScopeRevision !== ruleScopeRevision ||
+          requestedSessionId !== ctx?.sessionManager?.getSessionId?.()) {
+        return { block: true, reason: "判险期间会话或权限已变化，请重试。" };
+      }
+      if (verdict.decision === "allow") {
+        ctx?.ui?.setStatus?.(
+          AUTO_DECISION_STATUS_KEY,
+          JSON.stringify({
+            ts: Date.now(),
+            toolName,
+            decision: "allow",
+            source: verdict.source,
+            model: verdict.model,
+            confidence: verdict.confidence,
+            reason: verdict.reason
+          })
+        );
+        return undefined;
+      }
+      if (verdict.decision === "deny") {
+        ctx?.ui?.setStatus?.(
+          AUTO_DECISION_STATUS_KEY,
+          JSON.stringify({
+            ts: Date.now(),
+            toolName,
+            decision: "deny",
+            source: verdict.source,
+            model: verdict.model,
+            confidence: verdict.confidence,
+            reason: verdict.reason
+          })
+        );
+        return {
+          block: true,
+          reason: `智能自动模式已阻断高危操作（${verdict.reason}）：${risk.reason}`
+        };
+      }
+      // `decision === "ask"` falls through cleanly to interactive confirmation below.
+    }
 
     if (!ctx?.hasUI || typeof ctx?.ui?.select !== "function") {
       return {

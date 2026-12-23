@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import permissionGuardExtension, {
+  AUTO_DECISION_STATUS_KEY,
   classifyRiskyToolCall,
   computeEffectiveActiveTools,
   isToolAllowedInReadOnly,
@@ -13,6 +14,7 @@ import permissionGuardExtension, {
   PERMISSION_STATE_CUSTOM_TYPE,
   PERMISSION_STATUS_KEY,
   readExtensionPermissionMode,
+  sanitizeClassifierInput,
   supportsProviderToolGuard
 } from "../../extensions/permission-guard.mjs";
 import {
@@ -761,6 +763,14 @@ describe("permission-guard & provider capabilities", () => {
     expect(classifyRiskyToolCall("run_subagent", { role: "coder" }, [tmp], tmp).risky).toBe(true);
     expect(classifyRiskyToolCall("bash", { command: "echo ok > src/ok.txt > .env" }, [tmp], tmp).risky).toBe(true);
 
+    // Pi 1.11+ literal `@` and Unicode space paths (#12758): safe inside root, blocked if literal symlink escapes
+    expect(classifyRiskyToolCall("write", { path: "@types/global.d.ts" }, [tmp], tmp).risky).toBe(false);
+    expect(classifyRiskyToolCall("write", { path: "会議\u3000メモ.md" }, [tmp], tmp).risky).toBe(false);
+    fs.symlinkSync(outsideDirA, path.join(tmp, "@escape-types"), junction ?? "dir");
+    fs.symlinkSync(outsideDirA, path.join(tmp, "会議\u3000link"), junction ?? "dir");
+    expect(classifyRiskyToolCall("write", { path: "@escape-types/evil.d.ts" }, [tmp], tmp).risky).toBe(true);
+    expect(classifyRiskyToolCall("write", { path: "会議\u3000link/evil.md" }, [tmp], tmp).risky).toBe(true);
+
     // Timeout (undefined) fails closed
     choices.push(undefined);
     expect(
@@ -810,5 +820,165 @@ describe("permission-guard & provider capabilities", () => {
     expect(
       await headless.emit("tool_call", { toolName: "edit", input: { path: ".git/hooks/pre-commit" } })
     ).toMatchObject({ block: true });
+  });
+
+  it("manages codemode activation policy, honors user defaultTools exclusions, and guards models.generateImages", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-cm-perm-"));
+    const agentDir = path.join(tmp, "agent");
+    const cwd = path.join(tmp, "project");
+    const policyFile = path.join(tmp, "codemode-policy");
+    fs.mkdirSync(agentDir, { recursive: true });
+    fs.mkdirSync(path.join(cwd, ".pi"), { recursive: true });
+    fs.writeFileSync(policyFile, "1", "utf8");
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+    vi.stubEnv("PI_STUDIO_AGENT_DIR", agentDir);
+    vi.stubEnv("PI_STUDIO_CODEMODE_POLICY", policyFile);
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([cwd]));
+
+    // Policy "1" activates codemode in ask-risky/standard
+    const h = createPermissionHarness([], { cwd, hasUI: false });
+    await h.emit("session_start", {});
+    expect(h.getActiveTools()).toContain("codemode");
+
+    // Dynamic disable via policy file + _sync-codemode
+    fs.writeFileSync(policyFile, "0", "utf8");
+    await h.runCommand(PERMISSION_COMMAND, "_sync-codemode");
+    expect(h.getActiveTools()).not.toContain("codemode");
+
+    // Dynamic re-enable
+    fs.writeFileSync(policyFile, "1", "utf8");
+    await h.runCommand(PERMISSION_COMMAND, "_sync-codemode");
+    expect(h.getActiveTools()).toContain("codemode");
+
+    // Read-only mode & /plan lock still remove and fail-closed block codemode
+    await h.runCommand(PERMISSION_COMMAND, "read-only");
+    expect(h.getActiveTools()).not.toContain("codemode");
+    expect(await h.emit("tool_call", { toolName: "codemode", input: { code: "return 1;" } })).toMatchObject({ block: true });
+
+    await h.runCommand(PERMISSION_COMMAND, "ask-risky");
+    expect(h.getActiveTools()).toContain("codemode");
+    h.pi.events.emit(PERMISSION_LOCK_EVENT, { owner: "plan", active: true, ctx: h.ctx });
+    expect(h.getActiveTools()).not.toContain("codemode");
+    h.pi.events.emit(PERMISSION_LOCK_EVENT, { owner: "plan", active: false, ctx: h.ctx });
+    expect(h.getActiveTools()).toContain("codemode");
+
+    // ask-risky: outer codemode using tools.* is not double-prompted (nested tool_call hooks guard inner calls),
+    // but models.generateImages bypasses tool_call hooks so it IS flagged risky.
+    expect(classifyRiskyToolCall("codemode", { code: "return await tools.read({ path: 'a.txt' });" }, [cwd], cwd).risky).toBe(false);
+    expect(classifyRiskyToolCall("codemode", { code: "return await models.generateImages({ prompt: 'cat' });" }, [cwd], cwd).risky).toBe(true);
+    expect(await h.emit("tool_call", { toolName: "codemode", input: { code: "await tools.read({ path: 'a.txt' })" } })).toBeUndefined();
+    expect(await h.emit("tool_call", { toolName: "codemode", input: { code: "await models.generateImages({ prompt: 'cat' })" } })).toMatchObject({ block: true });
+
+    // Explicit user defaultTools exclusion in global settings.json is respected
+    fs.writeFileSync(path.join(agentDir, "settings.json"), JSON.stringify({ defaultTools: ["read", "bash"] }), "utf8");
+    const hExcluded = createPermissionHarness([], { cwd, hasUI: false });
+    await hExcluded.emit("session_start", {});
+    expect(hExcluded.getActiveTools()).not.toContain("codemode");
+
+    // Project-level -codemode exclusion is respected only when project is trusted
+    fs.rmSync(path.join(agentDir, "settings.json"));
+    fs.writeFileSync(path.join(cwd, ".pi", "settings.json"), JSON.stringify({ defaultTools: ["-codemode"] }), "utf8");
+    vi.stubEnv("PI_STUDIO_PLAN_TRUST", "deny");
+    const hUntrusted = createPermissionHarness([], { cwd, hasUI: false });
+    await hUntrusted.emit("session_start", {});
+    expect(hUntrusted.getActiveTools()).toContain("codemode");
+
+    vi.stubEnv("PI_STUDIO_PLAN_TRUST", "approve");
+    const hTrusted = createPermissionHarness([], { cwd, hasUI: false });
+    await hTrusted.emit("session_start", {});
+    expect(hTrusted.getActiveTools()).not.toContain("codemode");
+  });
+
+  it("enforces Two-Tier Auto Mode: Tier-1 fast allow, hard-redline immunity, Tier-2 classify allow/deny, usage tracking, and fail-safe fallback", async () => {
+    const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-auto-mode-")));
+    cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    vi.stubEnv("PI_STUDIO_AUTHORIZED_ROOTS", JSON.stringify([tmp]));
+    vi.stubEnv("PI_STUDIO_OFFLINE", "0");
+
+    // Redaction check before sending args to any classifier
+    const redacted = sanitizeClassifierInput("write", {
+      path: "config.ts",
+      apiKey: "sk-12345678901234567890",
+      note: "Bearer secret_token_value_1234567890",
+      content: "x".repeat(500)
+    });
+    expect(redacted.apiKey).toBe("[REDACTED]");
+    expect(redacted.note).toContain("[REDACTED]");
+    expect(redacted.content).toBe("<500 chars omitted>");
+
+    const classifyMock = vi.fn();
+    const appendUsageMock = vi.fn();
+    const h = createPermissionHarness([], {
+      cwd: tmp,
+      hasUI: true,
+      selectImpl: async () => "拒绝执行"
+    });
+    (h.pi as any).appendUsage = appendUsageMock;
+    (h.ctx as any).modelRegistry = {
+      getAvailableOfType: vi.fn(async (type: string) =>
+        type === "classifier" ? [{ provider: "local-cls", id: "safety-v1" }] : []
+      ),
+      classify: classifyMock
+    };
+
+    await h.emit("session_start", {});
+    await h.runCommand(PERMISSION_COMMAND, "auto");
+    expect(JSON.parse(h.statuses.get(PERMISSION_STATUS_KEY)!)).toMatchObject({
+      baseMode: "auto",
+      effectiveReadOnly: false
+    });
+    await h.emit("before_agent_start", { prompt: "Clean ./dist before rebuilding" });
+
+    // Tier 1 safe: instant allow without calling classifier or select
+    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "git status" } })).toBeUndefined();
+    expect(classifyMock).not.toHaveBeenCalled();
+    expect(h.select).not.toHaveBeenCalled();
+
+    // Tier 1 hard redline: NEVER consults classifier, always requires human select!
+    expect(await h.emit("tool_call", { toolName: "write", input: { path: ".env", content: "A=1" } })).toMatchObject({ block: true });
+    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf ~" } })).toMatchObject({ block: true });
+    expect(classifyMock).not.toHaveBeenCalled();
+    expect(h.select).toHaveBeenCalledTimes(2);
+
+    // Tier 2 grey zone -> classifier returns allow (confidence 0.94) -> auto-allows + records usage + status!
+    classifyMock.mockResolvedValueOnce({
+      provider: "local-cls",
+      model: "safety-v1",
+      stopReason: "stop",
+      usage: { input: 50, output: 5, totalTokens: 55 },
+      answers: { safety: { type: "choice", choice: "allow", confidence: 0.94, probabilities: { allow: 0.94 } } }
+    });
+    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf ./dist" } })).toBeUndefined();
+    expect(classifyMock).toHaveBeenCalledTimes(1);
+    expect(appendUsageMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(h.statuses.get(AUTO_DECISION_STATUS_KEY)!)).toMatchObject({ decision: "allow", source: "classifier" });
+    expect(h.select).toHaveBeenCalledTimes(2);
+
+    // Tier 2 grey zone -> classifier returns deny (confidence 0.96) -> blocks immediately without select!
+    classifyMock.mockResolvedValueOnce({
+      provider: "local-cls",
+      model: "safety-v1",
+      stopReason: "stop",
+      answers: { safety: { type: "choice", choice: "deny", confidence: 0.96, probabilities: { deny: 0.96 } } }
+    });
+    expect(await h.emit("tool_call", { toolName: "custom_mcp_write", input: { target: "prod" } })).toMatchObject({ block: true });
+    expect(h.select).toHaveBeenCalledTimes(2);
+
+    // Tier 2 grey zone -> low confidence (0.62) -> fail-safe fallback to select!
+    classifyMock.mockResolvedValueOnce({
+      provider: "local-cls",
+      model: "safety-v1",
+      stopReason: "stop",
+      answers: { safety: { type: "choice", choice: "allow", confidence: 0.62, probabilities: { allow: 0.62 } } }
+    });
+    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "git push origin feat" } })).toMatchObject({ block: true });
+    expect(h.select).toHaveBeenCalledTimes(3);
+
+    // Offline -> skips classifier completely and falls back to select!
+    vi.stubEnv("PI_STUDIO_OFFLINE", "1");
+    expect(await h.emit("tool_call", { toolName: "bash", input: { command: "rm -rf ./dist" } })).toMatchObject({ block: true });
+    expect(classifyMock).toHaveBeenCalledTimes(3);
+    expect(h.select).toHaveBeenCalledTimes(4);
   });
 });

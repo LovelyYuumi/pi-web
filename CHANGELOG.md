@@ -4,7 +4,9 @@
 
 ## 未发布
 
-- **Windows 跨平台兼容性修复**。修复 Windows 下 Lifecycle Hooks 与受管后台进程（`bg_process`）通过 `cmd.exe` 启动含引号命令时参数被错误转义的问题；修复 Shell AST 解析器保留 Windows 盘符路径（`C:\...`）反斜杠以正确拦截越界重定向；修复 `LspManager` 与 `BgProcessManager` 停止子进程时等待进程句柄完全释放，避免目录清理触发 `EBUSY`。
+## [0.28.2] - 2026-12-23
+
+- **Windows 跨平台兼容性修复**。修复 Windows 下 Lifecycle Hooks 与受管后台进程（`bg_process`）通过 `cmd.exe` 启动含引号命令时参数被错误转义的问题；修复 Shell AST 解析器保留 Windows 盘符路径（`C:\...`）反斜杠以正确拦截越界重定向；修复 Hooks 超时强杀、`LspManager` 与 `BgProcessManager` 停止子进程时等待进程树与目录句柄完全释放，避免清理触发 `EBUSY`。
 
 ## [0.28.1] - 2026-12-23
 

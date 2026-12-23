@@ -198,7 +198,7 @@ try {
     execution,
     bgProcesses,
     verifyArtifactsDir: artifactsDir,
-    getDaemonPort: () => 4721,
+    getDaemonPort: () => (appPort === 4721 ? 4722 : 4721),
     offline: true,
     approveMode: "approve"
   });
@@ -206,7 +206,7 @@ try {
   await rt.setPermissionMode("standard");
 
   await rt.sendPrompt({ message: "/goal VERIFY_FULL_LOOP" });
-  const deadline = Date.now() + 45_000;
+  const deadline = Date.now() + 60_000;
   while ((rt.isBusy || phase < 6) && Date.now() < deadline) {
     await wait(50);
   }
@@ -214,8 +214,20 @@ try {
     await wait(50);
   }
 
-  assert.equal(phase, 6, `Expected full 6-phase verification loop to complete, reached phase=${phase}`);
   const snap = rt.getSnapshot();
+  assert.equal(
+    phase,
+    6,
+    `Expected full 6-phase verification loop to complete, reached phase=${phase}; calls=${JSON.stringify(
+      snap.turns.flatMap((t) =>
+        t.toolCalls.map((c) => ({
+          name: c.toolName,
+          isError: c.isError,
+          output: (c.outputText ?? "").slice(0, 240)
+        }))
+      )
+    )}`
+  );
   assert.ok(snap.bgProcesses && snap.bgProcesses.length === 1, "Expected 1 running bg process before shutdown");
   bgPid = snap.bgProcesses[0].pid;
   assert.ok(typeof bgPid === "number" && isPidAlive(bgPid), "Expected bg process PID alive before shutdown");

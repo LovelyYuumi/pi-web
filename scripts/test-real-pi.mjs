@@ -13,7 +13,7 @@ const temp = path.join(root, "tmp");
 
 try {
   await Promise.all([mkdir(home), mkdir(temp)]);
-  const keep = /^(path|systemroot|windir|comspec|pathext|programfiles(?:\(x86\))?|programw6432|systemdrive|lang|lc_ctype)$/i;
+  const keep = /^(path|systemroot|windir|comspec|pathext|programfiles(?:\(x86\))?|programw6432|systemdrive|lang|lc_ctype|playwright_browsers_path)$/i;
   const system = Object.fromEntries(Object.entries(process.env).filter(([name]) => keep.test(name)));
   const pathKey = Object.keys(system).find(name => name.toLowerCase() === "path") ?? "PATH";
   system[pathKey] = [path.dirname(process.execPath), system[pathKey]].filter(Boolean).join(path.delimiter);

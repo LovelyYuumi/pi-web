@@ -13,6 +13,8 @@ jobs:
   real-pi:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,5 +27,7 @@ jobs:
 
       - run: npm ci
       - run: npm run build:server
+      - name: Install lockfile Playwright Chromium
+        run: ./node_modules/.bin/playwright install --with-deps --no-shell chromium
       - name: Test the checksum-pinned official Pi against local fixtures
         run: node scripts/test-real-pi.mjs

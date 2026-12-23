@@ -88,7 +88,7 @@ async function launchIsolatedChromium(signal?: AbortSignal): Promise<Browser> {
         channel,
         headless: true,
         chromiumSandbox: true,
-        timeout: 10_000,
+        timeout: 20_000,
         args: [
           "--disable-background-networking",
           "--disable-sync",

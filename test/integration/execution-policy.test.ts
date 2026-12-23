@@ -118,13 +118,12 @@ it("routes a short task, charges its real usage once and locks a manual choice",
   rt.configureExecution({...rt.executionView()!,mode:"economy",allowPaid:true,pool:["fake-anthropic/fake-sonnet","fake-openai/fake-fast"]});
   const request={message:"short task",clientRequestId:"same"};
   await Promise.all([rt.sendPrompt(request),rt.sendPrompt(request)]);
-  await vi.waitFor(()=>expect(rt.executionView()?.last?.calls).toBe(1));
+  await vi.waitFor(()=>expect(rt.isBusy===false&&rt.executionView()?.last?.calls===1).toBe(true));
   expect(rt.getSnapshot().model?.id).toBe("fake-fast");
   expect(rt.getSnapshot().turns).toHaveLength(1);
   expect(rt.getSnapshot().turns[0].taskUsage?.output).toBe(20);
   expect(rt.executionView()?.spentUsd).toBeGreaterThan(0);
   expect(rt.executionView()?.reservedUsd).toBe(0);
-  await vi.waitFor(()=>expect(rt.isBusy).toBe(false));
   await rt.setModel("fake-anthropic","fake-sonnet",true);
   expect(rt.executionView()?.locked).toBe("fake-anthropic/fake-sonnet");
   await rt.sendPrompt({message:"second"});

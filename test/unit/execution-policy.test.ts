@@ -313,4 +313,16 @@ describe("cost-aware execution", () => {
     expect(activeBranch(tree,"missing")).toEqual([]);
     expect(activeBranch([{id:"a",parentId:"a"}],"a")).toEqual([]);
   });
+
+  it("defaults enableCodemode to true, persists toggles, and handles legacy settings files", () => {
+    const root = mkdtempSync(join(tmpdir(), "piw-exec-cm-"));
+    roots.push(root);
+    const policy = new ExecutionPolicy(root);
+    expect(policy.view().enableCodemode).toBe(true);
+    policy.update({ ...policy.view(), enableCodemode: false }, models, endpoints);
+    expect(policy.view().enableCodemode).toBe(false);
+    expect(new ExecutionPolicy(root).view().enableCodemode).toBe(false);
+    policy.update({ ...policy.view(), enableCodemode: true }, models, endpoints);
+    expect(new ExecutionPolicy(root).view().enableCodemode).toBe(true);
+  });
 });

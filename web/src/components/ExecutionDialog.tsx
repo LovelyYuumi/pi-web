@@ -115,6 +115,10 @@ export function ExecutionDialog({ initial, models, sessionKey, onClose }: {
             {(settings.reservedUsd > 0 || settings.unknown > 0) && <p>{uiText("在途预留 ${0} · 未知费用 {1} 次",settings.reservedUsd.toFixed(4),settings.unknown)}</p>}
           </>}
           <div class="exec-heading"><strong>{uiText("减少重复输入")}</strong><span>{uiText("下一次任务生效")}</span></div>
+          <label class="exec-row">{uiText("启用 Codemode 脚本编排")}
+            <input type="checkbox" checked={settings.enableCodemode ?? true} onChange={e => update({enableCodemode:e.currentTarget.checked})}/>
+          </label>
+          <p>{uiText("允许模型在 QuickJS 沙箱脚本中并发调用多个工具并本地过滤长输出；只读模式自动停用，内层工具调用均受权限护栏校验。")}</p>
           <label class="exec-row">{uiText("复用相同文件内容")}
             <input type="checkbox" checked={settings.reuseFileReads} onChange={e => update({reuseFileReads:e.currentTarget.checked})}/>
           </label>

@@ -26,6 +26,7 @@ import {
   parseGitPorcelainZ,
   readFileSnapshotSync,
   resolveCanonicalWithinRoots,
+  resolveToolPathArg,
   verifyPinnedRoot,
   type CapturedAcpFileChange,
   type CapturedFileSnapshot,
@@ -510,9 +511,15 @@ export class TurnFileStore {
     const hasRaw = typeof rawPath === "string" && rawPath.trim().length > 0;
     if (hasRaw) {
       if (rawPath.includes("\0")) return null;
-      const cleaned = cleanToolPathArg(rawPath);
+      const cleaned = resolveToolPathArg(rawPath, canonicalCwd, { preferLiteral: true });
       if (!cleaned) return null;
       rawCanonical = resolveCanonicalWithinRoots(resolve(canonicalCwd, cleaned), roots);
+      if (!rawCanonical) {
+        const legacy = cleanToolPathArg(rawPath);
+        if (legacy && legacy !== cleaned) {
+          rawCanonical = resolveCanonicalWithinRoots(resolve(canonicalCwd, legacy), roots);
+        }
+      }
       if (!rawCanonical) return null;
     }
 
@@ -1537,7 +1544,12 @@ export class TurnFileStore {
     this.turns.clear();
 
     const turnToolSets = turns.map(
-      (t) => new Set(t.toolCalls.map((c) => c.toolCallId).filter(Boolean))
+      (t) =>
+        new Set(
+          t.toolCalls
+            .flatMap((c) => [c.toolCallId, ...(c.nestedCalls?.map((n) => n.toolCallId) ?? [])])
+            .filter(Boolean)
+        )
     );
 
     const dropRecord = (rec: StoredTurnRecord) => {

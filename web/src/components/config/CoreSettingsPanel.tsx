@@ -87,7 +87,8 @@ function CoreSettingsForm({
 
   // Structured fields representing scoped target (global or project override)
   const [defaultTools, setDefaultTools] = useState<string[] | null>(null);
-  const [codemodeEnabled, setCodemodeEnabled] = useState<string>("");
+  const [codemodeMode, setCodemodeMode] = useState<string>("");
+  const [codemodeInlineBudget, setCodemodeInlineBudget] = useState<string>("");
   const [compactionEnabled, setCompactionEnabled] = useState<string>("");
   const [compactionReserve, setCompactionReserve] = useState("");
   const [compactionKeepRecent, setCompactionKeepRecent] = useState("");
@@ -118,7 +119,8 @@ function CoreSettingsForm({
       const imgs = asObj(src.images);
 
       setDefaultTools(Array.isArray(src.defaultTools) ? src.defaultTools.map(String) : null);
-      setCodemodeEnabled(typeof cm.enabled === "boolean" ? String(cm.enabled) : "");
+      setCodemodeMode(cm.mode === "on" || cm.mode === "only" ? cm.mode : "");
+      setCodemodeInlineBudget(typeof cm.inlineBudget === "number" ? String(cm.inlineBudget) : "");
       setCompactionEnabled(typeof comp.enabled === "boolean" ? String(comp.enabled) : "");
       setCompactionReserve(typeof comp.reserveTokens === "number" ? String(comp.reserveTokens) : "");
       setCompactionKeepRecent(typeof comp.keepRecentTokens === "number" ? String(comp.keepRecentTokens) : "");
@@ -181,7 +183,8 @@ function CoreSettingsForm({
     let count = 0;
     const origTools = Array.isArray(src.defaultTools) ? src.defaultTools.map(String) : null;
     if (JSON.stringify(defaultTools) !== JSON.stringify(origTools)) count++;
-    if ((typeof cm.enabled === "boolean" ? String(cm.enabled) : "") !== codemodeEnabled) count++;
+    if ((cm.mode === "on" || cm.mode === "only" ? cm.mode : "") !== codemodeMode) count++;
+    if ((typeof cm.inlineBudget === "number" ? String(cm.inlineBudget) : "") !== codemodeInlineBudget.trim()) count++;
     if ((typeof comp.enabled === "boolean" ? String(comp.enabled) : "") !== compactionEnabled) count++;
     if ((typeof comp.reserveTokens === "number" ? String(comp.reserveTokens) : "") !== compactionReserve.trim()) count++;
     if ((typeof comp.keepRecentTokens === "number" ? String(comp.keepRecentTokens) : "") !== compactionKeepRecent.trim()) count++;
@@ -205,7 +208,7 @@ function CoreSettingsForm({
     }
     return count;
   }, [
-    data, scope, defaultTools, codemodeEnabled, compactionEnabled, compactionReserve, compactionKeepRecent,
+    data, scope, defaultTools, codemodeMode, codemodeInlineBudget, compactionEnabled, compactionReserve, compactionKeepRecent,
     branchSummaryReserve, retryEnabled, retryMaxRetries, retryBaseDelayMs, retryMaxDelayMs, transport, httpProxy,
     streamingBehavior, steeringMode, followUpMode, bashTimeout, requestTimeoutMs, autoResizeImages, hideThinkingBlock,
     cacheWarming, sessionDir
@@ -216,7 +219,8 @@ function CoreSettingsForm({
       JSON.stringify([
         scope,
         defaultTools,
-        codemodeEnabled,
+        codemodeMode,
+        codemodeInlineBudget.trim(),
         compactionEnabled,
         compactionReserve.trim(),
         compactionKeepRecent.trim(),
@@ -238,7 +242,7 @@ function CoreSettingsForm({
         sessionDir.trim()
       ]),
     [
-      scope, defaultTools, codemodeEnabled, compactionEnabled, compactionReserve, compactionKeepRecent,
+      scope, defaultTools, codemodeMode, codemodeInlineBudget, compactionEnabled, compactionReserve, compactionKeepRecent,
       branchSummaryReserve, retryEnabled, retryMaxRetries, retryBaseDelayMs, retryMaxDelayMs, transport, httpProxy,
       streamingBehavior, steeringMode, followUpMode, bashTimeout, requestTimeoutMs, autoResizeImages, hideThinkingBlock,
       cacheWarming, sessionDir
@@ -351,7 +355,10 @@ function CoreSettingsForm({
       };
 
       if (defaultTools !== null && JSON.stringify(defaultTools) !== JSON.stringify(prevDoc.defaultTools)) patch.defaultTools = defaultTools;
-      setObjDiff("codemode", { enabled: boolOrNull(codemodeEnabled) });
+      setObjDiff("codemode", {
+        mode: strOrNull(codemodeMode),
+        inlineBudget: numOrNull(codemodeInlineBudget)
+      });
       setObjDiff("compaction", {
         enabled: boolOrNull(compactionEnabled),
         reserveTokens: numOrNull(compactionReserve),
@@ -484,15 +491,35 @@ function CoreSettingsForm({
           }
         />
         <SettingRow
-          label={uiText("Codemode 工具编排")}
-          keyName="codemode.enabled"
+          label={uiText("Codemode 工具模式")}
+          keyName="codemode.mode"
           badge={renderOriginBadge("codemode")}
           control={
-            <TriStateControl
-              value={codemodeEnabled}
-              defaultLabel={inheritOrDefault}
-              ariaLabel={uiText("Codemode 工具编排")}
-              onChange={setCodemodeEnabled}
+            <Select
+              id={`${fieldIdPrefix}-core-codemode-mode`}
+              label={uiText("Codemode 工具模式")}
+              value={codemodeMode}
+              options={[
+                { value: "", label: scope === "project" ? uiText("继承全局") : uiText("跟随 Pi 默认 (on)") },
+                { value: "on", label: uiText("on — 常规工具与脚本共存") },
+                { value: "only", label: uiText("only — 仅通过脚本调用工具") }
+              ]}
+              onChange={setCodemodeMode}
+            />
+          }
+        />
+        <SettingRow
+          label={uiText("Codemode 内联声明预算")}
+          keyName="codemode.inlineBudget"
+          badge={renderOriginBadge("codemode")}
+          control={
+            <input
+              type="number"
+              class="cfg-input is-narrow"
+              min={0}
+              placeholder="0"
+              value={codemodeInlineBudget}
+              onInput={(e) => setCodemodeInlineBudget(e.currentTarget.value)}
             />
           }
         />

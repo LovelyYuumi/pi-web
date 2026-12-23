@@ -10,6 +10,7 @@ export interface ExecutionSettings {
   localTitles: boolean;
   foldToolLogs: boolean;
   reuseFileReads: boolean;
+  enableCodemode: boolean;
 }
 
 export interface ExecutionView extends ExecutionSettings {
@@ -65,7 +66,7 @@ export interface TaskUsage {
 }
 
 export const DEFAULT_EXECUTION: ExecutionSettings = {
-  mode: "balanced", pool: [], allowPaid: false, taskUsd: null, dailyUsd: null, localTitles: true, foldToolLogs: true, reuseFileReads: true
+  mode: "balanced", pool: [], allowPaid: false, taskUsd: null, dailyUsd: null, localTitles: true, foldToolLogs: true, reuseFileReads: true, enableCodemode: true
 };
 
 export function hasPrice(cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }) {

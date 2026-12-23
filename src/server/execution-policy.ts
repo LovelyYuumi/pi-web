@@ -44,13 +44,14 @@ function cleanSettings(raw: ExecutionSettings) {
       raw.pool.some(v => typeof v !== "string" || !v.includes("/") || v.length > 512)
       || (raw.reuseFileReads !== undefined && typeof raw.reuseFileReads !== "boolean")
       || (raw.foldToolLogs !== undefined && typeof raw.foldToolLogs !== "boolean")
+      || (raw.enableCodemode !== undefined && typeof raw.enableCodemode !== "boolean")
       || typeof raw.allowPaid !== "boolean" || typeof raw.localTitles !== "boolean") {
     throw new Error("执行策略无效。");
   }
   return {
     mode: raw.mode, pool: [...new Set(raw.pool)], taskUsd: limit(raw.taskUsd), dailyUsd: limit(raw.dailyUsd),
     allowPaid: raw.allowPaid, localTitles: raw.localTitles, foldToolLogs: raw.foldToolLogs ?? true,
-    reuseFileReads: raw.reuseFileReads ?? true
+    reuseFileReads: raw.reuseFileReads ?? true, enableCodemode: raw.enableCodemode ?? true
   };
 }
 

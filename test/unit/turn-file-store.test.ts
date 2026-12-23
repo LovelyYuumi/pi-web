@@ -935,4 +935,69 @@ describe("turn-file-tracker extension & TurnFileStore", () => {
     expect(diffA?.diff).toContain("+export const v = 1;");
     expect(diffA?.diff).not.toContain("+export const v = 2;");
   });
+
+  it("tracks and reverts Pi 1.11+ literal @scoped and Unicode-space paths cleanly", async () => {
+    const repo = makeTmpDir("pi-tfs-literal-");
+    const snapDir = makeTmpDir("pi-tfs-literal-snap-");
+    const typesDir = path.join(repo, "@types");
+    fs.mkdirSync(typesDir, { recursive: true });
+    const scopedFile = path.join(typesDir, "global.d.ts");
+    const unicodeFile = path.join(repo, "会議\u3000メモ.md");
+    fs.writeFileSync(scopedFile, "declare const a: string;\n", "utf8");
+    fs.writeFileSync(unicodeFile, "before\n", "utf8");
+
+    vi.stubEnv("PI_STUDIO_LITERAL_TOOL_PATHS", "1");
+    cleanups.push(() => vi.unstubAllEnvs());
+
+    const store = new TurnFileStore({ cwd: repo, getProject: () => makeProject(repo) });
+    expect(captureToolPreSnapshot({
+      snapDir,
+      toolCallId: "lit-1",
+      toolName: "edit",
+      rawPath: "@types/global.d.ts",
+      cwd: repo,
+      authorizedRoots: [repo],
+      runEpoch: 1
+    }).recorded).toBe(true);
+    expect(captureToolPreSnapshot({
+      snapDir,
+      toolCallId: "lit-2",
+      toolName: "write",
+      rawPath: "会議\u3000メモ.md",
+      cwd: repo,
+      authorizedRoots: [repo],
+      runEpoch: 1
+    }).recorded).toBe(true);
+
+    fs.writeFileSync(scopedFile, "declare const a: number;\n", "utf8");
+    fs.writeFileSync(unicodeFile, "after\n", "utf8");
+
+    store.recordToolMutation({
+      turnId: "turn-lit",
+      startedAt: 1000,
+      snapDir,
+      runEpoch: 1,
+      toolCallId: "lit-1",
+      toolName: "edit",
+      filePath: "@types/global.d.ts"
+    });
+    const summaries = store.recordToolMutation({
+      turnId: "turn-lit",
+      startedAt: 1000,
+      snapDir,
+      runEpoch: 1,
+      toolCallId: "lit-2",
+      toolName: "write",
+      filePath: "会議\u3000メモ.md"
+    });
+    expect(summaries?.map((s) => s.path).sort()).toEqual(["@types/global.d.ts", "会議\u3000メモ.md"]);
+    const diff = await store.getTurnFileDiff("turn-lit", "@types/global.d.ts");
+    expect(diff?.diff).toContain("-declare const a: string;");
+    expect(diff?.diff).toContain("+declare const a: number;");
+
+    const rev = store.revertTurnFiles("turn-lit");
+    expect(rev.revertedPaths.sort()).toEqual(["@types/global.d.ts", "会議\u3000メモ.md"]);
+    expect(fs.readFileSync(scopedFile, "utf8")).toBe("declare const a: string;\n");
+    expect(fs.readFileSync(unicodeFile, "utf8")).toBe("before\n");
+  });
 });

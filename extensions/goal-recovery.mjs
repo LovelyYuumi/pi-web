@@ -39,9 +39,23 @@ export function interruptedWork(entries, start, reviewCalls, affectsFiles) {
     if (!message) continue;
     if (message.role === "assistant" && Array.isArray(message.content)) {
       for (const block of message.content) {
-        if (block.type !== "toolCall" || !affectsFiles(block.name)) continue;
+        if (block.type !== "toolCall" || (!affectsFiles(block.name) && block.name !== "codemode")) continue;
         if (typeof block.id === "string") pending.add(block.id);
         else uncertain = true;
+      }
+    } else if (message.role === "toolResult" && message.toolName === "codemode") {
+      pending.delete(message.toolCallId);
+      const nested = message.nestedCalls;
+      if (nested && typeof nested === "object") {
+        if (nested.complete !== true || !Array.isArray(nested.calls)) partial = true;
+        if (Array.isArray(nested.calls)) {
+          for (const call of nested.calls) {
+            if (!call || typeof call !== "object" || !affectsFiles(call.name)) continue;
+            if (!trackEdit(reviewCalls, { toolName: call.name, toolCallId: call.id, isError: call.status !== "ok" })) {
+              partial = true;
+            }
+          }
+        }
       }
     } else if (message.role === "toolResult" && affectsFiles(message.toolName)) {
       pending.delete(message.toolCallId);

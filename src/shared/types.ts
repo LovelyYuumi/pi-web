@@ -1489,6 +1489,27 @@ export interface PlatformCapabilities {
   };
 }
 
+export type StudioUpdatePhase =
+  | "preparing"
+  | "downloading"
+  | "installing"
+  | "setup"
+  | "restarting"
+  | "completed"
+  | "failed";
+
+export interface StudioUpdateProgress {
+  active: boolean;
+  phase: StudioUpdatePhase;
+  /** Monotonic completion percentage in [0, 100]. */
+  percent: number;
+  version: string;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  startedAt: number;
+  updatedAt: number;
+}
+
 export interface StudioUpdateStatus {
   currentVersion: string;
   state: "offline" | "current" | "available" | "unavailable";
@@ -1497,6 +1518,7 @@ export interface StudioUpdateStatus {
   releaseUrl: string;
   canInstall: boolean;
   canRestart: boolean;
+  progress?: StudioUpdateProgress;
 }
 
 export interface DaemonStatusPayload {

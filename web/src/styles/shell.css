@@ -1193,9 +1193,30 @@ button.mc-row:hover {
   color: var(--accent);
   font-weight: var(--weight-medium);
 }
+.sidebar-version.is-updating {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--accent-line);
+  background: color-mix(in oklab, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+.sidebar-version.is-updating::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-end: 0;
+  block-size: 2px;
+  inline-size: var(--update-progress, 0%);
+  background: var(--accent);
+  transition: inline-size 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sidebar-version-progress-text {
+  font-variant-numeric: tabular-nums;
+}
 
 dialog.studio-update {
-  inline-size: min(26rem, calc(100% - var(--space-6)));
+  inline-size: min(26.5rem, calc(100% - var(--space-6)));
   overflow: auto;
   color: var(--ink);
 }
@@ -1242,6 +1263,159 @@ dialog.studio-update {
 }
 .studio-update-status { min-block-size: 3em; }
 .studio-update-error { color: var(--danger); }
+
+.studio-update-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 var(--space-4);
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in oklab, var(--accent) 24%, var(--line));
+  background: color-mix(in oklab, var(--accent) 6%, var(--surface));
+}
+.studio-update-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+.studio-update-progress-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+  min-inline-size: 0;
+}
+.studio-update-pulse {
+  inline-size: 7px;
+  block-size: 7px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent);
+  animation: studio-update-pulse 1.5s ease-in-out infinite;
+}
+.studio-update-pulse.is-done {
+  background: var(--ok, #10b981);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok, #10b981) 22%, transparent);
+  animation: none;
+}
+.studio-update-progress-metrics {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.studio-update-progress-bytes {
+  color: var(--ink-2);
+  font-size: 11px;
+}
+.studio-update-progress-pct {
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.studio-update-progress-track {
+  position: relative;
+  inline-size: 100%;
+  block-size: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in oklab, var(--accent) 14%, var(--canvas));
+}
+.studio-update-progress-fill {
+  position: relative;
+  block-size: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 72%, #ffffff));
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+.studio-update-progress-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.38) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: studio-update-shimmer 1.6s ease-in-out infinite;
+}
+.studio-update-progress-fill.is-done {
+  background: var(--ok, #10b981);
+}
+.studio-update-progress-fill.is-done::after {
+  animation: none;
+  display: none;
+}
+.studio-update-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-update-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--ink-3, var(--ink-2));
+  opacity: 0.65;
+  transition: color 180ms ease, opacity 180ms ease;
+}
+.studio-update-step.is-active {
+  color: var(--accent);
+  font-weight: var(--weight-medium);
+  opacity: 1;
+}
+.studio-update-step.is-done {
+  color: var(--ink);
+  opacity: 0.92;
+}
+.studio-update-step-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 14px;
+  block-size: 14px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--canvas);
+}
+.studio-update-step.is-active .studio-update-step-dot {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 18%, var(--canvas));
+}
+.studio-update-step.is-done .studio-update-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #ffffff);
+}
+@keyframes studio-update-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes studio-update-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.65; transform: scale(0.88); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio-update-pulse,
+  .studio-update-progress-fill::after {
+    animation: none;
+  }
+}
+
 .studio-update-actions { flex-wrap: wrap; }
 .studio-update-actions .ui-btn { margin-inline-start: auto; }
 .studio-release-link {

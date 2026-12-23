@@ -88,7 +88,15 @@ describe("Stale build detection, service restart lifecycle, image dedup, and liv
     const offlineCheck = await fetch(`${endpoint}?refresh=1`, { headers });
     expect(await offlineCheck.json()).toMatchObject({ state: "unavailable" });
     const request = apply(version);
-    await vi.waitFor(() => expect(install).toHaveBeenCalledWith(asset));
+    await vi.waitFor(() => expect(install).toHaveBeenCalledWith(asset, expect.any(Function)));
+    const progressCb = install.mock.calls[0]?.[1] as ((p: { phase: string; percent: number; downloadedBytes?: number; totalBytes?: number }) => void) | undefined;
+    progressCb?.({ phase: "downloading", percent: 42, downloadedBytes: 1_800_000, totalBytes: 4_000_000 });
+    const progressRes = await fetch(endpoint, { headers });
+    expect(await progressRes.json()).toMatchObject({
+      state: "available",
+      latestVersion: version,
+      progress: { active: true, phase: "downloading", percent: 42, downloadedBytes: 1_800_000, totalBytes: 4_000_000 }
+    });
     expect(check).toHaveBeenCalledTimes(2);
     expect((await apply(version)).status).toBe(409);
     expect((await fetch(`${server.url}/api/service/restart`, {

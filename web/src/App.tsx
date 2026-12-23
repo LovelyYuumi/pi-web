@@ -55,7 +55,7 @@ import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 import { ShortcutsModal } from "./components/ShortcutsModal";
-import { SessionTreeDrawer } from "./components/tree/SessionTreeDrawer";
+// SessionTreeDrawer is lazy-loaded on first open to keep the main entry bundle lean.
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
 import { HandoffModal } from "./components/HandoffModal";
 import { SideQuestionDrawer } from "./components/SideQuestionDrawer";
@@ -609,6 +609,15 @@ export function App() {
   const [automationsRefreshSeq, setAutomationsRefreshSeq] = useState(0);
   const [activeAutomationRuns, setActiveAutomationRuns] = useState(0);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
+  const [treeDrawerModule, setTreeDrawerModule] = useState<typeof import("./components/tree/SessionTreeDrawer") | null>(null);
+  useEffect(() => {
+    if (!treeDrawerOpen || treeDrawerModule) return;
+    let active = true;
+    void import("./components/tree/SessionTreeDrawer").then((mod) => {
+      if (active) setTreeDrawerModule(mod);
+    });
+    return () => { active = false; };
+  }, [treeDrawerOpen, treeDrawerModule]);
   const [handoffModal, setHandoffModal] = useState<{ open: boolean; goal: string; autoGenerate: boolean }>({
     open: false,
     goal: "",
@@ -2587,7 +2596,7 @@ export function App() {
     }
   };
 
-  const reconnectAfterRestart = async (handoffCode: string, toastText: string) => {
+  const reconnectAfterRestart = async (handoffCode: string, toastText: string, onReady?: () => void) => {
     if (!document.querySelector("dialog[open]")) pushToast(toastText, "info");
 
     const deadline = Date.now() + 35_000;
@@ -2595,6 +2604,7 @@ export function App() {
       try {
         const auth = await exchangeAuthCode(handoffCode, AbortSignal.timeout(2500));
         if (auth.authenticated) {
+          onReady?.();
           // Reload the existing URL so the restarted service restores the current chat.
           window.location.reload();
           return;
@@ -2608,7 +2618,11 @@ export function App() {
     throw new Error(uiText("本地后台服务暂未重新连接，请稍候再试。"));
   };
 
-  const handleInstallStudioUpdate = async (version: string, installed: boolean) => {
+  const handleInstallStudioUpdate = async (
+    version: string,
+    installed: boolean,
+    onStageChange?: (stage: "restarting" | "completed") => void
+  ) => {
     if (restartingRef.current) throw new Error(uiText("本地后台正在处理另一次重启，请稍候。"));
     // Register the planned restart before sending the request, since the stop event
     // can reach the socket before the browser has handled the install response.
@@ -2616,11 +2630,17 @@ export function App() {
     let reloading = false;
     try {
       const projectId = currentProjectId || undefined;
+      if (installed) onStageChange?.("restarting");
       const result = installed
         ? await restartService(false, projectId)
         : await installStudioUpdate(version, projectId);
       if (!result.handoffCode) return false;
-      await reconnectAfterRestart(result.handoffCode, uiText("正在重启本地后台服务，请稍候…"));
+      onStageChange?.("restarting");
+      await reconnectAfterRestart(
+        result.handoffCode,
+        uiText("正在重启本地后台服务，请稍候…"),
+        () => onStageChange?.("completed")
+      );
       reloading = true;
       return true;
     } finally {
@@ -4854,32 +4874,34 @@ export function App() {
         }}
       />
       ) : null}
-      <SessionTreeDrawer
-        open={treeDrawerOpen}
-        sessionKey={snapshot.sessionKey}
-        sessionBusy={
-          snapshot.isStreaming ||
-          snapshot.isCompacting ||
-          snapshot.queue.followUp.length > 0 ||
-          Boolean(snapshot.tuiTerminalId)
-        }
-        onClose={() => setTreeDrawerOpen(false)}
-        onNavigated={(res) => {
-          showSession(res.snapshot);
-          if (!res.cancelled && res.editorText) {
-            setExternalDraft({
-              sessionKey: res.snapshot.sessionKey,
-              text: res.editorText,
-              seq: ++draftSeqRef.current
-            });
+      {treeDrawerModule ? (
+        <treeDrawerModule.SessionTreeDrawer
+          open={treeDrawerOpen}
+          sessionKey={snapshot.sessionKey}
+          sessionBusy={
+            snapshot.isStreaming ||
+            snapshot.isCompacting ||
+            snapshot.queue.followUp.length > 0 ||
+            Boolean(snapshot.tuiTerminalId)
           }
-          if (!res.cancelled) {
-            pushToast(uiText("已切换到目标分支节点。"), "info");
-          }
-        }}
-        onForkFromEntry={handleForkTurn}
-        onError={(message) => pushToast(message, "error")}
-      />
+          onClose={() => setTreeDrawerOpen(false)}
+          onNavigated={(res) => {
+            showSession(res.snapshot);
+            if (!res.cancelled && res.editorText) {
+              setExternalDraft({
+                sessionKey: res.snapshot.sessionKey,
+                text: res.editorText,
+                seq: ++draftSeqRef.current
+              });
+            }
+            if (!res.cancelled) {
+              pushToast(uiText("已切换到目标分支节点。"), "info");
+            }
+          }}
+          onForkFromEntry={handleForkTurn}
+          onError={(message) => pushToast(message, "error")}
+        />
+      ) : null}
       <HandoffModal
         open={handoffModal.open}
         sessionKey={snapshot.sessionKey}

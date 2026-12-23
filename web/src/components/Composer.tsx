@@ -20,6 +20,7 @@ import type {
   SafeCommandInfo,
   SafeModelInfo,
   SafeSessionStats,
+  SessionOsSandboxState,
   SessionPermissionMode,
   SessionPermissionState,
   SessionQueueState,
@@ -129,6 +130,7 @@ interface ComposerProps {
   thinkingLevel: ThinkingLevel;
   availableThinkingLevels: ThinkingLevel[];
   permissionState?: SessionPermissionState;
+  osSandbox?: SessionOsSandboxState;
   acpSessionAutoApprove?: readonly string[];
   acpApprovalBusy?: boolean;
   acpApprovalConnected?: boolean;
@@ -160,6 +162,8 @@ interface ComposerProps {
   onChangeThinking: (level: ThinkingLevel) => void;
   onChangePermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
   onOpenPermissionSettings?: () => void;
+  onChangeOsSandbox?: (override: "on" | "off" | "default") => void;
+  onOpenSandboxSettings?: () => void;
   onSetDefaultPermissionMode?: (mode: SessionPermissionMode) => Promise<void> | void;
   onChangeAcpApproval?: (provider: string, autoApprove: boolean) => Promise<void> | void;
   onChangeContextWindow: (provider: string, modelId: string, contextWindow: number | null) => void;
@@ -316,6 +320,7 @@ function SessionComposer({
   thinkingLevel,
   availableThinkingLevels,
   permissionState,
+  osSandbox,
   acpSessionAutoApprove,
   acpApprovalBusy = false,
   acpApprovalConnected = false,
@@ -341,6 +346,8 @@ function SessionComposer({
   onChangePermissionMode,
   onSetDefaultPermissionMode,
   onOpenPermissionSettings,
+  onChangeOsSandbox,
+  onOpenSandboxSettings,
   onChangeAcpApproval,
   onChangeContextWindow,
   onCompact,
@@ -1853,6 +1860,9 @@ function SessionComposer({
                     >
                       <ShieldIcon size={13} />
                       <span>{permLabel}</span>
+                      {osSandbox?.active ? (
+                        <span class="perm-sandbox-pill" title={osSandbox.engineLabel}>{uiText("沙箱")}</span>
+                      ) : null}
                       {permLocks.length > 0 || (permissionState?.sessionRuleCount ?? 0) > 0 ? (
                         <span class="perm-lock-dot" aria-hidden="true" />
                       ) : null}
@@ -1962,6 +1972,53 @@ function SessionComposer({
                             >
                               {uiText("清空规则")}
                             </button>
+                          </div>
+                        ) : null}
+
+                        {osSandbox ? (
+                          <div class="perm-popover-sandbox-row">
+                            <div class="perm-sandbox-info">
+                              <span class="perm-sandbox-title">
+                                <span>{uiText("OS 级真沙箱")}</span>
+                                <span class={`perm-sandbox-status ${osSandbox.active ? "is-on" : ""}`}>
+                                  {!osSandbox.supported
+                                    ? uiText("仅 AST")
+                                    : osSandbox.active
+                                      ? uiText("已隔离")
+                                      : uiText("未启用")}
+                                </span>
+                              </span>
+                              <span class="perm-sandbox-sub">
+                                {osSandbox.engineLabel}
+                                {osSandbox.sessionAllowedDomains.length > 0
+                                  ? ` · ${uiText("本会话放行 {0} 个域名", osSandbox.sessionAllowedDomains.length)}`
+                                  : ""}
+                              </span>
+                            </div>
+                            <div class="perm-sandbox-actions">
+                              {osSandbox.supported && onChangeOsSandbox ? (
+                                <button
+                                  type="button"
+                                  class="btn-ghost-sm"
+                                  disabled={permDisabled}
+                                  onClick={() => onChangeOsSandbox(osSandbox.active ? "off" : "on")}
+                                >
+                                  {osSandbox.active ? uiText("本会话关闭") : uiText("本会话开启")}
+                                </button>
+                              ) : null}
+                              {onOpenSandboxSettings ? (
+                                <button
+                                  type="button"
+                                  class="perm-popover-default-btn"
+                                  onClick={() => {
+                                    setOpenPermMenuKey(undefined);
+                                    onOpenSandboxSettings();
+                                  }}
+                                >
+                                  {uiText("配置")}
+                                </button>
+                              ) : null}
+                            </div>
                           </div>
                         ) : null}
 

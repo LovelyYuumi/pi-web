@@ -2691,3 +2691,174 @@ dialog.cfg-import-dialog::backdrop {
   font-size: 11.5px;
   color: var(--text-muted);
 }
+
+/* ---------- OS-Level Kernel Sandbox Panel (M6) ---------- */
+.sandbox-engine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  margin-bottom: 12px;
+}
+
+.sandbox-engine-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sandbox-engine-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.sandbox-engine-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.sandbox-install-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.sandbox-install-hint code {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.sandbox-net-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 780px) {
+  .sandbox-net-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sandbox-net-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.sandbox-net-option strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.sandbox-net-option span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.sandbox-net-option:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+
+.sandbox-net-option.is-active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, var(--surface));
+}
+
+.sandbox-list-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sandbox-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sandbox-list-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sandbox-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sandbox-add-row .ui-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sandbox-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sandbox-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+
+.sandbox-chip-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px;
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  border-radius: 999px;
+}
+
+.sandbox-chip-del:hover {
+  color: var(--danger);
+}
+
+.sandbox-project-note,
+.sandbox-empty-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}

@@ -16,6 +16,7 @@ import { ConfigNav } from "./ConfigNav";
 import { ContextFilesPanel } from "./ContextFilesPanel";
 import { CoreSettingsPanel } from "./CoreSettingsPanel";
 import { HooksPanel } from "./HooksPanel";
+import { SandboxPanel } from "./SandboxPanel";
 import { ComputerControlsPanel } from "./ComputerControlsPanel";
 import { McpPanel } from "./McpPanel";
 import { MemoryPanel } from "./MemoryPanel";
@@ -83,6 +84,7 @@ const WIDE_PANELS = new Set<ConfigPanelId>([
   "usage",
   "core",
   "hooks",
+  "sandbox",
   "trust",
   "context",
   "packages",
@@ -462,6 +464,15 @@ export function ConfigWorkspace({
                 project={activeProject}
                 onNotify={notifyInSettings}
                 onOpenTrust={() => onSelectPanel("trust")}
+              />
+            ) : null}
+
+            {activePanel === "sandbox" ? (
+              <SandboxPanel
+                active
+                project={activeProject}
+                configRevision={configRevision}
+                onNotify={notifyInSettings}
               />
             ) : null}
 

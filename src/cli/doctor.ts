@@ -12,6 +12,7 @@ import { getPtyCapability } from "../platform/pty.js";
 import { computeServerBuildId } from "../server/build-fingerprint.js";
 import { loadPersistedProjects } from "../server/projects-store.js";
 import { probeAllLanguageServers, readLspSettings } from "../server/lsp-registry.js";
+import { probeOsSandboxEngine, readOsSandboxSettings } from "../server/os-sandbox.js";
 import { getProjectsStorePath, readControlToken, readDaemonInfo, resolveStateDir } from "../server/state-files.js";
 import { c, renderBanner, renderCard } from "./format.js";
 
@@ -354,6 +355,19 @@ export async function runDoctorChecks(opts: {
             .join("；")}`
         }
       : {})
+  });
+
+  // 6c. OS-Level Kernel Sandbox
+  const sbProbe = probeOsSandboxEngine();
+  const sbSettings = readOsSandboxSettings(agentDir);
+  checks.push({
+    id: "os-sandbox",
+    label: "OS 级真沙箱",
+    status: sbProbe.available ? "ok" : "warn",
+    summary: sbProbe.available
+      ? `${sbProbe.engineLabel}（${sbSettings.enabled ? `已默认开启，网络策略：${sbSettings.networkMode}` : "当前已在设置中关闭"}）`
+      : sbProbe.detail,
+    ...(sbProbe.installHint ? { fixHint: `安装 Bubblewrap 以启用内核级沙箱：${sbProbe.installHint}` } : {})
   });
 
   // 7. Registered projects path health

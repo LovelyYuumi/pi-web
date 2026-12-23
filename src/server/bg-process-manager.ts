@@ -6,7 +6,8 @@ import net from "node:net";
 import { resolve } from "node:path";
 import { isPathInsideDir } from "../platform/paths.js";
 import { killPidTree } from "../platform/process.js";
-import type { BgProcessInfo, BgProcessLogsResult, BgProcessStatus } from "../shared/types.js";
+import type { BgProcessInfo, BgProcessLogsResult, BgProcessStatus, SessionPermissionMode } from "../shared/types.js";
+import type { OsSandboxManager } from "./os-sandbox.js";
 
 const DEFAULT_MAX_PER_SESSION = 4;
 const RING_BUFFER_MAX_BYTES = 256 * 1024;
@@ -64,6 +65,9 @@ interface InternalBgProcess {
   readyPattern?: string;
   timeoutSec: number;
   authorizedRoots: string[];
+  permissionMode?: SessionPermissionMode;
+  projectTrusted?: boolean;
+  sandboxProfileId?: string;
   child: ChildProcess | null;
   logChunks: Buffer[];
   logTotalBytes: number;
@@ -162,11 +166,13 @@ function resolveConfinedCwd(
 export class BgProcessManager {
   private readonly records = new Map<string, InternalBgProcess>();
   private readonly maxPerSession: number;
+  private readonly osSandbox?: OsSandboxManager;
   private readonly listeners = new Set<(sessionKey: string, processes: BgProcessInfo[]) => void>();
   private disposed = false;
 
-  constructor(options?: { maxPerSession?: number }) {
+  constructor(options?: { maxPerSession?: number; osSandbox?: OsSandboxManager }) {
     this.maxPerSession = Math.max(1, options?.maxPerSession ?? DEFAULT_MAX_PER_SESSION);
+    this.osSandbox = options?.osSandbox;
   }
 
   onChange(listener: (sessionKey: string, processes: BgProcessInfo[]) => void): () => void {
@@ -242,22 +248,52 @@ export class BgProcessManager {
     return Buffer.concat(rec.logChunks).toString("utf8");
   }
 
-  private spawnShell(command: string, cwd: string): ChildProcess {
-    if (process.platform === "win32") {
-      return spawn(command, {
-        cwd,
-        shell: process.env.COMSPEC || "cmd.exe",
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true
+  private async spawnShell(params: {
+    sessionKey: string;
+    command: string;
+    cwd: string;
+    authorizedRoots: readonly string[];
+    permissionMode?: SessionPermissionMode;
+    projectTrusted?: boolean;
+  }): Promise<{ child: ChildProcess; sandboxProfileId?: string }> {
+    if (this.osSandbox && process.platform !== "win32") {
+      const prepared = await this.osSandbox.prepareCommand({
+        sessionKey: params.sessionKey,
+        command: params.command,
+        cwd: params.cwd,
+        authorizedRoots: params.authorizedRoots,
+        permissionMode: params.permissionMode,
+        projectTrusted: params.projectTrusted
       });
+      if (prepared.sandboxed) {
+        const child = spawn(prepared.spawnFile, prepared.spawnArgs, {
+          cwd: params.cwd,
+          env: { ...process.env, ...prepared.envPatch },
+          stdio: ["ignore", "pipe", "pipe"],
+          detached: true
+        });
+        return { child, sandboxProfileId: prepared.profileId };
+      }
+    }
+    if (process.platform === "win32") {
+      return {
+        child: spawn(params.command, {
+          cwd: params.cwd,
+          shell: process.env.COMSPEC || "cmd.exe",
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true
+        })
+      };
     }
     const shell = existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
     const flag = shell.endsWith("bash") ? "-lc" : "-c";
-    return spawn(shell, [flag, command], {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: true
-    });
+    return {
+      child: spawn(shell, [flag, params.command], {
+        cwd: params.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true
+      })
+    };
   }
 
   async startProcess(opts: {
@@ -265,6 +301,8 @@ export class BgProcessManager {
     cwd: string;
     authorizedRoots: readonly string[];
     command: string;
+    permissionMode?: SessionPermissionMode;
+    projectTrusted?: boolean;
     label?: string;
     readyPort?: number;
     readyUrl?: string;
@@ -319,7 +357,14 @@ export class BgProcessManager {
     const processId = `bg-${crypto.randomBytes(4).toString("hex")}`;
     const label = (opts.label?.trim() || deriveDefaultLabel(command)).slice(0, 80);
 
-    const child = this.spawnShell(command, confinedCwd);
+    const { child, sandboxProfileId } = await this.spawnShell({
+      sessionKey: opts.sessionKey,
+      command,
+      cwd: confinedCwd,
+      authorizedRoots: opts.authorizedRoots,
+      permissionMode: opts.permissionMode,
+      projectTrusted: opts.projectTrusted
+    });
     const info: BgProcessInfo = {
       processId,
       sessionKey: opts.sessionKey,
@@ -339,6 +384,9 @@ export class BgProcessManager {
       readyPattern,
       timeoutSec,
       authorizedRoots: [...opts.authorizedRoots],
+      permissionMode: opts.permissionMode,
+      projectTrusted: opts.projectTrusted,
+      sandboxProfileId,
       child,
       logChunks: [],
       logTotalBytes: 0,
@@ -352,6 +400,10 @@ export class BgProcessManager {
     child.stderr?.on("data", (chunk: Buffer) => this.appendLog(rec, chunk));
 
     child.once("error", (err) => {
+      if (rec.sandboxProfileId) {
+        this.osSandbox?.finishCommand(rec.sandboxProfileId);
+        rec.sandboxProfileId = undefined;
+      }
       if (rec.info.status === "stopped") return;
       rec.info.status = "failed";
       rec.info.errorMessage = err.message;
@@ -366,6 +418,10 @@ export class BgProcessManager {
       rec.info.signal = signal;
       rec.info.endedAt = Date.now();
       rec.child = null;
+      if (rec.sandboxProfileId) {
+        this.osSandbox?.finishCommand(rec.sandboxProfileId);
+        rec.sandboxProfileId = undefined;
+      }
       if (rec.info.status !== "stopped") {
         rec.info.status = code === 0 ? "exited" : "failed";
         if (code !== 0 && !rec.info.errorMessage) {
@@ -513,6 +569,10 @@ export class BgProcessManager {
       if (waitClosed) await waitClosed;
     }
     rec.child = null;
+    if (rec.sandboxProfileId) {
+      this.osSandbox?.finishCommand(rec.sandboxProfileId);
+      rec.sandboxProfileId = undefined;
+    }
     for (const notify of rec.waiters) notify();
     this.emitSession(sessionKey);
     return { ...rec.info };
@@ -531,7 +591,9 @@ export class BgProcessManager {
       readyUrl: rec.info.readyUrl,
       readyPattern: rec.readyPattern,
       timeoutSec: rec.timeoutSec,
-      authorizedRoots: rec.authorizedRoots
+      authorizedRoots: rec.authorizedRoots,
+      permissionMode: rec.permissionMode,
+      projectTrusted: rec.projectTrusted
     };
     await this.stopProcess(sessionKey, processId);
     this.records.delete(processId);
@@ -575,7 +637,13 @@ export class BgProcessManager {
 
   async handleBridgeRequest(
     req: BgProcessBridgeRequest,
-    context: { sessionKey: string; cwd: string; authorizedRoots: readonly string[] }
+    context: {
+      sessionKey: string;
+      cwd: string;
+      authorizedRoots: readonly string[];
+      permissionMode?: SessionPermissionMode;
+      projectTrusted?: boolean;
+    }
   ): Promise<BgProcessBridgeResponse> {
     try {
       if (req.action === "list") {
@@ -599,6 +667,8 @@ export class BgProcessManager {
           cwd,
           authorizedRoots: context.authorizedRoots,
           command: req.command,
+          permissionMode: context.permissionMode,
+          projectTrusted: context.projectTrusted,
           label: req.label,
           readyPort: req.readyPort,
           readyUrl: req.readyUrl,

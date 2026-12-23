@@ -1,6 +1,7 @@
 import { ApiError, apiFetch } from "./api";
 import type {
   AgentsOverviewPayload,
+  CodebaseIntelOverviewPayload,
   ConfigScope,
   ContextFileContent,
   ContextFilesPayload,
@@ -11,6 +12,8 @@ import type {
   KeybindingsPayload,
   LspCustomServerConfig,
   LspOverviewPayload,
+  OsSandboxNetworkMode,
+  OsSandboxOverviewPayload,
   McpImportApplyItem,
   McpImportScanPayload,
   McpOAuthFlowState,
@@ -492,6 +495,46 @@ export function saveLspSettingsApi(params: {
   customServers?: Record<string, LspCustomServerConfig>;
 }): Promise<LspOverviewPayload> {
   return apiFetch<LspOverviewPayload>("/api/config/lsp", {
+    method: "PUT",
+    body: JSON.stringify(params)
+  });
+}
+
+// 12. OS-Level Kernel Sandbox & Egress Domain Allowlist
+export function fetchOsSandboxOverview(projectId?: string | null): Promise<OsSandboxOverviewPayload> {
+  return apiFetch<OsSandboxOverviewPayload>(withProjectQuery("/api/config/sandbox", projectId));
+}
+
+export function saveOsSandboxSettingsApi(params: {
+  projectId?: string | null;
+  enabled?: boolean;
+  networkMode?: OsSandboxNetworkMode;
+  allowedDomains?: string[];
+  extraWritablePaths?: string[];
+  sandboxInFullMode?: boolean;
+}): Promise<OsSandboxOverviewPayload> {
+  return apiFetch<OsSandboxOverviewPayload>("/api/config/sandbox", {
+    method: "PUT",
+    body: JSON.stringify(params)
+  });
+}
+
+// 13. Incremental Repo Map & Codebase Intelligence
+export function fetchCodebaseIntelOverview(
+  projectId?: string | null,
+  rebuild = false
+): Promise<CodebaseIntelOverviewPayload> {
+  return apiFetch<CodebaseIntelOverviewPayload>(
+    withProjectQuery("/api/config/codebase-intel", projectId, rebuild ? { rebuild: "1" } : undefined)
+  );
+}
+
+export function saveCodebaseIntelSettingsApi(params: {
+  projectId?: string | null;
+  enabled?: boolean;
+  defaultMaxTokens?: number;
+}): Promise<CodebaseIntelOverviewPayload> {
+  return apiFetch<CodebaseIntelOverviewPayload>("/api/config/codebase-intel", {
     method: "PUT",
     body: JSON.stringify(params)
   });

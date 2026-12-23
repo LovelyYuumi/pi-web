@@ -54,13 +54,9 @@ import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
 import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
-import { ShortcutsModal } from "./components/ShortcutsModal";
-// SessionTreeDrawer is lazy-loaded on first open to keep the main entry bundle lean.
+// Infrequent modals/drawers are lazy-loaded on first open to keep the main entry bundle lean.
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
-import { HandoffModal } from "./components/HandoffModal";
 import { SideQuestionDrawer } from "./components/SideQuestionDrawer";
-import { RecapModal } from "./components/RecapModal";
-import { InitAgentsModal } from "./components/InitAgentsModal";
 import {
   WorktreeBringBackModal,
   WorktreeCleanupModal,
@@ -182,6 +178,7 @@ import {
   startTuiTakeover,
   stopSessionGoal,
   updateSessionGoal,
+  updateSessionOsSandbox,
   updateModelContextWindow,
   updateProject
 } from "./lib/api";
@@ -623,16 +620,52 @@ export function App() {
     goal: "",
     autoGenerate: false
   });
+  const [handoffModule, setHandoffModule] = useState<typeof import("./components/HandoffModal") | null>(null);
+  useEffect(() => {
+    if (!handoffModal.open || handoffModule) return;
+    let active = true;
+    void import("./components/HandoffModal").then((mod) => {
+      if (active) setHandoffModule(mod);
+    });
+    return () => { active = false; };
+  }, [handoffModal.open, handoffModule]);
   const [btwDrawer, setBtwDrawer] = useState<{ open: boolean; question: string; triggerSeq: number }>({
     open: false,
     question: "",
     triggerSeq: 0
   });
   const [recapOpen, setRecapOpen] = useState(false);
+  const [recapModule, setRecapModule] = useState<typeof import("./components/RecapModal") | null>(null);
+  useEffect(() => {
+    if (!recapOpen || recapModule) return;
+    let active = true;
+    void import("./components/RecapModal").then((mod) => {
+      if (active) setRecapModule(mod);
+    });
+    return () => { active = false; };
+  }, [recapOpen, recapModule]);
   const [initAgentsModal, setInitAgentsModal] = useState<{ open: boolean; guidance: string }>({
     open: false,
     guidance: ""
   });
+  const [initAgentsModule, setInitAgentsModule] = useState<typeof import("./components/InitAgentsModal") | null>(null);
+  useEffect(() => {
+    if (!initAgentsModal.open || initAgentsModule) return;
+    let active = true;
+    void import("./components/InitAgentsModal").then((mod) => {
+      if (active) setInitAgentsModule(mod);
+    });
+    return () => { active = false; };
+  }, [initAgentsModal.open, initAgentsModule]);
+  const [shortcutsModule, setShortcutsModule] = useState<typeof import("./components/ShortcutsModal") | null>(null);
+  useEffect(() => {
+    if (!shortcutsOpen || shortcutsModule) return;
+    let active = true;
+    void import("./components/ShortcutsModal").then((mod) => {
+      if (active) setShortcutsModule(mod);
+    });
+    return () => { active = false; };
+  }, [shortcutsOpen, shortcutsModule]);
   const [checkpointTarget, setCheckpointTarget] = useState<{
     sessionKey: string;
     turnId: string;
@@ -4183,6 +4216,7 @@ export function App() {
           thinkingLevel={snapshot.thinkingLevel}
           availableThinkingLevels={snapshot.availableThinkingLevels}
           permissionState={permissionState}
+          osSandbox={snapshot.osSandbox}
           acpSessionAutoApprove={snapshot.acpSessionAutoApprove}
           acpApprovalBusy={Boolean(snapshot.isCompacting || snapshot.isRetrying || snapshot.pendingDialogs.length)}
           acpApprovalConnected={connectionState === "connected"}
@@ -4373,6 +4407,22 @@ export function App() {
           onChangePermissionMode={handleChangePermissionMode}
           onSetDefaultPermissionMode={mode => { void handleSetDefaultPermissionMode(mode); }}
           onOpenPermissionSettings={() => openConfigPanel("general")}
+          onChangeOsSandbox={(override) => {
+            void updateSessionOsSandbox(snapshot.sessionKey, { override })
+              .then((res) => {
+                acceptSessionSnapshot(res.snapshot);
+                pushToast(
+                  override === "on"
+                    ? uiText("已为本会话开启 OS 级真沙箱")
+                    : uiText("已为本会话关闭 OS 级真沙箱"),
+                  "info"
+                );
+              })
+              .catch((err) =>
+                pushToast(err instanceof Error ? err.message : uiText("切换 OS 沙箱失败"), "error")
+              );
+          }}
+          onOpenSandboxSettings={() => openConfigPanel("sandbox")}
           onChangeAcpApproval={handleChangeAcpApproval}
           onChangeContextWindow={async (provider, modelId, contextWindow) => {
             if (updatingContextWindow) return;
@@ -4713,7 +4763,7 @@ export function App() {
         lastConfigResource={lastConfigResource}
         onNotify={pushToast}
       /> : workspaceView === "config" ? <div class="config-ws-host wb-empty-note" role="status">{uiText("加载中…")}</div> : null}
-      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      {shortcutsModule ? <shortcutsModule.ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} /> : null}
       {goalEditModule ? (
         <goalEditModule.GoalEditModal
           target={goalEditTarget}
@@ -4902,40 +4952,42 @@ export function App() {
           onError={(message) => pushToast(message, "error")}
         />
       ) : null}
-      <HandoffModal
-        open={handoffModal.open}
-        sessionKey={snapshot.sessionKey}
-        initialGoal={handoffModal.goal}
-        autoGenerate={handoffModal.autoGenerate}
-        onClose={() => setHandoffModal((prev) => ({ ...prev, open: false }))}
-        onCommit={async ({ prompt, title, autoSend }) => {
-          const targetProjectId = snapshot.projectId || currentProjectId;
-          const targetProject = sessionScopes.find((p) => p.projectId === targetProjectId);
-          const targetFolderId = targetProject?.folders.find((f) => f.path === snapshot.cwd)?.folderId;
-          const created = await createNewSession(targetProjectId, targetFolderId);
-          const nextSnap = created.snapshot;
-          hashSyncModeRef.current = "push";
-          showSession(nextSnap);
-          returnToConversation();
-          if (title) {
-            void renameSession(nextSnap.sessionKey, title).catch(() => {});
-          }
-          if (autoSend) {
-            setSendScrollSeq((n) => n + 1);
-            const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-            await sendPrompt(nextSnap.sessionKey, { message: prompt, clientRequestId });
-            pushToast(uiText("已交接到新会话并开始执行"), "info");
-          } else {
-            setExternalDraft({
-              sessionKey: nextSnap.sessionKey,
-              text: prompt,
-              seq: ++draftSeqRef.current
-            });
-            pushToast(uiText("已创建新会话并填入交接简报"), "info");
-          }
-          await refreshSessionsList(targetProjectId);
-        }}
-      />
+      {handoffModule ? (
+        <handoffModule.HandoffModal
+          open={handoffModal.open}
+          sessionKey={snapshot.sessionKey}
+          initialGoal={handoffModal.goal}
+          autoGenerate={handoffModal.autoGenerate}
+          onClose={() => setHandoffModal((prev) => ({ ...prev, open: false }))}
+          onCommit={async ({ prompt, title, autoSend }) => {
+            const targetProjectId = snapshot.projectId || currentProjectId;
+            const targetProject = sessionScopes.find((p) => p.projectId === targetProjectId);
+            const targetFolderId = targetProject?.folders.find((f) => f.path === snapshot.cwd)?.folderId;
+            const created = await createNewSession(targetProjectId, targetFolderId);
+            const nextSnap = created.snapshot;
+            hashSyncModeRef.current = "push";
+            showSession(nextSnap);
+            returnToConversation();
+            if (title) {
+              void renameSession(nextSnap.sessionKey, title).catch(() => {});
+            }
+            if (autoSend) {
+              setSendScrollSeq((n) => n + 1);
+              const clientRequestId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+              await sendPrompt(nextSnap.sessionKey, { message: prompt, clientRequestId });
+              pushToast(uiText("已交接到新会话并开始执行"), "info");
+            } else {
+              setExternalDraft({
+                sessionKey: nextSnap.sessionKey,
+                text: prompt,
+                seq: ++draftSeqRef.current
+              });
+              pushToast(uiText("已创建新会话并填入交接简报"), "info");
+            }
+            await refreshSessionsList(targetProjectId);
+          }}
+        />
+      ) : null}
       <SideQuestionDrawer
         open={btwDrawer.open}
         sessionKey={snapshot.sessionKey}
@@ -4944,28 +4996,32 @@ export function App() {
         onClose={() => setBtwDrawer((prev) => ({ ...prev, open: false }))}
         onCopied={() => pushToast(uiText("已复制旁白回答"), "info")}
       />
-      <RecapModal
-        open={recapOpen}
-        sessionKey={snapshot.sessionKey}
-        onClose={() => setRecapOpen(false)}
-        onFillNextStep={(text) => {
-          setExternalDraft({
-            sessionKey: snapshot.sessionKey,
-            text,
-            seq: ++draftSeqRef.current
-          });
-          pushToast(uiText("已将下一步建议填入输入框"), "info");
-        }}
-      />
-      <InitAgentsModal
-        open={initAgentsModal.open}
-        sessionKey={snapshot.sessionKey}
-        initialGuidance={initAgentsModal.guidance}
-        onClose={() => setInitAgentsModal((prev) => ({ ...prev, open: false }))}
-        onSaved={(targetPath) => {
-          pushToast(uiText("已写入 {0}", targetPath), "info");
-        }}
-      />
+      {recapModule ? (
+        <recapModule.RecapModal
+          open={recapOpen}
+          sessionKey={snapshot.sessionKey}
+          onClose={() => setRecapOpen(false)}
+          onFillNextStep={(text) => {
+            setExternalDraft({
+              sessionKey: snapshot.sessionKey,
+              text,
+              seq: ++draftSeqRef.current
+            });
+            pushToast(uiText("已将下一步建议填入输入框"), "info");
+          }}
+        />
+      ) : null}
+      {initAgentsModule ? (
+        <initAgentsModule.InitAgentsModal
+          open={initAgentsModal.open}
+          sessionKey={snapshot.sessionKey}
+          initialGuidance={initAgentsModal.guidance}
+          onClose={() => setInitAgentsModal((prev) => ({ ...prev, open: false }))}
+          onSaved={(targetPath) => {
+            pushToast(uiText("已写入 {0}", targetPath), "info");
+          }}
+        />
+      ) : null}
       {checkpointTarget?.sessionKey === snapshot.sessionKey && workspaceView === "chat" ? (
         <CheckpointRevertModal
           key={JSON.stringify([checkpointTarget.sessionKey, checkpointTarget.turnId])}

@@ -15,6 +15,7 @@ export type ConfigPanelId =
   | "usage"
   | "core"
   | "hooks"
+  | "sandbox"
   | "trust"
   | "context"
   | "packages"
@@ -52,6 +53,7 @@ export function mapLegacyTabToPanel(tab: string | undefined): ConfigPanelId {
     case "service":
     case "core":
     case "hooks":
+    case "sandbox":
     case "trust":
     case "context":
     case "packages":
@@ -223,6 +225,14 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     subtitle: "配置确定性生命周期钩子（格式化、拦截、验收门禁），兼容发现 Claude Code hooks。",
     keywords: "hooks lifecycle pre-tool post-tool pre-goal worktree claude settings 门禁 钩子 自动格式化 拦截 校验",
     scopeMode: "dual-scope"
+  },
+  {
+    id: "sandbox",
+    group: "advanced",
+    label: "沙箱与隔离",
+    subtitle: "配置 OS 内核级文件写入隔离、敏感目录禁读与出网域名白名单代理。",
+    keywords: "sandbox seatbelt bwrap bubblewrap docker network allowlist egress proxy 沙箱 隔离 内核 白名单 出网 代理",
+    scopeMode: "pi-global"
   },
   {
     id: "trust",

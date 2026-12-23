@@ -46,6 +46,11 @@ import type {
   GitPushResult,
   GitRemoteDeliveryStatus,
   GitSyncActionResult,
+  GhCiFailedLogPayload,
+  GhCiPrOverviewPayload,
+  GhPrCommentReplyResult,
+  ReviewFindingStatus,
+  StructuredReviewResult,
   HandoffGenerateResponse,
   HistoricalSessionMeta,
   ImageContent,
@@ -76,6 +81,7 @@ import type {
   SafeCustomProviderConfig,
   SessionContextBreakdown,
   SessionRecapResponse,
+  SessionRepoMapPayload,
   SessionSnapshot,
   SideQuestionMessage,
   SideQuestionResponse,
@@ -971,6 +977,16 @@ export function updateSessionGoal(
   params: { goal?: string; maxRounds?: number; steer?: boolean }
 ): Promise<{ ok: boolean; snapshot: SessionSnapshot }> {
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/goal-edit`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function updateSessionOsSandbox(
+  sessionKey: string,
+  params: { override?: "on" | "off" | "default"; allowDomain?: string }
+): Promise<{ ok: boolean; snapshot: SessionSnapshot }> {
+  return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/sandbox`, {
     method: "POST",
     body: JSON.stringify(params)
   });
@@ -2152,5 +2168,97 @@ export function writeInitAgentsApi(
   return apiFetch(`/api/sessions/${encodeURIComponent(sessionKey)}/init-agents/write`, {
     method: "POST",
     body: JSON.stringify({ content })
+  });
+}
+
+export function fetchSessionRepoMap(
+  sessionKey: string,
+  opts?: { path?: string; focus?: string; maxTokens?: number; rebuild?: boolean },
+  signal?: AbortSignal
+): Promise<SessionRepoMapPayload> {
+  const qs = new URLSearchParams();
+  if (opts?.path) qs.set("path", opts.path);
+  if (opts?.focus) qs.set("focus", opts.focus);
+  if (opts?.maxTokens) qs.set("maxTokens", String(opts.maxTokens));
+  if (opts?.rebuild) qs.set("rebuild", "1");
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<SessionRepoMapPayload>(
+    `/api/sessions/${encodeURIComponent(sessionKey)}/repo-map${suffix}`,
+    { signal }
+  );
+}
+
+// === M8: Structured Code Review & GitHub CI / PR Loop ===
+
+export function fetchProjectStructuredReview(
+  projectId: string,
+  folderId?: string,
+  signal?: AbortSignal
+): Promise<{ review: StructuredReviewResult | null }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/structured-review${qs}`, { signal });
+}
+
+export function runProjectStructuredReview(
+  projectId: string,
+  params: {
+    folderId?: string;
+    mode?: "single" | "multi-lens";
+    scope?: "uncommitted" | "base" | "commit";
+    baseRef?: string;
+    focus?: string;
+    provider?: string;
+    modelId?: string;
+    language?: "zh-CN" | "en";
+  }
+): Promise<{ review: StructuredReviewResult }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/structured-review`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function updateProjectReviewFindingStatus(
+  projectId: string,
+  params: { folderId?: string; findingId: string; status: ReviewFindingStatus }
+): Promise<{ review: StructuredReviewResult | null }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/structured-review-status`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function fetchProjectGitHubCiPr(
+  projectId: string,
+  folderId?: string,
+  signal?: AbortSignal
+): Promise<GhCiPrOverviewPayload> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/ci-pr${qs}`, { signal });
+}
+
+export function fetchProjectGitHubCiLog(
+  projectId: string,
+  runId: string,
+  folderId?: string
+): Promise<GhCiFailedLogPayload> {
+  const qs = new URLSearchParams({ runId });
+  if (folderId) qs.set("folderId", folderId);
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/ci-log?${qs.toString()}`);
+}
+
+export function replyToProjectPrComment(
+  projectId: string,
+  params: {
+    folderId?: string;
+    prNumber: number;
+    commentId: string;
+    body: string;
+    confirmedByUser: true;
+  }
+): Promise<GhPrCommentReplyResult> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pr-comment-reply`, {
+    method: "POST",
+    body: JSON.stringify(params)
   });
 }

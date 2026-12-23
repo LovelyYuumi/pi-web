@@ -1171,6 +1171,12 @@ export class TurnAggregator {
         tc.browserVerify = bv;
       }
     }
+    if (toolName === "bash" && details && typeof details === "object" && "osSandbox" in details) {
+      const sb = (details as Record<string, unknown>).osSandbox as TurnToolCall["osSandbox"];
+      if (sb && typeof sb.sandboxed === "boolean" && typeof sb.engine === "string") {
+        tc.osSandbox = sb;
+      }
+    }
     if (toolName === "ask_question" && details && typeof details === "object" && "askQuestion" in details) {
       const aq = normalizeAskQuestionSummary((details as Record<string, unknown>).askQuestion);
       if (aq) tc.askQuestion = aq;

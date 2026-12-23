@@ -63,6 +63,8 @@ function panelIcon(id: ConfigPanelId) {
       return <TerminalIcon size={14} />;
     case "hooks":
       return <BoltIcon size={14} />;
+    case "sandbox":
+      return <ShieldIcon size={14} />;
     case "trust":
       return <ShieldIcon size={14} />;
     case "context":

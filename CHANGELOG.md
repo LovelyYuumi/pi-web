@@ -4,6 +4,17 @@
 
 ## 未发布
 
+## [0.28.0] - 2026-12-23
+
+- **支持中途与暂停态编辑 `/goal` 目标**。目标模式横幅与暂停目标卡片新增「编辑目标」入口（并支持斜杠命令 `/goal edit [--max-rounds N] <新目标>`）：可在不中断进度、不重置轮次的前提下随时修改目标内容或调整最大轮次上限；运行中编辑会立即刷新目标状态与系统指令并向 Agent 推送 `steer` 纠偏消息，暂停或到达轮次上限时编辑会原地更新恢复检查点后再继续执行。
+- **记忆规则草案自进化、Worktree 隔离与可续跑子 Agent、任务指挥台（Mission Control）**。记忆管理新增「规则草案」通道（[memory-lessons.ts](src/pi/memory-lessons.ts)）：从显式笔记、会话摘要与跨会话高频经验中提炼可审阅的 `AGENTS.md` / `.pi/skills/<name>/SKILL.md` 草案，支持 Diff 预览后一键采纳或忽略，绝不静默修改仓库文件。多 Agent 编排支持为 `run_subagent`/`run_subagents` 指定 `workspace: "worktree"`（自动创建隔离 Git Worktree 并触发 `WorktreeCreate` Hook，并行 `coder` 互不冲突），同时默认保留轻量会话句柄，支持主 Agent 通过 `message_subagent` 或用户在工作台子 Agent 详情页直接发送纠偏/续跑指令。侧栏新增「任务指挥台」聚合视图，一屏掌控待确认队列、活跃会话、子 Agent、后台进程、Worktree 分支与规则草案收件箱。
+- **受管后台进程（`bg_process`）、自主浏览器验收（`browser_verify`）与交付证据卡（Delivery Artifact）**。Daemon 侧新增按会话隔离、256 KiB 环形日志缓冲与进程树自动清理的 `BgProcessManager`（`bg_process` 支持 `start`/`logs`/`stop`/`list` 及端口/URL/日志模式就绪等待，工作台与会话摘要实时展示后台进程状态条与日志/重启/停止控制，启动命令完整受 Shell AST 权限守卫与 Hooks 校验）。内置隔离 Playwright 验收工具 `browser_verify`（严格限定回环地址并排除 Pi Studio 自身端口，支持多路由、亮暗主题、多视口、交互步骤、Console/PageError/HTTP 4xx-5xx/横向溢出检测与私有证据截图），直连 `/plan`（可选 `browserChecks`）与 `/goal` 验收门禁（浏览器报错或溢出硬阻断 `goal_complete` 直到修复复验通过），并在会话摘要呈现聚合 CLI 校验、浏览器健康指标、证据截图缩略图与代码 Diff 入口的「交付证据卡」。
+- **代码智能（LSP）语义工具与编辑后增量诊断回灌**。Daemon 侧新增按 `(workspaceRoot, languageId)` 隔离复用、空闲 10 分钟自动回收的 `LspManager` 连接池，TypeScript/JavaScript 零安装开箱即用（优先项目内 `tsserver`，回退内置 `tsserver`），并自动探测 Python/Go/Rust/C++/Java 语言服务器及自定义 `~/.pi/agent/pi-studio/lsp.json`。主会话、子 Agent 与只读 `/plan` 模式均可调用精简单工具 `lsp`（`definition` / `references` / `symbols` / `hover` / `diagnostics`，兼容 Codemode 结构化输出），在 `edit` / `write` 成功后自动对比错误指纹增量并仅回灌本次新引入的 Error（绝不注入旧错误或 Warning 噪音）。「设置 → 本地服务与通知」与 `piw doctor` 同步展示语言服务器探测与常驻进程状态。
+- **确定性 Lifecycle Hooks、Shell AST 护栏与智能自动模式（Auto Mode）**。新增「设置 → 高级与安全 → Hooks 与门禁」，支持全局 `~/.pi/agent/pi-studio/hooks.json`、项目 `.pi/hooks.json` 及只读兼容发现 `.claude/settings.json` 的 8 个生命周期事件（含编辑后自动格式化、交付前强跑校验、阻断明文密钥/断点与 Worktree 初始化模板，项目级 Hooks 严格受项目信任门禁保护），对话流内联显示 Hook 执行轨迹。权限守卫升级为结构化 POSIX/PowerShell 命令 AST 解析，并新增「智能自动（`auto`）」档位：常规操作本地 `<1ms` 放行，硬红线始终交由人工确认，仅灰区在配置 Pi 分类器或快模型时自动判险，离线或低置信度安全回退人工弹窗。
+- **Codemode 脚本编排与嵌套工具流水线**。执行策略默认开启「启用 Codemode 脚本编排」（Pi 1.10+ 非只读模式自动激活，尊重 `settings.json` 中显式 `defaultTools` 排除），允许 Agent 在单段 JS 脚本中并行读盘、过滤冗长命令输出与串联工具调用；工作流过程面板新增可折叠嵌套工具调用树，脚本内 `edit`/`write`/`bash` 完整接入权限守卫、文件 Diff、一键撤销与 `/goal` 恢复校验。同步修正核心设置页的 `codemode.mode`（`on` / `only`）与 `codemode.inlineBudget` 配置项。
+- **Pi CLI 1.11.0 基线与兼容性加固**。托管版与内置 Schema 升级至 [Pi 1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0)，同步支持 `models.json` 中的 `classifier` / `image` 类型模型、`imageModelOverrides` / `classifierModelOverrides` 脱敏与防覆盖，以及 `markdown.showLinkUrls`。对齐 Pi 1.11.0 路径规则：保留 `@types/...` 作用域目录与含 Unicode 空格的文件名追踪、权限校验与撤销，输入框 `@` 文件补全与工作台引用改为插入纯路径。
+- **修改并重新提问**。铅笔按钮在当前会话回到原提问之前，每次重发都要选择仅回退对话或同时回退文件。涉及文件时先预览并检查冲突。原回答可在 `/tree` 中查看，分叉按钮仍会另开新对话。
+
 ## [0.27.5] - 2026-12-15
 
 - **聊天图片**。工作区内的 PNG、JPEG、GIF 和 WebP 可通过相对路径、绝对路径或本机 `file://` 链接显示。普通 Markdown 图片链接也支持预览。绝对路径按所属目录定位，避免多目录项目中打开同名的另一张图。

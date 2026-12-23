@@ -421,16 +421,39 @@ function sanitizeHookPayload(payload) {
 }
 
 function killChildTree(child) {
-  if (!child || !child.pid) return;
+  if (!child || !child.pid) return Promise.resolve();
+  const waitClosed =
+    child.exitCode === null && child.signalCode === null
+      ? new Promise((resolveWait) => {
+          const fallback = setTimeout(resolveWait, 2000);
+          fallback.unref?.();
+          child.once("close", () => {
+            clearTimeout(fallback);
+            resolveWait();
+          });
+        })
+      : Promise.resolve();
   try {
     if (process.platform === "win32") {
-      spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+      const killer = spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
         stdio: "ignore",
         windowsHide: true
       });
-    } else {
-      process.kill(-child.pid, "SIGKILL");
+      const waitKiller = new Promise((resolveKill) => {
+        const fallback = setTimeout(resolveKill, 2000);
+        fallback.unref?.();
+        killer.once("error", () => {
+          clearTimeout(fallback);
+          resolveKill();
+        });
+        killer.once("close", () => {
+          clearTimeout(fallback);
+          resolveKill();
+        });
+      });
+      return Promise.all([waitClosed, waitKiller]).then(() => {});
     }
+    process.kill(-child.pid, "SIGKILL");
   } catch {
     try {
       child.kill("SIGKILL");
@@ -438,6 +461,7 @@ function killChildTree(child) {
       // Ignore already exited
     }
   }
+  return waitClosed;
 }
 
 function runCommandHook(rule, payload, cwd) {
@@ -500,8 +524,7 @@ function runCommandHook(rule, payload, cwd) {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      killChildTree(child);
-      finish(null);
+      void killChildTree(child).finally(() => finish(null));
     }, rule.timeoutMs || DEFAULT_HOOK_TIMEOUT_MS);
 
     child.stdout?.on("data", (chunk) => {
@@ -526,7 +549,7 @@ function runCommandHook(rule, payload, cwd) {
     });
 
     child.on("close", (code) => {
-      finish(typeof code === "number" ? code : null);
+      if (!timedOut) finish(typeof code === "number" ? code : null);
     });
 
     try {

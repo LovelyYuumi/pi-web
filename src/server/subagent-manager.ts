@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { validPredecessors } from "../../extensions/multi-agent.mjs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
+import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { recordEphemeralAssistantMessage } from "../pi/ephemeral-usage.js";
@@ -16,6 +19,7 @@ import type {
 } from "../shared/types.js";
 
 const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
+const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
 
 export const MAX_CONCURRENT_SUBAGENTS = 4;
 export const MAX_BATCH_TASKS = 8;
@@ -39,6 +43,14 @@ export interface SubagentDispatchTask {
   thinking?: ThinkingLevel;
   timeoutMinutes?: number;
   dependsOn?: number[];
+  workspace?: "inherit" | "worktree";
+  keepSession?: boolean;
+}
+
+export interface SubagentWorktreeProvision {
+  worktreeId: string;
+  worktreePath: string;
+  branch: string;
 }
 
 export interface SubagentDispatchOptions {
@@ -55,6 +67,10 @@ export interface SubagentDispatchOptions {
   parentAllocation?: import("./execution-policy.js").Allocation;
   lock?: string;
   readOnlyOnly?: boolean;
+  lspManager?: LspManager;
+  authorizedRoots?: readonly string[];
+  subagentSessionsDir?: string;
+  createSubagentWorktree?: (opts: { role: string; taskLabel: string }) => Promise<SubagentWorktreeProvision>;
   tasks: SubagentDispatchTask[];
   onUpdate?: (summary: SubagentRunSummary) => void;
 }
@@ -64,6 +80,19 @@ interface InternalRunRecord {
   detail: SubagentRunDetail;
   depth?: number;
   rpc?: PiRpcProcess;
+  sessionFile?: string;
+  effectiveCwd?: string;
+  roleSpec?: AgentRoleEntry;
+  dispatchEnv?: {
+    agentDir?: string;
+    piBin: string;
+    offline?: boolean;
+    approveMode?: "approve" | "no-approve";
+    extraSystemPrompt?: string;
+    readOnlyOnly?: boolean;
+    lspManager?: LspManager;
+    authorizedRoots?: readonly string[];
+  };
   lastEmittedAt: number;
   idleTimer?: NodeJS.Timeout;
   wrapUpTimer?: NodeJS.Timeout;
@@ -319,6 +348,12 @@ function toSummary(detail: SubagentRunDetail): SubagentRunSummary {
     ...(detail.lastToolTarget ? { lastToolTarget: detail.lastToolTarget } : {}),
     ...(detail.wrappingUp ? { wrappingUp: true } : {}),
     ...(detail.timeoutMinutes !== undefined ? { timeoutMinutes: detail.timeoutMinutes } : {}),
+    ...(detail.workspaceMode ? { workspaceMode: detail.workspaceMode } : {}),
+    ...(detail.worktreeId ? { worktreeId: detail.worktreeId } : {}),
+    ...(detail.worktreeBranch ? { worktreeBranch: detail.worktreeBranch } : {}),
+    ...(detail.worktreePath ? { worktreePath: detail.worktreePath } : {}),
+    ...(detail.resumable ? { resumable: true } : {}),
+    ...(detail.turnCount !== undefined ? { turnCount: detail.turnCount } : {}),
     toolCount: detail.toolCount,
     ...(detail.outputPreview ? { outputPreview: detail.outputPreview } : {}),
     ...(detail.errorMessage ? { errorMessage: detail.errorMessage } : {})
@@ -589,6 +624,8 @@ export class SubagentManager {
         ...(clampTimeoutMinutes(taskSpec.timeoutMinutes) !== undefined
           ? { timeoutMinutes: clampTimeoutMinutes(taskSpec.timeoutMinutes) }
           : {}),
+        workspaceMode: taskSpec.workspace === "worktree" && !opts.readOnlyOnly ? "worktree" : "inherit",
+        ...(opts.subagentSessionsDir && taskSpec.keepSession !== false ? { resumable: true, turnCount: 1 } : {}),
         tools,
         status: rejectionReason ? "error" : "queued",
         startedAt: Date.now(),
@@ -599,9 +636,31 @@ export class SubagentManager {
         toolCalls: []
       };
 
+      const sessionBucket = opts.subagentSessionsDir
+        ? join(
+            opts.subagentSessionsDir,
+            crypto.createHash("sha256").update(opts.sessionKey).digest("hex").slice(0, 16)
+          )
+        : undefined;
+      const sessionFile =
+        sessionBucket && taskSpec.keepSession !== false ? join(sessionBucket, `${runId}.jsonl`) : undefined;
+
       const record: InternalRunRecord = {
         sessionKey: opts.sessionKey,
         detail,
+        ...(sessionFile ? { sessionFile } : {}),
+        effectiveCwd: opts.cwd,
+        ...(matchedRole ? { roleSpec: matchedRole } : {}),
+        dispatchEnv: {
+          agentDir: opts.agentDir,
+          piBin: opts.piBin,
+          offline: opts.offline,
+          approveMode: opts.approveMode,
+          extraSystemPrompt: opts.extraSystemPrompt,
+          readOnlyOnly: opts.readOnlyOnly,
+          lspManager: opts.lspManager,
+          authorizedRoots: opts.authorizedRoots
+        },
         ...(rejectionReason ? {} : { onUpdate: opts.onUpdate }),
         lastEmittedAt: 0
       };
@@ -627,11 +686,42 @@ export class SubagentManager {
 
       record.detail.status = "running";
 
+      let runCwd = opts.cwd;
+      let runAuthorizedRoots = opts.authorizedRoots && opts.authorizedRoots.length > 0 ? opts.authorizedRoots : [opts.cwd];
+      if (record.detail.workspaceMode === "worktree" && opts.createSubagentWorktree) {
+        try {
+          const wt = await opts.createSubagentWorktree({
+            role: role.name,
+            taskLabel: `${role.name}-${record.detail.runId.slice(0, 6)}`
+          });
+          runCwd = wt.worktreePath;
+          runAuthorizedRoots = [wt.worktreePath];
+          record.effectiveCwd = wt.worktreePath;
+          record.detail.worktreeId = wt.worktreeId;
+          record.detail.worktreeBranch = wt.branch;
+          record.detail.worktreePath = wt.worktreePath;
+          if (record.dispatchEnv) record.dispatchEnv.authorizedRoots = runAuthorizedRoots;
+          emitProgress(true);
+        } catch (err) {
+          await this.finishRun(
+            record,
+            "error",
+            err instanceof Error ? err.message : "创建子 Agent 隔离 Worktree 失败"
+          );
+          return;
+        }
+      }
+
+      if (record.sessionFile) {
+        mkdirSync(join(record.sessionFile, ".."), { recursive: true, mode: 0o700 });
+      }
+
       const extraArgs: string[] = [
-        "--no-session",
+        ...(record.sessionFile ? [] : ["--no-session"]),
         "--tools",
         role.tools.join(","),
         ...(opts.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
+        ...(opts.lspManager ? ["--extension", lspToolExtension] : []),
         "--append-system-prompt",
         buildSubagentSystemPrompt(role, opts.extraSystemPrompt)
       ];
@@ -644,7 +734,8 @@ export class SubagentManager {
 
       const rpc = this.rpcFactory({
         piBin: opts.piBin,
-        cwd: opts.cwd,
+        cwd: runCwd,
+        ...(record.sessionFile ? { sessionFile: record.sessionFile } : {}),
         agentDir: opts.agentDir,
         offline: opts.offline,
         approveMode: opts.approveMode,
@@ -654,7 +745,8 @@ export class SubagentManager {
         // Never pass PI_STUDIO_SUBAGENT to children — physically prevents recursive subagent calls.
         extraEnv: {
           PI_STUDIO_IS_SUBAGENT: "1",
-          ...(opts.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {})
+          ...(opts.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
+          ...(opts.lspManager ? { PI_STUDIO_LSP: "1" } : {})
         }
       });
       record.rpc = rpc;
@@ -721,6 +813,32 @@ export class SubagentManager {
         let lastAssistantError: string | undefined;
 
         rpc.on("extension_ui_request", (req) => {
+          if (req.method === "input" && req.title === LSP_BRIDGE_TITLE && opts.lspManager && req.id) {
+            let parsed: LspBridgeRequest;
+            try {
+              parsed = JSON.parse(String(req.placeholder || "")) as LspBridgeRequest;
+            } catch {
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+              return;
+            }
+            const reqId = req.id;
+            const roots = runAuthorizedRoots;
+            void opts.lspManager
+              .handleBridgeRequest(parsed, { cwd: runCwd, authorizedRoots: roots })
+              .then((result) => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({
+                  type: "extension_ui_response",
+                  id: reqId,
+                  value: JSON.stringify(result)
+                });
+              })
+              .catch(() => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+              });
+            return;
+          }
           if (req.id) {
             rpc.sendExtensionUIResponse({
               type: "extension_ui_response",
@@ -932,6 +1050,259 @@ export class SubagentManager {
           ? rec.detail.outputText.slice(0, 5000) + "\n[… middle omitted · full output in subagent details …]\n" + rec.detail.outputText.slice(-6500)
           : rec.detail.outputText
       }))
+    };
+  }
+
+  /**
+   * Sends a follow-up instruction to an existing resumable subagent run, preserving its
+   * persistent Pi session JSONL history and isolated worktree directory.
+   */
+  async messageRun(
+    sessionKey: string,
+    runId: string,
+    message: string,
+    opts?: {
+      timeoutMinutes?: number;
+      onUpdate?: (summary: SubagentRunSummary) => void;
+    }
+  ): Promise<{ summary: SubagentRunSummary; outputText: string }> {
+    const cleanMsg = typeof message === "string" ? message.trim() : "";
+    if (!cleanMsg) {
+      throw new Error("请填写发送给子 Agent 的续跑指令。");
+    }
+    const record = this.runsBySession.get(sessionKey)?.get(runId);
+    if (!record) {
+      throw new Error(`找不到指定的子 Agent 运行记录：${runId}`);
+    }
+    if (isActiveRun(record) || record.stopping) {
+      throw new Error("该子 Agent 正在运行中，请等待其结束后再发送续跑指令。");
+    }
+    if (!record.sessionFile || !record.roleSpec || !record.dispatchEnv) {
+      throw new Error("该子 Agent 未保留可续跑会话句柄。");
+    }
+
+    const env = record.dispatchEnv;
+    const role = record.roleSpec;
+    const runCwd = record.effectiveCwd || process.cwd();
+    const runAuthorizedRoots = env.authorizedRoots && env.authorizedRoots.length > 0 ? env.authorizedRoots : [runCwd];
+    const startOutputOffset = record.detail.outputText.length;
+
+    record.detail.status = "running";
+    record.detail.endedAt = undefined;
+    record.detail.errorMessage = undefined;
+    record.detail.turnCount = (record.detail.turnCount ?? 1) + 1;
+    record.detail.outputText = clipTail(
+      `${record.detail.outputText}\n\n---\n\n**[Follow-up #${record.detail.turnCount}]** ${cleanMsg}\n\n`,
+      MAX_OUTPUT_CHARS
+    );
+    record.onUpdate = opts?.onUpdate;
+
+    const emitProgress = (force = false) => {
+      const now = Date.now();
+      if (!force && now - record.lastEmittedAt < PROGRESS_THROTTLE_MS) return;
+      record.lastEmittedAt = now;
+      const tailSlice = record.detail.outputText.slice(startOutputOffset);
+      if (tailSlice.trim()) {
+        record.detail.outputPreview = summarizeSubagentOutput(tailSlice, record.detail.status);
+      }
+      opts?.onUpdate?.(toSummary(record.detail));
+    };
+
+    const extraArgs: string[] = [
+      "--tools",
+      role.tools.join(","),
+      ...(env.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
+      ...(env.lspManager ? ["--extension", lspToolExtension] : []),
+      "--append-system-prompt",
+      buildSubagentSystemPrompt(role, env.extraSystemPrompt)
+    ];
+    if (record.detail.model) extraArgs.push("--model", record.detail.model);
+    if (record.detail.thinking) extraArgs.push("--thinking", record.detail.thinking);
+
+    const rpc = this.rpcFactory({
+      piBin: env.piBin,
+      cwd: runCwd,
+      sessionFile: record.sessionFile,
+      agentDir: env.agentDir,
+      offline: env.offline,
+      approveMode: env.approveMode,
+      extraArgs,
+      ephemeralUsageSource: "subagent",
+      ephemeralRunId: record.detail.runId,
+      extraEnv: {
+        PI_STUDIO_IS_SUBAGENT: "1",
+        ...(env.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
+        ...(env.lspManager ? { PI_STUDIO_LSP: "1" } : {})
+      }
+    });
+    record.rpc = rpc;
+
+    let replyText = "";
+    await new Promise<void>((resolveDone) => {
+      const finish = (status: FinishedRunStatus, errorMessage?: string, abort?: boolean) => {
+        void this.finishRun(record, status, errorMessage, abort).catch(() => {});
+      };
+      record.resolveDone = resolveDone;
+
+      const clamped = clampTimeoutMinutes(opts?.timeoutMinutes);
+      const effectiveHardMs = clamped !== undefined ? clamped * 60 * 1000 : this.hardTimeoutMs;
+      const effectiveIdleMs = Math.min(this.idleTimeoutMs, effectiveHardMs);
+      const armIdle = () => {
+        clearTimeout(record.idleTimer);
+        record.idleTimer = setTimeout(() => {
+          finish("error", `子 Agent 长时间无响应（${formatMinutesLabel(effectiveIdleMs)}无新活动）`, true);
+        }, effectiveIdleMs);
+      };
+      armIdle();
+      record.hardTimer = setTimeout(() => {
+        finish("error", `子 Agent 达到总时长上限（${formatMinutesLabel(effectiveHardMs)}）`, true);
+      }, effectiveHardMs);
+
+      const activeToolMap = new Map<string, TurnToolCall>();
+      let lastStop: string | undefined;
+      let lastErr: string | undefined;
+
+      rpc.on("extension_ui_request", (req) => {
+        if (req.method === "input" && req.title === LSP_BRIDGE_TITLE && env.lspManager && req.id) {
+          let parsed: LspBridgeRequest;
+          try {
+            parsed = JSON.parse(String(req.placeholder || "")) as LspBridgeRequest;
+          } catch {
+            rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+            return;
+          }
+          const reqId = req.id;
+          void env.lspManager
+            .handleBridgeRequest(parsed, { cwd: runCwd, authorizedRoots: runAuthorizedRoots })
+            .then((result) => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
+            })
+            .catch(() => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+            });
+          return;
+        }
+        if (req.id) {
+          rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+        }
+      });
+
+      rpc.on("event", (event) => {
+        if (!isActiveRun(record)) return;
+        armIdle();
+        const type = String(event.type || "");
+        if (type === "message_update" && event.assistantMessageEvent && typeof event.assistantMessageEvent === "object") {
+          const ame = event.assistantMessageEvent as Record<string, unknown>;
+          if (ame.type === "text_delta" && typeof ame.delta === "string") {
+            replyText += ame.delta;
+            record.detail.outputText = clipTail(record.detail.outputText + ame.delta, MAX_OUTPUT_CHARS);
+            emitProgress(false);
+          } else if (ame.type === "thinking_delta" && typeof ame.delta === "string") {
+            record.detail.thinkingText = clipTail(record.detail.thinkingText + ame.delta, MAX_THINKING_CHARS);
+          }
+          return;
+        }
+        if (type === "message_end" && event.message && typeof event.message === "object") {
+          const msg = event.message as Record<string, unknown>;
+          if (msg.role === "assistant") {
+            recordEphemeralAssistantMessage(msg, {
+              agentDir: env.agentDir,
+              source: "subagent",
+              runId: record.detail.runId
+            });
+            const txt = extractTextFromBlocks(msg.content);
+            if (txt && !replyText) {
+              replyText = txt;
+              record.detail.outputText = clipTail(record.detail.outputText + txt, MAX_OUTPUT_CHARS);
+            }
+            if (typeof msg.stopReason === "string") lastStop = msg.stopReason;
+            if (msg.stopReason === "error" || typeof msg.errorMessage === "string") {
+              lastErr = sanitizeSubagentProviderError(msg.errorMessage);
+            } else {
+              lastErr = undefined;
+            }
+            emitProgress(false);
+          }
+          return;
+        }
+        if (type === "tool_execution_start") {
+          const toolCallId = String(event.toolCallId || `tc-${record.detail.toolCalls.length + 1}`);
+          const toolName = String(event.toolName || "tool");
+          const targetHint = extractSafeSubagentToolTarget(toolName, event.args, runCwd);
+          const tc: TurnToolCall = {
+            toolCallId,
+            toolName,
+            argsPreview: event.args ? JSON.stringify(event.args).slice(0, 140) : "",
+            status: "running",
+            position: { offset: record.detail.outputText.length, order: record.detail.toolCalls.length },
+            previewText: "",
+            totalBytes: 0,
+            bufferedBytes: 0,
+            truncated: false,
+            isError: false
+          };
+          activeToolMap.set(toolCallId, tc);
+          record.detail.toolCalls.push(tc);
+          record.detail.toolCount = record.detail.toolCalls.length;
+          record.detail.currentTool = toolName;
+          record.detail.lastTool = toolName;
+          record.detail.lastToolTarget = targetHint;
+          emitProgress(true);
+          return;
+        }
+        if (type === "tool_execution_end") {
+          const tc = activeToolMap.get(String(event.toolCallId || ""));
+          if (tc) {
+            tc.status = event.isError ? "error" : "completed";
+            tc.isError = Boolean(event.isError);
+            tc.durationMs = typeof event.durationMs === "number" ? event.durationMs : undefined;
+            const resObj = event.result && typeof event.result === "object" ? (event.result as Record<string, unknown>) : {};
+            const txt = extractTextFromBlocks(resObj.content);
+            tc.previewText = txt.slice(0, 2000);
+            tc.totalBytes = Buffer.byteLength(txt, "utf8");
+            tc.bufferedBytes = Buffer.byteLength(tc.previewText, "utf8");
+          }
+          record.detail.currentTool = undefined;
+          emitProgress(true);
+          return;
+        }
+        if (type === "agent_settled") {
+          const final = Array.isArray(event.messages)
+            ? [...event.messages].reverse().find((m) => m?.role === "assistant")
+            : undefined;
+          const stop = final?.stopReason ?? lastStop;
+          if (event.aborted || stop === "aborted") finish("cancelled", "子 Agent 已中断");
+          else if (stop === "error" || lastErr) finish("error", lastErr || "子 Agent 请求失败");
+          else finish("completed");
+        }
+      });
+
+      rpc.on("exit", ({ code, expected }) => {
+        if (!isActiveRun(record)) return;
+        finish(expected ? "cancelled" : "error", expected ? "子 Agent 已取消" : `子 Agent 意外退出 (code=${code ?? "null"})`);
+      });
+      rpc.on("error", (err) => {
+        if (!isActiveRun(record)) return;
+        finish("error", err.message);
+      });
+
+      emitProgress(true);
+      void rpc
+        .start()
+        .then(() => {
+          if (!isActiveRun(record)) return;
+          return rpc.sendCommand({ type: "prompt", message: cleanMsg }, 15_000);
+        })
+        .catch((err) => {
+          finish("error", err instanceof Error ? err.message : String(err));
+        });
+    });
+
+    return {
+      summary: toSummary(record.detail),
+      outputText: replyText || record.detail.outputText.slice(startOutputOffset)
     };
   }
 }

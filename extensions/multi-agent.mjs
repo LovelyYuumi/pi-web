@@ -2,11 +2,32 @@ import { readFileSync } from "node:fs";
 import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const SUBAGENT_PROTOCOL_PREFIX = "__PI_STUDIO_SUBAGENT_V1__:";
+export const SUBAGENT_MESSAGE_PROTOCOL_PREFIX = "__PI_STUDIO_SUBAGENT_MSG_V1__:";
 export const AGENT_COMMAND = "/agent";
 export const TEAM_COMMAND = "/team";
 export const MAX_SUBAGENT_TASKS = 8;
 
 const VALID_THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export function parseSubagentMessageProtocol(placeholder) {
+  if (typeof placeholder !== "string" || !placeholder.startsWith(SUBAGENT_MESSAGE_PROTOCOL_PREFIX)) {
+    return null;
+  }
+  const raw = placeholder.slice(SUBAGENT_MESSAGE_PROTOCOL_PREFIX.length);
+  try {
+    const parsed = JSON.parse(raw);
+    const runId = typeof parsed?.runId === "string" ? parsed.runId.trim() : "";
+    const message = typeof parsed?.message === "string" ? parsed.message.trim() : "";
+    if (!runId || !message) return null;
+    const timeoutMinutes =
+      typeof parsed?.timeoutMinutes === "number" && Number.isFinite(parsed.timeoutMinutes)
+        ? Math.max(2, Math.min(60, Math.round(parsed.timeoutMinutes)))
+        : undefined;
+    return { runId, message, ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}) };
+  } catch {
+    return null;
+  }
+}
 
 export function parseSubagentProtocol(placeholder) {
   if (typeof placeholder !== "string" || !placeholder.startsWith(SUBAGENT_PROTOCOL_PREFIX)) {
@@ -52,13 +73,18 @@ export function normalizeSubagentTasks(rawTasks) {
     const rawTimeout = typeof item.timeoutMinutes === "number" && Number.isFinite(item.timeoutMinutes)
       ? Math.max(2, Math.min(60, Math.round(item.timeoutMinutes)))
       : undefined;
+    const workspaceRaw = typeof item.workspace === "string" ? item.workspace.trim().toLowerCase() : "";
+    const workspace = workspaceRaw === "worktree" ? "worktree" : workspaceRaw === "inherit" ? "inherit" : undefined;
+    const keepSession = typeof item.keepSession === "boolean" ? item.keepSession : undefined;
     tasks.push({
       role,
       task,
       ...(item.dependsOn?.length ? {dependsOn:[...item.dependsOn]} : {}),
       ...(model ? { model } : {}),
       ...(thinking ? { thinking } : {}),
-      ...(rawTimeout !== undefined ? { timeoutMinutes: rawTimeout } : {})
+      ...(rawTimeout !== undefined ? { timeoutMinutes: rawTimeout } : {}),
+      ...(workspace ? { workspace } : {}),
+      ...(keepSession !== undefined ? { keepSession } : {})
     });
     if (tasks.length >= MAX_SUBAGENT_TASKS) break;
   }
@@ -91,9 +117,29 @@ const SINGLE_SUBAGENT_SCHEMA = {
       minimum: 2,
       maximum: 60,
       description: "可选：总时长上限（分钟，默认 25 分钟；另内置 5 分钟无活动卡死检测与临近上限自动收尾）。"
+    },
+    workspace: {
+      type: "string",
+      enum: ["inherit", "worktree"],
+      description: "可选：工作区模式。默认 inherit 共享当前目录；设为 worktree 为该子 Agent 分配独立 Git Worktree 分支（并发 coder 互不冲突）。"
+    },
+    keepSession: {
+      type: "boolean",
+      description: "可选：保留轻量会话句柄以便后续通过 message_subagent 续跑纠偏（默认 true）。"
     }
   },
   required: ["role", "task"]
+};
+
+const MESSAGE_SUBAGENT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    runId: { type: "string", description: "先前派发的子 Agent runId（可在其返回结果或子 Agent 卡片查看）。" },
+    message: { type: "string", description: "发送给该子 Agent 的续跑、追问或纠偏指令。" },
+    timeoutMinutes: { type: "integer", minimum: 2, maximum: 60, description: "可选：本次续跑时长上限（分钟）。" }
+  },
+  required: ["runId", "message"]
 };
 
 const MULTI_SUBAGENT_SCHEMA = {
@@ -126,7 +172,7 @@ function formatBatchMarkdown(runs) {
       const s = entry.summary || {};
       const secs =
         s.endedAt && s.startedAt ? `${Math.max(0.1, (s.endedAt - s.startedAt) / 1000).toFixed(1)}s` : "";
-      const head = `### Subagent ${idx + 1}: \`${s.role || "unknown"}\` (${s.status || "unknown"}${secs ? `, ${secs}` : ""}${s.toolCount ? `, ${s.toolCount} tools` : ""}${s.model ? `, ${s.model}` : ""})`;
+      const head = `### Subagent ${idx + 1}: \`${s.role || "unknown"}\` (${s.status || "unknown"}${secs ? `, ${secs}` : ""}${s.toolCount ? `, ${s.toolCount} tools` : ""}${s.model ? `, ${s.model}` : ""}${s.worktreeBranch ? `, worktree=${s.worktreeBranch}` : ""}${s.runId ? `, runId=${s.runId}` : ""})`;
       const output = entry.outputText?.trim() || "";
       if (s.status === "error" || s.status === "cancelled") {
         const metaLines = [`> **Status**: ${s.errorMessage || s.status}`];
@@ -211,6 +257,52 @@ export default function (pi) {
     }
   });
 
+  pi.registerTool({
+    name: "message_subagent",
+    label: "Message Subagent",
+    description: "Send a follow-up instruction or correction to an existing resumable subagent run (preserving its session context and worktree).",
+    promptSnippet: "Continue or steer a previously completed/paused subagent by runId",
+    parameters: MESSAGE_SUBAGENT_SCHEMA,
+    async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      const runId = typeof params?.runId === "string" ? params.runId.trim() : "";
+      const message = typeof params?.message === "string" ? params.message.trim() : "";
+      if (!runId || !message) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "message_subagent requires both `runId` and `message`." }]
+        };
+      }
+      const rawResp = await ctx.ui.input(
+        "Pi Studio Subagent Follow-up",
+        `${SUBAGENT_MESSAGE_PROTOCOL_PREFIX}${JSON.stringify({
+          runId,
+          message,
+          ...(typeof params?.timeoutMinutes === "number" ? { timeoutMinutes: params.timeoutMinutes } : {})
+        })}`
+      );
+      if (typeof rawResp !== "string" || !rawResp.trim()) {
+        return { isError: true, content: [{ type: "text", text: "子 Agent 续跑已取消或未返回结果。" }] };
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(rawResp);
+      } catch {
+        return { isError: true, content: [{ type: "text", text: `无法解析子 Agent 续跑结果：${rawResp.slice(0, 200)}` }] };
+      }
+      if (!parsed?.ok && parsed?.error) {
+        return { isError: true, content: [{ type: "text", text: String(parsed.error) }] };
+      }
+      const run = parsed.run || parsed;
+      const summary = run.summary || {};
+      const markdown = formatBatchMarkdown([{ summary, outputText: run.outputText || "" }]);
+      return {
+        ...(summary.status !== "completed" ? { isError: true } : {}),
+        content: [{ type: "text", text: markdown }],
+        ...(summary.runId ? { details: { runs: [summary] } } : {})
+      };
+    }
+  });
+
   pi.registerCommand("agent", {
     description: "指定角色子 Agent 执行任务：/agent <角色名> <任务描述>",
     async handler(args, ctx) {
@@ -259,7 +351,7 @@ export default function (pi) {
       "[Pi Studio · Multi-Agent Orchestration]",
       "You can delegate independent research, review, or bounded implementation subtasks to specialized subagents using `run_subagent` or `run_subagents` (max 4 concurrent).",
       "Handle focused edits directly. Delegate only independent tasks when the expected time saved outweighs startup and repeated context; avoid duplicating reads or work already in progress.",
-      "When dispatching multiple `coder` subagents into the same workspace, assign strictly disjoint file scopes and tell them to run targeted checks (specific tests/typecheck) instead of concurrent full-repo builds (`npm run build` / `vite build`), leaving final full-repo verification to you after the batch completes.",
+      "When dispatching multiple `coder` subagents in parallel, pass `workspace: \"worktree\"` to isolate each coder in its own Git worktree branch so they never conflict on files, OR assign strictly disjoint file scopes when sharing a workspace. You can also continue or steer a finished subagent via `message_subagent({ runId, message })`.",
       "Available roles:",
       rolesLines
     ];

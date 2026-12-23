@@ -4,7 +4,14 @@ import { activeBranch } from "../shared/active-branch.js";
 import { basename, join } from "node:path";
 import { PiRpcProcess } from "./rpc-process.js";
 import { resolveAgentDir } from "./discovery.js";
-import type { MemoryOverviewPayload, MemorySettings } from "../shared/types.js";
+import type { MemoryLessonTarget, MemoryOverviewPayload, MemorySettings } from "../shared/types.js";
+import {
+  adoptLessonDraft,
+  dismissLessonDraft,
+  extractLessonDrafts,
+  previewLessonDraftAdoption,
+  readLessonDrafts
+} from "./memory-lessons.js";
 import {
   MEMORY_SUMMARY_MAX_BYTES,
   addMemoryNote,
@@ -400,6 +407,7 @@ export class MemoryManager {
       summaryMaxBytes: MEMORY_SUMMARY_MAX_BYTES,
       notes,
       summaries,
+      lessonDrafts: readLessonDrafts(this.memoryRoot),
       stats: {
         totalTracked: records.length,
         succeededCount: records.filter((r) => r.status === "succeeded").length,
@@ -430,6 +438,43 @@ export class MemoryManager {
     const removed = deleteMemoryNote(this.memoryRoot, filename);
     if (removed) this.options.onUpdated?.();
     return removed;
+  }
+
+  pendingLessonDraftCount(): number {
+    return readLessonDrafts(this.memoryRoot).filter((d) => d.status === "pending").length;
+  }
+
+  extractLessonDrafts(opts?: { projectId?: string; projectName?: string; cwd?: string }): {
+    addedCount: number;
+    overview: MemoryOverviewPayload;
+  } {
+    const { addedCount } = extractLessonDrafts(this.memoryRoot, opts);
+    if (addedCount > 0) this.options.onUpdated?.();
+    return { addedCount, overview: this.getOverview() };
+  }
+
+  previewLessonDraft(
+    draftId: string,
+    projectCwd: string,
+    overrides?: { target?: MemoryLessonTarget; skillName?: string; content?: string }
+  ) {
+    return previewLessonDraftAdoption(this.memoryRoot, draftId, projectCwd, overrides);
+  }
+
+  adoptLessonDraft(
+    draftId: string,
+    projectCwd: string,
+    overrides?: { target?: MemoryLessonTarget; skillName?: string; content?: string }
+  ) {
+    const result = adoptLessonDraft(this.memoryRoot, draftId, projectCwd, overrides);
+    this.options.onUpdated?.();
+    return { ...result, overview: this.getOverview() };
+  }
+
+  dismissLessonDraft(draftId: string) {
+    const draft = dismissLessonDraft(this.memoryRoot, draftId);
+    this.options.onUpdated?.();
+    return { draft, overview: this.getOverview() };
   }
 
   readFile(relPath: string, offset?: number, limit?: number) {
@@ -854,6 +899,11 @@ export class MemoryManager {
         index.lastPhase2At = nowMs;
         delete index.lastPhase2Error;
         writeMemoryIndex(this.memoryRoot, index);
+        try {
+          extractLessonDrafts(this.memoryRoot);
+        } catch {
+          // Best-effort lesson draft extraction never fails memory consolidation
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

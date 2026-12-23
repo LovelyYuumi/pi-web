@@ -18,9 +18,12 @@ it("opens the closest registered folder with host-native path semantics", () => 
   expect(workspaceFile({ folders }, "/repo", "../other/file")).toBeUndefined();
 });
 
-it("preserves tilde home paths instead of joining them onto the project cwd", () => {
+it("preserves tilde home paths and Pi 1.11+ scoped @ directories", () => {
   expect(toolPath("/repo/proj", "~/.npmrc")).toBe("~/.npmrc");
   expect(toolPath("C:\\Repo\\proj", "~\\.npmrc")).toBe("~/.npmrc");
   expect(toolPath("/repo/proj", "@~/.npmrc")).toBe("~/.npmrc");
+  expect(toolPath("/repo/proj", "@types/global.d.ts")).toBe("/repo/proj/@types/global.d.ts");
+  expect(toolPath("/repo/proj", "会議\u3000メモ.md")).toBe("/repo/proj/会議\u3000メモ.md");
   expect(workspaceFile({ folders: [{ path: "/repo/proj" }] }, "/repo/proj", "~/.npmrc")).toBeUndefined();
+  expect(workspaceFile({ folders: [{ path: "/repo/proj" }] }, "/repo/proj", "@types/global.d.ts")?.relPath).toBe("@types/global.d.ts");
 });

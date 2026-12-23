@@ -15,7 +15,7 @@ import { captureCheckBase, captureGitPreSnapshot, captureToolPreSnapshot } from 
 
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
-  process.stdout.write("1.10.0\n");
+  process.stdout.write("1.11.0\n");
   process.exit(0);
 }
 

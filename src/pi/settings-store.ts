@@ -81,7 +81,7 @@ export const STUDIO_DEFAULT_PERMISSION_MODE: SessionPermissionMode = "ask-risky"
 export function readConfiguredDefaultPermissionMode(agentDirOverride?: string): SessionPermissionMode | undefined {
   const data = readJsonObject(getPiDefaultPermissionPath(agentDirOverride));
   const raw = typeof data.defaultMode === "string" ? data.defaultMode.trim() : "";
-  if (raw === "read-only" || raw === "ask-risky" || raw === "standard") {
+  if (raw === "read-only" || raw === "ask-risky" || raw === "auto" || raw === "standard") {
     return raw;
   }
   return undefined;
@@ -95,8 +95,8 @@ export function writeDefaultPermissionMode(
   mode: SessionPermissionMode,
   agentDirOverride?: string
 ): SessionPermissionMode {
-  if (mode !== "read-only" && mode !== "ask-risky" && mode !== "standard") {
-    throw new Error("无效的默认权限模式，可选：read-only / ask-risky / standard");
+  if (mode !== "read-only" && mode !== "ask-risky" && mode !== "auto" && mode !== "standard") {
+    throw new Error("无效的默认权限模式，可选：read-only / ask-risky / auto / standard");
   }
   const filePath = getPiDefaultPermissionPath(agentDirOverride);
   const policyDir = join(resolveAgentDir(agentDirOverride), "pi-studio");
@@ -328,6 +328,10 @@ export function readCustomProvidersSafe(agentDirOverride?: string): SafeCustomPr
       if (!m || typeof m !== "object" || Array.isArray(m)) continue;
       const rec = m as Record<string, unknown>;
       if (typeof rec.id !== "string" || !rec.id.trim()) continue;
+      // Pi 1.11+ allows `type: "classifier" | "image"` entries in models.json.
+      // Keep non-chat models out of the compact chat-model form so saving never drops their type.
+      const rawType = typeof rec.type === "string" ? rec.type.trim() : "";
+      if (rawType && rawType !== "chat") continue;
       const inputs: Array<"text" | "image"> = [];
       if (Array.isArray(rec.input)) {
         if (rec.input.includes("text")) inputs.push("text");
@@ -447,18 +451,36 @@ export function upsertCustomProvider(
   }
 
   if (Array.isArray(input.models)) {
-    // The compact editor does not expose pricing tiers or all Pi model fields.
+    // The compact editor does not expose pricing tiers, non-chat model types, or all Pi model fields.
+    const modelSlotKey = (entry: Record<string, unknown>): string => {
+      const rawType = typeof entry.type === "string" ? entry.type.trim() : "";
+      return `${rawType || "chat"}:${String(entry.id ?? "").trim()}`;
+    };
     const previous = new Map<string, Record<string, unknown>>();
-    if (sameEndpoint && Array.isArray(existing.models)) {
+    const preservedNonChat: Array<Record<string, unknown>> = [];
+    if (Array.isArray(existing.models)) {
       for (const model of existing.models) {
-        if (model && typeof model.id === "string") previous.set(model.id, model);
+        if (!model || typeof model !== "object" || Array.isArray(model)) continue;
+        const rec = model as Record<string, unknown>;
+        if (typeof rec.id !== "string") continue;
+        if (sameEndpoint) previous.set(modelSlotKey(rec), rec);
+        const rawType = typeof rec.type === "string" ? rec.type.trim() : "";
+        if (rawType && rawType !== "chat") {
+          preservedNonChat.push({ ...rec });
+        }
       }
     }
     const cleanModels: Array<Record<string, unknown>> = [];
+    const seenKeys = new Set<string>();
     for (const m of input.models) {
       if (!m || typeof m.id !== "string" || !m.id.trim()) continue;
       const entry: Record<string, unknown> = { id: m.id.trim() };
-      const prev = previous.get(m.id.trim());
+      if (m.type === "classifier" || m.type === "image") {
+        entry.type = m.type;
+      }
+      const key = modelSlotKey(entry);
+      seenKeys.add(key);
+      const prev = previous.get(key);
       if (prev?.cost && (prev.baseUrl ?? rawBaseUrl) === (m.baseUrl?.trim() || rawBaseUrl)) entry.cost = prev.cost;
       if (m.name?.trim()) entry.name = m.name.trim();
       if (m.api?.trim()) entry.api = m.api.trim();
@@ -475,6 +497,11 @@ export function upsertCustomProvider(
         entry.maxTokens = Math.round(m.maxTokens);
       }
       cleanModels.push(entry);
+    }
+    for (const nonChat of preservedNonChat) {
+      if (!seenKeys.has(modelSlotKey(nonChat))) {
+        cleanModels.push(nonChat);
+      }
     }
     if (cleanModels.length > 0) {
       existing.models = cleanModels;

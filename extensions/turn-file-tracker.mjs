@@ -186,6 +186,30 @@ export function isWithinAuthorizedRoots(absPath, authorizedRoots) {
   return resolveCanonicalWithinRoots(absPath, authorizedRoots) !== null;
 }
 
+/**
+ * Pi 1.11+ literal path normalization: preserves leading `@` and Unicode spaces,
+ * expanding only `~`, `file://` URLs, and Windows shell drive prefixes.
+ */
+export function resolveLiteralToolPathArg(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath) return "";
+  let cleaned = rawPath;
+  if (process.platform === "win32") {
+    cleaned = windowsShellPath(cleaned);
+  }
+  if (cleaned === "~") return homedir();
+  if (cleaned.startsWith("~/") || (process.platform === "win32" && cleaned.startsWith("~\\"))) {
+    return join(homedir(), cleaned.slice(2));
+  }
+  if (cleaned.startsWith("file://")) {
+    try {
+      return fileURLToPath(cleaned);
+    } catch {
+      return "";
+    }
+  }
+  return cleaned;
+}
+
 export function cleanToolPathArg(rawPath) {
   if (typeof rawPath !== "string") return "";
   const cleaned = rawPath.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ").trim().replace(/^@/, "");
@@ -202,6 +226,32 @@ export function cleanToolPathArg(rawPath) {
     }
   }
   return process.platform === "win32" ? windowsShellPath(cleaned) : cleaned;
+}
+
+function pathExistsOnDisk(absPath) {
+  try {
+    lstatSync(absPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves a tool file argument across both Pi 1.11+ (literal `@` and Unicode spaces)
+ * and Pi 1.0–1.10 (stripped `@` and ASCII-normalized spaces). An existing literal entry
+ * always wins; for new files, `preferLiteral` follows Pi 1.11+ semantics.
+ */
+export function resolveToolPathArg(rawPath, cwd, { preferLiteral = false, toolName } = {}) {
+  if (typeof rawPath !== "string" || !rawPath) return "";
+  const literal = resolveLiteralToolPathArg(rawPath);
+  const legacy = cleanToolPathArg(rawPath);
+  if (!literal) return legacy;
+  if (!legacy || literal === legacy) return literal;
+  const baseCwd = cwd || process.cwd();
+  if (pathExistsOnDisk(resolve(baseCwd, literal))) return literal;
+  if (toolName !== "write" && pathExistsOnDisk(resolve(baseCwd, legacy))) return legacy;
+  return preferLiteral ? literal : legacy;
 }
 
 // Keep only the Git base and dirty bit. Status output can contain private filenames.
@@ -403,9 +453,10 @@ export function readFileSnapshotSync(absPath, metadataOnly = false) {
  */
 export function captureToolPreSnapshot({ snapDir, toolCallId, toolName, rawPath, cwd, authorizedRoots, runEpoch }) {
   if (!snapDir || !toolCallId) return { recorded: false, reason: "missing_args" };
-  const cleaned = cleanToolPathArg(rawPath);
-  if (!cleaned || cleaned.includes("\0")) return { recorded: false, reason: "invalid_path" };
   const baseCwd = cwd || process.cwd();
+  const preferLiteral = process.env.PI_STUDIO_LITERAL_TOOL_PATHS === "1";
+  const cleaned = resolveToolPathArg(rawPath, baseCwd, { preferLiteral, toolName });
+  if (!cleaned || cleaned.includes("\0")) return { recorded: false, reason: "invalid_path" };
   const absPath = resolve(baseCwd, cleaned);
   const roots = Array.isArray(authorizedRoots) && authorizedRoots.length > 0 ? authorizedRoots : [baseCwd];
   const canonicalAbs = resolveCanonicalWithinRoots(absPath, roots);
@@ -713,7 +764,8 @@ export default function turnFileTracker(pi) {
       if (toolName !== "write" && toolName !== "edit") return;
       if (status === "pending") {
         if (acpSeenCalls >= MAX_ACP_FILE_CALLS) return;
-        const cleaned = cleanToolPathArg(rawPath);
+        const preferLiteral = process.env.PI_STUDIO_LITERAL_TOOL_PATHS === "1";
+        const cleaned = resolveToolPathArg(rawPath, cwd, { preferLiteral, toolName });
         if (!cleaned || cleaned.includes("\0")) return;
         const roots = resolveCurrentAuthorizedRoots(snapDir, cwd);
         const absPath = resolveCanonicalWithinRoots(resolve(cwd, cleaned), roots);
@@ -730,7 +782,8 @@ export default function turnFileTracker(pi) {
       acpPending.delete(key);
       if (status !== "completed" || !pending) return;
       const roots = resolveCurrentAuthorizedRoots(snapDir, cwd);
-      const absPath = resolveCanonicalWithinRoots(resolve(cwd, cleanToolPathArg(rawPath)), roots);
+      const preferLiteral = process.env.PI_STUDIO_LITERAL_TOOL_PATHS === "1";
+      const absPath = resolveCanonicalWithinRoots(resolve(cwd, resolveToolPathArg(rawPath, cwd, { preferLiteral, toolName })), roots);
       if (absPath !== pending.absPath) return;
       const after = readFileSnapshotSync(absPath, acpCapturedBytes + MAX_SNAPSHOT_BYTES > MAX_ACP_SNAPSHOT_BYTES);
       if (!after) return;

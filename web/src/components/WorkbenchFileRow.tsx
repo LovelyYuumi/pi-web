@@ -144,7 +144,7 @@ export function WorkbenchFileRow({
       onDragStart={
         kind === "file"
           ? (event) => {
-              const mention = chatMention || (/\s/.test(relPath) ? `@${JSON.stringify(relPath)}` : `@${relPath}`);
+              const mention = chatMention || (/\s/.test(relPath) ? JSON.stringify(relPath) : relPath);
               event.dataTransfer?.setData(
                 "application/x-pi-studio-file",
                 JSON.stringify({ relPath, name, mention })

@@ -1,13 +1,48 @@
 import { describe, expect, it } from "vitest";
 import { resolvePiSchema, validatePiConfigDocument } from "../../src/pi/schema-validator.js";
 
-describe("Pi 1.10.0 schema validator", () => {
-  it("loads bundled 1.10.0 schemas for all 5 config file kinds", () => {
+describe("Pi 1.11.0 schema validator", () => {
+  it("loads bundled 1.11.0 schemas for all 5 config file kinds", () => {
     for (const kind of ["settings", "mcp", "models", "keybindings", "theme"] as const) {
       const resolved = resolvePiSchema(kind);
-      expect(resolved.schemaVersion).toBe("1.10.0");
+      expect(resolved.schemaVersion).toBe("1.11.0");
       expect(typeof resolved.schema).toBe("object");
     }
+  });
+
+  it("accepts Pi 1.11.0 typed classifier/image models, overrides, and markdown.showLinkUrls", () => {
+    const modelsRes = validatePiConfigDocument({
+      file: "models",
+      mode: "full",
+      scope: "global",
+      doc: {
+        providers: {
+          home: {
+            baseUrl: "http://127.0.0.1:4000/v1",
+            api: "openai-completions",
+            apiKey: "home",
+            models: [
+              { id: "gemma4" },
+              { type: "classifier", id: "gemma4", api: "typesafe-system-one", contextWindow: 32768 },
+              { type: "image", id: "flux", api: "openrouter-images" }
+            ],
+            imageModelOverrides: { flux: { name: "Flux" } },
+            classifierModelOverrides: { gemma4: { name: "Gemma Classifier" } }
+          }
+        }
+      }
+    });
+    expect(modelsRes.valid).toBe(true);
+    expect(modelsRes.errors).toHaveLength(0);
+
+    const settingsRes = validatePiConfigDocument({
+      file: "settings",
+      mode: "patch",
+      touchedTopKeys: ["markdown"],
+      doc: { markdown: { showLinkUrls: true } }
+    });
+    expect(settingsRes.valid).toBe(true);
+    expect(settingsRes.errors).toHaveLength(0);
   });
 
   it("rejects legacy SSE, embedded stdio command args, alias collisions, and project auth.provider in mcp.json", () => {
@@ -73,7 +108,7 @@ describe("Pi 1.10.0 schema validator", () => {
     const newerPiRes = validatePiConfigDocument({
       file: "mcp",
       mode: "full",
-      piVersion: "1.11.0",
+      piVersion: "1.12.0",
       scope: "global",
       doc: {
         futureTopLevelField: true,

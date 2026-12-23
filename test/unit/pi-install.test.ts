@@ -48,7 +48,7 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     expect(canInstallManagedPi()).toBe(supported);
   });
 
-  it("prefers an already-installed managed 1.10.0 Pi binary over an outdated 1.7.0 binary on PATH", async () => {
+  it("prefers an already-installed managed 1.11.0 Pi binary over an outdated 1.7.0 binary on PATH", async () => {
     if (process.platform === "win32") {
       // On Windows getManagedPiBinaryPath produces pi.exe; simulate explicit fallback logic cleanly on POSIX script hosts.
       return;
@@ -67,14 +67,14 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     // Without a managed install yet, resolves 1.7.0 with an upgrade warning.
     const initial = await ensurePiBinary(stateDir, { offline: true });
     expect(initial.version).toBe("1.7.0");
-    expect(initial.warning).toContain("1.10.0");
+    expect(initial.warning).toContain("1.11.0");
 
-    // Once managed 1.10.0 exists at getManagedPiBinaryPath(stateDir), ensurePiBinary automatically upgrades to it.
+    // Once managed 1.11.0 exists at getManagedPiBinaryPath(stateDir), ensurePiBinary automatically upgrades to it.
     const managedPath = getManagedPiBinaryPath(stateDir);
-    writeExecutableScript(managedPath, "1.10.0");
+    writeExecutableScript(managedPath, "1.11.0");
 
     const upgraded = await ensurePiBinary(stateDir, { offline: true });
-    expect(upgraded.version).toBe("1.10.0");
+    expect(upgraded.version).toBe("1.11.0");
     expect(upgraded.path).toBe(managedPath);
     expect(upgraded.warning).toBeUndefined();
 
@@ -224,12 +224,12 @@ describe("Managed Pi binary selection and upgrade fallback", () => {
     if (process.platform !== "win32") {
       const managedCurrent = getManagedPiBinaryPath(stateDir);
       fs.mkdirSync(path.dirname(managedCurrent), { recursive: true });
-      fs.writeFileSync(managedCurrent, "#!/bin/sh\necho 1.10.0\n", { mode: 0o755 });
+      fs.writeFileSync(managedCurrent, "#!/bin/sh\necho 1.11.0\n", { mode: 0o755 });
       vi.stubEnv("PATH", path.join(tmp, "empty-path"));
       vi.stubEnv("PI_WEB_PI_BIN", "");
       const resolved = resolveDaemonPiBinary(stateDir);
       expect(resolved.path).toBe(managedCurrent);
-      expect(resolved.version).toBe("1.10.0");
+      expect(resolved.version).toBe("1.11.0");
     }
   });
 });

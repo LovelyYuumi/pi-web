@@ -14,7 +14,9 @@ export function windowsShellPath(path: string): string {
 }
 
 export function toolPath(cwd: string, path: string): string {
-  const cleaned = path.replace(/^@/, "").trim();
+  // Preserve real scoped folder names like `@types/global.d.ts` (Pi 1.11+); only strip a
+  // legacy `@` prefix before home/absolute roots (`@~/.npmrc`, `@/etc/hosts`, `@C:\...`).
+  const cleaned = path.replace(/^@(?=[~/\\]|[A-Za-z]:[\\/])/, "").trim();
   if (cleaned === "~" || cleaned === "~/" || cleaned === "~\\") {
     return "~";
   }

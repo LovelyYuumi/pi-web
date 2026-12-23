@@ -64,7 +64,13 @@ export interface MergedGitPorcelainEntry {
 export function resolveCanonicalWithinRoots(absPath: string, authorizedRoots: string[]): string | null;
 export function verifyPinnedRoot(pinnedCanonicalPath: string): string | null;
 export function isWithinAuthorizedRoots(absPath: string, authorizedRoots: string[]): boolean;
+export function resolveLiteralToolPathArg(rawPath: unknown): string;
 export function cleanToolPathArg(rawPath: unknown): string;
+export function resolveToolPathArg(
+  rawPath: unknown,
+  cwd?: string,
+  options?: { preferLiteral?: boolean; toolName?: string }
+): string;
 export function currentCheckBase(cwd: string): Promise<{ head: string; dirty: boolean } | undefined>;
 export function captureCheckBase(snapDir: string, cwd: string, runEpoch: number, id: string, command: string): Promise<void>;
 export function takeCheckBase(snapDir: string, runEpoch: number, id: string): { head: string; dirty: boolean } | undefined;

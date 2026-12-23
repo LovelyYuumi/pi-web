@@ -284,7 +284,10 @@ describe("platform capabilities and managed Pi release", () => {
       mcpSchema: true,
       powershellTool: true,
       openrouterChatImages: true,
-      appendUsage: true
+      appendUsage: true,
+      codemodePendingNamespaces: false,
+      literalToolPaths: false,
+      typedModelsJson: false
     });
     expect(Object.values(getPlatformCapabilities("1.7.0").pi).every((v) => v === false)).toBe(true);
     expect(Object.values(getPlatformCapabilities(undefined).pi).every((v) => v === false)).toBe(true);
@@ -299,12 +302,20 @@ describe("platform capabilities and managed Pi release", () => {
     expect(JSON.stringify(caps)).not.toMatch(/token|secret|password/i);
   });
 
-  it("pins the managed Pi release to 1.10.0 with a digest for every supported platform", () => {
-    expect(MANAGED_PI_VERSION).toBe("1.10.0");
+  it("pins the managed Pi release to 1.11.0 with a digest for every supported platform", () => {
+    expect(MANAGED_PI_VERSION).toBe("1.11.0");
     expect(Object.keys(MANAGED_PI_SHA256).sort()).toEqual([
       "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"
     ]);
     for (const digest of Object.values(MANAGED_PI_SHA256)) expect(digest).toMatch(/^[0-9a-f]{64}$/);
+    const caps110 = getPlatformCapabilities("1.10.0");
+    expect(caps110.pi.codemodePendingNamespaces).toBe(true);
+    expect(caps110.pi.literalToolPaths).toBe(false);
+    expect(caps110.pi.typedModelsJson).toBe(false);
+    const caps111 = getPlatformCapabilities("1.11.0");
+    expect(caps111.pi.codemodePendingNamespaces).toBe(true);
+    expect(caps111.pi.literalToolPaths).toBe(true);
+    expect(caps111.pi.typedModelsJson).toBe(true);
   });
 
   it("parses and deduplicates multi-select directory paths from native pickers", () => {

@@ -52,7 +52,10 @@ export function getPlatformCapabilities(piVersion?: string): PlatformCapabilitie
       mcpSchema: modern,
       powershellTool: modern,
       openrouterChatImages: modern,
-      appendUsage: modern
+      appendUsage: modern,
+      codemodePendingNamespaces: piAtLeast(piVersion, 1, 10),
+      literalToolPaths: piAtLeast(piVersion, 1, 11),
+      typedModelsJson: piAtLeast(piVersion, 1, 11)
     }
   };
 }

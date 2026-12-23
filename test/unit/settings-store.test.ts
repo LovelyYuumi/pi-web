@@ -3,6 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  REDACTED_SENTINEL,
+  redactConfigForBrowser,
+  rehydrateRedactedSecrets
+} from "../../src/pi/config-redaction.js";
+import {
   applyGlobalDefaultContextWindowToModels,
   deleteCustomProvider,
   getPiDefaultPermissionPath,
@@ -215,5 +220,104 @@ describe("settings-store safety & modelOverrides separation", () => {
     expect(fs.existsSync(getPiDefaultPermissionPath(agentDir))).toBe(true);
     expect(fs.existsSync(path.join(agentDir, "settings.json"))).toBe(false);
     expect(() => writeDefaultPermissionMode("invalid" as "standard", agentDir)).toThrow(/无效的默认权限模式/);
+  });
+
+  it("redacts and rehydrates Pi 1.11.0 imageModelOverrides, classifierModelOverrides, and same-ID typed models", () => {
+    const disk = {
+      providers: {
+        home: {
+          baseUrl: "http://127.0.0.1:4000/v1",
+          apiKey: "sk-provider-literal",
+          models: [
+            { id: "shared", headers: { Authorization: "Bearer chat-secret" } },
+            { type: "classifier", id: "shared", api: "typesafe-system-one", headers: { Authorization: "Bearer clf-secret" } },
+            { type: "image", id: "shared", api: "openrouter-images", headers: { "X-Img-Key": "img-secret" } }
+          ],
+          modelOverrides: {
+            m1: { headers: { Authorization: "Bearer mo-secret" } }
+          },
+          imageModelOverrides: {
+            img1: { headers: { Authorization: "Bearer imo-secret", "X-Ref": "${IMG_TOKEN}" } }
+          },
+          classifierModelOverrides: {
+            clf1: { headers: { Authorization: "Bearer cmo-secret" } }
+          }
+        }
+      }
+    };
+
+    const redacted = redactConfigForBrowser("models", disk) as {
+      providers: { home: Record<string, unknown> };
+    };
+    const serialized = JSON.stringify(redacted);
+    for (const secret of ["sk-provider-literal", "chat-secret", "clf-secret", "img-secret", "mo-secret", "imo-secret", "cmo-secret"]) {
+      expect(serialized).not.toContain(secret);
+    }
+    expect((redacted.providers.home.imageModelOverrides as Record<string, { headers: Record<string, string> }>).img1.headers).toEqual({
+      Authorization: REDACTED_SENTINEL,
+      "X-Ref": "${IMG_TOKEN}"
+    });
+    expect((redacted.providers.home.classifierModelOverrides as Record<string, { headers: Record<string, string> }>).clf1.headers).toEqual({
+      Authorization: REDACTED_SENTINEL
+    });
+
+    const restored = rehydrateRedactedSecrets("models", redacted, disk) as typeof disk;
+    expect(restored.providers.home.apiKey).toBe("sk-provider-literal");
+    expect(restored.providers.home.models[0]?.headers?.Authorization).toBe("Bearer chat-secret");
+    expect(restored.providers.home.models[1]?.headers?.Authorization).toBe("Bearer clf-secret");
+    expect(restored.providers.home.models[2]?.headers?.["X-Img-Key"]).toBe("img-secret");
+    expect(restored.providers.home.modelOverrides.m1.headers.Authorization).toBe("Bearer mo-secret");
+    expect(restored.providers.home.imageModelOverrides.img1.headers.Authorization).toBe("Bearer imo-secret");
+    expect(restored.providers.home.classifierModelOverrides.clf1.headers.Authorization).toBe("Bearer cmo-secret");
+  });
+
+  it("preserves Pi 1.11.0 classifier and image models when editing chat models in upsertCustomProvider", () => {
+    const agentDir = mkAgentDir();
+    const file = path.join(agentDir, "models.json");
+    const baseUrl = "http://127.0.0.1:4000/v1";
+    const classifierEntry = {
+      type: "classifier",
+      id: "gemma4",
+      api: "typesafe-system-one",
+      contextWindow: 32768
+    };
+    const imageEntry = {
+      type: "image",
+      id: "flux",
+      api: "openrouter-images"
+    };
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        providers: {
+          home: {
+            baseUrl,
+            api: "openai-completions",
+            models: [{ id: "gemma4", name: "Gemma Chat" }, classifierEntry, imageEntry]
+          },
+          typesafe: {
+            classifierModelOverrides: { "jev-latest": { name: "Jev" } }
+          }
+        }
+      })
+    );
+
+    const customs = readCustomProvidersSafe(agentDir);
+    expect(customs.map((c) => c.providerId)).toEqual(["home"]);
+    expect(customs[0]?.models.map((m) => m.id)).toEqual(["gemma4"]);
+
+    upsertCustomProvider(
+      "home",
+      { baseUrl, api: "openai-completions", models: [{ id: "gemma4", name: "Gemma Chat v2" }] },
+      agentDir
+    );
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      providers: { home: { models: Array<Record<string, unknown>> } };
+    };
+    expect(saved.providers.home.models).toEqual([
+      { id: "gemma4", name: "Gemma Chat v2" },
+      classifierEntry,
+      imageEntry
+    ]);
   });
 });

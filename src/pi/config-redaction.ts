@@ -59,6 +59,39 @@ function rehydrateStringMap(incoming: unknown, existing: unknown, onlyKeys?: (k:
   return out;
 }
 
+const MODEL_OVERRIDE_KEYS = ["modelOverrides", "imageModelOverrides", "classifierModelOverrides"] as const;
+
+function modelEntryKey(model: Record<string, unknown>): string {
+  const rawType = typeof model.type === "string" ? model.type.trim() : "";
+  const type = rawType || "chat";
+  return `${type}:${String(model.id ?? "")}`;
+}
+
+function redactOverridesMap(rawMap: unknown): unknown {
+  if (!isPlainObject(rawMap)) return rawMap;
+  const overrides: Record<string, unknown> = {};
+  for (const [mid, rawOv] of Object.entries(rawMap)) {
+    if (isPlainObject(rawOv) && rawOv.headers !== undefined) {
+      overrides[mid] = { ...rawOv, headers: redactHeadersMap(rawOv.headers) };
+    } else {
+      overrides[mid] = rawOv;
+    }
+  }
+  return overrides;
+}
+
+function rehydrateOverridesMap(incomingMap: unknown, diskMap: unknown): unknown {
+  if (!isPlainObject(incomingMap) || !isPlainObject(diskMap)) return incomingMap;
+  const overrides: Record<string, unknown> = { ...incomingMap };
+  for (const [mid, rawOv] of Object.entries(incomingMap)) {
+    const diskOv = diskMap[mid];
+    if (isPlainObject(rawOv) && isPlainObject(diskOv) && rawOv.headers !== undefined) {
+      overrides[mid] = { ...rawOv, headers: rehydrateStringMap(rawOv.headers, diskOv.headers) };
+    }
+  }
+  return overrides;
+}
+
 /**
  * Strip literal secrets from `models.json` or `mcp.json` before returning JSON to the browser.
  * Preserves `${VAR}` env refs and `!command` resolvers so users can inspect/edit wiring cleanly.
@@ -77,16 +110,10 @@ export function redactConfigForBrowser(file: "models" | "mcp", doc: unknown): Re
         const prov: Record<string, unknown> = { ...rawProv };
         if (prov.apiKey !== undefined) prov.apiKey = maskIfLiteralSecret(prov.apiKey);
         if (prov.headers !== undefined) prov.headers = redactHeadersMap(prov.headers);
-        if (isPlainObject(prov.modelOverrides)) {
-          const overrides: Record<string, unknown> = {};
-          for (const [mid, rawOv] of Object.entries(prov.modelOverrides)) {
-            if (isPlainObject(rawOv) && rawOv.headers !== undefined) {
-              overrides[mid] = { ...rawOv, headers: redactHeadersMap(rawOv.headers) };
-            } else {
-              overrides[mid] = rawOv;
-            }
+        for (const key of MODEL_OVERRIDE_KEYS) {
+          if (isPlainObject(prov[key])) {
+            prov[key] = redactOverridesMap(prov[key]);
           }
-          prov.modelOverrides = overrides;
         }
         if (Array.isArray(prov.models)) {
           prov.models = prov.models.map((m) =>
@@ -141,24 +168,19 @@ export function rehydrateRedactedSecrets(
           prov.apiKey = diskProv.apiKey;
         }
         if (prov.headers !== undefined) prov.headers = rehydrateStringMap(prov.headers, diskProv.headers);
-        if (isPlainObject(prov.modelOverrides) && isPlainObject(diskProv.modelOverrides)) {
-          const overrides: Record<string, unknown> = { ...prov.modelOverrides };
-          for (const [mid, rawOv] of Object.entries(prov.modelOverrides)) {
-            const diskOv = diskProv.modelOverrides[mid];
-            if (isPlainObject(rawOv) && isPlainObject(diskOv) && rawOv.headers !== undefined) {
-              overrides[mid] = { ...rawOv, headers: rehydrateStringMap(rawOv.headers, diskOv.headers) };
-            }
+        for (const key of MODEL_OVERRIDE_KEYS) {
+          if (isPlainObject(prov[key]) && isPlainObject(diskProv[key])) {
+            prov[key] = rehydrateOverridesMap(prov[key], diskProv[key]);
           }
-          prov.modelOverrides = overrides;
         }
         if (Array.isArray(prov.models) && Array.isArray(diskProv.models)) {
-          const diskById = new Map<string, Record<string, unknown>>();
+          const diskByKey = new Map<string, Record<string, unknown>>();
           for (const dm of diskProv.models) {
-            if (isPlainObject(dm) && typeof dm.id === "string") diskById.set(dm.id, dm);
+            if (isPlainObject(dm) && typeof dm.id === "string") diskByKey.set(modelEntryKey(dm), dm);
           }
           prov.models = prov.models.map((m) => {
             if (!isPlainObject(m) || typeof m.id !== "string") return m;
-            const dm = diskById.get(m.id);
+            const dm = diskByKey.get(modelEntryKey(m));
             if (!dm || m.headers === undefined) return m;
             return { ...m, headers: rehydrateStringMap(m.headers, dm.headers) };
           });

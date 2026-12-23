@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { hasClaudeProjectHooks } from "../../extensions/hooks-runtime.mjs";
 import { isPathInsideDir, pathsEqual } from "../platform/paths.js";
 import { pathLookupCommand, resolveCommandOnPath, resolvePiInvocation } from "../platform/pi-spawn.js";
 import type { ProjectTrustNotice } from "../shared/types.js";
@@ -20,8 +21,8 @@ export class PiBinaryNotFoundError extends Error {}
 
 const MIN_PI_VERSION = { major: 1, minor: 0, patch: 0 };
 /** Reference Pi release Pi Studio is developed and tested against. Keep in sync with the managed installer. */
-export const REFERENCE_PI_VERSION = "1.10.0";
-const REFERENCE_PI_MINOR = 10;
+export const REFERENCE_PI_VERSION = "1.11.0";
+const REFERENCE_PI_MINOR = 11;
 
 export const PROJECT_AGENT_ROLE_DIRS = {
   project: ".pi/agents",
@@ -230,6 +231,7 @@ export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): Pro
   };
 
   checkRel(".pi/settings.json");
+  checkRel(".pi/hooks.json");
   checkRel(".pi/mcp.json");
   checkRel(".pi/extensions");
   checkRel(".pi/skills");
@@ -238,6 +240,7 @@ export function inspectProjectTrust(cwd: string, explicitAgentDir?: string): Pro
   checkRel(".pi/SYSTEM.md");
   checkRel(".pi/APPEND_SYSTEM.md");
   for (const roleDir of Object.values(PROJECT_AGENT_ROLE_DIRS)) checkRel(roleDir);
+  for (const claudeRel of hasClaudeProjectHooks(resolvedCwd)) resources.push(claudeRel);
 
   // Also check .agents/skills in cwd or ancestors (matching Pi docs/security.md & core/trust-manager.js:
   // global ~/.agents/skills is always treated as a trusted user resource and ignored here).

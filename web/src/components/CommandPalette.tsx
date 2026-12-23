@@ -109,7 +109,7 @@ function formatFileMention(file: WorkspaceIndexedFile, effectiveProject?: Regist
   const folder = effectiveProject?.folders.find((f) => f.folderId === file.folderId);
   const isDefault = !effectiveProject || file.folderId === effectiveProject.defaultFolderId;
   const raw = isDefault || !folder ? file.relPath : `${folder.path.replace(/[\\/]+$/, "")}/${file.relPath}`;
-  return "@" + (/\s/.test(raw) ? JSON.stringify(raw) : raw);
+  return /\s/.test(raw) ? JSON.stringify(raw) : raw;
 }
 
 export function CommandPalette({
@@ -321,7 +321,7 @@ export function CommandPalette({
       ensureCmd("review", uiText("只读代码审查（工作区或本会话变更）"));
       ensureCmd("tree", uiText("打开会话分支树并切换历史叶节点"));
       ensureCmd("fork", uiText("从最近提问新建独立分叉会话"));
-      ensureCmd("permission", uiText("切换工具权限模式（read-only / ask-risky / standard）"));
+      ensureCmd("permission", uiText("切换工具权限模式（read-only / ask-risky / auto / standard）"));
       ensureCmd("goal", uiText("启动自主目标推进与验收模式"));
       ensureCmd("export", uiText("生成跨 Agent 脱敏交接摘要或原始记录"));
       ensureCmd("grill-me", uiText("发起决策树深度需求访谈"));

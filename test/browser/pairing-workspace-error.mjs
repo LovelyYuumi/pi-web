@@ -164,7 +164,7 @@ const meta = (s) => ({
   createdAt: new Date(stamp).toISOString(), modifiedAt: new Date(stamp).toISOString(), isActiveInWeb: false
 });
 
-async function chatFixture(t, { onResume, onRevert, onResend, fileConflict = false, history = [meta(alpha), meta(beta)] } = {}) {
+async function chatFixture(t, { onResume, onRevert, fileConflict = false, plannedFiles = [], tailTurnCount = 1, history = [meta(alpha), meta(beta)] } = {}) {
   const previewCalls = [];
   const revertCalls = [];
   const resumeCalls = [];
@@ -196,33 +196,44 @@ async function chatFixture(t, { onResume, onRevert, onResend, fileConflict = fal
         const sessionKey = decodeURIComponent(path.split("/")[3]);
         const turnId = url.searchParams.get("turnId");
         previewCalls.push([sessionKey, turnId]);
-        return json({ targetTurnId: turnId, targetEntryId: `entry-${turnId}`, activeLeafId: `${sessionKey}-leaf`, tailTurnCount: 1,
-          canRevert: !fileConflict, plannedFiles: [], blockers: fileConflict ? [{code:"file_conflict",message:"File changed"}] : [],
-          planFingerprint: `${sessionKey}-plan` });
-      }
-      if (path.endsWith("/checkpoint/resend")) {
-        const req = request.postDataJSON();
-        const sent = onResend?.(req) !== false;
-        alphaSnapshot = { ...alpha, seq: 2, turns: [alpha.turns[0],makeTurn("replacement",req.message)] };
-        return json({ snapshot: alphaSnapshot, sent, revertedPaths:[] });
+        return json({
+          targetTurnId: turnId,
+          targetEntryId: `entry-${turnId}`,
+          activeLeafId: `${sessionKey}-leaf`,
+          tailTurnCount,
+          canRevert: !fileConflict,
+          plannedFiles,
+          blockers: fileConflict ? [{ code: "file_conflict", message: "File changed" }] : [],
+          planFingerprint: `${sessionKey}-plan`
+        });
       }
       if (path.endsWith("/checkpoint/revert")) {
-        revertCalls.push([decodeURIComponent(path.split("/")[3]), request.postDataJSON()]);
+        const body = request.postDataJSON();
+        revertCalls.push([decodeURIComponent(path.split("/")[3]), body]);
         return Promise.resolve(onRevert?.()).then(() => {
           alphaSnapshot = { ...alpha, seq: 2, turns: alpha.turns.slice(0, 1) };
-          return json({ snapshot: alphaSnapshot, revertedTurnIds: ["target"], revertedPaths: [], editorText: restoredPrompt });
+          return json({
+            ok: true,
+            checkpointId: "ckpt-1",
+            snapshot: alphaSnapshot,
+            revertedTurnIds: ["target"],
+            revertedPaths: body.mode === "both" ? plannedFiles.map((f) => f.path) : [],
+            activeLeafId: `${alpha.sessionKey}-parent`,
+            editorText: restoredPrompt
+          });
         });
       }
     }
   });
   const { page } = env;
   const composer = page.getByRole("textbox", { name: "消息内容", exact: true });
-  const checkpointName = "原子联合 Checkpoint 回退";
-  const dialog = page.getByRole("dialog", { name: checkpointName });
-  const confirm = dialog.getByRole("button", { name: "确认原子回退" });
+  const dialog = page.getByRole("dialog", { name: "撤回到输入框" });
+  const confirm = dialog.getByRole("button", { name: /^(撤回到输入框|回退文件并放回输入框)$/ });
   const openCheckpoint = async () => {
-    await page.getByRole("button", { name: checkpointName, exact: true }).click();
-    await dialog.getByText("没有需要恢复的工作区文件；确认后只回退对话。").waitFor();
+    const target = page.locator("[data-turn-id=target]");
+    await target.hover();
+    await target.getByRole("button", { name: "修改并重新提问" }).click();
+    await dialog.waitFor();
   };
   const openAlphaFromBeta = async () => {
     await page.goto(chatUrl(beta.sessionId));
@@ -277,8 +288,10 @@ test("a stale missing-session URL falls back to the project default instead of a
   assert.deepEqual(openCalls, [`/api/projects/${projectId}/open`]);
 });
 
-test("Back dismisses a checkpoint preview rather than retargeting a shared turn ID", async (t) => {
-  const { page, openAlphaFromBeta, openCheckpoint, dialog, previewCalls, revertCalls } = await chatFixture(t);
+test("Back dismisses a rewind dialog rather than retargeting a shared turn ID", async (t) => {
+  const { page, openAlphaFromBeta, openCheckpoint, dialog, previewCalls, revertCalls } = await chatFixture(t, {
+    tailTurnCount: 2
+  });
   await openAlphaFromBeta();
   await openCheckpoint();
   await page.goBack();
@@ -288,69 +301,71 @@ test("Back dismisses a checkpoint preview rather than retargeting a shared turn 
   assert.deepEqual(revertCalls, []);
 });
 
+test("pencil fast-rewinds the latest clean turn straight to the composer while preserving unsent drafts", async (t) => {
+  const { page, composer, revertCalls, previewCalls } = await chatFixture(t);
+  await page.goto(chatUrl(alpha.sessionId));
+  await composer.fill(alphaDraft);
+  const target = page.locator("[data-turn-id=target]");
+  await target.hover();
+  await target.getByRole("button", { name: "修改并重新提问" }).click();
+  await composer.filter({ hasText: /^Unsent Alpha draft\s+Original checkpoint prompt$/ }).waitFor();
+  assert.equal(await page.locator("[data-turn-id=target]").count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "撤回到输入框" }).count(), 0);
+  assert.deepEqual(previewCalls, [[alpha.sessionKey, "target"]]);
+  assert.deepEqual(revertCalls, [[alpha.sessionKey, {
+    turnId: "target", expectedLeafId: `${alpha.sessionKey}-leaf`, mode: "conversation"
+  }]]);
+});
+
 for (const mode of ["conversation", "both"]) {
-  test("pencil keeps the chat, requires an explicit rewind scope and preserves drafts: " + mode, async t => {
-    const sent = [];
-    const { page, composer } = await chatFixture(t,{onResend:body => sent.push(body)});
+  test("pencil with file edits opens scope modal and returns prompt to composer: " + mode, async (t) => {
+    const { page, composer, dialog, confirm, revertCalls, previewCalls } = await chatFixture(t, {
+      plannedFiles: [{ path: "src/app.ts", action: "restore", turnCount: 1 }]
+    });
     await page.goto(chatUrl(alpha.sessionId));
     await composer.fill(alphaDraft);
     const target = page.locator("[data-turn-id=target]");
     await target.hover();
-    await target.getByRole("button",{name:"修改并重新提问"}).click();
-    const input = target.locator(".turn-inline-edit-textarea");
-    await input.fill("Edited prompt");
-    await input.press("Control+Enter");
-    const dialog = page.getByRole("dialog",{name:"在当前会话重新提问"});
-    const submit = dialog.getByRole("button",{name:"回退并发送"});
+    await target.getByRole("button", { name: "修改并重新提问" }).click();
+    await dialog.waitFor();
     const choices = dialog.getByRole("radio");
-    await choices.first().waitFor();
-    assert.ok(await submit.isDisabled());
-    await choices.first().check();
-    await dialog.getByRole("button",{name:"取消"}).click();
-    assert.equal(await input.inputValue(),"Edited prompt");
-    assert.deepEqual(sent,[]);
-    await target.getByRole("button",{name:"选择回退范围"}).click();
-    await choices.first().waitFor();
-    assert.ok(await submit.isDisabled());
-    await choices.nth(mode === "conversation" ? 0 : 1).check();
-    await submit.click();
-    await dialog.waitFor({state:"hidden"});
-    await page.locator("[data-turn-id=replacement]").waitFor();
-    assert.equal(await composer.textContent(),alphaDraft);
-    assert.equal(page.url(),chatUrl(alpha.sessionId));
-    assert.deepEqual(sent,[{turnId:"target",entryId:"entry-target",mode,message:"Edited prompt",
-      expectedLeafId:alpha.sessionKey+"-leaf",...(mode==="both"?{planFingerprint:alpha.sessionKey+"-plan"}:{})}]);
+    // Defaults to joint file rollback when files changed and preflight passed
+    assert.equal(await choices.nth(1).isChecked(), true);
+    if (mode === "conversation") {
+      await choices.nth(0).check();
+    }
+    await confirm.click();
+    await dialog.waitFor({ state: "hidden" });
+    await composer.filter({ hasText: /^Unsent Alpha draft\s+Original checkpoint prompt$/ }).waitFor();
+    assert.equal(await page.locator("[data-turn-id=target]").count(), 0);
+    assert.equal(page.url(), chatUrl(alpha.sessionId));
+    // Pre-fetched preview reused with zero redundant preview calls
+    assert.deepEqual(previewCalls, [[alpha.sessionKey, "target"]]);
+    assert.deepEqual(revertCalls, [[alpha.sessionKey, {
+      turnId: "target",
+      expectedLeafId: `${alpha.sessionKey}-leaf`,
+      mode,
+      ...(mode === "both" ? { planFingerprint: `${alpha.sessionKey}-plan` } : {})
+    }]]);
   });
 }
 
-test("a file conflict disables joint rewind, and an unconfirmed resend preserves the edit and draft", async t => {
-  const { page, composer } = await chatFixture(t,{fileConflict:true,onResend:()=>false});
+test("a file conflict disables joint file rollback and defaults to conversation-only rewind to composer", async (t) => {
+  const { page, composer, dialog, confirm, revertCalls } = await chatFixture(t, { fileConflict: true });
   await page.goto(chatUrl(alpha.sessionId));
   await composer.fill(alphaDraft);
   const row = page.locator("[data-turn-id=target]");
   await row.hover();
-  await row.getByRole("button",{name:"修改并重新提问"}).click();
-  await row.locator("textarea").fill("Keep edited text");
-  await row.getByRole("button",{name:"选择回退范围"}).click();
-  const dialog = page.getByRole("dialog",{name:"在当前会话重新提问"});
-  await dialog.getByText("File changed",{exact:false}).waitFor();
+  await row.getByRole("button", { name: "修改并重新提问" }).click();
+  await dialog.waitFor();
+  await dialog.getByText("File changed", { exact: false }).waitFor();
   assert.ok(await dialog.getByRole("radio").nth(1).isDisabled());
-  await dialog.getByRole("radio").first().check();
-  await dialog.getByRole("button",{name:"回退并发送"}).click();
-  await composer.filter({hasText:/Unsent Alpha draft\s+Keep edited text/}).waitFor();
-});
-
-test("checkpoint success appends the restored prompt to the unsent draft", async (t) => {
-  const { page, composer, dialog, openCheckpoint, confirm, revertCalls } = await chatFixture(t);
-  await page.goto(chatUrl(alpha.sessionId));
-  await composer.fill(alphaDraft);
-  await openCheckpoint();
+  assert.equal(await dialog.getByRole("radio").nth(0).isChecked(), true);
   await confirm.click();
   await dialog.waitFor({ state: "hidden" });
   await composer.filter({ hasText: /^Unsent Alpha draft\s+Original checkpoint prompt$/ }).waitFor();
-  assert.equal(await page.locator("[data-turn-id=target]").count(), 0);
   assert.deepEqual(revertCalls, [[alpha.sessionKey, {
-    turnId: "target", expectedLeafId: `${alpha.sessionKey}-leaf`, planFingerprint: `${alpha.sessionKey}-plan`
+    turnId: "target", expectedLeafId: `${alpha.sessionKey}-leaf`, mode: "conversation"
   }]]);
 });
 
@@ -359,6 +374,7 @@ test("a delayed checkpoint cannot pull Back forward or close a newer dialog", as
   const pendingRevert = new Promise((resolve) => { release = resolve; });
   t.after(release);
   const { page, composer, dialog, openAlphaFromBeta, openCheckpoint, confirm, revertCalls } = await chatFixture(t, {
+    tailTurnCount: 2,
     onRevert: () => pendingRevert
   });
   await openAlphaFromBeta();
@@ -373,7 +389,7 @@ test("a delayed checkpoint cannot pull Back forward or close a newer dialog", as
   await composer.fill(betaDraft);
   await openCheckpoint();
   release();
-  await page.getByText("已原子回退 1 轮（恢复 0 个文件）", { exact: true }).waitFor();
+  await page.getByText("已撤回 1 轮到输入框（原回答保留在 /tree）", { exact: true }).waitFor();
   assert.equal(await confirm.isEnabled(), true);
   assert.equal(page.url(), chatUrl(beta.sessionId));
   assert.equal(await composer.textContent(), betaDraft);

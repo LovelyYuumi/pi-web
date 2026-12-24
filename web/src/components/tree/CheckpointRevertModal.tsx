@@ -1,29 +1,53 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { CheckpointPreviewResponse, CheckpointRevertResponse, ResendRequest, ResendResult } from "@shared/types";
-import { fetchCheckpointPreview, revertSessionCheckpoint, rewindAndResend } from "../../lib/api";
+import type { CheckpointPreviewResponse, CheckpointRevertResponse } from "@shared/types";
+import { fetchCheckpointPreview, revertSessionCheckpoint } from "../../lib/api";
 import { serverText, uiText } from "../../lib/i18n";
 
 interface CheckpointRevertModalProps {
   sessionKey: string;
   turnId: string;
-  edit?: Pick<ResendRequest, "entryId" | "message">;
-  onResent: (res: ResendResult) => void;
+  initialPreview?: CheckpointPreviewResponse;
+  allowConversationOnly?: boolean;
   onClose: () => void;
   onReverted: (res: CheckpointRevertResponse) => void;
+}
+
+function hasStructuralBlocker(preview: CheckpointPreviewResponse | null): boolean {
+  if (!preview) return true;
+  return preview.blockers.some(
+    (b) => b.code === "busy" || b.code === "no_parent_leaf" || b.code === "leaf_mismatch"
+  );
+}
+
+function canRewindConversationOnly(preview: CheckpointPreviewResponse | null): boolean {
+  return Boolean(preview?.activeLeafId && preview.targetEntryId && !hasStructuralBlocker(preview));
+}
+
+function defaultModeFor(
+  preview: CheckpointPreviewResponse | null,
+  allowConversationOnly: boolean
+): "conversation" | "both" | undefined {
+  if (!preview) return undefined;
+  if (!allowConversationOnly) return "both";
+  if (preview.plannedFiles.length > 0 && preview.canRevert) return "both";
+  if (canRewindConversationOnly(preview)) return "conversation";
+  return undefined;
 }
 
 export function CheckpointRevertModal({
   sessionKey,
   turnId,
-  edit,
-  onResent,
+  initialPreview,
+  allowConversationOnly = false,
   onClose,
   onReverted
 }: CheckpointRevertModalProps) {
-  const [preview, setPreview] = useState<CheckpointPreviewResponse | null>(null);
-  const [mode, setMode] = useState<ResendRequest["mode"]>();
-  const title = edit ? uiText("在当前会话重新提问") : uiText("原子联合 Checkpoint 回退");
-  const [loading, setLoading] = useState(true);
+  const [preview, setPreview] = useState<CheckpointPreviewResponse | null>(initialPreview ?? null);
+  const [mode, setMode] = useState<"conversation" | "both" | undefined>(() =>
+    defaultModeFor(initialPreview ?? null, allowConversationOnly)
+  );
+  const title = allowConversationOnly ? uiText("撤回到输入框") : uiText("原子联合 Checkpoint 回退");
+  const [loading, setLoading] = useState(!initialPreview);
   const [submitting, setSubmitting] = useState(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const submitInFlight = useRef(false);
@@ -42,7 +66,10 @@ export function CheckpointRevertModal({
     setSubmitError(null);
     try {
       const next = await fetchCheckpointPreview(sessionKey, turnId);
-      if (previewRequest.current === request) setPreview(next);
+      if (previewRequest.current === request) {
+        setPreview(next);
+        setMode(defaultModeFor(next, allowConversationOnly));
+      }
     } catch (err) {
       if (previewRequest.current === request) {
         setPreviewError(err instanceof Error ? serverText(err.message) : uiText("预检联合 Checkpoint 失败"));
@@ -57,7 +84,9 @@ export function CheckpointRevertModal({
 
   useEffect(() => {
     closeButton.current?.focus();
-    void loadPreview();
+    if (!initialPreview) {
+      void loadPreview();
+    }
     return () => { previewRequest.current = null; };
   }, [sessionKey, turnId]);
 
@@ -69,27 +98,29 @@ export function CheckpointRevertModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, submitting]);
 
-  const validTarget = !!preview?.activeLeafId && preview.targetEntryId === edit?.entryId;
-  const canSubmit = edit ? validTarget && (mode === "conversation" || (mode === "both" && preview?.canRevert))
-    : preview?.canRevert;
+  const validConversation = canRewindConversationOnly(preview);
+  const showScopeChoices = Boolean(
+    allowConversationOnly && preview && (preview.plannedFiles.length > 0 || !preview.canRevert)
+  );
+  const canSubmit = allowConversationOnly
+    ? mode === "conversation"
+      ? validConversation
+      : mode === "both" && Boolean(preview?.canRevert)
+    : Boolean(preview?.canRevert);
+
   const handleConfirm = async () => {
     if (!preview || !canSubmit || submitInFlight.current || submitError) return;
     submitInFlight.current = true;
     setSubmitting(true);
     try {
-      if (edit) {
-        if (!mode || !preview.activeLeafId) return;
-        const result = await rewindAndResend(sessionKey, {
-          turnId, entryId: edit.entryId, message: edit.message, mode, expectedLeafId: preview.activeLeafId,
-          ...(mode === "both" ? { planFingerprint: preview.planFingerprint } : {})
-        });
-        onResent(result);
-        return;
-      }
+      const effectiveMode = allowConversationOnly ? mode : undefined;
       const res = await revertSessionCheckpoint(sessionKey, {
         turnId: preview.targetTurnId,
         expectedLeafId: preview.activeLeafId,
-        ...(preview.planFingerprint ? { planFingerprint: preview.planFingerprint } : {})
+        ...(effectiveMode ? { mode: effectiveMode } : {}),
+        ...(effectiveMode !== "conversation" && preview.planFingerprint
+          ? { planFingerprint: preview.planFingerprint }
+          : {})
       });
       onReverted(res);
     } catch (err) {
@@ -99,6 +130,10 @@ export function CheckpointRevertModal({
       setSubmitting(false);
     }
   };
+
+  const showFileList = !allowConversationOnly || mode === "both";
+  const showBlockers = Boolean(preview && preview.blockers.length > 0);
+  const isDangerSubmit = !allowConversationOnly || (mode === "both" && Boolean(preview?.plannedFiles.length));
 
   return (
     <div
@@ -117,7 +152,8 @@ export function CheckpointRevertModal({
         </div>
 
         <div class="wb-empty-note" style={{ textAlign: "left", padding: 0 }}>
-          {edit ? uiText("回到这条提问之前，发送修改后的内容。原回答和后续对话可在 /tree 中查看。")
+          {allowConversationOnly
+            ? uiText("撤回这条提问及之后的对话，并将原提问放回主输入框重新编辑。原回答和后续对话保留在 /tree 中。")
             : uiText("联合回退处理所选轮次及之后的对话和文件，并把原提问放回输入框。所有检查通过才会修改文件，不允许部分撤销；若文件恢复或对话回退中途失败，会尝试恢复已改动的文件。")}
         </div>
 
@@ -130,31 +166,51 @@ export function CheckpointRevertModal({
               <span>{uiText(preview.canRevert ? "涉及文件：{0} 个" : "通过文件检查：{0} 个", preview.plannedFiles.length)}</span>
             </div>
 
-            {edit && (
+            {showScopeChoices ? (
               <div class="rewind-options" role="radiogroup" aria-label={uiText("选择回退范围")}>
                 <label>
-                  <input type="radio" name="rewind" checked={mode === "conversation"} disabled={submitting || !validTarget}
-                    onChange={() => setMode("conversation")} />
-                  <span>{uiText("仅回退对话")}<small>{uiText("保留工作区当前的文件。")}</small></span>
+                  <input
+                    type="radio"
+                    name="rewind"
+                    checked={mode === "conversation"}
+                    disabled={submitting || !validConversation}
+                    onChange={() => setMode("conversation")}
+                  />
+                  <span>
+                    {uiText("仅撤回对话到输入框")}
+                    <small>{uiText("保留工作区当前的文件。")}</small>
+                  </span>
                 </label>
                 <label>
-                  <input type="radio" name="rewind" checked={mode === "both"} disabled={submitting || !validTarget || !preview.canRevert}
-                    onChange={() => setMode("both")} />
-                  <span>{uiText("同时回退文件")}<small>{uiText("恢复从这一轮开始的文件改动，发送前再次核对。")}</small></span>
+                  <input
+                    type="radio"
+                    name="rewind"
+                    checked={mode === "both"}
+                    disabled={submitting || !preview.canRevert}
+                    onChange={() => setMode("both")}
+                  />
+                  <span>
+                    {uiText("同时回退文件并放回输入框")}
+                    <small>{uiText("恢复从这一轮开始的文件改动，放回输入框前再次核对。")}</small>
+                  </span>
                 </label>
               </div>
-            )}
-            {edit && !validTarget && !preview.blockers.length && <div role="alert">{uiText("原提问或会话已变化，请刷新后重试。")}</div>}
-            {preview.blockers.length > 0 && mode !== "conversation" ? (
+            ) : null}
+
+            {showBlockers ? (
               <div class="wt-modal-warn-box">
-                <strong>{edit ? uiText("暂时无法同时回退文件") : uiText("预检未通过，不会修改文件或回退对话：")}</strong>
+                <strong>
+                  {allowConversationOnly && validConversation
+                    ? uiText("暂时无法同时回退文件")
+                    : uiText("预检未通过，不会修改文件或回退对话：")}
+                </strong>
                 {preview.blockers.map((b, idx) => (
                   <span key={`${b.code}-${b.path ?? idx}`}>· {serverText(b.message)}</span>
                 ))}
               </div>
             ) : null}
 
-            {edit && mode !== "both" ? null : preview.plannedFiles.length > 0 ? (
+            {showFileList && preview.plannedFiles.length > 0 ? (
               <div class="git-commit-files">
                 {preview.plannedFiles.map((f) => (
                   <div key={f.path} class="git-commit-file-line">
@@ -168,7 +224,7 @@ export function CheckpointRevertModal({
                   </div>
                 ))}
               </div>
-            ) : preview.canRevert ? (
+            ) : preview.plannedFiles.length === 0 && preview.canRevert && preview.blockers.length === 0 ? (
               <div class="wb-empty-note">
                 {uiText("没有需要恢复的工作区文件；确认后只回退对话。")}
               </div>
@@ -193,12 +249,19 @@ export function CheckpointRevertModal({
           </button>
           <button
             type="button"
-            class={edit && mode !== "both" ? "btn-primary btn-xs" : "btn-danger-sm"}
+            class={isDangerSubmit ? "btn-danger-sm" : "btn-primary btn-xs"}
             disabled={!canSubmit || loading || submitting || Boolean(submitError)}
             onClick={() => void handleConfirm()}
           >
-            {edit ? submitting ? uiText("正在重新提问…") : uiText("回退并发送")
-              : submitting ? uiText("原子回退中…") : uiText("确认原子回退")}
+            {allowConversationOnly
+              ? submitting
+                ? uiText("正在撤回…")
+                : mode === "both" && preview?.plannedFiles.length
+                  ? uiText("回退文件并放回输入框")
+                  : uiText("撤回到输入框")
+              : submitting
+                ? uiText("原子回退中…")
+                : uiText("确认原子回退")}
           </button>
         </div>
       </div>

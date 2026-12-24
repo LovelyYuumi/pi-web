@@ -124,12 +124,20 @@ html[data-visual-mode] .select-popover,
 html[data-visual-mode] .turn-files,
 html[data-visual-mode] .cfg-card,
 html[data-visual-mode] .quota-card,
-html[data-visual-mode] .btw-drawer {
+html[data-visual-mode] .btw-drawer,
+html[data-visual-mode] .tree-drawer-modal,
+html[data-visual-mode] .git-modal-card {
   background: var(--surface-popover);
   backdrop-filter: var(--surface-popover-blur);
   -webkit-backdrop-filter: var(--surface-popover-blur);
   border-color: var(--surface-popover-border);
   box-shadow: var(--surface-popover-shadow);
+}
+
+html[data-visual-mode] .turn-error-box {
+  background: color-mix(in oklab, var(--danger-soft) 72%, var(--surface-popover));
+  backdrop-filter: var(--surface-popover-blur);
+  -webkit-backdrop-filter: var(--surface-popover-blur);
 }
 
 /* Only the input surface should cover the backdrop as the full-width dock grows. */
@@ -188,7 +196,8 @@ html[data-visual-mode="prism"] .session-item:hover:not(.is-active) {
   background: rgba(139, 92, 246, 0.1);
 }
 
-html[data-visual-mode] .user-bubble {
+html[data-visual-mode] .user-bubble,
+html[data-visual-mode] .turn-user-bubble {
   background: var(--user-bubble-bg);
   border: 1px solid var(--user-bubble-border);
   box-shadow: var(--user-bubble-shadow);

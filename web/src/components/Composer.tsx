@@ -186,8 +186,10 @@ export function Composer(props: ComposerProps) {
   const drafts = useComposerDrafts(true);
   if (props.sessionScopeId) drafts.bindFile(props.sessionKey, props.sessionScopeId, props.sessionFile);
   const [switchingScope, setSwitchingScope] = useState(false);
+  const [focusNonce, setFocusNonce] = useState(0);
   const switching = useRef(false);
-  const pendingFocusKey = useRef<string>();
+  const pendingFocus = useRef<{ key: string; minNonce: number } | undefined>();
+  const lastAppliedInjectionSeq = useRef(-1);
   const editorRef = useRef<HTMLDivElement>(null);
   const scopePickerId = useId();
   const { reading, readingText, sending } = drafts.get(props.sessionKey);
@@ -205,7 +207,7 @@ export function Composer(props: ComposerProps) {
               if (!drafts.moveInput(props.sessionKey, target.sessionKey)) {
                 throw new Error(uiText("目标项目已有未发送的草稿。请先打开目标项目处理草稿，再切换当前会话。"));
               }
-              pendingFocusKey.current = target.sessionKey;
+              pendingFocus.current = { key: target.sessionKey, minNonce: focusNonce };
             });
           } finally {
             switching.current = false;
@@ -218,32 +220,41 @@ export function Composer(props: ComposerProps) {
   const skills = useMemo(() => new Set(props.commands.filter(command => command.source === "skill" && command.name.startsWith("skill:"))
     .map(command => command.name.slice("skill:".length))), [props.commands]);
 
-  // SessionComposer has filled the editor by this commit. A later animation
-  // frame could collapse a selection the user made on the new text.
+  // Apply external draft injections first, then commit a follow-up layout pass so
+  // SessionComposer syncs the contentEditable DOM before focusing at the end (even
+  // when props.sessionKey changes on the same render as the injection).
   useLayoutEffect(() => {
-    if (switchingScope || pendingFocusKey.current === undefined) return;
-    const key = pendingFocusKey.current;
-    pendingFocusKey.current = undefined;
-    if (props.sessionKey !== key) return;
-    const editor = editorRef.current;
-    if (editor?.isContentEditable) {
-      const end = editorPromptText(drafts.get(props.sessionKey).prompt).length;
-      selectPromptEditor(editor, { start: end, end });
-    }
-  });
-
-  useLayoutEffect(() => {
-    if (!injection) return;
+    if (!injection || injection.seq === lastAppliedInjectionSeq.current) return;
+    lastAppliedInjectionSeq.current = injection.seq;
     const draft = drafts.get(injection.sessionKey);
     const incoming = recognizePromptTags(injection.text ? [injection.text] : [], injection.text.length, skills).prompt;
     const prompt = injection.append ? joinDraftPrompts(draft.prompt, incoming) : incoming;
-    if (injection.sessionKey === props.sessionKey) pendingFocusKey.current = injection.sessionKey;
+    if (injection.sessionKey === props.sessionKey) {
+      const nextNonce = focusNonce + 1;
+      pendingFocus.current = { key: injection.sessionKey, minNonce: nextNonce };
+      setFocusNonce(nextNonce);
+    }
     drafts.update(injection.sessionKey, {
       prompt,
       ...(injection.images ? { images: injection.append ? [...draft.images, ...injection.images] : injection.images } : {})
     });
     injection.onApplied?.();
   }, [injection]);
+
+  // SessionComposer has filled the editor by this commit. A later animation
+  // frame could collapse a selection the user made on the new text.
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (switchingScope || !target) return;
+    if (focusNonce < target.minNonce) return;
+    pendingFocus.current = undefined;
+    if (props.sessionKey !== target.key) return;
+    const editor = editorRef.current;
+    if (editor?.isContentEditable) {
+      const end = editorPromptText(drafts.get(props.sessionKey).prompt).length;
+      selectPromptEditor(editor, { start: end, end });
+    }
+  }, [props.sessionKey, switchingScope, focusNonce]);
 
   return (
     <SessionComposer

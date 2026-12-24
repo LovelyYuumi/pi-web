@@ -3039,10 +3039,25 @@ textarea.clean-input:focus-visible {
 
 .turn-error-box {
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--danger) 28%, transparent);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.turn-error-text {
+  min-width: 0;
+}
+
+.turn-error-recovery-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .scroll-latest-btn {

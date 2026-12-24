@@ -16,7 +16,7 @@ import { workspaceAnswerLink, type AnswerLink } from "../lib/answer-links";
 import { absoluteChatImagePath, workspaceChatImagePath } from "@shared/markdown-image";
 import { workspaceFile } from "@shared/workspace-path";
 import { turnSequence } from "../lib/turn-sequence";
-import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
+import { CheckIcon, ClockIcon, CopyIcon, DownloadIcon, ExpandIcon, ExternalLinkIcon, FolderIcon, GitBranchIcon, KeyIcon, PencilIcon, TargetIcon, UndoIcon } from "./Icons";
 import type { AuthorizedFolderRef } from "../lib/turn-file-ui";
 import { TurnProcessPanel } from "./TurnProcessPanel";
 import { captureHistoricalTurn } from "../lib/session-workbench-state";
@@ -58,10 +58,9 @@ interface TurnItemProps {
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   sessionBusy?: boolean;
-  canCheckpointRevert?: boolean;
-  onCheckpointRevertTurn?: (turnId: string) => void;
+  onRewindTurnToComposer?: (turn: Turn) => Promise<void> | void;
+  onOpenProviderSettings?: () => void;
   onForkTurn?: (entryId: string) => Promise<void>;
-  onEditAndResendTurn?: (turn: Turn, editedText: string, closeEditor: () => void) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
@@ -364,6 +363,9 @@ function WorkspaceChatImage({
 const MAGPIE_CONN_ERR_RE =
   /econnrefused|fetch failed|failed to fetch|connection error|connection refused|unable to connect|socket hang up/i;
 
+const AUTH_OR_LOGIN_ERR_RE =
+  /sign-?in is no longer valid|run \/login|\/login\b|unauthorized|\b401\b|invalid[_ ]?api[_ ]?key|authentication failed|token (?:has )?expired|not logged in|please log ?in|re-?authenticate|api key (?:is )?(?:missing|invalid|expired)|凭据已失效|登录已失效|未登录/i;
+
 function isMagpieConnectionError(
   modelsUsed: ReadonlyArray<TurnModelInfo> | undefined,
   errorMessage?: string
@@ -371,6 +373,10 @@ function isMagpieConnectionError(
   if (!errorMessage || !MAGPIE_CONN_ERR_RE.test(errorMessage)) return false;
   if (modelsUsed?.some((m) => m.provider === "magpie")) return true;
   return /127\.0\.0\.1:3425|localhost:3425|magpie/i.test(errorMessage);
+}
+
+function isAuthOrLoginError(errorMessage?: string): boolean {
+  return Boolean(errorMessage && AUTH_OR_LOGIN_ERR_RE.test(errorMessage));
 }
 
 export const TurnItem = memo(function TurnItem({
@@ -392,10 +398,9 @@ export const TurnItem = memo(function TurnItem({
   onNotify,
   onOpenAnswerLink,
   sessionBusy = false,
-  canCheckpointRevert = false,
-  onCheckpointRevertTurn,
+  onRewindTurnToComposer,
+  onOpenProviderSettings,
   onForkTurn,
-  onEditAndResendTurn,
   onPreviewImages
 }: TurnItemProps) {
   const language = useLanguage();
@@ -405,8 +410,7 @@ export const TurnItem = memo(function TurnItem({
   const [savingExport, setSavingExport] = useState(false);
   const [savedExportPath, setSavedExportPath] = useState<string | undefined>(turn.exportMeta?.savedRelPath);
   const [userCopied, setUserCopied] = useState(false);
-  const [editingPrompt, setEditingPrompt] = useState(false);
-  const [editDraftText, setEditDraftText] = useState("");
+  const [rewindBusy, setRewindBusy] = useState(false);
   const [forkBusy, setForkBusy] = useState(false);
   const [details, setDetails] = useState<DetailsState | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -557,7 +561,14 @@ export const TurnItem = memo(function TurnItem({
   };
 
   const settled = turn.status !== "running" && turn.status !== "waiting_input";
-  const showCheckpointRevert = canCheckpointRevert && Boolean(turn.userEntryId) && Boolean(onCheckpointRevertTurn);
+  const canRewindToComposer = Boolean(turn.userEntryId) && Boolean(onRewindTurnToComposer);
+  const handleTriggerRewind = () => {
+    if (!canRewindToComposer || sessionBusy || forkBusy || rewindBusy) return;
+    setRewindBusy(true);
+    void Promise.resolve(onRewindTurnToComposer?.(turn))
+      .catch(() => {})
+      .finally(() => setRewindBusy(false));
+  };
   const canShowUserCopy = Boolean(turn.userMessage.text.trim());
   const canShowCopy = Boolean(turn.assistantText) && settled;
   const sequence = useMemo(() => turnSequence(turn), [turn]);
@@ -805,40 +816,25 @@ export const TurnItem = memo(function TurnItem({
               </details> : promptTag ? <span class="turn-user-prompt">{reviewText(userText, onOpenFile)}</span> : reviewText(userText, onOpenFile)}
             </div>
           ) : promptTag}
-          {(canShowUserCopy || sentTimeText || showCheckpointRevert || (turn.userEntryId && (onEditAndResendTurn || onForkTurn))) ? (
+          {(canShowUserCopy || sentTimeText || canRewindToComposer || (turn.userEntryId && onForkTurn)) ? (
             <div class="turn-user-meta">
-              {turn.userEntryId && onEditAndResendTurn ? (
+              {canRewindToComposer ? (
                 <button
                   type="button"
                   class="turn-time-trigger"
-                  disabled={sessionBusy || forkBusy}
-                  onClick={() => {
-                    setEditDraftText(turn.userMessage.text);
-                    setEditingPrompt((prev) => !prev);
-                  }}
+                  disabled={sessionBusy || forkBusy || rewindBusy}
+                  onClick={handleTriggerRewind}
                   aria-label={uiText("修改并重新提问")}
-                  data-tooltip={uiText("修改并重新提问")}
+                  data-tooltip={uiText("撤回本轮到输入框重新编辑（原回答保留在 /tree）")}
                 >
                   <PencilIcon size={12} />
-                </button>
-              ) : null}
-              {showCheckpointRevert ? (
-                <button
-                  type="button"
-                  class="turn-time-trigger"
-                  disabled={sessionBusy || forkBusy}
-                  onClick={() => onCheckpointRevertTurn?.(turn.id)}
-                  aria-label={uiText("原子联合 Checkpoint 回退")}
-                  data-tooltip={uiText("预检对话和文件的联合回退；任一阻碍都会阻止执行。")}
-                >
-                  <UndoIcon size={12} />
                 </button>
               ) : null}
               {turn.userEntryId && onForkTurn ? (
                 <button
                   type="button"
                   class="turn-time-trigger"
-                  disabled={sessionBusy || forkBusy}
+                  disabled={sessionBusy || forkBusy || rewindBusy}
                   onClick={() => {
                     setForkBusy(true);
                     void onForkTurn(turn.userEntryId!)
@@ -873,47 +869,6 @@ export const TurnItem = memo(function TurnItem({
                 </button>
               ) : null}
             </div>
-          ) : null}
-          {editingPrompt && turn.userEntryId && onEditAndResendTurn ? (
-            <form
-              class="turn-inline-edit-box"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!editDraftText.trim() || forkBusy || sessionBusy) return;
-                onEditAndResendTurn(turn, editDraftText, () => setEditingPrompt(false));
-              }}
-            >
-              <textarea
-                class="turn-inline-edit-textarea"
-                rows={3}
-                value={editDraftText}
-                onInput={(e) => setEditDraftText((e.target as HTMLTextAreaElement).value)}
-                onKeyDown={(e) => {
-                  if (e.isComposing || e.keyCode === 229) return;
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    e.currentTarget.form?.requestSubmit();
-                  } else if (e.key === "Escape") {
-                    setEditingPrompt(false);
-                  }
-                }}
-              />
-              <div class="turn-inline-edit-foot">
-                <span class="turn-inline-edit-note">
-                  {turn.userMessage.images?.length
-                    ? uiText("在当前会话重发，保留原提问的 {0} 张图片", turn.userMessage.images.length)
-                    : uiText("在当前会话重发，原回答保留在分支树中")}
-                </span>
-                <div class="turn-inline-edit-actions">
-                  <button type="button" class="btn-ghost-sm" disabled={forkBusy} onClick={() => setEditingPrompt(false)}>
-                    {uiText("取消")}
-                  </button>
-                  <button type="submit" class="btn-primary btn-xs" disabled={forkBusy || sessionBusy || !editDraftText.trim()}>
-                    {uiText("选择回退范围")}
-                  </button>
-                </div>
-              </div>
-            </form>
           ) : null}
         </div>
       )}
@@ -1111,35 +1066,90 @@ export const TurnItem = memo(function TurnItem({
 
       {turn.errorMessage || turn.status === "error" ? (
         <div class="turn-error-box">
-          <div>
+          <div class="turn-error-text">
             {turn.status === "interrupted" ? uiText("任务已中断：") : uiText("执行出错：")}
             {serverText(turn.errorMessage) || uiText("模型请求失败")}
           </div>
           {isMagpieConnectionError(modelsUsed, turn.errorMessage) ? (
             <div class="turn-error-recovery">
               <span>{uiText("本机 Magpie 网关似乎未启动，打开 Magpie 后即可重新发送。")}</span>
-              <button
-                type="button"
-                class="btn-ghost-sm"
-                disabled={launchingMagpie}
-                onClick={async () => {
-                  setLaunchingMagpie(true);
-                  try {
-                    const res = await runMagpieActionApi("launch");
-                    onNotify?.(serverText(res.message), "info");
-                  } catch (err) {
-                    onNotify?.(
-                      err instanceof Error ? serverText(err.message) : uiText("启动 Magpie 失败"),
-                      "error"
-                    );
-                  } finally {
-                    setLaunchingMagpie(false);
-                  }
-                }}
-              >
-                <ExternalLinkIcon size={12} />
-                <span>{launchingMagpie ? uiText("启动中…") : uiText("打开 Magpie")}</span>
-              </button>
+              <div class="turn-error-recovery-actions">
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  disabled={launchingMagpie}
+                  onClick={async () => {
+                    setLaunchingMagpie(true);
+                    try {
+                      const res = await runMagpieActionApi("launch");
+                      onNotify?.(serverText(res.message), "info");
+                    } catch (err) {
+                      onNotify?.(
+                        err instanceof Error ? serverText(err.message) : uiText("启动 Magpie 失败"),
+                        "error"
+                      );
+                    } finally {
+                      setLaunchingMagpie(false);
+                    }
+                  }}
+                >
+                  <ExternalLinkIcon size={12} />
+                  <span>{launchingMagpie ? uiText("启动中…") : uiText("打开 Magpie")}</span>
+                </button>
+                {settled && canRewindToComposer ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    disabled={sessionBusy || forkBusy || rewindBusy}
+                    onClick={handleTriggerRewind}
+                  >
+                    <UndoIcon size={12} />
+                    <span>{uiText("撤回到输入框")}</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : isAuthOrLoginError(turn.errorMessage) && (onOpenProviderSettings || (settled && canRewindToComposer)) ? (
+            <div class="turn-error-recovery">
+              <span>{uiText("当前模型账号登录或凭据已失效，可前往重新登录，或撤回到输入框切换其他模型。")}</span>
+              <div class="turn-error-recovery-actions">
+                {onOpenProviderSettings ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onClick={() => onOpenProviderSettings()}
+                  >
+                    <KeyIcon size={12} />
+                    <span>{uiText("账号与登录")}</span>
+                  </button>
+                ) : null}
+                {settled && canRewindToComposer ? (
+                  <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    disabled={sessionBusy || forkBusy || rewindBusy}
+                    onClick={handleTriggerRewind}
+                  >
+                    <UndoIcon size={12} />
+                    <span>{uiText("撤回到输入框")}</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : settled && canRewindToComposer ? (
+            <div class="turn-error-recovery">
+              <span>{uiText("可撤回本轮到输入框修改、切换模型或直接重发。")}</span>
+              <div class="turn-error-recovery-actions">
+                <button
+                  type="button"
+                  class="btn-ghost-sm"
+                  disabled={sessionBusy || forkBusy || rewindBusy}
+                  onClick={handleTriggerRewind}
+                >
+                  <UndoIcon size={12} />
+                  <span>{uiText("撤回到输入框")}</span>
+                </button>
+              </div>
             </div>
           ) : null}
         </div>

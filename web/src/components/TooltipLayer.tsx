@@ -30,6 +30,7 @@ export function TooltipLayer() {
     let pointerX = 0;
     let pointerY = 0;
     let dismissedAt: { x: number; y: number } | null = null;
+    let dismissedAnchor: HTMLElement | null = null;
 
     const cancelOpen = () => {
       window.clearTimeout(openTimer);
@@ -101,10 +102,14 @@ export function TooltipLayer() {
     const visibility = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.target === anchor && !entry.isIntersecting)) close();
     });
+    const isAnchorDisabled = (el: HTMLElement) =>
+      ("disabled" in el && Boolean((el as HTMLButtonElement).disabled)) ||
+      el.getAttribute("aria-disabled") === "true";
+
     const observer = new MutationObserver(() => {
       if (!anchor) return;
       const content = anchor.dataset.tooltip;
-      if (!anchor.isConnected || !content || anchor.closest("dialog:not([open])")) {
+      if (!anchor.isConnected || !content || isAnchorDisabled(anchor) || anchor.closest("dialog:not([open])")) {
         close();
       } else if (hint.textContent !== content) {
         hint.textContent = content;
@@ -141,7 +146,7 @@ export function TooltipLayer() {
       }
       position();
       visibility.observe(next);
-      observer.observe(next, { attributes: true, attributeFilter: ["data-tooltip"] });
+      observer.observe(next, { attributes: true, attributeFilter: ["data-tooltip", "disabled", "aria-disabled"] });
     };
 
     const scheduleShow = (next: HTMLElement) => {
@@ -195,8 +200,11 @@ export function TooltipLayer() {
         cancelClose();
         return;
       }
+      if (dismissedAnchor && !dismissedAnchor.isConnected) dismissedAnchor = null;
       const next = trigger(event.target);
-      if (next) scheduleShow(next);
+      if (next && next === dismissedAnchor) return;
+      if (dismissedAnchor && next !== dismissedAnchor) dismissedAnchor = null;
+      if (next && !isAnchorDisabled(next)) scheduleShow(next);
       else cancelOpen();
     }, options);
     document.addEventListener("pointermove", (event) => {
@@ -210,6 +218,9 @@ export function TooltipLayer() {
       const related = event.relatedTarget;
       const relatedInHint = related === hint || (related instanceof Node && hint.contains(related));
       const relatedTrigger = trigger(related);
+      if (dismissedAnchor && trigger(event.target) === dismissedAnchor && relatedTrigger !== dismissedAnchor) {
+        dismissedAnchor = null;
+      }
       if (pendingAnchor && relatedTrigger !== pendingAnchor) {
         cancelOpen();
       }
@@ -247,9 +258,11 @@ export function TooltipLayer() {
       }
     }, options);
     document.addEventListener("pointerdown", (event) => {
-      if (anchor?.hasAttribute("data-tooltip-activate") && trigger(event.target) === anchor) return;
+      const clicked = trigger(event.target);
+      if (anchor?.hasAttribute("data-tooltip-activate") && clicked === anchor) return;
       if (event.target !== hint && !(event.target instanceof Node && hint.contains(event.target))) {
         dismissedAt = { x: pointerX, y: pointerY };
+        dismissedAnchor = clicked && !clicked.hasAttribute("data-tooltip-activate") ? clicked : null;
         close();
       }
     }, options);

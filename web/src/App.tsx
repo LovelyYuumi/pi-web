@@ -5,6 +5,7 @@ import { useSyncExternalStore } from "preact/compat";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { sessionUiStateId, STANDALONE_SCOPE_ID } from "@shared/types";
 import type {
+  CheckpointPreviewResponse,
   ConfigScope,
   ExtensionDialogResponsePayload,
   ExtensionNotification,
@@ -22,6 +23,7 @@ import type {
   SessionUiStateSnapshot,
   SubagentRunSummary,
   ThinkingLevel,
+  Turn,
   TurnFileChangeSummary,
   WorktreeSetupScriptInfo,
   WsServerMessage
@@ -145,6 +147,7 @@ import {
   exportHistoricalSessionRaw,
   exportSessionRaw,
   fetchAutomations,
+  fetchCheckpointPreview,
   fetchModelConfig,
   fetchProjects,
   fetchProjectSessions,
@@ -173,6 +176,7 @@ import {
   restartService,
   resumeProjectSession,
   returnFromTui,
+  revertSessionCheckpoint,
   sendPrompt,
   setApiErrorListeners,
   startTuiTakeover,
@@ -669,9 +673,12 @@ export function App() {
   const [checkpointTarget, setCheckpointTarget] = useState<{
     sessionKey: string;
     turnId: string;
-    edit?: { entryId: string; message: string; closeEditor: () => void; images?: ImageContent[] };
+    initialPreview?: CheckpointPreviewResponse;
+    fallbackText?: string;
+    fallbackImages?: ImageContent[];
     navigationSeq: number;
   } | null>(null);
+  const rewindPreflightInFlight = useRef(false);
   const [lightbox, setLightbox] = useState<ImageLightboxState | null>(null);
   const [focusSearchSeq, setFocusSearchSeq] = useState(0);
   const [sendScrollSeq, setSendScrollSeq] = useState(0);
@@ -2151,7 +2158,13 @@ export function App() {
             const title = String(msg.payload.title || "").trim();
             setExtensionTitle(title || null);
           } else if (msg.action === "set_editor_text") {
-            setExternalDraft({ sessionKey: msg.sessionKey, text: String(msg.payload.text || ""), seq: ++draftSeqRef.current });
+            const seq = ++draftSeqRef.current;
+            setExternalDraft({
+              sessionKey: msg.sessionKey,
+              text: String(msg.payload.text || ""),
+              seq,
+              onApplied: () => setExternalDraft((current) => (current?.seq === seq ? null : current))
+            });
           }
         } else if (msg.type === "process_crashed") {
           pushToast(msg.message, "error");
@@ -2464,11 +2477,13 @@ export function App() {
       const res = await forkSession(snapshot.sessionKey, { entryId, keepImages: true });
       showSession(res.snapshot);
       if (res.kind === "session") void refreshSessionsList(res.snapshot.projectId);
+      const seq = ++draftSeqRef.current;
       setExternalDraft({
         sessionKey: res.snapshot.sessionKey,
         text: res.text,
         ...(res.images?.length ? { images: res.images } : {}),
-        seq: ++draftSeqRef.current
+        seq,
+        onApplied: () => setExternalDraft((current) => (current?.seq === seq ? null : current))
       });
       pushToast(res.kind === "draft"
         ? uiText("已创建空白分叉草稿并还原原提问，可直接修改发送。")
@@ -2883,6 +2898,85 @@ export function App() {
       });
     },
     [currentProjectId, snapshot?.sessionKey, setWorkbenchOpen]
+  );
+
+  const restorePromptToComposer = useCallback(
+    (
+      sessionKey: string,
+      text: string | undefined,
+      images: ImageContent[] | undefined,
+      opts?: { append?: boolean }
+    ) => {
+      if (!text && !images?.length) return;
+      const seq = ++draftSeqRef.current;
+      setExternalDraft({
+        sessionKey,
+        text: text ?? "",
+        ...(images?.length ? { images } : {}),
+        seq,
+        append: opts?.append ?? true,
+        onApplied: () => setExternalDraft((current) => (current?.seq === seq ? null : current))
+      });
+    },
+    []
+  );
+
+  const handleRewindTurnToComposer = useCallback(
+    async (turn: Turn) => {
+      if (!snapshot || !turn.userEntryId || rewindPreflightInFlight.current) return;
+      const targetSessionKey = snapshot.sessionKey;
+      const targetNavSeq = navigationSeqRef.current;
+      const fallbackText = turn.userMessage.text;
+      const fallbackImages = turn.userMessage.images;
+      rewindPreflightInFlight.current = true;
+      try {
+        const preview = await fetchCheckpointPreview(targetSessionKey, turn.id);
+        if (displayedSessionKey.current !== targetSessionKey || navigationSeqRef.current !== targetNavSeq) {
+          return;
+        }
+        const canFastRewind =
+          preview.targetEntryId === turn.userEntryId &&
+          Boolean(preview.activeLeafId) &&
+          preview.tailTurnCount === 1 &&
+          preview.plannedFiles.length === 0 &&
+          preview.blockers.length === 0;
+        if (canFastRewind) {
+          const res = await revertSessionCheckpoint(targetSessionKey, {
+            turnId: preview.targetTurnId,
+            expectedLeafId: preview.activeLeafId,
+            mode: "conversation"
+          });
+          if (displayedSessionKey.current === targetSessionKey && navigationSeqRef.current === targetNavSeq) {
+            acceptSessionSnapshot(res.snapshot);
+          }
+          // Always restore the rewound prompt to the originating session's draft even if user navigated away mid-flight.
+          restorePromptToComposer(
+            targetSessionKey,
+            res.editorText ?? fallbackText,
+            res.editorImages ?? fallbackImages,
+            { append: true }
+          );
+          pushToast(uiText("已撤回到输入框，修改或切换模型后可重发（原回答保留在 /tree）"), "info");
+          return;
+        }
+        setCheckpointTarget({
+          sessionKey: targetSessionKey,
+          turnId: turn.id,
+          initialPreview: preview,
+          fallbackText,
+          fallbackImages,
+          navigationSeq: targetNavSeq
+        });
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? serverText(err.message) : uiText("撤回到输入框失败"),
+          "error"
+        );
+      } finally {
+        rewindPreflightInFlight.current = false;
+      }
+    },
+    [snapshot, acceptSessionSnapshot, restorePromptToComposer, pushToast]
   );
 
   const appendRepairDraft = useCallback((sessionKey: string, text: string) => {
@@ -4182,15 +4276,9 @@ export function App() {
             snapshot.queue.followUp.length > 0 ||
             Boolean(snapshot.tuiTerminalId)
           }
-          onCheckpointRevertTurn={(turnId) => setCheckpointTarget({
-            sessionKey: snapshot.sessionKey, turnId, navigationSeq: navigationSeqRef.current
-          })}
+          onRewindTurnToComposer={handleRewindTurnToComposer}
+          onOpenProviderSettings={() => openConfigPanel("providers")}
           onForkTurn={handleForkTurn}
-          onEditAndResendTurn={(turn, message, closeEditor) => {
-            if (!turn.userEntryId) return;
-            setCheckpointTarget({ sessionKey: snapshot.sessionKey, turnId: turn.id, navigationSeq: navigationSeqRef.current,
-              edit: { entryId: turn.userEntryId, message, images: turn.userMessage.images, closeEditor } });
-          }}
           onPreviewImages={openImageLightbox}
         />
 
@@ -4270,11 +4358,7 @@ export function App() {
                 }}
                 onRevise={(activePlan) => {
                   const title = activePlan.plan?.title ? `「${activePlan.plan.title}」` : "";
-                  setExternalDraft((prev) => ({
-                    sessionKey: snapshot.sessionKey,
-                    text: uiText("请调整方案{0}：", title),
-                    seq: (prev?.seq ?? 0) + 1
-                  }));
+                  restorePromptToComposer(snapshot.sessionKey, uiText("请调整方案{0}：", title), undefined, { append: true });
                 }}
                 onStop={async () => {
                   await handleSend({ message: "/plan stop" });
@@ -4937,12 +5021,8 @@ export function App() {
           onClose={() => setTreeDrawerOpen(false)}
           onNavigated={(res) => {
             showSession(res.snapshot);
-            if (!res.cancelled && res.editorText) {
-              setExternalDraft({
-                sessionKey: res.snapshot.sessionKey,
-                text: res.editorText,
-                seq: ++draftSeqRef.current
-              });
+            if (!res.cancelled && (res.editorText || res.editorImages?.length)) {
+              restorePromptToComposer(res.snapshot.sessionKey, res.editorText, res.editorImages, { append: true });
             }
             if (!res.cancelled) {
               pushToast(uiText("已切换到目标分支节点。"), "info");
@@ -4977,11 +5057,7 @@ export function App() {
               await sendPrompt(nextSnap.sessionKey, { message: prompt, clientRequestId });
               pushToast(uiText("已交接到新会话并开始执行"), "info");
             } else {
-              setExternalDraft({
-                sessionKey: nextSnap.sessionKey,
-                text: prompt,
-                seq: ++draftSeqRef.current
-              });
+              restorePromptToComposer(nextSnap.sessionKey, prompt, undefined, { append: false });
               pushToast(uiText("已创建新会话并填入交接简报"), "info");
             }
             await refreshSessionsList(targetProjectId);
@@ -5002,11 +5078,7 @@ export function App() {
           sessionKey={snapshot.sessionKey}
           onClose={() => setRecapOpen(false)}
           onFillNextStep={(text) => {
-            setExternalDraft({
-              sessionKey: snapshot.sessionKey,
-              text,
-              seq: ++draftSeqRef.current
-            });
+            restorePromptToComposer(snapshot.sessionKey, text, undefined, { append: true });
             pushToast(uiText("已将下一步建议填入输入框"), "info");
           }}
         />
@@ -5027,46 +5099,28 @@ export function App() {
           key={JSON.stringify([checkpointTarget.sessionKey, checkpointTarget.turnId])}
           sessionKey={checkpointTarget.sessionKey}
           turnId={checkpointTarget.turnId}
-          edit={checkpointTarget.edit}
-          onResent={res => {
-            const { sessionKey, edit, navigationSeq } = checkpointTarget;
-            if (!edit || res.snapshot.sessionKey !== sessionKey) return;
-            setCheckpointTarget(current => current === checkpointTarget ? null : current);
-            if (displayedSessionKey.current === sessionKey && navigationSeqRef.current === navigationSeq) {
-              edit.closeEditor();
-              acceptSessionSnapshot(res.snapshot);
-              setSendScrollSeq(n => n + 1);
-              if (res.revertedPaths.length) setGitRefreshSeq(n => n + 1);
-            }
-            if (!res.sent) {
-              const seq = ++draftSeqRef.current;
-              setExternalDraft({ sessionKey, text: edit.message, images: edit.images, seq, append: true,
-                onApplied: () => setExternalDraft(current => current?.seq === seq ? null : current) });
-              pushToast(uiText("已回退，未确认发送成功。请检查会话，修改后的提问已保留为草稿。"), "warning");
-            }
-          }}
+          initialPreview={checkpointTarget.initialPreview}
+          allowConversationOnly
           onClose={() => setCheckpointTarget(current => current === checkpointTarget ? null : current)}
           onReverted={(res) => {
-            setCheckpointTarget(current => current === checkpointTarget ? null : current);
-            if (res.snapshot.sessionKey !== checkpointTarget.sessionKey) return;
-            if (displayedSessionKey.current === checkpointTarget.sessionKey &&
-                navigationSeqRef.current === checkpointTarget.navigationSeq) {
+            const target = checkpointTarget;
+            setCheckpointTarget(current => current === target ? null : current);
+            if (res.snapshot.sessionKey !== target.sessionKey) return;
+            if (displayedSessionKey.current === target.sessionKey &&
+                navigationSeqRef.current === target.navigationSeq) {
               acceptSessionSnapshot(res.snapshot);
-              setGitRefreshSeq((n) => n + 1);
+              if (res.revertedPaths.length > 0) setGitRefreshSeq((n) => n + 1);
             }
-            if (res.editorText) {
-              const seq = ++draftSeqRef.current;
-              // The operation may finish offscreen; only append to the originating draft.
-              setExternalDraft({
-                sessionKey: checkpointTarget.sessionKey,
-                text: res.editorText,
-                seq,
-                append: true,
-                onApplied: () => setExternalDraft(current => current?.seq === seq ? null : current)
-              });
-            }
+            restorePromptToComposer(
+              target.sessionKey,
+              res.editorText ?? target.fallbackText,
+              res.editorImages ?? target.fallbackImages,
+              { append: true }
+            );
             pushToast(
-              uiText("已原子回退 {0} 轮（恢复 {1} 个文件）", res.revertedTurnIds.length, res.revertedPaths.length),
+              res.revertedPaths.length > 0
+                ? uiText("已撤回 {0} 轮并恢复 {1} 个文件，原提问已放回输入框", res.revertedTurnIds.length, res.revertedPaths.length)
+                : uiText("已撤回 {0} 轮到输入框（原回答保留在 /tree）", res.revertedTurnIds.length),
               "info"
             );
           }}

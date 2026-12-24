@@ -49,9 +49,9 @@ interface TurnListProps {
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   onOpenAnswerLink?: (link: AnswerLink) => void;
   sessionBusy?: boolean;
-  onCheckpointRevertTurn?: (turnId: string) => void;
+  onRewindTurnToComposer?: (turn: Turn) => Promise<void> | void;
+  onOpenProviderSettings?: () => void;
   onForkTurn?: (entryId: string) => Promise<void>;
-  onEditAndResendTurn?: (turn: Turn, editedText: string, closeEditor: () => void) => void;
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
   onSearchJumpConsumed?: () => void;
 }
@@ -113,9 +113,9 @@ export const TurnList = memo(function TurnList({
   onNotify,
   onOpenAnswerLink,
   sessionBusy = false,
-  onCheckpointRevertTurn,
+  onRewindTurnToComposer,
+  onOpenProviderSettings,
   onForkTurn,
-  onEditAndResendTurn,
   onPreviewImages,
   onSearchJumpConsumed
 }: TurnListProps) {
@@ -587,10 +587,9 @@ export const TurnList = memo(function TurnList({
                 onNotify={onNotify}
                 onOpenAnswerLink={onOpenAnswerLink}
                 sessionBusy={sessionBusy}
-                canCheckpointRevert={idx > 0 && Boolean(turn.userEntryId)}
-                onCheckpointRevertTurn={onCheckpointRevertTurn}
+                onRewindTurnToComposer={onRewindTurnToComposer}
+                onOpenProviderSettings={onOpenProviderSettings}
                 onForkTurn={onForkTurn}
-                onEditAndResendTurn={onEditAndResendTurn}
                 onPreviewImages={onPreviewImages}
               />
             ))

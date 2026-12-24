@@ -4,6 +4,7 @@ import { act } from "preact/test-utils";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CheckpointPreviewResponse, Turn, TurnFileChangeSummary } from "../../src/shared/types.js";
 import { TurnFiles } from "../../web/src/components/TurnFiles.js";
+import { TurnItem } from "../../web/src/components/TurnItem.js";
 import { CheckpointRevertModal } from "../../web/src/components/tree/CheckpointRevertModal.js";
 
 vi.mock("@shared/workspace-path", async () => await import("../../src/shared/workspace-path.js"));
@@ -118,4 +119,91 @@ it("keeps actual compensation failure visible and disallows resubmission until a
     ["/api/sessions/p%3As/checkpoint/preview?turnId=turn-1", undefined]
   ]);
   await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".btn-danger-sm")!.disabled).toBe(false));
+});
+
+it("offers conversation-only rewind to composer when files conflict in unified mode without redundant preview fetch", async () => {
+  const conflictPreview: CheckpointPreviewResponse = {
+    ...preview,
+    canRevert: false,
+    plannedFiles: [{ path: "app.ts", action: "restore", turnCount: 1 }],
+    blockers: [{ code: "file_conflict", path: "app.ts", message: "app.ts 已被外部修改" }]
+  };
+  const fetch = vi.fn().mockResolvedValue(response({
+    ok: true,
+    checkpointId: "conv-1",
+    revertedTurnIds: ["turn-1"],
+    revertedPaths: [],
+    activeLeafId: "parent",
+    editorText: "original prompt",
+    snapshot: { sessionKey: "p:s", turns: [] }
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const onReverted = vi.fn();
+  await act(async () =>
+    render(
+      h(CheckpointRevertModal, {
+        turnId: "turn-1",
+        sessionKey: "p:s",
+        initialPreview: conflictPreview,
+        allowConversationOnly: true,
+        onReverted,
+        onClose: vi.fn()
+      }),
+      root
+    )
+  );
+  // Uses initialPreview directly with zero redundant preview fetch
+  expect(fetch).not.toHaveBeenCalled();
+  const radios = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  expect(radios).toHaveLength(2);
+  expect(Boolean(radios[0]!.checked || radios[0]!.hasAttribute("checked"))).toBe(true);
+  expect(radios[1]!.disabled).toBe(true);
+  await click(".git-modal-footer .btn-primary");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({
+    turnId: "turn-1",
+    expectedLeafId: "leaf",
+    mode: "conversation"
+  });
+  await vi.waitFor(() => expect(onReverted).toHaveBeenCalledTimes(1));
+});
+
+it("renders account login and rewind-to-composer recovery actions on auth errors without inline edit box", async () => {
+  const onRewind = vi.fn();
+  const onOpenProviders = vi.fn();
+  const authErrorTurn: Turn = {
+    id: "turn-auth-err",
+    userEntryId: "entry-1",
+    index: 0,
+    startedAt: 1,
+    completedAt: 2,
+    status: "error",
+    errorMessage: "google-ai-ultra: Your Google AI Ultra plan sign-in is no longer valid. Run /login to re-authenticate.",
+    userMessage: { text: "Hello", timestamp: 1 },
+    thinkingBlocks: [],
+    toolCalls: [],
+    assistantText: "",
+    assistantSegments: []
+  };
+  await act(async () =>
+    render(
+      h(TurnItem, {
+        cwd: "/project",
+        sessionKey: "p:s",
+        turn: authErrorTurn,
+        deferOffscreen: false,
+        preserveTracePosition: (_anchor, change) => change(),
+        onRewindTurnToComposer: onRewind,
+        onOpenProviderSettings: onOpenProviders
+      }),
+      root
+    )
+  );
+  expect(root.querySelector(".turn-inline-edit-box")).toBeNull();
+  const buttons = [...root.querySelectorAll<HTMLButtonElement>(".turn-error-recovery button")];
+  expect(buttons.map((b) => b.textContent?.trim())).toEqual(["账号与登录", "撤回到输入框"]);
+  await act(async () => buttons[0]!.click());
+  expect(onOpenProviders).toHaveBeenCalledTimes(1);
+  await act(async () => buttons[1]!.click());
+  expect(onRewind).toHaveBeenCalledWith(authErrorTurn);
 });

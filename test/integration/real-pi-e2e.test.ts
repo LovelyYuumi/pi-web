@@ -983,4 +983,13 @@ it("rewinds and resends in one real Pi session, with an explicit choice about fi
   await waitForTurn("first rewritten");
   expect(rt.getSnapshot().turns).toHaveLength(1);
   expect(rt.currentSessionFile).toBe(original);
+  // First-turn rewind-to-composer with conversation mode leaves empty conversation and restores prompt text.
+  const firstAgain = await preview(rt.getSnapshot().turns[0]!);
+  const rewoundFirst = await rt.executeAtomicCheckpointRevert({
+    turnId: firstAgain.turnId,
+    expectedLeafId: firstAgain.expectedLeafId,
+    mode: "conversation"
+  });
+  expect(rewoundFirst.editorText).toBe("first rewritten");
+  expect(rewoundFirst.snapshot.turns).toHaveLength(0);
 }, 35000);

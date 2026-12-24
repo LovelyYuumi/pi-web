@@ -127,7 +127,7 @@ import {
   type TurnRevertResponse,
   type WsServerMessage
 } from "../shared/types.js";
-import { extractDisplayedUserText, extractTextContent, TurnAggregator } from "./turn-aggregator.js";
+import { extractDisplayedUserText, extractImagesContent, extractTextContent, TurnAggregator } from "./turn-aggregator.js";
 import { computeUnifiedDiff } from "./turn-diff.js";
 import {
   isBlockedSecretFile,
@@ -5074,11 +5074,6 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         code: "no_parent_leaf",
         message: "目标轮次尚未映射到已持久化的会话树节点，无法执行联合 Checkpoint 回退。"
       });
-    } else if (!targetParentLeafId) {
-      blockers.push({
-        code: "no_parent_leaf",
-        message: "首轮对话之前没有父历史节点，无法在当前会话内倒回树叶节点（请改用单轮文件撤销或新建会话）。"
-      });
     } else if (liveLeafId) {
       // Ensure targetEntryId is actually an ancestor of (or equal to) the current active leaf!
       const byId = new Map<string, Record<string, unknown>>();
@@ -5110,6 +5105,12 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       "grep",
       "find",
       "ls",
+      "lsp",
+      "repo_map",
+      "codebase_search",
+      "discover_tools",
+      "tool_search",
+      "browser_verify",
       "ask_question",
       "plan_ready",
       "web_search",
@@ -5180,9 +5181,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     }
 
     const editorText = targetTurn.userMessage.text || undefined;
+    const editorImages = targetTurn.userMessage.images?.length ? targetTurn.userMessage.images : undefined;
     return {
       preview: {
-        canRevert: blockers.length === 0 && Boolean(targetParentLeafId),
+        canRevert: blockers.length === 0 && Boolean(targetEntryId),
         targetTurnId,
         targetEntryId,
         targetParentLeafId,
@@ -5194,7 +5196,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         blockers,
         ...(editorText ? { editorText } : {})
       } satisfies CheckpointPreviewResponse,
-      filePreflight
+      filePreflight,
+      editorImages
     };
   }
 
@@ -5250,14 +5253,46 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       throw new FileConflictError("缺少预览叶节点指纹（expectedLeafId），请先预览后再确认原子回退。");
     }
 
+    const mode: "conversation" | "both" = req.mode === "conversation" ? "conversation" : "both";
     this.revertInFlight = true;
     try {
-      const { preview, filePreflight } = await this.buildCheckpointPreflightInternal(
+      const { preview, filePreflight, editorImages } = await this.buildCheckpointPreflightInternal(
         turnId,
         req.expectedLeafId,
-        req.planFingerprint
+        mode === "both" ? req.planFingerprint : undefined
       );
-      if (!preview.canRevert || !preview.targetParentLeafId || !filePreflight.ok) {
+      if (mode === "conversation") {
+        const structuralBlocker = preview.blockers.find(
+          (b) => b.code === "busy" || b.code === "no_parent_leaf" || b.code === "leaf_mismatch"
+        );
+        if (!preview.targetEntryId || structuralBlocker) {
+          const err = new FileConflictError(
+            structuralBlocker?.message || "原提问或会话已变化，请刷新后重试。"
+          ) as FileConflictError & { blockers?: CheckpointBlocker[] };
+          if (structuralBlocker) err.blockers = [structuralBlocker];
+          throw err;
+        }
+        const navResult = await this.runTreeNavigateBridge(preview.targetEntryId, { summarize: false });
+        if (navResult.error || navResult.cancelled) {
+          throw new FileConflictError(navResult.error || "分支树回退被取消。");
+        }
+        if ((navResult.leafId ?? null) !== (preview.targetParentLeafId ?? null)) {
+          throw new FileConflictError("未能确认回退位置，请刷新会话后重试。");
+        }
+        await this.reloadSessionAfterTreeMutation(navResult.leafId ?? preview.targetParentLeafId ?? null);
+        return {
+          ok: true,
+          checkpointId: `conv-${crypto.randomUUID()}`,
+          revertedTurnIds: preview.tailTurnIds,
+          revertedPaths: [],
+          activeLeafId: this.activeLeafId,
+          ...(preview.editorText ? { editorText: preview.editorText } : {}),
+          ...(editorImages?.length ? { editorImages } : {}),
+          snapshot: this.getSnapshot()
+        };
+      }
+
+      if (!preview.canRevert || !preview.targetEntryId || !filePreflight.ok) {
         const err = new FileConflictError(
           preview.blockers[0]?.message || "联合 Checkpoint 预检未通过，已取消全部写入。"
         ) as FileConflictError & { blockers?: CheckpointBlocker[] };
@@ -5274,23 +5309,27 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
       let navResult: { leafId: string | null; cancelled: boolean; error?: string };
       try {
-        navResult = await this.runTreeNavigateBridge(preview.targetParentLeafId, { summarize: false });
+        navResult = await this.runTreeNavigateBridge(preview.targetEntryId, { summarize: false });
       } catch (err) {
         const comp = this.turnFiles.compensateAtomicTailPlan(applied.mutatedItems, applied.journalPath);
         const compNote = comp.ok ? "已自动补偿恢复全部磁盘文件。" : `部分文件补偿失败（请检查恢复日志）：${comp.failedPaths.join(", ")}`;
         throw new Error(`会话分支树回退失败：${err instanceof Error ? err.message : String(err)}；${compNote}`);
       }
 
-      if (navResult.error || navResult.cancelled) {
+      if (
+        navResult.error ||
+        navResult.cancelled ||
+        (navResult.leafId ?? null) !== (preview.targetParentLeafId ?? null)
+      ) {
         const comp = this.turnFiles.compensateAtomicTailPlan(applied.mutatedItems, applied.journalPath);
         const compNote = comp.ok ? "已自动补偿恢复全部磁盘文件。" : `部分文件补偿失败：${comp.failedPaths.join(", ")}`;
         throw new FileConflictError(
-          `${navResult.error || "分支树回退被取消"}；${compNote}`
+          `${navResult.error || (navResult.cancelled ? "分支树回退被取消" : "未能确认分支树回退位置")}；${compNote}`
         );
       }
 
       this.turnFiles.commitAtomicTailPlan(filePreflight.planItems, applied.journalPath);
-      await this.reloadSessionAfterTreeMutation(navResult.leafId ?? preview.targetParentLeafId);
+      await this.reloadSessionAfterTreeMutation(navResult.leafId ?? preview.targetParentLeafId ?? null);
 
       return {
         ok: true,
@@ -5299,6 +5338,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         revertedPaths: applied.revertedPaths,
         activeLeafId: this.activeLeafId,
         ...(preview.editorText ? { editorText: preview.editorText } : {}),
+        ...(editorImages?.length ? { editorImages } : {}),
         snapshot: this.getSnapshot()
       };
     } finally {
@@ -5368,9 +5408,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         throw new Error(`找不到目标分支节点：${targetId}`);
       }
       let editorText: string | undefined;
+      let editorImages: ImageContent[] | undefined;
       if (targetEntry.type === "message") {
         const msg = (targetEntry.message as Record<string, unknown> | undefined) ?? {};
-        if (msg.role === "user") editorText = extractDisplayedUserText(msg.content);
+        if (msg.role === "user") {
+          editorText = extractDisplayedUserText(msg.content);
+          editorImages = extractImagesContent(msg.content);
+        }
       } else if (targetEntry.type === "custom_message") {
         editorText = extractTextContent(targetEntry.content);
       }
@@ -5395,6 +5439,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         leafId: this.activeLeafId,
         diskTailEntryId: this.diskTailEntryId,
         ...(editorText ? { editorText } : {}),
+        ...(editorImages?.length ? { editorImages } : {}),
         snapshot: this.getSnapshot()
       };
     } finally {

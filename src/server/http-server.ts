@@ -3877,7 +3877,8 @@ export class PiWebHttpServer {
             }
             result = await runtime.rewindAndResend({ turnId, entryId, message, mode, expectedLeafId, planFingerprint });
           } else {
-            result = await runtime.executeAtomicCheckpointRevert({ turnId, expectedLeafId, planFingerprint });
+            const mode = body.mode === "conversation" || body.mode === "both" ? body.mode : undefined;
+            result = await runtime.executeAtomicCheckpointRevert({ turnId, expectedLeafId, planFingerprint, mode });
           }
           if (result.revertedPaths.length > 0) {
             this.fileIndex.invalidateAll();

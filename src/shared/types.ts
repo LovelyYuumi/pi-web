@@ -1448,6 +1448,7 @@ export interface TreeNavigateResponse {
   leafId: string | null;
   diskTailEntryId: string | null;
   editorText?: string;
+  editorImages?: ImageContent[];
   snapshot: SessionSnapshot;
 }
 
@@ -2629,6 +2630,7 @@ export interface CheckpointRevertRequest {
   turnId: string;
   expectedLeafId?: string | null;
   planFingerprint?: string;
+  mode?: "conversation" | "both";
 }
 
 export interface ResendRequest {
@@ -2653,6 +2655,7 @@ export interface CheckpointRevertResponse {
   revertedPaths: string[];
   activeLeafId: string | null;
   editorText?: string;
+  editorImages?: ImageContent[];
   snapshot: SessionSnapshot;
 }
 

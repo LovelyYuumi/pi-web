@@ -1159,39 +1159,56 @@ button.mc-row:hover {
   container: sidebar-footer / inline-size;
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: var(--space-1-5) var(--space-1-5);
+  gap: 1px;
+  padding: var(--space-1-5) var(--space-1);
   border-top: 1px solid var(--line);
   background: var(--rail);
   min-width: 0;
 }
 .sidebar-footer .ui-icon-btn-sm {
   flex: 0 0 auto;
-  width: 24px;
+  width: 22px;
   height: 24px;
-  min-width: 24px;
+  min-width: 22px;
   min-height: 24px;
 }
 .sidebar-footer .theme-quick-wrap {
   flex: 0 0 auto;
 }
 .sidebar-settings-btn {
-  flex: 0 0 auto;
-  padding-inline: 6px;
-  gap: 5px;
+  flex: 0 1 auto;
+  min-inline-size: 24px;
+  padding-inline: 3px;
+  gap: 3px;
+  font-size: var(--text-xs);
   justify-content: flex-start;
   white-space: nowrap;
+  overflow: hidden;
 }
-.sidebar-settings-btn span { white-space: nowrap; }
+.sidebar-settings-btn svg { flex: none; }
+.sidebar-settings-btn span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-@container sidebar-footer (max-width: 13.25rem) {
+@container sidebar-footer (max-width: 13.35rem) {
   .sidebar-settings-btn span { display: none; }
   .sidebar-footer .sidebar-settings-btn { padding-inline: 5px; }
 }
 
+@container sidebar-footer (max-width: 15rem) {
+  .sidebar-footer:has(.sidebar-version.has-update, .sidebar-version.is-updating) .sidebar-settings-btn span {
+    display: none;
+  }
+  .sidebar-footer:has(.sidebar-version.has-update, .sidebar-version.is-updating) .sidebar-settings-btn {
+    padding-inline: 5px;
+  }
+}
+
 .sidebar-version {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1199,7 +1216,7 @@ button.mc-row:hover {
   gap: var(--space-1);
   margin-inline-end: auto;
   min-block-size: var(--control-sm);
-  padding-inline: 4px;
+  padding-inline: 3px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;

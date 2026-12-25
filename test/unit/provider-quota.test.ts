@@ -783,7 +783,11 @@ describe("Provider quota parsers, proxy parser, local Pi usage scanner & caching
             rawText: "{}",
             data: {
               credits: [
-                { status: "available", is_supported_by_plan: true, expires_at: "2026-12-25T00:00:00.000Z" }
+                {
+                  status: "available",
+                  is_supported_by_plan: true,
+                  expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString()
+                }
               ]
             }
           };

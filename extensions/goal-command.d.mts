@@ -8,5 +8,7 @@ export interface ParsedGoalInvocation {
   objective: string;
   maxRounds: number;
   hasMaxRounds?: boolean;
+  boardId?: string;
+  hasBoardId?: boolean;
 }
 export function parseGoalArgs(rawArgs: string): ParsedGoalInvocation;

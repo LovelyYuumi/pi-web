@@ -35,7 +35,7 @@ export interface PlanModeState {
   updatedAt: number;
 }
 
-export declare function planExecutionPrompt(state: PlanModeState, goal?: boolean): string;
+export declare function planExecutionPrompt(state: PlanModeState, goal?: boolean, boardId?: string): string;
 export declare function planCheckIndexes(verification: string[]): number[];
 
 export declare function parsePlanArgs(rawArgs: string): {
@@ -46,6 +46,7 @@ export declare function parsePlanArgs(rawArgs: string): {
   sessionId?: string;
   noRun?: boolean;
   goal?: boolean;
+  boardId?: string;
 };
 
 export declare function buildPlanSystemDirective(state: PlanModeState): string;

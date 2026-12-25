@@ -33,7 +33,8 @@ export const READ_ONLY_META_TOOLS = [
   "run_subagents",
   "memory_list",
   "memory_search",
-  "memory_read"
+  "memory_read",
+  "task_board"
 ];
 
 const READ_ONLY_ALLOWED_SET = new Set([...READ_ONLY_CORE_TOOLS, ...READ_ONLY_META_TOOLS]);
@@ -695,7 +696,7 @@ export function classifyRiskyToolCall(toolName, input, authorizedRoots, cwd) {
     }
   }
 
-  if (name === "browser_verify") {
+  if (name === "browser_verify" || name === "goal_complete" || name === "goal_blocked") {
     return { risky: false };
   }
 
@@ -1128,6 +1129,14 @@ export default function (pi) {
     }
 
     if (isEffectiveReadOnly()) {
+      if (toolName === "task_board") {
+        const action = typeof event?.input?.action === "string" ? event.input.action.trim() : "";
+        if (action === "list" || action === "get") return undefined;
+        return {
+          block: true,
+          reason: `只读模式已激活，task_board 仅允许只读查询（list / get），已阻断写操作：${action || "unknown"}`
+        };
+      }
       if (isToolAllowedInReadOnly(toolName)) return undefined;
       if (
         toolName === "bg_process" &&

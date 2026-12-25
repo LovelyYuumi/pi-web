@@ -43,6 +43,7 @@ import { SessionLibraryWatcher, type SessionWatchTarget } from "./session-librar
 import { SessionUiStateStore } from "./session-ui-state.js";
 import { SessionRuntime } from "./session-runtime.js";
 import { RepoMapIndexManager } from "./repo-map-index.js";
+import { TaskBoardStore } from "./task-board-store.js";
 import { StructuredReviewStore } from "./structured-review.js";
 import { purgeSavedChatImages } from "./markdown-image-preview.js";
 import { reconcileInterruptedCheckpointJournals } from "./turn-file-store.js";
@@ -132,6 +133,7 @@ export class RuntimeManager {
   readonly execution: ExecutionPolicy;
   readonly lspManager: LspManager;
   readonly repoMapIndex: RepoMapIndexManager;
+  readonly taskBoards: TaskBoardStore;
   readonly structuredReviews: StructuredReviewStore;
   readonly osSandbox: OsSandboxManager;
   readonly bgProcesses: BgProcessManager;
@@ -147,6 +149,15 @@ export class RuntimeManager {
     return this.daemonPort;
   }
 
+  notifyTaskBoardUpdated(projectId: string, folderId?: string, boardId?: string): void {
+    this.emitBroadcast({
+      type: "task_board_updated",
+      projectId,
+      ...(folderId ? { folderId } : {}),
+      ...(boardId ? { boardId } : {})
+    });
+  }
+
   publishExecutionSettings() {
     for (const runtime of this.runtimes.values()) runtime.emitExecution();
   }
@@ -159,6 +170,7 @@ export class RuntimeManager {
     this.execution = new ExecutionPolicy(stateDirFromProjects);
     this.lspManager = new LspManager({ agentDirOverride: options.agentDirOverride });
     this.repoMapIndex = new RepoMapIndexManager();
+    this.taskBoards = new TaskBoardStore();
     this.structuredReviews = new StructuredReviewStore();
     this.osSandbox = new OsSandboxManager({ agentDirOverride: options.agentDirOverride });
     this.bgProcesses = new BgProcessManager({ osSandbox: this.osSandbox });
@@ -1375,6 +1387,7 @@ export class RuntimeManager {
         : undefined,
       lspManager: this.lspManager,
       repoMapIndex: this.repoMapIndex,
+      taskBoards: this.taskBoards,
       bgProcesses: this.bgProcesses,
       osSandbox: this.osSandbox,
       verifyArtifactsDir: this.verifyArtifactsDir,
@@ -1529,6 +1542,7 @@ export class RuntimeManager {
         : undefined,
       lspManager: this.lspManager,
       repoMapIndex: this.repoMapIndex,
+      taskBoards: this.taskBoards,
       bgProcesses: this.bgProcesses,
       osSandbox: this.osSandbox,
       verifyArtifactsDir: this.verifyArtifactsDir,
@@ -2079,6 +2093,27 @@ export class RuntimeManager {
       })
       .sort((a, b) => b.createdAt - a.createdAt);
 
+    const taskBoards: import("../shared/types.js").ProjectTaskBoardsOverviewItem[] = [];
+    for (const rec of this.projects.values()) {
+      const folderRec = this.getProjectFolder(rec.project.projectId);
+      if (!folderRec) continue;
+      try {
+        const boards = this.taskBoards
+          .listBoards(folderRec.folder.path, [folderRec.folder.path])
+          .filter((b) => b.status === "active" || b.stats.requiredRemaining > 0);
+        if (boards.length > 0) {
+          taskBoards.push({
+            projectId: rec.project.projectId,
+            projectName: rec.project.name,
+            folderId: folderRec.folder.folderId,
+            boards
+          });
+        }
+      } catch {
+        // Ignore unreadable project roots during Mission Control snapshot.
+      }
+    }
+
     return {
       generatedAt: Date.now(),
       sessions,
@@ -2086,6 +2121,7 @@ export class RuntimeManager {
       subagents: subagents.slice(0, 30),
       bgProcesses: this.bgProcesses.listAll(),
       worktrees,
+      taskBoards,
       recentAutomations: recentAutomations.slice(0, 12),
       pendingLessonDrafts
     };

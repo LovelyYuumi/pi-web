@@ -58,6 +58,7 @@ try {
     ["test/os-sandbox-eval.mjs"],
     ["test/codebase-intel-eval.mjs"],
     ["test/review-ci-loop-eval.mjs"],
+    ["test/task-board-eval.mjs"],
     ["test/plan-replay.mjs","--quality"],
     ["test/plan-replay.mjs","--interruptions"]
   ]) {

@@ -33,11 +33,13 @@ import { AUTO_DECISION_STATUS_KEY, PERMISSION_COMMAND, PERMISSION_STATUS_KEY } f
 import { HOOK_STATUS_KEY } from "../../extensions/hooks-runtime.mjs";
 import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
 import { CODEBASE_INTEL_BRIDGE_TITLE } from "../../extensions/codebase-intel.mjs";
+import { TASK_BOARD_BRIDGE_TITLE } from "../../extensions/task-board.mjs";
 import { BG_PROCESS_BRIDGE_TITLE } from "../../extensions/bg-process.mjs";
 import { BROWSER_VERIFY_BRIDGE_TITLE } from "../../extensions/browser-verify.mjs";
 import { OS_SANDBOX_BRIDGE_TITLE } from "../../extensions/os-sandbox.mjs";
 import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
 import { readCodebaseIntelSettings, type RepoMapIndexManager } from "./repo-map-index.js";
+import type { TaskBoardStore } from "./task-board-store.js";
 import type { BgProcessBridgeRequest, BgProcessManager } from "./bg-process-manager.js";
 import type { OsSandboxBridgeRequest, OsSandboxManager } from "./os-sandbox.js";
 import { runBrowserVerification, type BrowserVerifyRequest } from "./browser-verify.js";
@@ -172,6 +174,7 @@ export interface SessionRuntimeOptions {
   memoryDir?: string;
   lspManager?: LspManager;
   repoMapIndex?: RepoMapIndexManager;
+  taskBoards?: TaskBoardStore;
   bgProcesses?: BgProcessManager;
   osSandbox?: OsSandboxManager;
   verifyArtifactsDir?: string;
@@ -208,6 +211,7 @@ const memoryExtension = fileURLToPath(new URL("../../extensions/memory.mjs", imp
 const multiSkillExtension = fileURLToPath(new URL("../../extensions/multi-skill.mjs", import.meta.url));
 const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
 const codebaseIntelExtension = fileURLToPath(new URL("../../extensions/codebase-intel.mjs", import.meta.url));
+const taskBoardExtension = fileURLToPath(new URL("../../extensions/task-board.mjs", import.meta.url));
 const bgProcessExtension = fileURLToPath(new URL("../../extensions/bg-process.mjs", import.meta.url));
 const browserVerifyExtension = fileURLToPath(new URL("../../extensions/browser-verify.mjs", import.meta.url));
 const osSandboxExtension = fileURLToPath(new URL("../../extensions/os-sandbox.mjs", import.meta.url));
@@ -714,6 +718,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         multiSkillExtension,
         ...(this.options.lspManager ? ["--extension", lspToolExtension] : []),
         ...(this.options.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
+        ...(this.options.taskBoards ? ["--extension", taskBoardExtension] : []),
         ...(this.options.bgProcesses ? ["--extension", bgProcessExtension] : []),
         ...(this.options.osSandbox && process.platform !== "win32" ? ["--extension", osSandboxExtension] : []),
         "--extension",
@@ -727,6 +732,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         PI_STUDIO_SUBAGENT: "1",
         ...(this.options.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
         ...(this.options.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {}),
+        ...(this.options.taskBoards ? { PI_STUDIO_TASK_BOARD: "1" } : {}),
         ...(this.options.bgProcesses ? { PI_STUDIO_BG_PROCESS: "1" } : {}),
         ...(this.options.osSandbox && process.platform !== "win32" ? { PI_STUDIO_OS_SANDBOX: "1" } : {}),
         PI_STUDIO_BROWSER_VERIFY: "1",
@@ -2107,8 +2113,16 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     if (!status || raw.length > 96*1024) throw new Error("Invalid review request");
     const goal = JSON.parse(status);
     const request = JSON.parse(raw);
-    if (!goal.active || !goal.planRevision || request.revision !== goal.planRevision ||
-        request.startedAt !== goal.startedAt) throw new Error("Stale review request");
+    if (!goal.active || request.startedAt !== goal.startedAt) throw new Error("Stale review request");
+    if (request.action === "check_board") {
+      const boardId = typeof request.boardId === "string" ? request.boardId.trim() : "";
+      if (!boardId || goal.boardId !== boardId) throw new Error("Invalid board check request");
+      if (!this.options.taskBoards) return { ok: true, boardId };
+      const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+      const roots = authorizedRoots.length > 0 ? authorizedRoots : [this.cwd];
+      return this.options.taskBoards.inspectGoalBoardGate(this.cwd, roots, boardId);
+    }
+    if (!goal.planRevision || request.revision !== goal.planRevision) throw new Error("Stale review request");
     const policy = this.options.execution;
     if (request.action === "repair") {
       return {stop:policy?.repairStopReason(this.allocation),
@@ -2182,6 +2196,10 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         }
         if (req.title === CODEBASE_INTEL_BRIDGE_TITLE) {
           this.handleCodebaseIntelBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
+          return;
+        }
+        if (req.title === TASK_BOARD_BRIDGE_TITLE) {
+          this.handleTaskBoardBridgeRequest(req.id, typeof req.placeholder === "string" ? req.placeholder : "");
           return;
         }
         if (req.title === BG_PROCESS_BRIDGE_TITLE) {
@@ -2865,7 +2883,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
           (state.sessionId && state.sessionId !== planInvocation.sessionId)) {
         throw new Error("方案版本已变更，请确认最新方案。");
       }
-      return executingPlan ? planExecutionPrompt(state, planInvocation.goal) : undefined;
+      return executingPlan ? planExecutionPrompt(state, planInvocation.goal, planInvocation.boardId) : undefined;
     };
     const reviewPrompt =
       !imageCommand && !grillMeCommand && !goalInvocation && !planInvocation
@@ -3826,6 +3844,64 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
   }
 
+  private handleTaskBoardBridgeRequest(reqId: string | undefined, rawPayload: string): void {
+    if (!reqId) return;
+    const taskBoards = this.options.taskBoards;
+    if (!taskBoards || this.disposed || !this.rpc?.isAlive) {
+      this.rpc?.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(rawPayload) as Record<string, unknown>;
+    } catch {
+      this.rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+      return;
+    }
+    const targetRpc = this.rpc;
+    const authorizedRoots = this.turnFiles.getPinnedAuthorizedRootPaths();
+    const roots = authorizedRoots.length > 0 ? authorizedRoots : [this.cwd];
+    const readOnly = this.isReadOnlyEnforced();
+    const sessionId =
+      this.sessionId ||
+      (typeof parsed.sessionId === "string" && parsed.sessionId ? parsed.sessionId : undefined);
+
+    void taskBoards
+      .executeBridgeRequest({
+        workspaceRoot: this.cwd,
+        authorizedRoots: roots,
+        readOnly,
+        sessionId,
+        payload: parsed,
+        onMutated: (boardId) => {
+          this.emitWs({
+            type: "task_board_updated",
+            projectId: this.projectId,
+            boardId
+          });
+        }
+      })
+      .then((result) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify(result)
+        });
+      })
+      .catch((err) => {
+        if (this.disposed || this.rpc !== targetRpc || !targetRpc.isAlive) return;
+        targetRpc.sendExtensionUIResponse({
+          type: "extension_ui_response",
+          id: reqId,
+          value: JSON.stringify({
+            ok: false,
+            error: err instanceof Error ? err.message : "Task board error"
+          })
+        });
+      });
+  }
+
   private handleOsSandboxBridgeRequest(reqId: string | undefined, rawPayload: string): void {
     if (!reqId) return;
     const osSandbox = this.options.osSandbox;
@@ -4019,6 +4095,14 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         readOnlyOnly,
         lspManager: this.options.lspManager,
         repoMapIndex: this.options.repoMapIndex,
+        taskBoards: this.options.taskBoards,
+        onTaskBoardMutated: (boardId) => {
+          this.emitWs({
+            type: "task_board_updated",
+            projectId: this.projectId,
+            boardId
+          });
+        },
         projectTrusted:
           this.options.trustNotice?.status === "saved_approved" ||
           this.options.trustNotice?.status === "global_always",
@@ -5110,6 +5194,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       "codebase_search",
       "discover_tools",
       "tool_search",
+      "task_board",
       "browser_verify",
       "ask_question",
       "plan_ready",

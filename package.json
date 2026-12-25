@@ -55,6 +55,7 @@
     "extensions/session-export.mjs",
     "extensions/session-tree.mjs",
     "extensions/shell-ast.mjs",
+    "extensions/task-board.mjs",
     "extensions/turn-file-tracker.mjs",
     "extensions/reply-timing.mjs",
     "extensions/context-reuse.mjs",

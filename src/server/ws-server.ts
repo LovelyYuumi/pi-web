@@ -178,6 +178,7 @@ export class PiWebWsServer {
         && msg.type !== "session_ui_state_updated"
         && msg.type !== "git_status_updated"
         && msg.type !== "worktree_updated"
+        && msg.type !== "task_board_updated"
         && msg.type !== "automations_updated"
         && msg.sessionKey !== conn.sessionKey
       ) {

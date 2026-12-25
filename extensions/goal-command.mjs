@@ -6,15 +6,48 @@ export function clampMaxRounds(value) {
   return Math.max(1, Math.min(GOAL_MAX_ROUNDS_LIMIT, Math.trunc(value)));
 }
 
+function extractGoalFlags(input) {
+  let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
+  let hasMaxRounds = false;
+  let boardId;
+  let hasBoardId = false;
+
+  const roundsRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
+  const boardRe = /(?:^|\s)--board(?:=|\s+)([a-zA-Z0-9][a-zA-Z0-9-_]{0,63})(?=\s|$)/g;
+
+  const withoutRounds = (input ?? "").replace(roundsRe, (_full, digits) => {
+    maxRounds = clampMaxRounds(Number(digits));
+    hasMaxRounds = true;
+    return " ";
+  });
+  const withoutBoard = withoutRounds.replace(boardRe, (_full, id) => {
+    boardId = id;
+    hasBoardId = true;
+    return " ";
+  });
+
+  return {
+    objective: withoutBoard.replace(/\s+/g, " ").trim(),
+    maxRounds,
+    hasMaxRounds,
+    ...(boardId ? { boardId } : {}),
+    hasBoardId
+  };
+}
+
 /**
- * Parses goal controls and bounded objectives.
+ * Parses goal controls, optional `--board <boardId>` bindings, and bounded objectives.
  */
 export function parseGoalArgs(rawArgs) {
   const trimmed = typeof rawArgs === "string" ? rawArgs.trim() : "";
   const recovery = /^(resume|dismiss)(?:\s+--checkpoint(?:\s+([\s\S]*))?)?$/i.exec(trimmed);
   if (recovery) {
-    return { action: recovery[1].toLowerCase(), objective: "", maxRounds: GOAL_DEFAULT_MAX_ROUNDS,
-      ...(/\s/.test(trimmed) ? {checkpoint: recovery[2] ?? ""} : {}) };
+    return {
+      action: recovery[1].toLowerCase(),
+      objective: "",
+      maxRounds: GOAL_DEFAULT_MAX_ROUNDS,
+      ...(/\s/.test(trimmed) ? { checkpoint: recovery[2] ?? "" } : {})
+    };
   }
   if (/^(?:stop|cancel)$/i.test(trimmed)) {
     return { action: "stop", objective: "", maxRounds: GOAL_DEFAULT_MAX_ROUNDS };
@@ -25,31 +58,22 @@ export function parseGoalArgs(rawArgs) {
 
   const editMatch = /^(?:edit|update)(?=\s|$)([\s\S]*)$/i.exec(trimmed);
   if (editMatch) {
-    let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
-    let hasMaxRounds = false;
-    const flagRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
-    const rest = (editMatch[1] ?? "").replace(flagRe, (_full, digits) => {
-      maxRounds = clampMaxRounds(Number(digits));
-      hasMaxRounds = true;
-      return " ";
-    });
+    const extracted = extractGoalFlags(editMatch[1] ?? "");
     return {
       action: "edit",
-      objective: rest.replace(/\s+/g, " ").trim(),
-      maxRounds,
-      hasMaxRounds
+      objective: extracted.objective,
+      maxRounds: extracted.maxRounds,
+      hasMaxRounds: extracted.hasMaxRounds,
+      ...(extracted.boardId ? { boardId: extracted.boardId } : {}),
+      ...(extracted.hasBoardId ? { hasBoardId: true } : {})
     };
   }
 
-  let maxRounds = GOAL_DEFAULT_MAX_ROUNDS;
-  const flagRe = /(?:^|\s)(?:--max-rounds|--max|-n)(?:=|\s+)(\d+)(?=\s|$)/gi;
-  const rest = trimmed.replace(flagRe, (_full, digits) => {
-    maxRounds = clampMaxRounds(Number(digits));
-    return " ";
-  });
+  const extracted = extractGoalFlags(trimmed);
   return {
     action: "start",
-    objective: rest.replace(/\s+/g, " ").trim(),
-    maxRounds
+    objective: extracted.objective,
+    maxRounds: extracted.maxRounds,
+    ...(extracted.boardId ? { boardId: extracted.boardId } : {})
   };
 }

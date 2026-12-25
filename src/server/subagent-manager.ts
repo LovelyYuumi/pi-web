@@ -3,8 +3,10 @@ import { mkdirSync } from "node:fs";
 import { validPredecessors } from "../../extensions/multi-agent.mjs";
 import { LSP_BRIDGE_TITLE } from "../../extensions/lsp-tool.mjs";
 import { CODEBASE_INTEL_BRIDGE_TITLE } from "../../extensions/codebase-intel.mjs";
+import { TASK_BOARD_BRIDGE_TITLE } from "../../extensions/task-board.mjs";
 import type { LspBridgeRequest, LspManager } from "./lsp-manager.js";
 import { readCodebaseIntelSettings, type RepoMapIndexManager } from "./repo-map-index.js";
+import type { TaskBoardStore } from "./task-board-store.js";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listAgentRoles } from "../pi/agents-store.js";
@@ -23,6 +25,7 @@ import type {
 const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
 const lspToolExtension = fileURLToPath(new URL("../../extensions/lsp-tool.mjs", import.meta.url));
 const codebaseIntelExtension = fileURLToPath(new URL("../../extensions/codebase-intel.mjs", import.meta.url));
+const taskBoardExtension = fileURLToPath(new URL("../../extensions/task-board.mjs", import.meta.url));
 
 export const MAX_CONCURRENT_SUBAGENTS = 4;
 export const MAX_BATCH_TASKS = 8;
@@ -72,6 +75,8 @@ export interface SubagentDispatchOptions {
   readOnlyOnly?: boolean;
   lspManager?: LspManager;
   repoMapIndex?: RepoMapIndexManager;
+  taskBoards?: TaskBoardStore;
+  onTaskBoardMutated?: (boardId: string) => void;
   projectTrusted?: boolean;
   authorizedRoots?: readonly string[];
   subagentSessionsDir?: string;
@@ -97,6 +102,8 @@ interface InternalRunRecord {
     readOnlyOnly?: boolean;
     lspManager?: LspManager;
     repoMapIndex?: RepoMapIndexManager;
+    taskBoards?: TaskBoardStore;
+    onTaskBoardMutated?: (boardId: string) => void;
     projectTrusted?: boolean;
     authorizedRoots?: readonly string[];
   };
@@ -667,6 +674,8 @@ export class SubagentManager {
           readOnlyOnly: opts.readOnlyOnly,
           lspManager: opts.lspManager,
           repoMapIndex: opts.repoMapIndex,
+          taskBoards: opts.taskBoards,
+          onTaskBoardMutated: opts.onTaskBoardMutated,
           projectTrusted: opts.projectTrusted,
           authorizedRoots: opts.authorizedRoots
         },
@@ -732,6 +741,7 @@ export class SubagentManager {
         ...(opts.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
         ...(opts.lspManager ? ["--extension", lspToolExtension] : []),
         ...(opts.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
+        ...(opts.taskBoards ? ["--extension", taskBoardExtension] : []),
         "--append-system-prompt",
         buildSubagentSystemPrompt(role, opts.extraSystemPrompt)
       ];
@@ -757,7 +767,8 @@ export class SubagentManager {
           PI_STUDIO_IS_SUBAGENT: "1",
           ...(opts.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
           ...(opts.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
-          ...(opts.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {})
+          ...(opts.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {}),
+          ...(opts.taskBoards ? { PI_STUDIO_TASK_BOARD: "1" } : {})
         }
       });
       record.rpc = rpc;
@@ -903,6 +914,35 @@ export class SubagentManager {
               return { ok: false, error: `Unknown op: ${op}` };
             };
             void runOp()
+              .then((result) => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
+              })
+              .catch(() => {
+                if (!rpc.isAlive) return;
+                rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+              });
+            return;
+          }
+          if (req.method === "input" && req.title === TASK_BOARD_BRIDGE_TITLE && opts.taskBoards && req.id) {
+            let parsed: Record<string, unknown>;
+            try {
+              parsed = JSON.parse(String(req.placeholder || "")) as Record<string, unknown>;
+            } catch {
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+              return;
+            }
+            const reqId = req.id;
+            const subReadOnly = Boolean(opts.readOnlyOnly || isToolListStrictlyReadOnly(role.tools));
+            void opts.taskBoards
+              .executeBridgeRequest({
+                workspaceRoot: runCwd,
+                authorizedRoots: runAuthorizedRoots,
+                readOnly: subReadOnly,
+                sessionId: record.detail.runId,
+                payload: parsed,
+                onMutated: opts.onTaskBoardMutated
+              })
               .then((result) => {
                 if (!rpc.isAlive) return;
                 rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
@@ -1188,6 +1228,7 @@ export class SubagentManager {
       ...(env.readOnlyOnly ? ["--extension", permissionGuardExtension] : []),
       ...(env.lspManager ? ["--extension", lspToolExtension] : []),
       ...(env.repoMapIndex ? ["--extension", codebaseIntelExtension] : []),
+      ...(env.taskBoards ? ["--extension", taskBoardExtension] : []),
       "--append-system-prompt",
       buildSubagentSystemPrompt(role, env.extraSystemPrompt)
     ];
@@ -1208,7 +1249,8 @@ export class SubagentManager {
         PI_STUDIO_IS_SUBAGENT: "1",
         ...(env.readOnlyOnly ? { PI_STUDIO_FORCE_READ_ONLY: "1" } : {}),
         ...(env.lspManager ? { PI_STUDIO_LSP: "1" } : {}),
-        ...(env.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {})
+        ...(env.repoMapIndex ? { PI_STUDIO_CODEBASE_INTEL: "1" } : {}),
+        ...(env.taskBoards ? { PI_STUDIO_TASK_BOARD: "1" } : {})
       }
     });
     record.rpc = rpc;
@@ -1312,6 +1354,35 @@ export class SubagentManager {
             return { ok: false, error: `Unknown op: ${op}` };
           };
           void runOp()
+            .then((result) => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });
+            })
+            .catch(() => {
+              if (!rpc.isAlive) return;
+              rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, cancelled: true });
+            });
+          return;
+        }
+        if (req.method === "input" && req.title === TASK_BOARD_BRIDGE_TITLE && env.taskBoards && req.id) {
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(String(req.placeholder || "")) as Record<string, unknown>;
+          } catch {
+            rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: req.id, cancelled: true });
+            return;
+          }
+          const reqId = req.id;
+          const subReadOnly = Boolean(env.readOnlyOnly || isToolListStrictlyReadOnly(role.tools));
+          void env.taskBoards
+            .executeBridgeRequest({
+              workspaceRoot: runCwd,
+              authorizedRoots: runAuthorizedRoots,
+              readOnly: subReadOnly,
+              sessionId: record.detail.runId,
+              payload: parsed,
+              onMutated: env.onTaskBoardMutated
+            })
             .then((result) => {
               if (!rpc.isAlive) return;
               rpc.sendExtensionUIResponse({ type: "extension_ui_response", id: reqId, value: JSON.stringify(result) });

@@ -44,6 +44,7 @@ export function parsePlanArgs(rawArgs) {
     let sessionId;
     let noRun = false;
     let goal = false;
+    let boardId;
 
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -53,6 +54,16 @@ export function parsePlanArgs(rawArgs) {
       }
       if (token === "--goal") {
         goal = true;
+        continue;
+      }
+      if (token === "--board" && tokens[i + 1]) {
+        const cand = tokens[++i];
+        if (/^[a-zA-Z0-9][a-zA-Z0-9-_]{0,63}$/.test(cand)) boardId = cand;
+        continue;
+      }
+      if (token.startsWith("--board=")) {
+        const cand = token.slice("--board=".length);
+        if (/^[a-zA-Z0-9][a-zA-Z0-9-_]{0,63}$/.test(cand)) boardId = cand;
         continue;
       }
       if ((token === "--rev" || token === "-r") && tokens[i + 1]) {
@@ -89,7 +100,8 @@ export function parsePlanArgs(rawArgs) {
       ...(leafId ? { leafId } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(noRun ? { noRun: true } : {}),
-      ...(goal ? { goal: true } : {})
+      ...(goal ? { goal: true } : {}),
+      ...(boardId ? { boardId } : {})
     };
   }
 
@@ -200,11 +212,17 @@ export function planCheckIndexes(verification) {
     !/^(?:(?:npx|pnpm exec|bunx) )?vitest list(?: |$)/.test(v) ? [i] : []);
 }
 
-export function planExecutionPrompt(state, goal) {
+export function planExecutionPrompt(state, goal, boardId) {
   const {plan,revision} = state;
+  const goalPrefix = goal ? `/goal ${boardId ? `--board ${boardId} ` : ""}` : "";
   const lines = [
-    (goal ? "/goal " : "") + "[已批准方案 · v" + revision + "] " + plan.title,
+    goalPrefix + "[已批准方案 · v" + revision + "] " + plan.title,
     plan.summary,
+    ...(boardId
+      ? [
+          `关联任务板：.pi/tasks/${boardId}.json（各实施步骤已映射为节点 T1..T${plan.steps.length}，请按序调用 task_board 的 claim_node 与 complete_node 写回 contractNotes）`
+        ]
+      : []),
     "实施步骤",
     ...plan.steps.map((step,i) => (i+1) + ". " + step.title + (step.detail ? " · " + step.detail : "")),
     ...plan.files.map(f => f.action + " " + f.path + (f.reason ? " · " + f.reason : "")),
@@ -447,7 +465,7 @@ export default function (pi) {
             return;
           }
         }
-        const executionPrompt = parsed.noRun ? undefined : planExecutionPrompt(state, parsed.goal);
+        const executionPrompt = parsed.noRun ? undefined : planExecutionPrompt(state, parsed.goal, parsed.boardId);
         lastBranchApprovedKey = approvalKey;
         state = {
           ...state,
@@ -461,7 +479,7 @@ export default function (pi) {
 
         if (executionPrompt) {
           // sendUserMessage does not dispatch slash commands in Pi RPC mode.
-          startGoal?.(state, ctx);
+          startGoal?.(state, ctx, parsed.boardId);
           bindWorkflowSkills(pi, executionPrompt);
           void pi.sendUserMessage(executionPrompt);
         }

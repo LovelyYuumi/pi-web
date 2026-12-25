@@ -602,6 +602,7 @@ export interface GoalModeState {
   checkProgress?: { passed: number; total: number };
   repairs?: number;
   repairLimit?: number;
+  boardId?: string;
   active: boolean;
   goal: string;
   round: number;
@@ -942,6 +943,7 @@ export interface MissionControlPayload {
   subagents: MissionControlSubagentItem[];
   bgProcesses: BgProcessInfo[];
   worktrees: MissionControlWorktreeItem[];
+  taskBoards?: ProjectTaskBoardsOverviewItem[];
   recentAutomations: AutomationRunRecord[];
   pendingLessonDrafts: number;
 }
@@ -1364,6 +1366,7 @@ export type WsServerMessage =
   | { type: "session_ui_state_updated"; state: SessionUiStateSnapshot }
   | { type: "git_status_updated"; projectId: string; folderId: string }
   | { type: "worktree_updated"; projectId: string; worktreeId?: string }
+  | { type: "task_board_updated"; projectId: string; folderId?: string; boardId?: string }
   | { type: "automations_updated" }
   | { type: "pong" };
 
@@ -3004,4 +3007,143 @@ export interface GhPrCommentReplyResult {
   commentId: string;
   replyId?: string;
   url?: string;
+}
+
+// === M9: Persistent Cross-Session Task DAG (.pi/tasks/) & Contract Note Relay ===
+
+export type TaskNodeStatus = "todo" | "in_progress" | "blocked" | "done" | "skipped";
+export type TaskBoardStatus = "active" | "completed" | "archived";
+
+export interface TaskBoardNode {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskNodeStatus;
+  dependsOn: string[];
+  required?: boolean;
+  ownedPaths?: string[];
+  verification?: string;
+  contractNotes?: string;
+  changedFiles?: string[];
+  verificationResult?: string;
+  lastSessionId?: string;
+  updatedAt: number;
+}
+
+export interface TaskBoardNodeView extends TaskBoardNode {
+  ready: boolean;
+  layer: number;
+  unresolvedDeps: string[];
+}
+
+export interface TaskBoardStats {
+  total: number;
+  done: number;
+  skipped: number;
+  inProgress: number;
+  blocked: number;
+  todo: number;
+  ready: number;
+  requiredRemaining: number;
+}
+
+export interface TaskBoardDocument {
+  version: 1;
+  id: string;
+  title: string;
+  summary?: string;
+  status: TaskBoardStatus;
+  createdAt: number;
+  updatedAt: number;
+  sourcePlanTitle?: string;
+  nodes: TaskBoardNode[];
+}
+
+export interface TaskBoardView extends Omit<TaskBoardDocument, "nodes"> {
+  nodes: TaskBoardNodeView[];
+  stats: TaskBoardStats;
+}
+
+export interface TaskBoardSummary {
+  id: string;
+  title: string;
+  summary?: string;
+  status: TaskBoardStatus;
+  createdAt: number;
+  updatedAt: number;
+  sourcePlanTitle?: string;
+  stats: TaskBoardStats;
+}
+
+export interface ProjectTaskBoardsOverviewItem {
+  projectId: string;
+  projectName: string;
+  folderId: string;
+  boards: TaskBoardSummary[];
+}
+
+// === M10: Workbench Isolated Live Web Preview + DOM Element Picker & Source Locator ===
+
+export interface PickedDomElementStyles {
+  display: string;
+  position: string;
+  fontSize: string;
+  fontWeight: string;
+  color: string;
+  backgroundColor: string;
+  padding: string;
+  margin: string;
+  borderRadius: string;
+  gap?: string;
+}
+
+export interface PickedDomElementPayload {
+  tagName: string;
+  id?: string;
+  classList: string[];
+  selector: string;
+  role?: string;
+  ariaLabel?: string;
+  testId?: string;
+  sourceHint?: string;
+  componentName?: string;
+  textPreview: string;
+  outerHtmlPreview: string;
+  rect: { x: number; y: number; width: number; height: number };
+  computedStyles: PickedDomElementStyles;
+  route: string;
+}
+
+export interface LivePreviewRuntimeErrorItem {
+  id: string;
+  kind: "console" | "pageerror" | "network";
+  message: string;
+  detail?: string;
+  ts: number;
+  count: number;
+}
+
+export interface LivePreviewSessionPayload {
+  token: string;
+  previewOrigin: string;
+  iframeUrl: string;
+  targetOrigin: string;
+  initialRoute: string;
+  bridgeNonce: string;
+  expiresAt: number;
+}
+
+export interface DomSourceCandidate {
+  relPath: string;
+  line: number;
+  confidence: "high" | "medium" | "low";
+  score: number;
+  matchedSignals: string[];
+  snippet: string;
+}
+
+export interface LocateDomSourceResponse {
+  candidates: DomSourceCandidate[];
+  scannedFiles: number;
+  durationMs: number;
 }

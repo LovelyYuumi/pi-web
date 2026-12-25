@@ -24,6 +24,11 @@ export function buildGoalSystemDirective(state) {
     "[Pi Studio · Autonomous Goal Mode (/goal)]",
     `Active Objective: ${state.goal}`,
     `Round limit: ${state.maxRounds}`,
+    ...(state.boardId
+      ? [
+          `Bound Task Board: ${state.boardId} (.pi/tasks/${state.boardId}.json) — inspect DAG nodes & upstream contractNotes with \`task_board({ action: "get", boardId: "${state.boardId}" })\`, claim active nodes with \`claim_node\`, and complete all required nodes via \`task_board({ action: "complete_node", ... })\` before calling \`goal_complete\`.`
+        ]
+      : []),
     "",
     "Mandatory execution rules until the objective is verified complete:",
     "1. Work autonomously end-to-end toward the objective above. Do NOT stop early with only a plan, partial edits, or unverified claims.",
@@ -247,11 +252,12 @@ export default function (pi) {
     });
   };
 
-  const activate = (goal, maxRounds, ctx, approved, round = 1) => {
+  const activate = (goal, maxRounds, ctx, approved, round = 1, boardId = undefined) => {
     const now = Date.now();
     state = {
       active:true, goal, maxRounds, round, startedAt:now, updatedAt:now, status:"running",
       sessionId:ctx?.sessionManager?.getSessionId?.(),
+      ...(boardId ? { boardId } : {}),
       ...(approved ? {planRevision:approved.revision, planLeaf:approved.leafId} : {})
     };
     recovery = undefined;
@@ -271,9 +277,9 @@ export default function (pi) {
 
   getSharedExtensionBus(pi)?.on(PLAN_GOAL_EVENT, provide => {
     if (state.active || pendingStart) return;
-    provide((approved, ctx) => {
+    provide((approved, ctx, boardId) => {
       // Keep model-authored plan text in the user turn, outside the system directive.
-      activate("执行用户已批准的第 " + approved.revision + " 版方案并逐项验证", GOAL_DEFAULT_MAX_ROUNDS, ctx, approved);
+      activate("执行用户已批准的第 " + approved.revision + " 版方案并逐项验证", GOAL_DEFAULT_MAX_ROUNDS, ctx, approved, 1, boardId);
     });
   });
 
@@ -487,7 +493,7 @@ export default function (pi) {
         return;
       }
 
-      const applyGoalEdit = ({ objective, maxRounds, steer = true }) => {
+      const applyGoalEdit = ({ objective, maxRounds, boardId, steer = true }) => {
         const canEditActive = state.active && !settledInCurrentRun;
         const canEditPaused = !state.active && Boolean(recovery);
         if (!canEditActive && !canEditPaused) {
@@ -496,19 +502,22 @@ export default function (pi) {
         }
         const cleanGoal = typeof objective === "string" ? objective.trim().slice(0, 4000) : "";
         const hasRounds = typeof maxRounds === "number" && Number.isFinite(maxRounds);
-        if (!cleanGoal && !hasRounds) {
+        const cleanBoardId = typeof boardId === "string" ? boardId.trim() : "";
+        if (!cleanGoal && !hasRounds && !cleanBoardId) {
           ctx?.ui?.notify?.("请填写新的目标描述或新的最大轮次（--max-rounds N）。", "warning");
           return;
         }
         const prevGoal = state.goal;
         const nextGoal = cleanGoal || state.goal;
+        const nextBoardId = cleanBoardId || state.boardId;
         let nextMaxRounds = hasRounds ? clampMaxRounds(maxRounds) : state.maxRounds;
         if (nextMaxRounds < state.round) {
           nextMaxRounds = state.round;
         }
         const goalChanged = nextGoal !== prevGoal;
         const roundsChanged = nextMaxRounds !== state.maxRounds;
-        if (!goalChanged && !roundsChanged) {
+        const boardChanged = nextBoardId !== state.boardId;
+        if (!goalChanged && !roundsChanged && !boardChanged) {
           ctx?.ui?.notify?.("目标内容与轮次上限均未发生变化。", "info");
           return;
         }
@@ -517,6 +526,7 @@ export default function (pi) {
           ...state,
           goal: nextGoal,
           maxRounds: nextMaxRounds,
+          ...(nextBoardId ? { boardId: nextBoardId } : {}),
           updatedAt: Date.now()
         };
 
@@ -570,6 +580,7 @@ export default function (pi) {
         applyGoalEdit({
           objective: parsed.objective || undefined,
           maxRounds: parsed.hasMaxRounds ? parsed.maxRounds : undefined,
+          boardId: parsed.hasBoardId ? parsed.boardId : undefined,
           steer: true
         });
         return;
@@ -589,7 +600,7 @@ export default function (pi) {
         const round = state.round >= state.maxRounds ? 1 : state.round + 1;
         activate(state.goal, state.maxRounds, ctx, approvedPlan && {
           revision:state.planRevision, leafId:state.planLeaf, plan:approvedPlan, reviewCalls, partial
-        }, round);
+        }, round, state.boardId);
         void pi.sendUserMessage(prompt);
         return;
       }
@@ -623,18 +634,22 @@ export default function (pi) {
         return;
       }
 
-      const userPrompt = `${GOAL_COMMAND}${parsed.maxRounds !== GOAL_DEFAULT_MAX_ROUNDS ? ` --max-rounds ${parsed.maxRounds}` : ""} ${parsed.objective}`;
+      const userPrompt = `${GOAL_COMMAND}${parsed.boardId ? ` --board ${parsed.boardId}` : ""}${parsed.maxRounds !== GOAL_DEFAULT_MAX_ROUNDS ? ` --max-rounds ${parsed.maxRounds}` : ""} ${parsed.objective}`;
       const isBusyNow = Boolean(ctx?.isIdle && !ctx.isIdle());
 
       if (isBusyNow) {
         // Queue activation until this queued /goal run starts so the prior turn's agent_end cannot interfere.
-        pendingStart = { goal: parsed.objective, maxRounds: parsed.maxRounds };
+        pendingStart = {
+          goal: parsed.objective,
+          maxRounds: parsed.maxRounds,
+          ...(parsed.boardId ? { boardId: parsed.boardId } : {})
+        };
         bindWorkflowSkills(pi, userPrompt);
         void pi.sendUserMessage(userPrompt, { deliverAs: "followUp" });
         return;
       }
 
-      activate(parsed.objective, parsed.maxRounds, ctx);
+      activate(parsed.objective, parsed.maxRounds, ctx, undefined, 1, parsed.boardId);
 
       // Do NOT await sendUserMessage inside command.handler — rpc-mode awaits handler before replying.
       bindWorkflowSkills(pi, userPrompt);
@@ -692,7 +707,26 @@ export default function (pi) {
         }
         const missing = rejection(approvedPlan,checks,files.conflicts,report?.blockers);
         const pendingBrowser = outstandingBrowserChecks();
-        if (missing || lastBrowserVerifyFailure || pendingBrowser.length > 0) {
+        let boardIssueText = "";
+        let boardReasonText = "";
+        if (state.boardId) {
+          const boardGate = await studioReview(ctx, state, { action: "check_board", boardId: state.boardId }, _signal);
+          if (stale()) return changed;
+          if (!boardGate || boardGate.ok !== true) {
+            if (Array.isArray(boardGate?.remainingNodes) && boardGate.remainingNodes.length > 0) {
+              const listText = boardGate.remainingNodes
+                .map((n) => `${n.id} ("${n.title}" [${n.status}${n.ready ? ", ready" : ""}])`)
+                .join(", ");
+              boardIssueText = `Bound task board "${state.boardId}" (.pi/tasks/${state.boardId}.json) still has ${boardGate.remainingNodes.length} unfinished required node(s): ${listText}. Complete every required node via \`task_board({ action: "complete_node", boardId: "${state.boardId}", nodeId: "...", contractNotes: "..." })\` before calling \`goal_complete\`.`;
+              boardReasonText = `任务板「${state.boardId}」仍有未完成必选节点：${boardGate.remainingNodes.map((n) => n.id).join("、")}`;
+            } else {
+              const errMsg = typeof boardGate?.error === "string" && boardGate.error ? boardGate.error : `无法核验任务板 ${state.boardId}`;
+              boardIssueText = `Bound task board "${state.boardId}" verification failed: ${errMsg}`;
+              boardReasonText = `任务板核验未通过 · ${errMsg}`;
+            }
+          }
+        }
+        if (missing || lastBrowserVerifyFailure || pendingBrowser.length > 0 || boardIssueText) {
           const browserIssues = [];
           if (lastBrowserVerifyFailure) {
             browserIssues.push(`Browser verification failed: ${lastBrowserVerifyFailure.issues.slice(0, 4).join("; ")}`);
@@ -702,9 +736,10 @@ export default function (pi) {
               `Pending declared browser checks: ${pendingBrowser.map(b => `B${b.number} (${b.label}: ${b.issue || "not verified after latest edit"})`).join(", ")}`
             );
           }
-          const combinedKey = JSON.stringify([missing?.key ?? "", browserIssues]);
+          const combinedKey = JSON.stringify([missing?.key ?? "", browserIssues, boardIssueText]);
           const combinedReason = [
             missing?.reason,
+            boardReasonText,
             lastBrowserVerifyFailure ? `浏览器验收未通过 · ${lastBrowserVerifyFailure.issues[0] || "存在页面报错或溢出"}` : "",
             pendingBrowser.length ? `待复验浏览器项 B${pendingBrowser.map(b => b.number).join("、B")}` : ""
           ].filter(Boolean).join(" · ");
@@ -720,8 +755,11 @@ export default function (pi) {
           publishStatus(ctx);
           const combinedText = [
             missing ? missing.text : "Completion not recorded.",
+            ...(boardIssueText ? [boardIssueText] : []),
             ...browserIssues,
-            "Fix the reported UI/runtime/layout defects and rerun `browser_verify` until passed=true before calling `goal_complete`."
+            ...(browserIssues.length > 0
+              ? ["Fix the reported UI/runtime/layout defects and rerun `browser_verify` until passed=true before calling `goal_complete`."]
+              : [])
           ].join("\n");
           return {isError:true,content:[{type:"text",text:combinedText}]};
         }
@@ -851,7 +889,7 @@ export default function (pi) {
     }
     const promptText = typeof event?.prompt === "string" ? event.prompt : "";
     if (pendingStart && /^\s*\/goal(?=\s|$)/i.test(promptText)) {
-      activate(pendingStart.goal, pendingStart.maxRounds, ctx);
+      activate(pendingStart.goal, pendingStart.maxRounds, ctx, undefined, 1, pendingStart.boardId);
     }
     publishStatus(ctx);
     if (!state.active) return undefined;

@@ -172,6 +172,7 @@ export interface ParsedPlanInvocation {
   sessionId?: string;
   noRun?: boolean;
   goal?: boolean;
+  boardId?: string;
 }
 
 /**
@@ -199,6 +200,7 @@ export function parsePlanInvocation(text: string): ParsedPlanInvocation | undefi
     let sessionId: string | undefined;
     let noRun = false;
     let goal = false;
+    let boardId: string | undefined;
 
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i]!;
@@ -208,6 +210,16 @@ export function parsePlanInvocation(text: string): ParsedPlanInvocation | undefi
       }
       if (token === "--goal") {
         goal = true;
+        continue;
+      }
+      if (token === "--board" && tokens[i + 1]) {
+        const cand = tokens[++i]!;
+        if (/^[a-zA-Z0-9][a-zA-Z0-9-_]{0,63}$/.test(cand)) boardId = cand;
+        continue;
+      }
+      if (token.startsWith("--board=")) {
+        const cand = token.slice("--board=".length);
+        if (/^[a-zA-Z0-9][a-zA-Z0-9-_]{0,63}$/.test(cand)) boardId = cand;
         continue;
       }
       if ((token === "--rev" || token === "-r") && tokens[i + 1]) {
@@ -244,7 +256,8 @@ export function parsePlanInvocation(text: string): ParsedPlanInvocation | undefi
       ...(leafId ? { leafId } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(noRun ? { noRun: true } : {}),
-      ...(goal ? { goal: true } : {})
+      ...(goal ? { goal: true } : {}),
+      ...(boardId ? { boardId } : {})
     };
   }
 

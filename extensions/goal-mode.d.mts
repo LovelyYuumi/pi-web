@@ -12,6 +12,7 @@ export function buildGoalSystemDirective(state: {
   goal: string;
   round: number;
   maxRounds: number;
+  boardId?: string;
 }): string
 
 export default function (pi: unknown): void;

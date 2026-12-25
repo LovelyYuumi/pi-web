@@ -29,7 +29,11 @@ export declare const READ_ONLY_META_TOOLS: readonly [
   "ask_question",
   "plan_ready",
   "run_subagent",
-  "run_subagents"
+  "run_subagents",
+  "memory_list",
+  "memory_search",
+  "memory_read",
+  "task_board"
 ];
 
 export declare function getSharedExtensionBus(pi: unknown):

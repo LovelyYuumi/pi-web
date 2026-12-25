@@ -140,6 +140,7 @@ import {
   connectSessionWs,
   createNewSession,
   createProject,
+  createProjectTaskBoard,
   deleteFollowUpMessage,
   deleteProject,
   downloadMarkdownFile,
@@ -608,6 +609,7 @@ export function App() {
     setAutomationRunId(runId);
   };
   const [automationsRefreshSeq, setAutomationsRefreshSeq] = useState(0);
+  const [taskBoardRefreshSeq, setTaskBoardRefreshSeq] = useState(0);
   const [activeAutomationRuns, setActiveAutomationRuns] = useState(0);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
   const [treeDrawerModule, setTreeDrawerModule] = useState<typeof import("./components/tree/SessionTreeDrawer") | null>(null);
@@ -1485,7 +1487,7 @@ export function App() {
         }
         return;
       }
-      if (pending.wb === "files" || pending.wb === "changes" || pending.wb === "terminal") {
+      if (pending.wb === "files" || pending.wb === "changes" || pending.wb === "terminal" || pending.wb === "tasks" || pending.wb === "preview") {
         setWorkbenchOpen(true);
         setWbOpenReq({ type: pending.wb, seq: ++wbReqSeqRef.current });
       } else if (pending.wb === "overview") {
@@ -2086,6 +2088,10 @@ export function App() {
           if (msg.projectId === currentProjectId) {
             setGitRefreshSeq((n) => n + 1);
           }
+          return;
+        }
+        if (msg.type === "task_board_updated") {
+          setTaskBoardRefreshSeq((n) => n + 1);
           return;
         }
         if (msg.type === "config_updated") {
@@ -3186,7 +3192,14 @@ export function App() {
         setWbRouteState({ wb: "file", wbFolder: state.folderId, wbFile: state.relPath });
         return;
       }
-      if (state.kind === "overview" || state.kind === "files" || state.kind === "changes" || state.kind === "terminal") {
+      if (
+        state.kind === "overview" ||
+        state.kind === "files" ||
+        state.kind === "changes" ||
+        state.kind === "terminal" ||
+        state.kind === "tasks" ||
+        state.kind === "preview"
+      ) {
         setWbRouteState({ wb: state.kind });
       }
     },
@@ -4356,6 +4369,37 @@ export function App() {
                     .join(" ");
                   await handleSend({ message: `/plan approve ${flags}` });
                 }}
+                onApproveWithTaskBoard={
+                  snapshot.projectId && Boolean(planState.plan)
+                    ? async (activePlan) => {
+                        if (!activePlan.plan) return;
+                        const activeFolderId = snapshot.worktree
+                          ? `worktree:${snapshot.worktree.worktreeId}`
+                          : effectiveWorkbenchProject?.folders.find((f) => f.path === snapshot.cwd)?.folderId;
+                        const created = await createProjectTaskBoard(snapshot.projectId, {
+                          ...(activeFolderId ? { folderId: activeFolderId } : {}),
+                          fromPlan: activePlan.plan
+                        });
+                        setTaskBoardRefreshSeq((n) => n + 1);
+                        setWorkbenchOpen(true);
+                        setWbOpenReq({
+                          type: "tasks",
+                          boardId: created.board.id,
+                          seq: ++wbReqSeqRef.current
+                        });
+                        const flags = [
+                          `--rev ${activePlan.revision}`,
+                          activePlan.leafId ? `--leaf ${activePlan.leafId}` : "",
+                          activePlan.sessionId ? `--session ${activePlan.sessionId}` : "",
+                          "--goal",
+                          `--board ${created.board.id}`
+                        ]
+                          .filter(Boolean)
+                          .join(" ");
+                        await handleSend({ message: `/plan approve ${flags}` });
+                      }
+                    : undefined
+                }
                 onRevise={(activePlan) => {
                   const title = activePlan.plan?.title ? `「${activePlan.plan.title}」` : "";
                   restorePromptToComposer(snapshot.sessionKey, uiText("请调整方案{0}：", title), undefined, { append: true });
@@ -4631,6 +4675,7 @@ export function App() {
             onRequestHandled={consumeWorkbenchRequest}
             workspaceRefreshSeq={workspaceRefreshSeq}
             gitRefreshSeq={gitRefreshSeq}
+            taskBoardRefreshSeq={taskBoardRefreshSeq}
             subagentUpdateSeq={subagentUpdateSeq}
             cancellingSubagentId={cancellingSubagentId}
             onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
@@ -4659,6 +4704,36 @@ export function App() {
               });
             }}
             onRunReview={(command) => void handleSend({ message: command }).catch(() => {})}
+            onRunTaskPrompt={async (prompt) => {
+              await handleSend({ message: prompt });
+            }}
+            onRelayTaskInNewSession={async ({ boardId, title, prompt, folderId }) => {
+              const targetProjectId = snapshot.projectId || currentProjectId;
+              const effectiveFolderId = snapshot.worktree
+                ? `worktree:${snapshot.worktree.worktreeId}`
+                : folderId || effectiveWorkbenchProject?.folders.find((f) => f.path === snapshot.cwd)?.folderId;
+              const created = await createNewSession(targetProjectId, effectiveFolderId);
+              const nextSnap = created.snapshot;
+              saveSessionWorkbenchPane(resolveSessionWorkbenchKey(nextSnap), {
+                open: true,
+                maximized: false
+              });
+              hashSyncModeRef.current = "push";
+              showSession(nextSnap);
+              returnToConversation();
+              if (title) {
+                void renameSession(nextSnap.sessionKey, title).catch(() => {});
+              }
+              setWorkbenchOpen(true);
+              setWbOpenReq({
+                type: "tasks",
+                boardId,
+                seq: ++wbReqSeqRef.current
+              });
+              restorePromptToComposer(nextSnap.sessionKey, prompt, undefined, { append: false });
+              pushToast(uiText("已创建干净接力会话并注入前置契约笔记，确认后发送即可执行"), "info");
+              await refreshSessionsList(targetProjectId);
+            }}
             reviewDisabled={
               snapshot.isStreaming ||
               snapshot.isCompacting ||
@@ -4879,6 +4954,17 @@ export function App() {
             if (matching) {
               void handleResumeSession(projectId, matching);
             }
+          }}
+          onJumpToTaskBoard={(projectId, boardId) => {
+            setWorkspaceView("chat");
+            void Promise.resolve(handleSelectProject(projectId)).then(() => {
+              setWorkbenchOpen(true);
+              setWbOpenReq({
+                type: "tasks",
+                boardId,
+                seq: ++wbReqSeqRef.current
+              });
+            });
           }}
           onOpenMemoryDrafts={() => openConfigPanel("memory")}
           onOpenAutomations={openScheduledTasks}

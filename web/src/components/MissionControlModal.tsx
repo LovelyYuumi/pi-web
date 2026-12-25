@@ -11,6 +11,7 @@ import {
   GitBranchIcon,
   RefreshIcon,
   StopIcon,
+  TargetIcon,
   TerminalIcon,
   UsersIcon
 } from "./Icons";
@@ -21,6 +22,7 @@ interface MissionControlModalProps {
   open: boolean;
   onClose: () => void;
   onJumpToSession: (projectId: string, sessionKey: string) => void;
+  onJumpToTaskBoard?: (projectId: string, boardId: string) => void;
   onOpenMemoryDrafts: () => void;
   onOpenAutomations: () => void;
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
@@ -30,6 +32,7 @@ export function MissionControlModal({
   open,
   onClose,
   onJumpToSession,
+  onJumpToTaskBoard,
   onOpenMemoryDrafts,
   onOpenAutomations,
   onNotify
@@ -269,6 +272,46 @@ export function MissionControlModal({
                       </div>
                     </div>
                   ))}
+                </div>
+              </section>
+            ) : null}
+
+            {data.taskBoards && data.taskBoards.length > 0 ? (
+              <section class="mc-section">
+                <h3 class="mc-section-title">
+                  <TargetIcon size={14} /> {uiText("跨会话持久化任务板")} (
+                  {data.taskBoards.reduce((sum, item) => sum + item.boards.length, 0)})
+                </h3>
+                <div class="mc-list">
+                  {data.taskBoards.flatMap((projItem) =>
+                    projItem.boards.map((b) => (
+                      <button
+                        key={`${projItem.projectId}:${b.id}`}
+                        type="button"
+                        class="mc-row"
+                        onClick={() => {
+                          onJumpToTaskBoard?.(projItem.projectId, b.id);
+                          onClose();
+                        }}
+                      >
+                        <span class="mc-row-main">
+                          <strong>{b.title}</strong>
+                          <small>
+                            {projItem.projectName} · .pi/tasks/{b.id}.json ·{" "}
+                            {uiText(
+                              "{0}/{1} 完成 · {2} 就绪",
+                              b.stats.done + b.stats.skipped,
+                              b.stats.total,
+                              b.stats.ready
+                            )}
+                          </small>
+                        </span>
+                        <span class={`cfg-origin-pill ${b.stats.ready > 0 ? "is-project" : "is-global"}`}>
+                          {uiText("查看任务板")}
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
               </section>
             ) : null}

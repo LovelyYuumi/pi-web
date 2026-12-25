@@ -1,7 +1,7 @@
 import type { ConfigScope } from "@shared/types";
 import { CONFIG_PANELS, type ConfigPanelId } from "../components/config/types";
 
-export type WorkbenchRouteTab = "overview" | "files" | "changes" | "terminal" | "file";
+export type WorkbenchRouteTab = "overview" | "files" | "changes" | "terminal" | "tasks" | "preview" | "file";
 export type TuiSubTab = "tui" | "keybindings" | "themes";
 export type AutomationTab = "schedules" | "runs";
 
@@ -23,7 +23,15 @@ export interface StudioRoute {
 }
 
 export const VALID_CONFIG_PANELS = new Set<ConfigPanelId>(CONFIG_PANELS.map((p) => p.id));
-const VALID_WORKBENCH_TABS = new Set<WorkbenchRouteTab>(["overview", "files", "changes", "terminal", "file"]);
+const VALID_WORKBENCH_TABS = new Set<WorkbenchRouteTab>([
+  "overview",
+  "files",
+  "changes",
+  "terminal",
+  "tasks",
+  "preview",
+  "file"
+]);
 
 const SETTINGS_PANEL_ALIASES: Record<string, ConfigPanelId> = {
   "custom-endpoints": "custom",

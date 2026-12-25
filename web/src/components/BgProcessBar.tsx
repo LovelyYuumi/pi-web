@@ -8,6 +8,7 @@ interface BgProcessBarProps {
   sessionKey: string;
   processes: readonly BgProcessInfo[];
   compact?: boolean;
+  onOpenPreviewPort?: (port: number) => void;
 }
 
 function statusLabel(status: BgProcessInfo["status"]): string {
@@ -25,7 +26,12 @@ function statusLabel(status: BgProcessInfo["status"]): string {
   }
 }
 
-export function BgProcessBar({ sessionKey, processes, compact = false }: BgProcessBarProps) {
+export function BgProcessBar({
+  sessionKey,
+  processes,
+  compact = false,
+  onOpenPreviewPort
+}: BgProcessBarProps) {
   const [openLogId, setOpenLogId] = useState<string | null>(null);
   const [logs, setLogs] = useState<BgProcessLogsResult | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -113,6 +119,15 @@ export function BgProcessBar({ sessionKey, processes, compact = false }: BgProce
                 {proc.readyPort ? <span class="bg-proc-port">:{proc.readyPort}</span> : null}
                 <span class={`bg-proc-status is-${proc.status}`}>{statusLabel(proc.status)}</span>
                 <div class="bg-proc-actions">
+                  {alive && proc.readyPort && onOpenPreviewPort ? (
+                    <button
+                      type="button"
+                      class="btn-ghost-sm"
+                      onClick={() => onOpenPreviewPort(proc.readyPort!)}
+                    >
+                      {uiText("预览")}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     class={`btn-ghost-sm ${logsOpen ? "is-active" : ""}`}

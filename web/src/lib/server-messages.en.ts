@@ -308,5 +308,11 @@ export const serverPatterns: Readonly<Record<string, string>> = {
   "子 Agent 长时间无响应（5 分钟无新活动）": "Subagent stalled (no activity for 5 min).",
   "子 Agent 达到总时长上限（25 分钟）": "Subagent reached total time limit (25 min).",
   "已取消该子 Agent 执行": "Subagent execution cancelled.",
-  "正在以可写缓存目录重启 Magpie 网关以加载插件…": "Restarting Magpie gateway with a writable cache directory to load plugins…"
+  "正在以可写缓存目录重启 Magpie 网关以加载插件…": "Restarting Magpie gateway with a writable cache directory to load plugins…",
+  "任务板目录超出当前会话授权项目范围。": "Task board directory is outside the authorized project roots.",
+  "请填写任务板标题。": "Please enter a task board title.",
+  "请填写任务节点标题。": "Please enter a task node title.",
+  "任务依赖存在环路（DAG 校验未通过）": "Task dependencies contain a cycle (DAG validation failed).",
+  "预览地址仅允许显式端口的本机回环服务（如 http://127.0.0.1:5173 或 http://localhost:3000），禁止访问公网/内网 IP 或 Pi Studio 自身主端口。": "Preview URL must be an explicit-port loopback server (e.g., http://127.0.0.1:5173 or http://localhost:3000); public/LAN IPs and Pi Studio's own daemon port are blocked.",
+  "禁止将预览代理指向预览代理自身端口。": "Preview proxy cannot target its own proxy port."
 };

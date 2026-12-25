@@ -122,6 +122,7 @@ import {
   FolderTreeIcon,
   StarIcon,
   StopIcon,
+  TargetIcon,
   TerminalIcon,
   UndoIcon,
   UsersIcon
@@ -142,11 +143,13 @@ export type WorkbenchOpenRequest =
   | ({ type: "turn-diff"; projectId: string; seq: number } & TurnDiffTabTarget)
   | { type: "review"; projectId: string; sessionKey: string; turnTarget: HistoricalTurnTarget | null; focusPath?: string; seq: number }
   | { type: "page"; url: string; label: string; seq: number }
+  | { type: "tasks"; boardId?: string; seq: number }
+  | { type: "preview"; url?: string; seq: number }
   | { type: "overview" | "terminal" | "changes" | "files"; seq: number };
 
 export interface WorkbenchTab {
   id: string;
-  kind: "overview" | "files" | "changes" | "terminal" | "launcher" | "file" | "external-file" | "diff" | "turn-diff" | "page" | "subagent";
+  kind: "overview" | "files" | "changes" | "terminal" | "tasks" | "preview" | "launcher" | "file" | "external-file" | "diff" | "turn-diff" | "page" | "subagent";
   label: string;
   folderId?: string;
   relPath?: string;
@@ -190,6 +193,7 @@ interface WorkbenchPaneProps {
   onRequestHandled: (seq: number) => void;
   workspaceRefreshSeq?: number;
   gitRefreshSeq?: number;
+  taskBoardRefreshSeq?: number;
   subagentUpdateSeq?: number;
   cancellingSubagentId?: string | null;
   onCancelSubagent?: (runId: string) => void;
@@ -203,6 +207,14 @@ interface WorkbenchPaneProps {
   onNewSessionInFolder: (projectId: string, folderId: string) => void;
   onAddToChat?: (referenceText: string, onApplied?: () => void) => void;
   onRunReview?: (command: string) => void;
+  onRunTaskPrompt?: (prompt: string) => Promise<void> | void;
+  onRelayTaskInNewSession?: (opts: {
+    boardId: string;
+    nodeId: string;
+    title: string;
+    prompt: string;
+    folderId: string;
+  }) => Promise<void> | void;
   reviewDisabled?: boolean;
   maximized?: boolean;
   canMaximize?: boolean;
@@ -215,13 +227,15 @@ interface WorkbenchPaneProps {
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
 }
 
-type BuiltinTabKind = "overview" | "files" | "changes" | "terminal" | "launcher";
+type BuiltinTabKind = "overview" | "files" | "changes" | "terminal" | "tasks" | "preview" | "launcher";
 
 const BUILTIN_TABS: Record<BuiltinTabKind, WorkbenchTab> = {
   overview: { id: "overview", kind: "overview", label: "概览" },
   files: { id: "files", kind: "files", label: "打开文件" },
   changes: { id: "changes", kind: "changes", label: "变更" },
   terminal: { id: "terminal", kind: "terminal", label: "终端" },
+  tasks: { id: "tasks", kind: "tasks", label: "任务" },
+  preview: { id: "preview", kind: "preview", label: "预览" },
   launcher: { id: "launcher", kind: "launcher", label: "新标签页" }
 };
 
@@ -580,6 +594,7 @@ export function WorkbenchPane({
   onRequestHandled,
   workspaceRefreshSeq = 0,
   gitRefreshSeq = 0,
+  taskBoardRefreshSeq = 0,
   subagentUpdateSeq = 0,
   cancellingSubagentId,
   onCancelSubagent,
@@ -593,6 +608,8 @@ export function WorkbenchPane({
   onNewSessionInFolder,
   onAddToChat,
   onRunReview,
+  onRunTaskPrompt,
+  onRelayTaskInNewSession,
   reviewDisabled = false,
   maximized = false,
   canMaximize = false,
@@ -675,9 +692,19 @@ export function WorkbenchPane({
     openRequest?.type === "terminal" ||
     openRequest?.type === "changes" ||
     openRequest?.type === "files" ||
-    openRequest?.type === "overview"
+    openRequest?.type === "overview" ||
+    openRequest?.type === "tasks" ||
+    openRequest?.type === "preview"
       ? openRequest.type
       : "files";
+  const [preferredTaskBoardId, setPreferredTaskBoardId] = useState<string | undefined>(() =>
+    openRequest?.type === "tasks" ? openRequest.boardId : undefined
+  );
+  const [preferredPreviewUrl, setPreferredPreviewUrl] = useState<string | undefined>(() =>
+    openRequest?.type === "preview" ? openRequest.url : undefined
+  );
+  const [taskBoardModule, setTaskBoardModule] = useState<typeof import("./tasks/TaskBoardPanel") | null>(null);
+  const [livePreviewModule, setLivePreviewModule] = useState<typeof import("./preview/LivePreviewPanel") | null>(null);
   const [dynamicTabs, setDynamicTabs] = useState<WorkbenchTab[]>(() =>
     initialSaved?.tabs.length ? initialSaved.tabs : [BUILTIN_TABS[initialBuiltinKind]]
   );
@@ -1984,7 +2011,13 @@ export function WorkbenchPane({
     if (!openRequest) return;
     onRequestHandled(openRequest.seq);
     if ("projectId" in openRequest && openRequest.projectId !== project?.projectId) return;
-    if (openRequest.type === "overview" || openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files") {
+    if (openRequest.type === "overview" || openRequest.type === "terminal" || openRequest.type === "changes" || openRequest.type === "files" || openRequest.type === "tasks" || openRequest.type === "preview") {
+      if (openRequest.type === "tasks" && openRequest.boardId) {
+        setPreferredTaskBoardId(openRequest.boardId);
+      }
+      if (openRequest.type === "preview" && openRequest.url) {
+        setPreferredPreviewUrl(openRequest.url);
+      }
       openBuiltinTab(openRequest.type);
       if (openRequest.type === "changes") {
         if (project) void refreshGit(project.projectId);
@@ -2485,6 +2518,28 @@ export function WorkbenchPane({
     BUILTIN_TABS.files;
 
   useEffect(() => {
+    if (!visible || activeTab.kind !== "tasks" || taskBoardModule) return;
+    let active = true;
+    void import("./tasks/TaskBoardPanel").then((mod) => {
+      if (active) setTaskBoardModule(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, activeTab.kind, taskBoardModule]);
+
+  useEffect(() => {
+    if (!visible || activeTab.kind !== "preview" || livePreviewModule) return;
+    let active = true;
+    void import("./preview/LivePreviewPanel").then((mod) => {
+      if (active) setLivePreviewModule(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, activeTab.kind, livePreviewModule]);
+
+  useEffect(() => {
     if (!visible) return;
     if (pendingInitialFileReqRef.current) {
       if (activeTab.kind !== "file" && activeTab.kind !== "external-file") return;
@@ -2936,7 +2991,7 @@ export function WorkbenchPane({
         <div ref={openStripRef} class="wb-tabs-scroll wb-unified-tabs" role="tablist" aria-label={uiText("工作台")}>
           {dynamicTabs.map((tab) => {
             const isActive = activeTab.id === tab.id;
-            const isBuiltin = tab.kind === "overview" || tab.kind === "files" || tab.kind === "changes" || tab.kind === "terminal" || tab.kind === "launcher";
+            const isBuiltin = tab.kind === "overview" || tab.kind === "files" || tab.kind === "changes" || tab.kind === "terminal" || tab.kind === "tasks" || tab.kind === "preview" || tab.kind === "launcher";
             const { stem, ext } = isBuiltin || tab.kind === "page" ? { stem: isBuiltin ? uiText(tab.label) : tab.label, ext: "" } : splitFilenameExt(tab.label);
             const isDirty =
               (tab.kind === "file" || tab.kind === "external-file") &&
@@ -2996,6 +3051,10 @@ export function WorkbenchPane({
                     <GitBranchIcon size={12} />
                   ) : tab.kind === "terminal" ? (
                     <TerminalIcon size={12} />
+                  ) : tab.kind === "tasks" ? (
+                    <TargetIcon size={12} />
+                  ) : tab.kind === "preview" ? (
+                    <GlobeIcon size={12} />
                   ) : tab.kind === "launcher" ? (
                     <PlusIcon size={12} />
                   ) : tab.kind === "page" ? (
@@ -3050,6 +3109,24 @@ export function WorkbenchPane({
         <div class="wb-pane-controls">
           <button
             type="button"
+            class={`wb-pane-action wb-pane-quick-btn ${activeTab.kind === "preview" ? "is-active" : ""}`}
+            onClick={() => openBuiltinTab("preview")}
+            aria-label={uiText("预览")}
+            data-tooltip={uiText("打开实时网页预览与 DOM 元素拾取器")}
+          >
+            <GlobeIcon size={14} />
+          </button>
+          <button
+            type="button"
+            class={`wb-pane-action wb-pane-quick-btn ${activeTab.kind === "tasks" ? "is-active" : ""}`}
+            onClick={() => openBuiltinTab("tasks")}
+            aria-label={uiText("任务")}
+            data-tooltip={uiText("查看与管理持久化任务板 (.pi/tasks/)")}
+          >
+            <TargetIcon size={14} />
+          </button>
+          <button
+            type="button"
             class={`wb-pane-action wb-pane-quick-btn ${activeTab.kind === "changes" ? "is-active" : ""}`}
             onClick={() => {
               openBuiltinTab("changes");
@@ -3098,7 +3175,14 @@ export function WorkbenchPane({
       </div>
 
       {snapshot.bgProcesses && snapshot.bgProcesses.length > 0 ? (
-        <BgProcessBar sessionKey={snapshot.sessionKey} processes={snapshot.bgProcesses} />
+        <BgProcessBar
+          sessionKey={snapshot.sessionKey}
+          processes={snapshot.bgProcesses}
+          onOpenPreviewPort={(port) => {
+            setPreferredPreviewUrl(`http://127.0.0.1:${port}/`);
+            openBuiltinTab("preview");
+          }}
+        />
       ) : null}
 
       <div class="wb-body">
@@ -3199,6 +3283,22 @@ export function WorkbenchPane({
                     <button
                       type="button"
                       class="wb-launcher-card"
+                      onClick={() => openBuiltinTab("tasks")}
+                    >
+                      <TargetIcon size={18} />
+                      <span class="wb-launcher-card-title">{uiText("任务")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
+                      onClick={() => openBuiltinTab("preview")}
+                    >
+                      <GlobeIcon size={18} />
+                      <span class="wb-launcher-card-title">{uiText("预览")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="wb-launcher-card"
                       onClick={() => openBuiltinTab("overview")}
                     >
                       <OverviewIcon size={18} />
@@ -3228,6 +3328,46 @@ export function WorkbenchPane({
               )}
             </div>
           </div>
+        ) : null}
+        {activeTab.kind === "preview" ? (
+          livePreviewModule ? (
+            <livePreviewModule.LivePreviewPanel
+              project={project}
+              activeFolderId={
+                project?.folders.find((f) => f.path === snapshot.cwd)?.folderId || project?.defaultFolderId
+              }
+              initialUrl={preferredPreviewUrl}
+              bgProcesses={snapshot.bgProcesses}
+              busy={reviewDisabled}
+              onOpenFile={(fid, relPath, line) => void openFileTab(fid, relPath, line)}
+              onInsertToComposer={(text) => onAddToChat?.(text)}
+              onSendPrompt={onRunTaskPrompt}
+              onNotify={onNotify}
+              onError={onError}
+            />
+          ) : (
+            <div class="wb-empty-note">{uiText("正在加载实时预览…")}</div>
+          )
+        ) : null}
+        {activeTab.kind === "tasks" ? (
+          taskBoardModule ? (
+            <taskBoardModule.TaskBoardPanel
+              project={project}
+              activeFolderId={
+                project?.folders.find((f) => f.path === snapshot.cwd)?.folderId || project?.defaultFolderId
+              }
+              preferredBoardId={preferredTaskBoardId}
+              refreshSeq={taskBoardRefreshSeq}
+              busy={reviewDisabled}
+              onOpenFile={(fid, relPath) => void openFileTab(fid, relPath)}
+              onRunInCurrentSession={onRunTaskPrompt}
+              onRelayInNewSession={onRelayTaskInNewSession}
+              onNotify={onNotify}
+              onError={onError}
+            />
+          ) : (
+            <div class="wb-empty-note">{uiText("正在加载任务板…")}</div>
+          )
         ) : null}
         {activeTab.kind === "overview" && project ? (
           <div class="wb-overview">

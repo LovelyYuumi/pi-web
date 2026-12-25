@@ -294,7 +294,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 7,
           title: "发出第一条指令",
           summary: "点一条示例提问或打开右侧工作台，立刻开始协作。点击输入框或工具栏的空白处，可在草稿末尾继续输入。",
-          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 2 套双模标准色板与 4 套旗舰光学特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
+          detail: "右上角可随时展开文件树、工作区与分支对比 Diff、可视化 Git 提交日志（含 Fetch/Pull/Merge/Rebase 与全屏审查）、跨会话持久化任务图（.pi/tasks/ DAG 与一键开新会话接力）、独立隔离实时网页预览（含 DOM 元素拾取自动反查源码行）及交互终端，标签页支持右键批量关闭且按会话独立记忆展开状态与已打开的文件预览；左下角可一键切换 2 套双模标准色板与 4 套旗舰光学特效主题，按 ⌘K / Ctrl+K 打开全局命令面板。",
           highlight: "配对后可单独重试工作区。切回会话会恢复仍可核对的历史 Diff；行批注只加入草稿，不会发送。仅可审阅的变更不会自动撤销，联合回退必须先通过预检。"
         }
       ]
@@ -377,7 +377,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "先只读规划，审批后再改动",
           summary: "自动进入只读探索模式：AI 可以读代码、搜符号，但不能修改文件或跑破坏性命令，直到你点批准。",
           example: "/plan 给登录接口加上限流与审计日志，先列出改动文件和风险点",
-          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。选择「转入 /goal 执行」后会检查命令记录和计划文件状态，文件变化需复验。系统会在本地复核已记录的直接编辑，发现问题后限制修复次数并要求复验。有记录的改动可点「查看变更」。项目外等未覆盖的改动请自行核对。单项可直接确认，多项请逐项核对，选「暂不通过」会暂停目标。部分复核时请自行检查遗漏的改动。展开「查看验收记录」可核对当时的结果。失败时点「继续修复」只会追加草稿。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
+          outcome: "审批前对照原始需求、文件和验证清单。方案提供需求关联时，可按编号查看每项要求对应的检查。可选择「批准并执行」「转入 /goal 执行」或「生成任务板并执行」（自动将方案步骤与验收项落盘为 .pi/tasks/<boardId>.json 任务图并绑定 /goal 门禁）。选择转入 /goal 后会检查命令记录、计划文件状态与绑定任务板的必选节点，文件变化需复验。系统会在本地复核已记录的直接编辑，发现问题后限制修复次数并要求复验。有记录的改动可点「查看变更」。项目外等未覆盖的改动请自行核对。单项可直接确认，多项请逐项核对，选「暂不通过」会暂停目标。部分复核时请自行检查遗漏的改动。展开「查看验收记录」可核对当时的结果。失败时点「继续修复」只会追加草稿。只列出测试或只编译需手动核对。启用调度时仍会核对费用授权。"
         },
         {
           cmd: "/grill-me",
@@ -403,8 +403,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/goal",
           title: "多轮自主推进与验收",
-          summary: "适合需要反复编译、测试、修错直到全绿的长任务，支持设定最大轮次与明确验收条件。",
-          example: "/goal --max-rounds 6 修复所有 Vitest 失败用例并保证 typecheck 零警告",
+          summary: "适合需要反复编译、测试、修错直到全绿的长任务，支持设定最大轮次、中途编辑目标以及通过 --board <boardId> 绑定 .pi/tasks/ 任务板硬门禁。",
+          example: "/goal --board auth-v2 --max-rounds 8 按依赖完成任务板全部节点并保证测试全绿",
           outcome: "Pi 会按现有配置重试。目标暂停后，展开输入框上方的提示查看可能原因、已有进度和下一步。操作结果不明时先检查文件和外部状态，避免重复执行。确认后点「继续目标」或输入 /goal resume，恢复后要重新验证。验证命令即使正常退出，报告中明确失败、未发现测试或输出被标记为截断时，也不会计入命令成功。轮次用尽时可明确授权下一组。点「搁置」或输入 /goal dismiss 保留历史并关闭提醒。"
         },
         {
@@ -671,7 +671,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           step: 7,
           title: "Send your first task",
           summary: "Click a starter prompt or peek at the right-hand Workbench. Click the padding or empty toolbar space in the composer to continue at the end of your draft.",
-          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 2 dual-mode standard palettes and 4 flagship optical FX themes bottom-left, or press ⌘K / Ctrl+K for global search.",
+          detail: "Open the file tree, branch diff & visual Git log (with Fetch/Pull/Merge/Rebase and full-screen review), persistent Task DAG boards (.pi/tasks/ with 1-click clean-session relay), isolated Live Web Preview (with DOM Element Picker & zero-plugin source locator), hunk staging, and terminal top-right (right-click any tab to batch-close; each session remembers its own open workbench tabs and preview state independently); switch between 2 dual-mode standard palettes and 4 flagship optical FX themes bottom-left, or press ⌘K / Ctrl+K for global search.",
           highlight: "Retry just the workspace if it fails after pairing. Returning to a session restores verifiable historical diffs. Line comments go into the draft without sending. Review-only changes cannot be reverted automatically; joint rewind requires preflight."
         }
       ]
@@ -754,7 +754,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           title: "Read-only planning before edits",
           summary: "Switches tools to read-only so the AI maps files and trade-offs without touching disk until you approve.",
           example: "/plan Add rate limiting and audit logging to login; list touched files and risks first",
-          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve into /goal to validate command results and planned file metadata. Recheck after changes. Recorded edits are reviewed locally. Retries are limited and need fresh checks. Open the diff for recorded changes. Check external or untracked edits separately. Confirm one item directly, tick multiple items individually, or pause. Check uncovered edits when the review is partial. Select View checks for the historical record. Continue repair only adds a request to the draft. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
+          outcome: "Compare the original request with the files and checks. Plans can link requirements to numbered checks. Approve directly, approve into /goal, or click Create Task Board & Run to materialize steps into .pi/tasks/<boardId>.json with /goal DAG gating. Approve into /goal validates command results, planned file metadata, and any bound task board's required nodes. Recheck after changes. Recorded edits are reviewed locally. Retries are limited and need fresh checks. Open the diff for recorded changes. Check external or untracked edits separately. Confirm one item directly, tick multiple items individually, or pause. Check uncovered edits when the review is partial. Select View checks for the historical record. Continue repair only adds a request to the draft. Listing or compiling tests alone requires manual review. Routing still checks spending permissions."
         },
         {
           cmd: "/grill-me",
@@ -780,8 +780,8 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
         {
           cmd: "/goal",
           title: "Autonomous multi-round delivery",
-          summary: "Iterates through edit, build, and test cycles until acceptance criteria pass, bounded by max rounds.",
-          example: "/goal --max-rounds 6 Fix every failing Vitest case and keep typecheck clean",
+          summary: "Iterates through edit, build, and test cycles until acceptance criteria pass, bounded by max rounds, editable mid-run, and optionally gated by --board <boardId> (.pi/tasks/).",
+          example: "/goal --board auth-v2 --max-rounds 8 Complete every DAG node and keep tests green",
           outcome: "Pi follows your retry settings. Expand the pause summary above the composer for the likely cause, saved progress and next step. Check uncertain actions before resuming to avoid duplicate work. Use Resume goal or /goal resume to continue with fresh checks. A successful exit does not count if the report indicates failure, no tests, or flagged truncation. At the limit, explicitly allow another bounded cycle. Dismiss or /goal dismiss keeps the history and closes the reminder."
         },
         {

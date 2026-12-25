@@ -58,6 +58,7 @@ interface PlanBannerProps {
   providerSupported: boolean;
   onApprove: (state: PlanModeState) => Promise<void>;
   onApproveAsGoal: (state: PlanModeState) => Promise<void>;
+  onApproveWithTaskBoard?: (state: PlanModeState) => Promise<void>;
   onRevise: (state: PlanModeState) => void;
   onStop: () => Promise<void>;
   onOpenFile: (path: string) => void;
@@ -70,18 +71,19 @@ export function PlanBanner({
   providerSupported,
   onApprove,
   onApproveAsGoal,
+  onApproveWithTaskBoard,
   onRevise,
   onStop,
   onOpenFile
 }: PlanBannerProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"approve" | "goal" | "stop" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"approve" | "goal" | "board" | "stop" | null>(null);
 
   const isAwaiting = state.status === "awaiting_approval" && Boolean(state.plan);
   const actionLocked = disabled || pendingAction !== null;
   const displayTitle = state.plan?.title || state.topic || uiText("正在只读调研代码与架构…");
 
-  const runAction = async (kind: "approve" | "goal" | "stop", fn: () => Promise<void>) => {
+  const runAction = async (kind: "approve" | "goal" | "board" | "stop", fn: () => Promise<void>) => {
     if (actionLocked) return;
     setPendingAction(kind);
     try {
@@ -240,6 +242,17 @@ export function PlanBanner({
               <TargetIcon size={13} />
               <span>{uiText(pendingAction === "goal" ? "启动中…" : "转入 /goal 执行")}</span>
             </button>
+            {onApproveWithTaskBoard ? (
+              <button
+                type="button"
+                class="btn-secondary plan-mode-action-btn"
+                disabled={actionLocked || busy || !providerSupported}
+                onClick={() => void runAction("board", () => onApproveWithTaskBoard(state))}
+              >
+                <TargetIcon size={13} />
+                <span>{uiText(pendingAction === "board" ? "生成任务板中…" : "生成任务板并执行")}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               class="btn-secondary plan-mode-action-btn"

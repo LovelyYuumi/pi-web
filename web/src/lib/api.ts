@@ -50,13 +50,21 @@ import type {
   GhCiPrOverviewPayload,
   GhPrCommentReplyResult,
   ReviewFindingStatus,
+  StructuredPlanPayload,
   StructuredReviewResult,
+  TaskBoardNodeView,
+  TaskBoardStatus,
+  TaskBoardSummary,
+  TaskBoardView,
+  TaskNodeStatus,
   HandoffGenerateResponse,
   HistoricalSessionMeta,
   ImageContent,
   RecalledFollowUp,
   ImageGenerationSettings,
   LegacyAntigravityStatus,
+  LivePreviewSessionPayload,
+  LocateDomSourceResponse,
   MagpieActionKind,
   MagpieQoderSite,
   MagpieStatusInfo,
@@ -69,6 +77,7 @@ import type {
   MissionControlPayload,
   ModelConfigPayload,
   NativeDirectoryPickResult,
+  PickedDomElementPayload,
   PlatformCapabilities,
   ProjectAgentsInitResponse,
   ProjectAgentsWriteResponse,
@@ -2258,6 +2267,192 @@ export function replyToProjectPrComment(
   }
 ): Promise<GhPrCommentReplyResult> {
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/git/pr-comment-reply`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+// === M9: Persistent Cross-Session Task DAG (.pi/tasks/) ===
+
+export function fetchProjectTaskBoards(
+  projectId: string,
+  folderId?: string,
+  signal?: AbortSignal
+): Promise<{ folderId: string; boards: TaskBoardSummary[] }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/tasks${qs}`, { signal });
+}
+
+export function fetchProjectTaskBoard(
+  projectId: string,
+  boardId: string,
+  folderId?: string,
+  signal?: AbortSignal
+): Promise<{ folderId: string; board: TaskBoardView }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}${qs}`,
+    { signal }
+  );
+}
+
+export function createProjectTaskBoard(
+  projectId: string,
+  params: {
+    folderId?: string;
+    boardId?: string;
+    title?: string;
+    summary?: string;
+    fromPlan?: StructuredPlanPayload;
+    dependencyMode?: "sequential" | "parallel";
+    nodes?: Array<{
+      id?: string;
+      title: string;
+      description?: string;
+      dependsOn?: string[];
+      ownedPaths?: string[];
+      verification?: string;
+      required?: boolean;
+    }>;
+  }
+): Promise<{ folderId: string; board: TaskBoardView }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/tasks`, {
+    method: "POST",
+    body: JSON.stringify(params)
+  });
+}
+
+export function updateProjectTaskBoard(
+  projectId: string,
+  boardId: string,
+  params: {
+    folderId?: string;
+    title?: string;
+    summary?: string;
+    status?: TaskBoardStatus;
+  }
+): Promise<{ folderId: string; board: TaskBoardView }> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(params)
+    }
+  );
+}
+
+export function deleteProjectTaskBoard(
+  projectId: string,
+  boardId: string,
+  folderId?: string
+): Promise<{ ok: true }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}${qs}`,
+    { method: "DELETE" }
+  );
+}
+
+export function addProjectTaskNode(
+  projectId: string,
+  boardId: string,
+  params: {
+    folderId?: string;
+    id?: string;
+    title: string;
+    description?: string;
+    dependsOn?: string[];
+    ownedPaths?: string[];
+    verification?: string;
+    required?: boolean;
+  }
+): Promise<{ folderId: string; board: TaskBoardView; node: TaskBoardNodeView }> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}/nodes`,
+    {
+      method: "POST",
+      body: JSON.stringify(params)
+    }
+  );
+}
+
+export function updateProjectTaskNode(
+  projectId: string,
+  boardId: string,
+  nodeId: string,
+  params: {
+    folderId?: string;
+    title?: string;
+    description?: string;
+    status?: TaskNodeStatus;
+    dependsOn?: string[];
+    required?: boolean;
+    ownedPaths?: string[];
+    verification?: string;
+    contractNotes?: string;
+    changedFiles?: string[];
+    verificationResult?: string;
+  }
+): Promise<{
+  folderId: string;
+  board: TaskBoardView;
+  node: TaskBoardNodeView;
+  newlyReadyNodes: TaskBoardNodeView[];
+}> {
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(params)
+    }
+  );
+}
+
+export function deleteProjectTaskNode(
+  projectId: string,
+  boardId: string,
+  nodeId: string,
+  folderId?: string
+): Promise<{ folderId: string; board: TaskBoardView }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}${qs}`,
+    { method: "DELETE" }
+  );
+}
+
+export function fetchProjectTaskNodeRelayBrief(
+  projectId: string,
+  boardId: string,
+  nodeId: string,
+  folderId?: string
+): Promise<{ folderId: string; board: TaskBoardView; node?: TaskBoardNodeView; prompt: string }> {
+  const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : "";
+  return apiFetch(
+    `/api/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(boardId)}/nodes/${encodeURIComponent(nodeId)}/relay-brief${qs}`
+  );
+}
+
+// === M10: Isolated Live Web Preview & Zero-Plugin DOM Source Locator ===
+
+export function createLivePreviewSessionApi(
+  projectId: string,
+  url: string
+): Promise<{ session: LivePreviewSessionPayload }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/preview/session`, {
+    method: "POST",
+    body: JSON.stringify({ url })
+  });
+}
+
+export function locateDomElementSourceApi(
+  projectId: string,
+  params: {
+    folderId?: string;
+    element: PickedDomElementPayload;
+  }
+): Promise<LocateDomSourceResponse> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/preview/locate-source`, {
     method: "POST",
     body: JSON.stringify(params)
   });

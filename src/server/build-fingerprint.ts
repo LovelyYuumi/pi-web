@@ -22,6 +22,11 @@ const SERVER_FILES = [
   "server/lsp-registry",
   "server/lsp-manager",
   "server/repo-map-index",
+  "server/task-board-store",
+  "server/task-board-routes",
+  "server/live-preview-proxy",
+  "server/dom-source-locator",
+  "server/live-preview-routes",
   "server/bg-process-manager",
   "server/browser-verify",
   "server/os-sandbox",
@@ -110,7 +115,7 @@ export function computeServerBuildId(): string {
   }
 
   for (const relative of [
-    "extensions/goal-recovery.mjs", "extensions/goal-command.mjs", "extensions/goal-audit.mjs", "extensions/check-report.mjs", "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/ask-question.mjs", "extensions/bg-process.mjs", "extensions/browser-verify.mjs", "extensions/code-review.mjs", "extensions/codebase-intel.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/hooks-bridge.mjs", "extensions/hooks-runtime.mjs", "extensions/lsp-tool.mjs", "extensions/multi-agent.mjs", "extensions/os-sandbox.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/shell-ast.mjs", "extensions/turn-file-tracker.mjs",
+    "extensions/goal-recovery.mjs", "extensions/goal-command.mjs", "extensions/goal-audit.mjs", "extensions/check-report.mjs", "extensions/acp-permissions.mjs", "extensions/agent-setup.js", "extensions/ask-question.mjs", "extensions/bg-process.mjs", "extensions/browser-verify.mjs", "extensions/code-review.mjs", "extensions/codebase-intel.mjs", "extensions/goal-mode.mjs", "extensions/grill-me.mjs", "extensions/hooks-bridge.mjs", "extensions/hooks-runtime.mjs", "extensions/lsp-tool.mjs", "extensions/multi-agent.mjs", "extensions/os-sandbox.mjs", "extensions/permission-guard.mjs", "extensions/plan-mode.mjs", "extensions/project-session-scope.mjs", "extensions/session-export.mjs", "extensions/session-tree.mjs", "extensions/shell-ast.mjs", "extensions/task-board.mjs", "extensions/turn-file-tracker.mjs",
     "extensions/mac-desktop-proxy.mjs", "extensions/reply-timing.mjs", "extensions/context-reuse.mjs", "extensions/context-window-policy.mjs", "extensions/codex-fast.mjs",
     "extensions/context-inspect.mjs", "extensions/handoff.mjs", "extensions/memory.mjs", "extensions/multi-skill.mjs",
     "extensions/browser-mcp.mjs", "extensions/opencli-browser.mjs", "extensions/desktop-runtime.mjs", "extensions/computer-use.mjs",

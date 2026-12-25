@@ -78,6 +78,9 @@ import { McpAuthFlowManager } from "../pi/mcp-manager.js";
 import { parseCookieHeader, type AuthManager, type BrowserSession } from "./auth.js";
 import { handleConfigRoute } from "./config-routes.js";
 import { handleGitRoute } from "./git-routes.js";
+import { handleLivePreviewRoute } from "./live-preview-routes.js";
+import { LivePreviewProxyManager } from "./live-preview-proxy.js";
+import { handleTaskBoardRoute } from "./task-board-routes.js";
 import { handleWorktreeRoute } from "./worktree-routes.js";
 import { ConfigWatcher, type ConfigWatchEvent } from "./config-watcher.js";
 import { computeServerBuildId } from "./build-fingerprint.js";
@@ -301,6 +304,7 @@ export class PiWebHttpServer {
   private readonly configWatcher: ConfigWatcher;
   private readonly fileIndex: WorkspaceFileIndex;
   private readonly automations: AutomationScheduler;
+  private readonly livePreview = new LivePreviewProxyManager();
   private pendingMutations = 0;
   private reviewRunning = false;
   private restartPending = false;
@@ -514,6 +518,7 @@ export class PiWebHttpServer {
 
     if (this.options.strictPort) {
       this.boundPort = await tryListen(this.options.preferredPort);
+      await this.livePreview.start();
       return this.boundPort;
     }
 
@@ -521,6 +526,7 @@ export class PiWebHttpServer {
     for (let offset = 0; offset < 20; offset++) {
       try {
         this.boundPort = await tryListen(startPort + offset);
+        await this.livePreview.start();
         return this.boundPort;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") {
@@ -529,6 +535,7 @@ export class PiWebHttpServer {
       }
     }
     this.boundPort = await tryListen(0);
+    await this.livePreview.start();
     return this.boundPort;
   }
 
@@ -552,6 +559,7 @@ export class PiWebHttpServer {
     this.images.cancel();
     this.mcpAuthFlows.cancelAll();
     this.previewSessions.clear();
+    await this.livePreview.close();
     this.wsServer.closeAll();
     const s = this.server as http.Server & {
       closeIdleConnections?: () => void;
@@ -572,13 +580,15 @@ export class PiWebHttpServer {
 
   private getCspHeader(): string {
     const port = this.boundPort;
+    const previewFrames = this.livePreview.getCspFrameSources();
+    const frameSrc = ["'self'", ...previewFrames].join(" ");
     return [
       "default-src 'self'",
       "script-src 'self'",
       "style-src 'self' 'unsafe-inline'",
       "font-src 'self'",
       "img-src 'self' data: blob:",
-      "frame-src 'self'",
+      `frame-src ${frameSrc}`,
       `connect-src 'self' ws://127.0.0.1:${port} ws://localhost:${port}`,
       "object-src 'none'",
       "base-uri 'none'",
@@ -2783,6 +2793,42 @@ export class PiWebHttpServer {
       await handleWorktreeRoute(
         {
           runtimes: this.options.runtimes,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        url,
+        path,
+        method
+      )
+    ) {
+      return;
+    }
+
+    if (
+      await handleTaskBoardRoute(
+        {
+          runtimes: this.options.runtimes,
+          readJsonBody,
+          sendJson
+        },
+        req,
+        res,
+        url,
+        path,
+        method
+      )
+    ) {
+      return;
+    }
+
+    if (
+      await handleLivePreviewRoute(
+        {
+          runtimes: this.options.runtimes,
+          livePreview: this.livePreview,
+          daemonPort: this.boundPort,
           readJsonBody,
           sendJson
         },

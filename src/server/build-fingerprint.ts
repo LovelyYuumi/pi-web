@@ -5,9 +5,13 @@ import { fileURLToPath } from "node:url";
 
 const SERVER_FILES = [
   "daemon",
+  "cli/progress",
+  "cli/release-installer",
+  "cli/update",
   "platform/fs-ui",
   "platform/pi-spawn",
   "server/http-server",
+  "server/studio-update",
   "server/ws-server",
   "server/config-routes",
   "server/config-watcher",

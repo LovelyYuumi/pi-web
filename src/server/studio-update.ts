@@ -1,150 +1,37 @@
-import { createWriteStream, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import https from "node:https";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import { checkLatestRelease, compareSemver, DEFAULT_RELEASE_API, detectInstallMethod, getPackageRoot, readPackageVersion, STUDIO_RELEASES_URL } from "../cli/update.js";
-import { createHttpsProxyAgent, resolveOutboundProxyUrl } from "../pi/net-proxy.js";
+import { basename, join } from "node:path";
+import {
+  downloadTarballWithProgress,
+  resolveOwningGlobalNpmArgs,
+  startPhaseTicker,
+  type ReleaseInstallProgressCallback,
+  type ReleaseInstallProgressPatch
+} from "../cli/release-installer.js";
+import {
+  checkLatestRelease,
+  compareSemver,
+  DEFAULT_RELEASE_API,
+  detectInstallMethod,
+  getPackageRoot,
+  readPackageVersion,
+  STUDIO_RELEASES_URL
+} from "../cli/update.js";
 import { npmCommand, runSetupProcess } from "../pi/setup-process.js";
-import { pathsEqual } from "../platform/paths.js";
-import type { StudioUpdatePhase, StudioUpdateProgress, StudioUpdateStatus } from "../shared/types.js";
+import type { StudioUpdateProgress, StudioUpdateStatus } from "../shared/types.js";
 
 const CHECK_INTERVAL = 5 * 60_000;
 const RETRY_INTERVAL = 60_000;
 const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
-const MAX_DOWNLOAD_REDIRECTS = 5;
 
-export interface StudioUpdateProgressPatch {
-  phase: StudioUpdatePhase;
-  percent: number;
-  downloadedBytes?: number;
-  totalBytes?: number;
-}
-
-export type StudioUpdateProgressCallback = (patch: StudioUpdateProgressPatch) => void;
-
-async function downloadTarballWithProgress(
-  url: string,
-  destination: string,
-  onChunk: (downloadedBytes: number, totalBytes?: number) => void,
-  signal: AbortSignal,
-  redirectsLeft = MAX_DOWNLOAD_REDIRECTS
-): Promise<boolean> {
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return false;
-  }
-  if (target.protocol !== "https:") return false;
-  const proxy = await resolveOutboundProxyUrl(target);
-  const agent = proxy ? createHttpsProxyAgent(new URL(proxy), target.hostname) : undefined;
-  return new Promise<boolean>((resolve) => {
-    const req = https.get(
-      target,
-      { agent, signal, timeout: 120_000, headers: { "User-Agent": "pi-web" } },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
-          res.resume();
-          if (redirectsLeft <= 0) {
-            resolve(false);
-            return;
-          }
-          const next = new URL(res.headers.location, target).toString();
-          void downloadTarballWithProgress(next, destination, onChunk, signal, redirectsLeft - 1).then(resolve);
-          return;
-        }
-        if (status !== 200) {
-          res.resume();
-          resolve(false);
-          return;
-        }
-        const rawLength = Number(res.headers["content-length"]);
-        const totalBytes = Number.isFinite(rawLength) && rawLength > 0 ? rawLength : undefined;
-        let downloadedBytes = 0;
-        let lastEmitAt = 0;
-        let lastEmitBytes = 0;
-        const out = createWriteStream(destination, { mode: 0o600 });
-        let settled = false;
-        const finish = (ok: boolean) => {
-          if (settled) return;
-          settled = true;
-          resolve(ok);
-        };
-        res.on("data", (chunk: Buffer) => {
-          downloadedBytes += chunk.length;
-          const now = Date.now();
-          if (now - lastEmitAt >= 90 || downloadedBytes - lastEmitBytes >= 32 * 1024) {
-            lastEmitAt = now;
-            lastEmitBytes = downloadedBytes;
-            onChunk(downloadedBytes, totalBytes);
-          }
-        });
-        res.on("error", () => {
-          out.destroy();
-          finish(false);
-        });
-        out.on("error", () => {
-          res.destroy();
-          finish(false);
-        });
-        out.on("finish", () => {
-          onChunk(downloadedBytes, totalBytes);
-          finish(true);
-        });
-        res.pipe(out);
-      }
-    );
-    req.once("timeout", () => {
-      req.destroy();
-      resolve(false);
-    });
-    req.once("error", () => resolve(false));
-  });
-}
-
-function startPhaseTicker(
-  phase: StudioUpdatePhase,
-  startPercent: number,
-  maxPercent: number,
-  stepIntervalMs: number,
-  onProgress?: StudioUpdateProgressCallback
-): () => void {
-  if (!onProgress) return () => {};
-  let current = startPercent;
-  onProgress({ phase, percent: current });
-  const timer = setInterval(() => {
-    const remaining = maxPercent - current;
-    if (remaining <= 0) return;
-    const step = Math.max(1, Math.ceil(remaining * 0.22));
-    current = Math.min(maxPercent, current + step);
-    onProgress({ phase, percent: current });
-  }, stepIntervalMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
-}
+export type StudioUpdateProgressPatch = ReleaseInstallProgressPatch;
+export type StudioUpdateProgressCallback = ReleaseInstallProgressCallback;
 
 async function installGlobalRelease(url: string, onProgress?: StudioUpdateProgressCallback): Promise<boolean> {
   onProgress?.({ phase: "preparing", percent: 4 });
   const rootDir = getPackageRoot();
-  const cwd = dirname(rootDir);
-  // Use the prefix that owns this daemon even when a different npm is first on PATH.
-  const modulesParent = dirname(cwd);
-  const prefix = process.platform === "win32"
-    ? modulesParent
-    : basename(modulesParent) === "lib" ? dirname(modulesParent) : undefined;
-  const globalArgs = prefix ? ["--global", "--prefix", prefix] : ["--global"];
-  const probe = npmCommand(["root", ...globalArgs]);
-  let npmRoot = "";
-  const foundRoot = await runSetupProcess(probe.file, probe.args, cwd, AbortSignal.timeout(10_000), {
-    onStdout: (chunk) => { npmRoot = (npmRoot + chunk).slice(0, 4096); }
-  });
-  if (!foundRoot || !npmRoot.trim()) return false;
-  try {
-    if (!pathsEqual(realpathSync(join(npmRoot.trim(), "pi-web")), realpathSync(rootDir))) return false;
-  } catch {
-    return false;
-  }
+  const { matchesRoot, cwd, globalArgs } = await resolveOwningGlobalNpmArgs(rootDir);
+  if (!matchesRoot) return false;
 
   let tempDir: string | undefined;
   let installTarget = url;
@@ -180,7 +67,9 @@ async function installGlobalRelease(url: string, onProgress?: StudioUpdateProgre
   } finally {
     stopInstallTick();
     if (tempDir) {
-      try { rmSync(tempDir, { recursive: true, force: true }); } catch {}
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+      } catch {}
     }
   }
   if (!installed) return false;
@@ -191,7 +80,9 @@ async function installGlobalRelease(url: string, onProgress?: StudioUpdateProgre
   const stopSetupTick = startPhaseTicker("setup", 82, 90, 1200, onProgress);
   try {
     const newCliEntry = join(rootDir, "dist", "cli.js");
-    await runSetupProcess(process.execPath, [newCliEntry, "setup"], cwd, AbortSignal.timeout(210_000)).catch(() => false);
+    await runSetupProcess(process.execPath, [newCliEntry, "setup"], cwd, AbortSignal.timeout(210_000)).catch(
+      () => false
+    );
   } finally {
     stopSetupTick();
   }
@@ -254,7 +145,10 @@ export class StudioUpdate {
     const installedVersion = this.getInstalledVersion();
     if (installedVersion) {
       return {
-        ...initial, state: "available", latestVersion: installedVersion, installedVersion,
+        ...initial,
+        state: "available",
+        latestVersion: installedVersion,
+        installedVersion,
         releaseUrl: `${STUDIO_RELEASES_URL}/tag/v${installedVersion}`,
         ...(this.progress?.active && Date.now() - this.progress.updatedAt < 45_000
           ? { progress: { ...this.progress } }
@@ -263,7 +157,9 @@ export class StudioUpdate {
     }
     const interval = refresh || this.cached?.state === "unavailable" ? RETRY_INTERVAL : CHECK_INTERVAL;
     if (!this.checking && (!this.cached || Date.now() - this.checkedAt >= interval)) {
-      this.checking = this.check(initial).finally(() => { this.checking = undefined; });
+      this.checking = this.check(initial).finally(() => {
+        this.checking = undefined;
+      });
     }
     const status = this.checking ? await this.checking : this.cached ?? initial;
     return status;
@@ -278,8 +174,13 @@ export class StudioUpdate {
         const releaseUrl = `${STUDIO_RELEASES_URL}/tag/v${result.latestVersion}`;
         const state = result.status === "update_available" ? "available" : "current";
         status = {
-          ...initial, state, releaseUrl, latestVersion: result.latestVersion,
-          canInstall: state === "available" && initial.canRestart &&
+          ...initial,
+          state,
+          releaseUrl,
+          latestVersion: result.latestVersion,
+          canInstall:
+            state === "available" &&
+            initial.canRestart &&
             Boolean(this.options.install || detectInstallMethod() === "npm-global") &&
             result.release.tarballAssetUrl === this.assetUrl(result.latestVersion)
         };

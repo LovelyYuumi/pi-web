@@ -10,6 +10,7 @@ interface SetupProcessOptions {
   env?: NodeJS.ProcessEnv;
   onResultLine?: (line: string) => void;
   onStdout?: (chunk: Buffer) => void;
+  onStderr?: (chunk: Buffer) => void;
 }
 
 /**
@@ -90,7 +91,7 @@ export function runSetupProcess(
   args: string[],
   cwd: string,
   signal: AbortSignal,
-  { env, onResultLine, onStdout }: SetupProcessOptions = {}
+  { env, onResultLine, onStdout, onStderr }: SetupProcessOptions = {}
 ): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -99,13 +100,14 @@ export function runSetupProcess(
     const subprocess = spawn(invocation.file, invocation.args, {
       cwd,
       env: buildSetupEnv(process.env, env),
-      stdio: ["ignore", onStdout ? "pipe" : "ignore", "ignore", onResultLine ? "pipe" : "ignore"],
+      stdio: ["ignore", onStdout ? "pipe" : "ignore", onStderr ? "pipe" : "ignore", onResultLine ? "pipe" : "ignore"],
       signal,
       // Stop the installer and its subprocesses together on cancellation.
       detached: process.platform !== "win32",
       windowsHide: true
     });
     if (onStdout) subprocess.stdout?.on("data", onStdout);
+    if (onStderr) subprocess.stderr?.on("data", onStderr);
     const resultPipe = subprocess.stdio[3] as NodeJS.ReadableStream | null;
     const detach = resultPipe && onResultLine ? attachJsonlLineReader(resultPipe, onResultLine) : undefined;
     const stopGroup = () => {

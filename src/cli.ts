@@ -1,13 +1,15 @@
 #!/usr/bin/env node
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, openSync, realpathSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
 import { join, resolve } from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 import { formatDoctorReport, runDoctorChecks } from "./cli/doctor.js";
-import { c, cliUsage, renderBanner, renderCard, renderHelp, validateCommandFlag, type CliCommand } from "./cli/format.js";
+import { c, cliUsage, renderBanner, renderCard, renderHelp, stripAnsi, validateCommandFlag, type CliCommand } from "./cli/format.js";
+import { renderBar } from "./cli/progress.js";
 import { getPackageRoot, readPackageVersion, runUpdateCommand } from "./cli/update.js";
+import { runSetupProcess } from "./pi/setup-process.js";
 import { getDaemonScriptPath, startPiWebServer } from "./daemon.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION } from "./pi/discovery.js";
 import { setupLocalComputerControls } from "./pi/computer-controls.js";
@@ -835,7 +837,24 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
 }
 
 function showPiDownloadProgress(done: number, total: number) {
-  if (done === 1 || done % 5 === 0 || done === total) process.stderr.write(`Pi CLI 下载进度 ${done}/${total}\n`);
+  const safeTotal = Math.max(1, total);
+  const pct = Math.min(100, Math.round((done / safeTotal) * 100));
+  if (process.stderr.isTTY) {
+    const bar = renderBar(pct, 20);
+    if (done >= safeTotal) {
+      process.stderr.write(
+        `\r\x1b[2K  ${c.ok("✓")} ${bar} ${c.ok("100%")}  Pi CLI 下载完成 (${done}/${safeTotal})\n`
+      );
+    } else {
+      process.stderr.write(
+        `\r\x1b[2K  ${bar} ${String(pct).padStart(3, " ")}%  Pi CLI 下载进度 (${done}/${safeTotal})`
+      );
+    }
+    return;
+  }
+  if (done === 1 || done % 5 === 0 || done === total) {
+    process.stderr.write(`Pi CLI 下载进度 ${done}/${total}\n`);
+  }
 }
 
 async function preparePi(stateDir: string, { piBin, offline, preferManaged }: ParsedCli) {
@@ -864,60 +883,107 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   if (parsed.command === "update") {
     const prevVersion = version;
     const prevBuildId = computeServerBuildId();
+    const stateDir = resolveStateDir();
+    const isUpdatedOnDisk = () =>
+      readPackageVersion() !== prevVersion || computeServerBuildId() !== prevBuildId;
+
     const code = await runUpdateCommand({
       currentVersion: version,
       checkOnly: parsed.checkOnly,
       yes: parsed.yes,
-      confirmPrompt: promptConfirm
-    });
-    if (code === 0 && !parsed.checkOnly) {
-      const updated = readPackageVersion() !== prevVersion || computeServerBuildId() !== prevBuildId;
-      const newCliEntry = join(getPackageRoot(), "dist", "cli.js");
-      if (updated && existsSync(newCliEntry)) {
-        // Invoke the newly installed `piw setup` so managed Pi CLI upgrades to the new baseline
-        // and the terminal `pi` symlink/shim stays synchronized automatically.
+      confirmPrompt: promptConfirm,
+      syncEnvironment: async (onDetail) => {
+        const updated = isUpdatedOnDisk();
+        const newCliEntry = join(getPackageRoot(), "dist", "cli.js");
+        if (!updated || !existsSync(newCliEntry)) {
+          return { ok: true, summary: "同步本地运行环境" };
+        }
         const setupArgs = [newCliEntry, "setup"];
         if (parsed.agentDirOverride) setupArgs.push("--agent-dir", parsed.agentDirOverride);
         if (parsed.offline) setupArgs.push("--offline");
         if (parsed.preferManaged) setupArgs.push("--managed");
-        const setupRes = spawnSync(process.execPath, setupArgs, { stdio: "inherit" });
-        if (setupRes.status !== 0) {
-          process.stderr.write(`${c.warn("提示：Pi CLI 自动同步未完成，可稍后运行 `piw setup` 重试。")}\n`);
+        let output = "";
+        const append = (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          output = (output + text).slice(-16_384);
+          const last = stripAnsi(text)
+            .split(/\r?\n|\r/)
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .at(-1);
+          if (last) onDetail?.(last.length > 40 ? `${last.slice(0, 39)}…` : last);
+        };
+        const ok = await runSetupProcess(
+          process.execPath,
+          setupArgs,
+          getPackageRoot(),
+          AbortSignal.timeout(210_000),
+          { onStdout: append, onStderr: append }
+        );
+        const plainLines = stripAnsi(output)
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const warnings = plainLines.filter((l) => l.startsWith("提示："));
+        const readyLine = plainLines.find((l) => l.startsWith("Pi CLI v"));
+        const verMatch = /^Pi CLI (v[^\s（(]+)/.exec(readyLine || "");
+        return {
+          ok,
+          summary: "同步本地运行环境",
+          ...(verMatch ? { meta: `Pi CLI ${verMatch[1]!}` } : {}),
+          ...(warnings.length > 0 ? { warnings } : {})
+        };
+      },
+      restartDaemon: async (onDetail) => {
+        const live = await probeLiveDaemon(stateDir);
+        if (!live) {
+          return { status: "not_running" };
         }
-      }
-      const stateDir = resolveStateDir();
-      const live = await probeLiveDaemon(stateDir);
-      if (live) {
         const currentBuildId = computeServerBuildId();
         const runningBuildId = live.healthBuildId || live.info.buildId || "";
-        if (currentBuildId !== "unknown" && runningBuildId !== currentBuildId) {
-          const statusRes = await internalRequest<DaemonStatusPayload>(
-            live.info.port,
-            live.token,
-            "GET",
-            "/internal/status"
-          ).catch(() => null);
-          const busy = statusRes?.data?.busySessions || [];
-          if (busy.length === 0) {
-            if (updated && existsSync(newCliEntry)) {
-              const restartArgs = [newCliEntry, "restart"];
-              if (parsed.agentDirOverride) restartArgs.push("--agent-dir", parsed.agentDirOverride);
-              if (parsed.offline) restartArgs.push("--offline");
-              const restartRes = spawnSync(process.execPath, restartArgs, { stdio: "inherit" });
-              if (restartRes.status !== 0) {
-                await handleRestart({ ...parsed, force: false }, stateDir);
-              }
-            } else {
-              await handleRestart({ ...parsed, force: false }, stateDir);
-            }
-          } else {
-            process.stdout.write(
-              `${c.warn(`提示：当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`piw restart\`。`)}\n`
-            );
+        if (currentBuildId === "unknown" || runningBuildId === currentBuildId) {
+          return { status: "restarted", detail: `127.0.0.1:${live.info.port}` };
+        }
+        const statusRes = await internalRequest<DaemonStatusPayload>(
+          live.info.port,
+          live.token,
+          "GET",
+          "/internal/status"
+        ).catch(() => null);
+        const busy = statusRes?.data?.busySessions || [];
+        if (busy.length > 0) {
+          return {
+            status: "busy_deferred",
+            detail: `当前有 ${busy.length} 个运行中任务，暂未自动重启后台服务；任务完成后请运行 \`piw restart\``
+          };
+        }
+        onDetail?.(`正在重启 127.0.0.1:${live.info.port}`);
+        const updated = isUpdatedOnDisk();
+        const newCliEntry = join(getPackageRoot(), "dist", "cli.js");
+        if (updated && existsSync(newCliEntry)) {
+          const restartArgs = [newCliEntry, "restart"];
+          if (parsed.agentDirOverride) restartArgs.push("--agent-dir", parsed.agentDirOverride);
+          if (parsed.offline) restartArgs.push("--offline");
+          const ok = await runSetupProcess(
+            process.execPath,
+            restartArgs,
+            getPackageRoot(),
+            AbortSignal.timeout(45_000)
+          );
+          if (ok) {
+            const refreshed = await probeLiveDaemon(stateDir);
+            return {
+              status: "restarted",
+              ...(refreshed ? { detail: `127.0.0.1:${refreshed.info.port}` } : {})
+            };
           }
         }
+        const fallbackCode = await handleRestart({ ...parsed, force: false }, stateDir);
+        return fallbackCode === 0
+          ? { status: "restarted" }
+          : { status: "failed", detail: "后台服务自动重启未完成，请手动运行 `piw restart`" };
       }
-    }
+    });
     return code;
   }
 

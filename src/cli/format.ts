@@ -1,7 +1,17 @@
-function shouldUseColor(): boolean {
+export function shouldUseColor(): boolean {
   if (process.env.NO_COLOR !== undefined) return false;
   if (process.env.FORCE_COLOR !== undefined && process.env.FORCE_COLOR !== "0") return true;
   return Boolean(process.stdout.isTTY);
+}
+
+export function shouldUseTrueColor(): boolean {
+  if (!shouldUseColor()) return false;
+  if (process.env.FORCE_COLOR === "3") return true;
+  const colorTerm = process.env.COLORTERM || "";
+  if (/^(truecolor|24bit)$/i.test(colorTerm)) return true;
+  if (process.env.WT_SESSION) return true;
+  const termProgram = process.env.TERM_PROGRAM || "";
+  return /^(iTerm\.app|WezTerm|ghostty|vscode|WarpTerminal|kitty|Hyper)$/i.test(termProgram);
 }
 
 const ANSI = {
@@ -29,11 +39,11 @@ export const c = {
   muted: (s: string) => paint(ANSI.gray, s)
 };
 
-function stripAnsi(input: string): string {
+export function stripAnsi(input: string): string {
   return input.replace(/\x1b\[[0-9;]*m/g, "");
 }
 
-function visualWidth(str: string): number {
+export function visualWidth(str: string): number {
   const plain = stripAnsi(str);
   let width = 0;
   for (const ch of plain) {
@@ -57,7 +67,23 @@ function visualWidth(str: string): number {
   return width;
 }
 
-function padVisualEnd(str: string, target: number): string {
+export function truncateVisualEnd(str: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (visualWidth(str) <= maxWidth) return str;
+  const plain = stripAnsi(str);
+  if (maxWidth <= 2) return ".".repeat(maxWidth);
+  let acc = "";
+  let used = 0;
+  for (const ch of plain) {
+    const w = visualWidth(ch);
+    if (used + w > maxWidth - 2) break;
+    acc += ch;
+    used += w;
+  }
+  return `${acc}..`;
+}
+
+export function padVisualEnd(str: string, target: number): string {
   const diff = Math.max(0, target - visualWidth(str));
   return `${str}${" ".repeat(diff)}`;
 }

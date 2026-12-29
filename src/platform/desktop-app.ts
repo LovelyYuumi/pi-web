@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 
 export interface LaunchDesktopAppOptions {
   platform?: NodeJS.Platform;
@@ -27,17 +27,17 @@ export function findDesktopAppPath(options: LaunchDesktopAppOptions = {}): strin
   if (platform === "darwin") {
     const candidates = [
       "/Applications/Pi Studio.app",
-      join(home, "Applications", "Pi Studio.app")
+      path.posix.join(home, "Applications", "Pi Studio.app")
     ];
     return candidates.find((candidate) => exists(candidate)) ?? null;
   }
 
   if (platform === "win32") {
-    const localAppData = env.LOCALAPPDATA?.trim() || join(home, "AppData", "Local");
+    const localAppData = env.LOCALAPPDATA?.trim() || path.win32.join(home, "AppData", "Local");
     const programFiles = env.ProgramFiles?.trim() || "C:\\Program Files";
     const candidates = [
-      join(localAppData, "Pi Studio", "Pi Studio.exe"),
-      join(programFiles, "Pi Studio", "Pi Studio.exe")
+      path.win32.join(localAppData, "Pi Studio", "Pi Studio.exe"),
+      path.win32.join(programFiles, "Pi Studio", "Pi Studio.exe")
     ];
     return candidates.find((candidate) => exists(candidate)) ?? null;
   }

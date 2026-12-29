@@ -212,6 +212,55 @@ pub fn fetch_status(daemon: &LiveDaemon) -> Option<DaemonStatus> {
     res.json().ok()
 }
 
+/// Decide whether a running daemon should be upgraded (when idle) to this desktop build.
+pub fn should_upgrade_daemon(app_ver: &str, existing: &LiveDaemon) -> bool {
+    // Legacy <= 0.30.2 CLI daemons omit `version` and `livePreviewPort` from `/internal/health`
+    // and lack `POST /internal/handoff`. Upgrade them automatically when idle.
+    let Some(daemon_ver) = existing.version.as_deref() else {
+        return true;
+    };
+    if existing.live_preview_port.is_none() {
+        return true;
+    }
+    is_newer_semver(app_ver, daemon_ver)
+}
+
+/// Extract the most recently opened existing project `cwd` from `<state-dir>/projects.json`
+/// so we can fall back to legacy `POST /internal/open-project` if a busy older daemon lacks `/internal/handoff`.
+fn pick_existing_project_cwd_from_json(raw: &str, project_id: Option<&str>) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct StoredProject {
+        #[serde(default)]
+        project_id: String,
+        #[serde(default)]
+        cwd: String,
+        #[serde(default)]
+        last_opened_at: u64,
+    }
+    #[derive(Deserialize)]
+    struct StoredProjectsFile {
+        #[serde(default)]
+        projects: Vec<StoredProject>,
+    }
+    let parsed: StoredProjectsFile = serde_json::from_str(raw).ok()?;
+    if let Some(pid) = project_id {
+        if let Some(hit) = parsed
+            .projects
+            .iter()
+            .find(|p| p.project_id == pid && !p.cwd.trim().is_empty())
+        {
+            return Some(hit.cwd.clone());
+        }
+    }
+    parsed
+        .projects
+        .into_iter()
+        .filter(|p| !p.cwd.trim().is_empty())
+        .max_by_key(|p| p.last_opened_at)
+        .map(|p| p.cwd)
+}
+
 pub fn mint_handoff(daemon: &LiveDaemon, project_id: Option<&str>) -> Result<String, String> {
     let client = loopback_client(3000)?;
     let url = format!("http://127.0.0.1:{}/internal/handoff", daemon.port);
@@ -227,6 +276,34 @@ pub fn mint_handoff(daemon: &LiveDaemon, project_id: Option<&str>) -> Result<Str
         .json(&Body { project_id })
         .send()
         .map_err(|e| format!("无法获取一次性连接凭证：{e}"))?;
+
+    if res.status() == reqwest::StatusCode::NOT_FOUND {
+        // Busy legacy daemon (<= 0.30.2) without `/internal/handoff`: reuse `/internal/open-project`
+        // with an already-registered project path so we never create spurious projects.
+        let projects_raw = fs::read_to_string(resolve_state_dir().join("projects.json")).ok();
+        if let Some(cwd) = projects_raw
+            .as_deref()
+            .and_then(|raw| pick_existing_project_cwd_from_json(raw, project_id))
+        {
+            let fallback_url = format!("http://127.0.0.1:{}/internal/open-project", daemon.port);
+            let fb_res = client
+                .post(&fallback_url)
+                .header("x-pi-web-control", &daemon.token)
+                .json(&serde_json::json!({ "cwd": cwd, "implicit": true }))
+                .send()
+                .map_err(|e| format!("连接旧版后台服务失败：{e}"))?;
+            if fb_res.status().is_success() {
+                let payload: HandoffResponse = fb_res
+                    .json()
+                    .map_err(|e| format!("解析一次性连接凭证失败：{e}"))?;
+                return Ok(format!("{}/#code={}", payload.url, payload.handoff_code));
+            }
+        }
+        return Err(
+            "检测到旧版 Pi Studio 后台服务正在运行且暂无法自动升级。请等待任务结束后点击重试，或在终端执行 piw restart。".to_string()
+        );
+    }
+
     if !res.status().is_success() {
         return Err(format!("获取一次性连接凭证失败（HTTP {}）", res.status()));
     }
@@ -370,17 +447,11 @@ pub fn ensure_daemon_running(app: &AppHandle) -> Result<LiveDaemon, String> {
     let app_version = app.package_info().version.to_string();
 
     if let Some(existing) = probe_live_daemon(&state_dir) {
-        let should_upgrade = existing
-            .version
-            .as_deref()
-            .map(|v| is_newer_semver(&app_version, v))
-            .unwrap_or(false);
-        if should_upgrade {
+        if should_upgrade_daemon(&app_version, &existing) {
             if let Some(status) = fetch_status(&existing) {
-                let idle = status.busy_sessions.is_empty()
-                    && status.active_automation_runs == 0
-                    && status.connected_clients == 0;
+                let idle = status.busy_sessions.is_empty() && status.active_automation_runs == 0;
                 if idle {
+                    // Restarting gracefully keeps open browser tabs auto-reconnecting seamlessly.
                     let _ = shutdown_daemon(&existing, false, true);
                 } else {
                     return Ok(existing);
@@ -494,6 +565,52 @@ mod tests {
         assert!(is_newer_semver("1.0.0", "0.99.9"));
         assert!(!is_newer_semver("0.30.2", "0.30.2"));
         assert!(!is_newer_semver("0.30.1", "0.30.2"));
+    }
+
+    #[test]
+    fn detects_legacy_and_outdated_daemons_for_upgrade() {
+        let base = LiveDaemon {
+            port: 4721,
+            live_preview_port: Some(50123),
+            token: "tok".into(),
+            version: Some("0.30.2".into()),
+            launched_by: Some("cli".into()),
+        };
+        assert!(!should_upgrade_daemon("0.30.2", &base));
+        assert!(should_upgrade_daemon("0.31.0", &base));
+        // Legacy <= 0.30.2 daemon lacking version/livePreviewPort must upgrade when idle
+        assert!(should_upgrade_daemon(
+            "0.30.2",
+            &LiveDaemon {
+                version: None,
+                live_preview_port: None,
+                ..base.clone()
+            }
+        ));
+        assert!(should_upgrade_daemon(
+            "0.30.2",
+            &LiveDaemon {
+                live_preview_port: None,
+                ..base
+            }
+        ));
+    }
+
+    #[test]
+    fn picks_existing_project_cwd_for_legacy_handoff_fallback() {
+        let raw = r#"{"projects":[
+            {"projectId":"p1","cwd":"/tmp/older","lastOpenedAt":100},
+            {"projectId":"p2","cwd":"/tmp/newer","lastOpenedAt":200}
+        ]}"#;
+        assert_eq!(
+            pick_existing_project_cwd_from_json(raw, None),
+            Some("/tmp/newer".to_string())
+        );
+        assert_eq!(
+            pick_existing_project_cwd_from_json(raw, Some("p1")),
+            Some("/tmp/older".to_string())
+        );
+        assert_eq!(pick_existing_project_cwd_from_json(r#"{"projects":[]}"#, None), None);
     }
 
     #[test]

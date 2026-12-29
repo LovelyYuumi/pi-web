@@ -5,7 +5,6 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, posix, resolve } from "node:path";
 import { resolveAgentDir } from "../pi/discovery.js";
 import { isPathInsideDir } from "../platform/paths.js";
-import { resolveCommandOnPath } from "../platform/pi-spawn.js";
 import type {
   OsSandboxEngine,
   OsSandboxNetworkMode,
@@ -51,7 +50,6 @@ export interface OsSandboxProbeResult {
   detail: string;
   installHint?: string;
   dockerAvailable: boolean;
-  bwrapPath?: string;
 }
 
 const VALID_NETWORK_MODES = new Set<OsSandboxNetworkMode>(["allowlist", "loopback-only", "unrestricted"]);
@@ -147,41 +145,6 @@ export function probeOsSandboxEngine(platform: NodeJS.Platform = process.platfor
           detail: "当前 macOS 环境无法调用 /usr/bin/sandbox-exec，自动回退至 Shell AST 权限守卫。",
           dockerAvailable
         };
-  } else if (platform === "linux") {
-    const bwrapPath = resolveCommandOnPath("bwrap");
-    let works = false;
-    if (bwrapPath) {
-      try {
-        const dry = spawnSync(bwrapPath, ["--ro-bind", "/", "/", "--", "/bin/true"], {
-          stdio: "ignore",
-          timeout: 2000
-        });
-        works = !dry.error && dry.status === 0;
-      } catch {
-        works = false;
-      }
-    }
-    result = works
-      ? {
-          engine: "bwrap",
-          engineLabel: "Linux Bubblewrap (bwrap)",
-          supported: true,
-          available: true,
-          detail: "使用 Linux 用户命名空间 Bubblewrap 隔离文件系统写入与敏感凭据目录，配合域名白名单代理控制出网。",
-          dockerAvailable,
-          bwrapPath: bwrapPath ?? "bwrap"
-        }
-      : {
-          engine: "host",
-          engineLabel: "Host + Shell AST",
-          supported: false,
-          available: false,
-          detail: bwrapPath
-            ? "检测到 bwrap 但当前环境禁用非特权用户命名空间，自动回退至 Shell AST 权限守卫。"
-            : "未检测到 bubblewrap (bwrap)，自动回退至 Shell AST 权限守卫。",
-          installHint: "sudo apt install bubblewrap  # 或 dnf install bubblewrap",
-          dockerAvailable
-        };
   } else {
     result = {
       engine: "host",
@@ -189,8 +152,8 @@ export function probeOsSandboxEngine(platform: NodeJS.Platform = process.platfor
       supported: false,
       available: false,
       detail: dockerAvailable
-        ? "Windows 原生不支持 Seatbelt/bwrap，当前由 Shell AST 守卫与受管进程树保护（已检测到本机 Docker 可供后续容器沙箱扩展）。"
-        : "Windows 原生不支持 Seatbelt/bwrap，当前由 Shell AST 守卫与受管进程树保护（在 WSL2 内运行可自动启用 Bubblewrap）。",
+        ? "Windows 原生不支持 Seatbelt，当前由 Shell AST 守卫与受管进程树保护（已检测到本机 Docker 可供后续容器沙箱扩展）。"
+        : "Windows 原生不支持 Seatbelt，当前由 Shell AST 守卫与受管进程树保护。",
       dockerAvailable
     };
   }
@@ -382,74 +345,6 @@ export function buildSeatbeltProfile(options: SeatbeltProfileOptions): string {
   }
 
   return `${lines.join("\n")}\n`;
-}
-
-export interface BwrapArgsOptions {
-  writableDirs: readonly string[];
-  cwd: string;
-  networkMode: OsSandboxNetworkMode;
-  command: string;
-  homeDir?: string;
-  agentDir?: string;
-}
-
-/**
- * Generates Linux `bubblewrap` (`bwrap`) CLI arguments enforcing read-only host mounts,
- * writable workspace/temp binds, masked credential directories, and optional `--unshare-net`.
- */
-export function buildBwrapArgs(options: BwrapArgsOptions): string[] {
-  const home = options.homeDir ?? homedir();
-  const agentDir = options.agentDir ?? resolveAgentDir();
-  const args: string[] = [
-    "--die-with-parent",
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc"
-  ];
-
-  const writableSet = new Set<string>();
-  const sysTmp = canonicalizeIfExists(tmpdir());
-  // Only bind the active tmpdir (never all of `/tmp` when TMPDIR points at an isolated subdir,
-  // so sibling directories under `/tmp` such as CI temp HOME directories stay strictly read-only).
-  if (existsSync(sysTmp)) {
-    writableSet.add(sysTmp);
-  } else if (existsSync("/tmp")) {
-    writableSet.add("/tmp");
-  }
-  for (const dir of options.writableDirs) {
-    if (!dir) continue;
-    const canon = canonicalizePosixPath(dir);
-    if (existsSync(canon)) writableSet.add(canon);
-  }
-  for (const w of writableSet) {
-    args.push("--bind", w, w);
-  }
-
-  const denied = defaultDeniedCredentialPaths(home, agentDir);
-  for (const d of denied.dirs) {
-    const canon = canonicalizePosixPath(d);
-    if (existsSync(canon)) {
-      args.push("--tmpfs", canon);
-    }
-  }
-  for (const f of denied.files) {
-    const canon = canonicalizePosixPath(f);
-    if (existsSync(canon)) {
-      args.push("--ro-bind", "/dev/null", canon);
-    }
-  }
-
-  if (options.networkMode === "loopback-only") {
-    args.push("--unshare-net");
-  }
-
-  args.push("--chdir", canonicalizePosixPath(options.cwd));
-  args.push("--", "/bin/sh", "-c", options.command);
-  return args;
 }
 
 export interface PreparedSandboxedCommand {
@@ -672,23 +567,14 @@ export class OsSandboxManager {
       };
     }
 
-    // Linux Bubblewrap (`bwrap`)
-    const bwrapArgs = buildBwrapArgs({
-      writableDirs,
-      cwd: params.cwd,
-      networkMode: settings.networkMode,
-      command: params.command,
-      agentDir: resolveAgentDir(this.agentDirOverride)
-    });
-    this.activeProfiles.set(profileId, { proxyToken });
+    if (proxyToken) this.proxy.drainBlockedDomains(proxyToken);
     return {
-      sandboxed: true,
-      engine: "bwrap",
+      sandboxed: false,
+      engine: "host",
       networkMode: settings.networkMode,
-      spawnFile: probe.bwrapPath || "bwrap",
-      spawnArgs: bwrapArgs,
-      envPatch,
-      profileId
+      spawnFile: process.platform === "win32" ? process.env.COMSPEC || "cmd.exe" : "/bin/sh",
+      spawnArgs: process.platform === "win32" ? ["/d", "/s", "/c", params.command] : ["-c", params.command],
+      envPatch: {}
     };
   }
 

@@ -1,9 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { statSync } from "node:fs";
-import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { resolveCommandOnPath } from "./pi-spawn.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -93,35 +90,14 @@ export async function revealInFileManager(
     }
     return openDirectory ? "folder-opened" : "selection-requested";
   }
-  if (resolveCommandOnPath("gdbus", platform)) {
-    try {
-      await execFileAsync(
-        "gdbus",
-        [
-          "call", "--session",
-          "--dest", "org.freedesktop.FileManager1",
-          "--object-path", "/org/freedesktop/FileManager1",
-          "--method", "org.freedesktop.FileManager1.ShowItems",
-          `['${pathToFileURL(target).href.replaceAll("'", "%27")}']`, ""
-        ],
-        { timeout: 5000 }
-      );
-      return "selection-requested";
-    } catch {
-      // Some desktops only implement opening the containing folder.
-    }
-  }
-  await execFileAsync("xdg-open", [openDirectory ? target : dirname(target)], { timeout: 5000 });
-  return "folder-opened";
+  throw new Error(`当前平台（${platform}）不支持在文件管理器中定位文件，仅支持 macOS 与 Windows。`);
 }
 
 export function canUseNativeDirectoryPicker(
-  platform: NodeJS.Platform = process.platform,
-  findOnPath: (cmd: string) => string | null = (c) => resolveCommandOnPath(c, platform)
+  platform: NodeJS.Platform = process.platform
 ): boolean {
   if (process.env.PI_WEB_DISABLE_NATIVE_PICKER === "1") return false;
-  if (platform === "darwin" || platform === "win32") return true;
-  return Boolean(findOnPath("zenity") || findOnPath("kdialog"));
+  return platform === "darwin" || platform === "win32";
 }
 
 export interface NativePickOutcome {
@@ -244,21 +220,12 @@ export async function pickDirectoryNative(platform: NodeJS.Platform = process.pl
         ? { supported: true, cancelled: false, path: paths[0], paths }
         : { supported: true, cancelled: true };
     }
-    const zenity = resolveCommandOnPath("zenity", platform);
-    const [file, args] = zenity
-      ? [zenity, ["--file-selection", "--directory", "--multiple", "--separator=\n", `--title=${PICK_PROMPT}`]]
-      : [resolveCommandOnPath("kdialog", platform)!, ["--getexistingdirectory", ".", "--title", PICK_PROMPT]];
-    const { stdout } = await execFileAsync(file, args, options);
-    const paths = parseNativePickedPaths(stdout);
-    return paths.length > 0
-      ? { supported: true, cancelled: false, path: paths[0], paths }
-      : { supported: true, cancelled: true };
+    return { supported: false };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const stderr = (err as { stderr?: string }).stderr || "";
-    const code = (err as { code?: number | string }).code;
-    // osascript -128 / zenity & kdialog exit code 1 mean the user cancelled.
-    if (msg.includes("-128") || stderr.includes("-128") || /cancel/i.test(msg + stderr) || (platform === "linux" && code === 1)) {
+    // osascript -128 means the user cancelled.
+    if (msg.includes("-128") || stderr.includes("-128") || /cancel/i.test(msg + stderr)) {
       return { supported: true, cancelled: true };
     }
     return { supported: false };

@@ -99,14 +99,10 @@ export function ComputerControlsPanel({ onOpenAcpPermissions }: { onOpenAcpPermi
   }
   const desktopHint = !status?.driverInstalled ? "缺少平台驱动。请重新安装 Pi Studio，并保留 npm 可选依赖。"
     : status.platform === "darwin" ? "首次操作时，请为 CuaDriver 授予辅助功能和屏幕录制权限。"
-    : status.platform === "win32" ? "请保持桌面已登录并解锁。管理员窗口需要你亲自操作。"
-    : status.display === "none" ? "尚未检测到图形桌面。请从已登录的桌面会话启动 Pi Studio。"
-    : status.display === "wayland" ? "Wayland 可用操作取决于桌面环境。请按系统提示选择要共享的屏幕。"
-    : "使用当前 X11 桌面。";
+    : "请保持桌面已登录并解锁。管理员窗口需要你亲自操作。";
   const opencli = status?.browserChannel === "opencli";
   const revealLabel = status?.platform === "darwin" ? "在 Finder 显示 CuaDriver.app"
-    : status?.platform === "win32" ? "在资源管理器中显示驱动"
-    : status?.display === "none" ? "查看驱动路径" : "在文件管理器中显示驱动";
+    : "在资源管理器中显示驱动";
   return <div class="cfg-panel-inner">
     {(["browser", "desktop"] as const).map(key => {
       const browser = key === "browser";

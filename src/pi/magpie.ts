@@ -107,7 +107,6 @@ export function resolveMagpieReleaseAssetName(
   if (!mappedArch) return null;
   if (platform === "darwin") return `magpie-darwin-${mappedArch}.zip`;
   if (platform === "win32") return `magpie-windows-${mappedArch}.exe`;
-  if (platform === "linux") return `magpie-cli-linux-${mappedArch}`;
   return null;
 }
 
@@ -1721,13 +1720,6 @@ export async function uninstallMagpieFromHost(
       if (existsSync(winDir)) rmSync(winDir, { recursive: true, force: true });
     } catch {
       // Ignore locked file errors.
-    }
-  } else {
-    const linuxBin = join(home, ".local", "bin", "magpie");
-    try {
-      if (existsSync(linuxBin)) rmSync(linuxBin, { force: true });
-    } catch {
-      // Ignore permission errors.
     }
   }
 

@@ -366,8 +366,7 @@ export async function runDoctorChecks(opts: {
     status: sbProbe.available ? "ok" : "warn",
     summary: sbProbe.available
       ? `${sbProbe.engineLabel}（${sbSettings.enabled ? `已默认开启，网络策略：${sbSettings.networkMode}` : "当前已在设置中关闭"}）`
-      : sbProbe.detail,
-    ...(sbProbe.installHint ? { fixHint: `安装 Bubblewrap 以启用内核级沙箱：${sbProbe.installHint}` } : {})
+      : sbProbe.detail
   });
 
   // 7. Registered projects path health

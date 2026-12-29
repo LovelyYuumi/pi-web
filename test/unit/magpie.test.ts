@@ -386,8 +386,7 @@ describe("magpie integration", () => {
     expect(resolveMagpieReleaseAssetName("darwin", "x64")).toBe("magpie-darwin-amd64.zip");
     expect(resolveMagpieReleaseAssetName("win32", "x64")).toBe("magpie-windows-amd64.exe");
     expect(resolveMagpieReleaseAssetName("win32", "arm64")).toBe("magpie-windows-arm64.exe");
-    expect(resolveMagpieReleaseAssetName("linux", "x64")).toBe("magpie-cli-linux-amd64");
-    expect(resolveMagpieReleaseAssetName("linux", "arm64")).toBe("magpie-cli-linux-arm64");
+    expect(resolveMagpieReleaseAssetName("linux", "x64")).toBeNull();
     expect(resolveMagpieReleaseAssetName("freebsd", "x64")).toBeNull();
 
     const dir = makeTempAgentDir();

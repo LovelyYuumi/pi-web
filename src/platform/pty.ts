@@ -65,7 +65,7 @@ function findPython(): string | null {
   const candidates = ["/opt/homebrew/bin/python3", "/usr/bin/python3"];
   let bin = candidates.find((c) => existsSync(c)) ?? null;
   if (!bin) {
-    const onPath = resolveCommandOnPath("python3", "linux");
+    const onPath = resolveCommandOnPath("python3", "darwin");
     if (onPath) {
       const probe = spawnSync(onPath, ["-c", "import pty"], { timeout: 3000, stdio: "ignore" });
       if (probe.status === 0) bin = onPath;

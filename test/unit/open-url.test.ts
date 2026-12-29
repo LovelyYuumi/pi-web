@@ -27,10 +27,8 @@ describe("openBrowserUrl launching", () => {
     if (process.platform === "win32") {
       expect(file).toBe("rundll32.exe");
       expect(args).toEqual(["url.dll,FileProtocolHandler", url]);
-    } else if (process.platform === "darwin") {
-      expect(file).toBe("open");
     } else {
-      expect(file).toBe("xdg-open");
+      expect(file).toBe("open");
     }
     expect(args).not.toContain("/c");
   });

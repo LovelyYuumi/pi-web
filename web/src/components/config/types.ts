@@ -231,7 +231,7 @@ export const CONFIG_PANELS: ReadonlyArray<ConfigPanelMeta> = [
     group: "advanced",
     label: "沙箱与隔离",
     subtitle: "配置 OS 内核级文件写入隔离、敏感目录禁读与出网域名白名单代理。",
-    keywords: "sandbox seatbelt bwrap bubblewrap docker network allowlist egress proxy 沙箱 隔离 内核 白名单 出网 代理",
+    keywords: "sandbox seatbelt docker network allowlist egress proxy 沙箱 隔离 内核 白名单 出网 代理",
     scopeMode: "pi-global"
   },
   {

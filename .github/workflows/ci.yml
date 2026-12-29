@@ -20,10 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: macos-latest
             node-version: 20
-          - os: ubuntu-latest
-            node-version: 22
           - os: macos-latest
             node-version: 22
           - os: windows-latest
@@ -43,7 +41,7 @@ jobs:
         run: npm ci
 
       - name: Check install.sh syntax
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: bash -n install.sh
 
       - name: Typecheck
@@ -63,22 +61,10 @@ jobs:
         if: runner.os == 'Windows' && matrix.node-version == 22
         run: node test/native/computer-controls.mjs --reveal --window-input
 
-      - name: Verify screenshot, click and text input in a Linux X11 window
-        if: runner.os == 'Linux' && matrix.node-version == 22
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y xvfb xauth dbus-x11 openbox thunar xdg-utils at-spi2-core python3-gi gir1.2-gtk-3.0
-          xvfb-run -a dbus-run-session -- sh -ec 'openbox >/dev/null 2>&1 & exec node test/native/computer-controls.mjs --reveal --window-input'
-
       - name: Install lockfile Playwright Chromium
         if: matrix.node-version == 22
         shell: bash
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            npm exec --no -- playwright install --with-deps --no-shell chromium
-          else
-            npm exec --no -- playwright install --no-shell chromium
-          fi
+        run: npm exec --no -- playwright install --no-shell chromium
 
       - name: Check first run, display scaling and keyboard navigation
         env:
@@ -90,7 +76,7 @@ jobs:
           node test/browser/session-overview.mjs
 
       - name: Smoke-test the built workspace in Chromium
-        if: runner.os == 'Linux' && matrix.node-version == 22
+        if: runner.os == 'macOS' && matrix.node-version == 22
         timeout-minutes: 5
         run: |
           node test/browser/history-open.mjs

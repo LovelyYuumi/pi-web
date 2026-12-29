@@ -12,9 +12,9 @@ Pi Studio does not replace Pi or provide its own model service. It runs a local 
 
 ## Install and open
 
-Requires **Node.js 20.11+** and npm. Pi Studio supports macOS, Linux, and Windows. The managed and tested baseline is **Pi CLI 1.12.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
+Requires **Node.js 20.11+** and npm. Pi Studio supports **macOS and Windows**. The managed and tested baseline is **Pi CLI 1.12.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
 
-### macOS / Linux
+### macOS
 
 Requires `curl` and `tar`. The installer uses a GitHub Release package when available and otherwise builds from source.
 
@@ -96,10 +96,10 @@ The bilingual User Guide is bundled for offline reading. Open the command palett
 - **Models and accounts**: Use an existing Pi profile or configure providers and custom endpoints in the workbench. The quota panel displays data available for the current provider and account; some sources report local usage rather than remaining subscription quota.
 - **Subscriptions and Qoder direct API**: Sign in directly from onboarding or **Settings → Connect account** using native Pi OAuth for **Google AI Ultra** (built into Pi 1.9.0+, no third-party extension needed), **OpenAI Codex**, Claude, GitHub Copilot, and more. For Qoder, connect directly through **Local Magpie Gateway** (or Onboarding Step 2) for one-click verified Magpie install, silent tray startup, true TPS, and full context — or optionally use official Qoder CLI via ACP. The composer shield can adjust recognized ACP tool prompts for the current session without changing the saved provider policy. [Integration details](PI-INTEGRATION.md#随包提供的-pi-扩展和按需接入)
 - **Public web search & browser control**: Built-in public web search and page fetching (`pi-studio-web`) auto-enables in the background on startup when running Node.js 22.19+ (unless offline or explicitly disabled). Agent control of a signed-in browser is a separate feature that needs authorization: OpenCLI requires Node.js 20.18.1+, Chrome, and Browser Bridge; the Playwright adapter can use an authorized Chrome or Edge extension instead.
-- **Desktop Computer Use**: Requires a supported desktop driver, an interactive desktop, and system permissions. Approval follows the unified bottom-bar 3-tier permission guard (**Full Access** auto-runs, **Ask Sensitive** prompts per scope, **Read-only** blocks). macOS requires Accessibility and Screen Recording permissions; Windows needs an unlocked desktop; Linux support varies by graphical session. Screenshots may be sent to the selected model and saved in session history.
+- **Desktop Computer Use**: Requires a supported desktop driver, an interactive desktop, and system permissions. Approval follows the unified bottom-bar 3-tier permission guard (**Full Access** auto-runs, **Ask Sensitive** prompts per scope, **Read-only** blocks). macOS requires Accessibility and Screen Recording permissions; Windows needs an unlocked desktop. Screenshots may be sent to the selected model and saved in session history.
 - **Image generation**: Automatic mode prefers an available Pi image model, then a signed-in local Codex CLI, then image models exposed by a running local Magpie gateway. Select Qoder · ImageGen manually when Qoder CLI 1.1.74+ is installed. Use the composer’s image button or `/generate-image`; outputs go to `.pi-studio-images/` in the session working directory and render inline as clean gallery cards with hover actions and a bottom created-image file strip.
 
-The interactive shell, built-in Pi TUI, and interactive Pi authentication need a PTY. Pi Studio uses an optional PTY dependency and can fall back to `python3` on macOS and Linux. Ordinary chat does not require a PTY.
+The interactive shell, built-in Pi TUI, and interactive Pi authentication need a PTY. Pi Studio uses an optional PTY dependency and can fall back to `python3` on macOS. Ordinary chat does not require a PTY.
 
 ## Local data and permissions
 
@@ -134,7 +134,7 @@ npm run build
 npm test
 ```
 
-The full suite requires Pi on `PATH`. Without Pi, run `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. After building, use `node scripts/test-real-pi.mjs` to verify the official Pi baseline against local mock providers, and `node test/browser/workspace-smoke.mjs` to exercise the workbench in Chromium or Chrome. The Linux release gate also runs the focused workspace permission and TPS browser regressions, then installs and smoke-tests the exact `.tgz` before publishing it. The macOS, Linux, and Windows CI matrix with Node 20 and 22 does not cover every provider, browser, or desktop environment.
+The full suite requires Pi on `PATH`. Without Pi, run `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`. After building, use `node scripts/test-real-pi.mjs` to verify the official Pi baseline against local mock providers, and `node test/browser/workspace-smoke.mjs` to exercise the workbench in Chromium or Chrome. The macOS release gate also runs the focused workspace permission and TPS browser regressions, then installs and smoke-tests the exact `.tgz` before publishing it. The macOS and Windows CI matrix with Node 20 and 22 does not cover every provider, browser, or desktop environment.
 
 [Architecture](ARCHITECTURE.md) · [Pi integration and extensions](PI-INTEGRATION.md) · [Changelog](CHANGELOG.md) · [Project origin and verification](docs/PROJECT-ORIGIN.md)
 

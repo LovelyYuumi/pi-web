@@ -29,8 +29,8 @@ export function openBrowserUrl(url: string): Promise<boolean> {
       cmd = "rundll32.exe";
       args = ["url.dll,FileProtocolHandler", href];
     } else {
-      cmd = "xdg-open";
-      args = [href];
+      resolveOpen(false);
+      return;
     }
 
     let child;

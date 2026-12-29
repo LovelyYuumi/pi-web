@@ -42,7 +42,7 @@ function writeExecutableScript(targetFile: string, versionText: string): void {
 describe("Managed Pi binary selection and upgrade fallback", () => {
   it("reports managed platform availability accurately", () => {
     const supported =
-      ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"].includes(
+      ["darwin-arm64", "darwin-x64", "win32-arm64", "win32-x64"].includes(
         `${process.platform}-${process.arch}`
       );
     expect(canInstallManagedPi()).toBe(supported);

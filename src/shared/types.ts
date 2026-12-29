@@ -126,7 +126,7 @@ export interface ComputerControlsStatus {
   desktopApproval: DesktopApprovalMode;
   driverInstalled: boolean;
   platform: string;
-  display: "x11" | "wayland" | "none" | "native";
+  display: "native";
 }
 export interface WebToolsStatus {
   searchEnabled?: boolean;
@@ -1482,7 +1482,7 @@ export type FileManagerKind = "finder" | "explorer" | "file-manager";
 
 /** Host capabilities reported by the daemon; contains no secrets or user paths. */
 export interface PlatformCapabilities {
-  os: "darwin" | "win32" | "linux" | "other";
+  os: "darwin" | "win32" | "other";
   arch: string;
   pty: { available: boolean; backend: PtyBackendKind; reason?: string };
   fileManager: { kind: FileManagerKind; labelZh: string; labelEn: string };
@@ -1534,7 +1534,7 @@ export interface StudioUpdateStatus {
   progress?: StudioUpdateProgress;
 }
 
-export type OsSandboxEngine = "seatbelt" | "bwrap" | "host";
+export type OsSandboxEngine = "seatbelt" | "host";
 export type OsSandboxNetworkMode = "allowlist" | "loopback-only" | "unrestricted";
 
 export interface OsSandboxSettings {

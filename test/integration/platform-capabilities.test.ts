@@ -45,7 +45,7 @@ describe("platform capabilities API", () => {
     const res = await fetch(`${server.url}/api/platform/capabilities`, { headers });
     expect(res.status).toBe(200);
     const caps = (await res.json()) as PlatformCapabilities;
-    expect(caps.os).toBe(process.platform === "darwin" || process.platform === "win32" || process.platform === "linux" ? process.platform : "other");
+    expect(caps.os).toBe(process.platform === "darwin" || process.platform === "win32" ? process.platform : "other");
     expect(caps.arch).toBe(process.arch);
     expect(["node-pty", "python3", "none"]).toContain(caps.pty.backend);
     expect(["finder", "explorer", "file-manager"]).toContain(caps.fileManager.kind);

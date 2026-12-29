@@ -17,8 +17,6 @@ const REPO = "earendil-works/pi";
 const PLATFORMS = [
   ["darwin-arm64", "pi-darwin-arm64.tar.gz"],
   ["darwin-x64", "pi-darwin-x64.tar.gz"],
-  ["linux-arm64", "pi-linux-arm64.tar.gz"],
-  ["linux-x64", "pi-linux-x64.tar.gz"],
   ["windows-arm64", "pi-windows-arm64.zip"],
   ["windows-x64", "pi-windows-x64.zip"]
 ];

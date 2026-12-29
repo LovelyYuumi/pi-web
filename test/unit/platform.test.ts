@@ -70,7 +70,7 @@ describe("npm .cmd shim parsing and Pi invocation", () => {
     const exe = resolvePiInvocation("C:\\pi\\pi.exe", ["x"], "win32", base);
     expect(exe).toEqual({ file: "C:\\pi\\pi.exe", args: ["x"], resolvedBinaryPath: "C:\\pi\\pi.exe" });
 
-    expect(resolvePiInvocation("/usr/local/bin/pi", ["x"], "linux")).toEqual({
+    expect(resolvePiInvocation("/usr/local/bin/pi", ["x"], "darwin")).toEqual({
       file: "/usr/local/bin/pi",
       args: ["x"],
       resolvedBinaryPath: "/usr/local/bin/pi"
@@ -81,14 +81,14 @@ describe("npm .cmd shim parsing and Pi invocation", () => {
 describe("path comparison and drive roots", () => {
   it("compares Windows paths case-insensitively with any separator, POSIX paths exactly", () => {
     expect(pathsEqual("C:\\Users\\Me\\Proj", "c:/users/me/proj/", "win32")).toBe(true);
-    expect(pathsEqual("/Users/Me/proj", "/users/me/proj", "linux")).toBe(false);
+    expect(pathsEqual("/Users/Me/proj", "/users/me/proj", "darwin")).toBe(false);
     expect(normalizePathForCompare("C:\\", "win32")).toBe("c:/");
   });
 
   it("respects directory boundaries when checking containment", () => {
-    expect(isPathInsideDir("/app", "/app/src/index.ts", "linux")).toBe(true);
-    expect(isPathInsideDir("/app", "/app", "linux")).toBe(true);
-    expect(isPathInsideDir("/app", "/app-2/file", "linux")).toBe(false);
+    expect(isPathInsideDir("/app", "/app/src/index.ts", "darwin")).toBe(true);
+    expect(isPathInsideDir("/app", "/app", "darwin")).toBe(true);
+    expect(isPathInsideDir("/app", "/app-2/file", "darwin")).toBe(false);
     expect(isPathInsideDir("C:\\Work\\App", "c:\\work\\app\\SRC\\a.ts", "win32")).toBe(true);
     expect(isPathInsideDir("C:\\Work\\App", "C:\\Work\\App-2\\a.ts", "win32")).toBe(false);
   });
@@ -144,11 +144,11 @@ describe("interactive shell selection", () => {
       .toBe("C:\\cmd.exe");
   });
 
-  it("honours a preferred shell and falls back through $SHELL, zsh, bash, sh on POSIX", () => {
-    expect(resolveInteractiveShell("/opt/fish", { platform: "linux", exists: (p) => p === "/opt/fish" })).toBe("/opt/fish");
-    expect(resolveInteractiveShell(undefined, { platform: "linux", env: { SHELL: "/bin/zsh" }, exists: (p) => p === "/bin/zsh" })).toBe("/bin/zsh");
-    expect(resolveInteractiveShell(undefined, { platform: "linux", env: {}, exists: (p) => p === "/bin/bash" })).toBe("/bin/bash");
-    expect(resolveInteractiveShell(undefined, { platform: "linux", env: {}, exists: () => false })).toBe("/bin/sh");
+  it("honours a preferred shell and falls back through $SHELL, zsh, bash, sh on macOS", () => {
+    expect(resolveInteractiveShell("/opt/fish", { platform: "darwin", exists: (p) => p === "/opt/fish" })).toBe("/opt/fish");
+    expect(resolveInteractiveShell(undefined, { platform: "darwin", env: { SHELL: "/bin/zsh" }, exists: (p) => p === "/bin/zsh" })).toBe("/bin/zsh");
+    expect(resolveInteractiveShell(undefined, { platform: "darwin", env: {}, exists: (p) => p === "/bin/bash" })).toBe("/bin/bash");
+    expect(resolveInteractiveShell(undefined, { platform: "darwin", env: {}, exists: () => false })).toBe("/bin/sh");
   });
 
   it("prefers Git Bash over Windows System32 WSL bash launcher for POSIX scripts", () => {
@@ -297,7 +297,7 @@ describe("platform capabilities and managed Pi release", () => {
 
   it("reports the host file manager without exposing secrets", () => {
     const caps = getPlatformCapabilities("1.8.0");
-    expect(["darwin", "win32", "linux", "other"]).toContain(caps.os);
+    expect(["darwin", "win32", "other"]).toContain(caps.os);
     expect(["finder", "explorer", "file-manager"]).toContain(caps.fileManager.kind);
     expect(JSON.stringify(caps)).not.toMatch(/token|secret|password/i);
   });
@@ -305,7 +305,7 @@ describe("platform capabilities and managed Pi release", () => {
   it("pins the managed Pi release to 1.12.0 with a digest for every supported platform", () => {
     expect(MANAGED_PI_VERSION).toBe("1.12.0");
     expect(Object.keys(MANAGED_PI_SHA256).sort()).toEqual([
-      "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"
+      "darwin-arm64", "darwin-x64", "windows-arm64", "windows-x64"
     ]);
     for (const digest of Object.values(MANAGED_PI_SHA256)) expect(digest).toMatch(/^[0-9a-f]{64}$/);
     const caps110 = getPlatformCapabilities("1.10.0");

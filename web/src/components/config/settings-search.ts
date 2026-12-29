@@ -84,7 +84,7 @@ export const FIELD_HINTS: Readonly<Record<string, string>> = {
 export const SETTING_LINKS: SettingLink[] = [
   { panel: "general", label: "新会话默认权限", terms: "权限与执行 本地权限模式 全局默认 敏感确认 智能自动 完全放行 只读 审批 自动执行 auto mode permission permissions approval turbo full access read only ask sensitive" },
   { panel: "hooks", label: "Hooks 与门禁", terms: "hooks lifecycle PreToolUse PostToolUse PreGoalComplete WorktreeCreate claude hooks.json 钩子 门禁 自动格式化" },
-  { panel: "sandbox", label: "OS 级真沙箱与域名白名单", terms: "sandbox seatbelt bwrap bubblewrap network allowlist 沙箱 隔离 出网 白名单 代理" },
+  { panel: "sandbox", label: "OS 级真沙箱与域名白名单", terms: "sandbox seatbelt network allowlist 沙箱 隔离 出网 白名单 代理" },
   { panel: "appearance", label: "色彩主题", tab: "theme", terms: "theme palette 主题 换肤 颜色 深色 青瓷 蓝晒 黑曜棱镜 熔金锻炉 极光冰川 樱雾琉璃" },
   { panel: "appearance", label: "明暗模式", tab: "theme", terms: "dark light 深色 浅色 夜间 跟随系统" },
   { panel: "appearance", label: "界面语言", tab: "theme", terms: "language english 中文 英文 切换语言" },

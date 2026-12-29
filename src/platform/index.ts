@@ -26,7 +26,7 @@ function hostCapabilities(): Omit<PlatformCapabilities, "pi"> {
   if (hostCache && hostCache.expiresAt > now) return hostCache.value;
   const platform = process.platform;
   const value = {
-    os: platform === "darwin" || platform === "win32" || platform === "linux" ? platform : ("other" as const),
+    os: platform === "darwin" || platform === "win32" ? platform : ("other" as const),
     arch: process.arch,
     pty: getPtyCapability(),
     fileManager: getFileManagerInfo(platform),

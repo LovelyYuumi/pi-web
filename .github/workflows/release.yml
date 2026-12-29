@@ -16,7 +16,7 @@ jobs:
     uses: ./.github/workflows/real-pi.yml
 
   verify-package:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 25
     permissions:
       contents: read
@@ -45,7 +45,7 @@ jobs:
         run: ./node_modules/.bin/vitest run --exclude test/integration/real-pi-e2e.test.ts
 
       - name: Install lockfile Playwright Chromium
-        run: ./node_modules/.bin/playwright install --with-deps --no-shell chromium
+        run: ./node_modules/.bin/playwright install --no-shell chromium
 
       - name: Smoke-test workspace permissions and TPS in Chromium
         timeout-minutes: 5
@@ -84,9 +84,9 @@ jobs:
           release_dir="$RUNNER_TEMP/release"
           archive="pi-web-${{ steps.version.outputs.version }}.tgz"
           npm pack --ignore-scripts --pack-destination "$release_dir"
-          (cd "$release_dir" && sha256sum "$archive" > SHA256SUMS)
+          (cd "$release_dir" && shasum -a 256 "$archive" > SHA256SUMS)
           bash scripts/smoke-pack.sh "$release_dir/$archive"
-          (cd "$release_dir" && sha256sum --check --strict SHA256SUMS)
+          (cd "$release_dir" && shasum -a 256 -c SHA256SUMS)
 
       - name: Upload the verified release files
         id: upload

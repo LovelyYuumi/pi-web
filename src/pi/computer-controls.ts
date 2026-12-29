@@ -68,8 +68,7 @@ export function prepareDesktop(dir: string, requested?: boolean, approval?: Desk
   });
 }
 export function desktopDisplay(): ComputerControlsStatus["display"] {
-  if (process.platform !== "linux") return "native";
-  return process.env.WAYLAND_DISPLAY ? "wayland" : process.env.DISPLAY ? "x11" : "none";
+  return "native";
 }
 
 export function computerControlsStatus(override?: string): ComputerControlsStatus {

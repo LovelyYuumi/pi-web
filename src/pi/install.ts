@@ -36,8 +36,6 @@ const VERSION = MANAGED_PI_VERSION;
 export const MANAGED_PI_SHA256: Record<string, string> = {
   "darwin-arm64": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208",
   "darwin-x64": "9f80ba641a765dbc97279397f41b635e0a2888094fca70031c132852756e6bcb",
-  "linux-arm64": "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7",
-  "linux-x64": "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966",
   "windows-arm64": "db7358c9f332f7e722cc9fc5a28c399e9943cecac97562cb0a96e956890a29c1",
   "windows-x64": "e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee"
 };

@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  buildBwrapArgs,
   buildSeatbeltProfile,
   DEFAULT_SANDBOX_ALLOWED_DOMAINS,
   OsSandboxManager,
@@ -91,7 +90,7 @@ describe("M6 OS-Level Kernel Sandbox & Egress Domain Proxy", () => {
     ]);
   });
 
-  it("generates Seatbelt and Bubblewrap profiles with strict write confinement and credential read blocks", () => {
+  it("generates Seatbelt profiles with strict write confinement and credential read blocks", () => {
     const profile = buildSeatbeltProfile({
       writableDirs: ["/workspace/my-repo"],
       networkMode: "allowlist",
@@ -112,18 +111,6 @@ describe("M6 OS-Level Kernel Sandbox & Egress Domain Proxy", () => {
       agentDir: "/Users/tester/.pi/agent"
     });
     expect(openNet).not.toContain("(deny network-outbound)");
-
-    const bwrapArgs = buildBwrapArgs({
-      writableDirs: ["/tmp"],
-      cwd: "/tmp",
-      networkMode: "loopback-only",
-      command: "echo hi",
-      homeDir: "/home/tester",
-      agentDir: "/home/tester/.pi/agent"
-    });
-    expect(bwrapArgs).toContain("--ro-bind");
-    expect(bwrapArgs).toContain("--unshare-net");
-    expect(bwrapArgs.slice(-3)).toEqual(["/bin/sh", "-c", "echo hi"]);
   });
 
   it("enforces domain allowlists over real HTTP proxy and records blocked hostnames per token", async () => {

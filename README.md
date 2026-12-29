@@ -12,9 +12,9 @@ Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行�
 
 ## 安装与启动
 
-需要 **Node.js 20.11+** 和 npm，支持 macOS、Linux、Windows。当前托管和测试基线是 **Pi CLI 1.12.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
+需要 **Node.js 20.11+** 和 npm，支持 **macOS 和 Windows**。当前托管和测试基线是 **Pi CLI 1.12.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
 
-### macOS / Linux
+### macOS
 
 需要 `curl` 和 `tar`。脚本优先从 GitHub Release 安装，没有可用发行包时从源码构建。
 
@@ -96,10 +96,10 @@ piw
 - **模型与账号**：沿用现有 Pi 配置，或在工作台里设置 Provider 和自定义端点。额度面板只展示当前账号及 Provider 能提供的数据；部分来源展示的是本机用量，而不是订阅剩余额度。
 - **订阅账号与 Qoder 直连**：支持在首次引导或「设置 → 连接账号」通过官方 Pi 原生 OAuth 一键登录 **Google AI Ultra**（Pi 1.9.0+ 原生支持，免第三方扩展）、**OpenAI Codex**、Claude、GitHub Copilot 等订阅；Qoder 推荐通过「Magpie 本地网关」按需一键安装官方 Magpie（静默托盘运行）直连 API，获得真实 TPS 与完整上下文，也可在「ACP 账号登录」按需接入官方 Qoder CLI。输入框旁的盾牌可针对当前会话调整 Pi Studio 识别的 ACP 工具确认，不会修改已保存的 Provider 策略。[接入明细](PI-INTEGRATION.md#随包提供的-pi-扩展和按需接入)
 - **公开网页与浏览器操作**：满足 Node.js 22.19+ 且非离线模式下，后台服务首次启动会自动启用内置公开网页搜索与正文抓取（`pi-studio-web`，可随时在设置里关闭）。让 Agent 操作已登录的网站则是另一项能力，需要授权浏览器连接：OpenCLI 需要 Node.js 20.18.1+、Chrome 和 Browser Bridge；也可选择 Playwright · Chrome 或 Edge，按提示授权扩展。
-- **桌面 Computer Use**：依赖当前平台可用的桌面驱动、交互桌面和系统权限，审批模式统一跟随对话底部三档本地权限护栏（`完全放行` 自动执行、`敏感确认` 按范围询问、`只读` 拦截）。macOS 需要辅助功能与屏幕录制授权，Windows 需要已解锁的桌面，Linux 的支持随图形会话而异。截图可能交给所选模型并写进会话。
+- **桌面 Computer Use**：依赖当前平台可用的桌面驱动、交互桌面和系统权限，审批模式统一跟随对话底部三档本地权限护栏（`完全放行` 自动执行、`敏感确认` 按范围询问、`只读` 拦截）。macOS 需要辅助功能与屏幕录制授权，Windows 需要已解锁的桌面。截图可能交给所选模型并写进会话。
 - **图片生成**：自动模式优先使用可用的 Pi 生图模型，其次使用已登录且支持生图的本机 Codex CLI，以及本机 Magpie 网关暴露的生图模型；也可在安装 Qoder CLI（1.1.74+）后手动选择 Qoder · ImageGen。用输入框生图按钮或 `/generate-image` 指定生图，文件保存到会话工作目录的 `.pi-studio-images/`，支持正文内联画廊直出、悬浮放大/下载/工作台定位及回复底部已创建图片文件条。
 
-交互 Shell、内置 Pi TUI 和 Pi 的交互式认证需要 PTY。Pi Studio 优先使用随包声明的可选依赖，macOS 和 Linux 可回退到 `python3`；普通对话不依赖这个终端后端。
+交互 Shell、内置 Pi TUI 和 Pi 的交互式认证需要 PTY。Pi Studio 优先使用随包声明的可选依赖，macOS 可回退到 `python3`；普通对话不依赖这个终端后端。
 
 ## 本地数据与权限
 
@@ -134,7 +134,7 @@ npm run build
 npm test
 ```
 
-完整测试需要在 `PATH` 中提供 Pi CLI；没有 Pi 时，运行 `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`。构建后可用 `node scripts/test-real-pi.mjs` 校验并试跑官方基线 Pi（本地模拟 Provider），用 `node test/browser/workspace-smoke.mjs` 验证真实 Chromium/Chrome 的工作台流程。Linux 发版门禁还会运行工作台权限与 TPS 的专项浏览器回归，并隔离试装、验证同一个 `.tgz`，通过后才发布。CI 的 macOS、Linux、Windows 与 Node 20/22 矩阵并不等于所有供应商、浏览器或桌面环境的实机验收。
+完整测试需要在 `PATH` 中提供 Pi CLI；没有 Pi 时，运行 `npx vitest run --exclude test/integration/real-pi-e2e.test.ts`。构建后可用 `node scripts/test-real-pi.mjs` 校验并试跑官方基线 Pi（本地模拟 Provider），用 `node test/browser/workspace-smoke.mjs` 验证真实 Chromium/Chrome 的工作台流程。macOS 发版门禁还会运行工作台权限与 TPS 的专项浏览器回归，并隔离试装、验证同一个 `.tgz`，通过后才发布。CI 的 macOS、Windows 与 Node 20/22 矩阵并不等于所有供应商、浏览器或桌面环境的实机验收。
 
 [架构说明](ARCHITECTURE.md) · [Pi 集成与扩展清单](PI-INTEGRATION.md) · [更新日志](CHANGELOG.md) · [项目来源与发行包校验](docs/PROJECT-ORIGIN.md)
 

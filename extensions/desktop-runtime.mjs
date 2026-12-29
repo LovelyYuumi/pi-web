@@ -24,10 +24,12 @@ export function desktopEnabled(agentDir) {
   return Boolean(desktopRevision(agentDir));
 }
 export function desktopDriver() {
-  const target = process.platform === "darwin" ? "darwin-universal" : `${process.platform}-${process.arch}`;
+  if (process.platform !== "darwin" && process.platform !== "win32") {
+    throw new Error(`Unsupported desktop platform: ${process.platform}`);
+  }
+  const target = process.platform === "darwin" ? "darwin-universal" : `win32-${process.arch}`;
   const root = dirname(require.resolve(`@amaster.ai/pi-computer-use-cua-driver-${target}/package.json`));
-  const binary = join(root, "bin", process.platform === "darwin" ? "CuaDriver.app/Contents/MacOS/cua-driver"
-    : process.platform === "win32" ? "cua-driver.exe" : "cua-driver");
+  const binary = join(root, "bin", process.platform === "darwin" ? "CuaDriver.app/Contents/MacOS/cua-driver" : "cua-driver.exe");
   accessSync(binary, process.platform === "win32" ? constants.F_OK : constants.X_OK);
   const revealTarget = process.platform === "darwin" ? join(root, "bin", "CuaDriver.app") : binary;
   return { binary, revealTarget, manifest: join(root, "bin", "tools.json") };
@@ -38,10 +40,9 @@ export async function connectDesktopDriver(nodeBin, signal) {
   const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   const client = new Client({ name: "Pi Studio", version: "1" });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    /^(HOME|USER|USERNAME|PATH|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|SYSTEMROOT|USERPROFILE|PROGRAMFILES.*|DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|DBUS_SESSION_BUS_ADDRESS|AT_SPI_BUS_ADDRESS|XDG_.*|LANG|LC_.*)$/i.test(key)));
+    /^(HOME|USER|USERNAME|PATH|TMPDIR|TMP|TEMP|LOCALAPPDATA|APPDATA|SYSTEMROOT|USERPROFILE|PROGRAMFILES.*|LANG|LC_.*)$/i.test(key)));
   env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "0";
   env.DO_NOT_TRACK = "1";
-  if (process.platform === "linux" && env.WAYLAND_DISPLAY) env.CUA_DRIVER_RS_ENABLE_WAYLAND = "1";
   const { binary } = desktopDriver();
   const mac = process.platform === "darwin";
   const transport = new StdioClientTransport({

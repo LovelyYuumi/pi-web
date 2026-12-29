@@ -132,8 +132,6 @@
   },
   "optionalDependencies": {
     "@amaster.ai/pi-computer-use-cua-driver-darwin-universal": "0.1.5",
-    "@amaster.ai/pi-computer-use-cua-driver-linux-arm64": "0.1.5",
-    "@amaster.ai/pi-computer-use-cua-driver-linux-x64": "0.1.5",
     "@amaster.ai/pi-computer-use-cua-driver-win32-arm64": "0.1.5",
     "@amaster.ai/pi-computer-use-cua-driver-win32-x64": "0.1.5",
     "@jackwener/opencli": "2.0.3",

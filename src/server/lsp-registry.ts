@@ -65,7 +65,7 @@ const BUILTIN_LANGUAGE_SPECS: readonly BuiltinLanguageSpec[] = [
     languageId: "cpp",
     label: "C / C++",
     extensions: [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx"],
-    installHint: "安装 `clangd`（macOS: `brew install llvm`，Linux: `apt install clangd`）",
+    installHint: "安装 `clangd`（macOS: `brew install llvm`，Windows: `winget install LLVM.LLVM`）",
     candidates: [{ command: "clangd", args: [] }]
   },
   {

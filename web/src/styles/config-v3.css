@@ -422,23 +422,70 @@ fieldset.cfg-tristate {
 }
 
 /* ---------- Context Files Split & Loading Order Spine ---------- */
+/* Desktop context-files panel fills remaining viewport height so outer page never scrolls
+   the file chain or editor toolbar out of sight. */
+.config-workspace .cfg-main-col[data-panel="context"] > .cfg-scroll-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-4) var(--space-8) var(--space-5);
+}
+
+.config-workspace .cfg-main-col[data-panel="context"] > .cfg-scroll-body > .cfg-panel-inner {
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 0;
+}
+
+.config-workspace .cfg-main-col[data-panel="context"] .cfg-section {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--space-2) 0;
+  border-block-end: 0;
+}
+
+.config-workspace .cfg-main-col[data-panel="context"] .cfg-section-header {
+  flex-shrink: 0;
+}
+
+.config-workspace .cfg-main-col[data-panel="context"] .cfg-section-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.config-workspace .cfg-main-col[data-panel="context"] .cfg-section-body > .cfg-banner {
+  flex-shrink: 0;
+}
+
 .cfg-chain-split {
   display: grid;
   grid-template-columns: 17.5rem minmax(0, 1fr);
-  min-height: 34rem;
-  border: 1px solid var(--line);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 0;
+  min-height: 0;
+  border: 1px solid var(--line-strong, var(--line));
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--canvas);
 }
 
 .cfg-chain {
-  padding: var(--space-2);
-  border-right: 1px solid var(--line);
-  background: var(--rail);
+  padding: var(--space-2-5);
+  border-right: 1px solid var(--line-strong, var(--line));
+  background: color-mix(in srgb, var(--rail) 90%, var(--canvas));
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .cfg-chain-item {
@@ -447,6 +494,7 @@ fieldset.cfg-tristate {
   grid-template-columns: 1.25rem minmax(0, 1fr) auto;
   gap: var(--space-2);
   align-items: start;
+  flex-shrink: 0;
   width: 100%;
   padding: var(--space-2) var(--space-2-5) var(--space-2) var(--space-2);
   border: 0;
@@ -538,9 +586,11 @@ fieldset.cfg-tristate {
 /* ---------- Quiet Markdown Resource Editor ---------- */
 .cfg-editor-pane {
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
+  min-height: 0;
   height: 100%;
+  overflow: hidden;
   background: var(--canvas);
 }
 
@@ -551,6 +601,7 @@ fieldset.cfg-tristate {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--line);
+  background: var(--canvas);
 }
 
 .cfg-editor-head-main {
@@ -576,16 +627,19 @@ fieldset.cfg-tristate {
 .cfg-editor-body {
   display: flex;
   flex-direction: column;
-  min-height: 22rem;
-  overflow: auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--space-3) var(--space-4);
+  background: color-mix(in srgb, var(--rail) 55%, var(--canvas));
 }
 
 .cfg-editor-textarea {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   width: 100%;
-  min-height: 24rem;
-  border: 0;
-  border-radius: 0;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--canvas);
   color: var(--ink);
   padding: var(--space-4) var(--space-5);
@@ -594,15 +648,37 @@ fieldset.cfg-tristate {
   line-height: 1.75;
   resize: none;
   box-shadow: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  transition: border-color var(--dur-micro) var(--ease-standard), box-shadow var(--dur-micro) var(--ease-standard);
 }
 .cfg-editor-textarea:focus {
   outline: none;
-  box-shadow: none;
+  border-color: var(--focus-border, var(--accent));
+  box-shadow: 0 0 0 2px var(--focus-halo, color-mix(in srgb, var(--accent) 18%, transparent));
+}
+
+.cfg-editor-body .cfg-md-preview {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .cfg-editor-foot {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2-5);
   padding: var(--space-2) var(--space-4);
   border-top: 1px solid var(--line);
@@ -658,12 +734,35 @@ fieldset.cfg-tristate {
     grid-template-columns: 1fr;
     gap: var(--space-2);
   }
+  .config-workspace .cfg-main-col[data-panel="context"] > .cfg-scroll-body {
+    display: block;
+    overflow-y: auto;
+    padding: var(--space-3) var(--space-4) var(--space-12);
+  }
+  .config-workspace .cfg-main-col[data-panel="context"] > .cfg-scroll-body > .cfg-panel-inner,
+  .config-workspace .cfg-main-col[data-panel="context"] .cfg-section,
+  .config-workspace .cfg-main-col[data-panel="context"] .cfg-section-body {
+    height: auto;
+    flex: 0 0 auto;
+  }
   .cfg-chain-split {
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    height: auto;
+    min-height: 0;
+    flex: 0 0 auto;
   }
   .cfg-chain {
     border-right: 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--line-strong, var(--line));
+    height: auto;
+    max-height: 11.5rem;
+  }
+  .cfg-editor-pane {
+    height: clamp(24rem, 58dvh, 38rem);
+  }
+  .cfg-editor-body {
+    padding: var(--space-2-5) var(--space-3);
   }
   .cfg-header {
     padding: var(--space-5) var(--space-4) var(--space-2);

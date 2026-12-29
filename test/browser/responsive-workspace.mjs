@@ -829,6 +829,64 @@ try {
     await page.locator(".settings-tabs button").nth(1).click();
     assert.equal(await size.inputValue(),"21");
   }, {dark:true});
+  await scenario("context-files-split-scroll", async (page, _editor, agent) => {
+    const longDoc = Array.from({length: 120}, (_, i) => `## Section ${i + 1}\n\nLine ${i + 1} rule content for isolated viewport scrolling verification.`).join("\n\n");
+    await writeFile(join(agent, "AGENTS.md"), longDoc);
+    await resize(page, [1280, 800]);
+    await page.goto(new URL("/settings/context", page.url()).href);
+    const chain = page.locator(".cfg-chain");
+    const textarea = page.locator(".cfg-editor-textarea");
+    await chain.waitFor();
+    await textarea.waitFor();
+
+    // Desktop context panel must bound height to viewport so outer page does not scroll.
+    const outerOverflow = await page.locator(".cfg-scroll-body").evaluate(el => el.scrollHeight - el.clientHeight);
+    assert.ok(outerOverflow <= 2, `Expected outer .cfg-scroll-body not to scroll, overflow=${outerOverflow}px`);
+
+    const headTopBefore = await page.locator(".cfg-editor-head").evaluate(el => el.getBoundingClientRect().top);
+    const chainTopBefore = await chain.evaluate(el => el.getBoundingClientRect().top);
+    const editScroll = await textarea.evaluate(el => {
+      const scrollable = el.scrollHeight > el.clientHeight + 40;
+      el.scrollTop = 300;
+      return { scrollable, top: el.scrollTop };
+    });
+    assert.ok(editScroll.scrollable && editScroll.top > 100, "Edit textarea should scroll internally");
+    assert.equal(await page.locator(".cfg-editor-head").evaluate(el => el.getBoundingClientRect().top), headTopBefore);
+    assert.equal(await chain.evaluate(el => el.getBoundingClientRect().top), chainTopBefore);
+
+    // Preview mode must also scroll strictly inside .cfg-md-preview with header and file chain pinned.
+    await page.getByRole("button", { name: "预览", exact: true }).click();
+    const preview = page.locator(".cfg-editor-body .cfg-md-preview");
+    await preview.waitFor();
+    const outerOverflowPreview = await page.locator(".cfg-scroll-body").evaluate(el => el.scrollHeight - el.clientHeight);
+    assert.ok(outerOverflowPreview <= 2, `Expected no outer scroll in preview, overflow=${outerOverflowPreview}px`);
+    const previewScroll = await preview.evaluate(el => {
+      const scrollable = el.scrollHeight > el.clientHeight + 40;
+      el.scrollTop = 320;
+      return { scrollable, top: el.scrollTop };
+    });
+    assert.ok(previewScroll.scrollable && previewScroll.top > 100, "Preview viewport should scroll internally");
+    assert.equal(await page.locator(".cfg-editor-head").evaluate(el => el.getBoundingClientRect().top), headTopBefore);
+    assert.equal(await chain.evaluate(el => el.getBoundingClientRect().top), chainTopBefore);
+
+    // Unsaved draft protection when switching files in the left chain.
+    await page.getByRole("button", { name: "编辑", exact: true }).click();
+    await textarea.fill("unsaved draft change");
+    const items = page.locator(".cfg-chain-item");
+    assert.ok((await items.count()) >= 2, "Expected multiple entries in context file chain");
+    await items.nth(1).click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "留在当前文件" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await textarea.inputValue(), "unsaved draft change");
+    await items.nth(1).click();
+    await dialog.waitFor();
+    await dialog.getByRole("button", { name: "放弃更改并切换" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.locator('.cfg-chain-item[aria-selected="true"]').first().waitFor();
+    assert.equal(await items.nth(1).getAttribute("aria-selected"), "true");
+  }, { dark: true });
   await scenario("settings",async page => {
     const origin = new URL(page.url()).origin;
     const panels = ["general","appearance","agents","models","providers","usage","core","mcp","context","custom",

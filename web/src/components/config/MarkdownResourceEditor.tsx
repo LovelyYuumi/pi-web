@@ -139,6 +139,9 @@ export function MarkdownResourceEditor({
 
       <div class="cfg-editor-foot">
         <span class="num">{uiText("Markdown · {0} 行", lineCount)}</span>
+        {!readOnly && onSave ? (
+          <span class="faint">{uiText("⌘S / Ctrl+S 保存")}</span>
+        ) : null}
       </div>
     </div>
   );

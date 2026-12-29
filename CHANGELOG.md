@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- **「项目说明与规则」双栏布局与滚动隔离优化**。桌面端自动铺满设置页剩余视口高度并锁定外层页面滚动；左侧文件链与右侧编辑/预览区强化视觉分割并各自独立内部滚动，编辑区顶栏与状态栏始终固定不随内容滚动；窄屏自动切换上下独立滚动布局；存在未保存修改时切换文件前弹窗确认防止误丢草稿。
 - **修复手动压缩上下文 60 秒 RPC 超时及后续状态脑裂卡死问题**。手动压缩与自动预检压缩统一共用 10 分钟（`COMPACTION_TIMEOUT_MS`）超时上限并同步延长 `/api/sessions/:key/compact` HTTP 响应超时；新增并发防重入守卫；若手动压缩真实超时，服务端主动向 Pi 发送 `abort` 干净中止挂起摘要并通过 `get_state` 核对权威 `isCompacting` 状态，彻底消除超时后仍被后台压缩阻塞发消息的脑裂问题；输入区压缩期间同步提供「取消压缩」停止按钮，支持随时主动中止并立即继续对话。
 - **原生单实例单窗口桌面应用（macOS & Windows）**。新增基于 Tauri 2 的独立桌面端工程（`desktop/`，不增加 `pi-web` npm 包体积），内嵌完整本地服务与单架构 Node.js 运行时，双击安装即可运行且免预装 Node.js 与 `piw`；与终端 `piw` 及浏览器标签无缝共享 `~/.pi/studio` 守护进程、原生会话与回环鉴权机制。macOS 提供 Overlay 融合标题栏、原生菜单栏与模板托盘图标，Windows 提供原生窗口装饰与托盘图标；关闭窗口后台保活、`⌘Q` 按服务归属与活跃任务/浏览器连接智能决策停服；终端新增 `piw --app` 聚焦单实例桌面端并切换当前项目。
 - **桌面端一键安装脚本、签名自更新与统一双平台发版流水线**。新增 `install-desktop.sh`（macOS 自动校验 `SHA256SUMS` 并清理 `com.apple.quarantine` 放行 Gatekeeper）与 `install-desktop.ps1`（Windows 自动校验并 `Unblock-File` 启动 NSIS 安装器）；内置 Tauri 2 minisign 签名自更新（自动发布 `latest.json` 与签名更新包）；发版流水线同步产出 `.tgz`、macOS Apple Silicon / Intel `.dmg` 与 Windows x64 `-setup.exe`。

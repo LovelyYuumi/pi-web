@@ -3,6 +3,7 @@ import type { ContextFileContent, ContextFileEntry } from "@shared/types";
 import { fetchContextFileContent, fetchContextFiles, saveContextFileContent } from "../../lib/config-api";
 import { uiText } from "../../lib/i18n";
 import { FolderTreeIcon, LockIcon, RefreshIcon } from "../Icons";
+import { Dialog } from "../ui";
 import { MarkdownResourceEditor } from "./MarkdownResourceEditor";
 import { ConfigBlock } from "./SettingControls";
 import type { ActiveProjectSummary, NotifyFn } from "./types";
@@ -29,11 +30,29 @@ export function ContextFilesPanel({
 }: ContextFilesPanelProps) {
   const [files, setFiles] = useState<ContextFileEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string>("");
+  const [pendingSwitchId, setPendingSwitchId] = useState<string | null>(null);
   const [opened, setOpened] = useState<ContextFileContent | null>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+
+  const requestSelectFile = useCallback((nextId: string) => {
+    if (!nextId || nextId === selectedId) return;
+    if (editorDirty) {
+      setPendingSwitchId(nextId);
+      return;
+    }
+    setSelectedId(nextId);
+  }, [editorDirty, selectedId]);
+
+  const confirmDiscardAndSwitch = useCallback(() => {
+    if (!pendingSwitchId) return;
+    const targetId = pendingSwitchId;
+    setPendingSwitchId(null);
+    setEditorDirty(false);
+    setSelectedId(targetId);
+  }, [pendingSwitchId]);
 
   const loadList = useCallback(async () => {
     setLoading(true);
@@ -136,9 +155,11 @@ export function ContextFilesPanel({
                       : (idx - 1 + files.length) % files.length;
               const nextId = files[nextIdx]?.id;
               if (nextId) {
-                setSelectedId(nextId);
-                const opts = e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]');
-                opts[nextIdx]?.focus({ preventScroll: true });
+                requestSelectFile(nextId);
+                if (!editorDirty) {
+                  const opts = e.currentTarget.querySelectorAll<HTMLElement>('[role="option"]');
+                  opts[nextIdx]?.focus({ preventScroll: true });
+                }
               }
             }}
           >
@@ -165,7 +186,7 @@ export function ContextFilesPanel({
                     tabIndex={isSelected ? 0 : -1}
                     aria-selected={isSelected}
                     class={`cfg-chain-item ${isSelected ? "is-selected" : ""} ${!f.exists ? "is-off" : ""}`}
-                    onClick={() => setSelectedId(f.id)}
+                    onClick={() => requestSelectFile(f.id)}
                   >
                     <span class="cfg-chain-node" aria-hidden="true">
                       <span class={`ui-dot ${dotClass}`} />
@@ -235,6 +256,30 @@ export function ContextFilesPanel({
           )}
         </div>
       </ConfigBlock>
+
+      <Dialog
+        open={pendingSwitchId !== null}
+        onClose={() => setPendingSwitchId(null)}
+        size="s"
+        title={uiText("有未保存的更改")}
+        footer={
+          <>
+            <button type="button" class="btn-secondary" onClick={() => setPendingSwitchId(null)}>
+              {uiText("留在当前文件")}
+            </button>
+            <button type="button" class="btn-danger" onClick={confirmDiscardAndSwitch}>
+              {uiText("放弃更改并切换")}
+            </button>
+          </>
+        }
+      >
+        <p class="cfg-field-hint" style={{ margin: 0, lineHeight: 1.6 }}>
+          {uiText(
+            "当前文件「{0}」有未保存的修改。切换文件会丢弃未保存的草稿，是否继续？",
+            opened?.entry.name || ""
+          )}
+        </p>
+      </Dialog>
     </div>
   );
 }

@@ -5037,5 +5037,21 @@ export const english: Readonly<Record<string, string>> = {
   "将元素选择器、样式与源码位置追加到主输入框草稿（支持连续点选多个元素）": "Append selector, styles, and file:line to composer draft (supports picking multiple elements)",
   "填入主输入框": "Add to Composer",
   "立即将选中元素上下文与修改要求发给 Agent 执行 (⌘/Ctrl+Enter)": "Send picked element context and instructions immediately to Agent (⌘/Ctrl+Enter)",
-  "立即让 Agent 修改": "Ask Agent Now"
+  "立即让 Agent 修改": "Ask Agent Now",
+  "实时任务步骤清单": "Live Task Steps Checklist",
+  "任务步骤": "Steps",
+  "任务步骤清单": "Task Steps",
+  "全部步骤已完成": "All steps completed",
+  "{0} · 全部步骤已完成": "{0} · All steps completed",
+  "{0} 等 {1} 项进行中": "{0} ({1} in progress)",
+  "阻塞：{0}": "Blocked: {0}",
+  "关闭已完成清单": "Dismiss completed checklist",
+  "关闭清单": "Dismiss checklist",
+  "阻塞": "Blocked",
+  "更新步骤": "Update steps",
+  "同步步骤清单": "Sync step checklist",
+  "已清空步骤清单": "Cleared step checklist",
+  "已完成 {0}/{1}": "Completed {0}/{1}",
+  "{0}/{1} · {2}": "{0}/{1} · {2}",
+  "步骤进度 {0}/{1}": "Steps {0}/{1}"
 };

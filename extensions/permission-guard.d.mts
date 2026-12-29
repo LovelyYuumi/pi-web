@@ -28,6 +28,7 @@ export declare const READ_ONLY_CORE_TOOLS: readonly ["read", "grep", "find", "ls
 export declare const READ_ONLY_META_TOOLS: readonly [
   "ask_question",
   "plan_ready",
+  "update_steps",
   "run_subagent",
   "run_subagents",
   "memory_list",

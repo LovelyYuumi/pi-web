@@ -45,6 +45,7 @@ const visibilityListeners = new Set<(hidden: boolean) => void>();
 let pendingNavigateProjectId: string | null = null;
 let desktopWindowHidden = false;
 let bridgeInitialized = false;
+let lastAppliedDesktopPalette: string | null = null;
 
 export function isDesktopWindowHidden(): boolean {
   return desktopWindowHidden;
@@ -115,6 +116,22 @@ export async function sendDesktopNotification(title: string, body?: string): Pro
   } catch {
     return false;
   }
+}
+
+/**
+ * Syncs the live Desktop App icon (macOS Dock / Windows taskbar & tray) to the active theme palette.
+ * Memoized by palette id and cleanly degrades to a no-op outside the Tauri shell.
+ */
+export function syncDesktopThemeIcon(palette: string): void {
+  if (!isDesktopApp()) return;
+  if (lastAppliedDesktopPalette === palette) return;
+  lastAppliedDesktopPalette = palette;
+  void tauriInvoke("desktop_set_theme_icon", { palette }).catch(() => {
+    // Allow retry if IPC failed transiently during early boot.
+    if (lastAppliedDesktopPalette === palette) {
+      lastAppliedDesktopPalette = null;
+    }
+  });
 }
 
 export async function checkDesktopUpdate(): Promise<DesktopUpdateCheckResult | null> {
@@ -217,7 +234,7 @@ export function initDesktopBridge(): void {
   if (platform === "macos") {
     const DRAG_ZONE_SELECTOR = ".brand-row, .header-bar, .wb-tab-bar, .cfg-nav-top, .cfg-header";
     const INTERACTIVE_RE =
-      "button, a, input, select, textarea, [role='button'], [role='tab'], [contenteditable='true'], .header-right, .cfg-scope-bar";
+      "button, a, input, select, textarea, [role='button'], [role='tab'], [contenteditable='true'], [contenteditable='plaintext-only'], .header-right, .cfg-scope-bar";
     const DRAG_THRESHOLD_PX = 4;
 
     const isTitlebarDragTarget = (target: EventTarget | null): boolean => {

@@ -174,6 +174,7 @@ interface ComposerProps {
   onPreviewImages?: (items: LightboxImageItem[], startIndex: number) => void;
   planBanner?: ComponentChildren;
   goalBanner?: ComponentChildren;
+  todoBanner?: ComponentChildren;
   sessionUserPrompts?: readonly string[];
   emptyCentered?: boolean;
   showPrismHud?: boolean;
@@ -368,6 +369,7 @@ function SessionComposer({
   onPreviewImages,
   planBanner,
   goalBanner,
+  todoBanner,
   scopePicker,
   sessionUserPrompts = [],
   emptyCentered = false,
@@ -1290,6 +1292,7 @@ function SessionComposer({
 
         {planBanner}
         {goalBanner}
+        {todoBanner}
         {isCompacting && (
           <div class="composer-hint-banner" role="status">
             {uiText("正在压缩上下文，可继续编辑草稿。请勿重复发送。")}
@@ -1402,10 +1405,17 @@ function SessionComposer({
           onMouseDown={(event) => {
             const editor = editorRef.current;
             if (disabled || !editor?.isContentEditable || event.button !== 0 || event.defaultPrevented) return;
-            // Only the bare layout surfaces delegate focus. Text selection and controls own their clicks.
+            // Only bare non-interactive chrome surfaces delegate focus. Editor text and controls own their clicks.
             const target = event.target;
-            if (target !== event.currentTarget && !(target instanceof HTMLElement &&
-              target.matches(".composer-toolbar, .composer-left-tools, .composer-actions"))) return;
+            if (target instanceof Node && editor.contains(target)) return;
+            if (
+              target instanceof Element &&
+              target.closest(
+                "button, a, input, select, textarea, [role='button'], [role='slider'], [tabindex]:not([tabindex='-1']), .composer-inline-tag, .composer-attachments, .composer-text-attachments, .composer-file-feedback, .prism-composer-hud"
+              )
+            ) {
+              return;
+            }
             event.preventDefault();
             const end = editorText.length;
             selectPromptEditor(editor, { start: end, end });
@@ -1532,8 +1542,8 @@ function SessionComposer({
             aria-activedescendant={filteredCommands[selectedCmdIdx] ? `${commandsId}-${selectedCmdIdx}` : undefined}
             data-placeholder={!draft.body && !composition.current ? placeholder : undefined}
             onClick={event => {
-              if (event.target !== event.currentTarget || event.button !== 0 || event.defaultPrevented ||
-                  !event.currentTarget.isContentEditable || composition.current) return;
+              if (event.target !== event.currentTarget || event.button !== 0 || event.detail > 1 ||
+                  event.defaultPrevented || !event.currentTarget.isContentEditable || composition.current) return;
               recoverPromptCaret(event.currentTarget, event.clientX, event.clientY);
             }}
             onCompositionStart={() => {

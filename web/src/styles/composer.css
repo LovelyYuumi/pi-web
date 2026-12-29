@@ -12,26 +12,26 @@
 }
 
 .composer-inner .composer-box {
-  gap: 8px;
-  padding: 10px 14px 9px;
+  gap: 0;
+  padding: 0;
   border-radius: 16px;
 }
 
 .composer-dock.is-centered .composer-inner .composer-box {
-  gap: 9px;
-  padding: 12px 15px 10px;
+  gap: 0;
+  padding: 0;
   border-radius: 18px;
 }
 
 .composer-editor {
   inline-size: 100%;
-  min-block-size: 34px;
+  min-block-size: 52px;
   /* Leave the answer readable when the window is short or the keyboard is open. */
-  max-block-size: clamp(44px, calc(30dvh - 64px), 180px);
+  max-block-size: clamp(56px, calc(30dvh - 48px), 200px);
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  padding: 2px 4px;
+  padding: 12px 18px 10px;
   font-size: 0.9rem;
   line-height: 1.55;
   outline: none;
@@ -39,8 +39,39 @@
 }
 
 .composer-dock.is-centered .composer-editor {
-  min-block-size: 42px;
+  min-block-size: 62px;
+  padding: 14px 19px 12px;
   font-size: 0.9375rem;
+}
+
+.composer-inner .composer-toolbar {
+  padding: 0 14px 9px;
+}
+
+.composer-dock.is-centered .composer-inner .composer-toolbar {
+  padding: 0 15px 10px;
+}
+
+.composer-inner .composer-attachments {
+  padding: 10px 14px 0;
+}
+
+.composer-dock.is-centered .composer-inner .composer-attachments {
+  padding: 12px 15px 0;
+}
+
+.composer-inner .composer-file-feedback {
+  margin: 10px 14px 0;
+}
+
+.composer-dock.is-centered .composer-inner .composer-file-feedback {
+  margin: 12px 15px 0;
+}
+
+.composer-inner .composer-attachments + .composer-editor,
+.composer-inner .composer-text-attachments + .composer-editor,
+.composer-inner .composer-file-feedback + .composer-editor {
+  padding-top: 8px;
 }
 
 .main-pane.is-onboarding .composer-dock {
@@ -57,15 +88,20 @@
 }
 
 .main-pane.is-onboarding .composer-inner .composer-box {
-  gap: 6px;
-  padding: 9px 13px 8px;
+  gap: 0;
+  padding: 0;
   border-radius: 15px;
 }
 
 .main-pane.is-onboarding .composer-editor {
-  min-block-size: 26px;
+  min-block-size: 42px;
+  padding: 10px 17px 8px;
   font-size: 0.875rem;
   line-height: 1.5;
+}
+
+.main-pane.is-onboarding .composer-inner .composer-toolbar {
+  padding: 0 13px 8px;
 }
 
 .main-pane.is-onboarding .composer-keyboard-hint {
@@ -376,9 +412,18 @@
 @media (max-height: 540px) {
   .composer-inner .composer-box,
   .composer-dock.is-centered .composer-inner .composer-box {
-    gap: 5px;
-    padding: 6px 10px;
+    gap: 0;
+    padding: 0;
     border-radius: 13px;
+  }
+  .composer-editor,
+  .composer-dock.is-centered .composer-editor {
+    min-block-size: 36px;
+    padding: 8px 14px 6px;
+  }
+  .composer-inner .composer-toolbar,
+  .composer-dock.is-centered .composer-inner .composer-toolbar {
+    padding: 0 10px 6px;
   }
   .composer-dock .composer-keyboard-hint { display: none; }
   .composer-editor:empty::before { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }

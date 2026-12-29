@@ -7,6 +7,7 @@ commands.allow = [
   "desktop_notify",
   "desktop_start_dragging",
   "desktop_toggle_maximize",
+  "desktop_set_theme_icon",
   "desktop_retry_boot",
   "desktop_open_state_dir",
   "desktop_check_update",

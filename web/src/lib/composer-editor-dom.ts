@@ -1,20 +1,103 @@
 import { editorPromptText, type ComposerPrompt, type ComposerTag, type PromptRange } from "./commands";
 
-// A click can still arrive when pointerdown/mousedown didn't place a native caret.
+type CaretPoint = { offsetNode: Node; offset: number };
+
+function resolveCaretPoint(doc: Document, x: number, y: number): CaretPoint | null {
+  const nativePoint = doc.caretPositionFromPoint?.(x, y);
+  if (nativePoint) {
+    return { offsetNode: nativePoint.offsetNode, offset: nativePoint.offset };
+  }
+  const webkitRange = (
+    doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null }
+  ).caretRangeFromPoint?.(x, y);
+  if (webkitRange) {
+    return { offsetNode: webkitRange.startContainer, offset: webkitRange.startOffset };
+  }
+  return null;
+}
+
+function getEditorLineRects(editor: HTMLElement): DOMRect[] {
+  if (!editor.childNodes.length) return [];
+  const doc = editor.ownerDocument;
+  const range = doc.createRange();
+  range.selectNodeContents(editor);
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+  if (!rects.length) return [];
+  // Merge inline fragments belonging to the same visual line into one horizontal span.
+  const lines: DOMRect[] = [];
+  for (const r of rects) {
+    const prev = lines[lines.length - 1];
+    if (prev && Math.abs(r.top - prev.top) <= Math.max(4, Math.min(r.height, prev.height) * 0.45)) {
+      const left = Math.min(prev.left, r.left);
+      const top = Math.min(prev.top, r.top);
+      const right = Math.max(prev.right, r.right);
+      const bottom = Math.max(prev.bottom, r.bottom);
+      lines[lines.length - 1] = new DOMRect(left, top, right - left, bottom - top);
+    } else {
+      lines.push(new DOMRect(r.left, r.top, r.width, r.height));
+    }
+  }
+  return lines;
+}
+
+function collapseToPoint(editor: HTMLElement, selection: Selection, x: number, y: number): boolean {
+  const point = resolveCaretPoint(editor.ownerDocument, x, y);
+  if (point && editor.contains(point.offsetNode) &&
+      (point.offsetNode === editor || point.offsetNode.parentElement?.isContentEditable)) {
+    selection.collapse(point.offsetNode, point.offset);
+    return true;
+  }
+  return false;
+}
+
+// A click can still arrive when pointerdown/mousedown didn't place a native caret,
+// or when clicking inside the editor's outer padding just above/below a character.
 // Leave working selections (including drag and double-click) to the browser.
 export function recoverPromptCaret(editor: HTMLElement, x: number, y: number) {
   const doc = editor.ownerDocument;
   const selection = doc.getSelection();
-  if (!selection || (doc.activeElement === editor && editor.contains(selection.anchorNode) &&
-      editor.contains(selection.focusNode))) return;
+  if (!selection) return;
 
-  const point = doc.caretPositionFromPoint?.(x, y);
+  const hasInsideSelection =
+    doc.activeElement === editor &&
+    editor.contains(selection.anchorNode) &&
+    editor.contains(selection.focusNode);
+
+  if (hasInsideSelection) {
+    // Never disturb range selections created by dragging or double/triple click.
+    if (!selection.isCollapsed) return;
+    const lines = getEditorLineRects(editor);
+    if (!lines.length) return;
+    const first = lines[0]!;
+    const last = lines[lines.length - 1]!;
+    // Clicking in the top padding directly above line 1, or in the slight descender margin
+    // directly beneath characters on the last line, snaps the caret to the character at x
+    // instead of jumping to index 0 or the very end.
+    if (y < first.top && x >= first.left - 4 && x <= first.right + 4) {
+      collapseToPoint(editor, selection, Math.max(first.left + 1, Math.min(x, first.right - 1)), (first.top + first.bottom) / 2);
+    } else if (y > last.bottom && y <= last.bottom + 12 && x >= last.left - 4 && x <= last.right + 4) {
+      collapseToPoint(editor, selection, Math.max(last.left + 1, Math.min(x, last.right - 1)), (last.top + last.bottom) / 2);
+    }
+    return;
+  }
+
   editor.focus({ preventScroll: true });
   if (doc.activeElement !== editor) return;
-  if (point && editor.contains(point.offsetNode) &&
-      (point.offsetNode === editor || point.offsetNode.parentElement?.isContentEditable)) {
-    selection.collapse(point.offsetNode, point.offset);
-  } else {
+  const lines = getEditorLineRects(editor);
+  let targetX = x;
+  let targetY = y;
+  if (lines.length) {
+    const first = lines[0]!;
+    const last = lines[lines.length - 1]!;
+    if (y < first.top && x >= first.left - 4 && x <= first.right + 4) {
+      targetX = Math.max(first.left + 1, Math.min(x, first.right - 1));
+      targetY = (first.top + first.bottom) / 2;
+    } else if (y > last.bottom && y <= last.bottom + 12 && x >= last.left - 4 && x <= last.right + 4) {
+      targetX = Math.max(last.left + 1, Math.min(x, last.right - 1));
+      targetY = (last.top + last.bottom) / 2;
+    }
+  }
+  if (!collapseToPoint(editor, selection, targetX, targetY)) {
     selection.collapse(editor, editor.childNodes.length);
   }
 }

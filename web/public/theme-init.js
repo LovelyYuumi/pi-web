@@ -34,31 +34,40 @@
     }
 
     var iconPalettes = {
-      jade: ["#158074", "#0A4640", "#CCFBF1", "#4CC3B4", "#0D5B52", "#FFFFFF", "#6EE7D8", "#FFFFFF", "0.3"],
-      blueprint: ["#2B5FB8", "#122B5B", "#DBEAFE", "#7FB0FF", "#1D4488", "#FFFFFF", "#93C5FD", "#FFFFFF", "0.3"],
-      prism: ["#1E1442", "#090A18", "#F0ABFC", "#8B5CF6", "#38BDF8", "#FEF9C3", "#7DD3FC", "#C4B5FD", "0.62"],
-      forge: ["#3A2208", "#110A04", "#FEF3C7", "#F5B942", "#EA580C", "#FFFBEB", "#FDBA74", "#FDE68A", "0.6"],
-      aurora: ["#0B3538", "#050E14", "#CCFBF1", "#34D399", "#0284C7", "#ECFEFF", "#67E8F9", "#6EE7B7", "0.58"],
-      sakura: ["#F9D6E5", "#D94682", "#FFF5F9", "#F472B6", "#BE185D", "#FFFFFF", "#FBCFE8", "#FFFFFF", "0.68"]
+      jade: ["#142221", "#060B0B", "#E6FFFA", "#4FD1C5", "#16867A", "#FFFFFF", "#5EEAD4", "#99F6E4", "0.46"],
+      blueprint: ["#111C33", "#060A14", "#EFF6FF", "#7FB0FF", "#2563EB", "#FFFFFF", "#93C5FD", "#BFDBFE", "0.48"],
+      prism: ["#18112E", "#070611", "#F5D0FE", "#A78BFA", "#6D28D9", "#FEF9C3", "#7DD3FC", "#C4B5FD", "0.56"],
+      forge: ["#221407", "#0A0603", "#FEF3C7", "#F5B942", "#B45309", "#FFFBEB", "#FDBA74", "#FDE68A", "0.54"],
+      aurora: ["#0A2126", "#040B0E", "#CCFBF1", "#34D399", "#0D9488", "#ECFEFF", "#38BDF8", "#6EE7B7", "0.52"],
+      sakura: ["#2B1220", "#12060D", "#FFF5F9", "#F472B6", "#EC4899", "#FFFFFF", "#F9A8D4", "#FBCFE8", "0.56"]
     };
     var ic = iconPalettes[palette] || iconPalettes.jade;
     var fav = document.querySelector('link[rel="icon"]');
     if (fav && palette !== "jade") {
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">'
-        + '<defs><linearGradient id="bg" x1="3" y1="2" x2="29" y2="30" gradientUnits="userSpaceOnUse">'
+        + '<defs><linearGradient id="bg" x1="4" y1="0" x2="28" y2="32" gradientUnits="userSpaceOnUse">'
         + '<stop offset="0%" stop-color="' + ic[0] + '"/><stop offset="100%" stop-color="' + ic[1] + '"/>'
-        + '</linearGradient><linearGradient id="rim" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">'
+        + '</linearGradient><radialGradient id="aura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(23.5 9.5) rotate(135) scale(22)">'
+        + '<stop offset="0%" stop-color="' + ic[6] + '" stop-opacity="0.34"/>'
+        + '<stop offset="55%" stop-color="' + ic[4] + '" stop-opacity="0.14"/>'
+        + '<stop offset="100%" stop-color="' + ic[1] + '" stop-opacity="0"/></radialGradient>'
+        + '<linearGradient id="rim" x1="2" y1="1" x2="30" y2="31" gradientUnits="userSpaceOnUse">'
         + '<stop offset="0%" stop-color="' + ic[7] + '" stop-opacity="' + ic[8] + '"/>'
-        + '<stop offset="100%" stop-color="' + ic[7] + '" stop-opacity="0.06"/></linearGradient></defs>'
-        + '<rect x="1" y="1" width="30" height="30" rx="8.5" fill="url(#bg)"/>'
-        + '<rect x="1.5" y="1.5" width="29" height="29" rx="8" stroke="url(#rim)" stroke-width="1"/>'
-        + '<polygon points="16,5 6.2,16 16,16" fill="' + ic[2] + '" fill-opacity="0.96"/>'
-        + '<polygon points="16,5 25.8,16 16,16" fill="' + ic[3] + '" fill-opacity="0.92"/>'
-        + '<polygon points="6.2,16 16,27 16,16" fill="' + ic[3] + '" fill-opacity="0.72"/>'
-        + '<polygon points="25.8,16 16,27 16,16" fill="' + ic[4] + '" fill-opacity="0.92"/>'
-        + '<path d="M16 5V27M6.2 16H25.8" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="0.75"/>'
-        + '<path d="M16 10.4C16.38 13.78 18.22 15.62 21.6 16C18.22 16.38 16.38 18.22 16 21.6C15.62 18.22 13.78 16.38 10.4 16C13.78 15.62 15.62 13.78 16 10.4Z" fill="' + ic[5] + '"/>'
-        + '<circle cx="24.2" cy="7.8" r="1.75" fill="' + ic[6] + '"/></svg>';
+        + '<stop offset="48%" stop-color="' + ic[3] + '" stop-opacity="0.12"/>'
+        + '<stop offset="100%" stop-color="' + ic[6] + '" stop-opacity="0.28"/></linearGradient>'
+        + '<linearGradient id="bar" x1="6.5" y1="9" x2="22" y2="24" gradientUnits="userSpaceOnUse">'
+        + '<stop offset="0%" stop-color="' + ic[5] + '"/><stop offset="55%" stop-color="' + ic[2] + '"/>'
+        + '<stop offset="100%" stop-color="' + ic[3] + '"/></linearGradient>'
+        + '<linearGradient id="dot" x1="21" y1="7" x2="26" y2="13" gradientUnits="userSpaceOnUse">'
+        + '<stop offset="0%" stop-color="' + ic[5] + '"/><stop offset="45%" stop-color="' + ic[6] + '"/>'
+        + '<stop offset="100%" stop-color="' + ic[3] + '"/></linearGradient></defs>'
+        + '<rect x="1" y="1" width="30" height="30" rx="8.2" fill="url(#bg)"/>'
+        + '<rect x="1" y="1" width="30" height="30" rx="8.2" fill="url(#aura)"/>'
+        + '<rect x="1.5" y="1.5" width="29" height="29" rx="7.7" stroke="url(#rim)" stroke-width="1"/>'
+        + '<path d="M7.4 10.2C7.4 9.1 8.3 8.2 9.4 8.2H18.4C19.5 8.2 20.4 9.1 20.4 10.2C20.4 11.3 19.5 12.2 18.4 12.2H13.5V22.4C13.5 23.5 12.6 24.4 11.5 24.4C10.4 24.4 9.5 23.5 9.5 22.4V12.2H9.4C8.3 12.2 7.4 11.3 7.4 10.2Z" fill="url(#bar)"/>'
+        + '<path d="M16.9 14.5C16.9 13.4 17.8 12.5 18.9 12.5C20 12.5 20.9 13.4 20.9 14.5V19.6C20.9 20.26 21.44 20.8 22.1 20.8H22.8C23.9 20.8 24.8 21.7 24.8 22.8C24.8 23.9 23.9 24.8 22.8 24.8H21.4C18.91 24.8 16.9 22.79 16.9 20.3V14.5Z" fill="' + ic[3] + '"/>'
+        + '<circle cx="23.4" cy="10.2" r="4.1" fill="' + ic[6] + '" fill-opacity="0.22"/>'
+        + '<circle cx="23.4" cy="10.2" r="2.35" fill="url(#dot)"/></svg>';
       fav.setAttribute("href", "data:image/svg+xml," + encodeURIComponent(svg));
     }
 

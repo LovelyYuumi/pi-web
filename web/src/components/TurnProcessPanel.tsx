@@ -33,6 +33,7 @@ function stepVerb(category: ToolCategory, toolName: string): string {
   if (toolName === "bg_process") return uiText("后台服务");
   if (toolName === "browser_verify") return uiText("浏览器验收");
   if (toolName === "plan_ready") return uiText("提交方案");
+  if (toolName === "update_steps") return uiText("更新步骤");
   if (toolName === "goal_complete") return uiText("目标验收");
   if (toolName === "goal_blocked") return uiText("暂停目标");
   if (toolName === "powershell") return uiText("命令");
@@ -45,6 +46,19 @@ function formatStepDuration(ms?: number): string {
   if (ms === undefined || !Number.isFinite(ms)) return "";
   if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`;
   return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function formatUpdateStepsPreview(previewText: string): string {
+  const firstLine = (previewText || "").split("\n")[0]?.trim() ?? "";
+  if (!firstLine) return uiText("同步步骤清单");
+  if (firstLine.startsWith("Checklist cleared")) return uiText("已清空步骤清单");
+  const doneMatch = /^Checklist completed \((\d+)\/(\d+) done\)\.?$/i.exec(firstLine);
+  if (doneMatch) return uiText("已完成 {0}/{1}", doneMatch[1]!, doneMatch[2]!);
+  const activeMatch = /^Checklist updated \((\d+)\/(\d+) done,\s*active:\s*(.+)\)\.?$/i.exec(firstLine);
+  if (activeMatch) return uiText("{0}/{1} · {2}", activeMatch[1]!, activeMatch[2]!, activeMatch[3]!);
+  const countMatch = /^Checklist updated \((\d+)\/(\d+) done\)\.?$/i.exec(firstLine);
+  if (countMatch) return uiText("步骤进度 {0}/{1}", countMatch[1]!, countMatch[2]!);
+  return uiText("同步步骤清单");
 }
 
 const DEFAULT_VISIBLE_STEPS = 5;
@@ -278,6 +292,8 @@ export function TurnProcessPanel({ sessionKey, items, liveStatus, onOpenFile, pr
                 ? tc.argsPreview.replace(/^summary=/,"").split(" verification=")[0]
               : tc.toolName === "plan_ready"
               ? tc.argsPreview.replace(/^title=/,"").split(/ (?:summary|steps|files|verification)=/)[0]
+              : tc.toolName === "update_steps"
+              ? formatUpdateStepsPreview(tc.previewText)
               : tc.argsPreview;
             const defaultExpanded = Boolean(tc.askQuestion) || (tc.isError && !needsReview);
             const isExpanded = expandedStepKeys[key] ?? defaultExpanded;

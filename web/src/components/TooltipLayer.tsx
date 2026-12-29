@@ -61,6 +61,7 @@ export function TooltipLayer() {
       if (nativePopover && hint.matches(":popover-open")) hint.hidePopover();
       hint.remove();
       delete hint.dataset.placement;
+      delete hint.dataset.interactive;
       anchor = null;
       lastClosedAt = Date.now();
     };
@@ -134,6 +135,11 @@ export function TooltipLayer() {
       anchor = next;
       hint.textContent = next.dataset.tooltip;
       hint.dataset.placement = next.dataset.tooltipPlacement === "right" ? "right" : "bottom";
+      if (next.hasAttribute("data-tooltip-activate")) {
+        hint.dataset.interactive = "true";
+      } else {
+        delete hint.dataset.interactive;
+      }
       (next.closest("dialog[open]:not(.askq-dock)") || document.body).append(hint);
       if (nativePopover) hint.showPopover();
       if (next.hasAttribute("data-tooltip-activate")) {
@@ -282,6 +288,9 @@ export function TooltipLayer() {
       }
       if (!anchor && pendingAnchor?.hasAttribute("data-tooltip-activate") && pendingAnchor.matches(":hover")) return;
       close();
+    }, options);
+    document.addEventListener("pi-studio:popover-open", () => {
+      if (!anchor?.hasAttribute("data-tooltip-activate")) close();
     }, options);
     window.addEventListener("resize", close, options);
     window.addEventListener("blur", close, options);

@@ -1,4 +1,5 @@
 import { syncThemeFavicon } from "./brand-icon";
+import { syncDesktopThemeIcon } from "./desktop-bridge";
 
 export type ColorSchemePref = "system" | "macos" | "light" | "dark";
 export type ThemeTier = "standard" | "special";
@@ -1078,6 +1079,7 @@ export function applyAppearanceToDocument(
     .querySelector('meta[name="color-scheme"]')
     ?.setAttribute("content", singleScheme ? effectiveScheme : prefs.theme === "system" ? "light dark" : effectiveScheme);
   syncThemeFavicon(active.palette);
+  syncDesktopThemeIcon(active.palette);
 
   const css = (name: string, value?: string) => {
     if (value) root.style.setProperty(name, value);

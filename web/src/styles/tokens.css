@@ -215,15 +215,15 @@
   --brand-mark-bg: linear-gradient(145deg, color-mix(in srgb, var(--accent) 88%, var(--accent-ink)), var(--accent) 70%);
   --brand-mark-ink: var(--accent-ink);
   --brand-mark-shadow: none;
-  --brand-bg-from: #158074;
-  --brand-bg-to: #0A4640;
-  --brand-facet-light: #CCFBF1;
-  --brand-facet-mid: #4CC3B4;
-  --brand-facet-dark: #0D5B52;
+  --brand-bg-from: #142221;
+  --brand-bg-to: #060B0B;
+  --brand-facet-light: #E6FFFA;
+  --brand-facet-mid: #4FD1C5;
+  --brand-facet-dark: #16867A;
   --brand-spark: #FFFFFF;
-  --brand-glint: #6EE7D8;
-  --brand-rim: #FFFFFF;
-  --brand-rim-opacity: 0.3;
+  --brand-glint: #5EEAD4;
+  --brand-rim: #99F6E4;
+  --brand-rim-opacity: 0.46;
   --prose-body: #1E2D2B;
   --prose-heading: #0A3C37;
   --prose-strong: #0D5951;
@@ -281,14 +281,15 @@
   --accent-ink: #FFFFFF;
   --accent-soft: rgba(40, 86, 160, 0.10);
   --accent-line: rgba(40, 86, 160, 0.42);
-  --brand-bg-from: #2B5FB8;
-  --brand-bg-to: #122B5B;
-  --brand-facet-light: #DBEAFE;
+  --brand-bg-from: #111C33;
+  --brand-bg-to: #060A14;
+  --brand-facet-light: #EFF6FF;
   --brand-facet-mid: #7FB0FF;
-  --brand-facet-dark: #1D4488;
+  --brand-facet-dark: #2563EB;
   --brand-spark: #FFFFFF;
   --brand-glint: #93C5FD;
-  --brand-rim: #FFFFFF;
+  --brand-rim: #BFDBFE;
+  --brand-rim-opacity: 0.48;
   --prose-body: #1E2B42;
   --prose-heading: #102B5C;
   --prose-strong: #1D4A91;
@@ -560,15 +561,15 @@
   --brand-mark-bg: linear-gradient(135deg, #7c3aed 0%, #c026d3 55%, #38bdf8 100%);
   --brand-mark-ink: #ffffff;
   --brand-mark-shadow: 0 0 18px -4px rgba(168, 85, 247, 0.75);
-  --brand-bg-from: #1E1442;
-  --brand-bg-to: #090A18;
-  --brand-facet-light: #F0ABFC;
-  --brand-facet-mid: #8B5CF6;
-  --brand-facet-dark: #38BDF8;
+  --brand-bg-from: #18112E;
+  --brand-bg-to: #070611;
+  --brand-facet-light: #F5D0FE;
+  --brand-facet-mid: #A78BFA;
+  --brand-facet-dark: #6D28D9;
   --brand-spark: #FEF9C3;
   --brand-glint: #7DD3FC;
   --brand-rim: #C4B5FD;
-  --brand-rim-opacity: 0.62;
+  --brand-rim-opacity: 0.56;
   --prose-body: #D6DDF4;
   --prose-heading: #F5F3FF;
   --prose-strong: #E4C7FF;
@@ -708,15 +709,15 @@
   --brand-mark-bg: linear-gradient(135deg, #d97706 0%, #f59e0b 52%, #fb923c 100%);
   --brand-mark-ink: #1c1003;
   --brand-mark-shadow: 0 0 18px -4px rgba(245, 158, 11, 0.72);
-  --brand-bg-from: #3A2208;
-  --brand-bg-to: #110A04;
+  --brand-bg-from: #221407;
+  --brand-bg-to: #0A0603;
   --brand-facet-light: #FEF3C7;
   --brand-facet-mid: #F5B942;
-  --brand-facet-dark: #EA580C;
+  --brand-facet-dark: #B45309;
   --brand-spark: #FFFBEB;
   --brand-glint: #FDBA74;
   --brand-rim: #FDE68A;
-  --brand-rim-opacity: 0.6;
+  --brand-rim-opacity: 0.54;
   --prose-body: #ECE0CE;
   --prose-heading: #FFF8EB;
   --prose-strong: #FCD34D;
@@ -854,15 +855,15 @@
   --brand-mark-bg: linear-gradient(135deg, #059669 0%, #2dd4bf 52%, #38bdf8 100%);
   --brand-mark-ink: #031b16;
   --brand-mark-shadow: 0 0 18px -4px rgba(52, 211, 153, 0.72);
-  --brand-bg-from: #0B3538;
-  --brand-bg-to: #050E14;
+  --brand-bg-from: #0A2126;
+  --brand-bg-to: #040B0E;
   --brand-facet-light: #CCFBF1;
   --brand-facet-mid: #34D399;
-  --brand-facet-dark: #0284C7;
+  --brand-facet-dark: #0D9488;
   --brand-spark: #ECFEFF;
-  --brand-glint: #67E8F9;
+  --brand-glint: #38BDF8;
   --brand-rim: #6EE7B7;
-  --brand-rim-opacity: 0.58;
+  --brand-rim-opacity: 0.52;
   --prose-body: #D0ECEF;
   --prose-heading: #F0FDFA;
   --prose-strong: #6EE7B7;
@@ -1000,15 +1001,15 @@
   --brand-mark-bg: linear-gradient(135deg, #f472b6 0%, #db2777 56%, #a855f7 100%);
   --brand-mark-ink: #ffffff;
   --brand-mark-shadow: 0 4px 16px -4px rgba(219, 39, 119, 0.48);
-  --brand-bg-from: #F9D6E5;
-  --brand-bg-to: #D94682;
+  --brand-bg-from: #2B1220;
+  --brand-bg-to: #12060D;
   --brand-facet-light: #FFF5F9;
   --brand-facet-mid: #F472B6;
-  --brand-facet-dark: #BE185D;
+  --brand-facet-dark: #EC4899;
   --brand-spark: #FFFFFF;
-  --brand-glint: #FBCFE8;
-  --brand-rim: #FFFFFF;
-  --brand-rim-opacity: 0.68;
+  --brand-glint: #F9A8D4;
+  --brand-rim: #FBCFE8;
+  --brand-rim-opacity: 0.56;
   --prose-body: #321A2A;
   --prose-heading: #4E1638;
   --prose-strong: #A62258;
@@ -1232,7 +1233,8 @@
 
 input,
 textarea,
-[contenteditable="true"] {
+[contenteditable="true"],
+[contenteditable="plaintext-only"] {
   caret-color: var(--accent);
 }
 

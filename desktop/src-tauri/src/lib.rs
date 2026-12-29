@@ -90,6 +90,77 @@ fn is_safe_external_url(raw: &str) -> bool {
     }
 }
 
+fn theme_icon_bytes(palette: &str) -> Option<(&'static str, &'static [u8])> {
+    match palette.trim().to_ascii_lowercase().as_str() {
+        "jade" => Some(("jade", include_bytes!("../icons/theme-jade.png"))),
+        "blueprint" => Some(("blueprint", include_bytes!("../icons/theme-blueprint.png"))),
+        "prism" => Some(("prism", include_bytes!("../icons/theme-prism.png"))),
+        "forge" => Some(("forge", include_bytes!("../icons/theme-forge.png"))),
+        "aurora" => Some(("aurora", include_bytes!("../icons/theme-aurora.png"))),
+        "sakura" => Some(("sakura", include_bytes!("../icons/theme-sakura.png"))),
+        _ => None,
+    }
+}
+
+fn desktop_palette_state_path() -> std::path::PathBuf {
+    daemon::resolve_state_dir().join("desktop-palette")
+}
+
+fn read_saved_desktop_palette() -> Option<String> {
+    std::fs::read_to_string(desktop_palette_state_path())
+        .ok()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| theme_icon_bytes(s).is_some())
+}
+
+fn save_desktop_palette(palette: &str) {
+    let path = desktop_palette_state_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, palette);
+}
+
+#[cfg(target_os = "macos")]
+fn apply_theme_icon(app: &AppHandle, palette: &str) -> Result<&'static str, String> {
+    let Some((canonical, png_bytes)) = theme_icon_bytes(palette) else {
+        return Err(format!("不支持的主题图标色板：{palette}"));
+    };
+    app.run_on_main_thread(move || {
+        use objc2::AnyThread;
+        use objc2_app_kit::{NSApplication, NSImage};
+        use objc2_foundation::{MainThreadMarker, NSData};
+
+        if let Some(mtm) = MainThreadMarker::new() {
+            let data = NSData::with_bytes(png_bytes);
+            if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+                let ns_app = NSApplication::sharedApplication(mtm);
+                unsafe {
+                    ns_app.setApplicationIconImage(Some(&image));
+                }
+            }
+        }
+    })
+    .map_err(|e| format!("更新 macOS 桌面图标失败：{e}"))?;
+    Ok(canonical)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_theme_icon(app: &AppHandle, palette: &str) -> Result<&'static str, String> {
+    let Some((canonical, png_bytes)) = theme_icon_bytes(palette) else {
+        return Err(format!("不支持的主题图标色板：{palette}"));
+    };
+    let img = Image::from_bytes(png_bytes).map_err(|e| format!("解析主题图标失败：{e}"))?;
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_icon(img.clone())
+            .map_err(|e| format!("更新窗口图标失败：{e}"))?;
+    }
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let _ = tray.set_icon(Some(img));
+    }
+    Ok(canonical)
+}
+
 pub fn show_and_focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -368,6 +439,19 @@ fn desktop_toggle_maximize(
                 .map_err(|e| format!("最大化窗口失败：{e}"))?;
         }
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn desktop_set_theme_icon(
+    app: AppHandle,
+    webview: Webview,
+    state: State<'_, DesktopState>,
+    palette: String,
+) -> Result<(), String> {
+    verify_caller(&webview, &state)?;
+    let canonical = apply_theme_icon(&app, &palette)?;
+    save_desktop_palette(canonical);
     Ok(())
 }
 
@@ -681,6 +765,7 @@ pub fn run() {
             desktop_notify,
             desktop_start_dragging,
             desktop_toggle_maximize,
+            desktop_set_theme_icon,
             desktop_retry_boot,
             desktop_open_state_dir,
             desktop_check_update,
@@ -695,6 +780,9 @@ pub fn run() {
             setup_app_menu(&handle)?;
             setup_tray(&handle)?;
             create_main_window(&handle)?;
+            if let Some(saved_palette) = read_saved_desktop_palette() {
+                let _ = apply_theme_icon(&handle, &saved_palette);
+            }
             boot_daemon_and_load(handle, initial_project.clone());
             Ok(())
         });
@@ -808,6 +896,7 @@ mod tests {
             "desktop_notify",
             "desktop_start_dragging",
             "desktop_toggle_maximize",
+            "desktop_set_theme_icon",
             "desktop_retry_boot",
             "desktop_open_state_dir",
             "desktop_check_update",
@@ -818,5 +907,15 @@ mod tests {
                 "permissions/desktop-bridge.toml missing command {cmd}"
             );
         }
+    }
+
+    #[test]
+    fn embeds_valid_png_icons_for_all_six_theme_palettes() {
+        for palette in ["jade", "blueprint", "prism", "forge", "aurora", "sakura"] {
+            let (canonical, bytes) = theme_icon_bytes(palette).expect("embedded theme icon");
+            assert_eq!(canonical, palette);
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{palette} must be a valid PNG");
+        }
+        assert!(theme_icon_bytes("unknown-theme").is_none());
     }
 }

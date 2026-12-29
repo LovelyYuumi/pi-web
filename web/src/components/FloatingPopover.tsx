@@ -62,13 +62,29 @@ export function FloatingPopover({
     const panel = panelRef.current;
     if (!open || !anchor || !panel) return;
 
-    if (supportsPopover) {
+    // Use native Top-Layer Popover API only when an enclosing or active modal <dialog>
+    // exists. On macOS Chromium native fullscreen Spaces ("单应用桌面"), non-dialog
+    // Top-Layer popovers anchored near the viewport bottom suffer from Blink's fullscreen
+    // toolbar hit-test clipping; rendering as a standard document.body fixed layer still
+    // escapes every app-shell overflow/backdrop-filter trap without triggering that bug.
+    const useNativePopover =
+      supportsPopover &&
+      Boolean(anchor.closest("dialog") || document.querySelector("dialog[open]:not(.askq-dock)"));
+
+    if (useNativePopover) {
+      panel.setAttribute("popover", "manual");
       try {
         if (!panel.matches(":popover-open")) panel.showPopover();
       } catch {
         // Ignore if browser rejects showPopover in synthetic/detached environments
       }
+    } else {
+      panel.removeAttribute("popover");
     }
+
+    // Dismiss any active passive hover tooltip (e.g. trigger button hint) so it never
+    // overlaps controls near the edge of the newly opened popover.
+    document.dispatchEvent(new CustomEvent("pi-studio:popover-open"));
 
     let frame = 0;
     const place = () => {
@@ -78,7 +94,6 @@ export function FloatingPopover({
       const vh = vv?.height ?? document.documentElement.clientHeight;
       const vTop = vv?.offsetTop ?? 0;
       const vLeft = vv?.offsetLeft ?? 0;
-      const layoutH = document.documentElement.clientHeight || window.innerHeight;
 
       const rawAbove = Math.max(0, Math.floor(box.top - vTop - gap - edge));
       const rawBelow = Math.max(0, Math.floor(vTop + vh - box.bottom - gap - edge));
@@ -101,15 +116,19 @@ export function FloatingPopover({
         panel.style.maxHeight = `${maxH}px`;
       }
 
-      // Pin bottom strictly above anchor for side="up" (and top strictly below for side="down")
-      // so async content growth (e.g. context breakdown or expanded sections) expands away from
-      // the trigger and can never cover or block clicking the trigger button.
+      // Compute explicit top coordinates for both sides (avoiding bottom-pinned ICB drift
+      // in Chromium macOS fullscreen Spaces); ResizeObserver keeps top aligned whenever
+      // async or conditional sections change panel height.
+      const renderedHeight = Math.min(panel.offsetHeight || naturalHeight, maxH);
+      panel.style.bottom = "auto";
       if (side === "up") {
-        panel.style.top = "auto";
-        panel.style.bottom = `${Math.max(edge, Math.round(layoutH - (box.top - gap)))}px`;
+        const minTop = vTop + edge;
+        const maxTop = Math.max(minTop, Math.round(box.top - gap - renderedHeight));
+        panel.style.top = `${Math.max(minTop, Math.min(maxTop, vTop + vh - renderedHeight - edge))}px`;
       } else {
-        panel.style.bottom = "auto";
-        panel.style.top = `${Math.max(vTop + edge, Math.round(box.bottom + gap))}px`;
+        const minTop = vTop + edge;
+        const maxTop = Math.max(minTop, Math.round(vTop + vh - renderedHeight - edge));
+        panel.style.top = `${Math.max(minTop, Math.min(Math.round(box.bottom + gap), maxTop))}px`;
       }
 
       const panelWidth = panel.offsetWidth || panel.getBoundingClientRect().width;
@@ -216,8 +235,10 @@ export function FloatingPopover({
   if (!open || typeof document === "undefined") return null;
 
   // Mount inside an enclosing modal <dialog> when present so the popover stays
-  // outside HTML's inert subtree rule while still escaping overflow via Popover API.
+  // outside HTML's inert subtree rule while still escaping overflow via portal/Popover API.
   const portalHost = anchorRef.current?.closest("dialog") ?? document.body;
+  const needsDialogTopLayer =
+    supportsPopover && Boolean(portalHost !== document.body || document.querySelector("dialog[open]:not(.askq-dock)"));
 
   return createPortal(
     <div
@@ -226,7 +247,7 @@ export function FloatingPopover({
       role={role}
       aria-label={ariaLabel}
       tabIndex={-1}
-      popover={supportsPopover ? "manual" : undefined}
+      popover={needsDialogTopLayer ? "manual" : undefined}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

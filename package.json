@@ -51,6 +51,7 @@
     "extensions/os-sandbox.mjs",
     "extensions/permission-guard.mjs",
     "extensions/plan-mode.mjs",
+    "extensions/todo-steps.mjs",
     "extensions/project-session-scope.mjs",
     "extensions/session-export.mjs",
     "extensions/session-tree.mjs",

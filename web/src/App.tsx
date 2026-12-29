@@ -47,6 +47,7 @@ import {
   type WelcomeWizardStep
 } from "./lib/welcome-guide";
 import { PlanBanner, parsePlanStatus } from "./components/PlanBanner";
+import { TodoStepsBanner, parseTodoStatus } from "./components/TodoStepsBanner";
 import { supportsPiToolGuard } from "@shared/provider-capabilities";
 import { HeaderBar } from "./components/HeaderBar";
 import { PausedGoal } from "./components/PausedGoal";
@@ -3452,6 +3453,7 @@ export function App() {
 
   const goalState = parseGoalStatus(snapshot?.extensionStatuses["pi-studio-goal"]);
   const planState = parsePlanStatus(snapshot?.extensionStatuses["pi-studio-plan"]);
+  const todoState = parseTodoStatus(snapshot?.extensionStatuses["pi-studio-todo"]);
   const permissionState = useMemo(() => {
     if (snapshot?.permission) {
       return {
@@ -3839,6 +3841,7 @@ export function App() {
       key !== "pi-studio-goal" &&
       key !== "pi-studio-goal-recovery" &&
       key !== "pi-studio-plan" &&
+      key !== "pi-studio-todo" &&
       key !== "pi-studio-permission" &&
       key !== "pi-studio-review" &&
       (key !== "pi-studio-image" || !imageCommandRunning)
@@ -4538,6 +4541,15 @@ export function App() {
                     streaming: false
                   })
                 } />
+            ) : null
+          }
+          todoBanner={
+            todoState ? (
+              <TodoStepsBanner
+                sessionKey={snapshot.sessionKey}
+                state={todoState}
+                isStreaming={snapshot.isStreaming}
+              />
             ) : null
           }
           disabled={

@@ -967,6 +967,54 @@ try {
     await visible(close,"Both separators remain adjustable");
     await capture(page,"large-type");
   },{large:true,dark:true,dpr:1.25});
+  await scenario("theme-popover-and-composer-hit-targets", async page => {
+    await resize(page, [1440, 900]);
+    // 1) ThemeQuickPopover outside <dialog> avoids Chromium fullscreen Top-Layer bottom-clipping and switches Jade -> Sakura cleanly
+    await page.locator(".sidebar-prism-btn").hover();
+    await page.waitForTimeout(320);
+    await page.locator(".sidebar-prism-btn").click();
+    const pop = page.locator(".theme-quick-popover");
+    await pop.waitFor();
+    const popMeta = await pop.evaluate(el => ({
+      hasPopoverAttr: el.hasAttribute("popover"),
+      topStyle: el.style.top,
+      bottomStyle: el.style.bottom
+    }));
+    assert.equal(popMeta.hasPopoverAttr, false, "non-dialog FloatingPopover should not enter Top Layer");
+    assert.ok(popMeta.topStyle.endsWith("px") && popMeta.bottomStyle === "auto", "upward popover uses explicit top coordinates");
+    await page.locator('[data-theme-card="sakura"]').click();
+    await page.waitForFunction(() => document.documentElement.dataset.palette === "sakura");
+    const sakuraFavicon = await page.evaluate(() => document.querySelector('link[rel="icon"]')?.getAttribute("href") || "");
+    assert.ok(decodeURIComponent(sakuraFavicon).includes("#2B1220"), "favicon switches to Concept C Sakura palette");
+    await page.keyboard.press("Escape");
+    await pop.waitFor({ state: "hidden" });
+
+    // 2) Composer editor owns full upper box padding and places caret cleanly when clicking above/on/just-below characters
+    const ed = page.locator(".composer-editor");
+    await ed.click();
+    await page.keyboard.type("请帮我检查这个输入框的点击区域");
+    const targetChar = await page.evaluate(() => {
+      const el = document.querySelector(".composer-editor");
+      const tn = el.firstChild;
+      const range = document.createRange();
+      range.setStart(tn, 6);
+      range.setEnd(tn, 7);
+      const r = range.getBoundingClientRect();
+      return { x: r.left + r.width / 2, top: r.top, mid: (r.top + r.bottom) / 2, bottom: r.bottom };
+    });
+    // Click directly on character 6
+    await page.mouse.click(targetChar.x, targetChar.mid);
+    let offset = await page.evaluate(() => getSelection()?.anchorOffset ?? -1);
+    assert.ok(offset >= 6 && offset <= 7, `direct click on char 6 gave offset ${offset}`);
+    // Click in top padding right above character 6
+    await page.mouse.click(targetChar.x, targetChar.top - 6);
+    offset = await page.evaluate(() => getSelection()?.anchorOffset ?? -1);
+    assert.ok(offset >= 6 && offset <= 7, `top-padding click above char 6 gave offset ${offset}`);
+    // Click in slight bottom margin directly below character 6
+    await page.mouse.click(targetChar.x, targetChar.bottom + 6);
+    offset = await page.evaluate(() => getSelection()?.anchorOffset ?? -1);
+    assert.ok(offset >= 6 && offset <= 7, `bottom-margin click below char 6 gave offset ${offset}`);
+  });
 } finally {
   await browser?.close();
   await rm(root,{recursive:true,force:true});

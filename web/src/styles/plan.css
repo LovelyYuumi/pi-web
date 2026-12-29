@@ -291,3 +291,292 @@
   .plan-mode-action-btn { flex: 1 1 auto; }
   .plan-mode-card-body { max-height: min(30dvh, max(70px, 100dvh - 450px)); }
 }
+
+/* ---------- Live Multi-Step Todo Checklist Banner (update_steps) ---------- */
+.todo-steps-banner {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  margin: 0 0 8px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, var(--accent) 26%, var(--border-color));
+  background: color-mix(in oklab, var(--accent) 4.5%, var(--elevated));
+  font-size: 12.5px;
+  overflow: hidden;
+  transition: border-color var(--dur-micro) ease, background-color var(--dur-micro) ease;
+}
+
+.todo-steps-banner.is-done {
+  border-color: color-mix(in oklab, var(--success) 34%, var(--border-color));
+  background: color-mix(in oklab, var(--success) 6%, var(--elevated));
+}
+
+.todo-steps-banner.is-blocked {
+  border-color: color-mix(in oklab, var(--warn) 38%, var(--border-color));
+  background: color-mix(in oklab, var(--warn) 6%, var(--elevated));
+}
+
+.todo-steps-bar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.todo-steps-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.todo-steps-toggle:hover {
+  background: color-mix(in oklab, var(--ink) 3.5%, transparent);
+}
+
+.todo-steps-ring {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.todo-steps-ring-track {
+  stroke: color-mix(in oklab, var(--ink) 14%, transparent);
+}
+
+.todo-steps-ring-fill {
+  stroke: var(--accent);
+  transition: stroke-dashoffset 240ms cubic-bezier(0.22, 1, 0.36, 1), stroke 180ms ease;
+}
+
+.todo-steps-banner.is-done .todo-steps-ring-fill {
+  stroke: var(--success);
+}
+
+.todo-steps-banner.is-blocked .todo-steps-ring-fill {
+  stroke: var(--warn);
+}
+
+.todo-steps-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.todo-steps-banner.is-done .todo-steps-badge {
+  color: var(--success);
+}
+
+.todo-steps-banner.is-blocked .todo-steps-badge {
+  color: var(--warn);
+}
+
+.todo-steps-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, currentColor 12%, transparent);
+}
+
+.todo-steps-pulse {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--accent) 22%, transparent);
+  animation: todoStepPulse 1.6s ease-in-out infinite;
+}
+
+.todo-steps-banner.is-blocked .todo-steps-pulse {
+  background: var(--warn);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--warn) 22%, transparent);
+}
+
+.todo-steps-headline {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-steps-banner.is-done .todo-steps-headline {
+  color: var(--ink-2);
+}
+
+.todo-steps-chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--ink-3);
+}
+
+.todo-steps-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.todo-steps-dismiss:hover {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.todo-steps-body {
+  border-top: 1px solid color-mix(in oklab, var(--border-color) 75%, transparent);
+  padding: 6px 10px 8px;
+  max-height: min(220px, 28dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.todo-steps-title {
+  padding: 2px 4px 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.todo-steps-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.todo-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.todo-step-row.is-in_progress {
+  background: color-mix(in oklab, var(--accent) 9%, transparent);
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.todo-step-row.is-done {
+  color: var(--ink-2);
+}
+
+.todo-step-row.is-blocked {
+  background: color-mix(in oklab, var(--warn) 9%, transparent);
+  color: var(--ink);
+}
+
+.todo-step-row.is-skipped .todo-step-text {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.todo-step-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.todo-step-row.is-done .todo-step-icon {
+  color: var(--success);
+}
+
+.todo-step-row.is-blocked .todo-step-icon {
+  color: var(--warn);
+}
+
+.todo-step-dot-pending {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--ink-3);
+  opacity: 0.72;
+}
+
+.todo-step-dot-active {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--accent) 24%, transparent);
+  animation: todoStepPulse 1.5s ease-in-out infinite;
+}
+
+.todo-step-dash {
+  width: 8px;
+  height: 1.5px;
+  border-radius: 2px;
+  background: var(--ink-3);
+}
+
+.todo-step-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-step-tag {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.todo-step-tag.is-blocked {
+  background: color-mix(in oklab, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+.todo-step-tag.is-skipped {
+  background: var(--bg-subtle);
+  color: var(--ink-3);
+}
+
+@keyframes todoStepPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.52; transform: scale(0.84); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .todo-steps-pulse,
+  .todo-step-dot-active {
+    animation: none;
+  }
+}

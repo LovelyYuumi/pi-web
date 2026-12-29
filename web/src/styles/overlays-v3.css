@@ -138,6 +138,7 @@ dialog.session-library-dialog {
   margin: 0;
   transform: none;
   z-index: 1200;
+  isolation: isolate;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

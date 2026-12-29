@@ -204,6 +204,7 @@ const grillMeExtension = fileURLToPath(new URL("../../extensions/grill-me.mjs", 
 const multiAgentExtension = fileURLToPath(new URL("../../extensions/multi-agent.mjs", import.meta.url));
 const permissionGuardExtension = fileURLToPath(new URL("../../extensions/permission-guard.mjs", import.meta.url));
 const planModeExtension = fileURLToPath(new URL("../../extensions/plan-mode.mjs", import.meta.url));
+const todoStepsExtension = fileURLToPath(new URL("../../extensions/todo-steps.mjs", import.meta.url));
 const sessionExportExtension = fileURLToPath(new URL("../../extensions/session-export.mjs", import.meta.url));
 const sessionTreeExtension = fileURLToPath(new URL("../../extensions/session-tree.mjs", import.meta.url));
 const projectSessionScopeExtension = fileURLToPath(new URL("../../extensions/project-session-scope.mjs", import.meta.url));
@@ -693,6 +694,8 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
         fileURLToPath(new URL("../../extensions/hooks-bridge.mjs", import.meta.url)),
         "--extension",
         fileURLToPath(new URL("../../extensions/computer-use.mjs", import.meta.url)),
+        "--extension",
+        todoStepsExtension,
         "--extension",
         planModeExtension,
         "--extension",

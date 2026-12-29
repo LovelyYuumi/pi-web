@@ -3,6 +3,7 @@ import {
   getSharedExtensionBus,
   supportsProviderToolGuard
 } from "./permission-guard.mjs";
+import { TODO_SEED_EVENT } from "./todo-steps.mjs";
 import { bindWorkflowSkills } from "./multi-skill.mjs";
 
 export const PLAN_GOAL_EVENT = "pi-studio:approved-plan-goal";
@@ -239,7 +240,7 @@ export function planExecutionPrompt(state, goal, boardId) {
         ]
       : []),
     ...plan.risks.map(r => "风险 · " + r),
-    "沿用仍有效的调研结果。按方案实施，修改后验证。逐项说明结果与未验证的原因，遵守当前权限和预算。"
+    "沿用仍有效的调研结果。按方案实施，修改后验证；推进每一步时同步调用 `update_steps` 更新实时步骤清单。逐项说明结果与未验证的原因，遵守当前权限和预算。"
   ];
   return lines.join("\n");
 }
@@ -478,6 +479,16 @@ export default function (pi) {
         publishStatus(ctx);
 
         if (executionPrompt) {
+          if (Array.isArray(state.plan?.steps) && state.plan.steps.length > 0) {
+            bus?.emit?.(TODO_SEED_EVENT, {
+              title: state.plan.title || state.topic || "",
+              steps: state.plan.steps.map((step, idx) => ({
+                title: step.title,
+                status: idx === 0 ? "in_progress" : "pending"
+              })),
+              ctx
+            });
+          }
           // sendUserMessage does not dispatch slash commands in Pi RPC mode.
           startGoal?.(state, ctx, parsed.boardId);
           bindWorkflowSkills(pi, executionPrompt);

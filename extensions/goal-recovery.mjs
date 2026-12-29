@@ -3,7 +3,7 @@ export function modelFailure(message) {
   if (typeof message !== "string") return;
   const text = message.slice(0,4096);
   if (/\b(?:402|insufficient_quota|billing_hard_limit_reached)\b|(?:usage|spending) limit reached|quota exceeded|余额不足|额度已用完/i.test(text)) return "quota";
-  if (/\b(?:401|403|invalid_api_key|unauthorized|forbidden)\b|invalid api key|authentication failed|token expired|认证失败/i.test(text)) return "auth";
+  if (/\b(?:401|403|invalid_api_key|unauthorized|forbidden)\b|invalid api key|authentication failed|token (?:has )?expired|sign-?in is no longer valid|please sign[- ]?in|sign[- ]?in(?: to [a-z0-9._-]+)? again|认证失败/i.test(text)) return "auth";
   if (/\b(?:429|rate_limit_exceeded)\b|rate limit|too many requests|请求过于频繁/i.test(text)) return "rate";
   if (/context_length_exceeded|context (?:window|length).{0,30}(?:full|exceed)|maximum context length|prompt is too long/i.test(text)) return "context";
   if (/\b(?:408|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|connection (?:error|reset|refused)|fetch failed|network error|timed? ?out|socket hang up|网络中断/i.test(text)) return "network";

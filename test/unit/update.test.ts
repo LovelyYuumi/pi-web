@@ -361,7 +361,7 @@ describe("CLI update & trust inspection", () => {
       syncEnvironment: async () => ({
         ok: true,
         summary: "同步本地运行环境",
-        meta: "Pi CLI v1.11.0"
+        meta: "Pi CLI v1.12.0"
       }),
       restartDaemon: async () => ({
         status: "restarted",
@@ -380,7 +380,7 @@ describe("CLI update & trust inspection", () => {
     expect(rendered).toContain("64 KB");
     expect(rendered).toContain("解压并安装新版 v0.30.1");
     expect(rendered).toContain("同步本地运行环境");
-    expect(rendered).toContain("Pi CLI v1.11.0");
+    expect(rendered).toContain("Pi CLI v1.12.0");
     expect(rendered).toContain("平滑重启后台服务");
     expect(rendered).toContain("127.0.0.1:4721");
     expect(rendered).toContain("✓ Pi Studio 已升级至 v0.30.1");

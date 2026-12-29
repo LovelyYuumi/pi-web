@@ -29,17 +29,17 @@ import { PiBinaryNotFoundError, resolvePiBinary, type PiBinaryInfo } from "./dis
 import { createHttpsProxyAgent, resolveOutboundProxyUrl, resolveProxyEnvForChild } from "./net-proxy.js";
 import { npmCommand, runSetupProcess } from "./setup-process.js";
 
-// Official Pi GitHub Release assets (v1.11.0, SHA256SUMS). Pin the archive as well as the version.
+// Official Pi GitHub Release assets (v1.12.0, SHA256SUMS). Pin the archive as well as the version.
 // Sync with `npm run sync:pi-baseline -- <version>` and verify every digest against official SHA256SUMS.
-export const MANAGED_PI_VERSION = "1.11.0";
+export const MANAGED_PI_VERSION = "1.12.0";
 const VERSION = MANAGED_PI_VERSION;
 export const MANAGED_PI_SHA256: Record<string, string> = {
-  "darwin-arm64": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621",
-  "darwin-x64": "7a3dd4a2cc6ff92cca33553004b7137ed085c014eb6df0e902f9d0fe046f72ef",
-  "linux-arm64": "d13dfb0ea87bbac2b740b7a290e44aeded314aef8376a709cb01254528186ca9",
-  "linux-x64": "347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba",
-  "windows-arm64": "83f550a7f79a390394ece85068c71aae527a70c9282040db0af3253eac846464",
-  "windows-x64": "551ef784e8cb1e9ad72fe0ba266302072517794e695db2463c1b6f5a39115811"
+  "darwin-arm64": "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208",
+  "darwin-x64": "9f80ba641a765dbc97279397f41b635e0a2888094fca70031c132852756e6bcb",
+  "linux-arm64": "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7",
+  "linux-x64": "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966",
+  "windows-arm64": "db7358c9f332f7e722cc9fc5a28c399e9943cecac97562cb0a96e956890a29c1",
+  "windows-x64": "e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee"
 };
 const SHA256 = MANAGED_PI_SHA256;
 

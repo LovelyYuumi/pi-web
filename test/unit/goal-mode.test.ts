@@ -10,7 +10,7 @@ import goalModeExtension, {
   GOAL_STATUS_KEY,
   parseGoalArgs
 } from "../../extensions/goal-mode.mjs";
-import { interruptedWork } from "../../extensions/goal-recovery.mjs";
+import { interruptedWork, modelFailure } from "../../extensions/goal-recovery.mjs";
 import { parseGoalInvocation } from "../../src/shared/prompt-invocations.js";
 import { TurnAggregator } from "../../src/server/turn-aggregator.js";
 
@@ -527,5 +527,12 @@ describe("goal-mode invocation parser, extension lifecycle, and turn aggregation
     expect(h.statuses.get(GOAL_STATUS_KEY)).toBeUndefined();
     expect(h.statuses.get(GOAL_RECOVERY_KEY)).toBeUndefined();
     expect(h.notifications.at(-1)).toMatchObject({ level: "warning" });
+  });
+
+  it("classifies Pi 1.12.0 sign-in-again model failures as auth errors", () => {
+    expect(modelFailure("Your Google AI Ultra plan sign-in is no longer valid. Please sign in again.")).toBe("auth");
+    expect(modelFailure("Insufficient authentication scopes. Please sign in again.")).toBe("auth");
+    expect(modelFailure("Sign in to Radius again")).toBe("auth");
+    expect(modelFailure("Request timed out")).toBe("network");
   });
 });

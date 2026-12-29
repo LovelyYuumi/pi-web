@@ -364,7 +364,7 @@ const MAGPIE_CONN_ERR_RE =
   /econnrefused|fetch failed|failed to fetch|connection error|connection refused|unable to connect|socket hang up/i;
 
 const AUTH_OR_LOGIN_ERR_RE =
-  /sign-?in is no longer valid|run \/login|\/login\b|unauthorized|\b401\b|invalid[_ ]?api[_ ]?key|authentication failed|token (?:has )?expired|not logged in|please log ?in|re-?authenticate|api key (?:is )?(?:missing|invalid|expired)|凭据已失效|登录已失效|未登录/i;
+  /sign-?in is no longer valid|run \/login|\/login\b|unauthorized|\b401\b|invalid[_ ]?api[_ ]?key|authentication failed|token (?:has )?expired|not logged in|please (?:log ?in|sign[- ]?in)|sign[- ]?in(?: to [a-z0-9._-]+)? again|re-?authenticate|api key (?:is )?(?:missing|invalid|expired)|凭据已失效|登录已失效|未登录/i;
 
 function isMagpieConnectionError(
   modelsUsed: ReadonlyArray<TurnModelInfo> | undefined,

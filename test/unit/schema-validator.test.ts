@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { resolvePiSchema, validatePiConfigDocument } from "../../src/pi/schema-validator.js";
 
-describe("Pi 1.11.0 schema validator", () => {
-  it("loads bundled 1.11.0 schemas for all 5 config file kinds", () => {
+describe("Pi 1.12.0 schema validator", () => {
+  it("loads bundled 1.12.0 schemas for all 5 config file kinds", () => {
     for (const kind of ["settings", "mcp", "models", "keybindings", "theme"] as const) {
       const resolved = resolvePiSchema(kind);
-      expect(resolved.schemaVersion).toBe("1.11.0");
+      expect(resolved.schemaVersion).toBe("1.12.0");
       expect(typeof resolved.schema).toBe("object");
     }
   });
@@ -108,7 +108,7 @@ describe("Pi 1.11.0 schema validator", () => {
     const newerPiRes = validatePiConfigDocument({
       file: "mcp",
       mode: "full",
-      piVersion: "1.12.0",
+      piVersion: "1.13.0",
       scope: "global",
       doc: {
         futureTopLevelField: true,

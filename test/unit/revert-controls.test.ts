@@ -207,3 +207,42 @@ it("renders account login and rewind-to-composer recovery actions on auth errors
   await act(async () => buttons[1]!.click());
   expect(onRewind).toHaveBeenCalledWith(authErrorTurn);
 });
+
+it("recognizes Pi 1.12.0 sign-in-again auth errors without /login wording", async () => {
+  for (const errorMessage of [
+    "Insufficient authentication scopes. Please sign in again.",
+    "google-ai-ultra: Your Google AI Ultra plan sign-in is no longer valid. Please sign in again.",
+    "Sign in to Radius again"
+  ]) {
+    const authErrorTurn: Turn = {
+      id: "turn-auth-112",
+      userEntryId: "entry-1",
+      index: 0,
+      startedAt: 1,
+      completedAt: 2,
+      status: "error",
+      errorMessage,
+      userMessage: { text: "Hello", timestamp: 1 },
+      thinkingBlocks: [],
+      toolCalls: [],
+      assistantText: "",
+      assistantSegments: []
+    };
+    await act(async () =>
+      render(
+        h(TurnItem, {
+          cwd: "/project",
+          sessionKey: "p:s",
+          turn: authErrorTurn,
+          deferOffscreen: false,
+          preserveTracePosition: (_anchor, change) => change(),
+          onRewindTurnToComposer: vi.fn(),
+          onOpenProviderSettings: vi.fn()
+        }),
+        root
+      )
+    );
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".turn-error-recovery button")];
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual(["账号与登录", "撤回到输入框"]);
+  }
+});

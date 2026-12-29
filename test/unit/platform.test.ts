@@ -302,8 +302,8 @@ describe("platform capabilities and managed Pi release", () => {
     expect(JSON.stringify(caps)).not.toMatch(/token|secret|password/i);
   });
 
-  it("pins the managed Pi release to 1.11.0 with a digest for every supported platform", () => {
-    expect(MANAGED_PI_VERSION).toBe("1.11.0");
+  it("pins the managed Pi release to 1.12.0 with a digest for every supported platform", () => {
+    expect(MANAGED_PI_VERSION).toBe("1.12.0");
     expect(Object.keys(MANAGED_PI_SHA256).sort()).toEqual([
       "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64"
     ]);
@@ -312,10 +312,10 @@ describe("platform capabilities and managed Pi release", () => {
     expect(caps110.pi.codemodePendingNamespaces).toBe(true);
     expect(caps110.pi.literalToolPaths).toBe(false);
     expect(caps110.pi.typedModelsJson).toBe(false);
-    const caps111 = getPlatformCapabilities("1.11.0");
-    expect(caps111.pi.codemodePendingNamespaces).toBe(true);
-    expect(caps111.pi.literalToolPaths).toBe(true);
-    expect(caps111.pi.typedModelsJson).toBe(true);
+    const caps112 = getPlatformCapabilities("1.12.0");
+    expect(caps112.pi.codemodePendingNamespaces).toBe(true);
+    expect(caps112.pi.literalToolPaths).toBe(true);
+    expect(caps112.pi.typedModelsJson).toBe(true);
   });
 
   it("parses and deduplicates multi-select directory paths from native pickers", () => {

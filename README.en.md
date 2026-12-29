@@ -6,13 +6,13 @@
 
 ![Concept illustration of a Pi terminal in front of a browser workbench with projects, chat, and file previews.](docs/images/pi-studio-workbench.jpg)
 
-Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
+Pi Studio does not replace Pi or provide its own model service. It runs a local Node.js service and starts Pi through the official [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/rpc.md) interface. **Pi handles model calls, tool execution, context management, and native JSONL sessions. Pi Studio provides the browser interface, project organization, and workbench.** Use the same Pi profile to keep your models, sign-ins, skills, extensions, and sessions. To work directly in a terminal, keep using `pi`.
 
 **v0.30.0** ships Pi Studio's third-generation AI Agent Harness upgrade: **Persistent Cross-Session Task DAGs (`.pi/tasks/`) with Clean-Session Contract Note Relay** (1-click `/plan` to Task Board generation, `/goal --board` hard completion gating, and 1-click clean-context session relay to eliminate long-session context rot) and **Isolated Workbench Live Web Preview with DOM Element Picker & Zero-Plugin Source Locator** (dedicated loopback port cross-origin isolation with physical `pi_web_*` cookie stripping, 60fps WebSocket HMR, live runtime error capture, and point-and-click DOM inspection that locates workspace `file:line` without Vite/Babel plugins). [Release notes](CHANGELOG.md)
 
 ## Install and open
 
-Requires **Node.js 20.11+** and npm. Pi Studio supports macOS, Linux, and Windows. The managed and tested baseline is **Pi CLI 1.11.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
+Requires **Node.js 20.11+** and npm. Pi Studio supports macOS, Linux, and Windows. The managed and tested baseline is **Pi CLI 1.12.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
 
 ### macOS / Linux
 

@@ -1233,6 +1233,22 @@ export interface SessionLibrary {
   trash: HistoricalSessionMeta[];
 }
 
+export interface BatchManageSessionItem {
+  folderId: string;
+  sessionId: string;
+  fileName: string;
+}
+
+export interface BatchManageSessionFailure extends BatchManageSessionItem {
+  error: string;
+}
+
+export interface BatchManageSessionsResult {
+  succeeded: BatchManageSessionItem[];
+  failed: BatchManageSessionFailure[];
+  library: SessionLibrary;
+}
+
 export interface ActiveSessionSummary {
   sessionKey: string;
   projectId: string;

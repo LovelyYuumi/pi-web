@@ -191,3 +191,106 @@ it("returns project metadata without reading history when the caller opts out", 
   expect(await (await fetch(`${server.url}/api/projects`, { headers })).json()).toMatchObject({ sessionsByProject: { [project.projectId]: [] } });
   expect(list).toHaveBeenCalledWith(project.projectId);
 });
+
+it("supports batch archiving and deleting project sessions with busy-session protection and consolidated broadcasts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-studio-library-batch-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const projectDir = join(dir, "project");
+  const nativeDir = join(dir, "native-sessions");
+  mkdirSync(projectDir);
+  mkdirSync(nativeDir);
+
+  const row = (id: string) => JSON.stringify({ type: "session", version: 3, id, cwd: projectDir }) + "\n";
+  for (const [file, id] of [
+    ["a.jsonl", "sess-a"],
+    ["b.jsonl", "sess-b"],
+    ["c.jsonl", "sess-c"],
+    ["busy.jsonl", "sess-busy"]
+  ] as const) {
+    writeFileSync(join(nativeDir, file), row(id));
+  }
+
+  const server = await startPiWebServer({
+    preferredPort: 0,
+    strictPort: true,
+    idleTimeoutMs: 0,
+    writeStateFiles: false,
+    piBin: fileURLToPath(new URL("../fixtures/fake-pi.mjs", import.meta.url)),
+    offline: true,
+    sessionDirOverride: nativeDir,
+    agentDirOverride: join(dir, "agent")
+  });
+  cleanups.push(() => server.stop());
+
+  const project = server.runtimes.registerProject(projectDir);
+  const cookie = server.auth.exchangeCode(server.auth.mintHandoff(project.projectId).handoffCode)!.session;
+  const headers = { Cookie: `pi_web_sid=${cookie.sessionId}`, Origin: server.url, "Content-Type": "application/json" };
+  const batchUrl = `${server.url}/api/projects/${project.projectId}/session-library/batch`;
+  const postBatch = (body: unknown, csrf = cookie.csrfToken) =>
+    fetch(batchUrl, {
+      method: "POST",
+      headers: { ...headers, "x-pi-web-csrf": csrf },
+      body: JSON.stringify(body)
+    });
+
+  // Security and validation checks
+  expect((await postBatch({ from: "active", action: "delete", items: [] }, "")).status).toBe(403);
+  expect((await postBatch({ from: "active", action: "delete", items: [] })).status).toBe(400);
+  expect((await postBatch({ from: "active", action: "invalid", items: [{ folderId: project.defaultFolderId, sessionId: "sess-a", fileName: "a.jsonl" }] })).status).toBe(400);
+
+  // Start a busy runtime on sess-busy so batch delete must skip it while deleting idle peers
+  const busyRuntime = await server.runtimes.resumeSession(project.projectId, "sess-busy");
+  await busyRuntime.sendPrompt({ message: "Hold open [CONFIRM]" });
+  await expect.poll(() => busyRuntime.waitingInput).toBe(true);
+
+  const broadcasts: Array<string | undefined> = [];
+  cleanups.push(server.runtimes.onBroadcast((msg) => {
+    if (msg.type === "sessions_changed" && !msg.locations) broadcasts.push(msg.projectId);
+  }));
+
+  // Batch archive a + b (with a duplicate entry that must be deduplicated cleanly)
+  const archiveRes = await postBatch({
+    from: "active",
+    action: "archive",
+    items: [
+      { folderId: project.defaultFolderId, sessionId: "sess-a", fileName: "a.jsonl" },
+      { folderId: project.defaultFolderId, sessionId: "sess-a", fileName: "a.jsonl" },
+      { folderId: project.defaultFolderId, sessionId: "sess-b", fileName: "b.jsonl" }
+    ]
+  });
+  expect(archiveRes.status).toBe(200);
+  const archiveBody = await archiveRes.json();
+  expect(archiveBody.succeeded).toHaveLength(2);
+  expect(archiveBody.failed).toEqual([]);
+  expect(archiveBody.library.archive.map((s: { sessionId: string }) => s.sessionId).sort()).toEqual(["sess-a", "sess-b"]);
+  expect(broadcasts).toEqual([project.projectId]);
+
+  // Batch delete c + busy -> c is deleted, busy is safely skipped
+  broadcasts.length = 0;
+  const deleteRes = await postBatch({
+    from: "active",
+    action: "delete",
+    items: [
+      { folderId: project.defaultFolderId, sessionId: "sess-c", fileName: "c.jsonl" },
+      { folderId: project.defaultFolderId, sessionId: "sess-busy", fileName: "busy.jsonl" }
+    ]
+  });
+  expect(deleteRes.status).toBe(200);
+  const deleteBody = await deleteRes.json();
+  expect(deleteBody.succeeded).toEqual([{ folderId: project.defaultFolderId, sessionId: "sess-c", fileName: "c.jsonl" }]);
+  expect(deleteBody.failed).toHaveLength(1);
+  expect(deleteBody.failed[0].sessionId).toBe("sess-busy");
+  expect(existsSync(join(nativeDir, "c.jsonl"))).toBe(false);
+  expect(existsSync(join(nativeDir, "busy.jsonl"))).toBe(true);
+  expect(broadcasts).toEqual([project.projectId]);
+
+  await busyRuntime.abortAndClearQueue();
+  const finalDelete = await postBatch({
+    from: "active",
+    action: "delete",
+    items: [{ folderId: project.defaultFolderId, sessionId: "sess-busy", fileName: "busy.jsonl" }]
+  });
+  expect(finalDelete.status).toBe(200);
+  expect((await finalDelete.json()).failed).toEqual([]);
+  expect(existsSync(join(nativeDir, "busy.jsonl"))).toBe(false);
+});

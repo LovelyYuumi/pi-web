@@ -673,3 +673,175 @@ html.is-sidebar-dragging * {
     translate: none;
   }
 }
+
+/* ---------- Project Inline Batch Selection Mode ---------- */
+.tree-project-group.is-batch-mode > .tree-project-row {
+  background: color-mix(in oklab, var(--accent) 8%, transparent);
+}
+
+.tree-batch-bar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 4px 6px 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--accent) 24%, var(--line));
+  background: color-mix(in oklab, var(--elevated, var(--bg-surface)) 92%, var(--accent) 8%);
+  box-shadow: 0 4px 12px -8px color-mix(in srgb, var(--ink) 26%, transparent);
+}
+
+.tree-batch-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tree-batch-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.tree-batch-select-all:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+}
+
+.tree-batch-select-all:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tree-batch-count {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-batch-cancel {
+  flex: none;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.tree-batch-cancel:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+
+.tree-batch-bar-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.tree-batch-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--elevated, var(--bg-surface));
+  color: var(--ink);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.tree-batch-action-btn:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--line));
+  background: color-mix(in oklab, var(--accent) 9%, var(--elevated, var(--bg-surface)));
+  color: var(--accent);
+}
+
+.tree-batch-action-btn.is-danger {
+  color: var(--danger);
+  border-color: color-mix(in oklab, var(--danger) 28%, var(--line));
+}
+
+.tree-batch-action-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: color-mix(in oklab, var(--danger) 46%, var(--line));
+  color: var(--danger);
+}
+
+.tree-batch-action-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.tree-batch-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1.5px solid var(--line-strong, var(--border-strong));
+  background: var(--elevated, var(--bg-surface));
+  color: var(--accent-ink, #fff);
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tree-batch-box.is-checked,
+.tree-batch-box.is-indeterminate {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.tree-batch-box.is-disabled {
+  border-style: dashed;
+  opacity: 0.65;
+}
+
+.tree-session-row.is-batch-row .tree-session-item {
+  padding-inline-start: 10px;
+  padding-inline-end: 8px;
+  gap: 8px;
+}
+
+.tree-session-row.is-batch-selected {
+  background: color-mix(in oklab, var(--accent) 13%, transparent);
+}
+
+.tree-session-row.is-batch-selected:hover {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+}
+
+.tree-session-row.is-batch-selected .tree-session-title {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+}
+
+.tree-session-row.is-batch-disabled {
+  opacity: 0.48;
+}
+
+.tree-session-row.is-batch-disabled .tree-session-item {
+  cursor: not-allowed;
+}

@@ -14,6 +14,9 @@ import {
   sessionUiStateId,
   STANDALONE_SCOPE_ID,
   type ActiveSessionSummary,
+  type BatchManageSessionFailure,
+  type BatchManageSessionItem,
+  type BatchManageSessionsResult,
   type ForkSessionRequest,
   type ForkSessionResponse,
   type HistoricalSessionMeta,
@@ -1057,7 +1060,13 @@ export class RuntimeManager {
   }
 
   async manageSession(
-    projectId: string, folderId: string, sessionId: string, from: SessionLocation, action: SessionLibraryAction, fileName?: string
+    projectId: string,
+    folderId: string,
+    sessionId: string,
+    from: SessionLocation,
+    action: SessionLibraryAction,
+    fileName?: string,
+    emitChanged = true
   ): Promise<void> {
     const destination = action === "archive" && from === "active" ? "archive"
       : action === "trash" && from !== "trash" ? "trash"
@@ -1122,7 +1131,42 @@ export class RuntimeManager {
         this.emitBroadcast({ type: "session_closed", sessionKey: runtime.sessionKey });
       }
     }
-    this.emitBroadcast({ type: "sessions_changed", projectId });
+    if (emitChanged) {
+      this.emitBroadcast({ type: "sessions_changed", projectId });
+    }
+  }
+
+  async manageSessionsBatch(
+    projectId: string,
+    items: BatchManageSessionItem[],
+    from: SessionLocation,
+    action: SessionLibraryAction
+  ): Promise<BatchManageSessionsResult> {
+    const succeeded: BatchManageSessionItem[] = [];
+    const failed: BatchManageSessionFailure[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const dedupKey = `${item.folderId}\0${item.sessionId}\0${item.fileName}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      try {
+        await this.manageSession(projectId, item.folderId, item.sessionId, from, action, item.fileName, false);
+        succeeded.push(item);
+      } catch (error) {
+        failed.push({
+          ...item,
+          error: error instanceof Error ? error.message : "会话操作失败。"
+        });
+      }
+    }
+    if (succeeded.length > 0) {
+      this.emitBroadcast({ type: "sessions_changed", projectId });
+    }
+    return {
+      succeeded,
+      failed,
+      library: this.getSessionLibrary(projectId)
+    };
   }
 
   async cloneSession(projectId: string, folderId: string, sessionId: string, fileName?: string): Promise<SessionRuntime> {

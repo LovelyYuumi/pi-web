@@ -10,7 +10,15 @@ import type { ComponentChildren } from "preact";
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { lexStreamingMarkdown, splitPendingMarkdownLink, type MarkdownStream } from "./markdown-stream";
+import {
+  analyzeTableColumns,
+  serializeTableToMarkdown,
+  serializeTableToTsv,
+  shouldWrapTableInlineCode,
+  type TableLayoutMetrics
+} from "./markdown-table";
 import { AlertIcon, FileTextIcon, InfoIcon, PinIcon, SparklesIcon, WarningIcon } from "../components/Icons";
+import { Dialog } from "../components/ui/Dialog";
 
 const IS_BROWSER = typeof window !== "undefined" && typeof document !== "undefined";
 const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -89,6 +97,310 @@ function MarkdownScroller({ table = false, children }: { table?: boolean; childr
     </div>
   </div>;
 }
+
+const MAX_INLINE_TABLE_BREAKOUT_PX = 1440;
+const MIN_BREAKOUT_GAIN_PX = 96;
+
+function hasHorizontalClipAncestor(host: HTMLElement, stopAt: HTMLElement): boolean {
+  let cur = host.parentElement;
+  while (cur && cur !== stopAt) {
+    const ovx = getComputedStyle(cur).overflowX;
+    if (ovx === "hidden" || ovx === "clip" || ovx === "scroll" || ovx === "auto") {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function renderMarkdownTableElement(
+  t: Tokens.Table,
+  key: string,
+  options: MarkdownRenderOptions,
+  live: boolean,
+  metrics: TableLayoutMetrics,
+  inModal: boolean
+): ComponentChildren {
+  const aligns = Array.isArray(t.align) ? t.align : [];
+  const minWidth = inModal ? metrics.modalMinTableWidthPx : metrics.minTableWidthPx;
+  const balanced = metrics.columns.length > 1;
+  return (
+    <table
+      class={balanced ? "md-table-balanced" : undefined}
+      style={minWidth > 0 ? { minInlineSize: `${minWidth}px` } : undefined}
+    >
+      {balanced ? (
+        <colgroup>
+          {metrics.columns.map((col, ci) => (
+            <col key={`${key}-col-${ci}`} style={{ width: `${col.widthPercent}%` }} />
+          ))}
+        </colgroup>
+      ) : null}
+      <thead>
+        <tr>
+          {t.header.map((cell, ci) => {
+            const align = aligns[ci];
+            const compactHeader = metrics.columns[ci]?.compactHeader;
+            return (
+              <th
+                key={`${key}-th-${ci}`}
+                scope="col"
+                class={compactHeader ? "is-nowrap" : undefined}
+                style={align ? { textAlign: align } : undefined}
+              >
+                {renderInline(cell.tokens, `${key}-th-${ci}`, options)}
+              </th>
+            );
+          })}
+        </tr>
+      </thead>
+      <tbody>
+        {t.rows.map((row, ri) => (
+          <tr key={`${key}-tr-${ri}`}>
+            {row.map((cell, ci) => {
+              const align = aligns[ci];
+              return (
+                <td
+                  key={`${key}-td-${ri}-${ci}`}
+                  style={align ? { textAlign: align } : undefined}
+                >
+                  {renderBlockInline(
+                    cell.tokens,
+                    `${key}-td-${ri}-${ci}`,
+                    options,
+                    live && ri === t.rows.length - 1 && ci === row.length - 1
+                  )}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+interface TableBreakoutGeometry {
+  canBreakout: boolean;
+  widthPx: number;
+  shiftPx: number;
+}
+
+const MdTableBlockInteractive = memo(function MdTableBlockInteractive({
+  table,
+  metrics,
+  inlineTable,
+  renderModalTable
+}: {
+  table: Tokens.Table;
+  metrics: TableLayoutMetrics;
+  inlineTable: ComponentChildren;
+  renderModalTable: () => ComponentChildren;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<number>();
+  const [wide, setWide] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [copied, setCopied] = useState<"" | "md" | "tsv">("");
+  const [hidden, setHidden] = useState({ start: false, end: false });
+  const [breakout, setBreakout] = useState<TableBreakoutGeometry>({
+    canBreakout: false,
+    widthPx: 0,
+    shiftPx: 0
+  });
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const viewport = viewportRef.current;
+    if (!host || !viewport) return;
+
+    const scrollContainer = host.closest<HTMLElement>(".feed-scroll, .wb-md-preview");
+
+    const updateOverflow = () => {
+      const offset = Math.abs(viewport.scrollLeft);
+      const start = offset > 1;
+      const end = viewport.scrollWidth - viewport.clientWidth - offset > 1;
+      setHidden((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
+
+    const updateBreakout = () => {
+      if (!scrollContainer || hasHorizontalClipAncestor(host, scrollContainer)) {
+        setBreakout((prev) => (prev.canBreakout ? { canBreakout: false, widthPx: 0, shiftPx: 0 } : prev));
+        return;
+      }
+      const cRect = scrollContainer.getBoundingClientRect();
+      const cs = getComputedStyle(scrollContainer);
+      const padLeft = parseFloat(cs.paddingLeft) || 0;
+      const padRight = parseFloat(cs.paddingRight) || 0;
+      const contentLeft = cRect.left + padLeft;
+      const contentWidth = Math.max(0, scrollContainer.clientWidth - padLeft - padRight);
+      const hRect = host.getBoundingClientRect();
+      const targetWidth = Math.floor(Math.min(contentWidth, MAX_INLINE_TABLE_BREAKOUT_PX));
+      const gain = targetWidth - hRect.width;
+      if (gain < MIN_BREAKOUT_GAIN_PX || targetWidth <= 0) {
+        setBreakout((prev) => (prev.canBreakout ? { canBreakout: false, widthPx: 0, shiftPx: 0 } : prev));
+        return;
+      }
+      const targetLeft = contentLeft + Math.max(0, (contentWidth - targetWidth) / 2);
+      const shiftPx = Math.round(targetLeft - hRect.left);
+      setBreakout((prev) => (
+        prev.canBreakout && prev.widthPx === targetWidth && prev.shiftPx === shiftPx
+          ? prev
+          : { canBreakout: true, widthPx: targetWidth, shiftPx }
+      ));
+    };
+
+    const updateAll = () => {
+      updateBreakout();
+      updateOverflow();
+    };
+
+    updateAll();
+    const observer = new ResizeObserver(updateAll);
+    observer.observe(host);
+    observer.observe(viewport);
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
+    if (scrollContainer) observer.observe(scrollContainer);
+    viewport.addEventListener("scroll", updateOverflow, { passive: true });
+    window.addEventListener("resize", updateAll, { passive: true });
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("scroll", updateOverflow);
+      window.removeEventListener("resize", updateAll);
+    };
+  }, [metrics.colCount, metrics.rowCount, metrics.minTableWidthPx]);
+
+  useEffect(() => {
+    if (wide && !breakout.canBreakout) {
+      setWide(false);
+    }
+  }, [wide, breakout.canBreakout]);
+
+  const copyPayload = async (kind: "md" | "tsv") => {
+    try {
+      const text = kind === "md" ? serializeTableToMarkdown(table) : serializeTableToTsv(table);
+      await navigator.clipboard.writeText(text);
+      setCopied(kind);
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(""), 1600);
+    } catch {
+      // Ignore clipboard failures in restricted environments.
+    }
+  };
+
+  const activeWide = wide && breakout.canBreakout;
+  const overflows = hidden.start || hidden.end;
+  const blockStyle = activeWide
+    ? ({
+        "--md-table-wide-w": `${breakout.widthPx}px`,
+        "--md-table-wide-shift": `${breakout.shiftPx}px`
+      } as Record<string, string>)
+    : undefined;
+
+  return (
+    <div ref={hostRef} class="md-table-host">
+      <div
+        class={`md-table-block${activeWide ? " is-wide" : ""}${overflows ? " is-overflowing" : ""}`}
+        style={blockStyle}
+      >
+        <div class="md-table-header">
+          <div class="md-table-meta">
+            <span class="md-table-stats mono">
+              {uiText("{0} 列 · {1} 行", metrics.colCount, metrics.rowCount)}
+            </span>
+            {overflows ? (
+              <span class="md-table-scroll-hint">{uiText("可左右滑动")}</span>
+            ) : null}
+          </div>
+          <div class="md-code-actions md-table-actions">
+            {breakout.canBreakout || activeWide ? (
+              <button
+                type="button"
+                class={`md-code-btn${activeWide ? " is-active" : ""}`}
+                onClick={() => setWide((v) => !v)}
+                aria-pressed={activeWide}
+                data-tooltip={activeWide ? uiText("还原正文宽度") : uiText("页内宽屏展开表格")}
+              >
+                {activeWide ? uiText("收起") : uiText("宽屏")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              class="md-code-btn"
+              onClick={() => setModalOpen(true)}
+              data-tooltip={uiText("全屏弹窗查看表格")}
+            >
+              {uiText("全屏")}
+            </button>
+            <button
+              type="button"
+              class="md-code-btn"
+              onClick={() => void copyPayload("md")}
+              data-tooltip={uiText("复制 Markdown 表格")}
+            >
+              {copied === "md" ? uiText("已复制") : uiText("复制")}
+            </button>
+          </div>
+        </div>
+        <div
+          class="md-scroll-frame md-table-frame"
+          data-overflow-start={hidden.start || undefined}
+          data-overflow-end={hidden.end || undefined}
+        >
+          <div
+            ref={viewportRef}
+            class="md-table-wrap"
+            tabIndex={0}
+            role="region"
+            aria-label={uiText("数据表格")}
+          >
+            {inlineTable}
+          </div>
+        </div>
+      </div>
+
+      {modalOpen ? (
+        <Dialog
+          open={modalOpen}
+          onClose={() => setModalOpen(false)}
+          size="xl"
+          className="md-table-dialog"
+          title={uiText("表格查看")}
+          description={uiText("共 {0} 列 · {1} 行", metrics.colCount, metrics.rowCount)}
+          footer={
+            <>
+              <span class="md-table-dialog-hint">{uiText("按 Esc 关闭")}</span>
+              <span class="spacer" />
+              <button
+                type="button"
+                class="ui-btn ui-btn-ghost ui-btn-sm"
+                onClick={() => void copyPayload("tsv")}
+              >
+                {copied === "tsv" ? uiText("已复制表格") : uiText("复制为表格 (TSV)")}
+              </button>
+              <button
+                type="button"
+                class="ui-btn ui-btn-secondary ui-btn-sm"
+                onClick={() => void copyPayload("md")}
+              >
+                {copied === "md" ? uiText("已复制 Markdown") : uiText("复制 Markdown")}
+              </button>
+            </>
+          }
+        >
+          <div class="md-table-dialog-scroll turn-markdown" tabIndex={0} role="region" aria-label={uiText("全屏数据表格")}>
+            {renderModalTable()}
+          </div>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+});
 
 const STREAM_HIGHLIGHT_INTERVAL_MS = 260;
 
@@ -340,7 +652,12 @@ export function extractMarkdownWorkspaceImages(
   return out;
 }
 
-type MarkdownRenderOptions = Pick<MarkdownProps, "onOpenLink" | "imageSource" | "generatedImages" | "workspaceImages">;
+type MarkdownRenderOptions = Pick<
+  MarkdownProps,
+  "onOpenLink" | "imageSource" | "generatedImages" | "workspaceImages"
+> & {
+  inTable?: boolean;
+};
 
 function imageAlt(alt: string, key?: string) {
   return <span key={key} class="md-img-alt">{uiText("[图片: ")}{alt || uiText("图片预览")}]</span>;
@@ -385,9 +702,17 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, options: M
       case "codespan": {
         const text = (tok as Tokens.Codespan).text;
         const file = onOpenLink && inlineFileAnswerLink(text);
-        const code = <code key={key} class="md-inline-code">{text}</code>;
+        const wrappable = Boolean(options.inTable && shouldWrapTableInlineCode(text));
+        const code = <code key={key} class={wrappable ? "md-inline-code is-wrappable" : "md-inline-code"}>{text}</code>;
         return file ? (
-          <button key={key} type="button" class="md-workbench-link" onClick={() => onOpenLink?.(file)}>{code}</button>
+          <button
+            key={key}
+            type="button"
+            class={wrappable ? "md-workbench-link is-wrappable" : "md-workbench-link"}
+            onClick={() => onOpenLink?.(file)}
+          >
+            {code}
+          </button>
         ) : code;
       }
       case "br":
@@ -611,46 +936,25 @@ function renderBlocks(tokens: Token[], keyPrefix: string, options: MarkdownRende
       }
       case "table": {
         const t = tok as Tokens.Table;
-        const aligns = Array.isArray(t.align) ? t.align : [];
-        const table = (
-          <table>
-            <thead>
-              <tr>
-                {t.header.map((cell, ci) => {
-                  const align = aligns[ci];
-                  return (
-                    <th
-                      key={`${key}-th-${ci}`}
-                      scope="col"
-                      style={align ? { textAlign: align } : undefined}
-                    >
-                      {renderInline(cell.tokens, `${key}-th-${ci}`, options)}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {t.rows.map((row, ri) => (
-                <tr key={`${key}-tr-${ri}`}>
-                  {row.map((cell, ci) => {
-                    const align = aligns[ci];
-                    return (
-                      <td
-                        key={`${key}-td-${ri}-${ci}`}
-                        style={align ? { textAlign: align } : undefined}
-                      >
-                        {renderBlockInline(cell.tokens, `${key}-td-${ri}-${ci}`, options, live && ri === t.rows.length - 1 && ci === row.length - 1)}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        const metrics = analyzeTableColumns(t);
+        const tableOptions: MarkdownRenderOptions = options.inTable ? options : { ...options, inTable: true };
+        const buildTable = (inModal: boolean) => renderMarkdownTableElement(t, key, tableOptions, live && !inModal, metrics, inModal);
+        if (!IS_BROWSER) {
+          return (
+            <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label={uiText("数据表格")}>
+              {buildTable(false)}
+            </div>
+          );
+        }
+        return (
+          <MdTableBlockInteractive
+            key={key}
+            table={t}
+            metrics={metrics}
+            inlineTable={buildTable(false)}
+            renderModalTable={() => buildTable(true)}
+          />
         );
-        return IS_BROWSER ? <MarkdownScroller key={key} table>{table}</MarkdownScroller>
-          : <div key={key} class="md-table-wrap" tabIndex={0} role="region" aria-label={uiText("数据表格")}>{table}</div>;
       }
       case "hr":
         return <hr key={key} />;

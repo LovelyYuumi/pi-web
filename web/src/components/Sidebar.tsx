@@ -32,7 +32,9 @@ import { ThemeQuickPopover } from "./ThemeQuickPopover";
 import type { AppearancePrefs, ColorSchemePref, PaletteId, ThemeFxOptionKey } from "../lib/appearance";
 import {
   ActivityIcon,
+  ArchiveIcon,
   BookOpenIcon,
+  CheckIcon,
   ClockIcon,
   CloseIcon,
   FolderPlusIcon,
@@ -42,6 +44,7 @@ import {
   GripVerticalIcon,
   KeyboardIcon,
   MaximizePaneIcon,
+  MinusIcon,
   PinIcon,
   PlusIcon,
   ProjectFolderIcon,
@@ -51,7 +54,8 @@ import {
   SearchIcon,
   FolderTreeIcon,
   SidebarIcon,
-  SlidersIcon
+  SlidersIcon,
+  TrashIcon
 } from "./Icons";
 import "../styles/sidebar-filters.css";
 
@@ -76,6 +80,13 @@ interface SidebarProps {
   onResumeSession: (projectId: string, session: HistoricalSessionMeta, hit?: SessionTextMatch) => void;
   onOpenSessionLibrary: (project: RegisteredProject) => void;
   onSessionAction: (project: RegisteredProject, session: HistoricalSessionMeta, action: SessionRowAction) => Promise<void>;
+  onBatchSessionAction?: (
+    project: RegisteredProject,
+    sessions: HistoricalSessionMeta[],
+    action: "archive" | "delete",
+    pinnedPaths: ReadonlySet<string>,
+    onDone?: () => void
+  ) => Promise<boolean>;
   onRefreshAll: () => void;
   onOpenCreateProject: () => void;
   onOpenManageProject: (project: RegisteredProject) => void;
@@ -145,6 +156,7 @@ export const Sidebar = memo(function Sidebar({
   onResumeSession,
   onOpenSessionLibrary,
   onSessionAction,
+  onBatchSessionAction,
   onRefreshAll,
   onOpenCreateProject,
   onOpenManageProject,
@@ -181,6 +193,10 @@ export const Sidebar = memo(function Sidebar({
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<SidebarFilter>("all");
   const [limits, setLimits] = useState<Record<string, number>>({});
+  const [batchProjectId, setBatchProjectId] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
+  const lastSelectedPathRef = useRef<string | null>(null);
   const treeScroll = useRef<HTMLDivElement>(null);
   const lastSearchRequest = useRef(focusSearchSeq);
   const searchToggle = useRef<HTMLButtonElement>(null);
@@ -374,7 +390,82 @@ export const Sidebar = memo(function Sidebar({
       .filter((x): x is { project: RegisteredProject; sessions: HistoricalSessionMeta[] } => x !== null);
   }, [orderedScopes, standalone, orderedSessionsByProject, trimmedQuery, bodyResults, statusFilter, pinnedSet, sessionUiState, currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
 
-  const canReorder = statusFilter === "all" && !trimmedQuery;
+  const isUnfiltered = statusFilter === "all" && !trimmedQuery;
+  const canReorder = isUnfiltered && !batchProjectId;
+
+  const isSessionSelectable = useCallback((projectId: string, s: HistoricalSessionMeta): { selectable: boolean; reason?: string } => {
+    if (s.detached) return { selectable: false, reason: uiText("已脱离目录，需先重新关联") };
+    const isCurrent = projectId === currentProjectId && (activeSessionFile
+      ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey);
+    const st = isCurrent ? activeSessionStatus : s.activeStatus;
+    if (st === "running" || st === "waiting_input") {
+      return { selectable: false, reason: uiText("运行中或等待确认，暂不可批量操作") };
+    }
+    return { selectable: true };
+  }, [currentProjectId, activeSessionFile, activeSessionKey, activeSessionStatus]);
+
+  const enterBatchMode = useCallback((projectId: string) => {
+    setBatchProjectId(projectId);
+    setSelectedPaths(new Set());
+    lastSelectedPathRef.current = null;
+    setEmptyProject(undefined);
+    setExpanded((prev) => {
+      if (prev[projectId] === true) return prev;
+      const next = { ...prev, [projectId]: true };
+      writeSidebarExpanded(next);
+      return next;
+    });
+  }, []);
+
+  const exitBatchMode = useCallback(() => {
+    setBatchProjectId(null);
+    setSelectedPaths(new Set());
+    lastSelectedPathRef.current = null;
+  }, []);
+
+  // Prune stale or newly busy selections whenever the active batch project's list updates.
+  useEffect(() => {
+    if (!batchProjectId) return;
+    const projectStillExists = sessionScopes.some((p) => p.projectId === batchProjectId);
+    const list = sessionsByProject[batchProjectId] ?? [];
+    if (!projectStillExists || list.length === 0) {
+      exitBatchMode();
+      return;
+    }
+    const validSelectable = new Set(
+      list.filter((s) => isSessionSelectable(batchProjectId, s).selectable).map((s) => s.filePath)
+    );
+    setSelectedPaths((prev) => {
+      let changed = false;
+      for (const path of prev) {
+        if (!validSelectable.has(path)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const path of prev) {
+        if (validSelectable.has(path)) next.add(path);
+      }
+      return next;
+    });
+  }, [batchProjectId, sessionScopes, sessionsByProject, isSessionSelectable, exitBatchMode]);
+
+  // Allow Esc to exit batch-select mode when no modal dialog or input field owns focus.
+  useEffect(() => {
+    if (!batchProjectId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || batchBusy) return;
+      if (document.querySelector("dialog[open]:not(.navigation-drawer):not(.askq-dock)")) return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      event.preventDefault();
+      exitBatchMode();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [batchProjectId, batchBusy, exitBatchMode]);
 
   const getCurrentReorderIds = useCallback((meta: ReorderMeta): string[] => {
     if (meta.kind === "project") {
@@ -616,11 +707,11 @@ export const Sidebar = memo(function Sidebar({
         </span>
         <div class="sidebar-head-actions">
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={!canReorder || !canExpandAll}
+            disabled={!isUnfiltered || !canExpandAll}
             aria-label={uiText("展开所有项目")} data-tooltip={uiText("展开所有项目")}
             onClick={() => setAllProjectsExpanded(true)}><ProjectDisclosureIcon /></button>
           <button type="button" class="btn-ghost btn-icon-xs"
-            disabled={!canReorder || !canCollapseAll}
+            disabled={!isUnfiltered || !canCollapseAll}
             aria-label={uiText("收起所有项目")} data-tooltip={uiText("收起所有项目")}
             onClick={() => setAllProjectsExpanded(false)}><ProjectDisclosureIcon collapse /></button>
           <button
@@ -672,8 +763,9 @@ export const Sidebar = memo(function Sidebar({
             const name = isStandalone ? uiText("无项目会话") : project.name;
             const isActiveProject = project.projectId === currentProjectId;
             const activeIndex = isActiveProject ? sessions.findIndex(s => activeSessionFile ? s.filePath === activeSessionFile : s.activeSessionKey === activeSessionKey) : -1;
-            const shown = sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
-            const isOpen = !canReorder || (isEmpty(project.projectId)
+            const isBatchProject = batchProjectId === project.projectId;
+            const shown = isBatchProject || sessions.length <= 96 || trimmedQuery ? sessions.length : Math.max(64, limits[project.projectId] ?? 0, activeIndex + 1);
+            const isOpen = isBatchProject || !isUnfiltered || (isEmpty(project.projectId)
               ? emptyProject === project.projectId
               : expanded[project.projectId] ?? (isActiveProject || (isStandalone && sessions.length > 0)));
             const isMultiFolder = project.folders.length > 1;
@@ -686,12 +778,94 @@ export const Sidebar = memo(function Sidebar({
             const projectGrabbed = reorder.isKeyboardGrabbed("project", project.projectId);
             const projectCanDrag = !isStandalone && canReorder && orderedProjects.length > 1;
             const sessionCount = isLoading(project.projectId) ? uiText("读取会话中…")
-              : uiText(canReorder ? "会话数 {0}" : "匹配的会话数 {0}", sessions.length);
+              : uiText(isUnfiltered ? "会话数 {0}" : "匹配的会话数 {0}", sessions.length);
+            const canBatchProject = Boolean(onBatchSessionAction && (sessionsByProject[project.projectId]?.some((s) => !s.detached) ?? false));
+
+            const batchSelectableSessions = isBatchProject
+              ? sessions.filter((s) => isSessionSelectable(project.projectId, s).selectable)
+              : [];
+            const batchRegularSelectable = isBatchProject
+              ? batchSelectableSessions.filter((s) => {
+                  const uiId = sessionUiStateId(project.projectId, s.filePath, s.sessionId);
+                  return !(uiId && pinnedSet.has(uiId));
+                })
+              : [];
+            const batchPinnedSelectableCount = batchSelectableSessions.length - batchRegularSelectable.length;
+            const batchSelectedSessions = isBatchProject
+              ? batchSelectableSessions.filter((s) => selectedPaths.has(s.filePath))
+              : [];
+            const allRegularSelected = isBatchProject && batchRegularSelectable.length > 0
+              && batchRegularSelectable.every((s) => selectedPaths.has(s.filePath));
+
+            const toggleBatchRow = (target: HistoricalSessionMeta, shiftKey: boolean) => {
+              if (batchBusy) return;
+              const eligibility = isSessionSelectable(project.projectId, target);
+              if (!eligibility.selectable) return;
+              const wasSelected = selectedPaths.has(target.filePath);
+              setSelectedPaths((prev) => {
+                const next = new Set(prev);
+                if (shiftKey && lastSelectedPathRef.current) {
+                  const anchorIdx = sessions.findIndex((item) => item.filePath === lastSelectedPathRef.current);
+                  const targetIdx = sessions.findIndex((item) => item.filePath === target.filePath);
+                  if (anchorIdx !== -1 && targetIdx !== -1) {
+                    const [start, end] = anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx];
+                    const shouldSelect = !wasSelected;
+                    for (let i = start; i <= end; i++) {
+                      const item = sessions[i]!;
+                      if (!isSessionSelectable(project.projectId, item).selectable) continue;
+                      if (shouldSelect) next.add(item.filePath);
+                      else next.delete(item.filePath);
+                    }
+                    return next;
+                  }
+                }
+                if (wasSelected) next.delete(target.filePath);
+                else next.add(target.filePath);
+                return next;
+              });
+              lastSelectedPathRef.current = target.filePath;
+            };
+
+            const toggleSelectAllRegular = () => {
+              if (batchBusy) return;
+              if (allRegularSelected || (batchRegularSelectable.length === 0 && batchSelectedSessions.length > 0)) {
+                setSelectedPaths(new Set());
+              } else {
+                setSelectedPaths((prev) => {
+                  const next = new Set(prev);
+                  for (const item of batchRegularSelectable) next.add(item.filePath);
+                  return next;
+                });
+              }
+              lastSelectedPathRef.current = null;
+            };
+
+            const runBatchAction = async (action: "archive" | "delete") => {
+              if (!onBatchSessionAction || batchBusy || batchSelectedSessions.length === 0) return;
+              const selectedPinnedPaths = new Set<string>();
+              for (const item of batchSelectedSessions) {
+                const uiId = sessionUiStateId(project.projectId, item.filePath, item.sessionId);
+                if (uiId && pinnedSet.has(uiId)) selectedPinnedPaths.add(item.filePath);
+              }
+              if (action === "delete") {
+                void onBatchSessionAction(project, batchSelectedSessions, "delete", selectedPinnedPaths, () => {
+                  exitBatchMode();
+                });
+                return;
+              }
+              setBatchBusy(true);
+              try {
+                const done = await onBatchSessionAction(project, batchSelectedSessions, "archive", selectedPinnedPaths);
+                if (done) exitBatchMode();
+              } finally {
+                setBatchBusy(false);
+              }
+            };
 
             return (
               <div
                 key={project.projectId}
-                class={`tree-project-group${isStandalone ? " tree-standalone-group" : ""}${isOpen ? " is-open" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
+                class={`tree-project-group${isStandalone ? " tree-standalone-group" : ""}${isOpen ? " is-open" : ""}${isBatchProject ? " is-batch-mode" : ""}${projectGrabbed ? " is-kb-grabbed" : ""}`}
                 data-reorder-item={isStandalone ? undefined : project.projectId}
                 data-reorder-kind={isStandalone ? undefined : "project"}
               >
@@ -720,9 +894,9 @@ export const Sidebar = memo(function Sidebar({
                     aria-label={isStandalone ? uiText(isOpen ? "收起无项目会话" : "展开无项目会话")
                       : uiText("{0} {1} 的会话", isOpen ? uiText("收起") : uiText("展开"), name)}
                     aria-expanded={isOpen}
-                    data-tooltip={canReorder ? (isOpen ? uiText("收起 {0}", name) : uiText("展开 {0}", name)) : undefined}
+                    data-tooltip={isUnfiltered ? (isOpen ? uiText("收起 {0}", name) : uiText("展开 {0}", name)) : undefined}
                     data-tooltip-placement="right"
-                    disabled={!canReorder}
+                    disabled={!isUnfiltered}
                     onClick={() => toggleProjectExpand(project.projectId)}
                   >
                     {isStandalone ? <FileTextIcon size={16} /> : <ProjectFolderIcon open={isOpen} size={16} />}
@@ -734,7 +908,7 @@ export const Sidebar = memo(function Sidebar({
                     aria-expanded={isOpen}
                     onClick={() => {
                       if (reorder.shouldSuppressClick()) return;
-                      if (!canReorder) {
+                      if (!isUnfiltered) {
                         if (!isStandalone) onSelectProject(project.projectId);
                         return;
                       }
@@ -770,6 +944,10 @@ export const Sidebar = memo(function Sidebar({
                       entries={() => [
                         ...(!isStandalone && onOpenCreateWorktree ? [{ label: uiText("新建隔离 Worktree 会话"), onSelect: () => onOpenCreateWorktree(project) }] : []),
                         ...(!isStandalone ? [{ label: uiText("管理项目目录"), onSelect: () => onOpenManageProject(project) }] : []),
+                        ...(canBatchProject ? [{
+                          label: isBatchProject ? uiText("退出批量管理") : uiText("批量管理会话"),
+                          onSelect: () => isBatchProject ? exitBatchMode() : enterBatchMode(project.projectId)
+                        }] : []),
                         { label: uiText("已归档的会话"), onSelect: () => onOpenSessionLibrary(project) }
                       ]} />
                   </div>
@@ -777,6 +955,67 @@ export const Sidebar = memo(function Sidebar({
 
                 {isOpen ? (
                   <div class="tree-sessions-list" role="group" aria-label={isStandalone ? name : uiText("{0} 的会话", name)}>
+                    {isBatchProject ? (
+                      <div class="tree-batch-bar" role="toolbar" aria-label={uiText("批量管理 {0} 的会话", name)}>
+                        <div class="tree-batch-bar-row">
+                          <button
+                            type="button"
+                            class="tree-batch-select-all"
+                            disabled={batchBusy || (batchRegularSelectable.length === 0 && batchSelectedSessions.length === 0)}
+                            onClick={toggleSelectAllRegular}
+                            data-tooltip={
+                              batchRegularSelectable.length === 0 && batchPinnedSelectableCount > 0
+                                ? uiText("仅剩已置顶会话，请手动勾选")
+                                : batchPinnedSelectableCount > 0
+                                  ? uiText("全选默认跳过 {0} 条已置顶会话（可手动勾选）", batchPinnedSelectableCount)
+                                  : uiText("全选或取消全选（支持 Shift 连选）")
+                            }
+                          >
+                            <span
+                              class={`tree-batch-box${allRegularSelected ? " is-checked" : batchSelectedSessions.length > 0 ? " is-indeterminate" : ""}`}
+                              aria-hidden="true"
+                            >
+                              {allRegularSelected ? <CheckIcon size={10} /> : batchSelectedSessions.length > 0 ? <MinusIcon size={10} /> : null}
+                            </span>
+                            <span class="tree-batch-count">
+                              {batchSelectedSessions.length > 0
+                                ? uiText("已选 {0} 项", batchSelectedSessions.length)
+                                : uiText("全选")}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            class="tree-batch-cancel"
+                            disabled={batchBusy}
+                            onClick={exitBatchMode}
+                          >
+                            {uiText("完成")}
+                          </button>
+                        </div>
+                        <div class="tree-batch-bar-actions">
+                          <button
+                            type="button"
+                            class="tree-batch-action-btn"
+                            disabled={batchBusy || batchSelectedSessions.length === 0}
+                            onClick={() => void runBatchAction("archive")}
+                            data-tooltip={uiText("将选中的会话移入归档（可恢复）")}
+                          >
+                            <ArchiveIcon size={12} />
+                            <span>{uiText("归档")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            class="tree-batch-action-btn is-danger"
+                            disabled={batchBusy || batchSelectedSessions.length === 0}
+                            onClick={() => void runBatchAction("delete")}
+                            data-tooltip={uiText("永久删除选中的会话")}
+                          >
+                            <TrashIcon size={12} />
+                            <span>{uiText("删除")}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     {(orphanWorktreesByProject?.[project.projectId]?.length ?? 0) > 0 && onOpenOrphanWorktrees ? (
                       <button
                         type="button"
@@ -832,6 +1071,9 @@ export const Sidebar = memo(function Sidebar({
                           group: sessionGroup
                         };
                         const sessionGrabbed = reorder.isKeyboardGrabbed("session", s.filePath, project.projectId);
+                        const batchEligibility = isBatchProject ? isSessionSelectable(project.projectId, s) : undefined;
+                        const batchSelected = Boolean(isBatchProject && batchEligibility?.selectable && selectedPaths.has(s.filePath));
+                        const batchDisabled = Boolean(isBatchProject && !batchEligibility?.selectable);
                         return (
                           <div
                             key={s.filePath}
@@ -841,7 +1083,7 @@ export const Sidebar = memo(function Sidebar({
                             data-reorder-group={sessionGroup}
                           >
                           <div
-                            class={`${isCurrentSession ? "tree-session-row is-current" : "tree-session-row"}${sessionCanDrag ? " is-reorderable" : ""}`}
+                            class={`${isCurrentSession ? "tree-session-row is-current" : "tree-session-row"}${sessionCanDrag ? " is-reorderable" : ""}${isBatchProject ? " is-batch-row" : ""}${batchSelected ? " is-batch-selected" : ""}${batchDisabled ? " is-batch-disabled" : ""}`}
                             onPointerDown={sessionCanDrag ? (e) => reorder.startPointerDrag(e, sessionMeta) : undefined}
                           >
                             {sessionCanDrag ? (
@@ -862,15 +1104,36 @@ export const Sidebar = memo(function Sidebar({
                             <button
                               type="button"
                               class="tree-session-item"
-                              onClick={() => {
+                              role={isBatchProject ? "checkbox" : undefined}
+                              aria-checked={isBatchProject ? batchSelected : undefined}
+                              aria-disabled={batchDisabled ? "true" : undefined}
+                              disabled={batchDisabled}
+                              onClick={(event) => {
+                                if (isBatchProject) {
+                                  event.preventDefault();
+                                  toggleBatchRow(s, event.shiftKey);
+                                  return;
+                                }
                                 if (reorder.shouldSuppressClick()) return;
                                 onResumeSession(project.projectId, s, hits?.[0]);
                               }}
-                              aria-current={isCurrentSession ? "page" : undefined}
-                              data-tooltip={`${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}\n${updated}`}
+                              aria-current={!isBatchProject && isCurrentSession ? "page" : undefined}
+                              data-tooltip={
+                                batchDisabled && batchEligibility?.reason
+                                  ? `${title}\n${batchEligibility.reason}`
+                                  : `${title}${statusLabel ? `\n${statusLabel}` : ""}${hasUnread ? `\n${unreadTooltip}` : ""}\n${updated}`
+                              }
                               data-tooltip-placement="right"
-                              data-tooltip-if-truncated={!statusLabel && !hasUnread && parsedTitle.badges.length === 0 ? "true" : undefined}
+                              data-tooltip-if-truncated={!isBatchProject && !statusLabel && !hasUnread && parsedTitle.badges.length === 0 ? "true" : undefined}
                             >
+                              {isBatchProject ? (
+                                <span
+                                  class={`tree-batch-box tree-session-checkbox${batchSelected ? " is-checked" : ""}${batchDisabled ? " is-disabled" : ""}`}
+                                  aria-hidden="true"
+                                >
+                                  {batchSelected ? <CheckIcon size={10} /> : null}
+                                </span>
+                              ) : null}
                               <span class="tree-session-left">
                                 {isPinned ? (
                                   <span class="tree-session-pin-badge" aria-label={uiText("已置顶")}><PinIcon size={11} /></span>
@@ -913,7 +1176,7 @@ export const Sidebar = memo(function Sidebar({
                                 </span>
                               )}
                             </button>
-                            {!s.detached && <SessionActionMenu title={title} updated={updated}
+                            {!isBatchProject && !s.detached && <SessionActionMenu title={title} updated={updated}
                               pinned={isPinned}
                               onAction={(action) => onSessionAction(project, s, action)} />}
                           </div>

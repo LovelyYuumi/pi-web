@@ -66,7 +66,10 @@ export function Dialog({
       onCloseRef.current();
       const prev = triggerRef.current;
       triggerRef.current = null;
-      if (prev?.isConnected && document.activeElement === document.body) {
+      // Only restore focus to real tabbable controls; avoid bouncing focus back onto
+      // programmatic-only containers like `<article class="turn-card" tabIndex={-1}>`
+      // that receive focus on pointer clicks in Safari/WKWebView.
+      if (prev?.isConnected && prev.tabIndex >= 0 && document.activeElement === document.body) {
         prev.focus({ preventScroll: true });
       }
     };

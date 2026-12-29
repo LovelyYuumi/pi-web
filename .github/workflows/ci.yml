@@ -82,6 +82,7 @@ jobs:
         run: |
           node test/browser/responsive-workspace.mjs
           node test/browser/session-overview.mjs
+          node test/browser/table-and-batch-sessions.mjs
 
       - name: Smoke-test the built workspace in Chromium
         if: runner.os == 'macOS' && matrix.node-version == 22

@@ -12,6 +12,7 @@ import type {
   AutomationRunRecord,
   AutomationsOverviewPayload,
   AvailableEditorInfo,
+  BatchManageSessionsResult,
   BgProcessInfo,
   BgProcessLogsResult,
   CheckpointPreviewResponse,
@@ -274,6 +275,19 @@ export function manageSession(projectId: string, session: HistoricalSessionMeta,
   const { folderId, sessionId, fileName } = session;
   return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library`, {
     method: "POST", body: JSON.stringify({ folderId, sessionId, fileName, from, action })
+  });
+}
+
+export function manageSessionsBatch(
+  projectId: string,
+  sessions: HistoricalSessionMeta[],
+  from: SessionLocation,
+  action: SessionLibraryAction
+): Promise<BatchManageSessionsResult> {
+  const items = sessions.map(({ folderId, sessionId, fileName }) => ({ folderId, sessionId, fileName }));
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/session-library/batch`, {
+    method: "POST",
+    body: JSON.stringify({ items, from, action })
   });
 }
 

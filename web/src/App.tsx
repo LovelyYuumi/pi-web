@@ -56,7 +56,7 @@ import { AlertIcon, ArchiveIcon, CheckIcon, CloseIcon, GitBranchIcon, PencilIcon
 import { ProjectModal } from "./components/ProjectModal";
 import type { ConfigPanelId } from "./components/config/types";
 import { SessionArchiveView } from "./components/SessionArchiveView";
-import { SessionLibraryDialog } from "./components/SessionLibraryDialog";
+import { SessionBatchDeleteDialog, SessionLibraryDialog } from "./components/SessionLibraryDialog";
 import type { SessionRowAction } from "./components/SessionActionMenu";
 // Infrequent modals/drawers are lazy-loaded on first open to keep the main entry bundle lean.
 import { CheckpointRevertModal } from "./components/tree/CheckpointRevertModal";
@@ -164,6 +164,7 @@ import {
   installManagedPi,
   installStudioUpdate,
   manageSession,
+  manageSessionsBatch,
   openProjectDefault,
   patchSessionUiState,
   promoteFollowUp,
@@ -403,6 +404,13 @@ export function App() {
     project: RegisteredProject;
     session: HistoricalSessionMeta;
     from: SessionLocation;
+  }>();
+  const [batchDeleteDialog, setBatchDeleteDialog] = useState<{
+    project: RegisteredProject;
+    sessions: HistoricalSessionMeta[];
+    pinnedPaths: ReadonlySet<string>;
+    from: SessionLocation;
+    onDone?: () => void;
   }>();
   const removedSessionKey = useRef("");
   const displayedSessionKey = useRef("");
@@ -2327,6 +2335,67 @@ export function App() {
     }
   };
 
+  const handleSessionsBatchMoved = (
+    projectId: string,
+    movedSessions: HistoricalSessionMeta[],
+    from: SessionLocation
+  ) => {
+    if (movedSessions.length === 0) return;
+    if (connectionState !== "connected") void refreshSessionsList(projectId);
+    const movedPaths = new Set(movedSessions.map((item) => item.filePath));
+    if (from === "active") {
+      setSessionsByProject((prev) => ({
+        ...prev,
+        [projectId]: (prev[projectId] ?? []).filter((item) => !movedPaths.has(item.filePath))
+      }));
+    }
+    if (from === "active" && snapshot?.projectId === projectId) {
+      const removedCurrent = movedSessions.find((session) =>
+        snapshot.sessionFile ? snapshot.sessionFile === session.filePath : snapshot.sessionId === session.sessionId
+      );
+      if (removedCurrent) {
+        leaveRemovedSession(snapshot.sessionKey, projectId, removedCurrent.folderId);
+      }
+    }
+  };
+
+  const handleBatchSessionAction = async (
+    project: RegisteredProject,
+    sessions: HistoricalSessionMeta[],
+    action: "archive" | "delete",
+    pinnedPaths: ReadonlySet<string>,
+    onDone?: () => void
+  ): Promise<boolean> => {
+    if (sessions.length === 0) return false;
+    if (action === "delete") {
+      setBatchDeleteDialog({ project, sessions, pinnedPaths, from: "active", onDone });
+      return false;
+    }
+    try {
+      const result = await manageSessionsBatch(project.projectId, sessions, "active", "archive");
+      const okKeys = new Set(result.succeeded.map((item) => `${item.folderId}\0${item.sessionId}\0${item.fileName}`));
+      const moved = sessions.filter((s) => okKeys.has(`${s.folderId}\0${s.sessionId}\0${s.fileName}`));
+      handleSessionsBatchMoved(project.projectId, moved, "active");
+      if (connectionState !== "connected") setArchiveRefreshSeq((n) => n + 1);
+      if (result.succeeded.length > 0 && result.failed.length === 0) {
+        pushToast(uiText("已归档 {0} 条会话", result.succeeded.length), "info");
+        return true;
+      }
+      if (result.succeeded.length > 0) {
+        pushToast(
+          uiText("已归档 {0} 条会话，{1} 条已跳过（{2}）", result.succeeded.length, result.failed.length, result.failed[0]!.error),
+          "warning"
+        );
+        return false;
+      }
+      pushToast(result.failed[0]?.error || uiText("批量归档会话失败。"), "error");
+      return false;
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : uiText("批量归档会话失败。"), "error");
+      return false;
+    }
+  };
+
   const handleUndoArchive = async (id: string, { project, session }: ArchivedChat) => {
     if (restoringArchive.has(id)) return;
     setRestoringArchive((prev) => new Set(prev).add(id));
@@ -3910,6 +3979,7 @@ export function App() {
         onResumeSession={handleResumeSession}
         onOpenSessionLibrary={openArchiveView}
         onSessionAction={handleSessionAction}
+        onBatchSessionAction={handleBatchSessionAction}
         onRefreshAll={handleRefreshAllClick}
         onOpenCreateProject={handleOpenCreateProject}
         onOpenManageProject={handleOpenManageProject}
@@ -3971,6 +4041,33 @@ export function App() {
             handleSessionMoved(deleteDialog.project.projectId, session, from);
             if (connectionState !== "connected") setArchiveRefreshSeq((n) => n + 1);
             pushToast(uiText("已删除会话"), "info");
+          }}
+        />
+      ) : null}
+
+      {batchDeleteDialog ? (
+        <SessionBatchDeleteDialog
+          project={batchDeleteDialog.project}
+          sessions={batchDeleteDialog.sessions}
+          pinnedPaths={batchDeleteDialog.pinnedPaths}
+          from={batchDeleteDialog.from}
+          onClose={() => setBatchDeleteDialog(undefined)}
+          onCompleted={(result, requestedSessions) => {
+            const okKeys = new Set(result.succeeded.map((item) => `${item.folderId}\0${item.sessionId}\0${item.fileName}`));
+            const removed = requestedSessions.filter((s) => okKeys.has(`${s.folderId}\0${s.sessionId}\0${s.fileName}`));
+            handleSessionsBatchMoved(batchDeleteDialog.project.projectId, removed, batchDeleteDialog.from);
+            if (connectionState !== "connected") setArchiveRefreshSeq((n) => n + 1);
+            if (result.succeeded.length > 0 && result.failed.length === 0) {
+              pushToast(uiText("已删除 {0} 条会话", result.succeeded.length), "info");
+              batchDeleteDialog.onDone?.();
+            } else if (result.succeeded.length > 0) {
+              pushToast(
+                uiText("已删除 {0} 条会话，{1} 条已跳过（{2}）", result.succeeded.length, result.failed.length, result.failed[0]!.error),
+                "warning"
+              );
+            } else {
+              pushToast(result.failed[0]?.error || uiText("批量删除会话失败。"), "error");
+            }
           }}
         />
       ) : null}

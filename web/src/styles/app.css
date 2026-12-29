@@ -1679,6 +1679,11 @@ textarea.clean-input:focus-visible {
   contain: layout style;
 }
 
+.turn-card:focus,
+.turn-card:focus-visible {
+  outline: none;
+}
+
 /* Each turn is a stacking context; the popup cannot out-rank later turns on its own. */
 .turn-card.has-open-tps {
   z-index: 1;
@@ -1694,6 +1699,10 @@ textarea.clean-input:focus-visible {
 .turn-deferred {
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
+}
+
+.turn-deferred:has(.md-table-block.is-wide) {
+  content-visibility: visible;
 }
 .turn-summary-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -2953,6 +2962,71 @@ textarea.clean-input:focus-visible {
   margin-block-end: 0;
 }
 
+.md-table-host {
+  position: relative;
+  max-inline-size: 100%;
+  margin-block: var(--space-4);
+}
+
+.md-table-block {
+  max-inline-size: 100%;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--accent) 16%, var(--border-color));
+  background: var(--bg-surface);
+  overflow: hidden;
+  transition: border-color 0.14s ease, box-shadow 0.16s ease;
+}
+
+.md-table-block.is-wide {
+  position: relative;
+  z-index: 2;
+  inline-size: var(--md-table-wide-w, 100%);
+  max-inline-size: none;
+  margin-inline-start: var(--md-table-wide-shift, 0px);
+  border-color: color-mix(in oklab, var(--accent) 30%, var(--border-color));
+  box-shadow: 0 10px 28px -14px color-mix(in srgb, var(--text-ink) 28%, transparent);
+}
+
+.md-table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid color-mix(in oklab, var(--accent) 14%, var(--border-color));
+  background: color-mix(in oklab, var(--bg-surface) 90%, var(--accent) 10%);
+}
+
+.md-table-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.md-table-stats {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: color-mix(in oklab, var(--text-muted) 68%, var(--accent) 32%);
+  white-space: nowrap;
+}
+
+.md-table-scroll-hint {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+  white-space: nowrap;
+}
+
+.md-table-actions {
+  flex-shrink: 0;
+}
+
 .md-table-wrap {
   overflow: auto;
   max-inline-size: 100%;
@@ -2965,6 +3039,19 @@ textarea.clean-input:focus-visible {
 .md-table-frame { margin-block: var(--space-4); }
 .md-table-frame > .md-table-wrap { margin: 0; }
 
+.md-table-block > .md-table-frame {
+  margin: 0;
+}
+
+.md-table-block > .md-table-frame > .md-table-wrap {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-block-size: min(72dvh, 46rem);
+  overscroll-behavior-x: contain;
+}
+
 .md-scroll-frame {
   position: relative;
   min-inline-size: 0;
@@ -2973,32 +3060,32 @@ textarea.clean-input:focus-visible {
 .md-scroll-frame[data-overflow-start]::before,
 .md-scroll-frame[data-overflow-end]::after {
   position: absolute;
-  z-index: 1;
-  inset-block: 1px;
-  inline-size: 0.85rem;
+  z-index: 3;
+  inset-block: 0;
+  inline-size: 1.4rem;
   pointer-events: none;
   content: "";
 }
 
 .md-scroll-frame[data-overflow-start]::before {
-  inset-inline-start: 1px;
-  box-shadow: inset 0.7rem 0 0.7rem -0.7rem color-mix(in srgb, var(--text-ink) 35%, transparent);
+  inset-inline-start: 0;
+  background: linear-gradient(to right, color-mix(in srgb, var(--text-ink) 16%, transparent), transparent);
 }
 
 .md-scroll-frame[data-overflow-end]::after {
-  inset-inline-end: 1px;
-  box-shadow: inset -0.7rem 0 0.7rem -0.7rem color-mix(in srgb, var(--text-ink) 35%, transparent);
+  inset-inline-end: 0;
+  background: linear-gradient(to left, color-mix(in srgb, var(--text-ink) 16%, transparent), transparent);
 }
 
 :dir(rtl).md-scroll-frame::before { transform: scaleX(-1); }
 :dir(rtl).md-scroll-frame::after { transform: scaleX(-1); }
 
 @media (forced-colors: active) {
-  .md-scroll-frame[data-overflow-start]::before { border-inline-start: 2px solid CanvasText; }
-  .md-scroll-frame[data-overflow-end]::after { border-inline-end: 2px solid CanvasText; }
+  .md-scroll-frame[data-overflow-start]::before { border-inline-start: 2px solid CanvasText; background: none; }
+  .md-scroll-frame[data-overflow-end]::after { border-inline-end: 2px solid CanvasText; background: none; }
 }
 
-:is(.md-table-wrap, .md-code-scroll):focus-visible {
+:is(.md-table-wrap, .md-code-scroll, .md-table-dialog-scroll):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -3008,39 +3095,122 @@ textarea.clean-input:focus-visible {
   border-spacing: 0;
   width: 100%;
   margin: 0;
-  font-size: 0.9em;
-  line-height: 1.55;
+  font-size: 0.89em;
+  line-height: 1.56;
+}
+
+.turn-markdown table.md-table-balanced {
+  table-layout: fixed;
 }
 
 .turn-markdown th,
 .turn-markdown td {
-  border-bottom: 1px solid color-mix(in oklab, var(--border-color) 80%, transparent);
-  border-right: none;
-  padding: 9px 13px;
+  border-bottom: 1px solid color-mix(in oklab, var(--border-color) 78%, transparent);
+  border-inline-end: 1px solid color-mix(in oklab, var(--border-color) 38%, transparent);
+  padding: 9px 12px;
   text-align: left;
   vertical-align: top;
-  overflow-wrap: normal;
+  overflow-wrap: break-word;
+  word-break: normal;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
+.turn-markdown :is(th, td):last-child {
+  border-inline-end: none;
+}
+
 .turn-markdown table .md-inline-code { white-space: nowrap; }
+
+.turn-markdown table .md-inline-code.is-wrappable {
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  line-height: 1.5;
+}
+
 .turn-markdown table .md-workbench-link { overflow-wrap: normal; }
+
+.turn-markdown table .md-workbench-link.is-wrappable {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.turn-markdown tbody tr:nth-child(even) td {
+  background: color-mix(in oklab, var(--text-ink) 2.2%, transparent);
+}
 
 .turn-markdown tbody tr:last-child td {
   border-bottom: none;
 }
 
 .turn-markdown th {
-  background: color-mix(in oklab, var(--bg-surface) 90%, var(--accent) 10%);
-  border-bottom: 1px solid color-mix(in oklab, var(--accent) 20%, var(--border-color));
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: color-mix(in oklab, var(--bg-elevated, var(--bg-surface)) 91%, var(--accent) 9%);
+  border-bottom: 1px solid color-mix(in oklab, var(--accent) 22%, var(--border-color));
+  border-inline-end-color: color-mix(in oklab, var(--border-color) 48%, transparent);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.01em;
-  color: color-mix(in oklab, var(--text-ink) 82%, var(--accent) 18%);
-  min-inline-size: 4em;
+  color: color-mix(in oklab, var(--text-ink) 84%, var(--accent) 16%);
+  min-inline-size: 3.5em;
+}
+
+.turn-markdown th.is-nowrap {
+  white-space: nowrap;
 }
 
 .turn-markdown tbody tr:hover td {
-  background: color-mix(in oklab, var(--accent) 5%, transparent);
+  background: color-mix(in oklab, var(--accent) 6.5%, transparent);
+}
+
+dialog.ui-dialog.md-table-dialog {
+  --dialog-w: min(94vw, 94rem);
+  max-height: min(88dvh, 62rem);
+}
+
+.md-table-dialog .ui-dialog-head {
+  padding: var(--space-4) var(--space-5) var(--space-3);
+}
+
+.md-table-dialog .ui-dialog-body {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.md-table-dialog .ui-dialog-foot {
+  flex-wrap: wrap;
+}
+
+.md-table-dialog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-surface);
+}
+
+.md-table-dialog-scroll table {
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+.md-table-dialog-scroll :is(th, td) {
+  padding: 11px 15px;
+}
+
+.md-table-dialog-hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+@container conversation-pane (max-width: 520px) {
+  .md-table-scroll-hint { display: none; }
 }
 
 .turn-error-box {
@@ -9048,6 +9218,75 @@ dialog.settings-modal[open] {
 
 .session-delete-dialog {
   width: min(400px, calc(100% - 24px));
+}
+
+.session-batch-delete-dialog {
+  width: min(460px, calc(100% - 24px));
+}
+
+.session-batch-pinned-warning {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in oklab, var(--warn) 34%, transparent);
+  background: color-mix(in oklab, var(--warn) 11%, transparent);
+  color: var(--warn);
+  font-size: 0.81rem;
+  font-weight: var(--weight-medium);
+  line-height: 1.45;
+}
+
+.session-batch-pinned-warning svg {
+  flex: none;
+}
+
+.session-batch-preview-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 4px 0;
+  max-height: 184px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle, var(--surface));
+}
+
+.session-batch-preview-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  color: var(--text-ink);
+  border-bottom: 1px solid color-mix(in oklab, var(--border-color) 55%, transparent);
+}
+
+.session-batch-preview-item:last-child {
+  border-bottom: none;
+}
+
+.session-batch-preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-batch-preview-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--warn) 14%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
 }
 
 .session-delete-actions {

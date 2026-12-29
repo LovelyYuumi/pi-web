@@ -204,10 +204,16 @@ html[data-visual-mode] .turn-user-bubble {
 }
 
 html[data-visual-mode="prism"] .turn-markdown pre,
-html[data-visual-mode="prism"] .md-code-block {
+html[data-visual-mode="prism"] .md-code-block,
+html[data-visual-mode="prism"] .md-table-block {
   background: rgba(10, 12, 21, 0.86);
   border-color: rgba(167, 139, 250, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-visual-mode="prism"] .turn-markdown th,
+html[data-visual-mode="prism"] .tree-batch-bar {
+  background: #171529;
 }
 
 /* Composer Prism Luminous Border + Streaming Energy Sweep */
@@ -394,22 +400,40 @@ html[data-visual-mode="sakura"] .turn-markdown :is(h1, h2) {
 }
 
 html[data-visual-mode="forge"] .turn-markdown pre,
-html[data-visual-mode="forge"] .md-code-block {
+html[data-visual-mode="forge"] .md-code-block,
+html[data-visual-mode="forge"] .md-table-block {
   background: rgba(16, 12, 8, 0.88);
   border-color: rgba(245, 185, 66, 0.2);
 }
 
+html[data-visual-mode="forge"] .turn-markdown th,
+html[data-visual-mode="forge"] .tree-batch-bar {
+  background: #1f170f;
+}
+
 html[data-visual-mode="aurora"] .turn-markdown pre,
-html[data-visual-mode="aurora"] .md-code-block {
+html[data-visual-mode="aurora"] .md-code-block,
+html[data-visual-mode="aurora"] .md-table-block {
   background: rgba(7, 16, 21, 0.88);
   border-color: rgba(52, 211, 153, 0.2);
 }
 
+html[data-visual-mode="aurora"] .turn-markdown th,
+html[data-visual-mode="aurora"] .tree-batch-bar {
+  background: #0d1d24;
+}
+
 html[data-visual-mode="sakura"] .turn-markdown pre,
-html[data-visual-mode="sakura"] .md-code-block {
-  background: rgba(255, 250, 253, 0.86);
+html[data-visual-mode="sakura"] .md-code-block,
+html[data-visual-mode="sakura"] .md-table-block {
+  background: rgba(255, 250, 253, 0.88);
   border-color: rgba(219, 39, 119, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+html[data-visual-mode="sakura"] .turn-markdown th,
+html[data-visual-mode="sakura"] .tree-batch-bar {
+  background: #fdf0f7;
 }
 
 html[data-visual-mode="forge"] .session-item:hover:not(.is-active) {

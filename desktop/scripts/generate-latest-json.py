@@ -89,8 +89,11 @@ def build_manifest(
             "url": f"{base_url}/{quote(asset.name)}",
         }
         if target == "windows-x86_64":
+            digest = hashlib.sha256()
             with asset.open("rb") as fh:
-                entry["sha256"] = hashlib.file_digest(fh, "sha256").hexdigest()
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            entry["sha256"] = digest.hexdigest()
         platforms[target] = entry
 
     if not platforms:

@@ -2915,6 +2915,43 @@ export class PiWebHttpServer {
       return;
     }
 
+    const libraryBatchMatch = /^\/api\/projects\/([a-f0-9]+)\/session-library\/batch$/.exec(path);
+    if (libraryBatchMatch && method === "POST") {
+      const projectId = libraryBatchMatch[1]!;
+      if (!this.options.runtimes.getProject(projectId)) {
+        sendJson(res, 404, { error: "找不到项目。" });
+        return;
+      }
+      const { items, from, action } = await readJsonBody(req);
+      const validFrom = from === "active" || from === "archive" || from === "trash";
+      const validAction = action === "archive" || action === "trash" || action === "restore" || action === "purge" || action === "delete";
+      const validItems = Array.isArray(items)
+        && items.length > 0
+        && items.length <= 500
+        && items.every(
+          (item: unknown) =>
+            Boolean(item)
+            && typeof item === "object"
+            && typeof (item as { folderId?: unknown }).folderId === "string"
+            && Boolean((item as { folderId: string }).folderId)
+            && typeof (item as { sessionId?: unknown }).sessionId === "string"
+            && typeof (item as { fileName?: unknown }).fileName === "string"
+            && Boolean((item as { fileName: string }).fileName)
+        );
+      if (!validFrom || !validAction || !validItems) {
+        sendJson(res, 400, { error: "无效的批量会话操作。" });
+        return;
+      }
+      const result = await this.options.runtimes.manageSessionsBatch(
+        projectId,
+        items as Array<{ folderId: string; sessionId: string; fileName: string }>,
+        from,
+        action
+      );
+      sendJson(res, 200, result);
+      return;
+    }
+
     const projectOpenMatch = /^\/api\/projects\/([a-f0-9]+)\/open$/.exec(path);
     if (projectOpenMatch && method === "POST") {
       const projectId = projectOpenMatch[1]!;

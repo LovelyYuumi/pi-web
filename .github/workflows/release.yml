@@ -236,7 +236,7 @@ jobs:
   attest:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [real-pi, verify-package]
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       id-token: write
       attestations: write
@@ -252,7 +252,7 @@ jobs:
       - &check_digest
         name: Verify the tarball digest
         working-directory: release
-        run: sha256sum --check --strict SHA256SUMS
+        run: shasum -a 256 -c SHA256SUMS
 
       - name: Attest release provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -263,7 +263,7 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [verify-package, attest, build-desktop-macos, build-desktop-windows]
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       contents: write
     steps:
@@ -329,8 +329,8 @@ jobs:
             for f in pi-web-*.tgz Pi-Studio-*.dmg Pi-Studio-*.app.tar.gz Pi-Studio-*.exe; do
               [[ -f "$f" ]] && checksum_files+=("$f")
             done
-            sha256sum "${checksum_files[@]}" > SHA256SUMS
-            sha256sum --check --strict SHA256SUMS
+            shasum -a 256 "${checksum_files[@]}" > SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
           )
           ls -lh release-publish/
 
@@ -344,7 +344,7 @@ jobs:
   rehearse:
     if: github.event_name == 'workflow_dispatch'
     needs: [real-pi, verify-package, build-desktop-macos, build-desktop-windows]
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions: {}
     timeout-minutes: 5
     steps:
@@ -372,7 +372,7 @@ jobs:
           cd release
           archive="pi-web-$VERSION.tgz"
           diff -u <(printf '%s\n' SHA256SUMS "$archive" release-notes.md | sort) <(ls -A1 | sort)
-          sha256sum "$archive" | diff -u SHA256SUMS -
+          shasum -a 256 "$archive" | diff -u SHA256SUMS -
           grep -q '^- ' release-notes.md
           tar -xOf "$archive" package/package.json | node -e '
             const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));

@@ -1,6 +1,6 @@
 # Pi Studio
 
-**Pi CLI 的本地浏览器工作台。** 在浏览器里继续 Pi 对话，整理项目与会话，边读回答边查看文件、Git 差异和终端。
+**Pi CLI 的本地桌面应用与浏览器工作台。** 可直接打开独立单窗口桌面 App（macOS / Windows），也可随时在浏览器里继续 Pi 对话，整理项目与会话，边读回答边查看文件、Git 差异和终端。
 
 [English](README.en.md) · [安装与启动](#安装与启动) · [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases) · [更新日志](CHANGELOG.md)
 
@@ -12,9 +12,31 @@ Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行�
 
 ## 安装与启动
 
-需要 **Node.js 20.11+** 和 npm，支持 **macOS 和 Windows**。当前托管和测试基线是 **Pi CLI 1.12.0**。Pi Studio 可以复用兼容的 Pi 1.x；未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
+支持 **macOS 和 Windows**，提供 **独立桌面应用（免预装 Node.js）** 与 **浏览器 + CLI (`piw`)** 两种方式，二者共享同一个本地服务（`~/.pi/studio`），随时并行切换。当前托管和测试基线是 **Pi CLI 1.12.0**（向下兼容已安装的 Pi `1.x`）。
 
-### macOS
+### 桌面端 App（推荐，开箱即用）
+
+单实例单窗口桌面应用（Tauri 2），内置独立 Node.js 运行时与完整本地服务，支持系统托盘后台保活、应用内自动更新，以及随时从托盘菜单「在浏览器中打开」：
+
+**macOS（一键安装并自动完成 Gatekeeper 授权，避免「已损坏/无法验证开发者」弹窗）：**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.sh | bash
+```
+
+**Windows（PowerShell，一键下载校验并启动图形安装器）：**
+
+```powershell
+irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.ps1 | iex
+```
+
+也可直接从 [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases) 下载 `Pi-Studio-X.Y.Z-arm64.dmg` / `Pi-Studio-X.Y.Z-x64.dmg`（macOS）或 `Pi-Studio-X.Y.Z-x64-setup.exe`（Windows）。
+
+### 浏览器与终端 CLI（`piw`）
+
+需要 **Node.js 20.11+** 和 npm。未找到 Pi 时，自动安装经过 SHA-256 校验的官方 Pi 发布包，并在不覆盖已有全局 `pi` 的前提下配置终端 `pi` 命令，装好 `piw` 后终端里也能直接运行 `pi`。较旧的 Pi 1.x 不一定支持所有工作台功能。
+
+#### macOS
 
 需要 `curl` 和 `tar`。脚本优先从 GitHub Release 安装，没有可用发行包时从源码构建。
 
@@ -24,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh 
 
 如果 npm 全局目录不可写，安装脚本会改用当前用户的 `~/.local`。按终端提示将 `$HOME/.local/bin` 放到 PATH 前面，或直接运行 `"$HOME/.local/bin/piw"`。脚本不会修改 shell 配置。
 
-### Windows（PowerShell）
+#### Windows（PowerShell）
 
 ```powershell
 irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
@@ -115,7 +137,8 @@ piw
 
 | 命令 | 用途 |
 | --- | --- |
-| `piw [目录]` | 打开工作台；显式传入目录可加回已移除的项目。 |
+| `piw [目录]` | 在浏览器打开工作台；显式传入目录可加回已移除的项目。 |
+| `piw --app [目录]` | 唤起并聚焦单实例桌面端 App 并切换至当前目录（未安装时自动回退浏览器）。 |
 | `piw setup` / `piw setup --managed` | 检查 Pi；或显式选用托管版本。 |
 | `piw status [--json]` | 查看服务和活跃会话。 |
 | `piw doctor [--network]` | 诊断本机环境；可按需检查网络。 |

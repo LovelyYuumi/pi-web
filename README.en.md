@@ -1,6 +1,6 @@
 # Pi Studio
 
-**A local browser workbench for Pi CLI.** Continue Pi chats, organize projects and sessions, and inspect files, Git diffs, and a terminal alongside the conversation.
+**A local Desktop App and browser workbench for Pi CLI.** Open Pi Studio directly as a single-window native Desktop App (macOS & Windows) or continue in your browser anytime — organize projects and sessions, and inspect files, Git diffs, and a terminal alongside the conversation.
 
 [简体中文](README.md) · [Install and open](#install-and-open) · [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases) · [Changelog](CHANGELOG.md)
 
@@ -12,9 +12,31 @@ Pi Studio does not replace Pi or provide its own model service. It runs a local 
 
 ## Install and open
 
-Requires **Node.js 20.11+** and npm. Pi Studio supports **macOS and Windows**. The managed and tested baseline is **Pi CLI 1.12.0**. Pi Studio can reuse compatible Pi 1.x binaries. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
+Pi Studio supports **macOS and Windows** as either a **standalone Desktop App (no Node.js required)** or a **browser + CLI (`piw`) workbench**. Both share the exact same local daemon (`~/.pi/studio`) and can be used side by side. The managed and tested baseline is **Pi CLI 1.12.0** (backward-compatible with existing Pi `1.x` installs).
 
-### macOS
+### Desktop App (Recommended, zero-setup)
+
+Single-instance, single-window Desktop App (Tauri 2) with a bundled Node.js runtime and full local server, system tray keep-alive, in-app updates, and one-click **Open in Browser** from the tray/menu:
+
+**macOS (one-line installer with SHA-256 check and automatic Gatekeeper authorization):**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.sh | bash
+```
+
+**Windows (PowerShell, downloads verified NSIS installer):**
+
+```powershell
+irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.ps1 | iex
+```
+
+You can also download `Pi-Studio-X.Y.Z-arm64.dmg` / `Pi-Studio-X.Y.Z-x64.dmg` (macOS) or `Pi-Studio-X.Y.Z-x64-setup.exe` (Windows) directly from [GitHub Releases](https://github.com/LovelyYuumi/pi-web/releases).
+
+### Browser & CLI (`piw`)
+
+Requires **Node.js 20.11+** and npm. If Pi is missing, it installs an official Pi release verified by SHA-256 and exposes the terminal `pi` command alongside `piw` (never overwriting an existing user-installed `pi`). Some workbench features require a newer Pi than an existing 1.x install.
+
+#### macOS
 
 Requires `curl` and `tar`. The installer uses a GitHub Release package when available and otherwise builds from source.
 
@@ -24,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh 
 
 If the global npm directory is not writable, the installer uses `~/.local`. Prepend `$HOME/.local/bin` to PATH as shown in the terminal or run `"$HOME/.local/bin/piw"`. The script leaves shell profiles untouched.
 
-### Windows (PowerShell)
+#### Windows (PowerShell)
 
 ```powershell
 irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.ps1 | iex
@@ -115,7 +137,8 @@ The interactive shell, built-in Pi TUI, and interactive Pi authentication need a
 
 | Command | Use |
 | --- | --- |
-| `piw [directory]` | Open the workbench. Pass the directory explicitly to re-add a removed project. |
+| `piw [directory]` | Open the workbench in your browser. Pass the directory explicitly to re-add a removed project. |
+| `piw --app [directory]` | Launch or focus the single-instance Desktop App and switch to the directory (falls back to browser if not installed). |
 | `piw setup` / `piw setup --managed` | Check Pi or explicitly select the managed version. |
 | `piw status [--json]` | Inspect the service and active sessions. |
 | `piw doctor [--network]` | Diagnose the local setup and optionally check network access. |

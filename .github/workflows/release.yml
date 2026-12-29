@@ -59,15 +59,19 @@ jobs:
           const { name, version } = require('./package.json');
           const lock = require('./package-lock.json');
           const root = lock.packages?.[''];
+          const desktopPkg = require('./desktop/package.json');
+          const tauriConf = require('./desktop/src-tauri/tauri.conf.json');
           if (name !== 'pi-web' || lock.name !== name || root?.name !== name) {
             throw new Error('Expected pi-web in package.json and both package-lock.json records');
           }
           const rehearsal = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch';
           if (typeof version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version) ||
               (!rehearsal && process.env.GITHUB_REF_NAME !== `v${version}`) ||
-              lock.version !== version || root?.version !== version) {
+              lock.version !== version || root?.version !== version ||
+              desktopPkg.version !== version || tauriConf.version !== version) {
             throw new Error(`Release version mismatch: tag=${process.env.GITHUB_REF_NAME}, ` +
-              `manifest=${version}, lockfile=${lock.version}, lockfile root=${root?.version}`);
+              `manifest=${version}, lockfile=${lock.version}, lockfile root=${root?.version}, ` +
+              `desktop=${desktopPkg.version}, tauri=${tauriConf.version}`);
           }
           console.log(version);
           NODE
@@ -94,6 +98,151 @@ jobs:
         with:
           name: verified-release-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  build-desktop-macos:
+    needs: [verify-package]
+    runs-on: macos-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Install dependencies
+        run: npm ci && npm --prefix desktop ci
+
+      - name: Stage Pi Studio server and standalone Node.js runtime
+        run: node desktop/scripts/stage-server.mjs --target-arch ${{ matrix.arch }}
+
+      - name: Run Rust desktop unit tests
+        if: matrix.arch == 'arm64'
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
+
+      - name: Build macOS Desktop App and DMG
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-package.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          build_args=(--bundles app --target "$TARGET")
+          trap 'rm -f desktop/src-tauri/.updater-ci.json' EXIT
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" && -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            node -e '
+              const fs = require("node:fs");
+              fs.writeFileSync(
+                "desktop/src-tauri/.updater-ci.json",
+                JSON.stringify({ plugins: { updater: { pubkey: process.env.TAURI_UPDATER_PUBKEY.trim() } } })
+              );
+            '
+            build_args+=(--config src-tauri/tauri.updater.conf.json --config src-tauri/.updater-ci.json)
+          fi
+          npm --prefix desktop run tauri -- build "${build_args[@]}"
+
+          bundle_dir="desktop/src-tauri/target/${TARGET}/release/bundle/macos"
+          out_dir="$RUNNER_TEMP/desktop-macos-${ARCH}"
+          mkdir -p "$out_dir"
+          bash desktop/scripts/package-dmg.sh "$bundle_dir/Pi Studio.app" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.dmg"
+          hdiutil verify "$out_dir/Pi-Studio-${VERSION}-${ARCH}.dmg"
+
+          if [[ -f "$bundle_dir/Pi Studio.app.tar.gz" && -f "$bundle_dir/Pi Studio.app.tar.gz.sig" ]]; then
+            cp "$bundle_dir/Pi Studio.app.tar.gz" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.app.tar.gz"
+            cp "$bundle_dir/Pi Studio.app.tar.gz.sig" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.app.tar.gz.sig"
+          fi
+
+      - name: Upload macOS Desktop artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-macos-${{ matrix.arch }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-macos-${{ matrix.arch }}
+          if-no-files-found: error
+
+  build-desktop-windows:
+    needs: [verify-package]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci && npm --prefix desktop ci
+
+      - name: Stage Pi Studio server and standalone Node.js runtime
+        run: node desktop/scripts/stage-server.mjs --target-arch x64
+
+      - name: Run Rust desktop unit tests
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
+
+      - name: Build Windows Desktop NSIS installer
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-package.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          build_args=(--bundles nsis)
+          trap 'rm -f desktop/src-tauri/.updater-ci.json' EXIT
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" && -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            node -e '
+              const fs = require("node:fs");
+              fs.writeFileSync(
+                "desktop/src-tauri/.updater-ci.json",
+                JSON.stringify({ plugins: { updater: { pubkey: process.env.TAURI_UPDATER_PUBKEY.trim() } } })
+              );
+            '
+            build_args+=(--config src-tauri/tauri.updater.conf.json --config src-tauri/.updater-ci.json)
+          fi
+          npm --prefix desktop run tauri -- build "${build_args[@]}"
+
+          nsis_dir="desktop/src-tauri/target/release/bundle/nsis"
+          out_dir="$RUNNER_TEMP/desktop-windows-x64"
+          mkdir -p "$out_dir"
+          shopt -s nullglob
+          exes=("$nsis_dir"/*-setup.exe)
+          exe_path="${exes[0]:-}"
+          test -f "$exe_path"
+          cp "$exe_path" "$out_dir/Pi-Studio-${VERSION}-x64-setup.exe"
+          if [[ -f "${exe_path}.sig" ]]; then
+            cp "${exe_path}.sig" "$out_dir/Pi-Studio-${VERSION}-x64-setup.exe.sig"
+          fi
+
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-windows-x64-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-windows-x64
           if-no-files-found: error
 
   attest:
@@ -125,11 +274,15 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [verify-package, attest]
+    needs: [verify-package, attest, build-desktop-macos, build-desktop-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - &download_for_release
         name: Download the release files for publication
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -140,18 +293,70 @@ jobs:
 
       - *check_digest
 
+      - name: Download Desktop release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: release
+
+      - name: Generate unified SHA256SUMS and Tauri updater manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-package.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          mkdir -p release-publish
+          for f in \
+            "release/pi-web-${VERSION}.tgz" \
+            "release/Pi-Studio-${VERSION}-arm64.dmg" \
+            "release/Pi-Studio-${VERSION}-x64.dmg" \
+            "release/Pi-Studio-${VERSION}-x64-setup.exe"; do
+            test -f "$f"
+            cp "$f" release-publish/
+          done
+
+          shopt -s nullglob
+          for extra in release/Pi-Studio-*.app.tar.gz release/Pi-Studio-*.sig; do
+            cp "$extra" release-publish/
+          done
+
+          manifest_args=(
+            --tag "${GITHUB_REF_NAME}"
+            --repo "${GITHUB_REPOSITORY}"
+            --artifacts-dir release-publish
+            --output release-publish/latest.json
+            --notes-file release/release-notes.md
+          )
+          if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]]; then
+            manifest_args+=(--strict)
+            if command -v minisign >/dev/null 2>&1; then
+              manifest_args+=(--pubkey "$TAURI_UPDATER_PUBKEY")
+            fi
+          fi
+          python3 desktop/scripts/generate-latest-json.py "${manifest_args[@]}"
+
+          (
+            cd release-publish
+            checksum_files=()
+            for f in pi-web-*.tgz Pi-Studio-*.dmg Pi-Studio-*.app.tar.gz Pi-Studio-*.exe; do
+              [[ -f "$f" ]] && checksum_files+=("$f")
+            done
+            sha256sum "${checksum_files[@]}" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+          ls -lh release-publish/
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          files: |
-            release/pi-web-*.tgz
-            release/SHA256SUMS
+          files: release-publish/*
           fail_on_unmatched_files: true
           body_path: release/release-notes.md
 
   rehearse:
     if: github.event_name == 'workflow_dispatch'
-    needs: [real-pi, verify-package]
+    needs: [real-pi, verify-package, build-desktop-macos, build-desktop-windows]
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 5
@@ -163,6 +368,12 @@ jobs:
         run: mv release provenance-inputs
       - *download_for_release
       - *check_digest
+      - name: Download Desktop artifacts for rehearsal check
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-*-${{ github.run_attempt }}
+          merge-multiple: true
+          path: desktop-artifacts
       - name: Compare the release files and validate the publication inputs
         env:
           VERSION: ${{ needs.verify-package.outputs.version }}
@@ -180,5 +391,9 @@ jobs:
             const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
             if (pkg.name !== "pi-web" || pkg.version !== process.env.VERSION) process.exit(1);
           '
-          echo "Rehearsed $archive with artifact $ARTIFACT_ID. No attestation, tag or release was created." >> "$GITHUB_STEP_SUMMARY"
-          cat SHA256SUMS
+          cd ..
+          test -f "desktop-artifacts/Pi-Studio-$VERSION-arm64.dmg"
+          test -f "desktop-artifacts/Pi-Studio-$VERSION-x64.dmg"
+          test -f "desktop-artifacts/Pi-Studio-$VERSION-x64-setup.exe"
+          echo "Rehearsed $archive + macOS/Windows desktop installers with artifact $ARTIFACT_ID. No attestation, tag or release was created." >> "$GITHUB_STEP_SUMMARY"
+          cat release/SHA256SUMS

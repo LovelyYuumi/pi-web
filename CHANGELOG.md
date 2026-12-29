@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- **原生单实例单窗口桌面应用（macOS & Windows）**。新增基于 Tauri 2 的独立桌面端工程（`desktop/`，不增加 `pi-web` npm 包体积），内嵌完整本地服务与单架构 Node.js 运行时，双击安装即可运行且免预装 Node.js 与 `piw`；与终端 `piw` 及浏览器标签无缝共享 `~/.pi/studio` 守护进程、原生会话与回环鉴权机制。macOS 提供 Overlay 融合标题栏、原生菜单栏与模板托盘图标，Windows 提供原生窗口装饰与托盘图标；关闭窗口后台保活、`⌘Q` 按服务归属与活跃任务/浏览器连接智能决策停服；终端新增 `piw --app` 聚焦单实例桌面端并切换当前项目。
+- **桌面端一键安装脚本、签名自更新与统一双平台发版流水线**。新增 `install-desktop.sh`（macOS 自动校验 `SHA256SUMS` 并清理 `com.apple.quarantine` 放行 Gatekeeper）与 `install-desktop.ps1`（Windows 自动校验并 `Unblock-File` 启动 NSIS 安装器）；内置 Tauri 2 原生更新器（配置签名密钥后自动发布 `latest.json` 与签名更新包，未签名构建优雅回退 GitHub Releases 下载页）；发版流水线同步产出 `.tgz`、macOS Apple Silicon / Intel `.dmg` 与 Windows x64 `-setup.exe`。
+- **聚焦 macOS 与 Windows 平台支持**。移除不再维护的 Linux 兼容代码（Bubblewrap 沙箱、`xdg-open`、Linux 托管 Pi 校验条目及 Linux 可选依赖），并将 CI 与发版验证矩阵切换至 `macos-latest` 与 `windows-latest`。
+
 ## [0.30.2] - 2026-12-29
 
 - **Pi CLI `1.12.0` 基线对齐**。托管版与参考基线升级至 [Pi 1.12.0](https://github.com/earendil-works/pi/releases/tag/v1.12.0)，同步六平台官方安装包 SHA-256 校验和与内置 Schema 版本标记，自动获得上游 `semver` ReDoS 安全修复（`GHSA-rfgr-cjwv-66j6`）及 `bash` 工具超时耗时计算修正（#11613）；继续向后兼容用户已安装的 Pi `1.x`。

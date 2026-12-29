@@ -195,7 +195,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     },
     hero: {
       headline: "一个本地窗口，\n驾驭全链路 AI 工程",
-      subline: "基于官方 Pi CLI 的本机浏览器工作台——直连订阅、只读规划、差异审查、浏览器与桌面操控，全部运行在你自己的电脑上。",
+      subline: "基于官方 Pi CLI 的本机桌面与浏览器工作台——提供开箱即用的单窗口桌面 App（macOS / Windows）并完整保留浏览器访问，直连订阅、只读规划、差异审查、浏览器与桌面操控，全部运行在你自己的电脑上。",
       primaryCta: "开始使用",
       secondaryCta: "浏览斜杠命令",
       copied: "已复制",
@@ -205,19 +205,19 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           id: "start",
           label: "启动工作台",
           command: "piw",
-          note: "在任意项目目录运行，自动启动本地服务并在浏览器打开工作台。"
+          note: "在任意项目目录运行，自动启动本地服务并在浏览器打开工作台；传入 piw --app 可直接聚焦桌面端并切换项目。"
         },
         {
           id: "install",
-          label: "首次安装",
-          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash",
-          note: "自动安装 Pi Studio 与托管版 Pi CLI，所有本地数据集中存放在 ~/.pi/studio。"
+          label: "安装桌面端 (macOS)",
+          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.sh | bash",
+          note: "免预装 Node.js，一键下载校验 DMG、自动放行 macOS 安全授权并打开单窗口桌面 App；CLI 模式仍可用 install.sh。"
         },
         {
           id: "reset",
-          label: "仅终端启动",
-          command: "piw --no-open",
-          note: "不自动弹浏览器，终端输出 60 秒有效的一次性安全访问链接。"
+          label: "桌面端切项目",
+          command: "piw --app",
+          note: "复用同一本地服务与单实例桌面窗口打开当前目录；如需无头安全链接仍可用 piw --no-open。"
         }
       ],
       stageModes: {
@@ -545,7 +545,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       shortcutBadge: "快捷键"
     },
     footer: {
-      tagline: "Pi Studio · 本地优先的 Pi CLI 浏览器工作台",
+      tagline: "Pi Studio · 本地优先的 Pi CLI 桌面与浏览器工作台",
       openStudio: "回到工作台",
       openSettings: "打开设置",
       backToTop: "回到顶部"
@@ -572,7 +572,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
     },
     hero: {
       headline: "One local studio for every AI coding workflow",
-      subline: "Pi Studio wraps the official Pi CLI in a fast local browser workbench: direct subscriptions, read-only planning, diff review, browser & desktop controls, and private usage analytics — all on your machine.",
+      subline: "Pi Studio wraps the official Pi CLI in a fast local Desktop App (macOS & Windows) and browser workbench: direct subscriptions, read-only planning, diff review, browser & desktop controls, and private usage analytics — all on your machine.",
       primaryCta: "Get started",
       secondaryCta: "Explore Commands",
       copied: "Copied",
@@ -582,19 +582,19 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
           id: "start",
           label: "Launch Studio",
           command: "piw",
-          note: "Run inside any project folder to start the local daemon and open the workbench."
+          note: "Run inside any project folder to start the local daemon and open in browser; pass piw --app to focus the Desktop App."
         },
         {
           id: "install",
-          label: "Fresh Install",
-          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install.sh | bash",
-          note: "Installs Pi Studio and managed Pi CLI together. Local state lives cleanly under ~/.pi/studio."
+          label: "Desktop App (macOS)",
+          command: "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.sh | bash",
+          note: "Self-contained single-window Desktop App (no Node.js needed) with SHA-256 verification and automatic macOS Gatekeeper setup; Windows uses install-desktop.ps1."
         },
         {
           id: "reset",
-          label: "Link Only",
-          command: "piw --no-open",
-          note: "Starts without opening a browser and prints a 60-second single-use local handoff link."
+          label: "Open in Desktop App",
+          command: "piw --app",
+          note: "Focuses the single-instance Desktop App and switches to the current directory (browser tabs share the same local daemon)."
         }
       ],
       stageModes: {
@@ -922,7 +922,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       shortcutBadge: "Shortcut"
     },
     footer: {
-      tagline: "Pi Studio · Local-first browser workbench for Pi CLI",
+      tagline: "Pi Studio · Local-first Desktop & browser workbench for Pi CLI",
       openStudio: "Back to Workbench",
       openSettings: "Open Settings",
       backToTop: "Back to top"

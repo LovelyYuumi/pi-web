@@ -247,6 +247,7 @@ let isCompacting = false;
 let fastMode = false;
 let activeAbort = null;
 let activeLoopPromise = null;
+let activeCompactionPromise = null;
 const steeringQueue = [];
 const followUpQueue = [];
 const getQueue = () => ({ steering: steeringQueue.map(({ message }) => message), followUp: [...followUpQueue] });
@@ -1028,21 +1029,45 @@ async function handleCommand(cmd) {
       return ok({ cancelled: false });
     }
     case "compact": {
-      isCompacting = true;
-      out({ type: "compaction_start", reason: "manual" });
-      await delay(20);
-      isCompacting = false;
-      const result = {
-        summary: "已压缩早期上下文。",
-        firstKeptEntryId: leafId || "root",
-        tokensBefore: 12000,
-        estimatedTokensAfter: 2400
-      };
-      out({ type: "compaction_end", reason: "manual", result, aborted: false, willRetry: false });
-      return ok(result);
+      const controller = new AbortController();
+      const runCompact = (async () => {
+        isCompacting = true;
+        activeAbort = controller;
+        out({ type: "compaction_start", reason: "manual" });
+        const holdGate = path.join(agentDir, ".fake-hold-compaction");
+        if (fs.existsSync(holdGate)) {
+          const deadline = Date.now() + 15_000;
+          while (!controller.signal.aborted && fs.existsSync(holdGate) && Date.now() < deadline) {
+            await delay(20);
+          }
+        } else {
+          await delay(20);
+        }
+        if (activeAbort === controller) activeAbort = null;
+        isCompacting = false;
+        if (controller.signal.aborted) {
+          out({ type: "compaction_end", reason: "manual", aborted: true, willRetry: false });
+          return fail("Compaction cancelled");
+        }
+        const result = {
+          summary: "已压缩早期上下文。",
+          firstKeptEntryId: leafId || "root",
+          tokensBefore: 12000,
+          estimatedTokensAfter: 2400
+        };
+        out({ type: "compaction_end", reason: "manual", result, aborted: false, willRetry: false });
+        return ok(result);
+      })();
+      activeCompactionPromise = runCompact.finally(() => {
+        if (activeCompactionPromise === runCompact) activeCompactionPromise = null;
+      });
+      return await runCompact;
     }
     case "prompt": {
       const msg = String(cmd.message || "");
+      if (isCompacting) {
+        return fail("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.");
+      }
       if (msg.includes("[COMPACT_BEFORE_ACK]")) {
         isCompacting = true;
         const controller = new AbortController();
@@ -1123,6 +1148,9 @@ async function handleCommand(cmd) {
     }
     case "abort":
       activeAbort?.abort();
+      if (activeCompactionPromise) {
+        await activeCompactionPromise;
+      }
       if (activeLoopPromise) {
         await activeLoopPromise;
       }

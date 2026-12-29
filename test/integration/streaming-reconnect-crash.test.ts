@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { startPiWebServer } from "../../src/daemon.js";
-import { PiRpcProcess } from "../../src/pi/rpc-process.js";
+import { COMPACTION_TIMEOUT_MS, PiRpcProcess } from "../../src/pi/rpc-process.js";
 import { SessionRuntime } from "../../src/server/session-runtime.js";
 import { SUBAGENT_PROTOCOL_PREFIX } from "../../extensions/multi-agent.mjs";
 import type { SessionSnapshot, WsServerMessage } from "../../src/shared/types.js";
@@ -118,6 +118,96 @@ describe("Streaming, multi-tab sync, reconnect, crash recovery, and extension UI
       fs.rmSync(gate,{force:true});
       await runtime.shutdown();
       fs.rmSync(tmp,{recursive:true,force:true});
+    }
+  });
+
+  it("uses the 10-minute compaction timeout, aborts Pi cleanly on timeout, and immediately unlocks prompts", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-manual-compact-timeout-"));
+    const gate = path.join(tmp, ".fake-hold-compaction");
+    const runtime = new SessionRuntime({
+      cwd: tmp, agentDir: tmp, sessionDir: path.join(tmp, "sessions"), piBin: FAKE_PI,
+      offline: true, projectId: "fixture", projectName: "Fixture", sessionKey: "fixture:manual-compact-timeout"
+    });
+    const observedTimeouts: number[] = [];
+    const origSend = PiRpcProcess.prototype.sendCommand;
+    const spy = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementation(function (this: PiRpcProcess, command, timeout) {
+      if (command.type === "compact") {
+        if (typeof timeout === "number") observedTimeouts.push(timeout);
+        return origSend.call(this, command, 250);
+      }
+      return origSend.call(this, command, timeout);
+    });
+    try {
+      await runtime.ensureStarted();
+      fs.writeFileSync(gate, "");
+      const pendingCompact = runtime.compact();
+      await waitFor(() => runtime.getSnapshot().isCompacting, "manual compaction started");
+      // Concurrent trigger while compacting must fail fast without disturbing the active run.
+      await expect(runtime.compact()).rejects.toThrow("正在压缩上下文，请勿重复触发。");
+      await expect(pendingCompact).rejects.toThrow("上下文压缩超时，已自动中止本次压缩，请稍后重试。");
+      expect(observedTimeouts).toEqual([COMPACTION_TIMEOUT_MS]);
+      expect(runtime.getSnapshot().isCompacting).toBe(false);
+      // Because Pi's hung compaction was actively aborted, a follow-up prompt succeeds immediately.
+      const res = await runtime.sendPrompt({ message: "after-timeout-prompt" });
+      expect(res.disposition).toBe("started");
+      await waitFor(() => !runtime.isBusy, "prompt settled after aborted compact");
+      expect(runtime.getSnapshot().turns.at(-1)?.status).toBe("completed");
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(gate, { force: true });
+      await runtime.shutdown();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels manual compaction via Stop and reconciles authoritative Pi state if timeout abort fails", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-manual-compact-cancel-"));
+    const gate = path.join(tmp, ".fake-hold-compaction");
+    const runtime = new SessionRuntime({
+      cwd: tmp, agentDir: tmp, sessionDir: path.join(tmp, "sessions"), piBin: FAKE_PI,
+      offline: true, projectId: "fixture", projectName: "Fixture", sessionKey: "fixture:manual-compact-cancel"
+    });
+    const origSend = PiRpcProcess.prototype.sendCommand;
+    let failAbortOnce = false;
+    const spy = vi.spyOn(PiRpcProcess.prototype, "sendCommand").mockImplementation(function (this: PiRpcProcess, command, timeout) {
+      if (command.type === "compact" && failAbortOnce) {
+        return origSend.call(this, command, 250);
+      }
+      if (command.type === "abort" && failAbortOnce) {
+        failAbortOnce = false;
+        return Promise.reject(new Error("simulated abort transport failure"));
+      }
+      return origSend.call(this, command, timeout);
+    });
+    try {
+      await runtime.ensureStarted();
+      // 1) User clicks Stop while manual compaction is in progress.
+      fs.writeFileSync(gate, "");
+      const manualCompact = runtime.compact();
+      await waitFor(() => runtime.getSnapshot().isCompacting, "manual compaction started for stop");
+      await runtime.abortAndClearQueue();
+      await expect(manualCompact).rejects.toThrow("已取消上下文压缩");
+      expect(runtime.getSnapshot().isCompacting).toBe(false);
+
+      // 2) If compact times out and abort fails while Pi is still compacting, state stays truthful
+      //    (isCompacting === true) until Pi finishes and emits compaction_end.
+      failAbortOnce = true;
+      const hungCompact = runtime.compact();
+      await waitFor(() => runtime.getSnapshot().isCompacting, "hung compaction started");
+      await expect(hungCompact).rejects.toThrow("上下文压缩超时，但后台压缩仍在结束中，请稍候或点击停止。");
+      expect(runtime.getSnapshot().isCompacting).toBe(true);
+      await expect(runtime.sendPrompt({ message: "blocked-while-still-compacting" })).rejects.toThrow("正在压缩上下文");
+      fs.unlinkSync(gate);
+      await waitFor(() => !runtime.getSnapshot().isCompacting, "background compaction finished");
+      const res = await runtime.sendPrompt({ message: "after-background-compact" });
+      expect(res.disposition).toBe("started");
+      await waitFor(() => !runtime.isBusy, "prompt settled after background compact");
+      expect(runtime.getSnapshot().turns.at(-1)?.status).toBe("completed");
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(gate, { force: true });
+      await runtime.shutdown();
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 

@@ -1134,7 +1134,11 @@ function SessionComposer({
     ? uiText("当前模型不支持已添加的图片。请切换模型或移除图片后发送。")
     : attachmentNotice || (reading ? uiText("正在读取图片…") : "");
   const hasQueuedMessages = queue.steering.length > 0 || queue.followUp.length > 0;
-  const stopLabel = isStreaming || isGeneratingImage ? uiText("停止生成") : uiText("撤回队列到输入框");
+  const stopLabel = isStreaming || isGeneratingImage
+    ? uiText("停止生成")
+    : isCompacting
+      ? uiText("取消压缩")
+      : uiText("撤回队列到输入框");
 
   const dockRef = useRef<HTMLDivElement>(null);
   const prevCenteredRef = useRef(emptyCentered);
@@ -2064,7 +2068,7 @@ function SessionComposer({
                 />
               ) : null}
 
-              {(isStreaming || isGeneratingImage || hasQueuedMessages) ? (
+              {(isStreaming || isGeneratingImage || isCompacting || hasQueuedMessages) ? (
                 <button
                   type="button"
                   class="composer-circle-btn is-stop"
@@ -2091,7 +2095,7 @@ function SessionComposer({
                 </button>
               ) : null}
 
-              {(!isGeneratingImage && (!isStreaming || canSend)) ? (
+              {(!isGeneratingImage && !isCompacting && (!isStreaming || canSend)) ? (
                 <button
                   type="button"
                   class={`composer-circle-btn ${canSend ? "is-send" : "is-idle"}`}

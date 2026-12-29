@@ -494,7 +494,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       subline: "从输入框的模型菜单打开「执行策略」，在本机管理授权池、运行方式和预算。搜索 Fast，选择带闪电的 Codex 订阅模型，再打开思考强度上方的开关。Fast 仅加速本会话的当前模型，会消耗更多订阅额度，切换模型后关闭。",
       contextCard: {
         title: "全局 + 单模型上下文窗口与构成透视",
-        summary: "可设置全局或单模型上下文上限。悬停底栏圆环可查看系统提示、MCP 工具、对话与工具输出的 Token 占比，手动压缩或使用 /handoff 交接。切换到较小窗口后，Pi 可能在发送前自动压缩。此时仍可编辑草稿，无需重发。要中断这次任务，点击停止。",
+        summary: "可设置全局或单模型上下文上限。悬停底栏圆环可查看系统提示、MCP 工具、对话与工具输出的 Token 占比，手动压缩或使用 /handoff 交接。切换到较小窗口后，Pi 可能在发送前自动压缩。手动或自动压缩期间仍可编辑草稿，无需重发，需要中断时点击输入区停止按钮即可取消。",
         interactiveLabel: "点选预设预览上下文策略效果",
         modelDefaultLabel: "跟随模型默认",
         compactionLabel: "自动压缩预警线",
@@ -871,7 +871,7 @@ export const GUIDE_CONTENT: Record<Language, GuideContent> = {
       subline: "Open Execution strategy in the model picker to manage approved models, routing and budgets on this device. Search for Fast, select a Codex subscription model marked with a bolt and turn on Codex Fast above reasoning effort. It uses more subscription allowance and turns off when you switch models.",
       contextCard: {
         title: "Context Window & Live Breakdown",
-        summary: "Set a global or per-model limit. Hover over the context ring to inspect token use by system prompts, MCP tools, chat and tool outputs, compact manually or use /handoff. After a switch to a smaller window, Pi may compact history before starting your request. You can keep editing your draft without resending. Select Stop to interrupt the task.",
+        summary: "Set a global or per-model limit. Hover over the context ring to inspect token use by system prompts, MCP tools, chat and tool outputs, compact manually or use /handoff. After a switch to a smaller window, Pi may compact history before starting your request. During manual or automatic compaction you can keep editing your draft without resending, or click Stop in the composer to cancel.",
         interactiveLabel: "Click a preset to preview context behavior",
         modelDefaultLabel: "Model default",
         compactionLabel: "Auto-compaction zone",

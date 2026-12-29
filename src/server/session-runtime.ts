@@ -19,7 +19,12 @@ import { piAtLeast } from "../platform/index.js";
 import { isPathInsideDir } from "../platform/paths.js";
 import { workspacePathKey } from "../shared/workspace-path.js";
 import { perfStart } from "./perf-log.js";
-import { PiRpcProcess, type RpcExtensionUIRequestRecord } from "../pi/rpc-process.js";
+import {
+  COMPACTION_TIMEOUT_MS,
+  PiRpcProcess,
+  RpcTimeoutError,
+  type RpcExtensionUIRequestRecord
+} from "../pi/rpc-process.js";
 import { listAgentRoles } from "../pi/agents-store.js";
 import { inspectProjectTrust, resolveAgentDir } from "../pi/discovery.js";
 import {
@@ -317,6 +322,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
 
   private isStreaming = false;
   private isCompacting = false;
+  private manualCompactInFlight = false;
+  private pendingCompactionReload = false;
+  private compactionReloadPromise: Promise<void> | null = null;
   private isRetrying = false;
   private nativeQueue: SessionQueueState = { steering: [], followUp: [] };
   // Keep unsent Web follow-ups here so an individual message can be promoted with its attachments.
@@ -1760,6 +1768,13 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.isCompacting = false;
       if (event.willRetry) {
         this.isRetrying = true;
+      }
+      if (!event.aborted && event.result) {
+        if (this.manualCompactInFlight) {
+          this.pendingCompactionReload = true;
+        } else if (!event.willRetry && !this.isStreaming && this.rpc?.isAlive) {
+          void this.reloadAfterCompactionAndBroadcast();
+        }
       }
     } else if (type === "auto_retry_start") {
       this.isRetrying = true;
@@ -3618,7 +3633,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       if (!interruptCompaction) await abort();
       this.runEpoch++;
       this.isStreaming = false;
+      this.isCompacting = false;
       this.isRetrying = false;
+      this.emitStatusPatch();
       return { steering, followUp, ...(images.length > 0 && { images }) };
     } finally {
       await cancellingSubagents;
@@ -4627,31 +4644,96 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       });
   }
 
+  private async reloadAfterCompaction(): Promise<void> {
+    if (!this.rpc?.isAlive) return;
+    const [messagesRes, entriesRes, statsRes] = await Promise.allSettled([
+      this.rpc.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
+      this.rpc.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
+      this.rpc.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
+    ]);
+    if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
+      this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
+      const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
+      this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+    }
+    if (entriesRes.status === "fulfilled" && entriesRes.value) {
+      this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? null);
+    }
+    if (statsRes.status === "fulfilled" && statsRes.value) {
+      this.stats = statsRes.value;
+    }
+  }
+
+  private async reloadAfterCompactionAndBroadcast(): Promise<void> {
+    if (this.compactionReloadPromise) return this.compactionReloadPromise;
+    this.compactionReloadPromise = this.reloadAfterCompaction()
+      .then(() => {
+        this.broadcastSnapshot();
+      })
+      .catch(() => {
+        // Ignore refresh failure if the subprocess exited meanwhile.
+      })
+      .finally(() => {
+        this.compactionReloadPromise = null;
+      });
+    return this.compactionReloadPromise;
+  }
+
   async compact(customInstructions?: string): Promise<void> {
     this.touch();
     await this.ensureStarted();
+    if (this.manualCompactInFlight || this.isCompacting) {
+      throw new TurnBusyError("正在压缩上下文，请勿重复触发。");
+    }
+    this.manualCompactInFlight = true;
+    this.pendingCompactionReload = false;
     this.isCompacting = true;
     this.emitStatusPatch();
+    let completed = false;
     try {
-      await this.rpc!.sendCommand({ type: "compact", customInstructions }, 60_000);
-      const [messagesRes, entriesRes, statsRes] = await Promise.allSettled([
-        this.rpc!.sendCommand<{ messages?: Array<Record<string, unknown>> }>({ type: "get_messages" }),
-        this.rpc!.sendCommand<{ entries?: Array<Record<string, unknown>>; leafId?: string | null }>({ type: "get_entries" }),
-        this.rpc!.sendCommand<SafeSessionStats>({ type: "get_session_stats" })
-      ]);
-      if (messagesRes.status === "fulfilled" && Array.isArray(messagesRes.value?.messages)) {
-        this.aggregator.loadFromAgentMessages(messagesRes.value.messages);
-        const rekeyed = this.turnFiles.rekeyTurns(this.aggregator.getTurns());
-        this.aggregator.rehydrateFileChanges((turn) => rekeyed.get(turn.id));
+      await this.rpc!.sendCommand({ type: "compact", customInstructions }, COMPACTION_TIMEOUT_MS);
+      this.pendingCompactionReload = false;
+      await this.reloadAfterCompaction();
+      completed = true;
+    } catch (err) {
+      if (err instanceof RpcTimeoutError && this.rpc?.isAlive) {
+        // Actively abort the hung compaction inside Pi so it does not keep running in the
+        // background and reject subsequent prompts while Pi Studio thinks the session is idle.
+        let aborted = false;
+        try {
+          await this.rpc.sendCommand({ type: "abort" }, 15_000);
+          aborted = true;
+        } catch {
+          // Fall through to authoritative state reconciliation in `finally`.
+        }
+        throw new Error(
+          aborted
+            ? "上下文压缩超时，已自动中止本次压缩，请稍后重试。"
+            : "上下文压缩超时，但后台压缩仍在结束中，请稍候或点击停止。"
+        );
       }
-      if (entriesRes.status === "fulfilled" && entriesRes.value) {
-        this.applyEntriesMeta(entriesRes.value.entries ?? [], entriesRes.value.leafId ?? null);
+      if (err instanceof Error && /compaction cancelled/i.test(err.message)) {
+        throw new Error("已取消上下文压缩");
       }
-      if (statsRes.status === "fulfilled" && statsRes.value) {
-        this.stats = statsRes.value;
-      }
+      throw err;
     } finally {
-      this.isCompacting = false;
+      const shouldReloadCompleted = !completed && this.pendingCompactionReload;
+      this.manualCompactInFlight = false;
+      this.pendingCompactionReload = false;
+      if (completed || !this.rpc?.isAlive) {
+        this.isCompacting = false;
+      } else {
+        if (shouldReloadCompleted) {
+          await this.reloadAfterCompaction().catch(() => {});
+        }
+        // Reconcile against Pi's authoritative state instead of blindly marking idle.
+        try {
+          const state = await this.rpc.sendCommand<Record<string, unknown>>({ type: "get_state" }, 5_000);
+          if (state) this.isCompacting = Boolean(state.isCompacting);
+        } catch {
+          // Keep current `this.isCompacting` (already cleared if `compaction_end` arrived).
+        }
+      }
       this.broadcastSnapshot();
     }
   }

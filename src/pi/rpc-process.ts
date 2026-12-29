@@ -47,7 +47,20 @@ export interface PiRpcProcessEvents {
 }
 
 const MAX_STDERR_CHARS = 32 * 1024;
-const AUTO_COMPACTION_TIMEOUT_MS = 10 * 60_000;
+/** Shared RPC timeout for both automatic preflight and manual context compaction (10 minutes). */
+export const COMPACTION_TIMEOUT_MS = 10 * 60_000;
+
+export class RpcTimeoutError extends Error {
+  readonly command: string;
+  readonly timeoutMs: number;
+
+  constructor(command: string, timeoutMs: number, message: string) {
+    super(message);
+    this.name = "RpcTimeoutError";
+    this.command = command;
+    this.timeoutMs = timeoutMs;
+  }
+}
 
 /**
  * Low-level Pi `--mode rpc` subprocess controller.
@@ -254,7 +267,7 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
         if (entry.preflight !== "pending") continue;
         entry.preflight = "compacting";
         clearTimeout(entry.timer);
-        entry.timer = this.commandTimer(id, Math.max(entry.timeoutMs, AUTO_COMPACTION_TIMEOUT_MS));
+        entry.timer = this.commandTimer(id, Math.max(entry.timeoutMs, COMPACTION_TIMEOUT_MS));
         break;
       }
     } else if (record.type === "compaction_end") {
@@ -273,9 +286,13 @@ export class PiRpcProcess extends EventEmitter<PiRpcProcessEvents> {
       const entry = this.pending.get(id);
       if (!entry) return;
       this.pending.delete(id);
-      entry.reject(new Error(entry.preflight === "compacting"
-        ? "上下文压缩长时间未响应，消息状态未确认。请先检查会话，避免重复发送。"
-        : `RPC 命令 ${entry.command} 超时 (${timeoutMs}ms)`));
+      entry.reject(new RpcTimeoutError(
+        entry.command,
+        timeoutMs,
+        entry.preflight === "compacting"
+          ? "上下文压缩长时间未响应，消息状态未确认。请先检查会话，避免重复发送。"
+          : `RPC 命令 ${entry.command} 超时 (${timeoutMs}ms)`
+      ));
     }, timeoutMs);
   }
 

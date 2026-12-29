@@ -35,6 +35,7 @@ import {
   sanitizeTextAttachment
 } from "../shared/secret-file-guard.js";
 import { ProviderAuthManager } from "../pi/provider-auth.js";
+import { COMPACTION_TIMEOUT_MS } from "../pi/rpc-process.js";
 import { isPiVersionBelowReference, REFERENCE_PI_VERSION, resolveAgentDir } from "../pi/discovery.js";
 import { canInstallManagedPi, exposeManagedPiOnPath, getManagedPiBinaryPath, installManagedPiBinary } from "../pi/install.js";
 import { ProviderQuotaManager } from "../pi/provider-quota.js";
@@ -3670,10 +3671,22 @@ export class PiWebHttpServer {
       }
 
       if (action === "compact" && method === "POST") {
+        // Manual compaction can take up to COMPACTION_TIMEOUT_MS; keep the HTTP socket open.
+        const httpTimeoutMs = COMPACTION_TIMEOUT_MS + 30_000;
+        req.setTimeout(httpTimeoutMs);
+        res.setTimeout(httpTimeoutMs);
         const body = await readJsonBody(req);
         const customInstructions = typeof body.customInstructions === "string" ? body.customInstructions : undefined;
-        await runtime.compact(customInstructions);
-        sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        try {
+          await runtime.compact(customInstructions);
+          sendJson(res, 200, { snapshot: runtime.getSnapshot() });
+        } catch (err) {
+          if (err instanceof TurnBusyError) {
+            sendJson(res, 409, { error: err.message });
+            return;
+          }
+          throw err;
+        }
         return;
       }
 

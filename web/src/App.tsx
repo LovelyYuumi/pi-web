@@ -4647,7 +4647,8 @@ export function App() {
               acceptSessionSnapshot(res.snapshot);
               pushToast(uiText("上下文压缩完成"), "info");
             } catch (err) {
-              pushToast(err instanceof Error ? err.message : uiText("压缩上下文失败"), "error");
+              const msg = err instanceof Error ? err.message : uiText("压缩上下文失败");
+              pushToast(msg, msg === uiText("已取消上下文压缩") ? "info" : "error");
             }
           }}
           onHandoff={() => {

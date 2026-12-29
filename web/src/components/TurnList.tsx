@@ -59,7 +59,11 @@ interface TurnListProps {
 const LiveTurnItem = memo(function LiveTurnItem({
   sessionView, index, ...props
 }: ComponentProps<typeof TurnItem> & { sessionView: SessionViewStore; index: number }) {
-  const turn = useSyncExternalStore(sessionView.subscribe, () => sessionView.getTurnAt(props.sessionKey, index));
+  const subscribeTurn = useCallback(
+    (listener: () => void) => sessionView.subscribeTurn(index, listener),
+    [sessionView, index]
+  );
+  const turn = useSyncExternalStore(subscribeTurn, () => sessionView.getTurnAt(props.sessionKey, index));
   return <TurnItem {...props} turn={turn?.id === props.turn.id ? turn : props.turn} />;
 });
 
@@ -120,7 +124,10 @@ export const TurnList = memo(function TurnList({
   onSearchJumpConsumed
 }: TurnListProps) {
   const needsScrollFallback = typeof ResizeObserver === "undefined";
-  const turns = useSyncExternalStore(sessionView.subscribe, needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns);
+  const turns = useSyncExternalStore(
+    needsScrollFallback ? sessionView.subscribe : sessionView.subscribeWorkspace,
+    needsScrollFallback ? sessionView.getTurns : sessionView.getWorkspaceTurns
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hydrated, setHydrated] = useState<ReadonlySet<string>>(() => new Set());
   // The socket may deliver a large history after the initial empty frame.
@@ -184,9 +191,18 @@ export const TurnList = memo(function TurnList({
   const programmaticScrollRef = useRef(false);
   const jumpSeqRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
+  const scrollRafRef = useRef<number>(0);
+  const activeTurnIdRef = useRef("");
   const [showJumpBtn, setShowJumpBtn] = useState(false);
   const [activeTurnId, setActiveTurnId] = useState("");
   const [highlightedTurnId, setHighlightedTurnId] = useState<string>("");
+
+  const updateActiveTurnId = useCallback((id: string) => {
+    if (id && id !== activeTurnIdRef.current) {
+      activeTurnIdRef.current = id;
+      setActiveTurnId(id);
+    }
+  }, []);
 
   const syncActiveTurn = useCallback((scroller: HTMLElement, nearBottom = nearBottomRef.current) => {
     const cards = scroller.firstElementChild?.children;
@@ -194,8 +210,8 @@ export const TurnList = memo(function TurnList({
     const index = nearBottom ? cards.length - 1
       : turnAtLine(cards, scroller.getBoundingClientRect().top + Math.min(180, scroller.clientHeight * 0.35));
     const id = (cards[index] as HTMLElement).dataset.turnId;
-    if (id) setActiveTurnId(id);
-  }, []);
+    if (id) updateActiveTurnId(id);
+  }, [updateActiveTurnId]);
 
   const syncScrollBottom = useCallback((el: HTMLElement) => {
     el.scrollTop = el.scrollHeight;
@@ -239,7 +255,7 @@ export const TurnList = memo(function TurnList({
     syncActiveTurn(scroller);
   }, [syncActiveTurn]);
 
-  const checkNearBottom = () => {
+  const checkNearBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el || programmaticScrollRef.current) return;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -265,7 +281,15 @@ export const TurnList = memo(function TurnList({
       clientHeight: el.clientHeight
     };
     syncActiveTurn(el);
-  };
+  }, [syncScrollBottom, syncActiveTurn, turns.length]);
+
+  const handleScroll = useCallback(() => {
+    if (scrollRafRef.current) return;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0;
+      checkNearBottom();
+    });
+  }, [checkNearBottom]);
 
   useLayoutEffect(() => {
     jumpSeqRef.current++;
@@ -274,6 +298,7 @@ export const TurnList = memo(function TurnList({
     userScrolledUpRef.current = false;
     sendPinUntilRef.current = 0;
     setShowJumpBtn(false);
+    activeTurnIdRef.current = "";
     setActiveTurnId("");
     setHighlightedTurnId("");
     const el = scrollRef.current;
@@ -311,6 +336,10 @@ export const TurnList = memo(function TurnList({
     return () => {
       if (highlightTimerRef.current !== null) {
         window.clearTimeout(highlightTimerRef.current);
+      }
+      if (scrollRafRef.current) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = 0;
       }
     };
   }, []);
@@ -515,7 +544,7 @@ export const TurnList = memo(function TurnList({
       <div
         ref={scrollRef}
         class={`feed-scroll${!turns.length ? " is-empty" : showJumpBtn ? " has-more-below" : ""}`}
-        onScroll={checkNearBottom}
+        onScroll={handleScroll}
         onWheel={(e) => {
           if (e.deltaY < 0) {
             userScrolledUpRef.current = true;

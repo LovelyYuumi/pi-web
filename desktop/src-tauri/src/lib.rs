@@ -95,6 +95,9 @@ pub fn show_and_focus_main_window(app: &AppHandle) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        let _ = win.eval(
+            "window.__PI_STUDIO_DESKTOP_SET_HIDDEN__ && window.__PI_STUDIO_DESKTOP_SET_HIDDEN__(false);",
+        );
     }
 }
 
@@ -626,8 +629,12 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     let win_handle = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
-            // Single-window keep-alive: red close button hides window instead of quitting daemon.
+            // Single-window keep-alive: red close button hides window instead of quitting daemon,
+            // and signals the WebView to pause canvas animations while hidden in the tray.
             api.prevent_close();
+            let _ = win_handle.eval(
+                "window.__PI_STUDIO_DESKTOP_SET_HIDDEN__ && window.__PI_STUDIO_DESKTOP_SET_HIDDEN__(true);",
+            );
             let _ = win_handle.hide();
         }
     });

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ThinkingLevel } from "@shared/types";
 import { prefersReducedMotion, subscribeReducedMotion } from "../../lib/appearance";
+import { isUiBackgrounded, subscribeUiVisibility } from "../../lib/desktop-bridge";
 import { currentLanguage, thinkingLevelText, uiText } from "../../lib/i18n";
 
 const EN_SHORT_LEVEL: Record<ThinkingLevel, string> = {
@@ -173,6 +174,7 @@ export function NebulaThinkingSlider({
   const stateRef = useRef({ tier, pct, dragging });
   const prevTierRef = useRef(tier);
   const burstQueueRef = useRef<{ tier: EnergyTier; pct: number } | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
 
   stateRef.current = { tier, pct, dragging };
 
@@ -182,6 +184,9 @@ export function NebulaThinkingSlider({
         burstQueueRef.current = { tier, pct };
       }
       prevTierRef.current = tier;
+    }
+    if (tier > 0) {
+      wakeRef.current?.();
     }
   }, [tier, pct]);
 
@@ -268,12 +273,17 @@ export function NebulaThinkingSlider({
         ctx.clearRect(0, 0, width, height);
         return;
       }
-      if (document.hidden) return;
+      if (isUiBackgrounded()) return;
+      const { tier: curTier, pct: curPct, dragging: isDragging } = stateRef.current;
+      // Sleep at 0% CPU when reasoning is Off and all transition particles have settled.
+      if (curTier === 0 && !burstQueueRef.current && particles.length === 0 && sparks.length === 0 && rings.length === 0) {
+        ctx.clearRect(0, 0, width, height);
+        return;
+      }
       rafId = requestAnimationFrame(render);
       if (now - lastFrame < 24) return; // ~40fps smooth cap
       lastFrame = now;
 
-      const { tier: curTier, pct: curPct, dragging: isDragging } = stateRef.current;
       const spec = resolveTierSpec(curTier);
       const fillW = Math.max(18, (width * curPct) / 100);
       const thumbX = Math.max(14, Math.min(width - 14, fillW));
@@ -397,12 +407,13 @@ export function NebulaThinkingSlider({
         ctx.clearRect(0, 0, width, height);
         return;
       }
-      if (document.hidden) return;
+      if (isUiBackgrounded()) return;
       if (!rafId) rafId = requestAnimationFrame(render);
     };
+    wakeRef.current = start;
 
     const onVisibilityChange = () => {
-      if (document.hidden) {
+      if (isUiBackgrounded()) {
         if (rafId) {
           cancelAnimationFrame(rafId);
           rafId = 0;
@@ -412,6 +423,7 @@ export function NebulaThinkingSlider({
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
+    const unsubscribeDesktopVis = subscribeUiVisibility(onVisibilityChange);
 
     const unsubscribeMotion = subscribeReducedMotion((nextReduced) => {
       reduced = nextReduced;
@@ -428,7 +440,9 @@ export function NebulaThinkingSlider({
 
     start();
     return () => {
+      wakeRef.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      unsubscribeDesktopVis();
       unsubscribeMotion();
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();

@@ -40,7 +40,11 @@ function describeTurnFallback(turn: Turn): string {
 }
 
 function AnswerSnippet({ sessionView, index }: { sessionView: SessionViewStore; index: number }) {
-  const turn = useSyncExternalStore(sessionView.subscribe, () => sessionView.getTurns()[index]);
+  const subscribeTurn = useCallback(
+    (listener: () => void) => sessionView.subscribeTurn(index, listener),
+    [sessionView, index]
+  );
+  const turn = useSyncExternalStore(subscribeTurn, () => sessionView.getTurns()[index]);
   return turn ? <div class="conv-rail-card-a">{summarizeSnippet(turn.assistantText, 160) || describeTurnFallback(turn)}</div> : null;
 }
 
@@ -55,7 +59,7 @@ export const ConversationRail = memo(function ConversationRail({ sessionView, ac
   const leaveTimerRef = useRef<number | null>(null);
 
   const language = useLanguage();
-  const turns = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspaceTurns);
+  const turns = useSyncExternalStore(sessionView.subscribeWorkspace, sessionView.getWorkspaceTurns);
   const items = useMemo(
     () =>
       (turns ?? []).map((turn, idx) => ({

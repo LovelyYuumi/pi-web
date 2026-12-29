@@ -1,5 +1,5 @@
 import type { SessionTextMatch } from "@shared/types";
-import { isDesktopApp, listenDesktopNavigate, openExternalUrl } from "./lib/desktop-bridge";
+import { isDesktopApp, isUiBackgrounded, listenDesktopNavigate, openExternalUrl } from "./lib/desktop-bridge";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import type { ComponentProps } from "preact";
 import { useSyncExternalStore } from "preact/compat";
@@ -407,7 +407,7 @@ export function App() {
   const displayedSessionKey = useRef("");
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [sessionView] = useState(() => new SessionViewStore());
-  const snapshot = useSyncExternalStore(sessionView.subscribe, sessionView.getWorkspace);
+  const snapshot = useSyncExternalStore(sessionView.subscribeWorkspace, sessionView.getWorkspace);
   const summaryPanelId = useId();
   const [pinnedSummaryOpen, setPinnedSummaryOpen] = useState(false);
   const [findRequest, setFindRequest] = useState<{ sessionKey: string; close: () => void }>();
@@ -1834,12 +1834,12 @@ export function App() {
     };
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (!isUiBackgrounded()) {
         void probe();
       }
     }, 3_000);
     const onWake = () => {
-      if (document.visibilityState === "visible") void probe();
+      if (!isUiBackgrounded()) void probe();
     };
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
@@ -1855,7 +1855,7 @@ export function App() {
     if (authState !== "authenticated" || serviceStopped) return;
     void refreshQuotas(false);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible" && !restartingRef.current) {
+      if (!isUiBackgrounded() && !restartingRef.current) {
         void refreshQuotas(false);
       }
     }, 3 * 60_000);
@@ -2498,10 +2498,11 @@ export function App() {
     pushToast(uiText("已从 Pi Studio 移除项目（本地文件与会话未受影响）"), "info");
   };
 
-  const handleForkTurn = async (entryId: string) => {
-    if (!snapshot) return;
+  const handleForkTurn = useCallback(async (entryId: string) => {
+    const key = displayedSessionKey.current;
+    if (!key) return;
     try {
-      const res = await forkSession(snapshot.sessionKey, { entryId, keepImages: true });
+      const res = await forkSession(key, { entryId, keepImages: true });
       showSession(res.snapshot);
       if (res.kind === "session") void refreshSessionsList(res.snapshot.projectId);
       const seq = ++draftSeqRef.current;
@@ -2519,7 +2520,7 @@ export function App() {
       pushToast(err instanceof Error ? err.message : uiText("会话分叉失败。"), "error");
       throw err;
     }
-  };
+  }, [showSession, refreshSessionsList, pushToast]);
 
   const handleSend = async (params: {
     message: string;
@@ -3569,6 +3570,38 @@ export function App() {
     [snapshot?.turns]
   );
 
+  const handleInstallStudioUpdateRef = useRef(handleInstallStudioUpdate);
+  handleInstallStudioUpdateRef.current = handleInstallStudioUpdate;
+  const stableInstallStudioUpdate = useCallback(
+    (...args: Parameters<typeof handleInstallStudioUpdate>) => handleInstallStudioUpdateRef.current(...args),
+    []
+  );
+  const handleSearchJumpConsumed = useCallback(() => setSearchJump(null), []);
+  const handleCancelSubagentClick = useCallback((runId: string) => {
+    void handleCancelSubagent(runId);
+  }, [handleCancelSubagent]);
+  const handleOpenProviderSettings = useCallback(() => openConfigPanel("providers"), [openConfigPanel]);
+  const handleRefreshAllClick = useCallback(() => {
+    void refreshAllProjectsAndSessions();
+  }, [refreshAllProjectsAndSessions]);
+  const handleOpenCreateProject = useCallback(() => setProjectModal({ open: true, mode: "create" }), []);
+  const handleOpenManageProject = useCallback((project: RegisteredProject) => {
+    closeDrawer();
+    setProjectModal({ open: true, mode: "manage", projectId: project.projectId });
+  }, [closeDrawer]);
+  const handleOpenCreateWorktree = useCallback((project: RegisteredProject) => {
+    closeDrawer();
+    setWorktreeCreateProject(project);
+  }, [closeDrawer]);
+  const handleOpenOrphanWorktrees = useCallback((proj: RegisteredProject) => setWorktreeOrphansProject(proj), []);
+  const handleOpenGeneralSettings = useCallback((trigger?: HTMLElement) => openConfigPanel("general", trigger), [openConfigPanel]);
+  const handleOpenMissionControl = useCallback(() => setMissionControlOpen(true), []);
+  const handleOpenShortcuts = useCallback(() => setShortcutsOpen(true), []);
+  const studioVersionControl = useMemo(
+    () => <StudioVersion onUpdateAvailable={notifyStudioUpdate} onInstall={stableInstallStudioUpdate} />,
+    [notifyStudioUpdate, stableInstallStudioUpdate]
+  );
+
 
   if (authState === "checking") {
     return (
@@ -3874,19 +3907,13 @@ export function App() {
         onResumeSession={handleResumeSession}
         onOpenSessionLibrary={openArchiveView}
         onSessionAction={handleSessionAction}
-        onRefreshAll={() => void refreshAllProjectsAndSessions()}
-        onOpenCreateProject={() => setProjectModal({ open: true, mode: "create" })}
-        onOpenManageProject={(project) => {
-          closeDrawer();
-          setProjectModal({ open: true, mode: "manage", projectId: project.projectId });
-        }}
-        onOpenCreateWorktree={(project) => {
-          closeDrawer();
-          setWorktreeCreateProject(project);
-        }}
+        onRefreshAll={handleRefreshAllClick}
+        onOpenCreateProject={handleOpenCreateProject}
+        onOpenManageProject={handleOpenManageProject}
+        onOpenCreateWorktree={handleOpenCreateWorktree}
         orphanWorktreesByProject={orphanWorktreesByProject}
-        onOpenOrphanWorktrees={(proj) => setWorktreeOrphansProject(proj)}
-        onOpenSettings={(trigger) => openConfigPanel("general", trigger)}
+        onOpenOrphanWorktrees={handleOpenOrphanWorktrees}
+        onOpenSettings={handleOpenGeneralSettings}
         pageFullscreen={pageFullscreen}
         onToggleFullscreen={toggleFullscreen}
         appearance={appearance}
@@ -3894,12 +3921,12 @@ export function App() {
         onSelectPalette={handleSelectPalette}
         onSelectColorScheme={handleSelectColorScheme}
         onTogglePrismOption={handleTogglePrismOption}
-        versionControl={<StudioVersion onUpdateAvailable={notifyStudioUpdate} onInstall={handleInstallStudioUpdate} />}
+        versionControl={studioVersionControl}
         onOpenAutomations={openScheduledTasks}
         automationsOpen={automationsOpen}
         activeAutomationRuns={activeAutomationRuns}
-        onOpenMissionControl={() => setMissionControlOpen(true)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenMissionControl={handleOpenMissionControl}
+        onOpenShortcuts={handleOpenShortcuts}
         onToggleSidebar={toggleSidebar}
         onCloseMobileSidebar={closeDrawer}
         sidebarWidth={effectiveSidebarWidth}
@@ -4226,7 +4253,7 @@ export function App() {
         <TurnList
           findRequest={findRequest?.sessionKey === snapshot.sessionKey ? findRequest : undefined}
           searchJump={searchJump}
-          onSearchJumpConsumed={() => setSearchJump(null)}
+          onSearchJumpConsumed={handleSearchJumpConsumed}
           key={snapshot.sessionKey}
           sessionKey={snapshot.sessionKey}
           pendingHistory={pendingHistory}
@@ -4236,7 +4263,7 @@ export function App() {
           projectFolders={effectiveWorkbenchProject?.folders ?? currentProject?.folders}
           sessionView={sessionView}
           suggestProjectTasks={Boolean(currentProject && !hasZeroModels && snapshot.projectId !== STANDALONE_SCOPE_ID)}
-          emptySlot={showWelcomeGuide ? (
+          emptySlot={snapshot.turns.length > 0 ? undefined : showWelcomeGuide ? (
             <WelcomeGuideStage
               projectName={snapshot.projectId === STANDALONE_SCOPE_ID ? uiText("无项目会话") : currentProject?.name || snapshot.projectName}
               hasProject={snapshot.projectId !== STANDALONE_SCOPE_ID}
@@ -4302,7 +4329,7 @@ export function App() {
           onRepair={appendRepairDraft}
           onTurnFilesReverted={handleTurnFilesReverted}
           onInspectSubagent={handleInspectSubagent}
-          onCancelSubagent={(runId) => void handleCancelSubagent(runId)}
+          onCancelSubagent={handleCancelSubagentClick}
           onNotify={pushToast}
           onOpenAnswerLink={openAnswerLink}
           sessionBusy={
@@ -4315,7 +4342,7 @@ export function App() {
             Boolean(snapshot.tuiTerminalId)
           }
           onRewindTurnToComposer={handleRewindTurnToComposer}
-          onOpenProviderSettings={() => openConfigPanel("providers")}
+          onOpenProviderSettings={handleOpenProviderSettings}
           onForkTurn={handleForkTurn}
           onPreviewImages={openImageLightbox}
         />

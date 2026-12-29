@@ -383,6 +383,9 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
   private requestDedupe = new Map<string, { disposition: string; turnId?: string }>();
   private inFlightRequests = new Map<string | symbol, Promise<{ disposition: string; deduplicated?: boolean }>>();
   private seq = 0;
+  private pendingToolUpdateTurn: Turn | null = null;
+  private pendingToolUpdateTimer: NodeJS.Timeout | null = null;
+  private lastToolUpdateEmitAt = 0;
   private historyEpoch = crypto.randomUUID();
   private runEpoch = 0;
   private processEpoch = 0;
@@ -1645,7 +1648,62 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     return ++this.seq;
   }
 
+  private clearPendingToolUpdate(): void {
+    if (this.pendingToolUpdateTimer) {
+      clearTimeout(this.pendingToolUpdateTimer);
+      this.pendingToolUpdateTimer = null;
+    }
+    this.pendingToolUpdateTurn = null;
+  }
+
+  private flushPendingToolUpdate(): void {
+    if (this.pendingToolUpdateTimer) {
+      clearTimeout(this.pendingToolUpdateTimer);
+      this.pendingToolUpdateTimer = null;
+    }
+    const turn = this.pendingToolUpdateTurn;
+    this.pendingToolUpdateTurn = null;
+    if (!turn || this.disposed) return;
+    this.lastToolUpdateEmitAt = Date.now();
+    this.emit("broadcast", {
+      type: "turn_upsert",
+      sessionKey: this.sessionKey,
+      seq: this.nextSeq(),
+      turn,
+      ...(turn.fileChanges !== undefined ? { sessionFileChanges: this.computeSessionFileChanges() } : {}),
+      statusLabel: this.computeStatusLabel(),
+      isStreaming: this.isStreaming,
+      isCompacting: this.isCompacting,
+      isRetrying: this.isRetrying
+    });
+  }
+
+  private scheduleToolUpdateBroadcast(turn: Turn): void {
+    const TOOL_UPDATE_MIN_INTERVAL_MS = 90;
+    const now = Date.now();
+    if (!this.pendingToolUpdateTimer && now - this.lastToolUpdateEmitAt >= TOOL_UPDATE_MIN_INTERVAL_MS) {
+      this.pendingToolUpdateTurn = turn;
+      this.flushPendingToolUpdate();
+      return;
+    }
+    this.pendingToolUpdateTurn = turn;
+    if (!this.pendingToolUpdateTimer) {
+      const waitMs = Math.max(16, TOOL_UPDATE_MIN_INTERVAL_MS - (now - this.lastToolUpdateEmitAt));
+      this.pendingToolUpdateTimer = setTimeout(() => {
+        this.flushPendingToolUpdate();
+      }, waitMs);
+      this.pendingToolUpdateTimer.unref?.();
+    }
+  }
+
   private emitWs(msg: WsServerMessage): void {
+    if (this.pendingToolUpdateTurn) {
+      if (msg.type === "snapshot" || (msg.type === "turn_upsert" && msg.turn.id === this.pendingToolUpdateTurn.id)) {
+        this.clearPendingToolUpdate();
+      } else if (msg.type !== "subagent_update") {
+        this.flushPendingToolUpdate();
+      }
+    }
     // Subagent updates do not increment the session sequence.
     if (msg.type === "subagent_update") this.historyEpoch = crypto.randomUUID();
     this.emit("broadcast", msg);
@@ -1877,17 +1935,21 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
     } else if (res.thinkingDelta) {
       this.emitWs({ type: "thinking_delta", sessionKey: this.sessionKey, seq: this.nextSeq(), ...res.thinkingDelta });
     } else if (res.updatedTurn) {
-      this.emitWs({
-        type: "turn_upsert",
-        sessionKey: this.sessionKey,
-        seq: this.nextSeq(),
-        turn: res.updatedTurn,
-        ...(res.updatedTurn.fileChanges !== undefined ? { sessionFileChanges: this.computeSessionFileChanges() } : {}),
-        statusLabel: this.computeStatusLabel(),
-        isStreaming: this.isStreaming,
-        isCompacting: this.isCompacting,
-        isRetrying: this.isRetrying
-      });
+      if (type === "tool_execution_update") {
+        this.scheduleToolUpdateBroadcast(res.updatedTurn);
+      } else {
+        this.emitWs({
+          type: "turn_upsert",
+          sessionKey: this.sessionKey,
+          seq: this.nextSeq(),
+          turn: res.updatedTurn,
+          ...(res.updatedTurn.fileChanges !== undefined ? { sessionFileChanges: this.computeSessionFileChanges() } : {}),
+          statusLabel: this.computeStatusLabel(),
+          isStreaming: this.isStreaming,
+          isCompacting: this.isCompacting,
+          isRetrying: this.isRetrying
+        });
+      }
     }
     const finished = res.updatedTurn;
     if (type === "agent_settled" && finished) {
@@ -5548,6 +5610,7 @@ export class SessionRuntime extends EventEmitter<SessionRuntimeEvents> {
       this.processState = reason;
     }
     if (this.stopPromise) return this.stopPromise;
+    this.clearPendingToolUpdate();
     this.autoTitleController?.abort();
     this.autoTitleController = null;
     this.tuiTerminalId = undefined;

@@ -1603,3 +1603,20 @@ dialog.studio-update {
 :root[data-desktop="macos"] .app-shell.sidebar-collapsed .header-bar {
   padding-left: 84px;
 }
+
+/* Smart WKWebView GPU reduction: keep crisp frosted glass on popovers/composer while
+   trimming full-height always-on chrome blur cost and pausing animations when hidden in tray. */
+:root[data-desktop="macos"][data-visual-mode] {
+  --surface-chrome-blur: blur(6px) saturate(115%);
+}
+
+:root[data-desktop] .sidebar,
+:root[data-desktop] .wb-pane {
+  contain: layout style;
+}
+
+:root[data-desktop-hidden="1"] *,
+:root[data-desktop-hidden="1"] *::before,
+:root[data-desktop-hidden="1"] *::after {
+  animation-play-state: paused !important;
+}

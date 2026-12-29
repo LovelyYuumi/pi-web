@@ -35,13 +35,31 @@ declare global {
     __TAURI_INTERNALS__?: TauriInternals;
     __PI_STUDIO_DESKTOP_NAVIGATE__?: (projectId: string) => void;
     __PI_STUDIO_DESKTOP_UPDATE_PROGRESS__?: (progress: DesktopUpdateProgress) => void;
+    __PI_STUDIO_DESKTOP_SET_HIDDEN__?: (hidden: boolean) => void;
   }
 }
 
 const navigateListeners = new Set<(projectId: string) => void>();
 const updateProgressListeners = new Set<(progress: DesktopUpdateProgress) => void>();
+const visibilityListeners = new Set<(hidden: boolean) => void>();
 let pendingNavigateProjectId: string | null = null;
+let desktopWindowHidden = false;
 let bridgeInitialized = false;
+
+export function isDesktopWindowHidden(): boolean {
+  return desktopWindowHidden;
+}
+
+export function isUiBackgrounded(): boolean {
+  return (typeof document !== "undefined" && document.hidden) || desktopWindowHidden;
+}
+
+export function subscribeUiVisibility(listener: (hidden: boolean) => void): () => void {
+  visibilityListeners.add(listener);
+  return () => {
+    visibilityListeners.delete(listener);
+  };
+}
 
 function tauriInvoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const internals = typeof window !== "undefined" ? window.__TAURI_INTERNALS__ : undefined;
@@ -154,6 +172,19 @@ export function initDesktopBridge(): void {
     for (const listener of updateProgressListeners) listener(progress);
   };
 
+  window.__PI_STUDIO_DESKTOP_SET_HIDDEN__ = (hidden: boolean) => {
+    const next = Boolean(hidden);
+    if (desktopWindowHidden === next) return;
+    desktopWindowHidden = next;
+    if (next) {
+      document.documentElement.dataset.desktopHidden = "1";
+    } else {
+      delete document.documentElement.dataset.desktopHidden;
+    }
+    const paused = isUiBackgrounded();
+    for (const listener of visibilityListeners) listener(paused);
+  };
+
   // Preserve strict single-window behavior: open `_blank` links and `/guide.html`
   // in the user's system browser rather than spawning stray WebView popups.
   document.addEventListener(
@@ -181,20 +212,64 @@ export function initDesktopBridge(): void {
     true
   );
 
-  // macOS overlay titlebar: allow dragging from bare regions of `.brand-row` and `.header-bar`.
+  // macOS overlay titlebar: defer native drag until pointer moves >= 4px so
+  // native double-click zoom/maximize is never swallowed by performWindowDrag.
   if (platform === "macos") {
+    const DRAG_ZONE_SELECTOR = ".brand-row, .header-bar, .cfg-nav-top";
     const INTERACTIVE_RE = "button, a, input, select, textarea, [role='button'], [contenteditable='true'], .header-breadcrumb, .header-right";
+    const DRAG_THRESHOLD_PX = 4;
+
+    const isTitlebarDragTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el || typeof el.closest !== "function") return false;
+      if (!el.closest(DRAG_ZONE_SELECTOR)) return false;
+      return !el.closest(INTERACTIVE_RE);
+    };
+
+    let cleanupDragWatch: (() => void) | null = null;
+
     document.addEventListener("mousedown", (event) => {
+      cleanupDragWatch?.();
+      cleanupDragWatch = null;
+      if (event.button !== 0 || event.detail > 1) return;
+      if (!isTitlebarDragTarget(event.target)) return;
+
+      const startX = event.screenX;
+      const startY = event.screenY;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        if ((moveEvent.buttons & 1) === 0) {
+          stopWatching();
+          return;
+        }
+        const dx = moveEvent.screenX - startX;
+        const dy = moveEvent.screenY - startY;
+        if (dx * dx + dy * dy >= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
+          stopWatching();
+          void tauriInvoke("desktop_start_dragging").catch(() => {});
+        }
+      };
+
+      const stopWatching = () => {
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", stopWatching, true);
+        window.removeEventListener("blur", stopWatching);
+        cleanupDragWatch = null;
+      };
+
+      cleanupDragWatch = stopWatching;
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", stopWatching, true);
+      window.addEventListener("blur", stopWatching);
+    });
+
+    document.addEventListener("dblclick", (event) => {
       if (event.button !== 0) return;
-      const el = event.target as HTMLElement | null;
-      if (!el) return;
-      if (!el.closest(".brand-row, .header-bar, .cfg-nav-top")) return;
-      if (el.closest(INTERACTIVE_RE)) return;
-      if (event.detail === 2) {
-        void tauriInvoke("desktop_toggle_maximize").catch(() => {});
-      } else {
-        void tauriInvoke("desktop_start_dragging").catch(() => {});
-      }
+      if (!isTitlebarDragTarget(event.target)) return;
+      cleanupDragWatch?.();
+      cleanupDragWatch = null;
+      event.preventDefault();
+      void tauriInvoke("desktop_toggle_maximize").catch(() => {});
     });
   }
 }

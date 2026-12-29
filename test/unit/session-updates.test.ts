@@ -329,6 +329,44 @@ describe("streaming view notifications", () => {
     expect(store.getTurnAt("a", 1)?.thinkingBlocks[0]?.text).toBe("Continue");
     expect(store.getTurnAt("b", 1)).toBeUndefined();
   });
+
+  it("notifies only the streaming turn subscriber and skips workspace/older-turn listeners on text deltas", () => {
+    const store = new SessionViewStore();
+    const older = { ...current.turns[0]!, id: "older" };
+    const tail = { ...current.turns[0]!, id: "turn" };
+    store.setSnapshot({ ...current, turns: [older, tail] });
+
+    const workspaceListener = vi.fn();
+    const olderTurnListener = vi.fn();
+    const tailTurnListener = vi.fn();
+    const liveListener = vi.fn();
+
+    const u1 = store.subscribeWorkspace(workspaceListener);
+    const u2 = store.subscribeTurn(0, olderTurnListener);
+    const u3 = store.subscribeTurn(1, tailTurnListener);
+    const u4 = store.subscribe(liveListener);
+
+    store.applyEvent(delta(11, "x"));
+    store.applyEvent(delta(12, "y"));
+    paint!();
+
+    expect(workspaceListener).not.toHaveBeenCalled();
+    expect(olderTurnListener).not.toHaveBeenCalled();
+    expect(tailTurnListener).toHaveBeenCalledTimes(1);
+    expect(liveListener).toHaveBeenCalledTimes(1);
+    expect(store.getTurnAt("a", 1)?.assistantText).toBe("abxy");
+
+    // Structural change (new session snapshot) notifies workspace and all turn listeners cleanly.
+    store.setSnapshot({ ...current, seq: 13, turns: [older, { ...tail, assistantText: "done", status: "completed" }] });
+    expect(workspaceListener).toHaveBeenCalledTimes(1);
+    expect(olderTurnListener).toHaveBeenCalledTimes(1);
+    expect(tailTurnListener).toHaveBeenCalledTimes(2);
+
+    u1();
+    u2();
+    u3();
+    u4();
+  });
 });
 
 it("applies a thinking delta once to the selected block without touching answer text or the prior snapshot", () => {

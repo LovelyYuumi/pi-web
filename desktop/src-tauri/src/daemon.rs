@@ -344,8 +344,9 @@ pub fn shutdown_daemon(daemon: &LiveDaemon, force: bool, restarting: bool) -> Re
     Ok(())
 }
 
-/// Capture the user's login-shell PATH on macOS so Finder/Dock launches find
-/// Homebrew, nvm/fnm, git, gh, pi, python3, and language servers cleanly.
+/// Capture the user's login-shell PATH on macOS with a strict timeout so Finder/Dock launches
+/// find Homebrew, nvm/fnm/volta, git, gh, pi, python3, and language servers without stalling
+/// on slow interactive `.zshrc` plugins (oh-my-zsh, conda init, etc.).
 #[cfg(target_os = "macos")]
 fn resolve_enriched_path() -> String {
     static CACHED_PATH: OnceLock<String> = OnceLock::new();
@@ -353,43 +354,69 @@ fn resolve_enriched_path() -> String {
         .get_or_init(|| {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
             let mut merged = Vec::<String>::new();
-            if let Ok(output) = Command::new(&shell)
-                .args(["-ilc", "printf '__PI_PATH_START__%s__PI_PATH_END__' \"$PATH\""])
+            let mut push_unique = |seg: &str| {
+                if !seg.is_empty() && !merged.iter().any(|x| x == seg) {
+                    merged.push(seg.to_string());
+                }
+            };
+
+            // Use non-interactive login shell (`-lc`) under a 1.5s budget so startup stays snappy.
+            if let Ok(mut child) = Command::new(&shell)
+                .args(["-lc", "printf '__PI_PATH_START__%s__PI_PATH_END__' \"$PATH\""])
                 .stdin(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .output()
+                .spawn()
             {
-                if output.status.success() {
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    if let Some(start) = stdout.find("__PI_PATH_START__") {
-                        let rest = &stdout[start + "__PI_PATH_START__".len()..];
-                        if let Some(end) = rest.find("__PI_PATH_END__") {
-                            for seg in rest[..end].split(':').filter(|s| !s.is_empty()) {
-                                if !merged.iter().any(|x| x == seg) {
-                                    merged.push(seg.to_string());
+                let deadline = Instant::now() + Duration::from_millis(1500);
+                let mut exited_ok = false;
+                while Instant::now() < deadline {
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            exited_ok = status.success();
+                            break;
+                        }
+                        Ok(None) => thread::sleep(Duration::from_millis(15)),
+                        Err(_) => break,
+                    }
+                }
+                if exited_ok {
+                    if let Ok(output) = child.wait_with_output() {
+                        let stdout = String::from_utf8_lossy(&output.stdout);
+                        if let Some(start) = stdout.find("__PI_PATH_START__") {
+                            let rest = &stdout[start + "__PI_PATH_START__".len()..];
+                            if let Some(end) = rest.find("__PI_PATH_END__") {
+                                for seg in rest[..end].split(':') {
+                                    push_unique(seg);
                                 }
                             }
                         }
                     }
+                } else {
+                    let _ = child.kill();
+                    let _ = child.wait();
                 }
             }
+
             let current = std::env::var("PATH").unwrap_or_default();
-            for seg in current.split(':').filter(|s| !s.is_empty()) {
-                if !merged.iter().any(|x| x == seg) {
-                    merged.push(seg.to_string());
-                }
+            for seg in current.split(':') {
+                push_unique(seg);
             }
             let home = dirs::home_dir().unwrap_or_default();
             for fallback in [
-                home.join(".local/bin").to_string_lossy().to_string(),
-                home.join(".npm-global/bin").to_string_lossy().to_string(),
-                "/opt/homebrew/bin".to_string(),
-                "/usr/local/bin".to_string(),
-                "/usr/bin".to_string(),
-                "/bin".to_string(),
+                home.join(".local/bin"),
+                home.join(".npm-global/bin"),
+                home.join(".volta/bin"),
+                home.join(".fnm/current/bin"),
+                home.join(".asdf/shims"),
+                home.join(".local/share/mise/shims"),
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
             ] {
-                if !fallback.is_empty() && !merged.iter().any(|x| x == &fallback) {
-                    merged.push(fallback);
+                if fallback.is_dir() {
+                    push_unique(&fallback.to_string_lossy());
                 }
             }
             merged.join(":")

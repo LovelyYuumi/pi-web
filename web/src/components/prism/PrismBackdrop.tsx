@@ -4,6 +4,7 @@ import {
   subscribeReducedMotion,
   type SpecialVisualMode
 } from "../../lib/appearance";
+import { isUiBackgrounded, subscribeUiVisibility } from "../../lib/desktop-bridge";
 import { uiText } from "../../lib/i18n";
 
 interface PrismBackdropProps {
@@ -511,7 +512,7 @@ export function PrismBackdrop({
     };
 
     const wakeLoop = () => {
-      if (document.hidden) return;
+      if (isUiBackgrounded()) return;
       if (!rafId) {
         rafId = window.requestAnimationFrame(tick);
       }
@@ -520,7 +521,7 @@ export function PrismBackdrop({
     const scheduleGlyphFlip = () => {
       if (!showMatrix || visualMode !== "prism" || reduced) return;
       glyphTimer = window.setInterval(() => {
-        if (document.hidden || reduced || !baseCtx || populatedIndices.length === 0) return;
+        if (isUiBackgrounded() || reduced || !baseCtx || populatedIndices.length === 0) return;
         baseCtx.font = MATRIX_FONT;
         baseCtx.textBaseline = "middle";
         for (let i = 0; i < 4; i++) {
@@ -535,16 +536,24 @@ export function PrismBackdrop({
       }, 1500);
     };
 
+    let resizeTimer = 0;
     const onResize = () => {
-      rebuildScene();
-      if (!pointer.active) {
-        pointer.x = width * 0.52;
-        pointer.y = height * 0.36;
-      }
-      const keepGoing = renderFrame(performance.now());
-      if (keepGoing) wakeLoop();
+      // Debounce full-viewport HiDPI canvas reallocation while dragging window edges;
+      // CSS 100vw/100vh keeps the existing frame smoothly scaled until resize settles.
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = 0;
+        rebuildScene();
+        if (!pointer.active) {
+          pointer.x = width * 0.52;
+          pointer.y = height * 0.36;
+        }
+        const keepGoing = renderFrame(performance.now());
+        if (keepGoing) wakeLoop();
+      }, 120);
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (isUiBackgrounded()) return;
       pointer.tx = e.clientX;
       pointer.ty = e.clientY;
       pointer.active = true;
@@ -556,7 +565,7 @@ export function PrismBackdrop({
       wakeLoop();
     };
     const onVisibility = () => {
-      if (document.hidden) {
+      if (isUiBackgrounded()) {
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
@@ -565,6 +574,7 @@ export function PrismBackdrop({
         wakeLoop();
       }
     };
+    const unsubscribeDesktopVis = subscribeUiVisibility(onVisibility);
 
     const unsubscribeMotion = subscribeReducedMotion((nextReduced) => {
       reduced = nextReduced;
@@ -595,6 +605,8 @@ export function PrismBackdrop({
 
     return () => {
       unsubscribeMotion();
+      unsubscribeDesktopVis();
+      if (resizeTimer) window.clearTimeout(resizeTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       if (glyphTimer) window.clearInterval(glyphTimer);
       document.removeEventListener("visibilitychange", onVisibility);

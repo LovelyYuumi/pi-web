@@ -1,0 +1,14 @@
+[[permission]]
+identifier = "allow-desktop-bridge"
+description = "Allows Pi Studio loopback web UI and splash screen to invoke trusted desktop shell commands."
+commands.allow = [
+  "desktop_open_external",
+  "desktop_open_in_browser",
+  "desktop_notify",
+  "desktop_start_dragging",
+  "desktop_toggle_maximize",
+  "desktop_retry_boot",
+  "desktop_open_state_dir",
+  "desktop_check_update",
+  "desktop_install_update",
+]

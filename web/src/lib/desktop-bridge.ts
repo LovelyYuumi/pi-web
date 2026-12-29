@@ -213,10 +213,11 @@ export function initDesktopBridge(): void {
   );
 
   // macOS overlay titlebar: defer native drag until pointer moves >= 4px so
-  // native double-click zoom/maximize is never swallowed by performWindowDrag.
+  // double-click zoom/maximize is never swallowed by performWindowDrag.
   if (platform === "macos") {
-    const DRAG_ZONE_SELECTOR = ".brand-row, .header-bar, .cfg-nav-top";
-    const INTERACTIVE_RE = "button, a, input, select, textarea, [role='button'], [contenteditable='true'], .header-breadcrumb, .header-right";
+    const DRAG_ZONE_SELECTOR = ".brand-row, .header-bar, .wb-tab-bar, .cfg-nav-top, .cfg-header";
+    const INTERACTIVE_RE =
+      "button, a, input, select, textarea, [role='button'], [role='tab'], [contenteditable='true'], .header-right, .cfg-scope-bar";
     const DRAG_THRESHOLD_PX = 4;
 
     const isTitlebarDragTarget = (target: EventTarget | null): boolean => {
@@ -227,12 +228,32 @@ export function initDesktopBridge(): void {
     };
 
     let cleanupDragWatch: (() => void) | null = null;
+    let pendingDblClickStart: { x: number; y: number } | null = null;
+    let lastToggleMaximizeAt = 0;
+
+    const triggerToggleMaximize = () => {
+      const now = Date.now();
+      if (now - lastToggleMaximizeAt < 250) return;
+      lastToggleMaximizeAt = now;
+      void tauriInvoke("desktop_toggle_maximize").catch((err) => {
+        console.warn("[Pi Studio Desktop] desktop_toggle_maximize failed:", err);
+      });
+    };
 
     document.addEventListener("mousedown", (event) => {
       cleanupDragWatch?.();
       cleanupDragWatch = null;
-      if (event.button !== 0 || event.detail > 1) return;
+      pendingDblClickStart = null;
+      if (event.button !== 0) return;
       if (!isTitlebarDragTarget(event.target)) return;
+
+      // Second press of a double-click: let mouseup/dblclick trigger maximize without dragging.
+      if (event.detail === 2) {
+        pendingDblClickStart = { x: event.screenX, y: event.screenY };
+        event.preventDefault();
+        return;
+      }
+      if (event.detail > 2) return;
 
       const startX = event.screenX;
       const startY = event.screenY;
@@ -246,7 +267,9 @@ export function initDesktopBridge(): void {
         const dy = moveEvent.screenY - startY;
         if (dx * dx + dy * dy >= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) {
           stopWatching();
-          void tauriInvoke("desktop_start_dragging").catch(() => {});
+          void tauriInvoke("desktop_start_dragging").catch((err) => {
+            console.warn("[Pi Studio Desktop] desktop_start_dragging failed:", err);
+          });
         }
       };
 
@@ -263,13 +286,27 @@ export function initDesktopBridge(): void {
       window.addEventListener("blur", stopWatching);
     });
 
+    // Match native macOS zoom behavior on double-click mouseup (and keep dblclick fallback).
+    document.addEventListener("mouseup", (event) => {
+      if (event.button !== 0 || event.detail !== 2 || !pendingDblClickStart) return;
+      const start = pendingDblClickStart;
+      pendingDblClickStart = null;
+      const dx = event.screenX - start.x;
+      const dy = event.screenY - start.y;
+      if (dx * dx + dy * dy >= DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return;
+      if (!isTitlebarDragTarget(event.target)) return;
+      event.preventDefault();
+      triggerToggleMaximize();
+    });
+
     document.addEventListener("dblclick", (event) => {
       if (event.button !== 0) return;
       if (!isTitlebarDragTarget(event.target)) return;
       cleanupDragWatch?.();
       cleanupDragWatch = null;
+      pendingDblClickStart = null;
       event.preventDefault();
-      void tauriInvoke("desktop_toggle_maximize").catch(() => {});
+      triggerToggleMaximize();
     });
   }
 }

@@ -1585,7 +1585,9 @@ dialog.studio-update {
   user-select: none;
 }
 
-:root[data-desktop="macos"] .header-bar {
+:root[data-desktop="macos"] .header-bar,
+:root[data-desktop="macos"] .wb-tab-bar,
+:root[data-desktop="macos"] .cfg-header {
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -1594,8 +1596,12 @@ dialog.studio-update {
 :root[data-desktop="macos"] .header-bar a,
 :root[data-desktop="macos"] .header-bar input,
 :root[data-desktop="macos"] .header-bar select,
-:root[data-desktop="macos"] .header-bar .header-breadcrumb,
-:root[data-desktop="macos"] .header-bar .header-right {
+:root[data-desktop="macos"] .header-bar .header-right,
+:root[data-desktop="macos"] .wb-tab-bar button,
+:root[data-desktop="macos"] .wb-tab-bar [role="tab"],
+:root[data-desktop="macos"] .cfg-header button,
+:root[data-desktop="macos"] .cfg-header a,
+:root[data-desktop="macos"] .cfg-header .cfg-scope-bar {
   -webkit-app-region: no-drag;
   user-select: auto;
 }

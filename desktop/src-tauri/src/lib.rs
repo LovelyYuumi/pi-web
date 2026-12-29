@@ -361,9 +361,11 @@ fn desktop_toggle_maximize(
     verify_caller(&webview, &state)?;
     if let Some(win) = app.get_webview_window("main") {
         if win.is_maximized().unwrap_or(false) {
-            let _ = win.unmaximize();
+            win.unmaximize()
+                .map_err(|e| format!("还原窗口失败：{e}"))?;
         } else {
-            let _ = win.maximize();
+            win.maximize()
+                .map_err(|e| format!("最大化窗口失败：{e}"))?;
         }
     }
     Ok(())
@@ -776,5 +778,45 @@ mod tests {
         assert!(!is_safe_external_url("file:///Applications/Calculator.app"));
         assert!(!is_safe_external_url("javascript:alert(1)"));
         assert!(!is_safe_external_url("smb://evil/share"));
+    }
+
+    #[test]
+    fn grants_remote_loopback_acl_for_all_desktop_bridge_commands() {
+        let cap_raw = include_str!("../capabilities/default.json");
+        let cap: serde_json::Value = serde_json::from_str(cap_raw).expect("valid default capability");
+        let perms = cap["permissions"]
+            .as_array()
+            .expect("permissions array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>();
+        assert!(perms.contains(&"allow-desktop-bridge"));
+
+        let remote_urls = cap["remote"]["urls"]
+            .as_array()
+            .expect("remote urls")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect::<Vec<_>>();
+        assert!(remote_urls.contains(&"http://127.0.0.1:*"));
+        assert!(remote_urls.contains(&"http://localhost:*"));
+
+        let perm_raw = include_str!("../permissions/desktop-bridge.toml");
+        for cmd in [
+            "desktop_open_external",
+            "desktop_open_in_browser",
+            "desktop_notify",
+            "desktop_start_dragging",
+            "desktop_toggle_maximize",
+            "desktop_retry_boot",
+            "desktop_open_state_dir",
+            "desktop_check_update",
+            "desktop_install_update",
+        ] {
+            assert!(
+                perm_raw.contains(&format!("\"{cmd}\"")),
+                "permissions/desktop-bridge.toml missing command {cmd}"
+            );
+        }
     }
 }

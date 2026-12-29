@@ -244,4 +244,85 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
     await cli([".", "--no-open"]);
     expect(await projects()).toMatchObject([{ projectId, name: "removed" }]);
   }, 20_000);
+
+  it("caps unwatched idle runtimes via LRU, prunes abandoned empty drafts early, and protects viewed sessions", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-lru-"));
+    const proj = path.join(tmp, "proj");
+    const sessionsDir = path.join(tmp, "sessions");
+    const agentDir = path.join(tmp, "agent");
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.mkdirSync(agentDir, { recursive: true });
+
+    const makeSessionFile = (id: string, text: string) => {
+      const ts = new Date().toISOString();
+      const lines = [
+        JSON.stringify({ type: "session", version: 3, id, cwd: proj, timestamp: ts }),
+        JSON.stringify({ type: "message", id: `${id}-u`, timestamp: ts, message: { role: "user", content: [{ type: "text", text }] } })
+      ];
+      fs.writeFileSync(path.join(sessionsDir, `${id}.jsonl`), `${lines.join("\n")}\n`);
+    };
+    makeSessionFile("hist-1", "First session");
+    makeSessionFile("hist-2", "Second session");
+    makeSessionFile("hist-3", "Third session");
+    makeSessionFile("hist-4", "Fourth session");
+
+    const server = await startPiWebServer({
+      preferredPort: 0,
+      strictPort: true,
+      piBin: FAKE_PI,
+      sessionDirOverride: sessionsDir,
+      agentDirOverride: agentDir,
+      writeStateFiles: false,
+      idleTimeoutMs: 15 * 60_000,
+      maxIdleRuntimes: 2,
+      unusedDraftIdleTimeoutMs: 60_000
+    });
+    cleanups.push(async () => {
+      await server.stop();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const project = server.runtimes.registerProject(proj);
+
+    // 1. Open 4 historical sessions; mark hist-1 as actively viewed in a tab so LRU protects it.
+    const r1 = await server.runtimes.resumeSession(project.projectId, "hist-1");
+    server.runtimes.registerViewer(r1.sessionKey);
+    const r2 = await server.runtimes.resumeSession(project.projectId, "hist-2");
+    r2.lastActivityAt = Date.now() - 40_000;
+    const r3 = await server.runtimes.resumeSession(project.projectId, "hist-3");
+    r3.lastActivityAt = Date.now() - 20_000;
+    const r4 = await server.runtimes.resumeSession(project.projectId, "hist-4");
+    r4.lastActivityAt = Date.now() - 10_000;
+
+    const evicted = await server.runtimes.enforceIdleRuntimeLimit();
+    expect(evicted).toEqual([r2.sessionKey]);
+    expect(r1.currentProcessState).toBe("ready"); // protected by active viewer
+    expect(r2.currentProcessState).toBe("reclaimed"); // oldest unwatched evicted
+    expect(r3.currentProcessState).toBe("ready");
+    expect(r4.currentProcessState).toBe("ready");
+
+    // Re-opening a reclaimed historical session restarts cleanly from its native JSONL.
+    const reopened = await server.runtimes.resumeSession(project.projectId, "hist-2");
+    expect(reopened.sessionKey).toBe(r2.sessionKey);
+    expect(reopened.currentProcessState).toBe("ready");
+
+    // 2. Unwatched abandoned empty drafts are evicted down to at most 1 and expire after unusedDraftIdleTimeoutMs (60s).
+    const d1 = await server.runtimes.createDraftSession(project.projectId);
+    d1.lastActivityAt = Date.now() - 5_000;
+    const d2 = await server.runtimes.createDraftSession(project.projectId);
+    d2.lastActivityAt = Date.now() - 2_000;
+    await server.runtimes.enforceIdleRuntimeLimit();
+    expect(d1.currentProcessState).toBe("reclaimed");
+    expect(server.runtimes.getRuntime(d1.sessionKey)).toBeUndefined(); // pruned ghost empty draft
+
+    // After 65s (< 15m main idle timeout), remaining unwatched empty draft d2 expires while hist-1/hist-2 stay ready.
+    const agedReclaimed = await server.runtimes.reclaimIdleRuntimes(Date.now() + 65_000);
+    expect(agedReclaimed).toContain(d2.sessionKey);
+    expect(d2.currentProcessState).toBe("reclaimed");
+    expect(server.runtimes.getRuntime(d2.sessionKey)).toBeUndefined();
+    expect(r1.currentProcessState).toBe("ready");
+
+    server.runtimes.unregisterViewer(r1.sessionKey);
+  }, 20_000);
 });

@@ -71,6 +71,10 @@ export interface RuntimeManagerOptions {
   piBin: string;
   piVersion?: string;
   idleTimeoutMs: number;
+  /** Max unwatched idle `ready` runtimes kept warm via LRU (defaults to 3 when idleTimeoutMs > 0; 0 disables). */
+  maxIdleRuntimes?: number;
+  /** Shorter idle TTL for unwatched empty drafts (defaults to min(idleTimeoutMs, 60s) when idleTimeoutMs > 0). */
+  unusedDraftIdleTimeoutMs?: number;
   sessionDirOverride?: string;
   agentDirOverride?: string;
   offline?: boolean;
@@ -93,6 +97,11 @@ interface InternalProjectRecord {
   folderRecords: Map<string, InternalFolderRecord>;
 }
 
+const DEFAULT_MAX_IDLE_RUNTIMES = 3;
+const DEFAULT_UNUSED_DRAFT_IDLE_MS = 60_000;
+const MAX_UNWATCHED_UNUSED_DRAFTS = 1;
+const VIEWER_DISCONNECT_EVICT_DELAY_MS = 5_000;
+
 function sessionOwnerKey(meta: { sessionId: string; fileName: string }): string {
   return `${meta.sessionId}:${meta.fileName}`;
 }
@@ -113,9 +122,17 @@ export class RuntimeManager {
   private sessionOwners = new Map<string, string>(); // `${sessionId}:${fileName}` -> owner projectId
   private detachedSessions = new Map<string, DetachedSession[]>();
   private runtimes = new Map<string, SessionRuntime>();
+  private viewerCounts = new Map<string, number>();
   private sessionFileIndex = new Map<string, string>(); // `${projectId}:${filePath}` -> sessionKey
   private movingFiles = new Set<string>();
   private listeners = new Set<(msg: WsServerMessage) => void>();
+  private viewerEvictTimer: NodeJS.Timeout | null = null;
+  private evictionInFlight: Promise<string[]> | null = null;
+  private evictionQueued = false;
+  private evictionQueuedExclude?: string;
+  private shuttingDown = false;
+  private readonly maxIdleRuntimes: number;
+  private readonly unusedDraftIdleTimeoutMs: number;
   private readonly sessionLibraryWatcher = new SessionLibraryWatcher(
     (projectId, locations) => {
       if (this.projects.has(projectId)) this.emitBroadcast({ type: "sessions_changed", projectId, locations });
@@ -239,6 +256,19 @@ export class RuntimeManager {
       }
       reconcileInterruptedCheckpointJournals(join(stateDirFromProjects, "checkpoint-journal"), authorizedRoots);
     }
+
+    this.maxIdleRuntimes =
+      options.maxIdleRuntimes !== undefined
+        ? Math.max(0, Math.floor(options.maxIdleRuntimes))
+        : options.idleTimeoutMs > 0
+          ? DEFAULT_MAX_IDLE_RUNTIMES
+          : 0;
+    this.unusedDraftIdleTimeoutMs =
+      options.unusedDraftIdleTimeoutMs !== undefined
+        ? Math.max(0, Math.floor(options.unusedDraftIdleTimeoutMs))
+        : options.idleTimeoutMs > 0
+          ? Math.min(options.idleTimeoutMs, DEFAULT_UNUSED_DRAFT_IDLE_MS)
+          : 0;
 
     if (options.idleTimeoutMs > 0) {
       const interval = Math.min(30_000, Math.max(1000, Math.floor(options.idleTimeoutMs / 3)));
@@ -1387,10 +1417,14 @@ export class RuntimeManager {
 
     const previous = previousDraftKey ? this.runtimes.get(previousDraftKey) : undefined;
     if (previous?.projectId === projectId && previous.cwd === targetFolder.folder.path && previous.isUnusedDraft) {
+      const wasReclaimed = previous.currentProcessState === "reclaimed";
       await previous.ensureStarted();
       if (previous.isUnusedDraft) {
         await previous.syncToConfiguredDefaultModel().catch(() => {});
         previous.touch();
+        if (wasReclaimed && this.maxIdleRuntimes > 0) {
+          void this.enforceIdleRuntimeLimit(previous.sessionKey);
+        }
         return previous;
       }
     }
@@ -1453,6 +1487,9 @@ export class RuntimeManager {
           ...(runtime.currentSessionId ? { sessionId: runtime.currentSessionId } : {})
         });
       }
+    }
+    if (this.maxIdleRuntimes > 0) {
+      void this.enforceIdleRuntimeLimit(sessionKey);
     }
     return runtime;
   }
@@ -1543,8 +1580,12 @@ export class RuntimeManager {
       rt.projectId === projectId && (rt.currentSessionFile ? resolve(rt.currentSessionFile) === file
         : rt.cwd === ownerFolder.folder.path && rt.currentSessionId === matchedMeta.sessionId));
     if (existing) {
+      const wasReclaimed = existing.currentProcessState === "reclaimed";
       this.sessionFileIndex.set(fileKey, existing.sessionKey);
       await existing.attachViewer();
+      if (wasReclaimed && this.maxIdleRuntimes > 0) {
+        void this.enforceIdleRuntimeLimit(existing.sessionKey);
+      }
       return existing;
     }
 
@@ -1599,6 +1640,9 @@ export class RuntimeManager {
     this.runtimes.set(sessionKey, runtime);
     this.sessionFileIndex.set(fileKey, sessionKey);
     await runtime.ensureStarted();
+    if (this.maxIdleRuntimes > 0) {
+      void this.enforceIdleRuntimeLimit(sessionKey);
+    }
     return runtime;
   }
 
@@ -2171,15 +2215,143 @@ export class RuntimeManager {
     };
   }
 
+  registerViewer(sessionKey: string): void {
+    if (!sessionKey || sessionKey === "__global__") return;
+    this.viewerCounts.set(sessionKey, (this.viewerCounts.get(sessionKey) ?? 0) + 1);
+  }
+
+  unregisterViewer(sessionKey: string): void {
+    if (!sessionKey || sessionKey === "__global__") return;
+    const next = (this.viewerCounts.get(sessionKey) ?? 0) - 1;
+    if (next <= 0) this.viewerCounts.delete(sessionKey);
+    else this.viewerCounts.set(sessionKey, next);
+    if (!this.shuttingDown && this.maxIdleRuntimes > 0) {
+      this.scheduleViewerEviction();
+    }
+  }
+
+  getViewerCount(sessionKey: string): number {
+    return this.viewerCounts.get(sessionKey) ?? 0;
+  }
+
+  private scheduleViewerEviction(): void {
+    if (this.viewerEvictTimer) clearTimeout(this.viewerEvictTimer);
+    this.viewerEvictTimer = setTimeout(() => {
+      this.viewerEvictTimer = null;
+      void this.enforceIdleRuntimeLimit();
+    }, VIEWER_DISCONNECT_EVICT_DELAY_MS);
+    this.viewerEvictTimer.unref();
+  }
+
+  private hasActiveBgProcesses(sessionKey: string): boolean {
+    return this.bgProcesses
+      .list(sessionKey)
+      .some((proc) => proc.status === "running" || proc.status === "starting");
+  }
+
+  private canReclaimRuntime(key: string, rt: SessionRuntime): boolean {
+    return rt.currentProcessState === "ready" && rt.canMoveSession && !this.hasActiveBgProcesses(key);
+  }
+
+  private async reclaimSingleRuntime(key: string, rt: SessionRuntime, pruneUnusedDraft: boolean): Promise<boolean> {
+    if (!this.canReclaimRuntime(key, rt)) return false;
+    const isEmptyDraft = rt.isUnusedDraft && !rt.currentSessionFile;
+    await rt.shutdown("reclaimed");
+    if (pruneUnusedDraft && isEmptyDraft && this.getViewerCount(key) === 0 && this.runtimes.get(key) === rt) {
+      this.runtimes.delete(key);
+    }
+    return true;
+  }
+
+  /**
+   * Enforces the unwatched idle runtime LRU cap (`maxIdleRuntimes`) and caps abandoned
+   * empty drafts so clicking through many sessions never piles up dozens of idle Pi+MCP trees.
+   */
+  async enforceIdleRuntimeLimit(excludeSessionKey?: string): Promise<string[]> {
+    if (this.shuttingDown || this.maxIdleRuntimes <= 0) return [];
+    if (this.evictionInFlight) {
+      this.evictionQueued = true;
+      this.evictionQueuedExclude = excludeSessionKey;
+      return this.evictionInFlight;
+    }
+    const task = (async (): Promise<string[]> => {
+      const candidates: Array<{ key: string; rt: SessionRuntime; unusedDraft: boolean }> = [];
+      for (const [key, rt] of this.runtimes.entries()) {
+        if (key === excludeSessionKey) continue;
+        if (this.getViewerCount(key) > 0) continue;
+        if (!this.canReclaimRuntime(key, rt)) continue;
+        candidates.push({ key, rt, unusedDraft: rt.isUnusedDraft && !rt.currentSessionFile });
+      }
+      if (candidates.length === 0) return [];
+
+      // Evict oldest unused drafts first, then oldest historical sessions beyond `maxIdleRuntimes`.
+      const toEvict: Array<{ key: string; rt: SessionRuntime }> = [];
+      const evictedKeys = new Set<string>();
+      const unusedDrafts = candidates
+        .filter((c) => c.unusedDraft)
+        .sort((a, b) => a.rt.lastActivityAt - b.rt.lastActivityAt);
+      if (unusedDrafts.length > MAX_UNWATCHED_UNUSED_DRAFTS) {
+        for (const item of unusedDrafts.slice(0, unusedDrafts.length - MAX_UNWATCHED_UNUSED_DRAFTS)) {
+          toEvict.push({ key: item.key, rt: item.rt });
+          evictedKeys.add(item.key);
+        }
+      }
+
+      const remaining = candidates
+        .filter((c) => !evictedKeys.has(c.key))
+        .sort((a, b) => {
+          if (a.unusedDraft !== b.unusedDraft) return a.unusedDraft ? -1 : 1;
+          return a.rt.lastActivityAt - b.rt.lastActivityAt;
+        });
+      if (remaining.length > this.maxIdleRuntimes) {
+        for (const item of remaining.slice(0, remaining.length - this.maxIdleRuntimes)) {
+          toEvict.push({ key: item.key, rt: item.rt });
+          evictedKeys.add(item.key);
+        }
+      }
+
+      const reclaimed: string[] = [];
+      for (const { key, rt } of toEvict) {
+        if (this.getViewerCount(key) > 0) continue;
+        if (await this.reclaimSingleRuntime(key, rt, true)) {
+          reclaimed.push(key);
+        }
+      }
+      return reclaimed;
+    })().finally(() => {
+      if (this.evictionInFlight === task) {
+        this.evictionInFlight = null;
+        if (this.evictionQueued) {
+          this.evictionQueued = false;
+          const nextExclude = this.evictionQueuedExclude;
+          this.evictionQueuedExclude = undefined;
+          void this.enforceIdleRuntimeLimit(nextExclude);
+        }
+      }
+    });
+    this.evictionInFlight = task;
+    return task;
+  }
+
   async reclaimIdleRuntimes(now = Date.now()): Promise<string[]> {
-    if (this.options.idleTimeoutMs <= 0) return [];
+    if (this.options.idleTimeoutMs <= 0 && this.maxIdleRuntimes <= 0) return [];
     const reclaimed: string[] = [];
-    for (const [key, rt] of this.runtimes.entries()) {
-      if (rt.currentProcessState !== "ready") continue;
-      if (!rt.canMoveSession) continue;
-      if (now - rt.lastActivityAt < this.options.idleTimeoutMs) continue;
-      await rt.shutdown("reclaimed");
-      reclaimed.push(key);
+    for (const [key, rt] of Array.from(this.runtimes.entries())) {
+      if (!this.canReclaimRuntime(key, rt)) continue;
+      const elapsed = now - rt.lastActivityAt;
+      const isUnwatchedEmptyDraft = rt.isUnusedDraft && !rt.currentSessionFile && this.getViewerCount(key) === 0;
+      const expiredByMainIdle = this.options.idleTimeoutMs > 0 && elapsed >= this.options.idleTimeoutMs;
+      const expiredEmptyDraft = isUnwatchedEmptyDraft && this.unusedDraftIdleTimeoutMs > 0 && elapsed >= this.unusedDraftIdleTimeoutMs;
+      if (!expiredByMainIdle && !expiredEmptyDraft) continue;
+      if (await this.reclaimSingleRuntime(key, rt, isUnwatchedEmptyDraft)) {
+        reclaimed.push(key);
+      }
+    }
+    if (this.maxIdleRuntimes > 0) {
+      const lruReclaimed = await this.enforceIdleRuntimeLimit();
+      for (const key of lruReclaimed) {
+        if (!reclaimed.includes(key)) reclaimed.push(key);
+      }
     }
     return reclaimed;
   }
@@ -2191,11 +2363,19 @@ export class RuntimeManager {
   }
 
   async shutdownAll(options?: { restarting?: boolean }): Promise<void> {
+    this.shuttingDown = true;
     this.sessionLibraryWatcher.close();
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = null;
     }
+    if (this.viewerEvictTimer) {
+      clearTimeout(this.viewerEvictTimer);
+      this.viewerEvictTimer = null;
+    }
+    this.evictionQueued = false;
+    this.evictionQueuedExclude = undefined;
+    this.viewerCounts.clear();
     const restarting = Boolean(options?.restarting);
     this.emitBroadcast({
       type: "service_stopping",

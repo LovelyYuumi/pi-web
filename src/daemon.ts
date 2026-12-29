@@ -37,6 +37,8 @@ export interface StartServerOptions {
   restartPort?: number;
   piBin?: string;
   idleTimeoutMs?: number;
+  maxIdleRuntimes?: number;
+  unusedDraftIdleTimeoutMs?: number;
   sessionDirOverride?: string;
   agentDirOverride?: string;
   offline?: boolean;
@@ -115,6 +117,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     piBin: piInfo.path,
     piVersion: piInfo.version,
     idleTimeoutMs,
+    maxIdleRuntimes: options.maxIdleRuntimes,
+    unusedDraftIdleTimeoutMs: options.unusedDraftIdleTimeoutMs,
     sessionDirOverride: options.sessionDirOverride,
     agentDirOverride: options.agentDirOverride,
     offline: options.offline,

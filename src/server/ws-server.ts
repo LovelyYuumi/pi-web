@@ -17,6 +17,7 @@ interface ClientConn {
   sessionId: string;
   needsResync: boolean;
   thinkingDeltas: boolean;
+  release?: () => void;
 }
 
 export function isAllowedHost(hostHeader: string | undefined, port: number): boolean {
@@ -106,6 +107,15 @@ export class PiWebWsServer {
         thinkingDeltas: url.searchParams.get("thinkingDelta") === "1"
       };
       this.clients.add(conn);
+      if (!isGlobalOnly) this.runtimes.registerViewer(sessionKey);
+      let viewerReleased = false;
+      const releaseClient = () => {
+        if (viewerReleased) return;
+        viewerReleased = true;
+        this.clients.delete(conn);
+        if (!isGlobalOnly) this.runtimes.unregisterViewer(sessionKey);
+      };
+      conn.release = releaseClient;
 
       if (runtime) {
         void runtime
@@ -157,13 +167,9 @@ export class PiWebWsServer {
         }
       });
 
-      ws.on("close", () => {
-        this.clients.delete(conn);
-      });
+      ws.on("close", releaseClient);
 
-      ws.on("error", () => {
-        this.clients.delete(conn);
-      });
+      ws.on("error", releaseClient);
     });
   }
 
@@ -332,7 +338,8 @@ export class PiWebWsServer {
 
   closeAll(): void {
     this.unsubBroadcast();
-    for (const conn of this.clients) {
+    for (const conn of Array.from(this.clients)) {
+      conn.release?.();
       try {
         conn.ws.close(1001, "Service stopping");
       } catch {

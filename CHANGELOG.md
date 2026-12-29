@@ -4,6 +4,12 @@
 
 ## 未发布
 
+## [0.31.2] - 2026-12-29
+
+- **正式交付 v0.31 系列全平台发布包与桌面端内更新清单**。本补丁版完整包含 `v0.31.0`（macOS / Windows 单窗口原生桌面应用与签名自更新、「暗曜光核 π」主题联动图标、实时任务步骤 `update_steps`、Markdown 表格智能排版与宽屏/全屏展开、侧栏按项目批量管理会话）与 `v0.31.1`（后台会话 WebSocket 活跃视图感知、空闲 LRU 上限与空草稿 60 秒自动回收内存优化），首次统一发布 `pi-web-0.31.2.tgz`、macOS Apple Silicon / Intel `.dmg`、Windows x64 安装包与 `latest.json`。
+- **交互与跨平台稳定性加固**。适当放宽对话底部 TPS 速率悬停弹窗的跨隙离开缓冲（`200ms` → `320ms`），避免鼠标从触发按钮滑向浮层时过早关闭；将 Windows 平台 `turn-file-tracker` Git 工作区快照超时从 `1.5s` 放宽至 `5s`（macOS `2.5s`），消除高负载大变更仓库下的误超时。
+- **macOS / Windows CI 与 Release 流水线可靠性修复**。将 macOS 工作流从拥堵的 `macos-latest`（arm64）切换至独立的 `macos-15-intel` 并交叉构建 `x64` + `arm64` 双端桌面安装包；将 `attest` / `release` / `rehearse` 迁移至 `windows-latest` 并改用精确 `artifact-id` 下载产物（修复失败重试时 `run_attempt` 偏移导致的产物匹配失败），同时启用桌面端 `lto = "thin"` 加速双端发布构建。
+
 ## [0.31.1] - 2026-12-29
 
 - **Pi Studio 后台会话内存占用优化（活跃视图感知 + 空闲 LRU 上限 + 空草稿快速回收）**。在 `PiWebWsServer` 与 `RuntimeManager` 之间建立按 `sessionKey` 的实时 WebSocket 观看者引用计数，为无页面查看的空闲会话引入 LRU 热备上限（默认最多保留 3 个后台热备会话，放弃的空草稿最多保留 1 个且 60 秒自动回收并清理内存空槽位；页面断连后防抖 5 秒触发裁剪，不影响刷新与正在查看/运行/等待确认/打开终端或运行后台进程的会话），彻底解决快速翻阅或新建多个会话时瞬间堆积几十个 `pi` 与 MCP 子进程（`magpie` / `opencli-mcp` / `pi-web-access`）吃光内存的问题；再次点开被回收的历史会话时仍从原生 JSONL 秒级无感恢复。

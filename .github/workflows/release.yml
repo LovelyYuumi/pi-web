@@ -18,7 +18,7 @@ jobs:
 
   verify-package:
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -104,7 +104,7 @@ jobs:
   build-desktop-macos:
     needs: [verify-package]
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
     outputs:

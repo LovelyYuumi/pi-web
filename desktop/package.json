@@ -1,7 +1,7 @@
 {
   "name": "pi-studio-desktop",
   "private": true,
-  "version": "0.31.1",
+  "version": "0.31.2",
   "description": "Pi Studio Desktop — Single-window Tauri 2 shell for macOS and Windows",
   "type": "module",
   "scripts": {

@@ -17,7 +17,7 @@ jobs:
     uses: ./.github/workflows/real-pi.yml
 
   verify-package:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 25
     permissions:
       contents: read
@@ -103,7 +103,7 @@ jobs:
 
   build-desktop-macos:
     needs: [verify-package]
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -144,14 +144,15 @@ jobs:
           mkdir -p "$out_dir"
 
           stage_extra=()
-          for pair in "arm64:aarch64-apple-darwin" "x64:x86_64-apple-darwin"; do
+          for pair in "x64:x86_64-apple-darwin" "arm64:aarch64-apple-darwin"; do
             arch="${pair%%:*}"
             target="${pair#*:}"
             node desktop/scripts/stage-server.mjs --target-arch "$arch" "${stage_extra[@]}"
             stage_extra=(--skip-build)
 
-            if [[ "$arch" == "arm64" ]]; then
+            if [[ "$arch" == "x64" ]]; then
               cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
+              rm -rf desktop/src-tauri/target/debug
             fi
 
             npm --prefix desktop run tauri -- build "${build_flags[@]}" --target "$target"
@@ -164,6 +165,8 @@ jobs:
               cp "$bundle_dir/Pi Studio.app.tar.gz" "$out_dir/Pi-Studio-${VERSION}-${arch}.app.tar.gz"
               cp "$bundle_dir/Pi Studio.app.tar.gz.sig" "$out_dir/Pi-Studio-${VERSION}-${arch}.app.tar.gz.sig"
             fi
+
+            rm -rf "desktop/src-tauri/target/${target}"
           done
 
       - name: Upload macOS Desktop artifacts

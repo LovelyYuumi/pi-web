@@ -4,16 +4,18 @@
 
 ## 未发布
 
+## [0.31.0] - 2026-12-29
+
+- **原生单实例单窗口桌面应用（macOS & Windows）与签名内更新**。新增基于 Tauri 2 的独立桌面端工程（`desktop/`，不增加 `pi-web` npm 包体积），内嵌完整本地服务与单架构 Node.js 运行时，双击安装即可运行且免预装 Node.js 与 `piw`；与终端 `piw` 及浏览器标签无缝共享 `~/.pi/studio` 守护进程、原生会话与回环鉴权机制。macOS 提供 Overlay 融合标题栏、原生菜单栏与模板托盘图标，Windows 提供原生窗口装饰与托盘图标；关闭窗口后台保活、`⌘Q` 按服务归属与活跃任务/浏览器连接智能决策停服；终端新增 `piw --app` 聚焦单实例桌面端并切换当前项目；新增 `install-desktop.sh` / `install-desktop.ps1` 一键安装脚本与内置 Tauri 2 minisign 签名自更新（自动发布 `latest.json`、`pi-web-*.tgz`、macOS Apple Silicon / Intel `.dmg` 与 Windows x64 `-setup.exe`）。
 - **全新「暗曜光核 π」品牌图标体系与桌面端实时主题变色**。全端统一换装「暗曜光核 π（Obsidian Studio Node）」图标（含侧栏徽标、动态浏览器标签页 Favicon、冷启动 `theme-init.js`、桌面端启动屏、macOS `.icns`、Windows `.ico` 及菜单栏单色模板图标），全面适配青瓷、蓝晒、黑曜棱镜、熔金锻炉、极光冰川与樱雾琉璃 6 套主题；桌面端新增受控 IPC `desktop_set_theme_icon`，切换主题时实时联动更新 macOS Dock 图标与 Windows 任务栏/托盘图标并持久化记忆，下次冷启动即保持与当前主题一致。
 - **实时多步骤任务拆解与会话内 Todo List（`update_steps`）**。新增内置零污染扩展 `extensions/todo-steps.mjs`，在普通对话与 `/plan` 审批执行中自动提供免确认的 `update_steps` 工具（不向工作区写入 `.pi/tasks/` 文件、零动态系统提示词污染、会话分支 JSONL 原生持久化与自动恢复）；输入框正上方新增可折叠「任务步骤」实时进度条（带环形进度、当前进行中步骤脉动指示、展开有序清单与全部完成后自动收起及一键关闭），并在工作轨迹中将 `update_steps` 调用呈现为精简进度徽标。
-- **修复浏览器全屏空间主题弹层底部点击失效与输入框点击区域偏移问题**。重构 `FloatingPopover` 在非模态弹窗场景下避开 Chromium macOS 全屏空间 Top-Layer `popover="manual"` + `bottom:` 锚定的底部命中裁剪缺陷并改用显式 `top` 计算与独立合成层，同时为被动悬浮提示添加 `pointer-events: none` 并在打开弹层时主动收起触发器提示；重构 `Composer` 输入区盒模型使上/左/右及底部留白全部归属 `.composer-editor` 原生文本命中区，拓宽底部工具栏空白处聚焦代理，并在点击文字行上下边缘内边距时精准落位对应字符光标（保留原生拖选与双击选词）。
+- **对话与预览 Markdown 表格智能排版及两级渐进宽度展开**。新增基于 AST 的表格列宽与代码折行分析器（`web/src/lib/markdown-table.ts`）：短行内代码保持紧凑不碎折，长 SQL / 路径 / 多词命令自动折行；按 CJK 与 ASCII 视觉宽度动态分配 `<colgroup>` 比例与可读最小列宽，彻底解决多列技术表单列撑爆、说明列被挤成竖条与大片空白行高的问题。为表格新增与代码块统一的极薄顶栏（行列计数、可滑动提示、一键复制）、表头吸顶、极轻隔行底色与细微列分隔线，全面适配 6 套主题；新增两级宽度展开——对话区宽于正文栏时支持原地点击「宽屏」居中突破 `48rem` 铺展，任意窗口下均可点击「全屏」在宽大弹窗中浏览并一键复制 Markdown 或 TSV（直接粘贴至 Excel / 表格软件）；同时修复关闭全屏弹窗后 macOS WebKit 向 `.turn-card` 还原焦点导致整条对话出现主题色边框的问题。
+- **侧栏按项目内联批量管理会话（批量归档与批量永久删除）**。每个项目（含「无项目会话」）的「⋯」菜单新增「批量管理会话」，可在侧栏原地进入该项目勾选态（自动展开并暂停拖拽，支持整行勾选、`Shift+点击` 区间连选与 `Esc` 退出）；自动禁用运行中、等待确认与已脱离目录的会话，「全选」默认跳过已置顶会话但允许手动勾选；顶部粘性批量条提供「归档」与「删除」双动作，批量删除弹出统一二次确认框（含待删预览列表与所含置顶条数警示），服务端新增 `POST /api/projects/:id/session-library/batch` 合并执行、逐条安全拦截与单次列表刷新广播。
 - **「项目说明与规则」双栏布局与滚动隔离优化**。桌面端自动铺满设置页剩余视口高度并锁定外层页面滚动；左侧文件链与右侧编辑/预览区强化视觉分割并各自独立内部滚动，编辑区顶栏与状态栏始终固定不随内容滚动；窄屏自动切换上下独立滚动布局；存在未保存修改时切换文件前弹窗确认防止误丢草稿。
-- **修复手动压缩上下文 60 秒 RPC 超时及后续状态脑裂卡死问题**。手动压缩与自动预检压缩统一共用 10 分钟（`COMPACTION_TIMEOUT_MS`）超时上限并同步延长 `/api/sessions/:key/compact` HTTP 响应超时；新增并发防重入守卫；若手动压缩真实超时，服务端主动向 Pi 发送 `abort` 干净中止挂起摘要并通过 `get_state` 核对权威 `isCompacting` 状态，彻底消除超时后仍被后台压缩阻塞发消息的脑裂问题；输入区压缩期间同步提供「取消压缩」停止按钮，支持随时主动中止并立即继续对话。
-- **原生单实例单窗口桌面应用（macOS & Windows）**。新增基于 Tauri 2 的独立桌面端工程（`desktop/`，不增加 `pi-web` npm 包体积），内嵌完整本地服务与单架构 Node.js 运行时，双击安装即可运行且免预装 Node.js 与 `piw`；与终端 `piw` 及浏览器标签无缝共享 `~/.pi/studio` 守护进程、原生会话与回环鉴权机制。macOS 提供 Overlay 融合标题栏、原生菜单栏与模板托盘图标，Windows 提供原生窗口装饰与托盘图标；关闭窗口后台保活、`⌘Q` 按服务归属与活跃任务/浏览器连接智能决策停服；终端新增 `piw --app` 聚焦单实例桌面端并切换当前项目。
-- **桌面端一键安装脚本、签名自更新与统一双平台发版流水线**。新增 `install-desktop.sh`（macOS 自动校验 `SHA256SUMS` 并清理 `com.apple.quarantine` 放行 Gatekeeper）与 `install-desktop.ps1`（Windows 自动校验并 `Unblock-File` 启动 NSIS 安装器）；内置 Tauri 2 minisign 签名自更新（自动发布 `latest.json` 与签名更新包）；发版流水线同步产出 `.tgz`、macOS Apple Silicon / Intel `.dmg` 与 Windows x64 `-setup.exe`。
 - **桌面端交互与全链路性能优化**。修复 macOS 融合标题栏首次按下即启动拖拽吞掉双击事件的问题（移动超过 4px 才触发拖动，双击顶栏空白处顺滑切换最大化/还原）；优化 `SessionViewStore` 流式按轮次定向订阅（消除 60Hz 流式帧下历史轮次与工作区订阅者的冗余唤醒）、稳定 `App` 顶层传给 `Sidebar`/`TurnList` 的回调与空态插槽、rAF 节流 `TurnList` 滚动几何计算；后端 `SessionRuntime` 对高频 `tool_execution_update` 工具流式输出实施 90ms 首包零延迟合并推送；macOS WKWebView 光学主题适度收敛常驻大面板毛玻璃模糊、防抖窗口缩放时的 Retina Canvas 重建，并在窗口隐藏至托盘时自动休眠动画与轮询；桌面冷启动 PATH 探测改用带 1.5s 超时的非交互登录 Shell，避免重型 `.zshrc` 拖慢启动。
-- **修复移除项目目录后立即刷新页面误入工作区报错页的竞态**。当 URL 仍指向已移除目录的分离会话（`detached: true`）时，冷加载与刷新不再尝试静默恢复该会话并抛出报错页，而是自动回到项目默认目录展示「重新关联」入口；同时 `handleRemoveFolder` 等待会话切换完成后再落定，消除刷新竞态。
-- **聚焦 macOS 与 Windows 平台支持**。移除不再维护的 Linux 兼容代码（Bubblewrap 沙箱、`xdg-open`、Linux 托管 Pi 校验条目及 Linux 可选依赖），并将 CI 与发版验证矩阵切换至 `macos-latest` 与 `windows-latest`。
+- **修复手动压缩上下文 60 秒 RPC 超时及后续状态脑裂卡死问题**。手动压缩与自动预检压缩统一共用 10 分钟（`COMPACTION_TIMEOUT_MS`）超时上限并同步延长 `/api/sessions/:key/compact` HTTP 响应超时；新增并发防重入守卫；若手动压缩真实超时，服务端主动向 Pi 发送 `abort` 干净中止挂起摘要并通过 `get_state` 核对权威 `isCompacting` 状态，彻底消除超时后仍被后台压缩阻塞发消息的脑裂问题；输入区压缩期间同步提供「取消压缩」停止按钮，支持随时主动中止并立即继续对话。
+- **修复输入框点击区域偏移、弹层定位与移除目录刷新竞态**。重构 `FloatingPopover` 非模态锚定与被动悬浮提示穿透，重构 `Composer` 输入区盒模型使内边距归属原生文本命中区并精准落位光标；当 URL 仍指向已移除目录的分离会话（`detached: true`）时，冷加载与刷新自动回到项目默认目录展示「重新关联」入口。
+- **全面聚焦 macOS 与 Windows 平台支持**。移除不再维护的 Linux 兼容代码（Bubblewrap 沙箱、`xdg-open`、Linux 托管 Pi 校验条目及 Linux 可选依赖），并将全部 CI、Real Pi 与 Release GitHub Actions 流水线迁移至 `macos-latest` 与 `windows-latest`（不再保留任何 Linux Runner）。
 
 ## [0.30.2] - 2026-12-29
 

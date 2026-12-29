@@ -8,7 +8,7 @@
 
 Pi Studio 不替换 Pi，也不提供自己的模型服务。它在本机运行一个 Node.js 服务，通过官方 [`pi --mode rpc`](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/rpc.md) 启动 Pi。**Pi 负责模型调用、工具执行、上下文管理和原生 JSONL 会话；Pi Studio 负责浏览器界面、项目组织和工作台。** 使用同一份 Pi 配置时，可以继续使用已有的模型、认证、Skill、扩展与会话；想回到终端，仍可直接运行 `pi`。
 
-**v0.30.0** 推出第三代 AI Agent Harness 升级：**持久化跨会话任务图（`.pi/tasks/` Task DAG）与契约笔记接力**（支持 `/plan` 一键生成任务板、`/goal --board` 未完成节点硬门禁与单节点一键「开新干净会话接力」，彻底消除长对话上下文腐烂），以及 **工作台独立隔离实时网页预览 + DOM 元素拾取与零插件源码定位**（独立回环端口跨源隔离与 `pi_web_*` Cookie 物理剥离、60fps WebSocket HMR 热更新、实时运行时报错采集、悬停点选任意组件零插件反查工作区 `file:line` 并一键让 Agent 修改）。[版本说明](CHANGELOG.md)
+**v0.31.0** 推出 **macOS / Windows 原生单窗口桌面应用（Tauri 2 + 签名自更新）**、全新「暗曜光核 π」全端主题同步变色图标、内置零污染实时多步骤清单（`update_steps` Todo List）、对话 Markdown 表格智能均衡排版与两级渐进展开（页内宽屏 + 全屏 TSV/Markdown 查看器）、侧栏按项目内联批量归档/删除会话，以及全链路流式与桌面端性能优化；同时延续 v0.30 系列的持久化任务图（`.pi/tasks/` Task DAG）与独立隔离实时网页预览。[版本说明](CHANGELOG.md)
 
 ## 安装与启动
 

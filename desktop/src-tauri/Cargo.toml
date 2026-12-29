@@ -1,6 +1,6 @@
 [package]
 name = "pi-studio-desktop"
-version = "0.30.2"
+version = "0.31.0"
 description = "Pi Studio Desktop — Single-window Tauri 2 shell for macOS and Windows"
 authors = ["Yuumi"]
 license = "MIT"

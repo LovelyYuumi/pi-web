@@ -4,6 +4,10 @@
 
 ## 未发布
 
+## [0.31.1] - 2026-12-29
+
+- **Pi Studio 后台会话内存占用优化（活跃视图感知 + 空闲 LRU 上限 + 空草稿快速回收）**。在 `PiWebWsServer` 与 `RuntimeManager` 之间建立按 `sessionKey` 的实时 WebSocket 观看者引用计数，为无页面查看的空闲会话引入 LRU 热备上限（默认最多保留 3 个后台热备会话，放弃的空草稿最多保留 1 个且 60 秒自动回收并清理内存空槽位；页面断连后防抖 5 秒触发裁剪，不影响刷新与正在查看/运行/等待确认/打开终端或运行后台进程的会话），彻底解决快速翻阅或新建多个会话时瞬间堆积几十个 `pi` 与 MCP 子进程（`magpie` / `opencli-mcp` / `pi-web-access`）吃光内存的问题；再次点开被回收的历史会话时仍从原生 JSONL 秒级无感恢复。
+
 ## [0.31.0] - 2026-12-29
 
 - **原生单实例单窗口桌面应用（macOS & Windows）与签名内更新**。新增基于 Tauri 2 的独立桌面端工程（`desktop/`，不增加 `pi-web` npm 包体积），内嵌完整本地服务与单架构 Node.js 运行时，双击安装即可运行且免预装 Node.js 与 `piw`；与终端 `piw` 及浏览器标签无缝共享 `~/.pi/studio` 守护进程、原生会话与回环鉴权机制。macOS 提供 Overlay 融合标题栏、原生菜单栏与模板托盘图标，Windows 提供原生窗口装饰与托盘图标；关闭窗口后台保活、`⌘Q` 按服务归属与活跃任务/浏览器连接智能决策停服；终端新增 `piw --app` 聚焦单实例桌面端并切换当前项目；新增 `install-desktop.sh` / `install-desktop.ps1` 一键安装脚本与内置 Tauri 2 minisign 签名自更新（自动发布 `latest.json`、`pi-web-*.tgz`、macOS Apple Silicon / Intel `.dmg` 与 Windows x64 `-setup.exe`）。

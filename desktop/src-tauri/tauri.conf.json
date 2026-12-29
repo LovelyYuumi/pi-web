@@ -38,5 +38,16 @@
         "displayLanguageSelector": true
       }
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA1RjhFODIwOTBDRUFBRjcKUldUM3FzNlFJT2o0QmNqTVNDQ25NeEN4YjV6RUlOUDhZeS9CdnNtdXFhVnRlbk9oVHZDQ0JKalMK",
+      "endpoints": [
+        "https://github.com/LovelyYuumi/pi-web/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -288,6 +288,16 @@ test("a stale missing-session URL falls back to the project default instead of a
   assert.deepEqual(openCalls, [`/api/projects/${projectId}/open`]);
 });
 
+test("a detached-folder session URL falls back to the project default instead of failing", async (t) => {
+  const detachedAlpha = { ...meta(alpha), detached: true };
+  const { page, resumeCalls, openCalls } = await chatFixture(t, { history: [detachedAlpha, meta(beta)] });
+  await page.goto(chatUrl(alpha.sessionId));
+  await page.getByText("Beta intro", { exact: true }).waitFor();
+  assert.equal(page.url(), chatUrl(beta.sessionId));
+  assert.deepEqual(resumeCalls, []);
+  assert.deepEqual(openCalls, [`/api/projects/${projectId}/open`]);
+});
+
 test("Back dismisses a rewind dialog rather than retargeting a shared turn ID", async (t) => {
   const { page, openAlphaFromBeta, openCheckpoint, dialog, previewCalls, revertCalls } = await chatFixture(t, {
     tailTurnCount: 2

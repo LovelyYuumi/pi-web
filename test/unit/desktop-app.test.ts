@@ -118,8 +118,14 @@ describe("Desktop app integration hooks", () => {
     };
     const tauriConf = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "desktop/src-tauri/tauri.conf.json"), "utf8")
-    ) as { version: string };
+    ) as {
+      version: string;
+      plugins?: { updater?: { pubkey?: string; endpoints?: string[] } };
+    };
     expect(desktopPkg.version).toBe(rootPkg.version);
     expect(tauriConf.version).toBe(rootPkg.version);
+    expect(typeof tauriConf.plugins?.updater?.pubkey).toBe("string");
+    expect((tauriConf.plugins?.updater?.pubkey ?? "").length).toBeGreaterThan(20);
+    expect(tauriConf.plugins?.updater?.endpoints?.[0]).toContain("LovelyYuumi/pi-web");
   });
 });

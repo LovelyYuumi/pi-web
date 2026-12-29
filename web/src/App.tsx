@@ -1538,8 +1538,9 @@ export function App() {
             s.activeSessionKey === preferredSession ||
             s.filePath === preferredSession
         );
+        const isDetachedMatch = Boolean(match?.detached);
         let resumeError: unknown;
-        if (match) {
+        if (match && !isDetachedMatch) {
           try {
             const resumed = await resumeProjectSession(target.projectId, match, preview);
             openedSnapshot = resumed.snapshot;
@@ -1547,7 +1548,7 @@ export function App() {
             resumeError = err;
           }
         }
-        if (!openedSnapshot && preferredSession.includes(":")) {
+        if (!openedSnapshot && !isDetachedMatch && preferredSession.includes(":")) {
           try {
             const fetched = await fetchSessionSnapshot(preferredSession, undefined, preview);
             if (fetched.snapshot.projectId === target.projectId) {
@@ -1557,7 +1558,7 @@ export function App() {
             resumeError ??= err;
           }
         }
-        if (!openedSnapshot && requireSession) {
+        if (!openedSnapshot && !isDetachedMatch && requireSession) {
           if (match) throw resumeError ?? new Error(uiText("恢复会话失败"));
           // A saved ID or file path can be resumed even when it isn't in the initial list.
           try {
@@ -2290,10 +2291,22 @@ export function App() {
     }, uiText("恢复会话失败"), hit);
   };
 
-  const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string) => {
-    if (displayedSessionKey.current !== sessionKey || removedSessionKey.current === sessionKey) return;
+  const leaveRemovedPromiseRef = useRef<{ sessionKey: string; promise: Promise<void> } | null>(null);
+  const leaveRemovedSession = (sessionKey: string, projectId: string, folderId?: string): Promise<void> => {
+    if (displayedSessionKey.current !== sessionKey) return Promise.resolve();
+    if (removedSessionKey.current === sessionKey) {
+      return leaveRemovedPromiseRef.current?.sessionKey === sessionKey
+        ? leaveRemovedPromiseRef.current.promise
+        : Promise.resolve();
+    }
     removedSessionKey.current = sessionKey;
-    void handleNewSession(projectId, folderId);
+    const promise = handleNewSession(projectId, folderId).finally(() => {
+      if (leaveRemovedPromiseRef.current?.sessionKey === sessionKey) {
+        leaveRemovedPromiseRef.current = null;
+      }
+    });
+    leaveRemovedPromiseRef.current = { sessionKey, promise };
+    return promise;
   };
 
   const handleSessionMoved = (projectId: string, session: HistoricalSessionMeta, from: SessionLocation) => {
@@ -2447,7 +2460,7 @@ export function App() {
     setProjects((prev) => prev.map((p) => (p.projectId === projectId ? res.project : p)));
     await refreshSessionsList(projectId);
     if (leaving) {
-      leaveRemovedSession(snapshot.sessionKey, projectId, res.project.defaultFolderId);
+      await leaveRemovedSession(snapshot.sessionKey, projectId, res.project.defaultFolderId);
     } else if (snapshot?.projectId === projectId) {
       try {
         const { snapshot: fresh } = await fetchSessionSnapshot(snapshot.sessionKey);

@@ -1466,6 +1466,8 @@ export interface DaemonInfo {
   host: string;
   instanceId: string;
   startedAt: string;
+  version?: string;
+  launchedBy?: "cli" | "desktop";
   piBin: string;
   piVersion: string;
   idleTimeoutMs: number;
@@ -1572,6 +1574,9 @@ export interface OsSandboxOverviewPayload {
 
 export interface DaemonStatusPayload {
   running: boolean;
+  version?: string;
+  launchedBy?: "cli" | "desktop";
+  connectedClients?: number;
   platform?: PlatformCapabilities;
   pid?: number;
   port?: number;

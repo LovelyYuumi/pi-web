@@ -21,6 +21,7 @@ import {
   isPiStudioManagedPath,
   MANAGED_PI_VERSION
 } from "./pi/install.js";
+import { launchDesktopApp } from "./platform/desktop-app.js";
 import { openBrowserUrl } from "./platform/open-url.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import {
@@ -39,6 +40,7 @@ interface ParsedCli {
   helpTopic?: CliCommand;
   targetDir: string;
   implicitTargetDir: boolean;
+  openApp: boolean;
   noOpen: boolean;
   port?: number;
   preferredPort?: number;
@@ -62,6 +64,7 @@ interface ParsedCli {
 function parseCliArgs(argv: string[]): ParsedCli {
   let command: ParsedCli["command"] = "open";
   let positionalDir: string | undefined;
+  let openApp = false;
   let noOpen = false;
   let port: number | undefined;
   let piBin: string | undefined;
@@ -113,6 +116,8 @@ function parseCliArgs(argv: string[]): ParsedCli {
       command = "help";
     } else if (a === "-v" || a === "--version") {
       command = "version";
+    } else if (a === "--app") {
+      openApp = true;
     } else if (a === "--no-open") {
       noOpen = true;
     } else if (a === "--foreground") {
@@ -173,6 +178,7 @@ function parseCliArgs(argv: string[]): ParsedCli {
     helpTopic,
     targetDir: resolve(positionalDir || process.cwd()),
     implicitTargetDir: !positionalDir,
+    openApp,
     noOpen,
     port,
     piBin,
@@ -738,7 +744,11 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
     const handoff = started.auth.mintHandoff(project?.projectId);
     const { cleanUrl, openUrl } = workspaceUrls(started.url, handoff.handoffCode, project?.projectId);
 
-    const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
+    const opened = parsed.noOpen
+      ? false
+      : parsed.openApp
+        ? await openDesktopOrBrowser(project?.projectId, openUrl)
+        : await openBrowserUrl(openUrl);
     printOpenReady(version, project, cleanUrl, openUrl, handoff.pairingCode, {
       openedBrowser: opened,
       noOpen: parsed.noOpen,
@@ -827,13 +837,34 @@ async function handleOpen(parsed: ParsedCli, stateDir: string): Promise<number> 
     process.stdout.write(`${c.warn(`提示：${project.trustNotice.message}`)}\n`);
   }
 
-  const opened = parsed.noOpen ? false : await openBrowserUrl(openUrl);
+  const opened = parsed.noOpen
+    ? false
+    : parsed.openApp
+      ? await openDesktopOrBrowser(project?.projectId, openUrl)
+      : await openBrowserUrl(openUrl);
   printOpenReady(version, project, cleanUrl, openUrl, pairingCode, {
     openedBrowser: opened,
     noOpen: parsed.noOpen,
     foreground: false
   });
   return 0;
+}
+
+async function openDesktopOrBrowser(projectId: string | undefined, fallbackBrowserUrl: string): Promise<boolean> {
+  const res = await launchDesktopApp({ projectId });
+  if (res.launched) {
+    process.stdout.write(`${c.ok("✓")} 已唤起 Pi Studio 桌面端（${res.appPath}）。\n`);
+    return true;
+  }
+  const installHint =
+    process.platform === "win32"
+      ? "irm https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.ps1 | iex"
+      : "curl -fsSL https://raw.githubusercontent.com/LovelyYuumi/pi-web/main/install-desktop.sh | bash";
+  process.stdout.write(
+    `${c.warn("提示：未检测到已安装的 Pi Studio 桌面端，已改用默认浏览器打开。")}\n` +
+      `  安装桌面端：${c.brand(installHint)}\n`
+  );
+  return openBrowserUrl(fallbackBrowserUrl);
 }
 
 function showPiDownloadProgress(done: number, total: number) {

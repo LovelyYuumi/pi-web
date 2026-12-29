@@ -961,7 +961,7 @@ export const Sidebar = memo(function Sidebar({
 
         <button
           type="button"
-          class={`ui-icon-btn ui-icon-btn-sm${pageFullscreen ? " is-on" : ""}`}
+          class={`ui-icon-btn ui-icon-btn-sm sidebar-fullscreen-btn${pageFullscreen ? " is-on" : ""}`}
           onClick={onToggleFullscreen}
           aria-label={fullscreenLabel}
           aria-keyshortcuts={isMacPlatform() ? "Alt+Meta+Enter" : "Alt+Control+Enter"}

@@ -56,6 +56,10 @@ export class PiWebWsServer {
     });
   }
 
+  getClientCount(): number {
+    return this.clients.size;
+  }
+
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
     const port = this.getPort();
     if (!isAllowedHost(req.headers.host, port) || !isAllowedOrigin(req.headers.origin, port)) {

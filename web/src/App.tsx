@@ -1,4 +1,5 @@
 import type { SessionTextMatch } from "@shared/types";
+import { isDesktopApp, listenDesktopNavigate, openExternalUrl } from "./lib/desktop-bridge";
 import { serverText, thinkingLevelText, uiText, useLanguage } from "./lib/i18n";
 import type { ComponentProps } from "preact";
 import { useSyncExternalStore } from "preact/compat";
@@ -2252,6 +2253,13 @@ export function App() {
     if (project) return navigateToSession(projectId, () => openProjectForTab(project), uiText("打开项目失败"));
   };
 
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    return listenDesktopNavigate((projectId) => {
+      void loadWorkspace({ projectId, requireSession: false });
+    });
+  }, [loadWorkspace]);
+
   const handleNewSession = async (projectId = currentProjectId, folderId?: string, moveInput?: (target: SessionSnapshot) => void) => {
     const project = sessionScopes.find((p) => p.projectId === projectId);
     if (!project) return;
@@ -4238,6 +4246,10 @@ export function App() {
                 appendRepairDraft(snapshot.sessionKey,prompt);
               }}
               onOpenUserGuide={() => {
+                if (isDesktopApp()) {
+                  void openExternalUrl(new URL("/guide.html", window.location.origin).href);
+                  return;
+                }
                 window.open("/guide.html", "_blank", "noopener,noreferrer");
               }}
               onComplete={handleCompleteWelcomeGuide}

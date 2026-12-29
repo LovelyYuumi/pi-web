@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { StudioUpdatePhase, StudioUpdateProgress, StudioUpdateStatus } from "@shared/types";
 import { version as bundledVersion } from "../../../package.json";
 import { ApiError, fetchStudioUpdate } from "../lib/api";
+import { checkDesktopUpdate, installDesktopUpdate, isDesktopApp } from "../lib/desktop-bridge";
 import { uiText } from "../lib/i18n";
 import { ArrowUpIcon, CheckIcon, CloseIcon, DownloadIcon, RefreshIcon } from "./Icons";
 
@@ -90,6 +91,25 @@ export function StudioVersion({ onUpdateAvailable, onInstall }: {
     checkingRef.current = true;
     setChecking(true);
     try {
+      if (isDesktopApp()) {
+        const nativeUpdate = await checkDesktopUpdate();
+        if (nativeUpdate) {
+          const update: StudioUpdateStatus = {
+            currentVersion: nativeUpdate.currentVersion,
+            state: nativeUpdate.available ? "available" : "current",
+            latestVersion: nativeUpdate.latestVersion,
+            releaseUrl: nativeUpdate.releaseUrl || "https://github.com/LovelyYuumi/pi-web/releases",
+            canInstall: nativeUpdate.available,
+            canRestart: false
+          };
+          setStatus(update);
+          setCheckFailed(false);
+          if (update.state === "available" && update.latestVersion) {
+            onUpdateAvailable(update.latestVersion);
+          }
+          return;
+        }
+      }
       const update = await fetchStudioUpdate(refresh);
       setStatus(update);
       setCheckFailed(false);
@@ -123,8 +143,10 @@ export function StudioVersion({ onUpdateAvailable, onInstall }: {
   // Poll live backend progress while an update is downloading/installing (local or another tab).
   const serverProgress: StudioUpdateProgress | undefined = status?.progress?.active ? status.progress : undefined;
   const shouldPollProgress =
-    (applying && localProgress?.phase !== "restarting" && localProgress?.phase !== "completed") ||
-    Boolean(serverProgress && serverProgress.phase !== "restarting" && serverProgress.phase !== "completed");
+    !isDesktopApp() && (
+      (applying && localProgress?.phase !== "restarting" && localProgress?.phase !== "completed") ||
+      Boolean(serverProgress && serverProgress.phase !== "restarting" && serverProgress.phase !== "completed")
+    );
 
   useEffect(() => {
     if (!shouldPollProgress) return;
@@ -191,6 +213,21 @@ export function StudioVersion({ onUpdateAvailable, onInstall }: {
     });
     let reloading = false;
     try {
+      if (isDesktopApp()) {
+        await installDesktopUpdate((p) => {
+          const nextPercent = Math.max(peakPercentRef.current, Math.min(100, Math.round(p.percent)));
+          peakPercentRef.current = nextPercent;
+          setLocalProgress({
+            phase: p.phase,
+            percent: nextPercent,
+            downloadedBytes: p.downloadedBytes,
+            totalBytes: p.totalBytes,
+            restartOnly: false
+          });
+        });
+        reloading = true;
+        return;
+      }
       reloading = await onInstall(targetVersion, restartOnly, (stage) => {
         if (stage === "restarting") {
           const nextPercent = Math.max(peakPercentRef.current, restartOnly ? 76 : 94);

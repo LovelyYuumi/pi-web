@@ -21,7 +21,10 @@ import "./styles/execution.css";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { App } from "./App";
 
+import { initDesktopBridge } from "./lib/desktop-bridge";
 import { loadSavedLanguage } from "./lib/i18n";
+
+initDesktopBridge();
 
 void loadSavedLanguage().then(() => {
   render(<><App /><TooltipLayer /></>, document.getElementById("app")!);

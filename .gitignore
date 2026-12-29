@@ -18,3 +18,13 @@ coverage/
 !/docs/images/
 !/docs/images/pi-studio-workbench.jpg
 !/docs/images/pi-studio-integration.jpg
+
+# Desktop Tauri build and staged runtime artifacts
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/resources/
+desktop/src-tauri/gen/
+desktop/src-tauri/.updater-ci.json
+desktop/dist/
+__pycache__/
+*.pyc

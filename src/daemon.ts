@@ -5,14 +5,15 @@ import { openSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { registerShutdownSignals } from "./platform/process.js";
-import { resolvePiBinary } from "./pi/discovery.js";
-import { isPiStudioManagedPath, resolveDaemonPiBinary } from "./pi/install.js";
+import { PiBinaryNotFoundError, resolvePiBinary } from "./pi/discovery.js";
+import { ensurePiBinary, isPiStudioManagedPath, resolveDaemonPiBinary } from "./pi/install.js";
 import { UsageQueries } from "./pi/usage-queries.js";
 import { ProviderAuthManager } from "./pi/provider-auth.js";
 import {
   ProviderQuotaManager,
   type ProviderQuotaManagerOptions
 } from "./pi/provider-quota.js";
+import { readPackageVersion } from "./cli/update.js";
 import { AuthManager } from "./server/auth.js";
 import { computeServerBuildId } from "./server/build-fingerprint.js";
 import { PiWebHttpServer } from "./server/http-server.js";
@@ -45,6 +46,7 @@ export interface StartServerOptions {
   autoEnableWebSearch?: boolean;
   exitOnStop?: boolean;
   webDistDir?: string;
+  launchedBy?: "cli" | "desktop";
   buildId?: string;
   getCurrentBuildId?: () => string;
   updateOverrides?: Pick<StudioUpdateOptions, "check" | "install">;
@@ -70,9 +72,19 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
   const resolvedStateDir =
     options.writeStateFiles !== false ? options.stateDir || resolveStateDir() : undefined;
   const standaloneStateDir = resolvedStateDir ?? options.stateDir;
-  const piInfo = standaloneStateDir && !options.piBin
-    ? resolveDaemonPiBinary(standaloneStateDir)
-    : resolvePiBinary(options.piBin);
+  const launchedBy = options.launchedBy ?? (process.env.PI_STUDIO_DESKTOP === "1" ? "desktop" : "cli");
+  let piInfo;
+  try {
+    piInfo = standaloneStateDir && !options.piBin
+      ? resolveDaemonPiBinary(standaloneStateDir)
+      : resolvePiBinary(options.piBin);
+  } catch (err) {
+    if (launchedBy === "desktop" && standaloneStateDir && !options.piBin && err instanceof PiBinaryNotFoundError) {
+      piInfo = await ensurePiBinary(standaloneStateDir, { offline: options.offline });
+    } else {
+      throw err;
+    }
+  }
   const instanceId = crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const buildId = options.buildId || computeServerBuildId();
@@ -162,6 +174,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
     usageQueries,
     terminals,
     webDistDir: options.webDistDir,
+    launchedBy: options.launchedBy ?? (process.env.PI_STUDIO_DESKTOP === "1" ? "desktop" : "cli"),
     onRequestStop: async (stopOptions) => {
       await stop(stopOptions);
       if (options.exitOnStop || process.send) {
@@ -184,6 +197,7 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
 
   if (options.writeStateFiles !== false) {
     const stateDir = options.stateDir || resolveStateDir();
+    const launchedBy = options.launchedBy ?? (process.env.PI_STUDIO_DESKTOP === "1" ? "desktop" : "cli");
     writeControlToken(auth.controlToken, stateDir);
     writeDaemonInfo(
       {
@@ -192,6 +206,8 @@ export async function startPiWebServer(options: StartServerOptions = {}): Promis
         host: "127.0.0.1",
         instanceId,
         startedAt,
+        version: readPackageVersion(),
+        launchedBy,
         piBin: piInfo.path,
         piVersion: piInfo.version,
         idleTimeoutMs,
@@ -246,6 +262,9 @@ function parseDaemonArgs(argv: string[]): StartServerOptions {
       opts.approveMode = "approve";
     } else if (arg === "--no-approve") {
       opts.approveMode = "no-approve";
+    } else if (arg === "--launched-by" && argv[i + 1]) {
+      const source = argv[++i];
+      if (source === "cli" || source === "desktop") opts.launchedBy = source;
     }
   }
   return opts;

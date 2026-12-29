@@ -1,0 +1,19 @@
+{
+  "name": "pi-studio-desktop",
+  "private": true,
+  "version": "0.30.2",
+  "description": "Pi Studio Desktop — Single-window Tauri 2 shell for macOS and Windows",
+  "type": "module",
+  "scripts": {
+    "icons": "node scripts/generate-icons.mjs",
+    "stage": "node scripts/stage-server.mjs",
+    "stage:dev": "node scripts/stage-server.mjs --skip-npm",
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "node scripts/stage-server.mjs && tauri build",
+    "build:app": "node scripts/stage-server.mjs && tauri build --bundles app"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.10.0"
+  }
+}

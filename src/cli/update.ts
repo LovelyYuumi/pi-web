@@ -205,7 +205,10 @@ export function readPackageVersion(rootDir = getPackageRoot()): string {
   }
 }
 
-export function detectInstallMethod(rootDir = getPackageRoot()): "git" | "npm-global" | "unknown" {
+export function detectInstallMethod(rootDir = getPackageRoot()): "git" | "npm-global" | "desktop" | "unknown" {
+  if (process.env.PI_STUDIO_DESKTOP === "1") {
+    return "desktop";
+  }
   if (existsSync(join(rootDir, ".git"))) {
     return "git";
   }

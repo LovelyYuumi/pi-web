@@ -1,4 +1,5 @@
 import { DEFER_HISTORY_AT, RECENT_TURN_COUNT } from "../shared/types.js";
+import { readPackageVersion } from "../cli/update.js";
 import { projectBrief } from "../pi/project-brief.js";
 import { currentCheckBase } from "../../extensions/turn-file-tracker.mjs";
 import { reviewRequest } from "../shared/local-review.js";
@@ -179,6 +180,7 @@ export interface HttpServerOptions {
   usageQueries?: UsageQueries;
   terminals?: TerminalManager;
   webDistDir?: string;
+  launchedBy?: "cli" | "desktop";
   onRequestStop: (opts?: { restarting?: boolean; revokeSessions?: boolean }) => Promise<void>;
   onRequestRestart?: (opts: { handoffCode: string; projectId?: string; piBin?: string }) => Promise<void>;
 }
@@ -647,6 +649,9 @@ export class PiWebHttpServer {
         : undefined);
     return {
       running: true,
+      version: readPackageVersion(),
+      launchedBy: this.options.launchedBy ?? (process.env.PI_STUDIO_DESKTOP === "1" ? "desktop" : "cli"),
+      connectedClients: this.wsServer.getClientCount(),
       platform: getPlatformCapabilities(this.options.piVersion),
       pid: process.pid,
       port: this.boundPort,
@@ -747,9 +752,12 @@ export class PiWebHttpServer {
       sendJson(res, 200, {
         ok: true,
         instanceId: this.options.instanceId,
+        version: readPackageVersion(),
+        launchedBy: this.options.launchedBy ?? (process.env.PI_STUDIO_DESKTOP === "1" ? "desktop" : "cli"),
         buildId: this.startupBuildId,
         pid: process.pid,
         port: this.boundPort,
+        livePreviewPort: this.livePreview.getPort(),
         piBin: this.options.piBin,
         piVersion: this.options.piVersion
       });
@@ -758,6 +766,19 @@ export class PiWebHttpServer {
 
     if (method === "GET" && path === "/internal/status") {
       sendJson(res, 200, this.getStatusPayload());
+      return;
+    }
+
+    if (method === "POST" && path === "/internal/handoff") {
+      const body = await readJsonBody(req);
+      const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : undefined;
+      const handoff = this.options.auth.mintHandoff(projectId);
+      sendJson(res, 200, {
+        handoffCode: handoff.handoffCode,
+        pairingCode: handoff.pairingCode,
+        expiresAt: handoff.expiresAt,
+        url: this.baseUrl
+      });
       return;
     }
 

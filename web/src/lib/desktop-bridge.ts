@@ -1,0 +1,200 @@
+/**
+ * Zero-dependency bridge between the Pi Studio Web UI and the optional Tauri 2 Desktop Shell.
+ * In regular browser sessions every helper cleanly degrades to a no-op / browser default.
+ */
+
+export type DesktopPlatform = "macos" | "windows";
+
+export interface DesktopUpdateCheckResult {
+  available: boolean;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+}
+
+export interface DesktopUpdateProgress {
+  phase: "downloading" | "installing" | "restarting";
+  percent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+}
+
+interface TauriInternals {
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface PiStudioDesktopMeta {
+  platform: DesktopPlatform;
+  version?: string;
+}
+
+declare global {
+  interface Window {
+    __PI_STUDIO_DESKTOP__?: PiStudioDesktopMeta;
+    __TAURI_INTERNALS__?: TauriInternals;
+    __PI_STUDIO_DESKTOP_NAVIGATE__?: (projectId: string) => void;
+    __PI_STUDIO_DESKTOP_UPDATE_PROGRESS__?: (progress: DesktopUpdateProgress) => void;
+  }
+}
+
+const navigateListeners = new Set<(projectId: string) => void>();
+const updateProgressListeners = new Set<(progress: DesktopUpdateProgress) => void>();
+let pendingNavigateProjectId: string | null = null;
+let bridgeInitialized = false;
+
+function tauriInvoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const internals = typeof window !== "undefined" ? window.__TAURI_INTERNALS__ : undefined;
+  if (!internals || typeof internals.invoke !== "function") {
+    return Promise.reject(new Error("Desktop bridge unavailable"));
+  }
+  return internals.invoke<T>(cmd, args);
+}
+
+export function getDesktopPlatform(): DesktopPlatform | null {
+  if (typeof window === "undefined") return null;
+  const meta = window.__PI_STUDIO_DESKTOP__;
+  if (meta?.platform === "macos" || meta?.platform === "windows") return meta.platform;
+  if (window.__TAURI_INTERNALS__) {
+    return /mac/i.test(navigator.platform || navigator.userAgent) ? "macos" : "windows";
+  }
+  return null;
+}
+
+export function isDesktopApp(): boolean {
+  return getDesktopPlatform() !== null;
+}
+
+export function getDesktopAppVersion(): string | undefined {
+  return typeof window !== "undefined" ? window.__PI_STUDIO_DESKTOP__?.version : undefined;
+}
+
+export async function openExternalUrl(url: string): Promise<boolean> {
+  if (!isDesktopApp()) return false;
+  try {
+    await tauriInvoke("desktop_open_external", { url });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function openCurrentInBrowser(pathAndHash?: string): Promise<boolean> {
+  if (!isDesktopApp()) return false;
+  try {
+    await tauriInvoke("desktop_open_in_browser", { pathAndHash: pathAndHash ?? "" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendDesktopNotification(title: string, body?: string): Promise<boolean> {
+  if (!isDesktopApp()) return false;
+  try {
+    await tauriInvoke("desktop_notify", { title, body: body ?? "" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function checkDesktopUpdate(): Promise<DesktopUpdateCheckResult | null> {
+  if (!isDesktopApp()) return null;
+  return tauriInvoke<DesktopUpdateCheckResult>("desktop_check_update");
+}
+
+export async function installDesktopUpdate(
+  onProgress?: (progress: DesktopUpdateProgress) => void
+): Promise<void> {
+  if (!isDesktopApp()) throw new Error("Not running inside Desktop App");
+  if (onProgress) updateProgressListeners.add(onProgress);
+  try {
+    await tauriInvoke("desktop_install_update");
+  } finally {
+    if (onProgress) updateProgressListeners.delete(onProgress);
+  }
+}
+
+export function listenDesktopNavigate(listener: (projectId: string) => void): () => void {
+  navigateListeners.add(listener);
+  if (pendingNavigateProjectId) {
+    const queued = pendingNavigateProjectId;
+    pendingNavigateProjectId = null;
+    queueMicrotask(() => listener(queued));
+  }
+  return () => {
+    navigateListeners.delete(listener);
+  };
+}
+
+/**
+ * Initialize DOM markers, macOS titlebar drag fallback, single-window external link interception,
+ * and Rust -> Web event callbacks when running inside the Tauri 2 desktop shell.
+ */
+export function initDesktopBridge(): void {
+  if (bridgeInitialized || typeof window === "undefined") return;
+  const platform = getDesktopPlatform();
+  if (!platform) return;
+  bridgeInitialized = true;
+
+  document.documentElement.dataset.desktop = platform;
+
+  window.__PI_STUDIO_DESKTOP_NAVIGATE__ = (projectId: string) => {
+    const clean = typeof projectId === "string" ? projectId.trim() : "";
+    if (!clean) return;
+    if (navigateListeners.size === 0) {
+      pendingNavigateProjectId = clean;
+      return;
+    }
+    for (const listener of navigateListeners) listener(clean);
+  };
+
+  window.__PI_STUDIO_DESKTOP_UPDATE_PROGRESS__ = (progress: DesktopUpdateProgress) => {
+    for (const listener of updateProgressListeners) listener(progress);
+  };
+
+  // Preserve strict single-window behavior: open `_blank` links and `/guide.html`
+  // in the user's system browser rather than spawning stray WebView popups.
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (event.defaultPrevented || event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor) return;
+      const isBlank = anchor.target === "_blank";
+      const rawHref = anchor.getAttribute("href") || "";
+      if (!isBlank && !rawHref.startsWith("http://") && !rawHref.startsWith("https://")) return;
+      let resolved: URL;
+      try {
+        resolved = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      const isGuide = resolved.origin === window.location.origin && resolved.pathname === "/guide.html";
+      const isExternal = resolved.origin !== window.location.origin && (resolved.protocol === "http:" || resolved.protocol === "https:");
+      if (!isExternal && !isGuide) return;
+      event.preventDefault();
+      void openExternalUrl(resolved.href);
+    },
+    true
+  );
+
+  // macOS overlay titlebar: allow dragging from bare regions of `.brand-row` and `.header-bar`.
+  if (platform === "macos") {
+    const INTERACTIVE_RE = "button, a, input, select, textarea, [role='button'], [contenteditable='true'], .header-breadcrumb, .header-right";
+    document.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
+      const el = event.target as HTMLElement | null;
+      if (!el) return;
+      if (!el.closest(".brand-row, .header-bar")) return;
+      if (el.closest(INTERACTIVE_RE)) return;
+      if (event.detail === 2) {
+        void tauriInvoke("desktop_toggle_maximize").catch(() => {});
+      } else {
+        void tauriInvoke("desktop_start_dragging").catch(() => {});
+      }
+    });
+  }
+}

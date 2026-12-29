@@ -137,6 +137,7 @@ export const cliUsage = {
 export type CliCommand = keyof typeof cliUsage;
 
 const options: ReadonlyArray<{ flag: string; usage: string; hint: string; commands: readonly CliCommand[] }> = [
+  { flag: "--app", usage: "--app", hint: "打开或唤起单界面桌面 App（Pi Studio.app）并切到该项目", commands: ["open"] },
   { flag: "--no-open", usage: "--no-open", hint: "在终端显示 60 秒内可点击的一次性连接链接", commands: ["open"] },
   { flag: "--port", usage: "--port <端口>", hint: "指定监听端口，0 表示由系统分配", commands: ["open", "restart"] },
   { flag: "--pi-bin", usage: "--pi-bin <路径>", hint: "指定 Pi 可执行文件", commands: ["open", "setup", "restart", "doctor"] },

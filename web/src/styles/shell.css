@@ -1560,14 +1560,29 @@ dialog.studio-update {
 }
 
 :root[data-desktop="macos"] .brand-row {
-  padding-left: 76px;
+  padding: 0 4px 0 84px;
+  margin-bottom: 2px;
   -webkit-app-region: drag;
   user-select: none;
 }
 
+/* Native macOS minimal chrome (Codex / Linear style): keep top-left clear for traffic lights + drag area. */
+:root[data-desktop="macos"] .brand-row .brand-title {
+  display: none;
+}
+
 :root[data-desktop="macos"] .brand-row button,
-:root[data-desktop="macos"] .brand-row a {
+:root[data-desktop="macos"] .brand-row a,
+:root[data-desktop="macos"] .cfg-nav-top button,
+:root[data-desktop="macos"] .cfg-nav-top a {
   -webkit-app-region: no-drag;
+}
+
+:root[data-desktop="macos"] .cfg-nav-top {
+  padding: 0 var(--space-2) 0 84px;
+  justify-content: flex-end;
+  -webkit-app-region: drag;
+  user-select: none;
 }
 
 :root[data-desktop="macos"] .header-bar {
@@ -1586,5 +1601,5 @@ dialog.studio-update {
 }
 
 :root[data-desktop="macos"] .app-shell.sidebar-collapsed .header-bar {
-  padding-left: 78px;
+  padding-left: 84px;
 }

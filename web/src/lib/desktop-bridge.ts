@@ -188,7 +188,7 @@ export function initDesktopBridge(): void {
       if (event.button !== 0) return;
       const el = event.target as HTMLElement | null;
       if (!el) return;
-      if (!el.closest(".brand-row, .header-bar")) return;
+      if (!el.closest(".brand-row, .header-bar, .cfg-nav-top")) return;
       if (el.closest(INTERACTIVE_RE)) return;
       if (event.detail === 2) {
         void tauriInvoke("desktop_toggle_maximize").catch(() => {});

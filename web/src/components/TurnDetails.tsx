@@ -275,7 +275,7 @@ export function TurnDetails({ turn, state, onChange }: Props) {
     onPointerLeave={() => {
       if (state?.pinned || panel.current?.contains(document.activeElement)) return;
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => close(), 200);
+      timer.current = window.setTimeout(() => close(), 320);
     }}>
     {tps && <button type="button" class="turn-tps-pill" {...controls}
       aria-label={uiText("输出速度 {0} tokens 每秒", tps)} onClick={e => toggle("performance", e.currentTarget)}>

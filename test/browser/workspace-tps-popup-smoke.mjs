@@ -149,7 +149,7 @@ test("TPS popup stays open across the hover gap and receives pointer hits over t
       await trigger.click();
       // Leave both trigger and popup past the hover-close grace period to verify pinning.
       await page.mouse.move(1, 1);
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(400);
       assert.equal(await trigger.getAttribute("aria-expanded"), "true", "Click must pin the popup after pointer exit");
     }
     await popup.getByText("输出速度（Decode TPS）", { exact: true }).waitFor();
@@ -164,14 +164,15 @@ test("TPS popup stays open across the hover gap and receives pointer hits over t
       const y = panel.top + 12;
       assert.ok(panel.top > button.bottom && x > panel.left + 12 && x < panel.right - 12,
         "Fixture must have a clear downward path from the trigger across the gap");
-      // Use intermediate events roughly 2px apart instead of jumping over the 8px gap.
-      const steps = Math.ceil((y - (button.top + button.height / 2)) / 2);
-      await page.mouse.move(x, y, { steps });
+      // Cross the 8px gap with intermediate events so pointerleave fires inside the gap
+      // without issuing 15+ sequential CDP round-trips that can exceed the grace timer on slow VMs.
+      await page.mouse.move(x, button.bottom - 1);
+      await page.mouse.move(x, y, { steps: 6 });
       await assertHit(popup, { x, y }, "Hover must survive crossing the gap into the panel");
     }
     await page.mouse.move(point.x, point.y);
     // The pending hover close must not fire while the pointer stays in the popup.
-    if (mode === "hover") await page.waitForTimeout(250);
+    if (mode === "hover") await page.waitForTimeout(400);
     assert.equal(await trigger.getAttribute("aria-expanded"), "true", `${mode}: moving into the panel must keep it open`);
     await page.keyboard.press("Escape");
     await popup.waitFor({ state: "hidden" });

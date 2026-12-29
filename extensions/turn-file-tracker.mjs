@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 export const MAX_GIT_PRE_TOTAL_BYTES = 8 * 1024 * 1024;
 export const MAX_GIT_PRE_FILES = 200;
-export const GIT_TIMEOUT_MS = 1500;
+export const GIT_TIMEOUT_MS = process.platform === "win32" ? 5000 : 2500;
 export const AUTHORIZED_ROOTS_FILE = "authorized-roots.json";
 export const ACP_FILE_CHANGES_ENTRY = "pi-studio:acp-file-changes";
 const MAX_ACP_FILE_CALLS = 200;

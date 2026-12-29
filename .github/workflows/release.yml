@@ -11,6 +11,7 @@ permissions: {}
 
 jobs:
   real-pi:
+    needs: [verify-package]
     permissions:
       contents: read
     uses: ./.github/workflows/real-pi.yml
@@ -103,17 +104,11 @@ jobs:
   build-desktop-macos:
     needs: [verify-package]
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            target: aarch64-apple-darwin
-          - arch: x64
-            target: x86_64-apple-darwin
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,53 +119,59 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      - name: Add Rust target
-        run: rustup target add ${{ matrix.target }}
+      - name: Add Rust targets (arm64 + x64)
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install dependencies
         run: npm ci && npm --prefix desktop ci
 
-      - name: Stage Pi Studio server and standalone Node.js runtime
-        run: node desktop/scripts/stage-server.mjs --target-arch ${{ matrix.arch }}
-
-      - name: Run Rust desktop unit tests
-        if: matrix.arch == 'arm64'
-        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
-
-      - name: Build macOS Desktop App and DMG
+      - name: Build macOS Desktop Apps and DMGs (arm64 + x64)
         shell: bash
         env:
           VERSION: ${{ needs.verify-package.outputs.version }}
-          ARCH: ${{ matrix.arch }}
-          TARGET: ${{ matrix.target }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          build_args=(--bundles app --target "$TARGET")
+          build_flags=(--bundles app)
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
             test -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || { echo "TAURI_SIGNING_PRIVATE_KEY secret is required for tagged releases." >&2; exit 1; }
-            build_args+=(--config src-tauri/tauri.updater.conf.json)
+            build_flags+=(--config src-tauri/tauri.updater.conf.json)
           elif [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-            build_args+=(--config src-tauri/tauri.updater.conf.json)
+            build_flags+=(--config src-tauri/tauri.updater.conf.json)
           fi
-          npm --prefix desktop run tauri -- build "${build_args[@]}"
 
-          bundle_dir="desktop/src-tauri/target/${TARGET}/release/bundle/macos"
-          out_dir="$RUNNER_TEMP/desktop-macos-${ARCH}"
+          out_dir="$RUNNER_TEMP/desktop-macos"
           mkdir -p "$out_dir"
-          bash desktop/scripts/package-dmg.sh "$bundle_dir/Pi Studio.app" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.dmg"
-          hdiutil verify "$out_dir/Pi-Studio-${VERSION}-${ARCH}.dmg"
 
-          if [[ -f "$bundle_dir/Pi Studio.app.tar.gz" && -f "$bundle_dir/Pi Studio.app.tar.gz.sig" ]]; then
-            cp "$bundle_dir/Pi Studio.app.tar.gz" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.app.tar.gz"
-            cp "$bundle_dir/Pi Studio.app.tar.gz.sig" "$out_dir/Pi-Studio-${VERSION}-${ARCH}.app.tar.gz.sig"
-          fi
+          stage_extra=()
+          for pair in "arm64:aarch64-apple-darwin" "x64:x86_64-apple-darwin"; do
+            arch="${pair%%:*}"
+            target="${pair#*:}"
+            node desktop/scripts/stage-server.mjs --target-arch "$arch" "${stage_extra[@]}"
+            stage_extra=(--skip-build)
+
+            if [[ "$arch" == "arm64" ]]; then
+              cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
+            fi
+
+            npm --prefix desktop run tauri -- build "${build_flags[@]}" --target "$target"
+
+            bundle_dir="desktop/src-tauri/target/${target}/release/bundle/macos"
+            bash desktop/scripts/package-dmg.sh "$bundle_dir/Pi Studio.app" "$out_dir/Pi-Studio-${VERSION}-${arch}.dmg"
+            hdiutil verify "$out_dir/Pi-Studio-${VERSION}-${arch}.dmg"
+
+            if [[ -f "$bundle_dir/Pi Studio.app.tar.gz" && -f "$bundle_dir/Pi Studio.app.tar.gz.sig" ]]; then
+              cp "$bundle_dir/Pi Studio.app.tar.gz" "$out_dir/Pi-Studio-${VERSION}-${arch}.app.tar.gz"
+              cp "$bundle_dir/Pi Studio.app.tar.gz.sig" "$out_dir/Pi-Studio-${VERSION}-${arch}.app.tar.gz.sig"
+            fi
+          done
 
       - name: Upload macOS Desktop artifacts
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-macos-${{ matrix.arch }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/desktop-macos-${{ matrix.arch }}
+          name: desktop-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/desktop-macos
           if-no-files-found: error
 
   build-desktop-windows:
@@ -179,6 +180,8 @@ jobs:
     timeout-minutes: 35
     permissions:
       contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -227,6 +230,7 @@ jobs:
           fi
 
       - name: Upload Windows Desktop artifacts
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-windows-x64-${{ github.run_attempt }}
@@ -236,7 +240,8 @@ jobs:
   attest:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [real-pi, verify-package]
-    runs-on: macos-latest
+    runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       id-token: write
       attestations: write
@@ -252,7 +257,21 @@ jobs:
       - &check_digest
         name: Verify the tarball digest
         working-directory: release
-        run: shasum -a 256 -c SHA256SUMS
+        shell: bash
+        run: |
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const lines = fs.readFileSync('SHA256SUMS', 'utf8').trim().split(/\r?\n/);
+          if (!lines.length) throw new Error('Empty SHA256SUMS');
+          for (const line of lines) {
+            const m = /^([0-9a-f]{64}) [ *](.+)$/.exec(line);
+            if (!m) throw new Error(`Invalid SHA256SUMS line: ${line}`);
+            const actual = crypto.createHash('sha256').update(fs.readFileSync(m[2])).digest('hex');
+            if (actual !== m[1]) throw new Error(`Digest mismatch for ${m[2]}: expected ${m[1]}, got ${actual}`);
+            console.log(`${m[2]}: OK`);
+          }
+          NODE
 
       - name: Attest release provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -263,7 +282,8 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [verify-package, attest, build-desktop-macos, build-desktop-windows]
-    runs-on: macos-latest
+    runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -281,10 +301,17 @@ jobs:
 
       - *check_digest
 
-      - name: Download Desktop release artifacts
+      - name: Download macOS Desktop release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-*-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build-desktop-macos.outputs.artifact-id }}
+          merge-multiple: true
+          path: release
+
+      - name: Download Windows Desktop release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-desktop-windows.outputs.artifact-id }}
           merge-multiple: true
           path: release
 
@@ -320,18 +347,36 @@ jobs:
           if [[ -n "${TAURI_UPDATER_PUBKEY:-}" ]] && command -v minisign >/dev/null 2>&1; then
             manifest_args+=(--pubkey "$TAURI_UPDATER_PUBKEY")
           fi
-          python3 desktop/scripts/generate-latest-json.py "${manifest_args[@]}"
+          PYTHON_BIN="$(command -v python || command -v python3)"
+          "$PYTHON_BIN" desktop/scripts/generate-latest-json.py "${manifest_args[@]}"
           test -s release-publish/latest.json
 
-          (
-            cd release-publish
-            checksum_files=()
-            for f in pi-web-*.tgz Pi-Studio-*.dmg Pi-Studio-*.app.tar.gz Pi-Studio-*.exe; do
-              [[ -f "$f" ]] && checksum_files+=("$f")
-            done
-            shasum -a 256 "${checksum_files[@]}" > SHA256SUMS
-            shasum -a 256 -c SHA256SUMS
-          )
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const dir = 'release-publish';
+          const names = fs.readdirSync(dir)
+            .filter(name =>
+              /^pi-web-.*\.tgz$/.test(name) ||
+              /^Pi-Studio-.*\.(dmg|app\.tar\.gz|exe)$/.test(name)
+            )
+            .sort();
+          if (names.length < 4) {
+            throw new Error(`Expected at least 4 checksummed release files, found ${names.length}: ${names.join(', ')}`);
+          }
+          const lines = names.map(name => {
+            const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, name))).digest('hex');
+            return `${hash}  ${name}`;
+          });
+          fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${lines.join('\n')}\n`, 'utf8');
+          for (const line of lines) {
+            const [expected, name] = line.split('  ');
+            const actual = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, name))).digest('hex');
+            if (actual !== expected) throw new Error(`Digest mismatch for ${name}`);
+            console.log(`${name}: OK`);
+          }
+          NODE
           ls -lh release-publish/
 
       - name: Publish GitHub Release
@@ -344,21 +389,28 @@ jobs:
   rehearse:
     if: github.event_name == 'workflow_dispatch'
     needs: [real-pi, verify-package, build-desktop-macos, build-desktop-windows]
-    runs-on: macos-latest
+    runs-on: windows-latest
     permissions: {}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       # Exercise both production downloads without granting signing or release permissions.
       - *download_verified
       - *check_digest
       - name: Save the provenance inputs for comparison
+        shell: bash
         run: mv release provenance-inputs
       - *download_for_release
       - *check_digest
-      - name: Download Desktop artifacts for rehearsal check
+      - name: Download macOS Desktop artifacts for rehearsal check
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: desktop-*-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.build-desktop-macos.outputs.artifact-id }}
+          merge-multiple: true
+          path: desktop-artifacts
+      - name: Download Windows Desktop artifacts for rehearsal check
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-desktop-windows.outputs.artifact-id }}
           merge-multiple: true
           path: desktop-artifacts
       - name: Compare the release files and validate the publication inputs
@@ -369,18 +421,39 @@ jobs:
         run: |
           test -n "$ARTIFACT_ID"
           diff -r provenance-inputs release
-          cd release
-          archive="pi-web-$VERSION.tgz"
-          diff -u <(printf '%s\n' SHA256SUMS "$archive" release-notes.md | sort) <(ls -A1 | sort)
-          shasum -a 256 "$archive" | diff -u SHA256SUMS -
-          grep -q '^- ' release-notes.md
-          tar -xOf "$archive" package/package.json | node -e '
-            const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
-            if (pkg.name !== "pi-web" || pkg.version !== process.env.VERSION) process.exit(1);
-          '
-          cd ..
-          test -f "desktop-artifacts/Pi-Studio-$VERSION-arm64.dmg"
-          test -f "desktop-artifacts/Pi-Studio-$VERSION-x64.dmg"
-          test -f "desktop-artifacts/Pi-Studio-$VERSION-x64-setup.exe"
-          echo "Rehearsed $archive + macOS/Windows desktop installers with artifact $ARTIFACT_ID. No attestation, tag or release was created." >> "$GITHUB_STEP_SUMMARY"
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { execFileSync } = require('node:child_process');
+          const version = process.env.VERSION;
+          const archive = `pi-web-${version}.tgz`;
+          const entries = fs.readdirSync('release').sort();
+          const expectedEntries = ['SHA256SUMS', archive, 'release-notes.md'].sort();
+          if (JSON.stringify(entries) !== JSON.stringify(expectedEntries)) {
+            throw new Error(`Unexpected release entries: ${entries.join(', ')}`);
+          }
+          const sums = fs.readFileSync(path.join('release', 'SHA256SUMS'), 'utf8');
+          const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join('release', archive))).digest('hex');
+          if (sums !== `${hash}  ${archive}\n`) {
+            throw new Error(`Unexpected SHA256SUMS content: ${JSON.stringify(sums)}`);
+          }
+          const notes = fs.readFileSync(path.join('release', 'release-notes.md'), 'utf8');
+          if (!/^- /m.test(notes)) throw new Error('Missing bullet item in release-notes.md');
+          const pkg = JSON.parse(execFileSync('tar', ['-xzOf', path.join('release', archive), 'package/package.json'], { encoding: 'utf8' }));
+          if (pkg.name !== 'pi-web' || pkg.version !== version) {
+            throw new Error(`Unexpected package.json in tarball: ${pkg.name}@${pkg.version}`);
+          }
+          for (const name of [
+            `Pi-Studio-${version}-arm64.dmg`,
+            `Pi-Studio-${version}-x64.dmg`,
+            `Pi-Studio-${version}-x64-setup.exe`,
+          ]) {
+            const p = path.join('desktop-artifacts', name);
+            if (!fs.existsSync(p) || fs.statSync(p).size === 0) {
+              throw new Error(`Missing or empty desktop artifact: ${name}`);
+            }
+          }
+          NODE
+          echo "Rehearsed pi-web-$VERSION.tgz + macOS/Windows desktop installers with artifact $ARTIFACT_ID. No attestation, tag or release was created." >> "$GITHUB_STEP_SUMMARY"
           cat release/SHA256SUMS

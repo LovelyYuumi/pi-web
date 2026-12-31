@@ -386,7 +386,13 @@ const THEME_LABELS_EN: Record<PaletteId, string> = {
   prism: "Obsidian Prism",
   forge: "Solar Forge",
   aurora: "Aurora Frost",
-  sakura: "Sakura Glass"
+  astral: "Starlit Vault",
+  eclipse: "Crimson Eclipse",
+  abyss: "Abyssal Glow",
+  sakura: "Sakura Glass",
+  xuan: "Sumi Paper",
+  fizz: "Citrus Fizz",
+  honey: "Honey Morning"
 };
 
 const SHOWCASE_TABS = ["diff", "preview", "terminal"] as const;

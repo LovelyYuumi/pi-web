@@ -101,7 +101,13 @@ const THEME_FLAVOR_SUBTITLES: Record<PaletteId, string> = {
   prism: "深空紫蓝玻璃 · 追光字符矩阵",
   forge: "曜黑熔金质感 · 炉火微晕网格",
   aurora: "极夜翡翠冰川 · 动态极光纱幕",
-  sakura: "晨雾瓷白琉璃 · 日光柔光折射"
+  astral: "深靛星空玻璃 · 星座连线星图",
+  eclipse: "酒红曜石质感 · 绯红月蚀光环",
+  abyss: "深海墨蓝玻璃 · 荧光水波焦散",
+  sakura: "晨雾瓷白琉璃 · 日光柔光折射",
+  xuan: "宣纸暖白墨韵 · 水墨晕染洒金",
+  fizz: "薄荷苏打玻璃 · 水波焦散气泡",
+  honey: "奶油暖白晨光 · 晨光散景浮尘"
 };
 
 const QUICK_API_KEY_PRESETS: ReadonlyArray<{ id: string; label: string; placeholder: string }> = [

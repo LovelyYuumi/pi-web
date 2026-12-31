@@ -98,6 +98,12 @@ fn theme_icon_bytes(palette: &str) -> Option<(&'static str, &'static [u8])> {
         "forge" => Some(("forge", include_bytes!("../icons/theme-forge.png"))),
         "aurora" => Some(("aurora", include_bytes!("../icons/theme-aurora.png"))),
         "sakura" => Some(("sakura", include_bytes!("../icons/theme-sakura.png"))),
+        "astral" => Some(("astral", include_bytes!("../icons/theme-astral.png"))),
+        "eclipse" => Some(("eclipse", include_bytes!("../icons/theme-eclipse.png"))),
+        "abyss" => Some(("abyss", include_bytes!("../icons/theme-abyss.png"))),
+        "xuan" => Some(("xuan", include_bytes!("../icons/theme-xuan.png"))),
+        "fizz" => Some(("fizz", include_bytes!("../icons/theme-fizz.png"))),
+        "honey" => Some(("honey", include_bytes!("../icons/theme-honey.png"))),
         _ => None,
     }
 }
@@ -910,8 +916,11 @@ mod tests {
     }
 
     #[test]
-    fn embeds_valid_png_icons_for_all_six_theme_palettes() {
-        for palette in ["jade", "blueprint", "prism", "forge", "aurora", "sakura"] {
+    fn embeds_valid_png_icons_for_all_twelve_theme_palettes() {
+        for palette in [
+            "jade", "blueprint", "prism", "forge", "aurora", "sakura", "astral", "eclipse", "abyss", "xuan",
+            "fizz", "honey",
+        ] {
             let (canonical, bytes) = theme_icon_bytes(palette).expect("embedded theme icon");
             assert_eq!(canonical, palette);
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{palette} must be a valid PNG");

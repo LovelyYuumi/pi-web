@@ -13,7 +13,7 @@ export interface BrandIconPalette {
 }
 
 /**
- * Obsidian Studio Node (π) palette definitions for all 6 themes.
+ * Obsidian Studio Node (π) palette definitions for all 12 themes.
  * - bgFrom / bgTo: deep obsidian squircle base tinted per theme
  * - facetDark: subtle upper-right aura bloom tint
  * - spark / facetLight / facetMid: geometric π primary & secondary pillars
@@ -85,6 +85,72 @@ export const BRAND_ICON_PALETTES: Record<PaletteId, BrandIconPalette> = {
     glint: "#F9A8D4",
     rim: "#FBCFE8",
     rimOpacity: 0.56
+  },
+  astral: {
+    bgFrom: "#111A3D",
+    bgTo: "#050816",
+    facetLight: "#EEF2FF",
+    facetMid: "#8EA8FF",
+    facetDark: "#4B5FCC",
+    spark: "#FDF6E3",
+    glint: "#F0D9A8",
+    rim: "#C7D4FF",
+    rimOpacity: 0.54
+  },
+  eclipse: {
+    bgFrom: "#2B1019",
+    bgTo: "#0E0408",
+    facetLight: "#FFE4EA",
+    facetMid: "#F0567A",
+    facetDark: "#9F1D3C",
+    spark: "#FFF1F3",
+    glint: "#E8A6C0",
+    rim: "#FBCFE0",
+    rimOpacity: 0.54
+  },
+  abyss: {
+    bgFrom: "#0A2534",
+    bgTo: "#030C13",
+    facetLight: "#D6FBFF",
+    facetMid: "#5BD8F0",
+    facetDark: "#0E7490",
+    spark: "#E8FEFF",
+    glint: "#5EEAD4",
+    rim: "#A5F3FC",
+    rimOpacity: 0.54
+  },
+  xuan: {
+    bgFrom: "#2A1712",
+    bgTo: "#0C0807",
+    facetLight: "#FFF3E6",
+    facetMid: "#D0523A",
+    facetDark: "#8F2C1E",
+    spark: "#FFF8F0",
+    glint: "#F2B36B",
+    rim: "#F6D9B8",
+    rimOpacity: 0.5
+  },
+  fizz: {
+    bgFrom: "#0D2B1E",
+    bgTo: "#04130C",
+    facetLight: "#ECFDF5",
+    facetMid: "#4ADE80",
+    facetDark: "#15803D",
+    spark: "#FFFFFF",
+    glint: "#A3E635",
+    rim: "#BBF7D0",
+    rimOpacity: 0.5
+  },
+  honey: {
+    bgFrom: "#2E1B0B",
+    bgTo: "#100803",
+    facetLight: "#FFF7E8",
+    facetMid: "#F2B441",
+    facetDark: "#B45309",
+    spark: "#FFFDF7",
+    glint: "#FDBA74",
+    rim: "#FDE68A",
+    rimOpacity: 0.52
   }
 };
 

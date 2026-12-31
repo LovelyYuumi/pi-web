@@ -21,7 +21,7 @@ export interface ThemeCapabilities {
   readonly emptyDashboard: boolean;
 }
 
-export type SpecialVisualMode = "prism" | "forge" | "aurora" | "sakura";
+export type SpecialVisualMode = "prism" | "forge" | "aurora" | "astral" | "eclipse" | "abyss" | "sakura" | "xuan" | "fizz" | "honey";
 
 export interface ThemeDefinition<Id extends string = string> {
   readonly id: Id;
@@ -199,6 +199,126 @@ export const THEME_REGISTRY = [
     capabilities: SPECIAL_CAPABILITIES
   },
   {
+    id: "astral",
+    label: "星穹夜幕",
+    tier: "special",
+    schemes: ["dark"],
+    darkOnly: true,
+    swatches: { dark: "#8EA8FF" },
+    visualMode: "astral",
+    badge: "特效 · 深色",
+    shortBadge: "特效",
+    description: "深靛星空玻璃质感、星辉银河推理滑块、星座连线星图、流星微尘与空态热力卡。",
+    darkOnlyHint: "星穹夜幕为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "星穹夜幕仅支持深色",
+    dashboardTitle: "星穹用量概览",
+    particleToggleLabels: { show: "开启流星", hide: "隐藏流星" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "星座连线",
+        shortLabel: "星座连线",
+        description: "光标牵引星点连成流动星座",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "流星微尘彩蛋",
+        shortLabel: "流星彩蛋",
+        description: "偶有流星划过的星尘微粒",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "eclipse",
+    label: "绯夜月蚀",
+    tier: "special",
+    schemes: ["dark"],
+    darkOnly: true,
+    swatches: { dark: "#F0567A" },
+    visualMode: "eclipse",
+    badge: "特效 · 深色",
+    shortBadge: "特效",
+    description: "酒红曜石玻璃质感、绯红月蚀推理滑块、月蚀光环、赤色流萤与空态热力卡。",
+    darkOnlyHint: "绯夜月蚀为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "绯夜月蚀仅支持深色",
+    dashboardTitle: "绯月用量概览",
+    particleToggleLabels: { show: "开启流萤", hide: "隐藏流萤" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "月蚀光环",
+        shortLabel: "月蚀光环",
+        description: "绯红月环在内容后方缓缓呼吸",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "赤色流萤彩蛋",
+        shortLabel: "流萤彩蛋",
+        description: "赤色流萤光点缓慢漂浮",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "abyss",
+    label: "渊海萤光",
+    tier: "special",
+    schemes: ["dark"],
+    darkOnly: true,
+    swatches: { dark: "#5BD8F0" },
+    visualMode: "abyss",
+    badge: "特效 · 深色",
+    shortBadge: "特效",
+    description: "深海墨蓝玻璃质感、荧光水波推理滑块、深海水波焦散、浮游荧光与空态热力卡。",
+    darkOnlyHint: "渊海萤光为深色专属光学主题，切换「浅色」将自动切回上次使用的浅色主题。",
+    schemeOnlyHint: "渊海萤光仅支持深色",
+    dashboardTitle: "渊海用量概览",
+    particleToggleLabels: { show: "开启浮游", hide: "隐藏浮游" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "深海水波焦散",
+        shortLabel: "水波焦散",
+        description: "水底光纹随光标泛起荧光涟漪",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "浮游荧光彩蛋",
+        shortLabel: "浮游彩蛋",
+        description: "发光浮游生物微粒缓缓漂浮",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
     id: "sakura",
     label: "樱雾琉璃",
     tier: "special",
@@ -227,6 +347,129 @@ export const THEME_REGISTRY = [
         label: "樱花飘落彩蛋",
         shortLabel: "樱瓣彩蛋",
         description: "半透明粉樱花瓣轻盈旋落",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "xuan",
+    label: "松烟宣纸",
+    tier: "special",
+    schemes: ["light"],
+    darkOnly: false,
+    lightOnly: true,
+    swatches: { light: "#B42318" },
+    visualMode: "xuan",
+    badge: "特效 · 浅色",
+    shortBadge: "特效",
+    description: "宣纸暖白与松烟墨香质感、朱砂印泥推理滑块、水墨晕染、洒金纸屑与空态热力卡。",
+    darkOnlyHint: "松烟宣纸为浅色专属光学主题，切换「深色」将自动切回上次使用的深色主题。",
+    schemeOnlyHint: "松烟宣纸仅支持浅色",
+    dashboardTitle: "宣纸用量概览",
+    particleToggleLabels: { show: "开启洒金", hide: "隐藏洒金" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "水墨晕染",
+        shortLabel: "水墨晕染",
+        description: "淡墨与朱砂随光标在宣纸上缓缓晕开",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "洒金纸屑彩蛋",
+        shortLabel: "洒金彩蛋",
+        description: "松烟墨点与金箔碎屑轻盈漂浮",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "fizz",
+    label: "青柠气泡",
+    tier: "special",
+    schemes: ["light"],
+    darkOnly: false,
+    lightOnly: true,
+    swatches: { light: "#2C7A3F" },
+    visualMode: "fizz",
+    badge: "特效 · 浅色",
+    shortBadge: "特效",
+    description: "薄荷奶白苏打玻璃质感、青柠气泡推理滑块、水波焦散、上升气泡与空态热力卡。",
+    darkOnlyHint: "青柠气泡为浅色专属光学主题，切换「深色」将自动切回上次使用的深色主题。",
+    schemeOnlyHint: "青柠气泡仅支持浅色",
+    dashboardTitle: "青柠用量概览",
+    particleToggleLabels: { show: "开启气泡", hide: "隐藏气泡" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "水波焦散",
+        shortLabel: "水波焦散",
+        description: "浅绿水波光网随光标泛起涟漪",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "上升气泡彩蛋",
+        shortLabel: "气泡彩蛋",
+        description: "半透明气泡带高光缓缓上浮",
+        defaultEnabled: false
+      },
+      {
+        key: "prismDashboard",
+        label: "空态用量热力卡",
+        shortLabel: "热力概览",
+        description: "新会话展示本机 30 天热力格",
+        defaultEnabled: true
+      }
+    ],
+    capabilities: SPECIAL_CAPABILITIES
+  },
+  {
+    id: "honey",
+    label: "蜜糖晨光",
+    tier: "special",
+    schemes: ["light"],
+    darkOnly: false,
+    lightOnly: true,
+    swatches: { light: "#C2580C" },
+    visualMode: "honey",
+    badge: "特效 · 浅色",
+    shortBadge: "特效",
+    description: "奶油暖白晨光玻璃质感、蜜糖流光推理滑块、晨光散景、蜜色浮尘与空态热力卡。",
+    darkOnlyHint: "蜜糖晨光为浅色专属光学主题，切换「深色」将自动切回上次使用的深色主题。",
+    schemeOnlyHint: "蜜糖晨光仅支持浅色",
+    dashboardTitle: "蜜糖用量概览",
+    particleToggleLabels: { show: "开启浮尘", hide: "隐藏浮尘" },
+    fxOptions: [
+      {
+        key: "prismMatrix",
+        label: "晨光散景",
+        shortLabel: "晨光散景",
+        description: "暖金散景光斑随光标轻轻漂移",
+        defaultEnabled: true
+      },
+      {
+        key: "prismSnow",
+        label: "蜜色浮尘彩蛋",
+        shortLabel: "浮尘彩蛋",
+        description: "金色花粉微尘缓慢漂浮",
         defaultEnabled: false
       },
       {

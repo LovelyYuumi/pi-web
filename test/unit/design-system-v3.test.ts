@@ -32,11 +32,11 @@ describe("Design System v3 guardrails", () => {
     }
   });
 
-  it("defines 2 standard palettes + 4 optical special themes, Forge warn override, and zero external CDN URLs", () => {
+  it("defines 2 standard palettes + 10 special themes, Forge warn override, and zero external CDN URLs", () => {
     const tokens = fs.readFileSync(path.join(STYLES_DIR, "tokens.css"), "utf-8");
     expect(tokens).toContain(`[data-palette="blueprint"]`);
     expect(tokens).toContain(`[data-theme="dark"][data-palette="blueprint"]`);
-    for (const special of ["prism", "forge", "aurora", "sakura"]) {
+    for (const special of ["prism", "forge", "aurora", "sakura", "astral", "eclipse", "abyss", "xuan", "fizz", "honey"]) {
       expect(tokens).toContain(`[data-palette="${special}"]`);
       expect(tokens).toContain(`[data-visual-mode="${special}"]`);
     }

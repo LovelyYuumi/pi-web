@@ -698,3 +698,239 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ==========================================================================
+   Redesigned Quick Theme Switcher (scales to 12 themes)
+   ========================================================================== */
+.theme-quick-popover {
+  width: min(356px, calc(100vw - 20px));
+  max-height: min(78vh, 680px);
+  overflow-y: auto;
+  padding: 14px;
+  gap: 12px;
+}
+
+.theme-quick-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  margin-inline-start: 4px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.theme-quick-label {
+  gap: 8px;
+}
+
+.theme-quick-filter {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.theme-quick-filter-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.theme-quick-filter-btn:hover {
+  color: var(--ink);
+}
+
+.theme-quick-filter-btn.is-active {
+  background: var(--elevated);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+.theme-quick-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.theme-quick-tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tile-border, var(--line-strong));
+  background: var(--tile-bg, var(--surface));
+  color: var(--tile-ink, var(--ink));
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-align: left;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.theme-quick-tile:hover {
+  border-color: var(--tile-accent, var(--accent));
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px -8px var(--tile-glow, rgba(0, 0, 0, 0.35));
+}
+
+.theme-quick-tile.is-active {
+  border-color: var(--tile-accent, var(--accent));
+  box-shadow: 0 0 0 1px var(--tile-accent, var(--accent)), 0 6px 18px -8px var(--tile-glow, rgba(0, 0, 0, 0.4));
+}
+
+.theme-quick-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.theme-quick-tile-name {
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme-quick-tile-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.theme-quick-tile-scheme {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.68;
+  letter-spacing: 0.02em;
+}
+
+.theme-quick-tile.is-active .theme-quick-tile-right {
+  color: var(--tile-accent, var(--accent));
+  opacity: 1;
+}
+
+.theme-quick-tile[data-theme-card="prism"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(168, 85, 247, 0.25), transparent 65%), linear-gradient(135deg, #0d0f1b 0%, #15182c 100%);
+  --tile-ink: #f1f4ff;
+  --tile-border: rgba(196, 181, 253, 0.32);
+  --tile-accent: #c4b5fd;
+  --tile-glow: rgba(168, 85, 247, 0.65);
+}
+
+.theme-quick-tile[data-theme-card="forge"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(245, 158, 11, 0.26), transparent 65%), linear-gradient(135deg, #110c07 0%, #1d140b 100%);
+  --tile-ink: #fdf6e9;
+  --tile-border: rgba(252, 211, 77, 0.32);
+  --tile-accent: #fcd34d;
+  --tile-glow: rgba(245, 158, 11, 0.65);
+}
+
+.theme-quick-tile[data-theme-card="aurora"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(16, 185, 129, 0.26), transparent 65%), linear-gradient(135deg, #061015 0%, #0d212b 100%);
+  --tile-ink: #ecfeff;
+  --tile-border: rgba(110, 231, 183, 0.32);
+  --tile-accent: #6ee7b7;
+  --tile-glow: rgba(16, 185, 129, 0.65);
+}
+
+.theme-quick-tile[data-theme-card="sakura"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(244, 114, 182, 0.28), transparent 65%), linear-gradient(135deg, #fff9fc 0%, #f9e6f0 100%);
+  --tile-ink: #4e1638;
+  --tile-border: rgba(219, 39, 119, 0.28);
+  --tile-accent: #db2777;
+  --tile-glow: rgba(219, 39, 119, 0.34);
+}
+
+.theme-quick-tile[data-theme-card="astral"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(142, 168, 255, 0.26), transparent 65%), linear-gradient(135deg, #070b1a 0%, #111a3a 100%);
+  --tile-ink: #eef2ff;
+  --tile-border: rgba(199, 212, 255, 0.32);
+  --tile-accent: #c7d4ff;
+  --tile-glow: rgba(142, 168, 255, 0.55);
+}
+
+.theme-quick-tile[data-theme-card="eclipse"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(240, 86, 122, 0.26), transparent 65%), linear-gradient(135deg, #150a0f 0%, #2a131d 100%);
+  --tile-ink: #fff1f4;
+  --tile-border: rgba(255, 179, 196, 0.32);
+  --tile-accent: #ffb3c4;
+  --tile-glow: rgba(240, 86, 122, 0.55);
+}
+
+.theme-quick-tile[data-theme-card="abyss"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(91, 216, 240, 0.26), transparent 65%), linear-gradient(135deg, #05121c 0%, #0b2a3b 100%);
+  --tile-ink: #eefcff;
+  --tile-border: rgba(165, 243, 252, 0.32);
+  --tile-accent: #a5f3fc;
+  --tile-glow: rgba(91, 216, 240, 0.55);
+}
+
+.theme-quick-tile[data-theme-card="xuan"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(196, 150, 90, 0.3), transparent 65%), linear-gradient(135deg, #fffdf8 0%, #f1e7d7 100%);
+  --tile-ink: #2a241d;
+  --tile-border: rgba(180, 35, 24, 0.26);
+  --tile-accent: #b42318;
+  --tile-glow: rgba(180, 35, 24, 0.26);
+}
+
+.theme-quick-tile[data-theme-card="fizz"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(253, 230, 138, 0.42), transparent 65%), linear-gradient(135deg, #f8fffa 0%, #e2f4e9 100%);
+  --tile-ink: #1a3328;
+  --tile-border: rgba(44, 122, 63, 0.28);
+  --tile-accent: #2c7a3f;
+  --tile-glow: rgba(44, 122, 63, 0.26);
+}
+
+.theme-quick-tile[data-theme-card="honey"] {
+  --tile-bg: radial-gradient(90% 120% at 100% 0%, rgba(242, 180, 65, 0.34), transparent 65%), linear-gradient(135deg, #fffdf7 0%, #f6e9d2 100%);
+  --tile-ink: #3b2b1e;
+  --tile-border: rgba(176, 74, 8, 0.28);
+  --tile-accent: #b04a08;
+  --tile-glow: rgba(176, 74, 8, 0.26);
+}
+
+/* Special theme dots for the six new optical themes */
+.theme-quick-dot.is-special.is-astral {
+  background: linear-gradient(135deg, #4b5fcc, #8ea8ff 55%, #f0d9a8);
+  box-shadow: 0 0 8px rgba(142, 168, 255, 0.65);
+}
+.theme-quick-dot.is-special.is-eclipse {
+  background: linear-gradient(135deg, #9f1d3c, #f0567a 55%, #e8a6c0);
+  box-shadow: 0 0 8px rgba(240, 86, 122, 0.65);
+}
+.theme-quick-dot.is-special.is-abyss {
+  background: linear-gradient(135deg, #0e7490, #5bd8f0 55%, #5eead4);
+  box-shadow: 0 0 8px rgba(91, 216, 240, 0.65);
+}
+.theme-quick-dot.is-special.is-xuan {
+  background: linear-gradient(135deg, #b42318, #c2410c 55%, #d9a05b);
+  box-shadow: 0 0 8px rgba(180, 35, 24, 0.5);
+}
+.theme-quick-dot.is-special.is-fizz {
+  background: linear-gradient(135deg, #1f6b37, #4ade80 55%, #d9f99d);
+  box-shadow: 0 0 8px rgba(44, 122, 63, 0.5);
+}
+.theme-quick-dot.is-special.is-honey {
+  background: linear-gradient(135deg, #b45309, #f2b441 55%, #fde68a);
+  box-shadow: 0 0 8px rgba(194, 88, 12, 0.5);
+}

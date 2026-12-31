@@ -72,6 +72,66 @@ const SAKURA_PETAL_PALETTE: string[] = [
   "rgba(216, 180, 254, 0.44)"
 ];
 
+const XUAN_PARTICLE_PALETTE: string[] = [
+  "rgba(58, 46, 34, 0.42)",
+  "rgba(92, 74, 54, 0.32)",
+  "rgba(180, 35, 24, 0.36)",
+  "rgba(184, 140, 66, 0.62)",
+  "rgba(206, 166, 88, 0.5)"
+];
+
+const FIZZ_BUBBLE_PALETTE: string[] = [
+  "rgba(167, 243, 208, 0.78)",
+  "rgba(255, 255, 255, 0.92)",
+  "rgba(190, 242, 100, 0.62)",
+  "rgba(125, 211, 252, 0.66)"
+];
+
+const HONEY_POLLEN_PALETTE: string[] = [
+  "rgba(253, 230, 138, 0.8)",
+  "rgba(251, 191, 36, 0.68)",
+  "rgba(253, 186, 116, 0.62)",
+  "rgba(255, 247, 237, 0.74)"
+];
+
+const ASTRAL_DUST_PALETTE: string[] = [
+  "rgba(240, 217, 168, 0.82)",
+  "rgba(190, 200, 255, 0.72)",
+  "rgba(255, 255, 255, 0.88)",
+  "rgba(142, 168, 255, 0.66)"
+];
+
+const ECLIPSE_FIREFLY_PALETTE: string[] = [
+  "rgba(255, 150, 130, 0.82)",
+  "rgba(240, 86, 122, 0.72)",
+  "rgba(232, 166, 192, 0.78)",
+  "rgba(255, 224, 206, 0.84)"
+];
+
+const ABYSS_PLANKTON_PALETTE: string[] = [
+  "rgba(91, 216, 240, 0.78)",
+  "rgba(94, 234, 212, 0.68)",
+  "rgba(165, 243, 252, 0.84)",
+  "rgba(129, 140, 248, 0.58)"
+];
+
+interface SceneStar {
+  x: number;
+  y: number;
+  r: number;
+  phase: number;
+  color: string;
+}
+
+interface NebulaSpot {
+  x: number;
+  y: number;
+  r: number;
+  inner: string;
+  mid: string;
+  outer: string;
+}
+
 interface MatrixCell {
   x: number;
   y: number;
@@ -94,8 +154,78 @@ const PARTICLE_CHIP_ICON: Record<SpecialVisualMode, string> = {
   prism: "❄",
   forge: "✦",
   aurora: "✧",
-  sakura: "✿"
+  astral: "★",
+  eclipse: "☾",
+  abyss: "✺",
+  sakura: "✿",
+  xuan: "❈",
+  fizz: "○",
+  honey: "❋"
 };
+
+interface GlowSpriteSpec {
+  r: number;
+  stops: ReadonlyArray<readonly [number, string]>;
+}
+
+// Cached radial-gradient sprites replace per-frame createRadialGradient + full-quad fills,
+// which were the dominant Canvas cost on WebKit's GPU process for the 10 special themes.
+const POINTER_GLOW_SPECS: Partial<Record<SpecialVisualMode, GlowSpriteSpec>> = {
+  prism: {
+    r: 291,
+    stops: [[0, "rgba(139, 92, 246, 0.13)"], [0.45, "rgba(56, 189, 248, 0.055)"], [1, "rgba(7, 8, 13, 0)"]]
+  },
+  forge: {
+    r: 291,
+    stops: [[0, "rgba(245, 158, 11, 0.15)"], [0.45, "rgba(234, 88, 12, 0.06)"], [1, "rgba(10, 8, 6, 0)"]]
+  },
+  aurora: {
+    r: 260,
+    stops: [[0, "rgba(52, 211, 153, 0.11)"], [0.5, "rgba(56, 189, 248, 0.05)"], [1, "rgba(5, 11, 14, 0)"]]
+  },
+  sakura: {
+    r: 240,
+    stops: [[0, "rgba(251, 182, 206, 0.16)"], [0.55, "rgba(255, 240, 248, 0.05)"], [1, "rgba(250, 245, 248, 0)"]]
+  },
+  xuan: {
+    r: 280,
+    stops: [[0, "rgba(60, 48, 36, 0.11)"], [0.45, "rgba(180, 35, 24, 0.045)"], [1, "rgba(247, 243, 234, 0)"]]
+  },
+  fizz: {
+    r: 240,
+    stops: [[0, "rgba(190, 255, 214, 0.18)"], [0.55, "rgba(255, 255, 255, 0.08)"], [1, "rgba(245, 251, 246, 0)"]]
+  },
+  honey: {
+    r: 240,
+    stops: [[0, "rgba(253, 211, 110, 0.16)"], [0.55, "rgba(255, 255, 255, 0.06)"], [1, "rgba(251, 245, 234, 0)"]]
+  },
+  astral: {
+    r: 280,
+    stops: [[0, "rgba(142, 168, 255, 0.16)"], [0.5, "rgba(240, 217, 168, 0.06)"], [1, "rgba(6, 10, 23, 0)"]]
+  },
+  eclipse: {
+    r: 260,
+    stops: [[0, "rgba(240, 86, 122, 0.14)"], [0.5, "rgba(232, 166, 192, 0.06)"], [1, "rgba(18, 10, 14, 0)"]]
+  },
+  abyss: {
+    r: 260,
+    stops: [[0, "rgba(91, 216, 240, 0.16)"], [0.5, "rgba(94, 234, 212, 0.06)"], [1, "rgba(4, 16, 26, 0)"]]
+  }
+};
+
+function buildGlowSprite(stops: GlowSpriteSpec["stops"], size = 160): HTMLCanvasElement | null {
+  const sprite = document.createElement("canvas");
+  sprite.width = size;
+  sprite.height = size;
+  const g = sprite.getContext("2d");
+  if (!g) return null;
+  const half = size / 2;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  for (const [offset, color] of stops) grad.addColorStop(offset, color);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  return sprite;
+}
 
 export function PrismBackdrop({
   visualMode = "prism",
@@ -112,6 +242,16 @@ export function PrismBackdrop({
 
     const baseCanvas = document.createElement("canvas");
     const baseCtx = baseCanvas.getContext("2d", { alpha: true });
+    const pointerGlowSpec = POINTER_GLOW_SPECS[visualMode];
+    const pointerGlow = pointerGlowSpec ? buildGlowSprite(pointerGlowSpec.stops) : null;
+    const starGlow = visualMode === "astral"
+      ? buildGlowSprite([[0, "rgba(240, 217, 168, 0.5)"], [1, "rgba(142, 168, 255, 0)"]], 64)
+      : null;
+    const drawPointerGlow = () => {
+      if (!pointerGlow || !pointerGlowSpec) return;
+      const r = pointerGlowSpec.r;
+      ctx.drawImage(pointerGlow, pointer.x - r, pointer.y - r, r * 2, r * 2);
+    };
 
     let reduced = prefersReducedMotion();
     let width = window.innerWidth;
@@ -186,6 +326,299 @@ export function PrismBackdrop({
       }
     };
 
+    let stars: SceneStar[] = [];
+
+    const drawSoftSpots = (targetCtx: CanvasRenderingContext2D, spots: NebulaSpot[]) => {
+      for (const s of spots) {
+        const g = targetCtx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r);
+        g.addColorStop(0, s.inner);
+        g.addColorStop(0.55, s.mid);
+        g.addColorStop(1, s.outer);
+        targetCtx.fillStyle = g;
+        targetCtx.fillRect(Math.max(0, s.x - s.r), Math.max(0, s.y - s.r), s.r * 2, s.r * 2);
+      }
+    };
+
+    const drawXuanPools = (targetCtx: CanvasRenderingContext2D) => {
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.18, y: height * 0.2, r: 330, inner: "rgba(58, 46, 34, 0.10)", mid: "rgba(120, 96, 64, 0.045)", outer: "rgba(247, 243, 234, 0)" },
+        { x: width * 0.84, y: height * 0.14, r: 300, inner: "rgba(180, 35, 24, 0.06)", mid: "rgba(206, 150, 90, 0.04)", outer: "rgba(247, 243, 234, 0)" },
+        { x: width * 0.72, y: height * 0.88, r: 380, inner: "rgba(58, 46, 34, 0.07)", mid: "rgba(140, 112, 74, 0.035)", outer: "rgba(247, 243, 234, 0)" }
+      ]);
+      targetCtx.save();
+      targetCtx.strokeStyle = "rgba(50, 40, 30, 0.06)";
+      targetCtx.lineWidth = 1.5;
+      for (let i = 0; i < 3; i++) {
+        targetCtx.beginPath();
+        targetCtx.arc(width * 0.16, height * 0.78, 118 + i * 44, Math.PI * 1.08, Math.PI * 1.72);
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
+    };
+
+    const drawFizzPools = (targetCtx: CanvasRenderingContext2D, t: number) => {
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.18 + Math.sin(t * 0.7) * 30, y: height * 0.16 + Math.cos(t * 0.6) * 18, r: 300, inner: "rgba(253, 230, 138, 0.24)", mid: "rgba(190, 242, 100, 0.09)", outer: "rgba(245, 251, 246, 0)" },
+        { x: width * 0.82 + Math.cos(t * 0.6) * 34, y: height * 0.22 + Math.sin(t * 0.8) * 20, r: 300, inner: "rgba(125, 211, 252, 0.18)", mid: "rgba(167, 243, 208, 0.09)", outer: "rgba(245, 251, 246, 0)" },
+        { x: width * 0.66 + Math.sin(t * 0.5) * 26, y: height * 0.86 + Math.cos(t * 0.7) * 22, r: 320, inner: "rgba(167, 243, 208, 0.22)", mid: "rgba(125, 211, 252, 0.06)", outer: "rgba(245, 251, 246, 0)" }
+      ]);
+    };
+
+    const drawFizzCaustics = (targetCtx: CanvasRenderingContext2D, t: number) => {
+      targetCtx.save();
+      targetCtx.lineWidth = 1.2;
+      for (let i = 0; i < 4; i++) {
+        targetCtx.strokeStyle = i % 2 === 0 ? "rgba(255, 255, 255, 0.42)" : "rgba(120, 220, 160, 0.16)";
+        targetCtx.beginPath();
+        const yBase = height * (0.16 + i * 0.22);
+        for (let x = 0; x <= width + 24; x += 24) {
+          const y = yBase + Math.sin(x * 0.008 + t * (1 + i * 0.18) + i) * 18 + Math.cos(x * 0.017 - t * 0.8) * 8;
+          if (x === 0) targetCtx.moveTo(x, y);
+          else targetCtx.lineTo(x, y);
+        }
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
+    };
+
+    const drawHoneyBeam = (targetCtx: CanvasRenderingContext2D) => {
+      const beam = targetCtx.createLinearGradient(width * 0.05, 0, width * 0.6, height);
+      beam.addColorStop(0, "rgba(253, 230, 138, 0.16)");
+      beam.addColorStop(0.5, "rgba(253, 186, 116, 0.06)");
+      beam.addColorStop(1, "rgba(251, 245, 234, 0)");
+      targetCtx.save();
+      targetCtx.fillStyle = beam;
+      targetCtx.beginPath();
+      targetCtx.moveTo(width * 0.06, 0);
+      targetCtx.lineTo(width * 0.38, 0);
+      targetCtx.lineTo(width * 0.86, height);
+      targetCtx.lineTo(width * 0.44, height);
+      targetCtx.closePath();
+      targetCtx.fill();
+      targetCtx.restore();
+    };
+
+    const drawHoneyBokeh = (targetCtx: CanvasRenderingContext2D, t: number) => {
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.18 + Math.sin(t) * 40, y: height * 0.18 + Math.cos(t * 0.8) * 24, r: 280, inner: "rgba(242, 180, 65, 0.18)", mid: "rgba(253, 186, 116, 0.06)", outer: "rgba(251, 245, 234, 0)" },
+        { x: width * 0.8 + Math.cos(t * 0.7) * 46, y: height * 0.24 + Math.sin(t * 0.9) * 26, r: 300, inner: "rgba(253, 186, 116, 0.16)", mid: "rgba(253, 230, 138, 0.06)", outer: "rgba(251, 245, 234, 0)" },
+        { x: width * 0.7 + Math.sin(t * 0.6) * 30, y: height * 0.88 + Math.cos(t * 0.5) * 20, r: 320, inner: "rgba(254, 243, 199, 0.34)", mid: "rgba(242, 180, 65, 0.05)", outer: "rgba(251, 245, 234, 0)" }
+      ]);
+      targetCtx.save();
+      const rings: Array<[number, number, number, number]> = [
+        [0.12, 0.42, 52, 0.1], [0.86, 0.54, 68, 0.08], [0.28, 0.72, 40, 0.09], [0.62, 0.2, 34, 0.1], [0.76, 0.76, 58, 0.07]
+      ];
+      targetCtx.lineWidth = 1.2;
+      for (const [px, py, rr, alpha] of rings) {
+        targetCtx.beginPath();
+        targetCtx.arc(width * px + Math.sin(t + px * 9) * 10, height * py + Math.cos(t * 0.8 + py * 7) * 8, rr, 0, Math.PI * 2);
+        targetCtx.strokeStyle = `rgba(245, 190, 92, ${alpha})`;
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
+    };
+
+    const drawAstralStars = (targetCtx: CanvasRenderingContext2D) => {
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.2, y: height * 0.14, r: 360, inner: "rgba(101, 124, 255, 0.17)", mid: "rgba(142, 168, 255, 0.05)", outer: "rgba(6, 10, 23, 0)" },
+        { x: width * 0.82, y: height * 0.22, r: 320, inner: "rgba(240, 217, 168, 0.10)", mid: "rgba(142, 168, 255, 0.04)", outer: "rgba(6, 10, 23, 0)" },
+        { x: width * 0.6, y: height * 0.84, r: 380, inner: "rgba(75, 95, 204, 0.12)", mid: "rgba(142, 168, 255, 0.04)", outer: "rgba(6, 10, 23, 0)" }
+      ]);
+      stars = [];
+      const count = Math.min(170, Math.max(80, Math.round((width * height) / 11000)));
+      const colors = ["#FFFFFF", "#E8EEFF", "#F0D9A8", "#B8C8FF"];
+      for (let i = 0; i < count; i++) {
+        const star: SceneStar = {
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: 0.55 + Math.random() * 1.35,
+          phase: Math.random() * Math.PI * 2,
+          color: colors[Math.floor(Math.random() * colors.length)]!
+        };
+        stars.push(star);
+        targetCtx.globalAlpha = 0.35 + Math.random() * 0.4;
+        targetCtx.fillStyle = star.color;
+        targetCtx.beginPath();
+        targetCtx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+        targetCtx.fill();
+      }
+      targetCtx.globalAlpha = 1;
+    };
+
+    const drawEclipseHalo = (targetCtx: CanvasRenderingContext2D, t: number) => {
+      const cx = width * 0.78;
+      const cy = height * 0.2;
+      const breathe = 1 + Math.sin(t) * 0.05;
+      const R = Math.min(width, height) * 0.24 * breathe;
+      const haze = targetCtx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 2.4);
+      haze.addColorStop(0, "rgba(240, 86, 122, 0.2)");
+      haze.addColorStop(0.45, "rgba(159, 29, 60, 0.08)");
+      haze.addColorStop(1, "rgba(18, 10, 14, 0)");
+      targetCtx.fillStyle = haze;
+      targetCtx.fillRect(0, 0, width, height);
+      targetCtx.save();
+      const ring = targetCtx.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+      ring.addColorStop(0, "rgba(255, 179, 196, 0.6)");
+      ring.addColorStop(0.5, "rgba(240, 86, 122, 0.24)");
+      ring.addColorStop(1, "rgba(232, 166, 192, 0.05)");
+      targetCtx.strokeStyle = ring;
+      targetCtx.lineWidth = 2;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, R, 0, Math.PI * 2);
+      targetCtx.stroke();
+      const disc = targetCtx.createRadialGradient(cx - R * 0.3, cy - R * 0.3, 0, cx, cy, R);
+      disc.addColorStop(0, "rgba(255, 236, 240, 0.16)");
+      disc.addColorStop(0.7, "rgba(240, 86, 122, 0.12)");
+      disc.addColorStop(1, "rgba(18, 10, 14, 0)");
+      targetCtx.fillStyle = disc;
+      targetCtx.beginPath();
+      targetCtx.arc(cx, cy, R, 0, Math.PI * 2);
+      targetCtx.fill();
+      targetCtx.restore();
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.2, y: height * 0.88, r: 340, inner: "rgba(232, 166, 192, 0.08)", mid: "rgba(240, 86, 122, 0.03)", outer: "rgba(18, 10, 14, 0)" }
+      ]);
+    };
+
+    const drawAbyssPools = (targetCtx: CanvasRenderingContext2D, t: number) => {
+      drawSoftSpots(targetCtx, [
+        { x: width * 0.2 + Math.sin(t * 0.8) * 36, y: height * 0.16 + Math.cos(t * 0.6) * 20, r: 320, inner: "rgba(91, 216, 240, 0.16)", mid: "rgba(14, 116, 144, 0.06)", outer: "rgba(4, 16, 26, 0)" },
+        { x: width * 0.84 + Math.cos(t * 0.6) * 40, y: height * 0.26 + Math.sin(t * 0.8) * 24, r: 320, inner: "rgba(94, 234, 212, 0.13)", mid: "rgba(91, 216, 240, 0.05)", outer: "rgba(4, 16, 26, 0)" },
+        { x: width * 0.66 + Math.sin(t * 0.5) * 30, y: height * 0.88 + Math.cos(t * 0.7) * 22, r: 360, inner: "rgba(14, 116, 144, 0.18)", mid: "rgba(94, 234, 212, 0.05)", outer: "rgba(4, 16, 26, 0)" }
+      ]);
+      targetCtx.save();
+      targetCtx.lineWidth = 1.4;
+      for (let i = 0; i < 5; i++) {
+        targetCtx.strokeStyle = i % 2 === 0 ? "rgba(91, 216, 240, 0.13)" : "rgba(94, 234, 212, 0.09)";
+        targetCtx.beginPath();
+        const yBase = height * (0.12 + i * 0.19);
+        for (let x = 0; x <= width + 26; x += 26) {
+          const y = yBase + Math.sin(x * 0.0075 + t * (1.1 + i * 0.2) + i * 1.7) * 20 + Math.cos(x * 0.016 - t * 0.8) * 9;
+          if (x === 0) targetCtx.moveTo(x, y);
+          else targetCtx.lineTo(x, y);
+        }
+        targetCtx.stroke();
+      }
+      targetCtx.restore();
+    };
+
+    const renderXuanWash = (ts: number) => {
+      // Base pools/ink arcs are cached in baseCanvas; only the pointer wash + pulse animate.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+      const pulse = (ts * 0.00022) % 1;
+      ctx.save();
+      ctx.strokeStyle = `rgba(70, 54, 38, ${(0.16 * (1 - pulse)).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 28 + pulse * 86, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const renderFizzCaustics = (ts: number) => {
+      // Pools + caustic ripples are static in baseCanvas; avoids 3 radial gradients and
+      // 4 full-width sine paths per frame on WebKit.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+      const pulse = (ts * 0.0005) % 1;
+      ctx.save();
+      ctx.strokeStyle = `rgba(44, 122, 63, ${(0.18 * (1 - pulse)).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 20 + pulse * 72, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const renderHoneyBeams = () => {
+      // Static bokeh rings + morning beam live in baseCanvas; only the pointer glow animates.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+    };
+
+    const renderAstralConstellations = (ts: number) => {
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+      if (!stars.length) return;
+      ctx.save();
+      for (let i = 0; i < stars.length; i += 3) {
+        const s = stars[i]!;
+        const tw = 0.25 + 0.5 * Math.abs(Math.sin(ts * 0.0011 + s.phase));
+        ctx.globalAlpha = tw;
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Squared-distance prefilter avoids sqrt on all ~170 stars and only sorts nearby hits.
+      const near: Array<{ s: SceneStar; d2: number }> = [];
+      for (const s of stars) {
+        const dx = s.x - pointer.x;
+        const dy = s.y - pointer.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < 90000) near.push({ s, d2 });
+      }
+      if (!near.length) {
+        ctx.restore();
+        return;
+      }
+      near.sort((a, b) => a.d2 - b.d2);
+      const picked = near.length > 6 ? near.slice(0, 6) : near;
+      ctx.strokeStyle = "rgba(142, 168, 255, 0.34)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pointer.x, pointer.y);
+      for (let i = 0; i < picked.length; i++) {
+        const s = picked[i]!.s;
+        ctx.lineTo(s.x, s.y);
+        if (i < picked.length - 1) ctx.lineTo(picked[i + 1]!.s.x, picked[i + 1]!.s.y);
+      }
+      ctx.stroke();
+      for (const { s } of picked) {
+        if (starGlow) ctx.drawImage(starGlow, s.x - 12, s.y - 12, 24, 24);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const renderEclipseHalo = (ts: number) => {
+      // The full-screen halo + ring + disc are cached; keep only a cheap breathing rim stroke.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+      const cx = width * 0.78;
+      const cy = height * 0.2;
+      const baseR = Math.min(width, height) * 0.24;
+      const sin = Math.sin(ts * 0.0005);
+      const breathe = 1 + sin * 0.05;
+      ctx.save();
+      ctx.strokeStyle = `rgba(255, 179, 196, ${(0.2 + sin * 0.12).toFixed(3)})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR * breathe, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const renderAbyssCaustics = (ts: number) => {
+      // Deep-sea pools + 5 caustic waves are cached; only pointer glow + pulse ring animate.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
+      const pulse = (ts * 0.00045) % 1;
+      ctx.save();
+      ctx.strokeStyle = `rgba(165, 243, 252, ${(0.18 * (1 - pulse)).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, 22 + pulse * 80, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
     const rebuildScene = () => {
       width = Math.max(1, window.innerWidth);
       height = Math.max(1, window.innerHeight);
@@ -196,15 +629,27 @@ export function PrismBackdrop({
 
       grid = [];
       populatedIndices = [];
-      if (showMatrix && (visualMode === "aurora" || visualMode === "sakura")) {
+      if (showMatrix && visualMode !== "prism" && visualMode !== "forge") {
         baseCanvas.width = width;
         baseCanvas.height = height;
         if (baseCtx) {
           baseCtx.clearRect(0, 0, width, height);
           if (visualMode === "aurora") drawAuroraBands(baseCtx, 0);
-          else drawSakuraStaticPools(baseCtx, 0);
+          else if (visualMode === "sakura") drawSakuraStaticPools(baseCtx, 0);
+          else if (visualMode === "xuan") drawXuanPools(baseCtx);
+          else if (visualMode === "fizz") {
+            drawFizzPools(baseCtx, 0);
+            drawFizzCaustics(baseCtx, 0);
+          }
+          else if (visualMode === "honey") {
+            drawHoneyBokeh(baseCtx, 0);
+            drawHoneyBeam(baseCtx);
+          }
+          else if (visualMode === "astral") drawAstralStars(baseCtx);
+          else if (visualMode === "eclipse") drawEclipseHalo(baseCtx, 0);
+          else if (visualMode === "abyss") drawAbyssPools(baseCtx, 0);
         }
-      } else if (showMatrix && (visualMode === "prism" || visualMode === "forge")) {
+      } else if (showMatrix) {
         const colStep = visualMode === "forge" ? 38 : COL_STEP;
         const rowStep = visualMode === "forge" ? 32 : ROW_STEP;
         cols = Math.ceil(width / colStep) + 1;
@@ -241,14 +686,27 @@ export function PrismBackdrop({
         const maxCount = visualMode === "sakura" ? 34 : 56;
         const minCount = visualMode === "sakura" ? 16 : 24;
         const count = Math.min(maxCount, Math.max(minCount, Math.round((width * height) / densityDiv)));
-        const paletteLen =
+        const particlePalette =
           visualMode === "forge"
-            ? EMBER_PALETTE.length
+            ? EMBER_PALETTE
             : visualMode === "aurora"
-              ? ICE_MOTE_PALETTE.length
-              : visualMode === "sakura"
-                ? SAKURA_PETAL_PALETTE.length
-                : SNOW_PALETTE.length;
+              ? ICE_MOTE_PALETTE
+              : visualMode === "astral"
+                ? ASTRAL_DUST_PALETTE
+                : visualMode === "eclipse"
+                  ? ECLIPSE_FIREFLY_PALETTE
+                  : visualMode === "abyss"
+                    ? ABYSS_PLANKTON_PALETTE
+                    : visualMode === "sakura"
+                      ? SAKURA_PETAL_PALETTE
+                      : visualMode === "xuan"
+                        ? XUAN_PARTICLE_PALETTE
+                        : visualMode === "fizz"
+                          ? FIZZ_BUBBLE_PALETTE
+                          : visualMode === "honey"
+                            ? HONEY_POLLEN_PALETTE
+                            : SNOW_PALETTE;
+        const paletteLen = particlePalette.length;
 
         for (let i = 0; i < count; i++) {
           if (visualMode === "forge") {
@@ -259,6 +717,84 @@ export function PrismBackdrop({
               r: 1.0 + Math.random() * 1.9,
               vy: -(0.38 + Math.random() * 0.85),
               vx: -0.18 + Math.random() * 0.36,
+              phase: Math.random() * Math.PI * 2,
+              rot: 0,
+              vrot: 0,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "xuan") {
+            // Drifting pine-soot ink flecks & gold-leaf flakes
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1.0 + Math.random() * 2.0,
+              vy: 0.16 + Math.random() * 0.32,
+              vx: -0.12 + Math.random() * 0.24,
+              phase: Math.random() * Math.PI * 2,
+              rot: Math.random() * Math.PI,
+              vrot: (Math.random() - 0.5) * 0.02,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "fizz") {
+            // Translucent soda bubbles rising gently
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 2.4 + Math.random() * 4.2,
+              vy: -(0.32 + Math.random() * 0.72),
+              vx: -0.1 + Math.random() * 0.2,
+              phase: Math.random() * Math.PI * 2,
+              rot: 0,
+              vrot: 0,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "honey") {
+            // Warm honey pollen motes floating in morning light
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1.1 + Math.random() * 1.9,
+              vy: -0.14 + Math.random() * 0.32,
+              vx: 0.08 + Math.random() * 0.3,
+              phase: Math.random() * Math.PI * 2,
+              rot: 0,
+              vrot: 0,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "astral") {
+            // Drifting stardust motes & meteor fragments
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1.0 + Math.random() * 1.6,
+              vy: -0.1 + Math.random() * 0.28,
+              vx: -0.18 + Math.random() * 0.36,
+              phase: Math.random() * Math.PI * 2,
+              rot: Math.random() * Math.PI,
+              vrot: (Math.random() - 0.5) * 0.016,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "eclipse") {
+            // Glowing crimson fireflies drifting slowly
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1.2 + Math.random() * 2.2,
+              vy: -0.16 + Math.random() * 0.34,
+              vx: -0.14 + Math.random() * 0.28,
+              phase: Math.random() * Math.PI * 2,
+              rot: 0,
+              vrot: 0,
+              colorIdx: Math.floor(Math.random() * paletteLen)
+            });
+          } else if (visualMode === "abyss") {
+            // Bioluminescent plankton drifting in deep water
+            particles.push({
+              x: Math.random() * width,
+              y: Math.random() * height,
+              r: 1.0 + Math.random() * 1.8,
+              vy: -0.12 + Math.random() * 0.26,
+              vx: -0.16 + Math.random() * 0.32,
               phase: Math.random() * Math.PI * 2,
               rot: 0,
               vrot: 0,
@@ -320,29 +856,14 @@ export function PrismBackdrop({
       } else {
         drawAuroraBands(ctx, ts * 0.00038);
       }
-      // Subtle cursor refraction glow
-      const auraR = 260;
-      const aura = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, auraR);
-      aura.addColorStop(0, "rgba(52, 211, 153, 0.11)");
-      aura.addColorStop(0.5, "rgba(56, 189, 248, 0.05)");
-      aura.addColorStop(1, "rgba(5, 11, 14, 0)");
-      ctx.fillStyle = aura;
-      ctx.fillRect(Math.max(0, pointer.x - auraR), Math.max(0, pointer.y - auraR), auraR * 2, auraR * 2);
+      // Subtle cursor refraction glow (pre-rendered sprite, no per-frame gradient allocation)
+      drawPointerGlow();
     };
 
-    const renderSakuraCaustics = (ts: number) => {
-      if (!showSnow || reduced) {
-        ctx.drawImage(baseCanvas, 0, 0);
-      } else {
-        drawSakuraStaticPools(ctx, ts * 0.00045);
-      }
-      const r = 240;
-      const g = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, r);
-      g.addColorStop(0, "rgba(251, 182, 206, 0.16)");
-      g.addColorStop(0.55, "rgba(255, 240, 248, 0.05)");
-      g.addColorStop(1, "rgba(250, 245, 248, 0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(Math.max(0, pointer.x - r), Math.max(0, pointer.y - r), r * 2, r * 2);
+    const renderSakuraCaustics = () => {
+      // Static blossom pools are cached in baseCanvas; petals still drift in the particle pass.
+      ctx.drawImage(baseCanvas, 0, 0);
+      drawPointerGlow();
     };
 
     const renderFrame = (ts: number): boolean => {
@@ -365,30 +886,23 @@ export function PrismBackdrop({
         if (visualMode === "aurora") {
           renderAuroraRibbons(ts);
         } else if (visualMode === "sakura") {
-          renderSakuraCaustics(ts);
+          renderSakuraCaustics();
+        } else if (visualMode === "xuan") {
+          renderXuanWash(ts);
+        } else if (visualMode === "fizz") {
+          renderFizzCaustics(ts);
+        } else if (visualMode === "honey") {
+          renderHoneyBeams();
+        } else if (visualMode === "astral") {
+          renderAstralConstellations(ts);
+        } else if (visualMode === "eclipse") {
+          renderEclipseHalo(ts);
+        } else if (visualMode === "abyss") {
+          renderAbyssCaustics(ts);
         } else {
           // Prism or Forge: O(1) static offscreen blit + bounded cursor aura + spatial-window highlight
           ctx.drawImage(baseCanvas, 0, 0);
-
-          const auraR = SPOTLIGHT_RADIUS * 1.12;
-          const auraLeft = Math.max(0, Math.floor(pointer.x - auraR));
-          const auraTop = Math.max(0, Math.floor(pointer.y - auraR));
-          const auraW = Math.min(width - auraLeft, Math.ceil(auraR * 2) + 2);
-          const auraH = Math.min(height - auraTop, Math.ceil(auraR * 2) + 2);
-          if (auraW > 0 && auraH > 0) {
-            const aura = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, auraR);
-            if (visualMode === "forge") {
-              aura.addColorStop(0, "rgba(245, 158, 11, 0.15)");
-              aura.addColorStop(0.45, "rgba(234, 88, 12, 0.06)");
-              aura.addColorStop(1, "rgba(10, 8, 6, 0)");
-            } else {
-              aura.addColorStop(0, "rgba(139, 92, 246, 0.13)");
-              aura.addColorStop(0.45, "rgba(56, 189, 248, 0.055)");
-              aura.addColorStop(1, "rgba(7, 8, 13, 0)");
-            }
-            ctx.fillStyle = aura;
-            ctx.fillRect(auraLeft, auraTop, auraW, auraH);
-          }
+          drawPointerGlow();
 
           const colStep = visualMode === "forge" ? 38 : COL_STEP;
           const rowStep = visualMode === "forge" ? 32 : ROW_STEP;
@@ -460,6 +974,79 @@ export function PrismBackdrop({
             ctx.fillStyle = SAKURA_PETAL_PALETTE[f.colorIdx]!;
             ctx.fill();
             ctx.restore();
+          } else if (visualMode === "xuan") {
+            ctx.save();
+            ctx.translate(f.x, f.y);
+            ctx.rotate(f.rot + Math.sin(ts * 0.0008 + f.phase) * 0.25);
+            ctx.fillStyle = XUAN_PARTICLE_PALETTE[f.colorIdx]!;
+            if (f.colorIdx >= 3) {
+              ctx.fillRect(-f.r, -f.r * 0.55, f.r * 2, f.r * 1.1);
+            } else {
+              ctx.beginPath();
+              ctx.arc(0, 0, f.r * 0.7, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          } else if (visualMode === "fizz") {
+            const wobble = 0.7 + 0.3 * Math.sin(ts * 0.002 + f.phase);
+            ctx.globalAlpha = wobble;
+            ctx.strokeStyle = FIZZ_BUBBLE_PALETTE[f.colorIdx]!;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+            ctx.beginPath();
+            ctx.arc(f.x - f.r * 0.34, f.y - f.r * 0.34, Math.max(0.7, f.r * 0.2), 0, Math.PI * 2);
+            ctx.fill();
+          } else if (visualMode === "honey") {
+            const glimmer = 0.5 + 0.5 * Math.abs(Math.sin(ts * 0.0014 + f.phase));
+            ctx.fillStyle = HONEY_POLLEN_PALETTE[f.colorIdx]!;
+            ctx.globalAlpha = glimmer * 0.28;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 1.9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = glimmer;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 0.85, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (visualMode === "astral") {
+            const twinkle = 0.4 + 0.6 * Math.abs(Math.sin(ts * 0.0016 + f.phase));
+            ctx.globalAlpha = twinkle;
+            ctx.fillStyle = ASTRAL_DUST_PALETTE[f.colorIdx]!;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 0.8, 0, Math.PI * 2);
+            ctx.fill();
+            if (f.r > 1.6) {
+              ctx.fillRect(f.x - f.r * 2.2, f.y - 0.4, f.r * 4.4, 0.8);
+              ctx.fillRect(f.x - 0.4, f.y - f.r * 2.2, 0.8, f.r * 4.4);
+            }
+          } else if (visualMode === "eclipse") {
+            const pulse = 0.45 + 0.55 * Math.abs(Math.sin(ts * 0.0018 + f.phase));
+            ctx.fillStyle = ECLIPSE_FIREFLY_PALETTE[f.colorIdx]!;
+            ctx.globalAlpha = pulse * 0.26;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = pulse;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (visualMode === "abyss") {
+            const dx = f.x - pointer.x;
+            const dy = f.y - pointer.y;
+            const d2 = dx * dx + dy * dy;
+            const near = d2 < 78400 ? Math.max(0, 1 - Math.sqrt(d2) / 280) : 0;
+            const glow = 0.35 + 0.4 * Math.abs(Math.sin(ts * 0.0016 + f.phase)) + near * 0.6;
+            ctx.fillStyle = ABYSS_PLANKTON_PALETTE[f.colorIdx]!;
+            ctx.globalAlpha = Math.min(1, glow * 0.3);
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r * (2.4 + near * 1.6), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = Math.min(1, glow);
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+            ctx.fill();
           } else if (visualMode === "forge") {
             const flicker = 0.65 + 0.35 * Math.sin(ts * 0.005 + f.phase);
             ctx.save();
@@ -486,6 +1073,7 @@ export function PrismBackdrop({
             ctx.fill();
           }
         }
+        ctx.globalAlpha = 1;
       }
 
       // When particles are disabled, aurora & sakura blit their cached static baseCanvas

@@ -571,6 +571,192 @@ html[data-visual-mode] .wg-card {
   opacity: 0.9;
 }
 
+.wg-theme-fx-card[data-theme-card="astral"] {
+  border-color: rgba(148, 163, 255, 0.34);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(142, 168, 255, 0.28), transparent 66%),
+    linear-gradient(135deg, #070b1a 0%, #111a3a 100%);
+  color: #eef2ff;
+}
+.wg-theme-fx-card[data-theme-card="astral"]:hover {
+  border-color: rgba(199, 212, 255, 0.68);
+  box-shadow: 0 6px 20px -8px rgba(142, 168, 255, 0.7);
+}
+.wg-theme-fx-card[data-theme-card="astral"].is-active {
+  border-color: #c7d4ff;
+  box-shadow: 0 0 0 1px rgba(199, 212, 255, 0.55), 0 8px 24px -8px rgba(142, 168, 255, 0.8);
+}
+.wg-theme-fx-card[data-theme-card="astral"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #ffffff 20%, #b8c8ff 68%, #f0d9a8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="astral"] .palette-fx-tag {
+  background: rgba(142, 168, 255, 0.2);
+  border-color: rgba(196, 209, 255, 0.38);
+  color: #e0e7ff;
+}
+
+.wg-theme-fx-card[data-theme-card="eclipse"] {
+  border-color: rgba(240, 86, 122, 0.34);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(240, 86, 122, 0.28), transparent 66%),
+    linear-gradient(135deg, #150a0f 0%, #2a131d 100%);
+  color: #fff1f4;
+}
+.wg-theme-fx-card[data-theme-card="eclipse"]:hover {
+  border-color: rgba(255, 179, 196, 0.68);
+  box-shadow: 0 6px 20px -8px rgba(240, 86, 122, 0.7);
+}
+.wg-theme-fx-card[data-theme-card="eclipse"].is-active {
+  border-color: #ffb3c4;
+  box-shadow: 0 0 0 1px rgba(255, 179, 196, 0.55), 0 8px 24px -8px rgba(240, 86, 122, 0.8);
+}
+.wg-theme-fx-card[data-theme-card="eclipse"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #fff1f4 20%, #ffb3c4 68%, #e8a6c0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="eclipse"] .palette-fx-tag {
+  background: rgba(240, 86, 122, 0.2);
+  border-color: rgba(255, 179, 196, 0.38);
+  color: #ffd9e1;
+}
+
+.wg-theme-fx-card[data-theme-card="abyss"] {
+  border-color: rgba(91, 216, 240, 0.34);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(91, 216, 240, 0.26), transparent 66%),
+    linear-gradient(135deg, #05121c 0%, #0b2a3b 100%);
+  color: #eefcff;
+}
+.wg-theme-fx-card[data-theme-card="abyss"]:hover {
+  border-color: rgba(165, 243, 252, 0.68);
+  box-shadow: 0 6px 20px -8px rgba(91, 216, 240, 0.7);
+}
+.wg-theme-fx-card[data-theme-card="abyss"].is-active {
+  border-color: #a5f3fc;
+  box-shadow: 0 0 0 1px rgba(165, 243, 252, 0.55), 0 8px 24px -8px rgba(91, 216, 240, 0.8);
+}
+.wg-theme-fx-card[data-theme-card="abyss"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #ffffff 20%, #8ee9f5 68%, #5eead4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="abyss"] .palette-fx-tag {
+  background: rgba(91, 216, 240, 0.2);
+  border-color: rgba(165, 243, 252, 0.38);
+  color: #d2f6ff;
+}
+
+.wg-theme-fx-card[data-theme-card="xuan"] {
+  border-color: rgba(180, 35, 24, 0.28);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(196, 150, 90, 0.3), transparent 66%),
+    linear-gradient(135deg, #fffdf8 0%, #f1e7d7 100%);
+  color: #2a241d;
+}
+.wg-theme-fx-card[data-theme-card="xuan"]:hover {
+  border-color: rgba(180, 35, 24, 0.55);
+  box-shadow: 0 6px 18px -6px rgba(120, 90, 50, 0.34);
+}
+.wg-theme-fx-card[data-theme-card="xuan"].is-active {
+  border-color: #b42318;
+  box-shadow: 0 0 0 1px rgba(180, 35, 24, 0.44), 0 8px 22px -6px rgba(180, 35, 24, 0.36);
+}
+.wg-theme-fx-card[data-theme-card="xuan"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #7a150d 12%, #b42318 62%, #7a3a12 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="xuan"] .palette-fx-tag {
+  background: rgba(180, 35, 24, 0.12);
+  border-color: rgba(180, 35, 24, 0.28);
+  color: #8f1c12;
+}
+.wg-theme-fx-card[data-theme-card="xuan"] .wg-theme-fx-check {
+  background: rgba(180, 35, 24, 0.14);
+  color: #8f1c12;
+}
+.wg-theme-fx-card[data-theme-card="xuan"] .wg-theme-fx-desc {
+  color: #5c5245;
+  opacity: 0.92;
+}
+
+.wg-theme-fx-card[data-theme-card="fizz"] {
+  border-color: rgba(44, 122, 63, 0.28);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(253, 230, 138, 0.42), transparent 66%),
+    linear-gradient(135deg, #f8fffa 0%, #e2f4e9 100%);
+  color: #1a3328;
+}
+.wg-theme-fx-card[data-theme-card="fizz"]:hover {
+  border-color: rgba(44, 122, 63, 0.55);
+  box-shadow: 0 6px 18px -6px rgba(44, 122, 63, 0.3);
+}
+.wg-theme-fx-card[data-theme-card="fizz"].is-active {
+  border-color: #2c7a3f;
+  box-shadow: 0 0 0 1px rgba(44, 122, 63, 0.42), 0 8px 22px -6px rgba(44, 122, 63, 0.34);
+}
+.wg-theme-fx-card[data-theme-card="fizz"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #145c33 12%, #2c7a3f 62%, #0d7a72 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="fizz"] .palette-fx-tag {
+  background: rgba(44, 122, 63, 0.12);
+  border-color: rgba(44, 122, 63, 0.28);
+  color: #1f6b37;
+}
+.wg-theme-fx-card[data-theme-card="fizz"] .wg-theme-fx-check {
+  background: rgba(44, 122, 63, 0.14);
+  color: #1f6b37;
+}
+.wg-theme-fx-card[data-theme-card="fizz"] .wg-theme-fx-desc {
+  color: #3f6152;
+  opacity: 0.92;
+}
+
+.wg-theme-fx-card[data-theme-card="honey"] {
+  border-color: rgba(176, 74, 8, 0.26);
+  background:
+    radial-gradient(95% 130% at 100% 0%, rgba(242, 180, 65, 0.34), transparent 66%),
+    linear-gradient(135deg, #fffdf7 0%, #f6e9d2 100%);
+  color: #3b2b1e;
+}
+.wg-theme-fx-card[data-theme-card="honey"]:hover {
+  border-color: rgba(176, 74, 8, 0.52);
+  box-shadow: 0 6px 18px -6px rgba(120, 78, 20, 0.3);
+}
+.wg-theme-fx-card[data-theme-card="honey"].is-active {
+  border-color: #b04a08;
+  box-shadow: 0 0 0 1px rgba(176, 74, 8, 0.42), 0 8px 22px -6px rgba(176, 74, 8, 0.34);
+}
+.wg-theme-fx-card[data-theme-card="honey"] .wg-theme-fx-name {
+  background: linear-gradient(95deg, #8a3d06 12%, #9a3f08 62%, #a24708 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.wg-theme-fx-card[data-theme-card="honey"] .palette-fx-tag {
+  background: rgba(194, 88, 12, 0.12);
+  border-color: rgba(176, 74, 8, 0.28);
+  color: #9a3f08;
+}
+.wg-theme-fx-card[data-theme-card="honey"] .wg-theme-fx-check {
+  background: rgba(194, 88, 12, 0.14);
+  color: #9a3f08;
+}
+.wg-theme-fx-card[data-theme-card="honey"] .wg-theme-fx-desc {
+  color: #755f4b;
+  opacity: 0.92;
+}
+
 .wg-choice-card {
   display: flex;
   align-items: flex-start;

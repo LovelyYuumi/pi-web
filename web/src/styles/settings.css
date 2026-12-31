@@ -82,13 +82,39 @@
 
 /* Theme proofs are the shared visual picker, independent of the active palette. */
 .theme-gallery {
-  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px;
+  display:flex; flex-direction:column; gap:20px;
   margin:0; padding:0; border:0; min-inline-size:0;
 }
+.theme-gallery-group { display:flex; flex-direction:column; gap:10px; min-inline-size:0; }
+.theme-gallery-head { display:flex; align-items:center; justify-content:space-between; gap:8px 12px; flex-wrap:wrap; }
+.theme-gallery-title { display:inline-flex; align-items:center; gap:6px; font-size:var(--text-sm); font-weight:600; color:var(--ink-2); }
+.theme-gallery-title em {
+  font-style:normal; font-size:var(--text-2xs); font-weight:600; color:var(--ink-3);
+  background:var(--surface); border:1px solid var(--line); border-radius:999px; padding:0 6px; line-height:1.7;
+}
+.theme-gallery-head small { font-size:var(--text-xs); color:var(--ink-3); }
+.theme-gallery-filter {
+  display:inline-flex; gap:2px; padding:2px; border-radius:999px; background:var(--surface); border:1px solid var(--line);
+}
+.theme-gallery-filter button {
+  border:0; background:transparent; color:var(--ink-2); font-size:var(--text-xs); line-height:1.4;
+  padding:3px 10px; border-radius:999px; cursor:pointer; transition: background-color var(--dur-micro) ease, color var(--dur-micro) ease;
+}
+.theme-gallery-filter button:hover { color:var(--ink); }
+.theme-gallery-filter button.is-active {
+  background:var(--elevated); color:var(--accent); font-weight:600; box-shadow:0 1px 3px rgba(0,0,0,.14);
+}
+.theme-gallery-grid { display:grid; gap:14px; grid-template-columns:repeat(auto-fill, minmax(128px, 1fr)); }
 .theme-option { position:relative; min-width:0; cursor:pointer; display:grid; align-content:start; gap:2px; }
 .theme-print {
-  border-radius:10px; overflow:hidden; display:block; line-height:0;
+  position:relative; border-radius:10px; overflow:hidden; display:block; line-height:0;
   border:1px solid var(--line); margin-bottom:6px;
+}
+.theme-print-badge {
+  position:absolute; left:7px; bottom:7px; line-height:1.5; padding:1px 6px; border-radius:999px;
+  font-size:10px; font-weight:600; color:var(--ink-2);
+  background:color-mix(in srgb, var(--canvas) 92%, transparent);
+  border:1px solid color-mix(in srgb, var(--line-strong) 70%, transparent);
 }
 .theme-art { display:block; width:100%; height:auto; aspect-ratio: 160/86; }
 .theme-option strong { font-size:var(--text-sm); font-weight:500; line-height:1.45; }
@@ -184,7 +210,7 @@
 }
 .appearance-layout .cfg-setting-control .cfg-toolbar { min-width:0; }
 @container cfg-main (min-width: 840px) {
-  .home-themes .theme-gallery { grid-template-columns:repeat(6,minmax(0,1fr)); }
+  .home-themes .theme-gallery-grid { grid-template-columns:repeat(5,minmax(0,1fr)); }
 }
 @container cfg-main (max-width: 940px) {
   .appearance-layout { grid-template-columns:minmax(0,1fr); gap:26px; }
@@ -205,7 +231,8 @@
   .home-connection-actions { gap:8px 14px; flex-wrap:wrap-reverse; }
   .home-connection-actions .btn-primary { font-size:var(--text-xs); white-space:normal; height:auto; }
   .theme-option { overflow-wrap:anywhere; }
-  .theme-gallery { gap:12px 10px; }
+  .theme-gallery { gap:18px; }
+  .theme-gallery-grid { gap:12px 10px; grid-template-columns:repeat(auto-fill, minmax(116px, 1fr)); }
   .home-columns .cfg-setting-row:has(.cfg-switch-input), .home-columns .cfg-setting-row:has(.home-stepper) { flex-direction:row; align-items:center; }
   .home-columns .cfg-setting-control .studio-select { width:100%; }
   .settings-tabs { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:4px; }

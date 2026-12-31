@@ -13,14 +13,14 @@
     var details;
     try { details = JSON.parse(localStorage.getItem("pi-studio-appearance-details:v1") || "null"); } catch (e) {}
     var variant = details && details.separate === true && details.variants && details.variants[scheme];
-    var palettes = ["jade", "blueprint", "prism", "forge", "aurora", "sakura"];
+    var palettes = ["jade", "blueprint", "prism", "forge", "aurora", "astral", "eclipse", "abyss", "sakura", "xuan", "fizz", "honey"];
     var normalizePalette = function (raw) {
       if (raw === "amber" || raw === "iris") return "jade";
       return palettes.includes(raw) ? raw : null;
     };
     var palette = (variant && normalizePalette(variant.palette)) || normalizePalette(localStorage.getItem("pi-web-palette")) || "jade";
     if (details && details.prism === true && palette === "jade") palette = "prism";
-    var specialSchemes = { prism: "dark", forge: "dark", aurora: "dark", sakura: "light" };
+    var specialSchemes = { prism: "dark", forge: "dark", aurora: "dark", astral: "dark", eclipse: "dark", abyss: "dark", sakura: "light", xuan: "light", fizz: "light", honey: "light" };
     var forcedScheme = specialSchemes[palette];
     var isSpecial = Boolean(forcedScheme);
     if (isSpecial) {
@@ -39,7 +39,13 @@
       prism: ["#18112E", "#070611", "#F5D0FE", "#A78BFA", "#6D28D9", "#FEF9C3", "#7DD3FC", "#C4B5FD", "0.56"],
       forge: ["#221407", "#0A0603", "#FEF3C7", "#F5B942", "#B45309", "#FFFBEB", "#FDBA74", "#FDE68A", "0.54"],
       aurora: ["#0A2126", "#040B0E", "#CCFBF1", "#34D399", "#0D9488", "#ECFEFF", "#38BDF8", "#6EE7B7", "0.52"],
-      sakura: ["#2B1220", "#12060D", "#FFF5F9", "#F472B6", "#EC4899", "#FFFFFF", "#F9A8D4", "#FBCFE8", "0.56"]
+      sakura: ["#2B1220", "#12060D", "#FFF5F9", "#F472B6", "#EC4899", "#FFFFFF", "#F9A8D4", "#FBCFE8", "0.56"],
+      astral: ["#111A3D", "#050816", "#EEF2FF", "#8EA8FF", "#4B5FCC", "#FDF6E3", "#F0D9A8", "#C7D4FF", "0.54"],
+      eclipse: ["#2B1019", "#0E0408", "#FFE4EA", "#F0567A", "#9F1D3C", "#FFF1F3", "#E8A6C0", "#FBCFE0", "0.54"],
+      abyss: ["#0A2534", "#030C13", "#D6FBFF", "#5BD8F0", "#0E7490", "#E8FEFF", "#5EEAD4", "#A5F3FC", "0.54"],
+      xuan: ["#2A1712", "#0C0807", "#FFF3E6", "#D0523A", "#8F2C1E", "#FFF8F0", "#F2B36B", "#F6D9B8", "0.5"],
+      fizz: ["#0D2B1E", "#04130C", "#ECFDF5", "#4ADE80", "#15803D", "#FFFFFF", "#A3E635", "#BBF7D0", "0.5"],
+      honey: ["#2E1B0B", "#100803", "#FFF7E8", "#F2B441", "#B45309", "#FFFDF7", "#FDBA74", "#FDE68A", "0.52"]
     };
     var ic = iconPalettes[palette] || iconPalettes.jade;
     var fav = document.querySelector('link[rel="icon"]');

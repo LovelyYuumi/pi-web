@@ -8,7 +8,7 @@ interface BrandMarkProps {
 /**
  * Obsidian Studio Node (π) brand emblem.
  * Consumes Layer-2 CSS variables (--brand-bg-from / --brand-bg-to / --brand-facet-* / --brand-spark / --brand-glint / --brand-rim)
- * so switching any of the 6 themes updates the emblem instantaneously with zero React re-renders.
+ * so switching any of the 12 themes updates the emblem instantaneously with zero React re-renders.
  */
 export function BrandMark({ size = 24, className = "" }: BrandMarkProps) {
   const uid = useId();

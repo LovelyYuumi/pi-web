@@ -11,6 +11,8 @@ import { uiText } from "../lib/i18n";
 import { FloatingPopover } from "./FloatingPopover";
 import { CheckIcon, MoonIcon, PaletteIcon, SparklesIcon, SunIcon } from "./Icons";
 
+type FxSchemeFilter = "all" | "light" | "dark";
+
 interface ThemeQuickPopoverProps {
   appearance: AppearancePrefs;
   resolvedTheme: "light" | "dark";
@@ -27,12 +29,16 @@ export function ThemeQuickPopover({
   onTogglePrismOption
 }: ThemeQuickPopoverProps) {
   const [open, setOpen] = useState(false);
+  const [fxFilter, setFxFilter] = useState<FxSchemeFilter>("all");
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const active = resolveActiveTheme(appearance, resolvedTheme);
   const isSpecial = active.themeDef.tier === "special";
   const standardThemes = THEME_REGISTRY.filter((t) => t.tier === "standard");
   const specialThemes = THEME_REGISTRY.filter((t) => t.tier === "special");
+  const visibleSpecial = specialThemes.filter(
+    (t) => fxFilter === "all" || t.schemes.some((s) => s === fxFilter) || t.id === active.palette
+  );
 
   const singleScheme = active.themeDef.schemes.length === 1;
   const effectiveMode: "light" | "dark" | "system" = singleScheme
@@ -105,7 +111,7 @@ export function ThemeQuickPopover({
 
         <div class="theme-quick-section">
           <div class="theme-quick-label">
-            <span>{uiText("主题色板")}</span>
+            <span>{uiText("基础色板")}</span>
           </div>
           <div class="theme-quick-palette-grid">
             {standardThemes.map((t) => {
@@ -126,25 +132,49 @@ export function ThemeQuickPopover({
               );
             })}
           </div>
+        </div>
 
-          <div class="theme-quick-special-list">
-            {specialThemes.map((t) => {
+        <div class="theme-quick-section">
+          <div class="theme-quick-label">
+            <span>{uiText("特效主题")} <span class="theme-quick-count">{specialThemes.length}</span></span>
+            <div class="theme-quick-filter" role="group" aria-label={uiText("按明暗筛选特效主题")}>
+              {([
+                ["all", "全部"],
+                ["light", "浅色"],
+                ["dark", "深色"]
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  class={`theme-quick-filter-btn${fxFilter === id ? " is-active" : ""}`}
+                  aria-pressed={fxFilter === id}
+                  onClick={() => setFxFilter(id)}
+                >
+                  {uiText(label)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div class="theme-quick-tile-grid">
+            {visibleSpecial.map((t) => {
               const isSelected = active.palette === t.id;
+              const variant = t.schemes[0] === "dark" ? "dark" : "light";
               return (
                 <button
                   key={t.id}
                   type="button"
-                  class={`theme-quick-special-card${isSelected ? " is-active" : ""}`}
+                  class={`theme-quick-tile${isSelected ? " is-active" : ""}`}
                   data-theme-card={t.id}
+                  data-scheme={variant}
                   aria-pressed={isSelected}
+                  data-tooltip={t.description ? uiText(t.description) : undefined}
                   onClick={() => onSelectPalette(t.id)}
                 >
-                  <span class="theme-quick-special-left">
-                    <span class={`theme-quick-dot is-special is-${t.id}`} aria-hidden="true" />
-                    <span class="theme-quick-special-name">{uiText(t.label)}</span>
-                    {t.badge ? <span class="palette-fx-tag">{uiText(t.badge)}</span> : null}
+                  <span class="theme-quick-tile-name">{uiText(t.label)}</span>
+                  <span class="theme-quick-tile-right">
+                    <span class="theme-quick-tile-scheme">{uiText(variant === "dark" ? "深色" : "浅色")}</span>
+                    {isSelected ? <CheckIcon size={12} /> : null}
                   </span>
-                  {isSelected ? <CheckIcon size={13} /> : <SparklesIcon size={13} />}
                 </button>
               );
             })}

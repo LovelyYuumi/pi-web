@@ -76,9 +76,59 @@ function ThemeArt({ id }: { id: PaletteId }) {
             <circle r="2.5"/>
           </g>)}
       </>}
+      {id === "astral" && <>
+        <circle cx="122" cy="22" r="11" fill="var(--canvas)"/>
+        <path d="M12 66L38 32L66 50L96 20L134 40" stroke="var(--accent)" stroke-width="1.2" fill="none" opacity=".85"/>
+        {[[12,66,2.2],[38,32,2.8],[66,50,2],[96,20,3],[134,40,2.4],[80,72,1.4],[52,70,1.5],[146,70,1.3]].map(([x,y,r])=>
+          <circle key={`${x}-${y}`} cx={x} cy={y} r={r} fill="var(--canvas)" stroke="var(--accent)" stroke-width=".7"/>)}
+        <path d="M0 76Q34 68 68 76T160 70V86H0Z" fill={fill} opacity=".55"/>
+      </>}
+      {id === "eclipse" && <>
+        <circle cx="80" cy="42" r="31" fill={fill} opacity=".6"/>
+        <circle cx="80" cy="42" r="31" stroke="var(--accent)" stroke-width="1.6" fill="none"/>
+        <circle cx="80" cy="42" r="21" fill="var(--canvas)"/>
+        <circle cx="87" cy="38" r="16" fill="var(--accent)" opacity=".82"/>
+        <path d="M0 70Q40 56 80 66T160 60V86H0Z" fill="var(--canvas)" opacity=".86"/>
+        <path d="M0 76Q44 66 90 76T160 72V86H0Z" fill={fill} opacity=".7"/>
+      </>}
+      {id === "abyss" && <>
+        <circle cx="80" cy="34" r="28" fill={fill} opacity=".45"/>
+        {[[30,26,2.2],[52,44,1.6],[70,18,2.6],[96,34,1.8],[116,22,2.4],[130,48,1.6],[44,60,1.5],[106,58,1.5]].map(([x,y,r])=>
+          <circle key={`${x}-${y}`} cx={x} cy={y} r={r} fill="var(--canvas)" stroke="var(--accent)" stroke-width=".8"/>)}
+        <path d="M0 58Q30 46 60 58T118 56T160 52V86H0Z" fill="var(--canvas)" opacity=".9"/>
+        <path d="M0 68Q34 58 68 68T132 66T160 64V86H0Z" fill={fill} opacity=".78"/>
+      </>}
+      {id === "xuan" && <>
+        <circle cx="118" cy="24" r="13" fill="var(--accent)" opacity=".9"/>
+        <path d="M0 62Q34 42 58 54T96 46T160 62V86H0Z" fill={fill} opacity=".5"/>
+        <path d="M0 70Q28 56 56 66T118 62T160 72V86H0Z" fill={fill}/>
+        <path d="M0 77Q30 68 60 77T126 75T160 78V86H0Z" fill="var(--canvas)" opacity=".55"/>
+        <rect x="124" y="58" width="15" height="15" rx="2.5" fill="var(--accent)"/>
+        <path d="M128 63h7M128 68h7M131.5 60.5v10" stroke="var(--canvas)" stroke-width="1.2"/>
+      </>}
+      {id === "fizz" && <>
+        <circle cx="112" cy="24" r="17" fill="var(--canvas)" opacity=".72" stroke="var(--accent)" stroke-width="1.5"/>
+        <circle cx="112" cy="24" r="9.5" fill="none" stroke="var(--accent)" stroke-width="1" opacity=".7"/>
+        <path d="M112 7v34M95 24h34M100 12l24 24M124 12l-24 24" stroke="var(--accent)" stroke-width=".9" opacity=".42"/>
+        {[[30,26,5],[54,46,3.2],[74,16,4],[40,60,2.6],[142,54,4.4],[90,40,2.4],[150,18,2.8]].map(([x,y,r])=>
+          <circle key={`${x}-${y}`} cx={x} cy={y} r={r} fill="var(--canvas)" opacity=".7" stroke="var(--accent)" stroke-width="1.1"/>)}
+        <path d="M0 68Q30 54 60 66T120 62T160 68V86H0Z" fill={fill}/>
+        <path d="M0 78Q36 70 72 78T140 76T160 78V86H0Z" fill="var(--canvas)" opacity=".6"/>
+      </>}
+      {id === "honey" && <>
+        <circle cx="80" cy="46" r="26" fill={fill} stroke="var(--accent)" stroke-width="1.2"/>
+        <circle cx="80" cy="46" r="17" fill="var(--canvas)" opacity=".38"/>
+        {[[26,24],[40,52],[128,26],[140,54],[56,74],[112,68]].map(([x,y])=>
+          <path key={`${x}-${y}`} d="M-7 0L-3.5 -6L3.5 -6L7 0L3.5 6L-3.5 6Z" transform={`translate(${x} ${y})`} fill="var(--canvas)" opacity=".45" stroke="var(--accent)" stroke-width="1"/>)}
+        <path d="M0 72Q40 60 80 70T160 64V86H0Z" fill={fill} opacity=".82"/>
+        <circle cx="34" cy="18" r="10" fill="var(--canvas)" opacity=".35"/>
+        <circle cx="132" cy="18" r="7" fill="var(--canvas)" opacity=".35"/>
+      </>}
     </g>
   </svg>;
 }
+
+type ThemeGalleryFilter = "all" | "light" | "dark";
 
 export function ThemeGallery({ palette, scheme, onChoose }: {
   palette: PaletteId;
@@ -86,24 +136,50 @@ export function ThemeGallery({ palette, scheme, onChoose }: {
   onChoose: (id: PaletteId) => void;
 }) {
   const name = useId();
+  const [filter, setFilter] = useState<ThemeGalleryFilter>("all");
+  const standard = PALETTES.filter(theme => theme.tier === "standard");
+  const special = PALETTES.filter(theme => theme.tier === "special");
+  const visibleSpecial = special.filter(theme => filter === "all" || theme.schemes.includes(filter) || theme.id === palette);
+
+  const renderOption = (theme: (typeof PALETTES)[number]) => {
+    const active = palette === theme.id;
+    const single = theme.schemes.length === 1;
+    const variant = single ? theme.schemes[0] : scheme;
+    return <label key={theme.id} class="theme-option" data-active={active || undefined}
+      data-scheme={variant}
+      data-tooltip={theme.description ? uiText(theme.description) : undefined}>
+      <input class="sr-only" type="radio" name={name} checked={active} aria-label={uiText(theme.label)}
+        onChange={() => onChoose(theme.id)} />
+      <span class="theme-print" data-swatch={theme.id} data-swatch-theme={variant}>
+        <ThemeArt id={theme.id}/>
+        {theme.tier === "special" && <span class="theme-print-badge">{uiText("特效")}</span>}
+      </span>
+      {active && <span class="theme-chosen"><CheckIcon size={12}/></span>}
+      <strong>{uiText(theme.label)}</strong>
+      <small>{uiText(!single ? "浅色 / 深色" : variant === "dark" ? "仅深色" : "仅浅色")}</small>
+    </label>;
+  };
+
   return <fieldset class="theme-gallery" data-setting={uiText("色彩主题")}>
     <legend class="sr-only">{uiText("色彩主题")}</legend>
-    {PALETTES.map(theme => {
-      const active = palette === theme.id;
-      const single = theme.schemes.length === 1;
-      const variant = single ? theme.schemes[0] : scheme;
-      return <label key={theme.id} class="theme-option" data-active={active || undefined}
-        data-tooltip={theme.description ? uiText(theme.description) : undefined}>
-        <input class="sr-only" type="radio" name={name} checked={active} aria-label={uiText(theme.label)}
-          onChange={() => onChoose(theme.id)} />
-        <span class="theme-print" data-swatch={theme.id} data-swatch-theme={variant}>
-          <ThemeArt id={theme.id}/>
-        </span>
-        {active && <span class="theme-chosen"><CheckIcon size={12}/></span>}
-        <strong>{uiText(theme.label)}</strong>
-        <small>{uiText(!single ? "浅色 / 深色" : variant === "dark" ? "仅深色" : "仅浅色")}</small>
-      </label>;
-    })}
+    <div class="theme-gallery-group">
+      <div class="theme-gallery-head">
+        <span class="theme-gallery-title">{uiText("标准主题")}</span>
+        <small>{uiText("支持浅色与深色")}</small>
+      </div>
+      <div class="theme-gallery-grid is-standard">{standard.map(renderOption)}</div>
+    </div>
+    <div class="theme-gallery-group">
+      <div class="theme-gallery-head">
+        <span class="theme-gallery-title">{uiText("特效主题")}<em>{special.length}</em></span>
+        <div class="theme-gallery-filter" role="group" aria-label={uiText("按明暗筛选特效主题")}>
+          {(([["all", "全部"], ["light", "浅色"], ["dark", "深色"]]) as const).map(([id, label]) =>
+            <button type="button" key={id} class={filter === id ? "is-active" : ""} aria-pressed={filter === id}
+              onClick={() => setFilter(id)}>{uiText(label)}</button>)}
+        </div>
+      </div>
+      <div class="theme-gallery-grid is-special">{visibleSpecial.map(renderOption)}</div>
+    </div>
   </fieldset>;
 }
 

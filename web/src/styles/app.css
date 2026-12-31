@@ -2670,8 +2670,10 @@ textarea.clean-input:focus-visible {
   color: var(--prose-code-ink);
   background: var(--prose-code-bg);
   border: 1px solid var(--prose-code-border);
-  border-radius: 5px;
-  padding: 0.06em 0.34em;
+  border-radius: 4px;
+  padding: 0.06em 0.3em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .turn-markdown :is(th, td) .md-inline-code {

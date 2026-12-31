@@ -108,6 +108,72 @@ function getVisualModeColors(tier: EnergyTier): { colors: readonly string[]; bur
     };
     return sakuraMap[tier];
   }
+  if (mode === "astral") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#6b7297"], burstColor: "#8a91b8" },
+      1: { colors: ["#8ea8ff", "#c7d4ff", "#f0d9a8"], burstColor: "#8ea8ff" },
+      2: { colors: ["#8ea8ff", "#f0d9a8", "#e8eeff"], burstColor: "#a9beff" },
+      3: { colors: ["#4b5fcc", "#8ea8ff", "#f0d9a8", "#ffffff"], burstColor: "#8ea8ff" },
+      4: { colors: ["#a9beff", "#f0d9a8", "#ffffff", "#8ea8ff"], burstColor: "#f0d9a8" },
+      5: { colors: ["#ffffff", "#f0d9a8", "#8ea8ff", "#c7d4ff", "#4b5fcc"], burstColor: "#f0d9a8" }
+    };
+    return map[tier];
+  }
+  if (mode === "eclipse") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#8f6a76"], burstColor: "#b48e9a" },
+      1: { colors: ["#f0567a", "#e8a6c0", "#ffd9e1"], burstColor: "#f0567a" },
+      2: { colors: ["#f0567a", "#ff7393", "#e8a6c0"], burstColor: "#f0567a" },
+      3: { colors: ["#be2d52", "#f0567a", "#e8a6c0", "#ffffff"], burstColor: "#f0567a" },
+      4: { colors: ["#9f1d3c", "#f0567a", "#ffb3c4", "#ffffff"], burstColor: "#ffb3c4" },
+      5: { colors: ["#ffffff", "#ffd0dc", "#f0567a", "#e8a6c0", "#be2d52"], burstColor: "#ffd0dc" }
+    };
+    return map[tier];
+  }
+  if (mode === "abyss") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#5d7d89"], burstColor: "#84a9b7" },
+      1: { colors: ["#5bd8f0", "#5eead4", "#d2f6ff"], burstColor: "#5bd8f0" },
+      2: { colors: ["#5bd8f0", "#5eead4", "#a5b4fc"], burstColor: "#5bd8f0" },
+      3: { colors: ["#0e7490", "#5bd8f0", "#5eead4", "#ffffff"], burstColor: "#5bd8f0" },
+      4: { colors: ["#5bd8f0", "#5eead4", "#a5f3fc", "#ffffff"], burstColor: "#5eead4" },
+      5: { colors: ["#ffffff", "#a5f3fc", "#5bd8f0", "#5eead4", "#a5b4fc"], burstColor: "#a5f3fc" }
+    };
+    return map[tier];
+  }
+  if (mode === "xuan") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#8a7f70"], burstColor: "#a69886" },
+      1: { colors: ["#b42318", "#c2410c", "#e6c9a0"], burstColor: "#b42318" },
+      2: { colors: ["#b42318", "#c2410c", "#d97706"], burstColor: "#b42318" },
+      3: { colors: ["#8f2c1e", "#b42318", "#d97706", "#fff8f0"], burstColor: "#b42318" },
+      4: { colors: ["#b42318", "#d97706", "#f2b36b", "#fff8f0"], burstColor: "#d97706" },
+      5: { colors: ["#ffffff", "#f2b36b", "#d97706", "#b42318", "#8f2c1e"], burstColor: "#f2b36b" }
+    };
+    return map[tier];
+  }
+  if (mode === "fizz") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#7f988a"], burstColor: "#9fb5a8" },
+      1: { colors: ["#2c7a3f", "#a3e635", "#d1fae5"], burstColor: "#2c7a3f" },
+      2: { colors: ["#2c7a3f", "#4ade80", "#fde68a"], burstColor: "#2c7a3f" },
+      3: { colors: ["#15803d", "#2c7a3f", "#0d9488", "#ffffff"], burstColor: "#2c7a3f" },
+      4: { colors: ["#2c7a3f", "#22c55e", "#a3e635", "#fde68a"], burstColor: "#a3e635" },
+      5: { colors: ["#ffffff", "#fde68a", "#a3e635", "#2c7a3f", "#0d9488"], burstColor: "#fde68a" }
+    };
+    return map[tier];
+  }
+  if (mode === "honey") {
+    const map: Record<EnergyTier, { colors: readonly string[]; burstColor: string }> = {
+      0: { colors: ["#94806b"], burstColor: "#b29c85" },
+      1: { colors: ["#d97706", "#f2b441", "#fef3c7"], burstColor: "#d97706" },
+      2: { colors: ["#d97706", "#f59e0b", "#fde68a"], burstColor: "#d97706" },
+      3: { colors: ["#b45309", "#d97706", "#fbbf24", "#ffffff"], burstColor: "#d97706" },
+      4: { colors: ["#c2580c", "#f59e0b", "#fde047", "#fff7ed"], burstColor: "#fbbf24" },
+      5: { colors: ["#ffffff", "#fef3c7", "#fbbf24", "#f59e0b", "#b45309"], burstColor: "#fef3c7" }
+    };
+    return map[tier];
+  }
   return { colors: TIER_SPECS[tier].colors, burstColor: TIER_SPECS[tier].burstColor };
 }
 
@@ -168,27 +234,29 @@ export function NebulaThinkingSlider({
   const maxIdx = Math.max(1, levels.length - 1);
   const isOff = displayValue === "off";
   const tier = resolveEnergyTier(displayValue, activeIdx, levels.length);
-  const pct = levels.length === 1 ? 100 : isOff ? 10 : Math.round((activeIdx / maxIdx) * 86 + 14);
+  // Single source of truth for thumb / fill / stop-dot geometry: 0 at the first
+  // stop (15px inside the track's padding box) and 1 at the last stop.
+  const ratio = levels.length === 1 ? 1 : activeIdx / maxIdx;
   const intensity = tier === 0 ? 0.08 : Number((0.2 + (tier / 5) * 0.8).toFixed(2));
 
-  const stateRef = useRef({ tier, pct, dragging });
+  const stateRef = useRef({ tier, ratio, dragging });
   const prevTierRef = useRef(tier);
-  const burstQueueRef = useRef<{ tier: EnergyTier; pct: number } | null>(null);
+  const burstQueueRef = useRef<{ tier: EnergyTier; ratio: number } | null>(null);
   const wakeRef = useRef<(() => void) | null>(null);
 
-  stateRef.current = { tier, pct, dragging };
+  stateRef.current = { tier, ratio, dragging };
 
   useEffect(() => {
     if (tier !== prevTierRef.current) {
       if (tier > 0) {
-        burstQueueRef.current = { tier, pct };
+        burstQueueRef.current = { tier, ratio };
       }
       prevTierRef.current = tier;
     }
     if (tier > 0) {
       wakeRef.current?.();
     }
-  }, [tier, pct]);
+  }, [tier, ratio]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -209,9 +277,10 @@ export function NebulaThinkingSlider({
     const rings: ShockwaveRing[] = [];
 
     const resize = () => {
-      const rect = track.getBoundingClientRect();
-      width = Math.max(60, Math.round(rect.width));
-      height = Math.max(24, Math.round(rect.height));
+      // Canvas sits inside the track's padding box (inset: 0), so measure the
+      // padding box rather than the border box to keep pixels 1:1 with the DOM.
+      width = Math.max(60, Math.round(track.clientWidth));
+      height = Math.max(24, Math.round(track.clientHeight));
       dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
@@ -234,9 +303,9 @@ export function NebulaThinkingSlider({
       };
     };
 
-    const emitBurst = (burstTier: EnergyTier, burstPct: number) => {
+    const emitBurst = (burstTier: EnergyTier, burstRatio: number) => {
       const spec = resolveTierSpec(burstTier);
-      const cx = Math.max(14, Math.min(width - 14, (width * burstPct) / 100));
+      const cx = Math.max(14, Math.min(width - 14, 15 + Math.max(0, width - 30) * burstRatio));
       const cy = height / 2;
       rings.push({
         x: cx,
@@ -274,7 +343,7 @@ export function NebulaThinkingSlider({
         return;
       }
       if (isUiBackgrounded()) return;
-      const { tier: curTier, pct: curPct, dragging: isDragging } = stateRef.current;
+      const { tier: curTier, ratio: curRatio, dragging: isDragging } = stateRef.current;
       // Sleep at 0% CPU when reasoning is Off and all transition particles have settled.
       if (curTier === 0 && !burstQueueRef.current && particles.length === 0 && sparks.length === 0 && rings.length === 0) {
         ctx.clearRect(0, 0, width, height);
@@ -285,14 +354,14 @@ export function NebulaThinkingSlider({
       lastFrame = now;
 
       const spec = resolveTierSpec(curTier);
-      const fillW = Math.max(18, (width * curPct) / 100);
-      const thumbX = Math.max(14, Math.min(width - 14, fillW));
+      const fillW = Math.max(15, Math.min(width - 15, 15 + Math.max(0, width - 30) * curRatio));
+      const thumbX = fillW;
       const cy = height / 2;
 
       if (burstQueueRef.current) {
         const b = burstQueueRef.current;
         burstQueueRef.current = null;
-        emitBurst(b.tier, b.pct);
+        emitBurst(b.tier, b.ratio);
       }
 
       // Synchronize ambient particle count to current tier
@@ -454,7 +523,10 @@ export function NebulaThinkingSlider({
     if (!el || disabled || levels.length <= 1) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    // Subtract the track border (1px) and the 15px stop inset so pointer
+    // picking lands on the same geometry as the thumb and stop dots.
+    const usable = rect.width - 32;
+    const ratio = usable > 0 ? Math.max(0, Math.min(1, (clientX - rect.left - 16) / usable)) : 0;
     const idx = Math.round(ratio * maxIdx);
     const next = levels[idx];
     if (next) {
@@ -470,7 +542,7 @@ export function NebulaThinkingSlider({
     <div
       class={`nebula-slider-box${dragging ? " is-dragging" : ""}`}
       data-tier={tier}
-      style={{ "--nebula-intensity": `${intensity}` } as Record<string, string>}
+      style={{ "--nebula-intensity": `${intensity}`, "--nebula-ratio": `${ratio}` } as Record<string, string>}
     >
       <div class="nebula-slider-head">
         <span class="nebula-slider-title">{uiText("推理强度")}</span>
@@ -492,12 +564,7 @@ export function NebulaThinkingSlider({
         aria-valuenow={activeIdx}
         aria-valuetext={thinkingLevelText(displayValue)}
         aria-disabled={disabled}
-        style={
-          {
-            "--nebula-pct": `${pct}%`,
-            "--nebula-intensity": `${intensity}`
-          } as Record<string, string>
-        }
+        style={{ "--nebula-intensity": `${intensity}` } as Record<string, string>}
         onPointerDown={(e) => {
           if (disabled) return;
           e.preventDefault();
@@ -567,11 +634,12 @@ export function NebulaThinkingSlider({
       </div>
 
       <div class="nebula-slider-labels">
-        {levels.map((lvl) => (
+        {levels.map((lvl, idx) => (
           <button
             key={lvl}
             type="button"
             class={`nebula-slider-step-btn${lvl === value ? " is-active" : ""}`}
+            style={{ "--step-ratio": `${maxIdx > 0 ? idx / maxIdx : 0}` } as Record<string, string>}
             disabled={disabled}
             onClick={() => {
               if (!disabled && lvl !== value) onChange(lvl);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generate Pi Studio desktop icons (.png, macOS .icns, Windows .ico, macOS template tray icon,
- * plus 6 theme-adaptive PNG icons for live Dock / taskbar switching) directly from Pi Studio's
+ * plus 12 theme-adaptive PNG icons for live Dock / taskbar switching) directly from Pi Studio's
  * Concept C (Obsidian Studio Node π) SVG using Playwright Chromium + macOS iconutil.
  */
 import { spawnSync } from "node:child_process";
@@ -81,6 +81,72 @@ const THEME_PALETTES = {
     glint: "#F9A8D4",
     rim: "#FBCFE8",
     rimOpacity: 0.56
+  },
+  astral: {
+    bgFrom: "#111A3D",
+    bgTo: "#050816",
+    aura: "#4B5FCC",
+    light: "#EEF2FF",
+    mid: "#8EA8FF",
+    spark: "#FDF6E3",
+    glint: "#F0D9A8",
+    rim: "#C7D4FF",
+    rimOpacity: 0.54
+  },
+  eclipse: {
+    bgFrom: "#2B1019",
+    bgTo: "#0E0408",
+    aura: "#9F1D3C",
+    light: "#FFE4EA",
+    mid: "#F0567A",
+    spark: "#FFF1F3",
+    glint: "#E8A6C0",
+    rim: "#FBCFE0",
+    rimOpacity: 0.54
+  },
+  abyss: {
+    bgFrom: "#0A2534",
+    bgTo: "#030C13",
+    aura: "#0E7490",
+    light: "#D6FBFF",
+    mid: "#5BD8F0",
+    spark: "#E8FEFF",
+    glint: "#5EEAD4",
+    rim: "#A5F3FC",
+    rimOpacity: 0.54
+  },
+  xuan: {
+    bgFrom: "#2A1712",
+    bgTo: "#0C0807",
+    aura: "#8F2C1E",
+    light: "#FFF3E6",
+    mid: "#D0523A",
+    spark: "#FFF8F0",
+    glint: "#F2B36B",
+    rim: "#F6D9B8",
+    rimOpacity: 0.5
+  },
+  fizz: {
+    bgFrom: "#0D2B1E",
+    bgTo: "#04130C",
+    aura: "#15803D",
+    light: "#ECFDF5",
+    mid: "#4ADE80",
+    spark: "#FFFFFF",
+    glint: "#A3E635",
+    rim: "#BBF7D0",
+    rimOpacity: 0.5
+  },
+  honey: {
+    bgFrom: "#2E1B0B",
+    bgTo: "#100803",
+    aura: "#B45309",
+    light: "#FFF7E8",
+    mid: "#F2B441",
+    spark: "#FFFDF7",
+    glint: "#FDBA74",
+    rim: "#FDE68A",
+    rimOpacity: 0.52
   }
 };
 
@@ -212,7 +278,7 @@ try {
   writeFileSync(join(ICONS_DIR, "tray-template.png"), await renderSvgToPng(page, TRAY_TEMPLATE_SVG, 44));
   writeFileSync(join(ICONS_DIR, "tray-color.png"), pngBySize.get(32));
 
-  // 6 Theme-adaptive desktop icons (256x256 for macOS Dock / Windows taskbar live switching)
+  // 12 Theme-adaptive desktop icons (256x256 for macOS Dock / Windows taskbar live switching)
   for (const [id, palette] of Object.entries(THEME_PALETTES)) {
     const svg = buildDesktopAppIconSvg(palette);
     writeFileSync(join(ICONS_DIR, `theme-${id}.png`), await renderSvgToPng(page, svg, 256));
@@ -248,7 +314,7 @@ try {
   }
 
   const icnsInfo = process.platform === "darwin" ? `, icon.icns (${readFileSync(join(ICONS_DIR, "icon.icns")).length} B)` : "";
-  console.log(`Generated Pi Studio Concept C desktop icons + 6 theme variants in ${ICONS_DIR}${icnsInfo}`);
+  console.log(`Generated Pi Studio Concept C desktop icons + 12 theme variants in ${ICONS_DIR}${icnsInfo}`);
 } finally {
   await browser.close();
   rmSync(tmp, { recursive: true, force: true });

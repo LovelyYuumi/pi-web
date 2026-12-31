@@ -908,6 +908,10 @@ fieldset.cfg-tristate {
   padding: 2px;
 }
 
+.config-workspace .settings-model-grid[hidden] {
+  display: none;
+}
+
 .config-workspace .settings-model-row {
   padding: 9px 11px;
   border-radius: 10px;

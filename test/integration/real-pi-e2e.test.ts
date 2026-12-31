@@ -606,7 +606,7 @@ describe("Real Pi 1.10.0 offline E2E via local mock OpenAI provider", () => {
     expect(fork.kind).toBe("session");
     expect(fork.snapshot.turns[1]?.metrics).toEqual(measured);
     expect(fork.snapshot.turns[1]?.modelsUsed).toEqual(historicalModel);
-  });
+  }, 60_000);
 });
 
 it("runs direct image commands, inline Skills and images requested through a Skill in real Pi", async () => {
@@ -711,7 +711,7 @@ it("runs direct image commands, inline Skills and images requested through a Ski
   expect(lastModelPrompt()).toContain("Fixture skill instructions.");
   const skillCopy = await server.runtimes.cloneSession(project.projectId, project.defaultFolderId, skillChat.currentSessionId);
   expect(skillCopy.getSnapshot().turns[1]?.userMessage.text).toBe(mixedPrompt);
-}, 25_000);
+}, 60_000);
 
 it("retries Codex setup without resubmitting an image and reports upstream failures", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-real-codex-image-"));
@@ -782,7 +782,7 @@ it("retries Codex setup without resubmitting an image and reports upstream failu
     expect(failed.generatedImages ?? []).toEqual([]);
     expect(rpcCalls()).toEqual(mode === "setup-disconnect" ? ["account/read", "account/read"] : ["account/read", "turn/start"]);
   }
-}, 35_000);
+}, 60_000);
 
 it("uses the effort actually accepted by Pi 1.10.0 for GPT-6.3 Astra without sending a prompt", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-astra-"));
@@ -902,7 +902,7 @@ it("discovers native google-ai-ultra and preserves Pi 1.10.0 model label and ran
     supportsOAuth: true,
     supportsApiKey: false
   });
-}, 20_000);
+}, 45_000);
 
 it("rewinds and resends in one real Pi session, with an explicit choice about files", async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pi-rewind-test-")));

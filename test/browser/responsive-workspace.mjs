@@ -567,8 +567,8 @@ try {
     await themeToggle.focus();
     await page.keyboard.press("Enter");
     const themes = page.locator(".wg-theme-std-card,.wg-theme-fx-card");
-    assert.equal(await themes.count(),6);
-    for (const i of [1,2,3,4,5,0]) {
+    assert.equal(await themes.count(),12);
+    for (const i of [1,2,3,4,5,6,7,8,9,10,11,0]) {
       await themes.nth(i).click();
       await page.locator(".wg-stage button[aria-pressed='true'].is-active").first().waitFor();
       assert.equal(await themes.nth(i).getAttribute("aria-pressed"),"true");
@@ -757,9 +757,9 @@ try {
     await found.filter({hasText:"新会话默认模型"}).waitFor();
     await page.locator(".cfg-nav-btn").first().click();
     const themes = page.locator(".theme-option");
-    assert.equal(await themes.count(),6);
-    await themes.nth(2).click();
-    assert.ok(await themes.nth(2).locator("input").isChecked());
+    assert.equal(await themes.count(),12);
+    await themes.nth(7).click();
+    assert.ok(await themes.nth(7).locator("input").isChecked());
     const stepper = page.locator(".home-stepper button");
     const original = await stepper.nth(1).innerText();
     await stepper.nth(2).click();

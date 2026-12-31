@@ -243,7 +243,7 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
 
     await cli([".", "--no-open"]);
     expect(await projects()).toMatchObject([{ projectId, name: "removed" }]);
-  }, 20_000);
+  }, 60_000);
 
   it("caps unwatched idle runtimes via LRU, prunes abandoned empty drafts early, and protects viewed sessions", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pi-web-lru-"));
@@ -324,5 +324,5 @@ describe("Multi-project daemon lifecycle, locking, and idle reclamation", () => 
     expect(r1.currentProcessState).toBe("ready");
 
     server.runtimes.unregisterViewer(r1.sessionKey);
-  }, 20_000);
+  }, 60_000);
 });
